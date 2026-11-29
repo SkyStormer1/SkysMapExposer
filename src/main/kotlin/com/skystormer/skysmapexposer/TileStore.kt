@@ -80,7 +80,11 @@ class TileStore(
         @Volatile
         var present: BitSet? = null
 
-        /** For an index tile: per finest tile inside it, 0 unknown, 1 nothing there, 2 something. */
+        /**
+         * For an index tile: per finest tile inside it, 0 unknown, 1 nothing there, 2 something.
+         * Worked out from [present] as asked ([TileIndex]), so forgotten whenever that changes.
+         */
+        @Volatile
         var finerPresence: ByteArray? = null
 
         /**
@@ -583,6 +587,8 @@ class TileStore(
 
     private fun ready(tile: Tile, present: BitSet, contentMinute: Int) {
         tile.present = present
+        // An index tile's answers were read off its old picture: land BlueMap has drawn since must show.
+        tile.finerPresence = null
         tile.contentMinute = contentMinute
         tile.state = State.READY
     }

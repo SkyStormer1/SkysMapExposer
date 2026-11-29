@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -201,9 +202,12 @@ class TileCacheTest {
         assertEquals(TileStore.State.READY, tile.state)
         assertTrue(built.contentEquals(Files.readAllBytes(picture(folder))))
 
+        // Used as an index ([TileIndex]): what it said of the finer tiles goes with its old picture.
+        tile.finerPresence = ByteArray(1) { 1 }
         serve(tilePath, Reply(200, png(0xFF993366.toInt()), etag = "\"two\""))
         store.get(key, 1, 4)
         assertFalse(built.contentEquals(Files.readAllBytes(picture(folder))), "the change was not taken")
+        assertNull(tile.finerPresence, "an index tile kept answers read off its old picture")
         // Flat ground at height 64 (0x40), lit as Xaero lights it.
         val lit = TilePixels.xaeroLight(64, 64, 64)
         val expected = listOf(0x99, 0x33, 0x66).map { (it * lit).toInt().coerceAtMost(255) }.let { (r, g, b) -> (r shl 16) or (g shl 8) or b }
