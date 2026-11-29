@@ -80,6 +80,16 @@ class UndoHistoryTest {
     }
 
     @Test
+    fun `a change whose copy is gone is left out, and undo goes on to the one before`() {
+        val h = UndoHistory()
+        h.changed(".png", "download A", "before-A")
+        h.changed(".png", "download B", "deleted")
+        h.drop(h.toUndo(".png")!!)
+        assertEquals("before-A", h.undo(".png", "aside"))
+        assertNull(h.undo(".png", "x"))
+    }
+
+    @Test
     fun `only so many changes are kept`() {
         val h = UndoHistory()
         repeat(UndoHistory.MAX_STEPS + 10) { h.changed(".zip", "job $it", "before-$it") }

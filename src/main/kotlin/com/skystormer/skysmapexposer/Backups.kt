@@ -495,6 +495,13 @@ object Backups {
         val step = (if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension))
             ?: return Ui.reply(context, if (redo) "Nothing to redo" else "Nothing to undo; /mapexposer backups lists the copies to restore by name")
         val name = (if (redo) step.redo else step.batch) ?: return Ui.reply(context, "Nothing to $word")
+        // Its copy deleted by hand: left out, so the changes before it can still be undone.
+        if (!hasCopies(root.resolve(name))) {
+            history.drop(step)
+            save(root, history)
+            context.source.sendError(Component.literal("The copy to $word ${step.what} with is gone, so it is left out; /mapexposer $word again goes on to the change before it"))
+            return 0
+        }
         val (preview, why) = preview(root, name, false, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
         if (preview == null) {
             context.source.sendError(Component.literal(why!!))

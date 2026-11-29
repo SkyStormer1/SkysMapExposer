@@ -42,6 +42,11 @@ class UndoHistory(private val steps: MutableList<Step> = ArrayList()) {
         step.batch = batch
     }
 
+    /** Leaves [step] out, its copy being gone: undo and redo go on past it. */
+    fun drop(step: Step) {
+        steps.remove(step)
+    }
+
     fun toJson(): String {
         val array = JsonArray()
         for (step in steps) array.add(JsonObject().apply {
