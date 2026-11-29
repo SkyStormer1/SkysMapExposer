@@ -128,9 +128,6 @@ object BlueMapDownload {
         /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
         val probes = ConcurrentLinkedQueue<Probe>()
         val probing = ArrayList<Probe>()
-        /** Regions your map already had everywhere, skipped before fetching anything ([Probe]), and what BlueMap was asked. */
-        @Volatile var alreadyMapped = 0
-        @Volatile var onBlueMap: RegionJob.Found? = null
         /** Where its copies come from and go back to, and the name of their folder. */
         val origin = Backups.Origin(dimensionId, layer, folder, Backups.server())
         val label = Backups.label(name, layer)
@@ -275,46 +272,22 @@ object BlueMapDownload {
     ) {
         job.message = "Asking BlueMap what it has…"
         val found = job.findOnBlueMap(job.blueMap!!, job.mapId!!, job.area) ?: return@findOff
-        job.onBlueMap = found
-        val size = found.tileSize
         job.total = found.regions.size
         if (found.regions.isEmpty()) return@findOff fail(job, "BlueMap has nothing there to download")
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
-
         job.phase = Phase.WRITING
-        job.finding = false
-        // BlueMap's tiles, fetched once each while neighbouring regions need them. Only tiles
-        // BlueMap has anything in are asked for.
-        val source = LowresSource(size, hasSea = job.dimensionId == Config.OVERWORLD, found::tile)
-        val regions = found.regions
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
         val asked = ArrayDeque<Probe>()
         var nextAsked = 0
-        for ((rx, rz) in regions) {
-            if (job.cancelled) break
-            val gaps = if (job.unexploredOnly) {
-                while (nextAsked < regions.size && asked.size < PROBE_AHEAD) {
-                    val (x, z) = regions[nextAsked++]
-                    asked.addLast(Probe(x, z).also(job.probes::add))
-                }
-                answer(job, asked.removeFirst())
-            } else null
-            if (job.cancelled) break
-            if (gaps != null && gaps.isEmpty) {
-                job.alreadyMapped++
-                job.done.incrementAndGet()
-                continue
+        val gapsOf = if (!job.unexploredOnly) null else { _: Int, _: Int ->
+            while (nextAsked < found.regions.size && asked.size < PROBE_AHEAD) {
+                val (x, z) = found.regions[nextAsked++]
+                asked.addLast(Probe(x, z).also(job.probes::add))
             }
-            val a = job.area
-            val picture = BlueMapPicture.region(rx, rz, size, a?.minX, a?.minZ, a?.maxX, a?.maxZ) { tx, tz ->
-                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
-            }
-            if (picture.count == 0) {
-                job.done.incrementAndGet()
-                continue
-            }
-            picture.guess = job.guide?.guess(source, rx, rz)
-            if (!job.hand(Pending(rx, rz) { palette -> XaeroWriter.BlueMapPixels(picture, palette) })) break
+            answer(job, asked.removeFirst())
+        }
+        job.forEachBlueMapRegion(found, job.area, job.guide, gapsOf) { picture ->
+            job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette) })
         }
     }
 
@@ -548,7 +521,7 @@ object BlueMapDownload {
                 "{} unmapped chunks skipped for being only partly on BlueMap, {} cleared, {} regions skipped{}{}",
             job.title, if (job.cancelled) " (cancelled)" else "", took, t.newChunks, t.replacedChunks, t.written, t.kept, t.partialSkipped,
             t.cleared, skipped, if (skipped > 0) ": " + job.skipped.all().joinToString("; ") else "",
-            job.onBlueMap?.let { "; ${job.alreadyMapped} regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: "",
+            job.fetchNote(),
         )
         Ui.say(job.message)
         // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.

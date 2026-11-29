@@ -76,9 +76,6 @@ internal object JourneyMapEdits {
         var leftOpen = 0
         /** Why finding its regions stopped part way, said in its end message. */
         @Volatile var error: String? = null
-        /** Regions your map already had everywhere, skipped before fetching anything, and what BlueMap was asked, for the log. */
-        @Volatile var alreadyMapped = 0
-        @Volatile var onBlueMap: RegionJob.Found? = null
     }
 
     private var job: Job? = null
@@ -119,45 +116,22 @@ internal object JourneyMapEdits {
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
     ) {
         val found = job.findOnBlueMap(job.blueMap!!, mapId, blocks) ?: return
-        job.onBlueMap = found
-        val size = found.tileSize
-        job.total = found.regions.size
-        job.finding = false
-        // BlueMap's tiles, fetched and decoded once while neighbouring regions still need them: for
-        // the picture, the biomes and the blocks kept in JourneyMap's chunk cache.
-        val decoded = lruMap<Pair<Int, Int>, BlueMapPicture.Tile?>(KEEP_TILES)
-        fun tile(tx: Int, tz: Int): BlueMapPicture.Tile? = decoded.getOrPut(tx to tz) { found.tile(tx, tz) }
-        // The biomes, guessed from BlueMap's ground by the same guide as a download into Xaero's map
-        // ([BiomeGuide]), from the same tiles, and kept for JourneyMap ([JourneyMapImportedBiomes]).
+        // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
-        val ground = guide?.let {
-            LowresSource(size, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz -> tile(tx, tz) }
-        }
-        // The block for each colour, as JourneyMap would draw it, by the same guesser as a download into Xaero's map.
+        // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
         val guesser = BlockGuesser(registries, job.dimensionId, JourneyMapShared::baseColour)
-        for ((rx, rz) in found.regions) {
-            if (job.cancelled) break
-            val old = oldChunks(job, age, rx, rz)
-            val gaps = if (unexploredOnly) gaps(job.folder, rx, rz, blocks, old) else null
-            if (job.cancelled) break
-            if (gaps != null && gaps.isEmpty) {
-                job.alreadyMapped++
-                job.done.incrementAndGet()
-                continue
-            }
-            val region = BlueMapPicture.region(rx, rz, size, blocks?.minX, blocks?.minZ, blocks?.maxX, blocks?.maxZ) { tx, tz ->
-                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else tile(tx, tz)
-            }
-            if (region.count == 0) { job.done.incrementAndGet(); continue }
+        val olds = HashMap<Pair<Int, Int>, java.util.BitSet?>()
+        val gapsOf = if (!unexploredOnly) null else { rx: Int, rz: Int ->
+            gaps(job.folder, rx, rz, blocks, oldChunks(job, age, rx, rz).also { olds[rx to rz] = it })
+        }
+        job.forEachBlueMapRegion(found, blocks, guide, gapsOf) { region ->
+            val rx = region.regionX
+            val rz = region.regionZ
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i -> region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION) }
-            var guess: BiomeGuide.Guess? = null
-            if (guide != null && ground != null && biomes != null) {
-                try {
-                    guess = guide.guess(ground, rx, rz)
-                    JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz -> picture[pz * JourneyMapFiles.REGION + px] ushr 24 != 0 }
-                } catch (e: Exception) {
-                    Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString())
-                }
+            val guess = region.guess
+            if (guess != null && biomes != null) {
+                runCatching { JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz -> picture[pz * JourneyMapFiles.REGION + px] ushr 24 != 0 } }
+                    .onFailure { Log.warn("Could not keep the biomes of region {}, {}: {}", rx, rz, it.toString()) }
             }
             val columns = if (job.cache == null) null else try {
                 downloadColumns(region, guesser, guess)
@@ -165,7 +139,8 @@ internal object JourneyMapEdits {
                 Log.warn("Could not work out the blocks of region {}, {} for JourneyMap's chunk cache: {}", rx, rz, e.toString())
                 null
             }
-            if (!queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture) }) { pixels, _ -> merge(pixels, picture, unexploredOnly, old) })) break
+            val old = olds.remove(rx to rz)
+            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture) }) { pixels, _ -> merge(pixels, picture, unexploredOnly, old) })
         }
     }
 
@@ -549,7 +524,7 @@ internal object JourneyMapEdits {
         // A batch with nothing in it would only be in the way of the next restore.
         if (job.changed == 0 && job.cache == null) runCatching { job.backups.toFile().deleteRecursively() }
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
-            job.onBlueMap?.let { "; ${job.alreadyMapped} regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: "")
+            job.fetchNote())
         val restore = if (job.changed > 0) Backups.batchName(job.label)?.let(Backups::restoreButton) else null
         Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, restore))
     }
@@ -652,7 +627,6 @@ internal object JourneyMapEdits {
     private const val CHUNKS = JourneyMapFiles.REGION / 16
     private const val UNREADABLE = "JourneyMap's file of it couldn't be read; the log says why"
     private const val QUEUE = 4
-    private const val KEEP_TILES = 8
     private const val MAX_WAITING = 32
     private const val RETRY_MS = 2_000L
     /** How long a region may stay open in JourneyMap before it is skipped, as Xaero's wait for a region to load. */

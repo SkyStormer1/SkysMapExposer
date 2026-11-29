@@ -47,6 +47,12 @@ open class RegionJob<T>(
     val done = AtomicInteger()
     val ready = LinkedBlockingQueue<T>(capacity)
     val skipped = SkippedRegions()
+    /** What BlueMap was asked ([findOnBlueMap]), and regions your map already had everywhere, for the log. */
+    @Volatile var onBlueMap: Found? = null
+    @Volatile var alreadyMapped = 0
+
+    /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
+    fun fetchNote(): String = onBlueMap?.let { "; $alreadyMapped regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: ""
 
     /** [regions] in order of distance from where you were when it started, nearest first. */
     fun nearestFirst(regions: Collection<Pair<Int, Int>>): List<Pair<Int, Int>> = regions.sortedBy { (rx, rz) ->
@@ -132,6 +138,46 @@ open class RegionJob<T>(
             regions = found
         }
         return Found(blueMap, mapId, size, finest, nearestFirst(regions))
+    }
+
+    /**
+     * Each region BlueMap has of [found], nearest first, as a picture ([BlueMapPicture.region]) of the
+     * blocks inside [area] (all of it when null), with its biomes guessed by [guide] when given, handed
+     * to [each] until it returns false or the job is cancelled. With only unexplored chunks to fill,
+     * [gapsOf] tells a region's gaps ([BlueMapPicture.anyGapUnder]): one with none is skipped before
+     * anything is fetched, and only BlueMap's tiles over the rest's are. The same for both maps. Finding thread.
+     */
+    fun forEachBlueMapRegion(
+        found: Found, area: BlockArea?, guide: BiomeGuide?, gapsOf: ((Int, Int) -> java.util.BitSet?)?,
+        each: (BlueMapPicture.RegionPicture) -> Boolean,
+    ) {
+        onBlueMap = found
+        total = found.regions.size
+        finding = false
+        val size = found.tileSize
+        // Decoded tiles, kept while neighbouring regions still need them; and their colours for the biomes.
+        val source = LowresSource(size, hasSea = dimensionId == Config.OVERWORLD, found::tile)
+        for ((rx, rz) in found.regions) {
+            if (cancelled) break
+            val gaps = gapsOf?.invoke(rx, rz)
+            if (cancelled) break
+            if (gaps != null && gaps.isEmpty) {
+                alreadyMapped++
+                done.incrementAndGet()
+                continue
+            }
+            val picture = BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
+                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+            }
+            if (picture.count == 0) {
+                done.incrementAndGet()
+                continue
+            }
+            picture.guess = guide?.let {
+                runCatching { it.guess(source, rx, rz) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+            }
+            if (!each(picture)) break
+        }
     }
 
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */

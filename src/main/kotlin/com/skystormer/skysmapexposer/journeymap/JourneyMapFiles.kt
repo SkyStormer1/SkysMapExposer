@@ -101,15 +101,6 @@ internal object JourneyMapFiles {
         write(backup, pixels)
     }
 
-    /** A backup's picture ([backUp], [backUpHeld]): its pixels, all see-through if there was no file; null if there is no backup. */
-    fun backupPixels(backup: Path): IntArray? {
-        return when {
-            Files.exists(backup) -> read(backup)
-            Files.exists(absentMark(backup)) -> IntArray(REGION * REGION)
-            else -> null
-        }
-    }
-
     /**
      * A region's picture, `REGION` square, ARGB; empty (all see-through) if there is no file yet;
      * null if the file is not a region picture this can read, which is then never touched.
