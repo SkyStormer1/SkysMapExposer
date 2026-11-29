@@ -18,13 +18,18 @@ import java.util.concurrent.ThreadLocalRandom
  */
 object ChatCoords {
 
-    class Position(val name: String?, val x: Int, val y: Int, val z: Int, val dimension: String)
+    /** A position from chat; [y] null where it gave none, as for one a map has not mapped. */
+    class Position(val name: String?, val x: Int, val y: Int?, val z: Int, val dimension: String) {
+        val shownY: String get() = y?.toString() ?: "~"
+    }
 
-    /** [x], [y], [z] of [dimension] in JourneyMap's chat form, with [name] if given; a height the map does not know is written as [UNKNOWN_Y]. */
+    /** [x], [y], [z] of [dimension] in JourneyMap's chat form, with [name] if given; a height the map does not know is left out, which JourneyMap reads as unknown too. */
     fun format(name: String?, x: Int, y: Int?, z: Int, dimension: String): String = buildString {
         append('[')
         if (!name.isNullOrBlank()) append("name:\"").append(name.replace("\"", "")).append("\", ")
-        append("x:").append(x).append(", y:").append(y ?: UNKNOWN_Y).append(", z:").append(z).append(", dim:").append(dimension).append(']')
+        append("x:").append(x)
+        if (y != null) append(", y:").append(y)
+        append(", z:").append(z).append(", dim:").append(dimension).append(']')
     }
 
     /**
@@ -111,14 +116,14 @@ object ChatCoords {
         }
         fun hover(action: String) = Component.empty()
             .append(Component.literal(position.name ?: "Position").withStyle(ChatFormatting.BOLD))
-            .append(Component.literal("\n${position.x}, ${position.y}, ${position.z} in the $dimension").withStyle(ChatFormatting.GRAY))
+            .append(Component.literal("\n${position.x}, ${position.shownY}, ${position.z} in the $dimension").withStyle(ChatFormatting.GRAY))
             .append(Component.literal("\n\n$action").withStyle(ChatFormatting.YELLOW))
         val line = Component.empty().withStyle {
             it.withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id")).withHoverEvent(HoverEvent.ShowText(hover("Click to show on the world map")))
         }
             .append(Component.literal("◆ ").withStyle(colour))
         position.name?.let { line.append(Component.literal("$it ").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD)) }
-        line.append(Component.literal("${position.x}, ${position.y}, ${position.z}").withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE))
+        line.append(Component.literal("${position.x}, ${position.shownY}, ${position.z}").withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE))
             .append(Component.literal(" $dimension").withStyle(ChatFormatting.GRAY))
         val save = Component.literal(" [+]").withStyle {
             it.withColor(ChatFormatting.GREEN).withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id save"))
@@ -150,7 +155,8 @@ object ChatCoords {
             return null
         }
         val name = position.name ?: "${position.x}, ${position.z}"
-        val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y, position.z, true, 0)
+        // With no height given, the waypoint's is marked unknown rather than made up.
+        val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y ?: UNKNOWN_Y, position.z, position.y != null, 0)
         val said = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
         val where = Ui.dimensionName(position.dimension) ?: position.dimension
         return when {
@@ -165,7 +171,7 @@ object ChatCoords {
      * screen the click came from has had its way: for JourneyMap's own chat links (`JourneyMapChat`).
      */
     fun show(dimension: String, x: Int, z: Int) {
-        toShow = Position(null, x, UNKNOWN_Y, z, dimension)
+        toShow = Position(null, x, null, z, dimension)
     }
 
     /** Client thread, each tick: the world map opened on a position clicked in chat. */
@@ -200,12 +206,12 @@ object ChatCoords {
             "the_end", "the-end" -> Config.END
             else -> where.replace('$', ':').takeIf { ':' in it }
         } ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: return null
-        return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull() ?: UNKNOWN_Y, z, dimension)
+        return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
     }
 
     /**
      * The inside of one bracketed position: `key:value` pairs split at commas outside quotes; x and z
-     * needed, the rest optional (y as [UNKNOWN_Y], the dimension as yours), as JourneyMap reads them.
+     * needed, the rest optional (no height, the dimension as yours), as JourneyMap reads them.
      */
     private fun parse(inside: String): Position? {
         val values = HashMap<String, String>()
@@ -216,7 +222,7 @@ object ChatCoords {
         }
         val x = values["x"]?.toIntOrNull() ?: return null
         val z = values["z"]?.toIntOrNull() ?: return null
-        val y = values["y"]?.toIntOrNull() ?: UNKNOWN_Y
+        val y = values["y"]?.toIntOrNull()
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
             ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: return null
         val name = values["name"]?.trim('"', '\'')?.takeIf { it.isNotBlank() }
@@ -230,6 +236,7 @@ object ChatCoords {
     private val PATTERN = Regex("""\[((?:[^\[\]]*?)\bx\s*:\s*-?\d+(?:[^\[\]]*?))]""")
 
     /** The height written when the map does not know it, as JourneyMap reads Xaero's `~`. */
+    /** A waypoint's height where none is known, marked as not known ([ShareFormat.SharedWaypoint.yIncluded]). */
     private const val UNKNOWN_Y = 64
 
     private const val KEEP = 200

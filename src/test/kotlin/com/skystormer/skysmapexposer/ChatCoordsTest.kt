@@ -37,6 +37,18 @@ class ChatCoordsTest {
     }
 
     @Test
+    fun aHeightNotKnownIsLeftOutAndReadsBackAsNotKnown() {
+        val text = ChatCoords.format(null, 20000, null, 20000, Config.OVERWORLD)
+        assertEquals("[x:20000, z:20000, dim:minecraft:overworld]", text)
+        val position = ChatCoords.read(text)!!
+        assertEquals(20000, position.x)
+        assertNull(position.y)
+        assertEquals("~", position.shownY)
+        assertEquals(70, ChatCoords.read(ChatCoords.format("Base", 1, 70, 2, Config.OVERWORLD))!!.y)
+        assertNull(ChatCoords.read("<Sky> xaero-waypoint:Farm:F:-368:~:544:2:false:0:Internal-myserver\$creative")!!.y)
+    }
+
+    @Test
     fun nothingToRead() {
         assertNull(ChatCoords.read("just chatting about x and z"))
     }
