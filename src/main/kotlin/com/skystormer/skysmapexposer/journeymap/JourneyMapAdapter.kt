@@ -78,6 +78,12 @@ object JourneyMapAdapter : MapAdapter {
         Triple("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
         Triple("journeymap.client.cartography.render.TopoRenderer", "otherWorldTop", "the topo map of a toggled dimension will be shaded by your dimension's height"),
         Triple("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        Triple("journeymap.client.ui.fullscreen.Fullscreen", "keepPickedDimension", "changing the map's type will take another dimension's map back to yours"),
+        Triple("journeymap.client.ui.fullscreen.Fullscreen", "chatOfShown", "its Chat Position key on another dimension's map will give your dimension's scale"),
+        Triple("journeymap.client.model.map.MapState", "waypointsOfShown", "another dimension's map will lose its waypoints while you drag it"),
+        Triple("journeymap.client.event.handlers.PopupMenuEventHandler", "madeInShown", "a temporary waypoint made on another dimension's map will go into yours"),
+        Triple("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "madeInShown", "a waypoint made in its editor from another dimension's map will go into yours"),
+        Triple("journeymap.client.command.CmdShareWaypoint", "ctrlShowsOnMap", "Ctrl+click on a position in chat will add it to its pending waypoints instead of showing it"),
     )
 
     /**

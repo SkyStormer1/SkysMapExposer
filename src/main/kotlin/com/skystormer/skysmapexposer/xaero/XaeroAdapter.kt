@@ -171,6 +171,9 @@ object XaeroAdapter : MapAdapter {
             Log.warn("Could not hook Xaero's map drawing for biome highlights; picking a biome will show nothing")
         }
         if (!arrowHooked()) Log.warn("Could not hook Xaero's player arrow; it will show on another dimension's map")
+        for ((type, hook, lost) in OPTIONAL_HOOKS) {
+            if (!MapExposerClient.injected(type, hook)) Log.warn("Could not hook Xaero's {}; {}", type.substringAfterLast('.'), lost)
+        }
         if (!elementsHooked()) Log.warn("Could not hook the minimap's elements on Xaero's map; they will show on another dimension's map")
         if (MapMods.xaeroMinimap) {
             // The drawing gate is the one that has to hold; the other is only a shortcut.
@@ -182,6 +185,18 @@ object XaeroAdapter : MapAdapter {
             if (!trackerHooked()) Log.warn("Could not hook Xaero's tracked players; they will show on another dimension's map")
         }
     }
+
+    /** Hooks that may not apply to another Xaero (`require = 0`) and have no line of their own above: where, the hook, and what goes without it. */
+    private val OPTIONAL_HOOKS = listOf(
+        Triple("xaero.map.gui.GuiMap", "panelsFirst", "clicks on the map's panels will also reach Xaero's buttons under them"),
+        Triple("xaero.map.gui.GuiMap", "scrollBar", "the mouse wheel over the map bar will zoom the map instead"),
+        Triple("xaero.map.gui.GuiMap", "addMenuOptions", "this mod's lines will be missing from the map's right-click menu"),
+        Triple("xaero.map.gui.GuiMap", "beforeWidgets", "the other dimension's coordinates and the download line will not show at the top of the map"),
+        Triple("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        Triple("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
+        Triple("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
+        Triple("net.minecraft.client.gui.components.ChatComponent", "clickableCoords", "positions written in chat will not be clickable"),
+    )
 
     private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")
     private fun elementsHooked() = MapExposerClient.injected("xaero.map.mods.minimap.element.MinimapElementRendererWrapper", "hideMinimapElementsInOtherDimension")
