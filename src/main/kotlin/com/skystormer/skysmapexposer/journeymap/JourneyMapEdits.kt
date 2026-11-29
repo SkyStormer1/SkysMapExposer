@@ -518,7 +518,7 @@ internal object JourneyMapEdits {
         job.endedAt = System.currentTimeMillis()
         this.job = null
         // A copy with no regions in it would only be in the way of the next restore: gone once the cache is done with it.
-        val dropIfEmpty = { if (Backups.regionsIn(job.backups).isEmpty()) runCatching { job.backups.toFile().deleteRecursively() } }
+        val dropIfEmpty = { if (!Backups.hasCopies(job.backups)) runCatching { job.backups.toFile().deleteRecursively() } }
         val cache = job.cache
         if (cache == null) dropIfEmpty()
         else cache.close { chunks ->

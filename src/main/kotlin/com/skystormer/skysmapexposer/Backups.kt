@@ -132,6 +132,17 @@ object Backups {
         emptyList()
     }
 
+    /**
+     * Whether batch folder [batch] has anything to put back: a region's copy, or the note that a
+     * region had no file ([ABSENT]), which putting back removes. A download into new ground copies
+     * only such notes.
+     */
+    fun hasCopies(batch: Path): Boolean = try {
+        Files.isDirectory(batch) && Files.list(batch).use { files -> files.anyMatch { regionOf(it.fileName.toString().removeSuffix(ABSENT)) != null } }
+    } catch (e: Exception) {
+        true
+    }
+
     // ---- this job's batch ----
 
     /** This batch's time stamp, taken once its first copy is needed. */

@@ -44,6 +44,19 @@ class RestoreTest {
     }
 
     @Test
+    fun `a batch of only regions that had no file still has something to put back`(@TempDir root: Path) {
+        val batch = root.resolve("batch")
+        Files.createDirectories(batch)
+        Files.writeString(batch.resolve(Backups.INFO), "{}")
+        assertFalse(Backups.hasCopies(batch))
+        // JourneyMap's download into new ground: the region had no file, so undoing it removes the new one.
+        Files.writeString(batch.resolve("4,4.png" + Backups.ABSENT), "")
+        assertTrue(Backups.hasCopies(batch))
+        assertTrue(Backups.regionsIn(batch).isEmpty())
+        assertFalse(Backups.hasCopies(root.resolve("gone")))
+    }
+
+    @Test
     fun `an Overworld copy restored while viewing the Nether goes into the Overworld`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "downloaded")
