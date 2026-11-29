@@ -69,8 +69,12 @@ open class RegionJob<T>(
         try {
             find()
         } catch (e: Throwable) {
-            Log.error("$title failed", e)
-            failed("$title stopped: ${e.message ?: e.javaClass.simpleName}. The log says more.")
+            // Cancelled, or left the server, part way through a fetch: stopped as asked, not failed.
+            if (cancelled) Log.info("{} stopped part way: {}", title, e.toString())
+            else {
+                Log.error("$title failed", e)
+                failed("$title stopped: ${e.message ?: e.javaClass.simpleName}. The log says more.")
+            }
         } finally {
             finding = false
             found = true
@@ -80,12 +84,29 @@ open class RegionJob<T>(
 
     /** What [findOnBlueMap] found: BlueMap's finest tiles worth reading, and the regions over them, nearest first. */
     class Found(private val blueMap: BlueMap, private val mapId: String, val tileSize: Int, val finest: Set<Pair<Int, Int>>, val regions: List<Pair<Int, Int>>) {
-        /** How many tiles [tile] has fetched, for the log. */
+        /** How many tiles [tile] has fetched from BlueMap, for the log. */
         val fetched = AtomicInteger()
 
-        /** Finest tile ([tx], [tz]) fetched and decoded, or null where BlueMap has nothing worth reading. */
-        fun tile(tx: Int, tz: Int): BlueMapPicture.Tile? =
-            if (tx to tz in finest) blueMap.tile(mapId, 1, tx, tz)?.also { fetched.incrementAndGet() }?.let { BlueMapPicture.decode(tx, tz, tileSize, it) } else null
+        /**
+         * Tiles as BlueMap sent them, compressed, a few hundred KB each: a tile neighbouring regions
+         * need again is decoded again from here rather than fetched again. Decoded tiles are several
+         * MB each, so only a handful of those are kept, by whoever decodes them.
+         */
+        private val sent = lruMap<Pair<Int, Int>, ByteArray>(KEEP_SENT)
+
+        /** Finest tile ([tx], [tz]) fetched (once) and decoded, or null where BlueMap has nothing worth reading. */
+        fun tile(tx: Int, tz: Int): BlueMapPicture.Tile? {
+            if (tx to tz !in finest) return null
+            val key = tx to tz
+            val bytes = synchronized(sent) { sent[key] } ?: run {
+                // An empty one stands for a tile BlueMap had nothing in, so that is not asked again either.
+                val fetchedNow = blueMap.tile(mapId, 1, tx, tz) ?: NOTHING
+                fetched.incrementAndGet()
+                synchronized(sent) { sent[key] = fetchedNow }
+                fetchedNow
+            }
+            return if (bytes.isEmpty()) null else BlueMapPicture.decode(tx, tz, tileSize, bytes)
+        }
     }
 
     /**
@@ -140,6 +161,10 @@ open class RegionJob<T>(
     }
 
     companion object {
+        /** BlueMap tiles kept as sent, per job: some tens of MB at most. */
+        private const val KEEP_SENT = 96
+        private val NOTHING = ByteArray(0)
+
         /** The last job started in either map, for `/mapexposer skipped`; null after leaving a server. */
         @Volatile
         var last: RegionJob<*>? = null

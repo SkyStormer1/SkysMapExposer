@@ -130,6 +130,8 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun leave() {
         JourneyMapEdits.forget()
+        // A terrain file being saved stops, as Xaero's does: it reads this world's files.
+        JourneyMapTerrainSave.cancel()
         api?.let(JourneyMapWaypoints::forget)
         api?.removeAll(MOD_ID)
         JourneyMapPins.forget()

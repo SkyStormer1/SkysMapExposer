@@ -58,7 +58,8 @@ object MapPrep {
         gameBusy = FramePacer.game.paused
         if (startedFor !== session && dimension != null) {
             startedFor = session
-            if (Config.prepareMap) start(session, dimension)
+            if (Config.prepareMap || resume) start(session, dimension)
+            resume = false
         }
     }
 
@@ -84,11 +85,19 @@ object MapPrep {
         return true
     }
 
-    /** Leaving the server: it stops, and starts again on the next join. */
-    fun forget() {
+    /**
+     * Leaving the server: it stops, and starts again on the next join if the setting says so. With
+     * [resume], the session is only being started again (the settings saved): one running carries on
+     * with the new session.
+     */
+    fun forget(resume: Boolean = false) {
+        this.resume = resume && running
         job?.cancelled = true
         job = null
     }
+
+    /** Whether to start again with the next session, having been running when the last one was replaced. */
+    private var resume = false
 
     /**
      * One line on how it is going, e.g. "Preparing map 'world': 1,240 / 3,180 tiles (39%)", or

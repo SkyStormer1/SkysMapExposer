@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlockGuesser
+import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.ClearRules
@@ -60,6 +61,11 @@ internal object JourneyMapEdits {
     private class Job(val what: String, val session: Session?, dimension: String, val folder: Path, val backups: Path, val label: String) : RegionJob<Edit>(
         if (what.startsWith("Adding")) "$what to JourneyMap's map" else "$what of JourneyMap's map", dimension, QUEUE,
     ) {
+        /**
+         * Its own connection to BlueMap, as Xaero's download has: the session's is closed and replaced
+         * whenever the settings are saved (or `reload`, `season set`), which would stop it part way.
+         */
+        val blueMap: BlueMap? by lazy { session?.let { BlueMap(it.server.url) } }
         /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
         var cache: JourneyMapCacheWrites.Batch? = null
         var changed = 0
@@ -68,6 +74,8 @@ internal object JourneyMapEdits {
         var retriedAt = 0L
         /** Regions still waiting when it was cancelled, left as they were. */
         var leftOpen = 0
+        /** Why finding its regions stopped part way, said in its end message. */
+        @Volatile var error: String? = null
         /** Regions your map already had everywhere, skipped before fetching anything, and what BlueMap was asked, for the log. */
         @Volatile var alreadyMapped = 0
         @Volatile var onBlueMap: RegionJob.Found? = null
@@ -110,7 +118,7 @@ internal object JourneyMapEdits {
     private fun findDownload(
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
     ) {
-        val found = job.findOnBlueMap(job.session!!.blueMap, mapId, blocks) ?: return
+        val found = job.findOnBlueMap(job.blueMap!!, mapId, blocks) ?: return
         job.onBlueMap = found
         val size = found.tileSize
         job.total = found.regions.size
@@ -389,8 +397,11 @@ internal object JourneyMapEdits {
 
     // ---- running an edit ----
 
+    /** Whether a restore is still taking chunks back out of JourneyMap's chunk cache, off the client thread. */
+    @Volatile private var withdrawing = false
+
     private fun begin(name: String, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
-        if (job != null) return null
+        if (job != null || withdrawing) return null
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
         Minecraft.getInstance().player ?: return null
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
@@ -403,11 +414,19 @@ internal object JourneyMapEdits {
         return started
     }
 
-    private fun busyOrMissing(): String =
-        if (job != null) "Something is already being written into JourneyMap's map" else "JourneyMap has no map folder for this world yet"
+    private fun busyOrMissing(): String = when {
+        job != null -> "Something is already being written into JourneyMap's map"
+        withdrawing -> "A restore is still taking its chunks back out of JourneyMap's chunk cache; try again in a moment"
+        else -> "JourneyMap has no map folder for this world yet"
+    }
 
     private fun find(job: Job, thread: String, find: () -> Unit) =
-        job.findOff(thread, failed = { why -> Minecraft.getInstance().execute { say(why) } }, find = find)
+        job.findOff(thread, failed = { why -> job.error = why }, after = { closeBlueMap(job) }, find = find)
+
+    /** Closes [job]'s own connection to BlueMap, if it opened one. */
+    private fun closeBlueMap(job: Job) {
+        if (job.session != null && job.what == "Download") runCatching { job.blueMap?.close() }
+    }
 
     /** Hands [edit] to the client thread; false once cancelled. */
     private fun queue(job: Job, edit: Edit): Boolean {
@@ -435,6 +454,9 @@ internal object JourneyMapEdits {
         running.cancelled = true
         job = null
         RegionJob.last = null
+        // What was handed to the chunk cache is written, then its files let go of, and its thread ends.
+        running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
+        closeBlueMap(running)
         if (running.waiting.isNotEmpty()) Log.info("{} region(s) of JourneyMap's map were still open in JourneyMap and were not changed", running.waiting.size)
     }
 
@@ -522,10 +544,11 @@ internal object JourneyMapEdits {
         this.job = null
         job.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks) }
         val leftNote = if (job.leftOpen > 0) "; ${job.leftOpen} open in JourneyMap left as they were" else ""
-        val head = "${job.title} ${if (job.cancelled) "stopped" else "done"}: ${job.changed} region(s) changed$leftNote."
+        val head = job.error?.let { "$it ${job.changed} region(s) changed before it stopped$leftNote." }
+            ?: "${job.title} ${if (job.cancelled) "stopped" else "done"}: ${job.changed} region(s) changed$leftNote."
         // A batch with nothing in it would only be in the way of the next restore.
         if (job.changed == 0 && job.cache == null) runCatching { job.backups.toFile().deleteRecursively() }
-        Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
+        Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.onBlueMap?.let { "; ${job.alreadyMapped} regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: "")
         val restore = if (job.changed > 0) Backups.batchName(job.label)?.let(Backups::restoreButton) else null
         Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, restore))
@@ -576,7 +599,7 @@ internal object JourneyMapEdits {
      * chunk cache are taken back out. What was done and a note, or why not.
      */
     fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> {
-        if (job != null) return null to "Wait for what is being written to finish, or cancel it first"
+        if (job != null || withdrawing) return null to "Wait for what is being written to finish, or cancel it first"
         val root = Backups.backupRoot() ?: return null to "This server has no folder for copies"
         val dimension = preview.target.dimensionId
         var held = 0
@@ -598,9 +621,15 @@ internal object JourneyMapEdits {
             // The chunks the edit put in JourneyMap's chunk cache, taken back too, off the client thread.
             val ledger = JourneyMapCacheWrites.ledgerIn(preview.batch)
             if (Files.isRegularFile(ledger)) {
+                // Its files must never have two writers: no edit starts until this is done ([begin]).
+                withdrawing = true
                 background("SkysMapExposer JourneyMap cache restore") {
-                    val taken = JourneyMapCacheWrites.withdraw(dimension, ledger)
-                    if (taken > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache", taken)
+                    try {
+                        val taken = JourneyMapCacheWrites.withdraw(dimension, ledger)
+                        if (taken > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache", taken)
+                    } finally {
+                        withdrawing = false
+                    }
                 }
             }
             Log.info("Put back {} regions of {} into JourneyMap's {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)

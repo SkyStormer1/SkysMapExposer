@@ -180,8 +180,8 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         }
     }
 
-    private fun close() {
-        MapPrep.forget()
+    private fun close(restarting: Boolean) {
+        MapPrep.forget(resume = restarting)
         visits.save()
         gaps.save()
         unshowable.save()
@@ -201,7 +201,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             private set
 
         fun start(address: String?) {
-            end()
+            end(restarting = true)
             val server = Config.serverFor(address)
             if (server == null) return
             current = Session(server, folderFor(server.addresses.first()))
@@ -215,8 +215,9 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             return Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(name)
         }
 
-        fun end() {
-            current?.close()
+        /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
+        fun end(restarting: Boolean = false) {
+            current?.close(restarting)
             current = null
         }
 
