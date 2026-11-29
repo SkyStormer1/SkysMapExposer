@@ -114,7 +114,6 @@ object BlueMapDownload {
         @Volatile var error: String? = null
         // Regions Xaero was slow to load, tried once more at the end.
         val later = ArrayDeque<Active>()
-        var ticks = 0
         val tally = XaeroWriter.Tally()
         var active: Active? = null
         val saving = ArrayList<Pair<MapRegion, Long>>()
@@ -364,7 +363,7 @@ object BlueMapDownload {
                 "(${job.tally.newChunks + job.tally.replacedChunks} chunks so far)"
         }
         // Away from the map, the action bar says how it is going.
-        if (++job.ticks % 40 == 0 && Minecraft.getInstance().gui.screen() == null) Ui.say(job.message)
+        job.sayProgress(job.message)
     }
 
     private fun begin(job: Job, pending: Pending): Active = Active(pending).also { job.active = it }

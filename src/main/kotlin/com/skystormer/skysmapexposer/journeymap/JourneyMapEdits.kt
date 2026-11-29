@@ -454,6 +454,7 @@ internal object JourneyMapEdits {
                 }
             }
         }
+        status()?.let(running::sayProgress)
         if (running.found && running.ready.isEmpty() && running.waiting.isEmpty()) finish(running)
     }
 

@@ -180,6 +180,13 @@ open class RegionJob<T>(
         }
     }
 
+    private var progressTicks = 0
+
+    /** Client thread, each tick the job works: away from the map (no screen open), the action bar says [line] every 2 s. */
+    fun sayProgress(line: String) {
+        if (++progressTicks % 40 == 0 && Minecraft.getInstance().gui.screen() == null) Ui.say(line)
+    }
+
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */
     fun took(): String {
         val millis = endedAt - startedAt
