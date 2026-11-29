@@ -527,7 +527,7 @@ object BlueMapDownload {
         // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.
         val batch = Backups.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }
         batch?.let { Backups.changed(".zip", job.title.replaceFirstChar(Char::lowercase), it) }
-        // A clear offers its own [Restore] in its summary.
+        // A clear offers its own [Undo] in its summary.
         val restore = batch?.takeIf { job.summary == null || job.error != null }
         if (skipped > 0 || restore != null || job.error != null) {
             val button = restore?.let { Backups.undoButton() }
