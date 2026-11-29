@@ -192,6 +192,30 @@ object Backups {
     /** The copies there are, newest first. */
     fun names(): List<String> = backupRoot()?.let(::names).orEmpty()
 
+    /**
+     * Which map copy [name] is of, by its region files: `.zip` for Xaero's, `.png` for JourneyMap's;
+     * null for one with no regions in it.
+     */
+    fun extensionOf(root: Path, name: String): String? = try {
+        Files.list(root.resolve(name)).use { files ->
+            files.map { it.fileName.toString().removeSuffix(ABSENT) }.filter { regionOf(it) != null }.findFirst().orElse(null)
+        }?.substringAfterLast('.')?.let { ".$it" }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The newest copy of the map with region files ending [extension] (this map's), for `undo` and a plain `restore`. */
+    fun newestOf(extension: String): String? {
+        val root = backupRoot() ?: return null
+        return names(root).firstOrNull { extensionOf(root, it) == extension }
+    }
+
+    private fun mapName(extension: String?): String = when (extension) {
+        ".zip" -> "Xaero's"
+        ".png" -> "JourneyMap"
+        else -> "?"
+    }
+
     fun names(root: Path): List<String> = try {
         if (Files.notExists(root)) emptyList()
         else Files.list(root).use { entries -> entries.toList().filter { Files.isDirectory(it) }.map { it.fileName.toString() }.sortedDescending() }
@@ -310,10 +334,10 @@ object Backups {
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
             })
             .then(ClientCommands.literal("backups").executes(::list))
-            .then(ClientCommands.literal("undo").executes { restore(it, names().firstOrNull(), plain = true, confirmed = false) })
+            .then(ClientCommands.literal("undo").executes { restore(it, newest(), plain = true, confirmed = false) })
             .then(
                 ClientCommands.literal("restore")
-                    .executes { restore(it, names().firstOrNull(), plain = true, confirmed = false) }
+                    .executes { restore(it, newest(), plain = true, confirmed = false) }
                     .then(
                         ClientCommands.argument("name", StringArgumentType.string())
                             .suggests { _, builder ->
@@ -342,11 +366,16 @@ object Backups {
     fun restoreButton(name: String): Component =
         ChatButton.of("[Restore]", "/mapexposer restore $name", "Puts back your map as it was before this: /mapexposer restore $name")
 
+    /** This map's newest copy: one of the other map's would only be refused. */
+    private fun newest(): String? = MapMods.adapter?.regionExtension?.let(::newestOf)
+
     private fun list(context: CommandContext<FabricClientCommandSource>): Int {
-        val all = names()
-        if (all.isEmpty()) return Ui.reply(context, "No copies of the map yet; /mapexposer backup takes one")
+        val root = backupRoot()
+        // A copy with no regions in it has nothing to put back.
+        val all = root?.let { r -> names(r).filter { extensionOf(r, it) != null } }.orEmpty()
+        if (root == null || all.isEmpty()) return Ui.reply(context, "No copies of the map yet; /mapexposer backup takes one")
         context.source.sendFeedback(Component.literal("Copies of the map, newest first:"))
-        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it")) }
+        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it§7  (${mapName(extensionOf(root, it))})")) }
         if (all.size > 10) Ui.reply(context, "  §7and ${all.size - 10} more")
         return 1
     }

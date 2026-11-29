@@ -517,12 +517,17 @@ internal object JourneyMapEdits {
     private fun finish(job: Job) {
         job.endedAt = System.currentTimeMillis()
         this.job = null
-        job.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks) }
+        // A copy with no regions in it would only be in the way of the next restore: gone once the cache is done with it.
+        val dropIfEmpty = { if (Backups.regionsIn(job.backups).isEmpty()) runCatching { job.backups.toFile().deleteRecursively() } }
+        val cache = job.cache
+        if (cache == null) dropIfEmpty()
+        else cache.close { chunks ->
+            if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks)
+            dropIfEmpty()
+        }
         val leftNote = if (job.leftOpen > 0) "; ${job.leftOpen} open in JourneyMap left as they were" else ""
         val head = job.error?.let { "$it ${job.changed} region(s) changed before it stopped$leftNote." }
             ?: "${job.title} ${if (job.cancelled) "stopped" else "done"}: ${job.changed} region(s) changed$leftNote."
-        // A batch with nothing in it would only be in the way of the next restore.
-        if (job.changed == 0 && job.cache == null) runCatching { job.backups.toFile().deleteRecursively() }
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.fetchNote())
         val restore = if (job.changed > 0) Backups.batchName(job.label)?.let(Backups::restoreButton) else null

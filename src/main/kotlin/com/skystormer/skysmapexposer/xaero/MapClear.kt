@@ -71,6 +71,10 @@ object MapClear {
     private class Plan(val dimensionId: String, val layer: Int, val regions: List<Pair<Int, Int>>, val rule: ClearRules.Rule)
 
     private fun plan(kind: ClearRules.Kind, box: MapBorder.Box?): Pair<Plan?, String?> {
+        // Xaero builds its single-player map from the world's save, so cleared chunks would only come back.
+        if (Minecraft.getInstance().hasSingleplayerServer()) {
+            return null to "Clearing goes into Xaero's map only on a server: in single player Xaero rebuilds its map from your world's save, so what was cleared would come straight back"
+        }
         val (shown, why) = XaeroWriter.shown()
         shown ?: return null to why
         val folder = shown.folder

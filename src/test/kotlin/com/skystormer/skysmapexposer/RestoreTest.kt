@@ -84,6 +84,16 @@ class RestoreTest {
     }
 
     @Test
+    fun `a copy says which map it is of, by its region files`(@TempDir root: Path) {
+        Files.createDirectories(root.resolve("2026-11-28_10-00-00-Overworld")).also { Files.writeString(it.resolve("3_1.zip"), "x") }
+        Files.createDirectories(root.resolve("2026-11-28_11-00-00-Overworld")).also { Files.writeString(it.resolve("3,1.png.absent"), "") }
+        Files.createDirectories(root.resolve("2026-11-28_12-00-00-Overworld")).also { Files.writeString(it.resolve(Backups.INFO), "{}") }
+        assertEquals(".zip", Backups.extensionOf(root, "2026-11-28_10-00-00-Overworld"))
+        assertEquals(".png", Backups.extensionOf(root, "2026-11-28_11-00-00-Overworld"))
+        assertNull(Backups.extensionOf(root, "2026-11-28_12-00-00-Overworld"))
+    }
+
+    @Test
     fun `looking at a restore changes nothing`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "downloaded")

@@ -36,6 +36,7 @@ object SetupPrompt {
 
     /** `/mapexposer setup off`: no more "isn't set up" line for the server you are on. */
     fun decline(): String {
+        if (Minecraft.getInstance().hasSingleplayerServer()) return "There is no set-up line in single player"
         val address = MapExposerClient.addressOf(Minecraft.getInstance()) ?: return "Not on a server"
         Config.setupDeclined.add(Config.normalise(address))
         Config.save()

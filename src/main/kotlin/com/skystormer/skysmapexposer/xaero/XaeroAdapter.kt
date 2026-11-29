@@ -243,7 +243,7 @@ object XaeroAdapter : MapAdapter {
                 if (MapMods.xaeroMinimap) ", entities: ${mark(radarHooked())}, tracked players: ${mark(trackerHooked())}" else ""
         )
         val session = Session.current ?: return
-        say("Xaero region files: ${session.regionAges.count()}")
+        say(if (Minecraft.getInstance().hasSingleplayerServer()) "Xaero's map: built from your world's save (single player)" else "Xaero region files: ${session.regionAges.count()}")
         val unshowable = session.unshowable.count
         if (unshowable > 0) say("§e$unshowable region(s) Xaero has a file for but can't show are covered by BlueMap§r (the log names them)")
     }
