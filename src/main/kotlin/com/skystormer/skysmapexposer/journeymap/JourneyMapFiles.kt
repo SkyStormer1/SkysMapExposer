@@ -184,8 +184,8 @@ internal object JourneyMapFiles {
     /** JourneyMap's levels of zoomed-out copies, as its own regions invalidate them. */
     private const val MAX_LOD = 7
 
-    /** Beside a backup: there was no file before. */
-    private const val ABSENT = ".none"
+    /** Beside a backup: there was no file before, as [Backups] marks it. */
+    private const val ABSENT = com.skystormer.skysmapexposer.Backups.ABSENT
 
     private fun absentMark(backup: Path): Path = backup.resolveSibling(backup.fileName.toString() + ABSENT)
 }

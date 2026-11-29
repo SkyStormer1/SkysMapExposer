@@ -22,43 +22,54 @@ class MapBackupTest {
     }
 
     @Test
+    fun `JourneyMap's region pictures are regions too, and nothing else of its is`() {
+        assertEquals(2 to -1, Backups.regionOf("2,-1.png"))
+        assertEquals(-12 to -34, Backups.regionOf("-12,-34.png"))
+        assertNull(Backups.regionOf("2,-1.png.absent"))
+        assertNull(Backups.regionOf("journeymap-cache.txt"))
+        assertNull(Backups.regionOf("backup.json"))
+        assertNull(Backups.regionOf("2_-1.png.tmp"))
+        assertNull(Backups.regionOf("../2,-1.png"))
+    }
+
+    @Test
     fun `a region name reads back to the region it is for`() {
-        assertEquals(0 to 0, MapBackup.regionOf("0_0.zip"))
-        assertEquals(2 to -1, MapBackup.regionOf("2_-1.zip"))
-        assertEquals(-12 to -34, MapBackup.regionOf("-12_-34.zip"))
+        assertEquals(0 to 0, Backups.regionOf("0_0.zip"))
+        assertEquals(2 to -1, Backups.regionOf("2_-1.zip"))
+        assertEquals(-12 to -34, Backups.regionOf("-12_-34.zip"))
     }
 
     @Test
     fun `every region survives the round trip`() {
         for (x in intArrayOf(-4096, -1, 0, 1, 4096)) {
             for (z in intArrayOf(-4096, -1, 0, 1, 4096)) {
-                assertEquals(x to z, MapBackup.regionOf(MapBackup.regionFile(x, z)), "round trip of ${x}_$z")
+                assertEquals(x to z, Backups.regionOf(MapBackup.regionFile(x, z)), "round trip of ${x}_$z")
             }
         }
     }
 
     @Test
     fun `a name that is not a region is refused`() {
-        assertNull(MapBackup.regionOf("dimension_config.txt"))
-        assertNull(MapBackup.regionOf(".lock"))
-        assertNull(MapBackup.regionOf("0_0.xwmc"))
-        assertNull(MapBackup.regionOf("0_0.zip.absent"))
-        assertNull(MapBackup.regionOf(""))
+        assertNull(Backups.regionOf("dimension_config.txt"))
+        assertNull(Backups.regionOf(".lock"))
+        assertNull(Backups.regionOf("0_0.xwmc"))
+        assertNull(Backups.regionOf("0_0.zip.absent"))
+        assertNull(Backups.regionOf(""))
     }
 
     @Test
     fun `a name that tries to walk out of the folder is refused`() {
         // These would be copied somewhere other than Xaero's region folder if they were accepted.
-        assertNull(MapBackup.regionOf("../0_0.zip"))
-        assertNull(MapBackup.regionOf("..\\0_0.zip"))
-        assertNull(MapBackup.regionOf("/etc/0_0.zip"))
-        assertNull(MapBackup.regionOf("mods/0_0.zip"))
-        assertNull(MapBackup.regionOf("0_0.zip/../../evil.jar"))
+        assertNull(Backups.regionOf("../0_0.zip"))
+        assertNull(Backups.regionOf("..\\0_0.zip"))
+        assertNull(Backups.regionOf("/etc/0_0.zip"))
+        assertNull(Backups.regionOf("mods/0_0.zip"))
+        assertNull(Backups.regionOf("0_0.zip/../../evil.jar"))
     }
 
     @Test
     fun `a number too long to be a region is refused rather than overflowing`() {
-        assertNull(MapBackup.regionOf("999999999999_0.zip"))
-        assertNull(MapBackup.regionOf("0_999999999999.zip"))
+        assertNull(Backups.regionOf("999999999999_0.zip"))
+        assertNull(Backups.regionOf("0_999999999999.zip"))
     }
 }

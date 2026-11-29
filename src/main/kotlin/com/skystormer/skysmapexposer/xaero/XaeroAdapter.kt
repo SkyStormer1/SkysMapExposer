@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.MapBorder
@@ -154,82 +155,13 @@ object XaeroAdapter : MapAdapter {
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String? =
         TerrainFiles.add(file, id, unexploredOnly, confirmed)
 
-    /** Copies every region of the layer on screen, to retreat to. */
-    private fun backup(context: CommandContext<FabricClientCommandSource>): Int {
-        val now = MapBackup.snapshot { done ->
-            Minecraft.getInstance().player?.sendSystemMessage(Component.literal(done))
-        }
-        if (now.isNotEmpty()) Ui.reply(context, now)
-        return 1
-    }
+    override val regionExtension get() = ".zip"
 
-    private fun backups(context: CommandContext<FabricClientCommandSource>): Int {
-        val all = MapBackup.names()
-        if (all.isEmpty()) {
-            return Ui.reply(context, "No copies of the map yet; /mapexposer backup takes one")
-        }
-        context.source.sendFeedback(Component.literal("Copies of the map, newest first:"))
-        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it")) }
-        if (all.size > 10) Ui.reply(context, "  §7and ${all.size - 10} more")
-        return 1
-    }
+    override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
 
-    /**
-     * Says what putting copy [name] back would do, with a button; [confirmed], does it. [plain] is
-     * `/mapexposer restore` with no name, which never takes a copy that does not say where it came
-     * from. Xaero holds regions open, so each one restored is marked for Xaero to read the file now
-     * there when it is next on screen.
-     */
-    private fun restore(context: CommandContext<FabricClientCommandSource>, name: String?, plain: Boolean, confirmed: Boolean): Int {
-        if (name == null) {
-            context.source.sendError(Component.literal("There are no copies to put back"))
-            return 0
-        }
-        val root = MapBackup.backupRoot()
-        if (root == null) {
-            context.source.sendError(Component.literal("This server has no folder for copies"))
-            return 0
-        }
-        val (preview, why) = MapBackup.preview(root, name, plain, MapBackup.server(), MapBackup.shownTarget()) { Ui.dimensionName(it) ?: it }
-        if (preview == null) {
-            context.source.sendError(Component.literal(why!!))
-            return 0
-        }
-        val target = preview.target
-        val where = (if (target.layer == MapLayers.SURFACE) "" else "cave layer ${target.layer} of ") + "the ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId}"
-        val count = preview.regions.size
-        if (!confirmed) {
-            val notes = buildString {
-                if (preview.origin == null) append(" §eThis copy is from before 1.9.2 and does not say which map it came from; it goes into the map on screen.§r")
-                val unsaved = preview.origin?.unsaved?.size ?: 0
-                if (unsaved > 0) append(" §7$unsaved of its regions were copied without Xaero's newest exploring, which it did not save in time.§r")
-            }
-            context.source.sendFeedback(
-                Component.literal("Restore $count region${if (count == 1) "" else "s"} of $where from ${preview.created}? " +
-                    "Your current map of those regions is copied aside first.$notes  ")
-                    .append(ChatButton.of("[Restore]", "/mapexposer restore \"$name\" confirm", "Puts $name back now."))
-            )
-            return 1
-        }
-        val (restored, failed) = MapBackup.restore(preview)
-        if (restored == null) {
-            context.source.sendError(Component.literal(failed!!))
-            return 0
-        }
-        context.source.sendFeedback(
-            Component.literal("Put §b${restored.regions.size}§r regions of $where back from §b$name§r.  ")
-                .append(ChatButton.of("[Undo restore]", "/mapexposer restore \"${restored.before}\" confirm", "Puts back your map as it was just before: ${restored.before}"))
-        )
-        if (MapBackup.nearYou > 0) {
-            context.source.sendFeedback(Component.literal(
-                "§7${MapBackup.nearYou} of them are right around you, where Xaero is mapping what you see; " +
-                    "they show as put back once you move a few regions away, or after a restart"
-            ))
-        }
-        return Ui.reply(context, "§7Zoom in over them to have Xaero read them again")
-    }
+    override fun backUpWholeMap(done: (String) -> Unit): String = MapBackup.snapshot(done)
 
-    /** `clear <kind>` says what would go; `clear <kind> confirm` takes it off the map. */
+    override fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> = MapBackup.restore(preview)
 
     override fun init() {
         addToMapScreen()
@@ -297,23 +229,6 @@ object XaeroAdapter : MapAdapter {
             .then(SharedTerrain.command(TerrainFiles::save) {
                 if (TerrainFiles.cancel()) "Stopped saving the map file" else "No map file is being saved"
             })
-            .then(ClientCommands.literal("backup").executes(::backup))
-            .then(ClientCommands.literal("backups").executes(::backups))
-            .then(
-                ClientCommands.literal("restore")
-                    .executes { restore(it, MapBackup.names().firstOrNull(), plain = true, confirmed = false) }
-                    .then(
-                        ClientCommands.argument("name", StringArgumentType.string())
-                            .suggests { _, builder ->
-                                MapBackup.names().filter { it.startsWith(builder.remaining) }.forEach(builder::suggest)
-                                builder.buildFuture()
-                            }
-                            .executes { restore(it, StringArgumentType.getString(it, "name"), plain = false, confirmed = false) }
-                            .then(ClientCommands.literal("confirm").executes {
-                                restore(it, StringArgumentType.getString(it, "name"), plain = false, confirmed = true)
-                            })
-                    )
-            )
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
                 Ui.reply(it, "Open the world map where it shows black; the next frame writes what Xaero has of each region there to the log")

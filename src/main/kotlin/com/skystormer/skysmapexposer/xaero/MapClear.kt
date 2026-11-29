@@ -54,12 +54,12 @@ object MapClear {
         ) { tally ->
             if (tally.cleared == 0) "Nothing to clear: you have no ${rule.what}"
             else {
-                val batch = MapBackup.batchName(label)
+                val batch = com.skystormer.skysmapexposer.Backups.batchName(label)
                 // The action bar is gone in seconds, and the batch name is needed to undo this.
                 Minecraft.getInstance().player?.sendSystemMessage(
                     Component.literal("Cleared ${tally.cleared} chunks of ${rule.what}.  ").let { message ->
                         if (batch == null) message
-                        else message.append(ChatButton.of("[Restore]", "/mapexposer restore $batch", "Puts back what was cleared: /mapexposer restore $batch"))
+                        else message.append(com.skystormer.skysmapexposer.Backups.restoreButton(batch))
                     }
                 )
                 "Cleared ${tally.cleared} chunks of ${rule.what}" + (batch?.let { "; /mapexposer restore $it puts them back" } ?: "")
@@ -76,7 +76,7 @@ object MapClear {
         val folder = shown.folder
         val (rule, noRule) = ClearRules.of(kind, box, shown.dimensionId, shown.name) { MapBackup.age(shown.dimensionId, folder) }
         rule ?: return null to noRule
-        val all = MapBackup.regionsIn(folder)
+        val all = com.skystormer.skysmapexposer.Backups.regionsIn(folder)
         val regions = all.filter { (x, z) -> rule.mayHold(x, z) }
         Log.info("Clear of {} in the {}: {} of {} regions may hold any", kind.word, shown.name, regions.size, all.size)
         return Plan(shown.dimensionId, shown.layer, regions, rule) to null

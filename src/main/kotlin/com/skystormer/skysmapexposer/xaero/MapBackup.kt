@@ -1,140 +1,31 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.Backups
+import com.skystormer.skysmapexposer.Backups.Origin
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.MapExposerClient
-import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.SafeFiles
-import com.skystormer.skysmapexposer.Session
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import xaero.map.WorldMapSession
 import xaero.map.region.MapRegion
 import xaero.map.world.MapDimension
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /**
- * Copies of Xaero's map, kept before anything of this mod's writes over it.
- *
- * Downloading BlueMap into the map writes into Xaero's own files, which is permanent and has no
- * undo of its own: get the colours wrong, or write over somewhere you had really explored, and the
- * only way back is a copy made beforehand. So one is made beforehand, region by region ([keep]):
- * each region file is copied just before it is first written, about 150 to 400 KB each, and the
- * copy is checked before anything is written. One region can then be put back without touching
- * the rest, and a whole download's regions sit together in one folder to put back at once.
- * [snapshot] takes every region of the layer on screen at once (`/mapexposer backup`), for a line
- * to retreat to whenever you like. Copies keep their file dates, which the mod dates your map by.
- *
- * Each folder of copies has a [INFO] saying exactly where they came from ([Origin]), so they go back
- * there whatever the world map is showing. Xaero may hold newer exploring of a region than its file
- * has; it is asked to save that first ([fileIsCurrent]).
- *
- * Restoring is asked for in two steps ([preview], then [restore]), and copies aside what it is
- * about to change first, so a restore can be undone like anything else. It puts the files back and
- * then has Xaero read the regions again, because Xaero holds regions open and would otherwise carry
- * on drawing, and later saving, the copy it already had.
+ * What of [Backups] is Xaero's own: its `x_z.zip` region files; asking Xaero to save what it holds
+ * of a region in memory before the file is copied ([fileIsCurrent]); copying the whole layer on
+ * screen ([snapshot]); and having Xaero read a region again once its file is put back ([restore]),
+ * because Xaero holds regions open and would otherwise carry on drawing, and later saving, the copy
+ * it already had.
  */
 object MapBackup {
 
-    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
-    private val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-
-    /** In each folder of copies: where they came from. */
-    const val INFO = "backup.json"
-    private const val BEFORE_RESTORE = "before-restore-"
-
-    /** This batch's time stamp, taken once its first copy is needed. */
-    private var launch: String? = null
-
-    /**
-     * Regions already copied in this batch, so a region is only ever saved in its first state. A
-     * batch is one download ([forget] starts the next), or else one visit to the server.
-     */
-    private val kept = HashSet<String>()
-
-    /** Where each label's folder of this batch came from, once it has been written. */
-    private val origins = HashMap<String, Origin>()
-
-    /**
-     * Where a folder of copies came from, and so where it goes back to: the dimension, Xaero's cave
-     * layer, the exact folder of that layer's regions (multiworld folder and all), and the server.
-     */
-    class Origin(
-        val dimensionId: String,
-        val layer: Int,
-        val folder: Path,
-        /** The server's address, as [Config.normalise] writes it. */
-        val server: String,
-        val created: Long = System.currentTimeMillis(),
-        /** Regions copied while Xaero still had newer exploring of them that it did not save in time. */
-        val unsaved: Set<String> = emptySet(),
-    ) {
-        fun withUnsaved(region: String) = Origin(dimensionId, layer, folder, server, created, unsaved + region)
-
-        fun write(batch: Path) {
-            val json = JsonObject()
-            json.addProperty("dimension", dimensionId)
-            json.addProperty("layer", layer)
-            json.addProperty("folder", folder.toAbsolutePath().toString())
-            json.addProperty("server", server)
-            json.addProperty("created", created)
-            json.add("unsaved", com.google.gson.JsonArray().also { array -> unsaved.sorted().forEach(array::add) })
-            SafeFiles.writeString(batch.resolve(INFO), json.toString())
-        }
-
-        companion object {
-            /** [batch]'s origin; null for a folder from before 1.9.2, or one whose [INFO] is damaged. */
-            fun read(batch: Path): Origin? = try {
-                val file = batch.resolve(INFO)
-                if (Files.notExists(file)) null
-                else {
-                    val json = JsonParser.parseString(Files.readString(file)).asJsonObject
-                    Origin(
-                        json.get("dimension").asString, json.get("layer").asInt, Path.of(json.get("folder").asString),
-                        json.get("server").asString, json.get("created").asLong,
-                        json.getAsJsonArray("unsaved")?.map { it.asString }?.toSet().orEmpty(),
-                    )
-                }
-            } catch (e: Exception) {
-                Log.error("Could not read $INFO of $batch", e)
-                null
-            }
-        }
-    }
-
-    /** Where to restore a copy that does not say where it came from: the map on screen. */
-    class Target(val dimensionId: String, val layer: Int, val folder: Path)
-
-    /**
-     * The name a batch's folder carries for [dimension]'s cave [layer]: just the dimension for the
-     * surface.
-     */
-    fun label(dimension: String, layer: Int): String = if (layer == MapLayers.SURFACE) dimension else "$dimension$LAYER$layer"
-
-    private const val LAYER = "_cave_layer_"
-
-    /** This server's address as [Origin.server] keeps it; empty when not on one. */
-    fun server(): String = MapExposerClient.addressOf(Minecraft.getInstance())?.let(Config::normalise).orEmpty()
-
     /** The map the world map is showing, as where a copy without an [Origin] would go. */
-    fun shownTarget(): Target? = XaeroWriter.shown().first?.let { Target(it.dimensionId, it.layer, it.folder) }
-
-    /**
-     * Where this mod keeps its copies for the server you are on — also on one with no BlueMap,
-     * where a map shared in chat can still be added.
-     */
-    fun backupRoot(): Path? = (Session.current?.folder
-        ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor))?.resolve("backups")
+    fun shownTarget(): Backups.Target? = XaeroWriter.shown().first?.let { Backups.Target(it.dimensionId, it.layer, it.folder) }
 
     /** What [keep] came to. */
     sealed interface Kept {
@@ -152,13 +43,14 @@ object MapBackup {
      * deleting whatever gets written, and [restore] does that.
      */
     fun keep(origin: Origin, label: String, x: Int, z: Int): Kept {
-        val id = "${origin.folder}|${key(x, z)}"
+        val file = regionFile(x, z)
+        val id = "${origin.folder}|$file"
         if (id in kept) return Kept.Yes
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         return try {
-            val into = folderForThisLaunch(label, origin) ?: return Kept.No("this server has no folder for copies")
-            if (!current) noteUnsaved(origin, label, regionFile(x, z))
-            copyAside(origin.folder, into, regionFile(x, z))
+            val into = Backups.batchFolder(label, origin) ?: return Kept.No("this server has no folder for copies")
+            if (!current) Backups.noteUnsaved(origin, label, file)
+            Backups.copyAside(origin.folder, into, file)
             kept.add(id)
             Kept.Yes
         } catch (e: Throwable) {
@@ -167,22 +59,8 @@ object MapBackup {
         }
     }
 
-    /**
-     * Copies region file [region] from [from] into [into], keeping its date, and checks the copy;
-     * a region with no file yet is noted as absent, so restoring removes whatever is added.
-     */
-    private fun copyAside(from: Path, into: Path, region: String) {
-        Files.createDirectories(into)
-        val source = from.resolve(region)
-        if (Files.exists(source)) {
-            val copy = into.resolve(region)
-            Files.copy(source, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
-            // A copy that is not the whole file is no backup.
-            if (Files.size(copy) != Files.size(source)) throw IOException("the copy of $region came out a different size")
-        } else {
-            Files.writeString(into.resolve("$region.absent"), "")
-        }
-    }
+    /** Regions copied in this batch, as [keep] has seen them; cleared with the batch ([forget]). */
+    private val kept = HashSet<String>()
 
     // ---- Xaero's unsaved exploring ----
 
@@ -200,7 +78,7 @@ object MapBackup {
         val dimension = processor.mapWorld?.currentDimension ?: return true
         if (dimension.dimId?.identifier()?.toString() != origin.dimensionId) return true
         val region = dimension.layeredMapRegions.getLeaf(origin.layer, x, z) ?: return true
-        val id = "${origin.folder}|${key(x, z)}"
+        val id = "${origin.folder}|${regionFile(x, z)}"
         val now = System.currentTimeMillis()
         val asked = saveAsked[id]
         if (asked == null) {
@@ -225,13 +103,6 @@ object MapBackup {
         false
     }
 
-    private fun noteUnsaved(origin: Origin, label: String, region: String) {
-        val into = folderForThisLaunch(label, origin) ?: return
-        val noted = (origins[label] ?: origin).withUnsaved(region)
-        origins[label] = noted
-        runCatching { noted.write(into) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
-    }
-
     // ---- /mapexposer backup ----
 
     private class Snapshot(val origin: Origin, val name: String, val into: Path, val waiting: MutableList<Pair<Int, Int>>, val done: (String) -> Unit)
@@ -249,10 +120,10 @@ object MapBackup {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         return try {
-            val origin = Origin(shown.dimensionId, shown.layer, shown.folder, server())
-            val name = LocalDateTime.now().format(STAMP) + "-full-" + SafeFiles.name(label(shown.name, shown.layer))
-            val into = backupRoot()?.resolve(name) ?: return "This server has no folder for copies"
-            val regions = regionsIn(shown.folder)
+            val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
+            val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(shown.name, shown.layer))
+            val into = Backups.backupRoot()?.resolve(name) ?: return "This server has no folder for copies"
+            val regions = Backups.regionsIn(shown.folder)
             val waiting = regions.filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
             snapshot = Snapshot(origin, name, into, waiting, done)
             tick()
@@ -282,8 +153,8 @@ object MapBackup {
             snapshot = null
             Files.createDirectories(taking.into)
             var copied = 0
-            for ((x, z) in regionsIn(origin.folder)) {
-                copyAside(origin.folder, taking.into, regionFile(x, z))
+            for ((x, z) in Backups.regionsIn(origin.folder)) {
+                Backups.copyAside(origin.folder, taking.into, regionFile(x, z))
                 copied++
             }
             origin.write(taking.into)
@@ -296,134 +167,28 @@ object MapBackup {
         }
     }
 
-    /** The regions Xaero has a file for in [folder]. */
-    fun regionsIn(folder: Path): List<Pair<Int, Int>> = try {
-        if (Files.notExists(folder)) emptyList()
-        else Files.list(folder).use { files -> files.toList().filter(Files::isRegularFile).mapNotNull { regionOf(it.fileName.toString()) } }
-    } catch (e: Exception) {
-        Log.error("Could not list the map's regions in $folder", e)
-        emptyList()
-    }
-
     // ---- restoring ----
 
-    /** The copies there are, newest first. */
-    fun names(): List<String> = backupRoot()?.let(::names).orEmpty()
-
-    fun names(root: Path): List<String> = try {
-        if (Files.notExists(root)) emptyList()
-        else Files.list(root).use { entries -> entries.toList().filter { Files.isDirectory(it) }.map { it.fileName.toString() }.sortedDescending() }
-    } catch (e: Exception) {
-        emptyList()
-    }
-
-    /** What restoring copy [name] would do: which regions go back, where to. */
-    class Preview(
-        val name: String,
-        val batch: Path,
-        /** Null for a copy from before 1.9.2, which goes into the map on screen. */
-        val origin: Origin?,
-        val target: Target,
-        /** Region files, and `.absent` notes of regions that had no file. */
-        val regions: List<String>,
-    ) {
-        val created: String get() = origin?.created?.let { SHOWN.format(LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault())) }
-            ?: name.take(16).replace('_', ' ').let { if (it.length == 16) it.substring(0, 13) + ":" + it.substring(14) else name }
-    }
-
-    /**
-     * What restoring copy [name] out of [root] would do, or why it cannot be done. [plain] is a
-     * `/mapexposer restore` with no name, which never takes a copy that does not say where it came
-     * from; [server] is the server you are on, and [shown] the map on screen.
-     */
-    fun preview(root: Path, name: String, plain: Boolean, server: String, shown: Target?, nameOf: (String) -> String = { it }): Pair<Preview?, String?> {
-        val batch = root.resolve(name)
-        // A name is one of ours or it is nothing: no walking out of the folder with it.
-        if (batch.normalize().parent != root.normalize() || !Files.isDirectory(batch)) return null to "No copy called '$name'; /mapexposer backups lists them"
-        val origin = Origin.read(batch)
-        val target = if (origin == null) {
-            if (plain) {
-                return null to "The newest copy, $name, is from before Sky's Map Exposer 1.9.2 and does not say which map it came from. " +
-                    "/mapexposer restore $name puts it into the map on screen"
-            }
-            Target(shown?.dimensionId ?: return null to "Open the world map on the map this copy is for first", shown.layer, shown.folder)
-        } else {
-            if (origin.server != server) return null to "That copy is of another server (${origin.server}); join it there to put it back"
-            if (!Files.isDirectory(origin.folder)) return null to "The map folder that copy came from is gone: ${origin.folder}"
-            Target(origin.dimensionId, origin.layer, origin.folder)
-        }
-        val regions = try {
-            Files.list(batch).use { entries ->
-                entries.toList().map { it.fileName.toString() }.filter { regionOf(it.removeSuffix(".absent")) != null }.sorted()
-            }
-        } catch (e: Exception) {
-            Log.error("Could not read the copy '$name'", e)
-            return null to "Could not read the copy '$name'; the log says why"
-        }
-        if (regions.isEmpty()) return null to "The copy '$name' has no regions in it"
-        if (origin == null) Log.warn("Restoring '{}', which does not say where it came from, into the {}", name, nameOf(target.dimensionId))
-        return Preview(name, batch, origin, target, regions) to null
-    }
-
-    /** What [putBack] did: the regions put back, and the copy of what they were before. */
-    class Restored(val regions: List<Pair<Int, Int>>, val before: String)
-
-    /**
-     * Puts [preview]'s regions back, keeping their file dates, after copying what is there now into
-     * a new folder of [root] (with its own [INFO]) to undo it with. Nothing is changed if that copy
-     * cannot be made.
-     */
-    fun putBack(root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now()): Restored {
-        val target = preview.target
-        val label = preview.name.removeRange(0, minOf(preview.name.length, 20)).removePrefix("full-").let {
-            var rest = it
-            while (rest.startsWith(BEFORE_RESTORE)) rest = rest.removePrefix(BEFORE_RESTORE)
-            rest.ifEmpty { "map" }
-        }
-        var before = "${now.format(STAMP)}-$BEFORE_RESTORE$label"
-        var n = 2
-        while (Files.exists(root.resolve(before))) before = "${now.format(STAMP)}-$BEFORE_RESTORE$label-${n++}"
-        val aside = root.resolve(before)
-        val files = preview.regions.map { it.removeSuffix(".absent") }
-        try {
-            for (region in files) copyAside(target.folder, aside, region)
-            Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
-                .write(aside)
-        } catch (e: Throwable) {
-            throw IOException("could not copy your map aside before restoring (${e.message}), so nothing was changed", e)
-        }
-        val restored = ArrayList<Pair<Int, Int>>()
-        for (entry in preview.regions) {
-            val region = entry.removeSuffix(".absent")
-            if (entry.endsWith(".absent")) Files.deleteIfExists(target.folder.resolve(region))
-            else Files.copy(preview.batch.resolve(entry), target.folder.resolve(region), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
-            forgetPicture(target.folder, region.removeSuffix(".zip"))
-            regionOf(region)?.let(restored::add)
-        }
-        return Restored(restored, before)
-    }
-
-    /**
-     * Regions the last [restore] put back right around you, which Xaero keeps writing what you see
-     * into and does not read again until you move away or restart.
-     */
-    var nearYou = 0
-        private set
-
-    /** Whether region ([regionX], [regionZ]) comes within [reach] blocks of block ([x], [z]), at its nearest edge. */
-    internal fun reaches(x: Int, z: Int, regionX: Int, regionZ: Int, reach: Int): Boolean {
-        val dx = maxOf(regionX * 512 - x, 0, x - (regionX * 512 + 511))
-        val dz = maxOf(regionZ * 512 - z, 0, z - (regionZ * 512 + 511))
+    /** Whether region ([x], [z]) comes within [reach] blocks of block ([px], [pz]), at its nearest edge. */
+    internal fun reaches(px: Int, pz: Int, regionX: Int, regionZ: Int, reach: Int): Boolean {
+        val dx = maxOf(regionX * 512 - px, 0, px - (regionX * 512 + 511))
+        val dz = maxOf(regionZ * 512 - pz, 0, pz - (regionZ * 512 + 511))
         return dx <= reach && dz <= reach
     }
 
-    /** Restores [preview] and has Xaero read its regions again. Returns what was done, or why not. */
-    fun restore(preview: Preview): Pair<Restored?, String?> {
+    /**
+     * Restores [preview] and has Xaero read its regions again. Returns what was done, and a note on
+     * regions around you; or why not.
+     */
+    fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> {
         if (BlueMapDownload.running) return null to "Something is being written into your map; wait for it to finish, or cancel it, first"
-        val root = backupRoot() ?: return null to "This server has no folder for copies"
+        val root = Backups.backupRoot() ?: return null to "This server has no folder for copies"
         return try {
-            val restored = putBack(root, preview, server())
-            nearYou = 0
+            val restored = Backups.putBack(root, preview, Backups.server()) { batch, target, entry ->
+                Backups.putBackFile(batch, target, entry)
+                forgetPicture(target, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
+            }
+            var nearYou = 0
             val minecraft = Minecraft.getInstance()
             val player = minecraft.player
             val here = minecraft.level?.dimension()?.identifier()?.toString() == preview.target.dimensionId
@@ -435,7 +200,11 @@ object MapBackup {
                 if (here && player != null && reaches(player.blockX, player.blockZ, x, z, reach)) nearYou++
             }
             Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
-            restored to null
+            restored to (
+                (if (nearYou > 0) "$nearYou of them are right around you, where Xaero is mapping what you see; " +
+                    "they show as put back once you move a few regions away, or after a restart. " else "") +
+                    "Zoom in over them to have Xaero read them again"
+                )
         } catch (e: Throwable) {
             Log.error("Could not put the copy '${preview.name}' back", e)
             null to "Could not put the copy back: ${e.message ?: e.javaClass.simpleName}. The log says more."
@@ -488,9 +257,8 @@ object MapBackup {
 
     /** Starts a new batch: the next write to any region copies it again, into a new folder. */
     fun forget() {
-        launch = null
+        Backups.forget()
         kept.clear()
-        origins.clear()
         saveAsked.clear()
     }
 
@@ -501,37 +269,8 @@ object MapBackup {
     }
 
     /** Season dates for [dimensionId]'s map, whose regions (of the layer being read or written) are in [folder] ([MapAge]). */
-    fun age(dimensionId: String, folder: Path): com.skystormer.skysmapexposer.MapAge? =
-        com.skystormer.skysmapexposer.MapAge.of(dimensionId) { x, z -> folder.resolve(regionFile(x, z)) }
+    fun age(dimensionId: String, folder: Path): MapAge? = MapAge.of(dimensionId) { x, z -> folder.resolve(regionFile(x, z)) }
 
     /** `0_-2.zip` for region 0, -2 — the name Xaero uses. */
     fun regionFile(x: Int, z: Int): String = "${x}_$z.zip"
-
-    /** The region a file name is for, or null if it is not one. */
-    fun regionOf(fileName: String): Pair<Int, Int>? {
-        val match = REGION.matchEntire(fileName) ?: return null
-        val x = match.groupValues[1].toIntOrNull() ?: return null
-        val z = match.groupValues[2].toIntOrNull() ?: return null
-        return x to z
-    }
-
-    private val REGION = Regex("""(-?\d{1,8})_(-?\d{1,8})\.zip""")
-
-    private fun key(x: Int, z: Int) = "${x}_$z"
-
-    /** The name of this batch's copies for [label], to put them back with; null if none were made. */
-    fun batchName(label: String): String? = launch?.let { "$it-${SafeFiles.name(label)}" }
-
-    /** This batch's folder for [label], made with its [INFO] the first time. */
-    private fun folderForThisLaunch(label: String, origin: Origin): Path? {
-        val root = backupRoot() ?: return null
-        if (launch == null) launch = LocalDateTime.now().format(STAMP)
-        val folder = root.resolve(batchName(label)!!)
-        if (label !in origins) {
-            Files.createDirectories(folder)
-            origin.write(folder)
-            origins[label] = origin
-        }
-        return folder
-    }
 }

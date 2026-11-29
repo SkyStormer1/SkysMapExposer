@@ -156,13 +156,20 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.tick(api)
     }
 
+    override val regionExtension get() = ".png"
+
+    override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapEdits.backupTarget()
+
+    override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapEdits.backUpWholeMap()
+
+    override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview) = JourneyMapEdits.restore(preview)
+
     override fun clearPreview(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
 
     override fun clear(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
         JourneyMapEdits.clear(kind, box, previewed)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
-        root.then(ClientCommands.literal("undo").executes { Ui.reply(it, JourneyMapEdits.undo()) })
         root.then(biomeCommand())
         // The same as Xaero's: the chunks between two block positions, from the map shown.
         root.then(SharedTerrain.command({ area, confirmed ->

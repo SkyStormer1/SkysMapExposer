@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlueMap
@@ -131,8 +132,8 @@ object BlueMapDownload {
         @Volatile var alreadyMapped = 0
         @Volatile var onBlueMap: RegionJob.Found? = null
         /** Where its copies come from and go back to, and the name of their folder. */
-        val origin = MapBackup.Origin(dimensionId, layer, folder, MapBackup.server())
-        val label = MapBackup.label(name, layer)
+        val origin = Backups.Origin(dimensionId, layer, folder, Backups.server())
+        val label = Backups.label(name, layer)
     }
 
     @Volatile
@@ -551,11 +552,11 @@ object BlueMapDownload {
         )
         Ui.say(job.message)
         // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.
-        val batch = MapBackup.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }
+        val batch = Backups.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }
         // A clear offers its own [Restore] in its summary.
         val restore = batch?.takeIf { job.summary == null || job.error != null }
         if (skipped > 0 || restore != null || job.error != null) {
-            val button = restore?.let { ChatButton.of("[Restore]", "/mapexposer restore $it", "Puts back your map as it was before this: /mapexposer restore $it") }
+            val button = restore?.let(Backups::restoreButton)
             Minecraft.getInstance().player?.sendSystemMessage(job.endLine(if (job.error != null) job.message else head, button))
         }
     }

@@ -94,6 +94,18 @@ interface MapAdapter {
     /** Stops a running download; false if none was running. */
     fun cancelDownload(): Boolean = false
 
+    /** The ending of this map's region files (`.zip`, `.png`), so a copy of another map's is never put back into it ([Backups]). */
+    val regionExtension: String get() = ""
+
+    /** The map on screen, where a copy that does not say where it came from goes ([Backups]); null if none. */
+    fun backupTarget(): Backups.Target? = null
+
+    /** Copies the whole map on screen ([Backups]); [done] is told the outcome. What to say now. */
+    fun backUpWholeMap(done: (String) -> Unit): String = "This map can't be copied"
+
+    /** Puts copy [preview] back into this map and has it read the regions again: what was done and a note, or why not. */
+    fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> = null to "This map can't be restored"
+
     /** What clearing [kind] would take off this map, with a button to go ahead ([ClearRules.command]); or why it can't. */
     fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): net.minecraft.network.chat.Component =
         net.minecraft.network.chat.Component.literal("This map can't be cleared")

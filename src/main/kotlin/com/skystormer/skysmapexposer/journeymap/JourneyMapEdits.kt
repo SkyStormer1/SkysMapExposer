@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlockGuesser
@@ -27,7 +28,6 @@ import net.minecraft.network.chat.Component
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * Changing JourneyMap's own map ([JourneyMapFiles]), as Download and Clear change Xaero's, in the
@@ -39,8 +39,8 @@ import java.time.format.DateTimeFormatter
  *  - a shared map file ([addShared]), coloured as JourneyMap colours its own ([JourneyMapShared]).
  *
  * All run the same way ([RegionJob], as Xaero's do). Regions are found off the client thread and
- * changed on it, one a tick. Each is copied aside into this edit's own backup folder before it
- * changes, and [undo] puts the last edit back. A region JourneyMap holds in memory, and that this
+ * changed on it, one a tick. Each is copied aside into this edit's own batch of copies ([Backups])
+ * before it changes, which `/mapexposer restore` puts back ([restore]), as on Xaero's map. A region JourneyMap holds in memory, and that this
  * JourneyMap won't let be changed there, is not written (it would write its own over it): it waits
  * until JourneyMap lets go, and the edit isn't over until it has, as Xaero's waits for its regions
  * to load and save, so a second edit can never start under it.
@@ -56,8 +56,8 @@ internal object JourneyMapEdits {
      */
     private class Edit(val regionX: Int, val regionZ: Int, val cache: ((IntArray) -> Unit)? = null, val apply: (IntArray, Path) -> Boolean)
 
-    /** [what] is "Download", "Clear" or "Adding Sam's map", which the title is made from. */
-    private class Job(val what: String, val session: Session?, dimension: String, val folder: Path, val backups: Path) : RegionJob<Edit>(
+    /** [what] is "Download", "Clear" or "Adding Sam's map", which the title is made from. [label] names its batch of copies. */
+    private class Job(val what: String, val session: Session?, dimension: String, val folder: Path, val backups: Path, val label: String) : RegionJob<Edit>(
         if (what.startsWith("Adding")) "$what to JourneyMap's map" else "$what of JourneyMap's map", dimension, QUEUE,
     ) {
         /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
@@ -74,9 +74,6 @@ internal object JourneyMapEdits {
     }
 
     private var job: Job? = null
-
-    /** The last edit's backup folder, for [undo]. */
-    private var lastBackups: Path? = null
 
     val running: Boolean get() = job != null
 
@@ -338,7 +335,7 @@ internal object JourneyMapEdits {
         if (regions.isEmpty()) return Component.literal(rule.nothing)
         val command = ClearRules.confirmCommand(kind, box, dimension, MapLayers.SURFACE)
         return Component.literal("Clear ${rule.what} from JourneyMap's map? ${rule.shape?.let { "Border used: $it. " } ?: ""}" +
-            "Up to ${regions.size} regions are looked at; each is copied aside first, and /mapexposer undo puts it back.  ")
+            "Up to ${regions.size} regions are looked at; each is copied aside first, so /mapexposer restore can put it back.  ")
             .append(ChatButton.of("[Clear]", command, "Takes it off JourneyMap's map now."))
     }
 
@@ -396,16 +393,13 @@ internal object JourneyMapEdits {
         if (job != null) return null
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
         Minecraft.getInstance().player ?: return null
-        val root = serverFolder() ?: return null
-        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
-        val backups = root.resolve("journeymap-backups").resolve(stamp).resolve(SafeFiles.name(dimension))
-        Files.createDirectories(backups)
-        // Where these backups go back to, so they are never put into another world's map.
-        SafeFiles.writeString(backups.resolve(ORIGIN), folder.toAbsolutePath().toString())
-        val started = Job(name, session, dimension, folder, backups)
+        // Each edit's copies go into a batch of their own, so it can be put back in one go.
+        Backups.forget()
+        val label = Backups.label(Ui.dimensionName(dimension) ?: dimension, MapLayers.SURFACE)
+        val backups = Backups.batchFolder(label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server())) ?: return null
+        val started = Job(name, session, dimension, folder, backups, label)
         if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(backups))
         job = started
-        lastBackups = backups
         return started
     }
 
@@ -529,74 +523,91 @@ internal object JourneyMapEdits {
         job.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks) }
         val leftNote = if (job.leftOpen > 0) "; ${job.leftOpen} open in JourneyMap left as they were" else ""
         val head = "${job.title} ${if (job.cancelled) "stopped" else "done"}: ${job.changed} region(s) changed$leftNote."
+        // A batch with nothing in it would only be in the way of the next restore.
+        if (job.changed == 0 && job.cache == null) runCatching { job.backups.toFile().deleteRecursively() }
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.onBlueMap?.let { "; ${job.alreadyMapped} regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: "")
-        val undo = if (job.changed > 0) ChatButton.of("[Undo]", "/mapexposer undo", "Puts the regions back as they were before this.") else null
-        Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, undo))
+        val restore = if (job.changed > 0) Backups.batchName(job.label)?.let(Backups::restoreButton) else null
+        Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, restore))
+    }
+
+    /** The map you are in, where a copy that does not say where it came from goes. */
+    fun backupTarget(): Backups.Target? {
+        val dimension = here() ?: return null
+        return Backups.Target(dimension, MapLayers.SURFACE, JourneyMapFiles.dayFolder(dimension) ?: return null)
     }
 
     /**
-     * Puts the regions of the last download or clear back, from its backups, into the map they came
-     * from (refused if that is not this world's). Regions JourneyMap holds are left for another try.
+     * Copies a region of JourneyMap's map as it is now: the picture JourneyMap holds in memory, which
+     * may be newer than its file, else the file.
      */
-    fun undo(): String {
-        if (job != null) return "Wait for what is being written to finish, or cancel it first"
-        val dimension = here() ?: return "Not in a world"
-        // The last edit this game, or else the newest one kept on disk for this dimension.
-        val backups = lastBackups ?: newestBackups(dimension) ?: return "Nothing to undo on JourneyMap's map"
-        val origin = runCatching { Files.readString(backups.resolve(ORIGIN)).trim() }.getOrNull() ?: return "Those backups are gone"
-        val folder = JourneyMapFiles.dayFolder(dimension)
-        if (folder == null || folder.toAbsolutePath().toString() != origin) return "That was in another world or dimension; go back there to undo it"
-        var restored = 0
-        var held = 0
-        Files.list(backups).use { files ->
-            for (backup in files.toList()) {
-                val name = backup.fileName.toString().removeSuffix(".none")
-                val match = REGION_FILE.matchEntire(name) ?: continue
-                val (rx, rz) = match.destructured.toList().map(String::toInt)
-                // Open in JourneyMap with its day picture: put back in its memory, as a download changes
-                // it. Held without its day picture, nothing of JourneyMap's is saved over the file, so
-                // the file is put back, as a download writes it then.
-                val holder = if (JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz) else null
-                if (holder != null) {
-                    val pixels = JourneyMapFiles.backupPixels(backups.resolve(name))
-                    if (pixels != null && JourneyMapFiles.replaceHeld(holder, pixels)) {
-                        restored++
-                        JourneyMapTerrain.changed(dimension, rx, rz)
-                    } else {
-                        held++
-                    }
-                    continue
-                }
-                val file = JourneyMapFiles.regionFile(folder, rx, rz)
-                if (JourneyMapFiles.restore(file, backups.resolve(name))) {
-                    restored++
-                    JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(file))
-                    JourneyMapTerrain.changed(dimension, rx, rz)
-                }
-            }
-        }
-        // The chunks it put in JourneyMap's chunk cache, taken back too, off the client thread.
-        val ledger = JourneyMapCacheWrites.ledgerIn(backups)
-        if (Files.isRegularFile(ledger)) {
-            background("SkysMapExposer JourneyMap cache undo") {
-                val taken = JourneyMapCacheWrites.withdraw(dimension, ledger)
-                if (taken > 0) Log.info("Undo: took {} chunks back out of JourneyMap's chunk cache", taken)
-            }
-        }
-        if (held == 0) lastBackups = null.also { runCatching { Files.delete(backups.resolve(ORIGIN)) } }
-        return "Put back $restored region(s) of JourneyMap's map" +
-            (if (held > 0) "; $held are open in JourneyMap, so move away from them and undo again" else "") + "."
+    private fun copyNow(dimension: String, from: Path, into: Path, region: String) {
+        val (rx, rz) = Backups.regionOf(region) ?: return Backups.copyAside(from, into, region)
+        val holder = if (JourneyMapFiles.held(from.parent, rx, rz)) JourneyMapFiles.heldDay(from.parent, dimension, rx, rz) else null
+        val pixels = holder?.let(JourneyMapFiles::pixelsOf) ?: return Backups.copyAside(from, into, region)
+        Files.createDirectories(into)
+        JourneyMapFiles.write(into.resolve(region), pixels)
     }
 
-    /** The newest backup folder of [dimension] on this server, from an earlier game. */
-    private fun newestBackups(dimension: String): Path? {
-        val root = serverFolder()?.resolve("journeymap-backups") ?: return null
-        if (!Files.isDirectory(root)) return null
-        return Files.list(root).use { stamps ->
-            stamps.toList().sortedByDescending { it.fileName.toString() }
-                .map { it.resolve(SafeFiles.name(dimension)) }
-                .firstOrNull { Files.exists(it.resolve(ORIGIN)) }
+    /** Copies JourneyMap's whole day map of the dimension you are in (`/mapexposer backup`). What to say. */
+    fun backUpWholeMap(): String {
+        val target = backupTarget() ?: return "JourneyMap has no map folder for this world yet"
+        val root = Backups.backupRoot() ?: return "This server has no folder for copies"
+        val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
+        return try {
+            val into = root.resolve(name)
+            Files.createDirectories(into)
+            var copied = 0
+            for ((rx, rz) in Backups.regionsIn(target.folder)) {
+                copyNow(target.dimensionId, target.folder, into, JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString())
+                copied++
+            }
+            Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server()).write(into)
+            "Copied $copied regions of JourneyMap's ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId} map as $name"
+        } catch (e: Exception) {
+            Log.error("Could not copy JourneyMap's map", e)
+            "Could not copy the map; the log says why"
+        }
+    }
+
+    /**
+     * Puts copy [preview] back into JourneyMap's map: a region JourneyMap holds in memory is put back
+     * there, as a download changes it, the rest as files; and the chunks the edit put in JourneyMap's
+     * chunk cache are taken back out. What was done and a note, or why not.
+     */
+    fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> {
+        if (job != null) return null to "Wait for what is being written to finish, or cancel it first"
+        val root = Backups.backupRoot() ?: return null to "This server has no folder for copies"
+        val dimension = preview.target.dimensionId
+        var held = 0
+        return try {
+            val restored = Backups.putBack(root, preview, Backups.server(), current = { from, into, region -> copyNow(dimension, from, into, region) }) { batch, folder, entry ->
+                val region = entry.removeSuffix(Backups.ABSENT)
+                val (rx, rz) = Backups.regionOf(region) ?: return@putBack
+                Backups.putBackFile(batch, folder, entry)
+                val holder = if (JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz) else null
+                if (holder != null) {
+                    // Held with its day picture: what JourneyMap holds would be saved over the file.
+                    val pixels = if (entry.endsWith(Backups.ABSENT)) IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) else JourneyMapFiles.read(batch.resolve(entry))
+                    if (pixels == null || !JourneyMapFiles.replaceHeld(holder, pixels)) held++
+                } else {
+                    JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(folder.resolve(region)))
+                }
+                JourneyMapTerrain.changed(dimension, rx, rz)
+            }
+            // The chunks the edit put in JourneyMap's chunk cache, taken back too, off the client thread.
+            val ledger = JourneyMapCacheWrites.ledgerIn(preview.batch)
+            if (Files.isRegularFile(ledger)) {
+                background("SkysMapExposer JourneyMap cache restore") {
+                    val taken = JourneyMapCacheWrites.withdraw(dimension, ledger)
+                    if (taken > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache", taken)
+                }
+            }
+            Log.info("Put back {} regions of {} into JourneyMap's {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
+            restored to (if (held > 0) "$held are open in JourneyMap, which would not take them back; move away from them and restore again" else null)
+        } catch (e: Throwable) {
+            Log.error("Could not put the copy '${preview.name}' back", e)
+            null to "Could not put the copy back: ${e.message ?: e.javaClass.simpleName}. The log says more."
         }
     }
 
@@ -610,7 +621,6 @@ internal object JourneyMapEdits {
 
     private val REGION_FILE = Regex("""(-?\d{1,7}),(-?\d{1,7})\.png""")
     private const val CHUNKS = JourneyMapFiles.REGION / 16
-    private const val ORIGIN = "origin.txt"
     private const val UNREADABLE = "JourneyMap's file of it couldn't be read; the log says why"
     private const val QUEUE = 4
     private const val KEEP_TILES = 8
