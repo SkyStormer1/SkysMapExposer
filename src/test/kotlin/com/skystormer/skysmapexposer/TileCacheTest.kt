@@ -362,20 +362,46 @@ class TileCacheTest {
     }
 
     @Test
-    fun `slow frames halve uploads and pause background work, fast ones bring them back`() {
+    fun `slow frames pause background work, fast ones bring it back`() {
         var clock = 1L
         val pacer = FramePacer(clock = { clock }, freeHeap = { 0.5 })
         repeat(60) { clock += 40_000_000L; pacer.frame() } // 25 fps for 2.4 s
         assertTrue(pacer.slow && pacer.paused)
-        assertTrue(pacer.uploads <= 2, "${pacer.uploads}")
         repeat(600) { clock += 10_000_000L; pacer.frame() } // 100 fps for 6 s
         assertFalse(pacer.paused)
-        assertEquals(FramePacer.MAX_UPLOADS, pacer.uploads)
 
         // Two maps drawn in one frame count once.
         val twice = FramePacer(clock = { clock }, freeHeap = { 0.5 })
         repeat(200) { clock += 15_000_000L; twice.frame(); clock += 100_000L; twice.frame() }
         assertFalse(twice.slow)
+    }
+
+    @Test
+    fun `a map frame uploads and builds masks until its time is up, at least one of each`() {
+        var clock = 0L
+        // Each upload or mask takes 1.5 ms: three fit in the world map's 4 ms.
+        val world = Backfill.Budget(clock = { clock })
+        var uploads = 0
+        while (world.upload()) { uploads++; clock += 1_500_000L }
+        assertEquals(3, uploads)
+        clock = 0L
+        val worldMasks = Backfill.Budget(clock = { clock })
+        var masks = 0
+        while (worldMasks.mask()) { masks++; clock += 1_500_000L }
+        assertEquals(3, masks)
+
+        // However slow, one of each still goes in, so a struggling game still fills in.
+        clock = 0L
+        val slow = Backfill.Budget(Backfill.Budget.MINIMAP_SLICE_NS, clock = { clock })
+        assertTrue(slow.upload()); clock += 50_000_000L
+        assertFalse(slow.upload())
+        assertTrue(slow.mask())
+        assertFalse(slow.mask())
+
+        // Quick ones stop at the most allowed, however much time is left.
+        val quick = Backfill.Budget(maxUploads = 4, maxMasks = 2, clock = { 0L })
+        assertEquals(4, generateSequence { quick.upload().takeIf { it } }.count())
+        assertEquals(2, generateSequence { quick.mask().takeIf { it } }.count())
     }
 
     @Test

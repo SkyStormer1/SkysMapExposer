@@ -180,8 +180,7 @@ object Backfill {
             var mask = tile.mask
             val maskStale = mask == null || mask.contentMinute != tile.contentMinute ||
                 System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
-            if (maskStale && budget.masks > 0) {
-                budget.masks--
+            if (maskStale && budget.mask()) {
                 mask = buildMask(tile, originX, originZ, target, mapProcessor, now)
                 tile.mask = mask
             }
@@ -189,8 +188,7 @@ object Backfill {
             gaps += mask.xaeroGaps
             if (mask.count == 0) continue
 
-            val mayUpload = session.tiles.hasUploadWaiting(tile, factor) && budget.uploads > 0
-            if (mayUpload) budget.uploads--
+            val mayUpload = session.tiles.hasUploadWaiting(tile, factor) && budget.upload()
             val texture = session.tiles.textureOf(tile, factor, mayUpload)
             if (texture == null) { standInFor(); continue }
             tile.standIn = null
@@ -229,8 +227,7 @@ object Backfill {
             session.tiles.requestFactor(coarse, 1)
             var mask = fine.standIn
             val stale = mask == null || fine.standInLod != lod || System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
-            if (stale && budget.masks > 0) {
-                budget.masks--
+            if (stale && budget.mask()) {
                 mask = buildStandInMask(coarse, coarseX * span, coarseZ * span, layout.blocksPerPixel(lod), originX, originZ, layout.tileSize, target, mapProcessor)
                 fine.standIn = mask
                 fine.standInLod = lod
@@ -243,8 +240,7 @@ object Backfill {
             if (mask.count == 0) return false // Xaero has all of it: nothing to wait for
             loading.add(originX)
             loading.add(originZ)
-            val mayUpload = session.tiles.hasUploadWaiting(coarse, 1) && budget.uploads > 0
-            if (mayUpload) budget.uploads--
+            val mayUpload = session.tiles.hasUploadWaiting(coarse, 1) && budget.upload()
             val texture = session.tiles.textureOf(coarse, 1, mayUpload) ?: return false
             pieces.add(Piece(texture, mask, coarseX * span, coarseZ * span, span))
             return true
@@ -280,10 +276,39 @@ object Backfill {
     }
 
     /**
-     * Uploads and mask builds allowed per frame, shared by the world map and the minimap. Uploads
-     * are fewer while frames are slow ([FramePacer]).
+     * The game-thread time one frame of a map may spend on texture uploads and mask builds, as
+     * JourneyMap's terrain has its slice: once [sliceNanos] have gone by since it was made the rest
+     * wait for the next frame, though at least one of each goes in so a slow game still fills in.
+     * Never more than [maxUploads] and [maxMasks] a frame, since an upload's cost on the graphics
+     * card comes later than the call that starts it.
      */
-    class Budget(var uploads: Int = FramePacer.game.uploads, var masks: Int = 8)
+    class Budget(
+        private val sliceNanos: Long = WORLD_MAP_SLICE_NS,
+        private val maxUploads: Int = 8,
+        private val maxMasks: Int = 8,
+        private val clock: () -> Long = System::nanoTime,
+    ) {
+        private val started = clock()
+        var uploads = 0
+            private set
+        var masks = 0
+            private set
+
+        private fun inTime() = clock() - started < sliceNanos
+
+        /** Whether one more texture may go up this frame; counts it if so. */
+        fun upload(): Boolean = (uploads < maxUploads && (uploads == 0 || inTime())).also { if (it) uploads++ }
+
+        /** Whether one more mask may be built this frame; counts it if so. */
+        fun mask(): Boolean = (masks < maxMasks && (masks == 0 || inTime())).also { if (it) masks++ }
+
+        companion object {
+            /** The world map: as long as JourneyMap's terrain gets. */
+            const val WORLD_MAP_SLICE_NS = 4_000_000L
+            /** The minimap is drawn all through play, so it gets less. */
+            const val MINIMAP_SLICE_NS = 1_000_000L
+        }
+    }
 
     /** Divisors of the tile size, so a shrunk tile is still a whole number of pixels across. */
     fun factorFor(tileSize: Int, blocksPerPixel: Float): Int =

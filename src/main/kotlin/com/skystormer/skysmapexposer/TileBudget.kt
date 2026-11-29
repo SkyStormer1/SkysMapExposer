@@ -52,18 +52,16 @@ object Eviction {
 }
 
 /**
- * Keeps the game's frame rate ahead of the overlay. A rolling average of frame time: while frames
- * are slow (over [SLOW_NANOS], about 40 fps) the textures uploaded per frame are halved, down to
- * one, and background work is paused ([paused]); once they are fine again uploads step back up one
- * at a time. With little Java heap left ([LOW_HEAP]), the memory budget is halved ([budgetBytes]).
+ * Keeps background work out of the way of a struggling game. A rolling average of frame time:
+ * while frames are slow (over [SLOW_NANOS], about 40 fps) background work is paused ([paused]).
+ * With little Java heap left ([LOW_HEAP]), the memory budget is halved ([budgetBytes]). What the
+ * maps do inside a frame has a time limit of its own (`Backfill.Budget`).
  */
 class FramePacer(
     private val clock: () -> Long = System::nanoTime,
     /** The share of the Java heap still free, 0 to 1. */
     private val freeHeap: () -> Double = ::freeHeapShare,
 ) {
-    var uploads = MAX_UPLOADS
-        private set
     var slow = false
         private set
     var heapLow = false
@@ -90,11 +88,6 @@ class FramePacer(
         if (now - judgedAt >= JUDGE_NANOS) {
             judgedAt = now
             slow = average > SLOW_NANOS
-            uploads = when {
-                slow -> maxOf(1, uploads / 2)
-                average < FINE_NANOS -> minOf(MAX_UPLOADS, uploads + 1)
-                else -> uploads
-            }
             heapLow = freeHeap() < LOW_HEAP
         }
     }
@@ -103,9 +96,7 @@ class FramePacer(
     fun budgetBytes(): Long = Config.textureBudgetMb * 1024L * 1024L / (if (heapLow) 2 else 1)
 
     companion object {
-        const val MAX_UPLOADS = 8
         const val SLOW_NANOS = 25_000_000L
-        const val FINE_NANOS = 20_000_000L
         const val LOW_HEAP = 0.15
         private const val SAME_FRAME_NANOS = 1_000_000L
         private const val PAUSE_NANOS = 1_000_000_000L

@@ -64,7 +64,7 @@ object MapExposerClient : ClientModInitializer {
         val notes = listOfNotNull(
             "drawn ${session.tiles.coarser} step(s) coarser to fit".takeIf { session.tiles.coarser > 0 },
             "budget halved: Java memory is low".takeIf { pacer.heapLow },
-            "uploading ${pacer.uploads} per frame: the game is busy".takeIf { pacer.slow },
+            "map preparing waits: the game is busy".takeIf { pacer.slow },
         )
         return "Texture memory ${session.tiles.heldBytes / mb} / ${pacer.budgetBytes() / mb} MB" + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
     }
