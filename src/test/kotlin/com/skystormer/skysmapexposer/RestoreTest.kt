@@ -94,6 +94,14 @@ class RestoreTest {
     }
 
     @Test
+    fun `a copy that cannot be made says why in a few words, not with a whole path`() {
+        val blocked = java.nio.file.FileAlreadyExistsException("E:/long/path/backups/2026-11-28_23-56-31-Overworld")
+        assertEquals("a file is in the way of the copies folder", SkippedRegions.whyNotCopied(blocked))
+        assertEquals("not allowed to write in the copies folder", SkippedRegions.whyNotCopied(java.nio.file.AccessDeniedException("x")))
+        assertEquals("the drive refused (is it full?)", SkippedRegions.whyNotCopied(java.nio.file.FileSystemException("x")))
+    }
+
+    @Test
     fun `looking at a restore changes nothing`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "downloaded")

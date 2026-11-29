@@ -55,7 +55,7 @@ object MapBackup {
             Kept.Yes
         } catch (e: Throwable) {
             Log.error("Could not copy region ${x}_$z before writing to it", e)
-            Kept.No(e.message ?: e.javaClass.simpleName)
+            Kept.No(com.skystormer.skysmapexposer.SkippedRegions.whyNotCopied(e))
         }
     }
 

@@ -35,9 +35,18 @@ class SkippedRegions {
     companion object {
         const val SHOWN = 5
         const val NOT_LOADED = "Xaero didn't load it"
-        const val ADVICE = "Open the world map there and try again; if it keeps happening, the region file may be damaged"
+        const val ADVICE = "Each one says why. Run it again for those regions (having the map show them first helps); one that keeps failing may have a damaged file"
 
         fun notBackedUp(why: String) = "couldn't back it up: $why"
+
+        /** Why a copy could not be made, in a few words; the full error, file names and all, is in the log. */
+        fun whyNotCopied(e: Throwable): String = when (e) {
+            is java.nio.file.AccessDeniedException -> "not allowed to write in the copies folder"
+            is java.nio.file.FileAlreadyExistsException, is java.nio.file.NotDirectoryException -> "a file is in the way of the copies folder"
+            is java.nio.file.NoSuchFileException -> "the map's file went away while it was being copied"
+            is java.nio.file.FileSystemException -> e.reason?.takeIf { it.isNotBlank() } ?: "the drive refused (is it full?)"
+            else -> e.message?.takeIf { it.length <= 80 } ?: e.javaClass.simpleName
+        }
     }
 }
 
