@@ -66,8 +66,10 @@ class FramePacer(
     /** The share of the Java heap still free, 0 to 1. */
     private val freeHeap: () -> Double = ::freeHeapShare,
 ) {
+    @Volatile
     var slow = false
         private set
+    @Volatile
     var heapLow = false
         private set
 

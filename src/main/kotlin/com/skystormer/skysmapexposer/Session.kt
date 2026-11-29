@@ -196,6 +196,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
 
+        @Volatile
         var current: Session? = null
             private set
 
