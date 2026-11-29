@@ -511,9 +511,8 @@ internal object JourneyMapTerrain {
         val height = onScreen.maxZ - onScreen.minZ
         val pass = with(onScreen) { copy(scale = scale, minX = centreX - width, maxX = centreX + width, minZ = centreZ - height, maxZ = centreZ + height) }
         val ahead = ArrayList<Square>()
-        for (z in Math.floorDiv(pass.minZ.toInt(), span)..Math.floorDiv(pass.maxZ.toInt(), span)) {
-            for (x in Math.floorDiv(pass.minX.toInt(), span)..Math.floorDiv(pass.maxX.toInt(), span)) ahead.add(Square(dimension, x, z, group, Context.UI.Fullscreen))
-        }
+        val area = ScreenSquares(doubleArrayOf(pass.minX, pass.minZ, pass.maxX, pass.maxZ), span)
+        for (z in area.top..area.bottom) for (x in area.left..area.right) ahead.add(Square(dimension, x, z, group, Context.UI.Fullscreen))
         if (ahead.size > MAX_SQUARES || ahead.size * pictureBytes(span, scale) > budget() / 2) return
         ahead.sortBy { val dx = it.westX + it.span / 2.0 - pass.centreX; val dz = it.northZ + it.span / 2.0 - pass.centreZ; dx * dx + dz * dz }
         for (square in ahead) {

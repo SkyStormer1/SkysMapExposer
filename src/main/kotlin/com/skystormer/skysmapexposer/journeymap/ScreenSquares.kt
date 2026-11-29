@@ -10,10 +10,11 @@ import journeymap.api.v2.common.Context
  * ([JourneyMapOtherMaps]) all fill in what is on screen this way, nearest the middle first.
  */
 internal class ScreenSquares(area: DoubleArray, val span: Int) {
-    val left = Math.floorDiv(area[0].toInt(), span)
-    val top = Math.floorDiv(area[1].toInt(), span)
-    val right = Math.floorDiv(area[2].toInt(), span)
-    val bottom = Math.floorDiv(area[3].toInt(), span)
+    // Floored first: a cast to Int rounds towards 0, which at negative edges missed the first row and column.
+    val left = Math.floorDiv(Math.floor(area[0]).toInt(), span)
+    val top = Math.floorDiv(Math.floor(area[1]).toInt(), span)
+    val right = Math.floorDiv(Math.floor(area[2]).toInt(), span)
+    val bottom = Math.floorDiv(Math.floor(area[3]).toInt(), span)
     private val centreX = (area[0] + area[2]) / 2
     private val centreZ = (area[1] + area[3]) / 2
 
