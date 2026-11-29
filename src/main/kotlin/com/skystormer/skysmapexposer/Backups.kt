@@ -334,7 +334,10 @@ object Backups {
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
             })
             .then(ClientCommands.literal("backups").executes(::list))
-            .then(ClientCommands.literal("undo").executes { restore(it, newest(), plain = true, confirmed = false) })
+            .then(ClientCommands.literal("undo").executes { undo(it, redo = false, confirmed = false) }
+                .then(ClientCommands.literal("confirm").executes { undo(it, redo = false, confirmed = true) }))
+            .then(ClientCommands.literal("redo").executes { undo(it, redo = true, confirmed = false) }
+                .then(ClientCommands.literal("confirm").executes { undo(it, redo = true, confirmed = true) }))
             .then(
                 ClientCommands.literal("restore")
                     .executes { restore(it, newest(), plain = true, confirmed = false) }
@@ -362,9 +365,11 @@ object Backups {
         return "That copy is of $copyOf map; put it back with $mod installed"
     }
 
-    /** The [Restore] button for batch [name], for a job's end message. */
-    fun restoreButton(name: String): Component =
-        ChatButton.of("[Restore]", "/mapexposer restore $name", "Puts back your map as it was before this: /mapexposer restore $name")
+    /**
+     * The [Undo] button for a job's end message: takes back the last change to the map, which right
+     * after a job is that job (the preview names it first), so it can be redone afterwards.
+     */
+    fun undoButton(): Component = ChatButton.of("[Undo]", "/mapexposer undo", "Takes this back; /mapexposer redo puts it back again.")
 
     /** This map's newest copy: one of the other map's would only be refused. */
     private fun newest(): String? = MapMods.adapter?.regionExtension?.let(::newestOf)
@@ -426,11 +431,89 @@ object Backups {
             context.source.sendError(Component.literal(failed!!))
             return 0
         }
+        changed(adapter.regionExtension, "the restore of $name", restored.before)
         context.source.sendFeedback(
             Component.literal("Put §b${restored.regions.size}§r regions of $where back from §b$name§r.  ")
-                .append(ChatButton.of("[Undo restore]", "/mapexposer restore \"${restored.before}\" confirm", "Puts back your map as it was just before: ${restored.before}"))
+                .append(ChatButton.of("[Undo]", "/mapexposer undo", "Puts back your map as it was just before this restore."))
         )
         failed?.let { context.source.sendFeedback(Component.literal("§7$it")) }
+        return 1
+    }
+
+    // ---- undo and redo ----
+
+    private const val HISTORY = "history.json"
+
+    private fun history(root: Path): UndoHistory = try {
+        val file = root.resolve(HISTORY)
+        if (Files.notExists(file)) UndoHistory() else UndoHistory.fromJson(Files.readString(file))
+    } catch (e: Exception) {
+        Log.warn("Could not read {}: {}; undo starts afresh", HISTORY, e.toString())
+        UndoHistory()
+    }
+
+    private fun save(root: Path, history: UndoHistory) {
+        try {
+            SafeFiles.writeString(root.resolve(HISTORY), history.toJson())
+        } catch (e: Exception) {
+            Log.error("Could not save $HISTORY", e)
+        }
+    }
+
+    /**
+     * A job ([what]) changed the map with region files ending [extension], its copy of before being
+     * batch [batch]: the newest change for `undo` ([UndoHistory]).
+     */
+    fun changed(extension: String, what: String, batch: String) {
+        val root = backupRoot() ?: return
+        val history = history(root)
+        // With its time, so two of the same kind can be told apart.
+        history.changed(extension, "$what at ${java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}", batch)
+        save(root, history)
+    }
+
+    /**
+     * `undo` takes back the last change to this map ([UndoHistory.toUndo]), `redo` puts back the last
+     * one undone ([UndoHistory.toRedo]): what it would do, with a button; [confirmed], does it.
+     */
+    private fun undo(context: CommandContext<FabricClientCommandSource>, redo: Boolean, confirmed: Boolean): Int {
+        val adapter = MapMods.adapter ?: return Ui.reply(context, "No map mod")
+        val root = backupRoot() ?: return Ui.reply(context, "This server has no folder for copies")
+        val history = history(root)
+        val word = if (redo) "redo" else "undo"
+        val step = (if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension))
+            ?: return Ui.reply(context, if (redo) "Nothing to redo" else "Nothing to undo; /mapexposer backups lists the copies to restore by name")
+        val name = (if (redo) step.redo else step.batch) ?: return Ui.reply(context, "Nothing to $word")
+        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
+        if (preview == null) {
+            context.source.sendError(Component.literal(why!!))
+            return 0
+        }
+        val count = preview.regions.size
+        val one = count == 1
+        val regions = "$count region${if (one) "" else "s"} of the ${Ui.dimensionName(preview.target.dimensionId) ?: preview.target.dimensionId}"
+        val title = word.replaceFirstChar(Char::uppercase)
+        if (!confirmed) {
+            context.source.sendFeedback(
+                Component.literal("$title ${step.what}? That puts back $regions as ${if (one) "it was" else "they were"} ${if (redo) "after" else "before"} it; " +
+                    "your current map of ${if (one) "it" else "them"} is copied aside first.  ")
+                    .append(ChatButton.of("[$title]", "/mapexposer $word confirm", "$title it now."))
+            )
+            return 1
+        }
+        val (restored, note) = adapter.restore(preview)
+        if (restored == null) {
+            context.source.sendError(Component.literal(note!!))
+            return 0
+        }
+        if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)
+        save(root, history)
+        val other = if (redo) "undo" else "redo"
+        context.source.sendFeedback(
+            Component.literal("${if (redo) "Redid" else "Undid"} ${step.what}: put back $regions.  ")
+                .append(ChatButton.of("[${other.replaceFirstChar(Char::uppercase)}]", "/mapexposer $other", if (redo) "Takes it back again." else "Puts it back again."))
+        )
+        note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         return 1
     }
 }

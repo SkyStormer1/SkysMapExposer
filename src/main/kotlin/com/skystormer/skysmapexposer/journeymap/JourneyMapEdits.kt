@@ -318,7 +318,7 @@ internal object JourneyMapEdits {
         if (regions.isEmpty()) return Component.literal(rule.nothing)
         val command = ClearRules.confirmCommand(kind, box, dimension, MapLayers.SURFACE)
         return Component.literal("Clear ${rule.what} from JourneyMap's map? ${rule.shape?.let { "Border used: $it. " } ?: ""}" +
-            "Up to ${regions.size} regions are looked at; each is copied aside first, so /mapexposer restore can put it back.  ")
+            "Up to ${regions.size} regions are looked at; each is copied aside first, so /mapexposer undo can put it back.  ")
             .append(ChatButton.of("[Clear]", command, "Takes it off JourneyMap's map now."))
     }
 
@@ -530,7 +530,9 @@ internal object JourneyMapEdits {
             ?: "${job.title} ${if (job.cancelled) "stopped" else "done"}: ${job.changed} region(s) changed$leftNote."
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.fetchNote())
-        val restore = if (job.changed > 0) Backups.batchName(job.label)?.let(Backups::restoreButton) else null
+        val batch = if (job.changed > 0) Backups.batchName(job.label) else null
+        batch?.let { Backups.changed(".png", job.title.replaceFirstChar(Char::lowercase), it) }
+        val restore = batch?.let { Backups.undoButton() }
         Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, restore))
     }
 

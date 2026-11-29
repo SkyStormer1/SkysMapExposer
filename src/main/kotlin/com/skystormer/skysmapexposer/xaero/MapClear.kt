@@ -29,7 +29,7 @@ object MapClear {
         // The button is for this map: clicked while the world map shows another, it refuses.
         val command = ClearRules.confirmCommand(kind, box, plan.dimensionId, plan.layer)
         return Component.literal("Clear ${rule.what}? ${rule.shape?.let { "Border used: $it. " } ?: ""}Up to ${plan.regions.size} regions are looked at; each is copied aside first, " +
-            "so /mapexposer restore can put it back.  ")
+            "so /mapexposer undo can put it back.  ")
             .append(ChatButton.of("[Clear]", command, "Takes it off your map now."))
     }
 
@@ -59,10 +59,10 @@ object MapClear {
                 Minecraft.getInstance().player?.sendSystemMessage(
                     Component.literal("Cleared ${tally.cleared} chunks of ${rule.what}.  ").let { message ->
                         if (batch == null) message
-                        else message.append(com.skystormer.skysmapexposer.Backups.restoreButton(batch))
+                        else message.append(com.skystormer.skysmapexposer.Backups.undoButton())
                     }
                 )
-                "Cleared ${tally.cleared} chunks of ${rule.what}" + (batch?.let { "; /mapexposer restore $it puts them back" } ?: "")
+                "Cleared ${tally.cleared} chunks of ${rule.what}" + (if (batch != null) "; /mapexposer undo puts them back" else "")
             }
         } ?: return BlueMapDownload.lastRefusal
         return "Clearing ${rule.what}…"

@@ -223,6 +223,12 @@ object AutoTest {
                 "editmenu" -> Ui.open(com.skystormer.skysmapexposer.gui.MenuEditScreen(client.gui.screen(), if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP))
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
+                // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
+                "filehash" -> {
+                    val file = client.gameDirectory.toPath().resolve(rest)
+                    val hash = if (java.nio.file.Files.exists(file)) java.security.MessageDigest.getInstance("MD5").digest(java.nio.file.Files.readAllBytes(file)).take(4).joinToString("") { "%02x".format(it) } else "none"
+                    Log.info("AutoTest: filehash {} {}", file.fileName, hash)
+                }
                 // `sharescreen`: the share screen for your first waypoint here, as the waypoint's Share… opens it.
                 "sharescreen" -> {
                     val (dimension, mine) = MapMods.adapter?.myWaypoints() ?: return Log.warn("AutoTest: no waypoints")
