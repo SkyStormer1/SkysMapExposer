@@ -5,6 +5,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.nio.ByteBuffer
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.awt.image.BufferedImage
@@ -38,7 +43,11 @@ import kotlin.math.roundToInt
  * Everything a server sends is treated as untrusted: replies are capped in size, map ids are
  * checked before they go into a path, and layouts and images are checked before they are used.
  */
-class BlueMap(baseUrl: String) : AutoCloseable {
+class BlueMap(
+    baseUrl: String,
+    /** How long one whole reply may take, headers and body, before it is given up on. */
+    private val replyDeadlineMs: Long = REPLY_DEADLINE_MS,
+) : AutoCloseable {
 
     /** The web address cleaned as the settings screen cleans it ([SettingsCheck.blueMapAddress]), with exactly one trailing slash. */
     val base: String = SettingsCheck.blueMapAddress(baseUrl).takeIf { it.problem == null }?.url ?: (baseUrl.trimEnd('/') + "/")
@@ -281,7 +290,46 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         inFlight.forEach { it.cancel(true) }
     }
 
-    /** A reply, read whole on the calling thread, but never more than [MAX_BODY] bytes of it. */
+    /**
+     * A reply's body gathered as it arrives, given up once it passes [limit] bytes, so a reply is
+     * read whole inside the one wait [send] puts a deadline on.
+     */
+    private class CappedBody(private val limit: Int) : HttpResponse.BodySubscriber<ByteArray> {
+        private val result = CompletableFuture<ByteArray>()
+        private val out = ByteArrayOutputStream()
+        private var subscription: Flow.Subscription? = null
+
+        override fun getBody(): CompletionStage<ByteArray> = result
+
+        override fun onSubscribe(subscription: Flow.Subscription) {
+            this.subscription = subscription
+            subscription.request(Long.MAX_VALUE)
+        }
+
+        override fun onNext(item: List<ByteBuffer>) {
+            if (result.isDone) return
+            for (buffer in item) {
+                if (out.size() + buffer.remaining() > limit) {
+                    subscription?.cancel()
+                    result.completeExceptionally(IOException("reply too big"))
+                    return
+                }
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                out.write(bytes)
+            }
+        }
+
+        override fun onError(throwable: Throwable) {
+            result.completeExceptionally(throwable)
+        }
+
+        override fun onComplete() {
+            result.complete(out.toByteArray())
+        }
+    }
+
+    /** A reply, read whole, but never more than [MAX_BODY] bytes of it. */
     private class Reply<T>(private val status: Int, private val content: T, private val headers: HttpHeaders? = null) {
         fun statusCode() = status
         fun body() = content
@@ -300,7 +348,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         }
         try {
             val response = get(path, headers)
-            return Reply(response.statusCode(), response.body().use(::readCapped), response.headers())
+            return Reply(response.statusCode(), response.body(), response.headers())
         } finally {
             REQUESTS.release()
         }
@@ -317,7 +365,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
      * reply, which every caller treats as nothing there. So a server cannot send the game to other
      * addresses, such as ones on the player's home network.
      */
-    private fun get(path: String, headers: List<Pair<String, String>>): HttpResponse<InputStream> {
+    private fun get(path: String, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
         val start = try {
             URI.create(base + path)
         } catch (e: IllegalArgumentException) {
@@ -331,7 +379,6 @@ class BlueMap(baseUrl: String) : AutoCloseable {
                 ?.let { runCatching { uri.resolve(it) }.getOrNull() }
                 ?.takeIf { sameServer(start, it) }
                 ?: return response
-            response.body().close()
             uri = next
         }
         throw IOException("too many redirects: $path")
@@ -342,7 +389,11 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         return (from.scheme == to.scheme && from.port == to.port) || (from.scheme == "http" && to.scheme == "https")
     }
 
-    private fun send(uri: URI, headers: List<Pair<String, String>>): HttpResponse<InputStream> {
+    /**
+     * One request and its whole reply, which must arrive within [replyDeadlineMs]: a server that
+     * stalls part way through a reply would otherwise hold one of the [REQUESTS] permits for good.
+     */
+    private fun send(uri: URI, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
         val request = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(20))
             .header("User-Agent", "SkysMapExposer (Minecraft mod)")
@@ -350,11 +401,14 @@ class BlueMap(baseUrl: String) : AutoCloseable {
             .GET()
             .build()
         if (closed) throw IOException("closed")
-        val reply = CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
+        val reply = CLIENT.sendAsync(request) { CappedBody(MAX_BODY) }
         inFlight.add(reply)
         try {
             if (closed) reply.cancel(true)
-            return reply.get()
+            return reply.get(replyDeadlineMs, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            reply.cancel(true)
+            throw IOException("BlueMap stopped answering", e)
         } catch (e: InterruptedException) {
             reply.cancel(true)
             Thread.currentThread().interrupt()
@@ -397,6 +451,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
             "maps/${checkMapId(map)}/tiles/$lod/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.png"
 
         private const val MAX_BODY = 32 * 1024 * 1024
+        private const val REPLY_DEADLINE_MS = 60_000L
         private const val MAX_TILE_SIZE = 4096
 
         /** The biggest marker icon worth drawing. */
@@ -414,8 +469,6 @@ class BlueMap(baseUrl: String) : AutoCloseable {
 
         @Throws(IOException::class)
         fun checkMapId(id: String): String = if (isMapId(id)) id else throw IOException("not a map id: $id")
-
-        private fun readCapped(stream: InputStream): ByteArray = stream.use { readAll(it, MAX_BODY, "reply too big") }
 
         /** All of [input], failing with [tooBig] once it is more than [limit] bytes. */
         private fun readAll(input: InputStream, limit: Int, tooBig: String): ByteArray {
