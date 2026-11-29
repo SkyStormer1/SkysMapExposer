@@ -27,9 +27,6 @@ import java.util.function.Consumer
  */
 object MinimapOverlay {
 
-    var lastSummary = "The minimap has not been drawn yet."
-        private set
-
     @JvmStatic
     fun draw(
         mapProcessor: MapProcessor,
@@ -60,11 +57,12 @@ object MinimapOverlay {
             BiomeHighlight.drawMinimap(mapProcessor, overlayBuffer, matrix, blocksPerUnit, originX, originZ, minX, maxX, minZ, maxZ)
             Outlines.drawFor(mapProcessor, overlayBuffer, matrix, originX, originZ, blocksPerUnit, minX, maxX, minZ, maxZ)
 
-            val target = Backfill.target(mapProcessor, ::standDown) ?: return
+            // Why nothing is drawn is the world map's to say (`/mapexposer`); the minimap just leaves it out.
+            val target = Backfill.target(mapProcessor) { _, _ -> } ?: return
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
 
             val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, Backfill.Budget(Backfill.Budget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))
-                ?: return standDown("too-far", "The minimap covers too much to backfill")
+                ?: return
 
             var renderer: MultiTextureRenderTypeRenderer? = null
             // Handed back to Xaero even if a piece fails, so its renderer is never left half used.
@@ -97,11 +95,6 @@ object MinimapOverlay {
             } finally {
                 renderer?.let(rendererProvider::draw)
             }
-            lastSummary = plan.summary
         }
-    }
-
-    private fun standDown(key: String, reason: String) {
-        lastSummary = "Not drawing: $reason."
     }
 }

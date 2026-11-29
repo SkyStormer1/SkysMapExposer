@@ -31,9 +31,11 @@ object Overlay {
 
     private var regionsWatchedAt = 0L
 
-    /** One line on what the last frame did, for `/mapexposer` and the settings screen. */
+    /** One line on what the map last did, for `/mapexposer` and the settings screen; made at most once a second. */
     var lastSummary = "The world map has not been opened yet."
         private set
+
+    private var summarisedAt = 0L
 
     @JvmStatic
     fun draw(
@@ -104,6 +106,8 @@ object Overlay {
                 Spinner.draw(buffer, matrix, plan.loading, target.layout.tileSize, flooredCameraX, flooredCameraZ, cameraX, cameraZ, blocksPerUnit)
             }
 
+            if (now - summarisedAt < SUMMARY_MS) return@guard
+            summarisedAt = now
             val floor = target.session.seaFloor
             val floorSaid = if (!Config.seaFloorHires) "" else
                 "; sea floor: ${floor.downloaded.get()} 3D tiles downloaded (${floor.downloadedBytes.get() / 1024} KB), ${floor.waiting} waiting"
@@ -114,6 +118,8 @@ object Overlay {
     private fun standDown(key: String, reason: String) {
         lastSummary = "Not drawing: $reason."
     }
+
+    private const val SUMMARY_MS = 1_000L
 }
 
 /**

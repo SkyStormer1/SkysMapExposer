@@ -53,9 +53,12 @@ object Backfill {
 
     /**
      * What [plan] found: what to draw, the origins of the tiles still on their way (`x, z` in
-     * blocks, two to a tile) for a loading sign, and a line for the status screen.
+     * blocks, two to a tile) for a loading sign, and a line for the status screen, worked out only
+     * when it is read (`/mapexposer`, the settings), not every frame.
      */
-    class Plan(val pieces: List<Piece>, val loading: IntArray, val summary: String)
+    class Plan(val pieces: List<Piece>, val loading: IntArray, summary: () -> String) {
+        val summary: String by lazy(summary)
+    }
 
     /** What there is to draw for one dimension on one server: null with a reason if nothing. */
     class Target(
@@ -196,10 +199,12 @@ object Backfill {
         }
         session.tiles.trim(FramePacer.game.budgetBytes())
 
-        val summary = "${target.dimensionId} → '${target.mapId}' at 1:$factor: ${candidates.size} tiles with data in view " +
-            "($waitingForIndex awaiting the index), $ready ready, $waiting loading, $empty empty, $failed failed; " +
-            "${pieces.sumOf { it.mask.count }} rectangles from ${pieces.size} tiles ($standIns standing in); $gaps chunks are gaps in Xaero's map"
-        return Plan(pieces, loading.toIntArray(), summary)
+        val tiles = candidates.size
+        return Plan(pieces, loading.toIntArray()) {
+            "${target.dimensionId} → '${target.mapId}' at 1:$factor: $tiles tiles with data in view " +
+                "($waitingForIndex awaiting the index), $ready ready, $waiting loading, $empty empty, $failed failed; " +
+                "${pieces.sumOf { it.mask.count }} rectangles from ${pieces.size} tiles ($standIns standing in); $gaps chunks are gaps in Xaero's map"
+        }
     }
 
     /**
