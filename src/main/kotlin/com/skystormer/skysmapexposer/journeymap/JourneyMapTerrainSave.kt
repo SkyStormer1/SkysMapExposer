@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.packXZ
@@ -81,16 +82,17 @@ internal object JourneyMapTerrainSave {
     }
 
     /**
-     * The chunks of [regions] from before [dimension]'s season began, by when you last saw them, as
-     * Xaero's save leaves them out; none without a season start. Client thread, where the visit log is.
+     * The chunks of [regions] from before [dimension]'s season began ([MapAge], the same rule as
+     * Xaero's map), which the save leaves out; none without a season start. Client thread, where
+     * the visit log is.
      */
     private fun oldChunks(dimension: String, regions: List<Pair<Int, Int>>): LongOpenHashSet? {
-        val session = Session.current ?: return null
-        val start = session.server.coverBefore[dimension]?.let(Clock::minutesOf) ?: return null
+        val day = JourneyMapFiles.dayFolder(dimension) ?: return null
+        val age = MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(day, x, z) } ?: return null
         val old = LongOpenHashSet()
-        for ((rx, rz) in regions) for (cz in rz * 32 until rz * 32 + 32) for (cx in rx * 32 until rx * 32 + 32) {
-            val seen = session.visits.lastSeen(dimension, cx, cz)
-            if (seen != 0 && seen < start) old.add(packXZ(cx, cz))
+        for ((rx, rz) in regions) {
+            if (!age.mayHoldOld(rx, rz)) continue
+            for (cz in rz * 32 until rz * 32 + 32) for (cx in rx * 32 until rx * 32 + 32) if (age.isOld(cx, cz)) old.add(packXZ(cx, cz))
         }
         return old
     }

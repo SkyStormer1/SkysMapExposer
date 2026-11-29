@@ -198,8 +198,8 @@ internal object JourneyMapMenus {
             if (!JourneyMapEdits.running) {
                 item(menu, "download", "Download BlueMap…") { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
                 // As on Xaero's map: what would go is said in chat, with the button to go ahead.
-                item(menu, "season", "Clear old season…") { offerClear(JourneyMapEdits.Clear.OLD_SEASON) }
-                item(menu, "border", "Clear past border…") { offerClear(JourneyMapEdits.Clear.BORDER) }
+                item(menu, "season", "Clear old season…") { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.OLD_SEASON) }
+                item(menu, "border", "Clear past border…") { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.BORDER) }
             }
         }
     }
@@ -294,7 +294,7 @@ internal object JourneyMapMenus {
     }
 
     /** "Clear old season…", "Clear past border…": closes the map and says in chat what would go, with the button to clear it. */
-    private fun offerClear(kind: JourneyMapEdits.Clear) {
+    private fun offerClear(kind: com.skystormer.skysmapexposer.ClearRules.Kind) {
         Ui.open(null)
         Minecraft.getInstance().player?.sendSystemMessage(JourneyMapEdits.clearPreview(kind, null))
     }

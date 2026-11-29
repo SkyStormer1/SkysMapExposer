@@ -132,6 +132,7 @@ object Commands {
                     )
                 )
         if (MapMods.adapter?.canDownload == true) root.then(DownloadOffer.command())
+        if (MapMods.adapter != null) root.then(ClearRules.command())
         MapMods.adapter?.commands(root)
         dispatcher.register(root)
     }

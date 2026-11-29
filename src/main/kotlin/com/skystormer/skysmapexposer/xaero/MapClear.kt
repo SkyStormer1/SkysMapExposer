@@ -1,11 +1,10 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.MapBorder
-import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.SharedTerrain
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import xaero.map.MapProcessor
@@ -13,9 +12,7 @@ import xaero.map.region.MapBlock
 
 /**
  * Taking parts of your Xaero map off it, in the dimension and layer the world map is showing:
- *  - [Kind.OLD_SEASON]: every chunk mapped before the season began ([MapAge]), whose land and
- *    biomes are no longer there;
- *  - [Kind.BORDER]: every chunk wholly beyond the world border, as the server has it now.
+ * what [ClearRules] says goes: chunks from before the season began, or wholly beyond the world border.
  *
  * Asked for in two steps: the first says what would go and offers a button, the second does it.
  * It runs as a [BlueMapDownload] job that writes nothing and clears instead, region by region, each
@@ -23,34 +20,17 @@ import xaero.map.region.MapBlock
  */
 object MapClear {
 
-    enum class Kind(val word: String) { OLD_SEASON("oldseason"), BORDER("border") }
-
-    private class Plan(
-        val dimensionId: String,
-        val layer: Int,
-        val regions: List<Pair<Int, Int>>,
-        /** Your map from before the season / beyond the border, for the messages. */
-        val what: String,
-        val clears: (Int, Int) -> Boolean,
-        /** What to say when [regions] is empty. */
-        val nothing: String = "Nothing to clear: you have no $what",
-        /** For a border, which shape is used and how big it is, so the preview shows what it goes by. */
-        val shape: String? = null,
-    )
-
-    /** Says in chat what [kind] would take off the map, with a button to go ahead. */
-    fun preview(kind: Kind, box: MapBorder.Box? = null): String? {
+    /** What clearing [kind] would take off the map on screen, with a button to go ahead; or why it can't. */
+    fun preview(kind: ClearRules.Kind, box: MapBorder.Box? = null): Component {
         val (plan, why) = plan(kind, box)
-        plan ?: return why
-        if (plan.regions.isEmpty()) return plan.nothing
+        plan ?: return Component.literal(why!!)
+        val rule = plan.rule
+        if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
         // The button is for this map: clicked while the world map shows another, it refuses.
-        val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"${plan.dimensionId}\" ${plan.layer}"
-        Minecraft.getInstance().player?.sendSystemMessage(
-            Component.literal("Clear ${plan.what}? ${plan.shape?.let { "Border used: $it. " } ?: ""}Up to ${plan.regions.size} regions are looked at; each is copied aside first, " +
-                "so /mapexposer restore can put it back.  ")
-                .append(ChatButton.of("[Clear]", command, "Takes it off your map now."))
-        )
-        return null
+        val command = ClearRules.confirmCommand(kind, box, plan.dimensionId, plan.layer)
+        return Component.literal("Clear ${rule.what}? ${rule.shape?.let { "Border used: $it. " } ?: ""}Up to ${plan.regions.size} regions are looked at; each is copied aside first, " +
+            "so /mapexposer restore can put it back.  ")
+            .append(ChatButton.of("[Clear]", command, "Takes it off your map now."))
     }
 
     /**
@@ -58,70 +38,48 @@ object MapClear {
      * button was for; if the world map now shows another, nothing is cleared. Returns what to tell
      * the player.
      */
-    fun confirm(kind: Kind, box: MapBorder.Box? = null, previewed: Pair<String, Int>? = null): String {
+    fun confirm(kind: ClearRules.Kind, box: MapBorder.Box? = null, previewed: Pair<String, Int>? = null): String {
         val (plan, why) = plan(kind, box)
         plan ?: return why!!
+        val rule = plan.rule
         if (previewed != null) {
-            mismatch(previewed.first, previewed.second, plan.dimensionId, plan.layer) { Ui.dimensionName(it) ?: it }?.let { return it }
+            ClearRules.mismatch(previewed.first, previewed.second, plan.dimensionId, plan.layer) { Ui.dimensionName(it) ?: it }?.let { return it }
         }
-        if (plan.regions.isEmpty()) return plan.nothing
-        val regions = plan.regions.map { (x, z) -> Triple(x, z) { Clearing(x, z, plan.clears) as XaeroWriter.Pixels? } }
+        if (plan.regions.isEmpty()) return rule.nothing
+        val regions = plan.regions.map { (x, z) -> Triple(x, z) { Clearing(x, z, rule.clears) as XaeroWriter.Pixels? } }
         var label = ""
         label = BlueMapDownload.startLocal(
             regions, plan.dimensionId, plan.layer, false,
-            title = "Clearing ${plan.what}", doing = "Clearing ${plan.what}", source = "",
+            title = "Clearing ${rule.what}", doing = "Clearing ${rule.what}", source = "",
         ) { tally ->
-            if (tally.cleared == 0) "Nothing to clear: you have no ${plan.what}"
+            if (tally.cleared == 0) "Nothing to clear: you have no ${rule.what}"
             else {
                 val batch = MapBackup.batchName(label)
                 // The action bar is gone in seconds, and the batch name is needed to undo this.
                 Minecraft.getInstance().player?.sendSystemMessage(
-                    Component.literal("Cleared ${tally.cleared} chunks of ${plan.what}.  ").let { message ->
+                    Component.literal("Cleared ${tally.cleared} chunks of ${rule.what}.  ").let { message ->
                         if (batch == null) message
                         else message.append(ChatButton.of("[Restore]", "/mapexposer restore $batch", "Puts back what was cleared: /mapexposer restore $batch"))
                     }
                 )
-                "Cleared ${tally.cleared} chunks of ${plan.what}" + (batch?.let { "; /mapexposer restore $it puts them back" } ?: "")
+                "Cleared ${tally.cleared} chunks of ${rule.what}" + (batch?.let { "; /mapexposer restore $it puts them back" } ?: "")
             }
         } ?: return BlueMapDownload.lastRefusal
-        return "Clearing ${plan.what}…"
+        return "Clearing ${rule.what}…"
     }
 
-    /**
-     * Why a clear previewed for [dimensionId]'s [layer] cannot go ahead while the world map shows
-     * [shownDimension]'s [shownLayer]; null when they are the same map.
-     */
-    internal fun mismatch(dimensionId: String, layer: Int, shownDimension: String, shownLayer: Int, nameOf: (String) -> String): String? {
-        val name = nameOf(dimensionId)
-        return when {
-            dimensionId != shownDimension -> "This clear is for the $name; switch the world map there and click again."
-            layer != shownLayer -> "This clear is for ${SharedTerrain.layerName(layer)} of the $name, but the world map shows ${SharedTerrain.layerName(shownLayer)}; switch back and click again."
-            else -> null
-        }
-    }
+    private class Plan(val dimensionId: String, val layer: Int, val regions: List<Pair<Int, Int>>, val rule: ClearRules.Rule)
 
-    private fun plan(kind: Kind, box: MapBorder.Box?): Pair<Plan?, String?> {
+    private fun plan(kind: ClearRules.Kind, box: MapBorder.Box?): Pair<Plan?, String?> {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return null to why
-        val dimensionId = shown.dimensionId
-        val name = shown.name
-        val layer = shown.layer
         val folder = shown.folder
+        val (rule, noRule) = ClearRules.of(kind, box, shown.dimensionId, shown.name) { MapBackup.age(shown.dimensionId, folder) }
+        rule ?: return null to noRule
         val all = MapBackup.regionsIn(folder)
-        return when (kind) {
-            Kind.OLD_SEASON -> {
-                val age = MapAge.of(dimensionId, folder)
-                    ?: return null to "No season start is set for the $name; /mapexposer season set <yyyy-MM-dd HH:mm> sets it"
-                Plan(dimensionId, layer, all.filter { (x, z) -> age.mayHoldOld(x, z) }, "$name map from before ${Seasons.format(age.seasonStart)}", age::isOld) to null
-            }
-            Kind.BORDER -> {
-                val border = MapBorder.border(box, dimensionId, name)
-                val shape = border.first ?: return null to border.second
-                val regions = all.filter { (x, z) -> !shape.inside(x * 512.0, z * 512.0, x * 512.0 + 512, z * 512.0 + 512) }
-                Log.info("Clear past border in the $name, by ${shape.from}: ${regions.size} of ${all.size} regions reach past it")
-                Plan(dimensionId, layer, regions, shape.what, { cx, cz -> shape.beyond(cx * 16.0, cz * 16.0, cx * 16.0 + 16, cz * 16.0 + 16) }, shape.nothing, shape.from) to null
-            }
-        }
+        val regions = all.filter { (x, z) -> rule.mayHold(x, z) }
+        Log.info("Clear of {} in the {}: {} of {} regions may hold any", kind.word, shown.name, regions.size, all.size)
+        return Plan(shown.dimensionId, shown.layer, regions, rule) to null
     }
 
     /** Nothing to write, and chunks to take off. */

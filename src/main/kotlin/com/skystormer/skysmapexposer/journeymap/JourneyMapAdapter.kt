@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapLayers
+import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.ShareFormat
@@ -155,26 +156,13 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.tick(api)
     }
 
+    override fun clearPreview(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
+
+    override fun clear(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
+        JourneyMapEdits.clear(kind, box, previewed)
+
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root.then(ClientCommands.literal("undo").executes { Ui.reply(it, JourneyMapEdits.undo()) })
-        // `clear <kind>` says what would go; `clear <kind> confirm` takes it off; a border can be given by hand.
-        val clear = ClientCommands.literal("clear")
-        for (kind in JourneyMapEdits.Clear.entries) {
-            val node = ClientCommands.literal(kind.word)
-                .executes { it.source.sendFeedback(JourneyMapEdits.clearPreview(kind, null)); 1 }
-                .then(ClientCommands.literal("confirm").executes { Ui.reply(it, JourneyMapEdits.clear(kind, null)) })
-            if (kind == JourneyMapEdits.Clear.BORDER) {
-                node.then(ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-                    .executes { it.source.sendFeedback(JourneyMapEdits.clearPreview(kind, boxOf(it, false))); 1 }
-                    .then(ClientCommands.literal("confirm").executes { Ui.reply(it, JourneyMapEdits.clear(kind, boxOf(it, false))) })
-                    .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                            .executes { it.source.sendFeedback(JourneyMapEdits.clearPreview(kind, boxOf(it, true))); 1 }
-                            .then(ClientCommands.literal("confirm").executes { Ui.reply(it, JourneyMapEdits.clear(kind, boxOf(it, true))) }))))
-            }
-            clear.then(node)
-        }
-        root.then(clear)
         root.then(biomeCommand())
         // The same as Xaero's: the chunks between two block positions, from the map shown.
         root.then(SharedTerrain.command({ area, confirmed ->
@@ -213,12 +201,6 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     /** The region holding block (`x`, `z`) of a command, as the chunks it covers. */
-    private fun boxOf(context: CommandContext<FabricClientCommandSource>, centred: Boolean) = MapBorder.Box(
-        IntegerArgumentType.getInteger(context, "radius"),
-        if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
-        if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
-    )
-
     override fun status(say: (String) -> Unit) {
         say("JourneyMap plugin: " + if (api != null) "§aloaded" else "§cnot started (needs JourneyMap's API 2)")
         if (api != null) say("On JourneyMap: ${JourneyMapPins.summary()}, ${JourneyMapTerrain.summary()}" + (JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))

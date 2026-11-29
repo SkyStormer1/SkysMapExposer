@@ -103,6 +103,18 @@ object BlueMapPicture {
             }
         }
 
+        /**
+         * The colour at ([x], [z]) lit as [Tile.shaded] lights it, from its neighbours in this region
+         * (so across tile edges too), 0 where BlueMap has nothing: what BlueMap's terrain shows.
+         */
+        fun shaded(x: Int, z: Int): Int {
+            val c = colour[z * REGION + x]
+            if (c == 0) return 0
+            val here = height[z * REGION + x].toInt()
+            fun at(x: Int, z: Int) = if (x < 0 || z < 0 || colour[z * REGION + x] == 0) here else height[z * REGION + x].toInt()
+            return TilePixels.shade(c, here, at(x, z - 1), at(x - 1, z - 1), 1)
+        }
+
         /** How many of the 256 blocks of chunk ([chunkX], [chunkZ]) of this region BlueMap has, 0 to 256. */
         fun countInChunk(chunkX: Int, chunkZ: Int): Int {
             var n = 0
@@ -131,6 +143,23 @@ object BlueMapPicture {
     }
 
     /** The finest tiles, of [size] blocks, a block rectangle overlaps. */
+    /**
+     * Whether any of [gaps] (chunks of region ([regionX], [regionZ]), index `z * 32 + x`) is under
+     * BlueMap tile ([tileX], [tileZ]) of [size] blocks: a download filling only the gaps needs that
+     * tile, and no other.
+     */
+    fun anyGapUnder(gaps: java.util.BitSet, regionX: Int, regionZ: Int, tileX: Int, tileZ: Int, size: Int): Boolean {
+        val x0 = maxOf(tileX * size, regionX * REGION)
+        val x1 = minOf(tileX * size + size - 1, regionX * REGION + REGION - 1)
+        val z0 = maxOf(tileZ * size, regionZ * REGION)
+        val z1 = minOf(tileZ * size + size - 1, regionZ * REGION + REGION - 1)
+        if (x0 > x1 || z0 > z1) return false
+        for (cz in (z0 shr 4)..(z1 shr 4)) for (cx in (x0 shr 4)..(x1 shr 4)) {
+            if (gaps[(cz - regionZ * 32) * 32 + (cx - regionX * 32)]) return true
+        }
+        return false
+    }
+
     fun tilesOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int, size: Int): List<Pair<Int, Int>> {
         val out = ArrayList<Pair<Int, Int>>()
         for (tx in Math.floorDiv(minX, size)..Math.floorDiv(maxX, size)) {

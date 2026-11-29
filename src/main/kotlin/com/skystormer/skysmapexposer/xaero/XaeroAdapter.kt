@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.ShareableWaypoint
@@ -229,47 +230,6 @@ object XaeroAdapter : MapAdapter {
     }
 
     /** `clear <kind>` says what would go; `clear <kind> confirm` takes it off the map. */
-    private fun clearCommand(kind: MapClear.Kind) =
-        ClientCommands.literal(kind.word)
-            .executes { context ->
-                MapClear.preview(kind)?.let { context.source.sendFeedback(Component.literal(it)) }
-                1
-            }
-            .then(confirmClear { context, previewed ->
-                Ui.reply(context, MapClear.confirm(kind, previewed = previewed))
-            })
-            .also { if (kind == MapClear.Kind.BORDER) it.then(borderBox()) }
-
-    /**
-     * `confirm`, typed; or `confirm "<dimension>" <layer>`, as the preview's button sends it, which
-     * refuses if the world map has moved on to another map since.
-     */
-    private fun confirmClear(run: (CommandContext<FabricClientCommandSource>, Pair<String, Int>?) -> Int) =
-        ClientCommands.literal("confirm").executes { run(it, null) }
-            .then(ClientCommands.argument("dimension", StringArgumentType.string())
-                .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).executes {
-                    run(it, StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer"))
-                }))
-
-    /** `clear border <radius> [<centerX> <centerZ>] [confirm]`: a border given by hand. */
-    private fun borderBox() = ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-        .executes { clearBox(it, false, false, null) }
-        .then(confirmClear { context, previewed -> clearBox(context, false, true, previewed) })
-        .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
-            .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                .executes { clearBox(it, true, false, null) }
-                .then(confirmClear { context, previewed -> clearBox(context, true, true, previewed) })))
-
-    private fun clearBox(context: CommandContext<FabricClientCommandSource>, centred: Boolean, confirm: Boolean, previewed: Pair<String, Int>?): Int {
-        val box = MapBorder.Box(
-            IntegerArgumentType.getInteger(context, "radius"),
-            if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
-            if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
-        )
-        val said = if (confirm) MapClear.confirm(MapClear.Kind.BORDER, box, previewed) else MapClear.preview(MapClear.Kind.BORDER, box)
-        said?.let { context.source.sendFeedback(Component.literal(it)) }
-        return 1
-    }
 
     override fun init() {
         addToMapScreen()
@@ -327,17 +287,16 @@ object XaeroAdapter : MapAdapter {
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
+    override fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component = MapClear.preview(kind, box)
+
+    override fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = MapClear.confirm(kind, box, previewed)
+
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
             .then(SharedTerrain.command(TerrainFiles::save) {
                 if (TerrainFiles.cancel()) "Stopped saving the map file" else "No map file is being saved"
             })
-            .then(
-                ClientCommands.literal("clear")
-                    .then(clearCommand(MapClear.Kind.OLD_SEASON))
-                    .then(clearCommand(MapClear.Kind.BORDER))
-            )
             .then(ClientCommands.literal("backup").executes(::backup))
             .then(ClientCommands.literal("backups").executes(::backups))
             .then(

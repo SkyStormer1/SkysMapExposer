@@ -93,4 +93,14 @@ interface MapAdapter {
 
     /** Stops a running download; false if none was running. */
     fun cancelDownload(): Boolean = false
+
+    /** What clearing [kind] would take off this map, with a button to go ahead ([ClearRules.command]); or why it can't. */
+    fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): net.minecraft.network.chat.Component =
+        net.minecraft.network.chat.Component.literal("This map can't be cleared")
+
+    /**
+     * Starts clearing [kind] off this map; [previewed] is the dimension and layer the preview's button
+     * was for, refused if the map has moved on since. What to tell you.
+     */
+    fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = "This map can't be cleared"
 }

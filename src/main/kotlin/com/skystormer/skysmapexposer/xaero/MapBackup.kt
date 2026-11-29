@@ -500,6 +500,10 @@ object MapBackup {
         snapshot = null
     }
 
+    /** Season dates for [dimensionId]'s map, whose regions (of the layer being read or written) are in [folder] ([MapAge]). */
+    fun age(dimensionId: String, folder: Path): com.skystormer.skysmapexposer.MapAge? =
+        com.skystormer.skysmapexposer.MapAge.of(dimensionId) { x, z -> folder.resolve(regionFile(x, z)) }
+
     /** `0_-2.zip` for region 0, -2 — the name Xaero uses. */
     fun regionFile(x: Int, z: Int): String = "${x}_$z.zip"
 

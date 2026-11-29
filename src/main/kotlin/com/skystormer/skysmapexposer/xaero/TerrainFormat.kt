@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.ShareFormat.Area
 import com.skystormer.skysmapexposer.ShareFormat.Header
@@ -117,7 +118,7 @@ object TerrainFormat {
         /** Chunks left out for being from before the season began. */
         var oldChunks = 0
             private set
-        private val age = MapAge.of(dimensionId, folder)
+        private val age = MapBackup.age(dimensionId, folder)
         private var batch = 0
         private val pending = ArrayDeque<Pair<Int, Int>>()
         private var collector: Collector? = null

@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.LowresSource
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.RegionJob
 import com.skystormer.skysmapexposer.Session
@@ -122,7 +123,7 @@ object BlueMapDownload {
         var palette: XaeroPalette? = null
         val guide: BiomeGuide? by lazy { if (Config.guessBiomes) BiomeGuide.forDimension(dimensionId) else null }
         /** Season dates: a chunk mapped before the season began is written over like one never mapped. */
-        val age: MapAge? = MapAge.of(dimensionId, folder)
+        val age: MapAge? = MapBackup.age(dimensionId, folder)
         /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
         val probes = ConcurrentLinkedQueue<Probe>()
         val probing = ArrayList<Probe>()
@@ -305,7 +306,7 @@ object BlueMapDownload {
             }
             val a = job.area
             val picture = BlueMapPicture.region(rx, rz, size, a?.minX, a?.minZ, a?.maxX, a?.maxZ) { tx, tz ->
-                if (gaps != null && !anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
             }
             if (picture.count == 0) {
                 job.done.incrementAndGet()
@@ -326,19 +327,6 @@ object BlueMapDownload {
             }
         }
         return null
-    }
-
-    /** Whether any of [gaps] of region ([rx], [rz]) is under BlueMap tile ([tx], [tz]), [size] blocks a side. */
-    private fun anyGapUnder(gaps: BitSet, rx: Int, rz: Int, tx: Int, tz: Int, size: Int): Boolean {
-        val x0 = maxOf(tx * size, rx * BlueMapPicture.REGION)
-        val x1 = minOf(tx * size + size - 1, rx * BlueMapPicture.REGION + BlueMapPicture.REGION - 1)
-        val z0 = maxOf(tz * size, rz * BlueMapPicture.REGION)
-        val z1 = minOf(tz * size + size - 1, rz * BlueMapPicture.REGION + BlueMapPicture.REGION - 1)
-        if (x0 > x1 || z0 > z1) return false
-        for (cz in (z0 shr 4)..(z1 shr 4)) for (cx in (x0 shr 4)..(x1 shr 4)) {
-            if (gaps[(cz - rz * 32) * 32 + (cx - rx * 32)]) return true
-        }
-        return false
     }
 
     private fun fail(job: Job, why: String) {

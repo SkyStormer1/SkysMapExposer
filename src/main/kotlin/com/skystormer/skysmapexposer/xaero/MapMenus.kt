@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.WaypointRules
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.ChatShare
@@ -63,10 +64,10 @@ object MapMenus {
             if (Session.current != null) {
                 ours += "players" to option("Players…", 0, target) { parent -> Ui.open(PlayerListScreen(parent)) }
                 if (selection != null) ours += "download" to downloadOption(0, target, x, z, selection)
-                ours += "season" to clearOption(0, target, MapClear.Kind.OLD_SEASON, "Clear old season…",
+                ours += "season" to clearOption(0, target, ClearRules.Kind.OLD_SEASON, "Clear old season…",
                     "Takes your map from before the season began (/mapexposer season) off this dimension's map. Asks first; each region is copied aside.")
             }
-            ours += "border" to clearOption(0, target, MapClear.Kind.BORDER, "Clear past border…",
+            ours += "border" to clearOption(0, target, ClearRules.Kind.BORDER, "Clear past border…",
                 "Takes your map beyond the world border off this dimension's map. Asks first; each region is copied aside.")
             // On the end for now: the menu is put in your layout as Xaero opens it, once every mod has added its rows.
             XaeroMenus.prepare(ours, selection) { Ui.copy(x, y, z, where) }
@@ -78,7 +79,7 @@ object MapMenus {
      * "Clear …": closes the map and asks in chat, where the button to go ahead is. Nothing is
      * taken off the map from here.
      */
-    private fun clearOption(index: Int, target: IRightClickableElement, kind: MapClear.Kind, name: String, tip: String): RightClickOption {
+    private fun clearOption(index: Int, target: IRightClickableElement, kind: ClearRules.Kind, name: String, tip: String): RightClickOption {
         val busy = BlueMapDownload.running
         val tooltip = listOf(
             Component.literal(name.removeSuffix("…")),
@@ -86,7 +87,7 @@ object MapMenus {
         )
         return MenuTooltips.Option(name, index, target, tooltip) {
             Ui.open(null)
-            MapClear.preview(kind)?.let { Minecraft.getInstance().player?.sendSystemMessage(Component.literal(it)) }
+            Minecraft.getInstance().player?.sendSystemMessage(MapClear.preview(kind))
         }.also { it.setActive(!busy) }
     }
 

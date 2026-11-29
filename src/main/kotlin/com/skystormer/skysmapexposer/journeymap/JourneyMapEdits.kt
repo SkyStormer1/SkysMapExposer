@@ -7,10 +7,11 @@ import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlockGuesser
 import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.ChatButton
-import com.skystormer.skysmapexposer.Clock
+import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.LowresSource
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.ShareFormat
 import com.skystormer.skysmapexposer.SharedTerrain
@@ -19,7 +20,6 @@ import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.RegionJob
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.SeaFloor
-import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
@@ -68,6 +68,9 @@ internal object JourneyMapEdits {
         var retriedAt = 0L
         /** Regions still waiting when it was cancelled, left as they were. */
         var leftOpen = 0
+        /** Regions your map already had everywhere, skipped before fetching anything, and what BlueMap was asked, for the log. */
+        @Volatile var alreadyMapped = 0
+        @Volatile var onBlueMap: RegionJob.Found? = null
     }
 
     private var job: Job? = null
@@ -93,17 +96,25 @@ internal object JourneyMapEdits {
         val biomes = JourneyMapImportedBiomes.folder(dimension)
         val registries = Minecraft.getInstance().level!!.registryAccess()
         val blocks = area?.let(BlockArea::ofChunks)
-        find(job, "SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries) }
+        // Season dates, made here on the client thread, where they are read.
+        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(dimension)?.let { day -> MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(day, x, z) } } else null
+        find(job, "SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
         return "Downloading from BlueMap into JourneyMap's map…"
     }
 
-    /** Finds what BlueMap has in [blocks], or everywhere, and hands each region's colours over. Finding thread. */
+    /**
+     * Finds what BlueMap has in [blocks], or everywhere, and hands each region's colours over. Only
+     * unexplored: a region your map has everywhere is skipped, and only BlueMap's tiles over its
+     * gaps are fetched for the rest, as for Xaero's map; chunks from before the season ([age]) count
+     * as gaps. Finding thread.
+     */
     private fun findDownload(
-        job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess,
+        job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
     ) {
         val found = job.findOnBlueMap(job.session!!.blueMap, mapId, blocks) ?: return
+        job.onBlueMap = found
         val size = found.tileSize
         job.total = found.regions.size
         job.finding = false
@@ -121,29 +132,19 @@ internal object JourneyMapEdits {
         val guesser = BlockGuesser(registries, job.dimensionId, JourneyMapShared::baseColour)
         for ((rx, rz) in found.regions) {
             if (job.cancelled) break
-            // Unexplored only, and your map of the region already has no gaps: nothing to fetch for it.
-            if (unexploredOnly && JourneyMapFiles.read(JourneyMapFiles.regionFile(job.folder, rx, rz))?.none { it ushr 24 == 0 } == true) {
+            val old = oldChunks(job, age, rx, rz)
+            val gaps = if (unexploredOnly) gaps(job.folder, rx, rz, blocks, old) else null
+            if (job.cancelled) break
+            if (gaps != null && gaps.isEmpty) {
+                job.alreadyMapped++
                 job.done.incrementAndGet()
                 continue
             }
-            val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
-            var any = false
-            val originX = rx * JourneyMapFiles.REGION
-            val originZ = rz * JourneyMapFiles.REGION
-            for ((tx, tz) in BlueMapPicture.tilesOver(originX, originZ, originX + JourneyMapFiles.REGION - 1, originZ + JourneyMapFiles.REGION - 1, size)) {
-                val tile = tile(tx, tz) ?: continue
-                for (z in 0 until size) for (x in 0 until size) {
-                    val colour = tile.shaded(x, z)
-                    if (colour == 0) continue
-                    val px = tx * size + x - originX
-                    val pz = tz * size + z - originZ
-                    if (px !in 0 until JourneyMapFiles.REGION || pz !in 0 until JourneyMapFiles.REGION) continue
-                    if (blocks != null && !blocks.contains(originX + px, originZ + pz)) continue
-                    picture[pz * JourneyMapFiles.REGION + px] = colour
-                    any = true
-                }
+            val region = BlueMapPicture.region(rx, rz, size, blocks?.minX, blocks?.minZ, blocks?.maxX, blocks?.maxZ) { tx, tz ->
+                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else tile(tx, tz)
             }
-            if (!any) { job.done.incrementAndGet(); continue }
+            if (region.count == 0) { job.done.incrementAndGet(); continue }
+            val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i -> region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION) }
             var guess: BiomeGuide.Guess? = null
             if (guide != null && ground != null && biomes != null) {
                 try {
@@ -154,13 +155,60 @@ internal object JourneyMapEdits {
                 }
             }
             val columns = if (job.cache == null) null else try {
-                downloadColumns(BlueMapPicture.region(rx, rz, size, blocks?.minX, blocks?.minZ, blocks?.maxX, blocks?.maxZ, ::tile), guesser, guess)
+                downloadColumns(region, guesser, guess)
             } catch (e: Exception) {
                 Log.warn("Could not work out the blocks of region {}, {} for JourneyMap's chunk cache: {}", rx, rz, e.toString())
                 null
             }
-            if (!queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture) }) { pixels, _ -> merge(pixels, picture, unexploredOnly) })) break
+            if (!queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture) }) { pixels, _ -> merge(pixels, picture, unexploredOnly, old) })) break
         }
+    }
+
+    /**
+     * The chunks of region ([rx], [rz]) a fill of only unexplored chunks writes into (index `z * 32 + x`):
+     * those with a pixel your map lacks inside [blocks] (all of it when null), and [old] ones.
+     */
+    private fun gaps(folder: Path, rx: Int, rz: Int, blocks: BlockArea?, old: java.util.BitSet?): java.util.BitSet {
+        val gaps = java.util.BitSet(1024)
+        old?.let(gaps::or)
+        val pixels = JourneyMapFiles.read(JourneyMapFiles.regionFile(folder, rx, rz))
+        val originX = rx * JourneyMapFiles.REGION
+        val originZ = rz * JourneyMapFiles.REGION
+        for (pz in 0 until JourneyMapFiles.REGION) for (px in 0 until JourneyMapFiles.REGION) {
+            if (blocks != null && !blocks.contains(originX + px, originZ + pz)) continue
+            if (pixels == null || pixels[pz * JourneyMapFiles.REGION + px] ushr 24 == 0) gaps.set((pz shr 4) * 32 + (px shr 4))
+        }
+        if (blocks != null) {
+            // Old chunks outside the area are not written either.
+            var i = gaps.nextSetBit(0)
+            while (i >= 0) {
+                val cx = rx * 32 + (i and 31)
+                val cz = rz * 32 + (i shr 5)
+                if (cx * 16 + 15 < blocks.minX || cx * 16 > blocks.maxX || cz * 16 + 15 < blocks.minZ || cz * 16 > blocks.maxZ) gaps.clear(i)
+                i = gaps.nextSetBit(i + 1)
+            }
+        }
+        return gaps
+    }
+
+    /**
+     * The chunks of region ([rx], [rz]) from before the season ([age]), asked on the client thread,
+     * where the visit log is; null without a season start, or if asking was cut short.
+     */
+    private fun oldChunks(job: Job, age: MapAge?, rx: Int, rz: Int): java.util.BitSet? {
+        age ?: return null
+        val asked = Minecraft.getInstance().submit(java.util.function.Supplier {
+            if (!age.mayHoldOld(rx, rz)) java.util.BitSet()
+            else java.util.BitSet(1024).also { old -> for (i in 0 until 1024) if (age.isOld(rx * 32 + (i and 31), rz * 32 + (i shr 5))) old.set(i) }
+        })
+        while (!job.cancelled) {
+            try {
+                return asked.get(200, java.util.concurrent.TimeUnit.MILLISECONDS).takeUnless { it.isEmpty }
+            } catch (e: java.util.concurrent.TimeoutException) {
+                // still waiting for the client thread
+            }
+        }
+        return null
     }
 
     /**
@@ -229,12 +277,13 @@ internal object JourneyMapEdits {
         }
         val job = begin("Adding ${file.from}'s map", Session.current, file.dimensionId, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
-        find(job, "SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes) }
+        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { day -> MapAge.of(file.dimensionId) { x, z -> JourneyMapFiles.regionFile(day, x, z) } } else null
+        find(job, "SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
         Log.info("Adding {} ({} regions of the {}) to JourneyMap's map{}", file.path.fileName, file.entries.size, file.dimensionId, if (unexploredOnly) " (unexplored only)" else "")
         return "Adding ${file.from}'s map to JourneyMap's map of the $name…"
     }
 
-    private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?) {
+    private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?) {
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
         job.total = entries.size
         job.finding = false
@@ -257,17 +306,22 @@ internal object JourneyMapEdits {
                 job.skipped.add(rx, rz, "couldn't read it from the file")
                 continue
             }
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ -> merge(pixels, picture, unexploredOnly) })) break
+            val old = oldChunks(job, age, rx, rz)
+            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ -> merge(pixels, picture, unexploredOnly, old) })) break
         }
     }
 
-    /** Puts [picture]'s pixels into [pixels], over your map or only where it has nothing; true if any changed. */
-    private fun merge(pixels: IntArray, picture: IntArray, unexploredOnly: Boolean): Boolean {
+    /**
+     * Puts [picture]'s pixels into [pixels], over your map or only where it has nothing, and over
+     * chunks from before the season ([old], index `z * 32 + x`); true if any changed.
+     */
+    private fun merge(pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null): Boolean {
         var changed = false
         for (i in pixels.indices) {
             val colour = picture[i]
             if (colour ushr 24 == 0 || pixels[i] == colour) continue
-            if (unexploredOnly && pixels[i] ushr 24 != 0) continue
+            if (unexploredOnly && pixels[i] ushr 24 != 0 &&
+                old?.get((i / JourneyMapFiles.REGION shr 4) * 32 + (i % JourneyMapFiles.REGION shr 4)) != true) continue
             pixels[i] = colour
             changed = true
         }
@@ -276,72 +330,55 @@ internal object JourneyMapEdits {
 
     // ---- clear ----
 
-    enum class Clear(val word: String) { OLD_SEASON("oldseason"), BORDER("border") }
-
     /** What clearing [kind] would take off JourneyMap's map, with a button to go ahead; or why it can't. */
-    fun clearPreview(kind: Clear, box: MapBorder.Box?): Component {
-        val (rule, why) = clearRule(kind, box)
-        rule ?: return Component.literal(why!!)
-        val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm"
-        return Component.literal("Clear ${rule.what} from JourneyMap's map? Each region is copied aside first, and /mapexposer undo puts it back.  ")
+    fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component {
+        val (plan, why) = clearPlan(kind, box)
+        plan ?: return Component.literal(why!!)
+        val (dimension, rule, regions) = plan
+        if (regions.isEmpty()) return Component.literal(rule.nothing)
+        val command = ClearRules.confirmCommand(kind, box, dimension, MapLayers.SURFACE)
+        return Component.literal("Clear ${rule.what} from JourneyMap's map? ${rule.shape?.let { "Border used: $it. " } ?: ""}" +
+            "Up to ${regions.size} regions are looked at; each is copied aside first, and /mapexposer undo puts it back.  ")
             .append(ChatButton.of("[Clear]", command, "Takes it off JourneyMap's map now."))
     }
 
-    fun clear(kind: Clear, box: MapBorder.Box?): String {
-        val (rule, why) = clearRule(kind, box)
-        rule ?: return why!!
+    /** Starts clearing [kind]; [previewed] is the dimension the preview's button was for, refused if you are elsewhere now. */
+    fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String {
+        val (plan, why) = clearPlan(kind, box)
+        plan ?: return why!!
+        val (dimension, rule, regions) = plan
+        if (previewed != null) {
+            ClearRules.mismatch(previewed.first, previewed.second, dimension, MapLayers.SURFACE) { Ui.dimensionName(it) ?: it }?.let { return it }
+        }
+        if (regions.isEmpty()) return rule.nothing
         val session = Session.current ?: return "This server has no BlueMap set up"
-        val dimension = here() ?: return "Not in a world"
         val job = begin("Clear", session, dimension) ?: return busyOrMissing()
-        find(job, "SkysMapExposer JourneyMap clear") { findClear(job, rule) }
+        find(job, "SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return "Clearing ${rule.what} from JourneyMap's map…"
     }
 
-    /**
-     * Which chunks go, asked of chunk ([cx], [cz]) of a region file, and which regions may hold any.
-     * [what] names it for the messages.
-     */
-    private class Rule(val what: String, val mayHold: (Int, Int) -> Boolean, val clears: (Int, Int, Path) -> Boolean)
-
-    private fun clearRule(kind: Clear, box: MapBorder.Box?): Pair<Rule?, String?> {
+    /** The dimension you are in, what [kind] takes off its map, and the regions that may hold any; or why not. */
+    private fun clearPlan(kind: ClearRules.Kind, box: MapBorder.Box?): Pair<Triple<String, ClearRules.Rule, List<Pair<Int, Int>>>?, String?> {
         val dimension = here() ?: return null to "Not in a world"
+        val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to "JourneyMap has no map folder for this world yet"
         val name = Ui.dimensionName(dimension) ?: dimension
-        val session = Session.current
-        return when (kind) {
-            Clear.OLD_SEASON -> {
-                val start = session?.server?.coverBefore?.get(dimension)?.let(Clock::minutesOf)
-                    ?: return null to "No season start is set for the $name; /mapexposer season set <yyyy-MM-dd HH:mm> sets it"
-                // A chunk's age: when you last saw it, else when JourneyMap last wrote its region
-                // (it keeps no dates of its own), as Xaero's map falls back on its region files.
-                Rule("your $name map from before ${Seasons.format(start)}", { _, _ -> true }) { cx, cz, file ->
-                    val seen = session.visits.lastSeen(dimension, cx, cz).takeIf { it != 0 }
-                        ?: runCatching { Clock.minutesOf(Files.getLastModifiedTime(file).toMillis()) }.getOrDefault(Int.MAX_VALUE)
-                    seen < start
-                } to null
-            }
-            Clear.BORDER -> {
-                val (shape, why) = MapBorder.border(box, dimension, name)
-                shape ?: return null to why
-                val r = JourneyMapFiles.REGION.toDouble()
-                Rule(shape.what + " (border: ${shape.from})", { x, z -> !shape.inside(x * r, z * r, x * r + r, z * r + r) }) { cx, cz, _ ->
-                    shape.beyond(cx * 16.0, cz * 16.0, cx * 16.0 + 16, cz * 16.0 + 16)
-                } to null
-            }
-        }
-    }
-
-    private fun findClear(job: Job, rule: Rule) {
-        val regions = Files.list(job.folder).use { files ->
+        val (rule, why) = ClearRules.of(kind, box, dimension, name) { MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(folder, x, z) } }
+        rule ?: return null to why
+        val regions = Files.list(folder).use { files ->
             files.toList().mapNotNull { REGION_FILE.matchEntire(it.fileName.toString())?.destructured?.let { (x, z) -> x.toInt() to z.toInt() } }
         }.filter { (x, z) -> rule.mayHold(x, z) }
+        return Triple(dimension, rule, regions) to null
+    }
+
+    private fun findClear(job: Job, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>) {
         job.total = regions.size
         job.finding = false
         for ((rx, rz) in job.nearestFirst(regions)) {
             if (job.cancelled) break
-            val handed = queue(job, Edit(rx, rz) { pixels, file ->
+            val handed = queue(job, Edit(rx, rz) { pixels, _ ->
                 var changed = false
                 for (chunkZ in 0 until CHUNKS) for (chunkX in 0 until CHUNKS) {
-                    if (!rule.clears(rx * CHUNKS + chunkX, rz * CHUNKS + chunkZ, file)) continue
+                    if (!rule.clears(rx * CHUNKS + chunkX, rz * CHUNKS + chunkZ)) continue
                     for (z in chunkZ * 16 until chunkZ * 16 + 16) for (x in chunkX * 16 until chunkX * 16 + 16) {
                         val i = z * JourneyMapFiles.REGION + x
                         if (pixels[i] != 0) { pixels[i] = 0; changed = true }
@@ -487,10 +524,13 @@ internal object JourneyMapEdits {
     }
 
     private fun finish(job: Job) {
+        job.endedAt = System.currentTimeMillis()
         this.job = null
         job.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks) }
         val leftNote = if (job.leftOpen > 0) "; ${job.leftOpen} open in JourneyMap left as they were" else ""
         val head = "${job.title} ${if (job.cancelled) "stopped" else "done"}: ${job.changed} region(s) changed$leftNote."
+        Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
+            job.onBlueMap?.let { "; ${job.alreadyMapped} regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: "")
         val undo = if (job.changed > 0) ChatButton.of("[Undo]", "/mapexposer undo", "Puts the regions back as they were before this.") else null
         Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, undo))
     }

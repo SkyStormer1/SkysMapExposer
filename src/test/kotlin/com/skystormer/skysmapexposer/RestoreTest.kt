@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.xaero.MapBackup
-import com.skystormer.skysmapexposer.xaero.MapClear
 import com.skystormer.skysmapexposer.xaero.XaeroWriter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -147,10 +146,10 @@ class RestoreTest {
     @Test
     fun `a clear previewed for the Overworld and clicked while viewing the Nether is refused`() {
         val names = mapOf(overworld to "Overworld", nether to "Nether")
-        val why = MapClear.mismatch(overworld, XaeroWriter.SURFACE, nether, 80) { names.getValue(it) }
-        assertEquals("This clear is for the Overworld; switch the world map there and click again.", why)
-        assertTrue("cave layer 80" in MapClear.mismatch(nether, 80, nether, 40) { names.getValue(it) }!!)
-        assertNull(MapClear.mismatch(overworld, XaeroWriter.SURFACE, overworld, XaeroWriter.SURFACE) { names.getValue(it) })
+        val why = ClearRules.mismatch(overworld, XaeroWriter.SURFACE, nether, 80) { names.getValue(it) }
+        assertEquals("This clear is for the Overworld; switch the map there and click again.", why)
+        assertTrue("cave layer 80" in ClearRules.mismatch(nether, 80, nether, 40) { names.getValue(it) }!!)
+        assertNull(ClearRules.mismatch(overworld, XaeroWriter.SURFACE, overworld, XaeroWriter.SURFACE) { names.getValue(it) })
     }
 
     @Test
