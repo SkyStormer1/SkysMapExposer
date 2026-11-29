@@ -1,11 +1,13 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
@@ -112,12 +114,7 @@ internal object JourneyMapTerrain {
     private var generation = 0
 
     /** Pictures are worked out and built here rather than on the session's workers, so they never wait behind tile downloads. */
-    private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)) { task ->
-        Thread(task, "SkysMapExposer JourneyMap terrain").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY - 1
-        }
-    }
+    private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4), daemonThreads("SkysMapExposer JourneyMap terrain", Thread.NORM_PRIORITY - 1))
 
     private val lastActive = HashMap<Context.UI, Long>()
 
@@ -699,7 +696,8 @@ internal object JourneyMapTerrain {
         return group
     }
 
-    private fun budget(): Long = Config.textureBudgetMb.toLong() * 1024 * 1024
+    /** The texture budget, halved while Java memory is low, as on Xaero's map. */
+    private fun budget(): Long = FramePacer.game.budgetBytes()
 
     private fun pictureBytes(span: Int, scale: Int): Long = ((span + scale - 1) / scale).toLong().let { it * it * 4 }
 

@@ -171,7 +171,9 @@ class TileStore(
     /** Tiles whose failure has been logged, so each is logged once. */
     private val logged: MutableSet<Key> = ConcurrentHashMap.newKeySet()
 
+    /** Not while leaving the world, which stops the work still going: that is no fault of the tile. */
     private fun warnOnce(key: Key, message: String, error: Throwable) {
+        if (Thread.currentThread().isInterrupted) return
         if (logged.add(key)) Log.warn("{} {}: {} (said once per tile)", message, key, error.toString())
     }
 
@@ -402,6 +404,8 @@ class TileStore(
                 ready(tile, present, contentMinute)
                 return true
             } catch (e: Exception) {
+                // Stopped on leaving, not a bad file: kept for next time.
+                if (Thread.currentThread().isInterrupted) throw e
                 warnOnce(key, "A saved BlueMap tile does not read; fetching it again", e)
                 Files.deleteIfExists(file)
             }
@@ -413,9 +417,11 @@ class TileStore(
                 build(tile, bytes, meta.getProperty("hash") ?: sha1(bytes), contentMinute)
                 return true
             } catch (e: Exception) {
+                // Stopped on leaving, not a bad file: kept for next time.
+                if (Thread.currentThread().isInterrupted) throw e
                 warnOnce(key, "A saved BlueMap tile does not read; fetching it again", e)
             } finally {
-                Files.deleteIfExists(old)
+                if (!Thread.currentThread().isInterrupted) Files.deleteIfExists(old)
             }
         }
         return false

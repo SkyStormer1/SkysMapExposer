@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.HookErrors
 //? if >=26.3 {
 import com.mojang.renderpearl.api.textures.GpuTextureView
@@ -47,7 +46,6 @@ object MinimapOverlay {
         finalizer: Consumer<GpuTextureView>?,
     ) {
         HookErrors.guard(HookErrors.MINIMAP) {
-            FramePacer.game.frame()
             val matrix: Matrix4f = pose.last().pose()
 
             // The minimap's view bounds come in Xaero's 64-block units.

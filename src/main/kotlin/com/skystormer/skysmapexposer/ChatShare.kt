@@ -287,9 +287,7 @@ object ChatShare {
 
     private val receivedWaypoints = LinkedHashMap<Int, ReceivedWaypoints>()
 
-    private val unpacking = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "SkysMapExposer chat share").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
-    }
+    private val unpacking = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer chat share"))
 
     private val inbox = ShareInbox(
         me = { Minecraft.getInstance().player?.gameProfile?.name() },

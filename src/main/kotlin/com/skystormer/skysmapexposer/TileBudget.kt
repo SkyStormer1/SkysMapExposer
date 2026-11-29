@@ -52,12 +52,16 @@ object Eviction {
 }
 
 /**
- * Keeps background work out of the way of a struggling game. A rolling average of frame time:
- * while frames are slow (over [SLOW_NANOS], about 40 fps) background work is paused ([paused]).
- * With little Java heap left ([LOW_HEAP]), the memory budget is halved ([budgetBytes]). What the
- * maps do inside a frame has a time limit of its own (`Backfill.Budget`).
+ * Keeps background work out of the way of a struggling game. Each client tick it reads how long the
+ * game's last frame took to work out (Minecraft's own measure, which leaves out any wait for a
+ * frame limit, so a game capped at 30 fps, or slowed while you are away, is not counted as busy)
+ * and keeps a rolling average: while that is over [SLOW_NANOS], background work is paused
+ * ([paused]). With little Java heap left ([LOW_HEAP]), the memory budget is halved ([budgetBytes]).
+ * What the maps do inside a frame has a time limit of its own (`Backfill.Budget`).
  */
 class FramePacer(
+    /** How long the last frame took to work out, in nanoseconds. */
+    private val frameTime: () -> Long = { net.minecraft.client.Minecraft.getInstance().frameTimeNs },
     private val clock: () -> Long = System::nanoTime,
     /** The share of the Java heap still free, 0 to 1. */
     private val freeHeap: () -> Double = ::freeHeapShare,
@@ -70,21 +74,15 @@ class FramePacer(
     /** Whether background work should wait: the game is busy or short of memory. */
     val paused: Boolean get() = slow || heapLow
 
-    private var last = 0L
-    private var average = 16_000_000.0
+    private var average = -1.0
     private var judgedAt = 0L
 
-    /** Called by every map drawn; two draws in one frame count once. */
-    fun frame() {
+    /** Client thread, each tick. */
+    fun tick() {
+        val took = frameTime().toDouble()
+        average = if (average < 0) took else average * 0.9 + took * 0.1
         val now = clock()
         if (judgedAt == 0L) judgedAt = now
-        if (last != 0L) {
-            val took = now - last
-            if (took < SAME_FRAME_NANOS) return
-            // A long gap is the map having been closed, not a slow frame.
-            if (took < PAUSE_NANOS) average = average * 0.9 + took * 0.1
-        }
-        last = now
         if (now - judgedAt >= JUDGE_NANOS) {
             judgedAt = now
             slow = average > SLOW_NANOS
@@ -96,13 +94,12 @@ class FramePacer(
     fun budgetBytes(): Long = Config.textureBudgetMb * 1024L * 1024L / (if (heapLow) 2 else 1)
 
     companion object {
+        /** Frames taking longer than this to work out (fewer than 40 a second could be drawn) are slow. */
         const val SLOW_NANOS = 25_000_000L
         const val LOW_HEAP = 0.15
-        private const val SAME_FRAME_NANOS = 1_000_000L
-        private const val PAUSE_NANOS = 1_000_000_000L
         private const val JUDGE_NANOS = 1_000_000_000L
 
-        /** The one the maps use. */
+        /** The one the client ticks. */
         val game = FramePacer()
 
         fun freeHeapShare(): Double {

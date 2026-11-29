@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.Session
@@ -47,7 +46,6 @@ object Overlay {
         rendererProvider: MultiTextureRenderTypeRendererProvider,
     ) {
         HookErrors.guard(HookErrors.WORLD_MAP) {
-            FramePacer.game.frame()
             val view = MapViewport.of(matrix, cameraX, cameraZ)
             val blocksPerUnit = view.blocksPerUnit
             val minX = view.minX

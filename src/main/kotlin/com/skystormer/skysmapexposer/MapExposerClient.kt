@@ -150,6 +150,7 @@ object MapExposerClient : ClientModInitializer {
             ChatCoords.tick()
             PlayerPings.tick()
             while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
+            FramePacer.game.tick()
             MapPrep.tick(Session.current)
             CaveNotice.tick(client)
             val session = Session.current ?: return@register

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
@@ -86,7 +87,7 @@ internal object JourneyMapBiomes {
     private val building = HashSet<Pair<Square, Context.UI>>()
 
     private val builder by lazy {
-        Executors.newFixedThreadPool(BUILDERS) { Thread(it, "Map Exposer JourneyMap biome pictures").apply { isDaemon = true } }
+        Executors.newFixedThreadPool(BUILDERS, daemonThreads("SkysMapExposer JourneyMap biome pictures", Thread.NORM_PRIORITY - 1))
     }
 
     /** Bumped on leaving, so a grid read for the last world is thrown away when it arrives. */
@@ -94,7 +95,7 @@ internal object JourneyMapBiomes {
 
     /** Started the first time a grid is read. */
     private val worker by lazy {
-        Executors.newFixedThreadPool(READERS) { Thread(it, "Map Exposer JourneyMap biomes").apply { isDaemon = true } }
+        Executors.newFixedThreadPool(READERS, daemonThreads("SkysMapExposer JourneyMap biomes", Thread.NORM_PRIORITY - 1))
     }
 
     private val lastActive = HashMap<Context.UI, Long>()

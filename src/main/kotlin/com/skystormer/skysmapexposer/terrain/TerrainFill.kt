@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.BlueMap
@@ -253,7 +254,7 @@ object TerrainFill {
 
     private fun work(job: Job) {
         val blueMap = BlueMap(job.session.server.url)
-        val downloads = Executors.newFixedThreadPool(2) { Thread(it, "SkysMapExposer terrain tiles").apply { isDaemon = true } }
+        val downloads = Executors.newFixedThreadPool(2, daemonThreads("SkysMapExposer terrain tiles"))
         try {
             job.message = "Asking BlueMap about its 3D tiles…"
             val layout = blueMap.hiresLayout(job.map)

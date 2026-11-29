@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ShareFormat
@@ -49,9 +50,7 @@ object TerrainFiles {
      * Packing a region and writing it to the file, and reading an opened file's regions back:
      * slow, and none of it needs Xaero, so it is done here rather than on the client thread.
      */
-    private val worker = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "Sky's Map Exposer map file").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
-    }
+    private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer map file"))
 
     private var saving: Saving? = null
 

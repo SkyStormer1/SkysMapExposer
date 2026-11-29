@@ -66,7 +66,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         var waterColour: IntArray? = null
     }
 
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "SkysMapExposer sea floor").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer sea floor"))
     private val sources = ConcurrentHashMap<String, Source>()
     private val sourceFailedAt = ConcurrentHashMap<String, Long>()
     private val builds = HashMap<TileStore.Key, Build>()
@@ -91,7 +91,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     init {
         tiles.pictureChanged = { key, size, before, after -> if (!closed) worker.execute { changedUnder(key, size, before, after) } }
         repeat(DOWNLOADERS) { n ->
-            Thread(::download, "SkysMapExposer sea floor download ${n + 1}").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+            background("SkysMapExposer sea floor download ${n + 1}") { download() }
         }
     }
 

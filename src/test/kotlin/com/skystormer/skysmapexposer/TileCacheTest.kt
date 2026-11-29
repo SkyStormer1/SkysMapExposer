@@ -364,16 +364,23 @@ class TileCacheTest {
     @Test
     fun `slow frames pause background work, fast ones bring it back`() {
         var clock = 1L
-        val pacer = FramePacer(clock = { clock }, freeHeap = { 0.5 })
-        repeat(60) { clock += 40_000_000L; pacer.frame() } // 25 fps for 2.4 s
+        var frame = 40_000_000L // each frame takes 40 ms to work out
+        val pacer = FramePacer(frameTime = { frame }, clock = { clock }, freeHeap = { 0.5 })
+        repeat(60) { clock += 50_000_000L; pacer.tick() } // 3 s of ticks
         assertTrue(pacer.slow && pacer.paused)
-        repeat(600) { clock += 10_000_000L; pacer.frame() } // 100 fps for 6 s
+        frame = 5_000_000L
+        repeat(60) { clock += 50_000_000L; pacer.tick() }
         assertFalse(pacer.paused)
+    }
 
-        // Two maps drawn in one frame count once.
-        val twice = FramePacer(clock = { clock }, freeHeap = { 0.5 })
-        repeat(200) { clock += 15_000_000L; twice.frame(); clock += 100_000L; twice.frame() }
-        assertFalse(twice.slow)
+    @Test
+    fun `a game held to a low frame rate is not busy`() {
+        // 30 fps from a frame limit (or the game slowing itself while you are away): 33 ms between
+        // frames, but each takes only 4 ms to work out, and that is what is measured.
+        var clock = 1L
+        val pacer = FramePacer(frameTime = { 4_000_000L }, clock = { clock }, freeHeap = { 0.5 })
+        repeat(100) { clock += 50_000_000L; pacer.tick() }
+        assertFalse(pacer.slow)
     }
 
     @Test
@@ -407,8 +414,8 @@ class TileCacheTest {
     @Test
     fun `little Java heap halves the budget and pauses background work`() {
         var clock = 1L
-        val pacer = FramePacer(clock = { clock }, freeHeap = { 0.1 })
-        repeat(80) { clock += 15_000_000L; pacer.frame() }
+        val pacer = FramePacer(frameTime = { 5_000_000L }, clock = { clock }, freeHeap = { 0.1 })
+        repeat(40) { clock += 50_000_000L; pacer.tick() }
         assertTrue(pacer.heapLow && pacer.paused)
         assertEquals(Config.textureBudgetMb * 1024L * 1024L / 2, pacer.budgetBytes())
     }

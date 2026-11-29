@@ -102,7 +102,7 @@ object JourneyMapDimension {
         val type = if (roofed) Context.MapType.Underground else Context.MapType.Day
         // A cave map needs a height to slice at: in your own dimension where you are, as JourneyMap
         // shows it (on the Nether's roof, the roof); from another, the Nether's middle.
-        val slice = if (!roofed) null else if (dimension == here && player != null) player.blockY shr 4 else ROOFED_SLICE
+        val slice = if (!roofed) null else if (dimension == here) player!!.blockY shr 4 else ROOFED_SLICE
         map.updateMapType(type, slice, dimension)
     }
 

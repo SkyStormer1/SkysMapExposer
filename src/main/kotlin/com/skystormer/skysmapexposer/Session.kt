@@ -9,7 +9,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadFactory
 
 /**
  * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
@@ -20,8 +19,8 @@ import java.util.concurrent.ThreadFactory
  */
 class Session private constructor(val server: Config.Server, val folder: Path) {
 
-    private val io: ExecutorService = Executors.newSingleThreadExecutor(daemon("SkysMapExposer IO"))
-    private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemon("SkysMapExposer fetch"))
+    private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
+    private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
 
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
@@ -219,10 +218,6 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         fun end(restarting: Boolean = false) {
             current?.close(restarting)
             current = null
-        }
-
-        private fun daemon(name: String): ThreadFactory = ThreadFactory { task ->
-            Thread(task, name).apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
         }
     }
 }

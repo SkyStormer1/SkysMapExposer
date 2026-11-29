@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.SharedTerrain
@@ -66,7 +67,7 @@ internal object JourneyMapOtherMaps {
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
 
     private val worker by lazy {
-        Executors.newFixedThreadPool(WORKERS) { Thread(it, "SkysMapExposer JourneyMap other maps").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+        Executors.newFixedThreadPool(WORKERS, daemonThreads("SkysMapExposer JourneyMap other maps"))
     }
 
     /** JourneyMap's renderers keep what they are drawing in themselves: one set for each worker. */

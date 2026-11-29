@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SharedTerrain
@@ -103,7 +104,7 @@ internal object JourneyMapCacheWrites {
      * the chunks written are listed in [ledger] for an undo.
      */
     class Batch(private val dimension: String, private val ledger: Path) {
-        private val thread = Executors.newSingleThreadExecutor { Thread(it, "SkysMapExposer JourneyMap cache").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+        private val thread = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JourneyMap cache"))
         private var target: Target? = null
         @Volatile var written = 0
             private set
