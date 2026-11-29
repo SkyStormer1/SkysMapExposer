@@ -3,7 +3,6 @@ package com.skystormer.skysmapexposer.gui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MenuLayout
-import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config

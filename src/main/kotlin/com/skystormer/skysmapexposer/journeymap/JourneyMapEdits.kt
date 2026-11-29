@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.journeymap
 
-import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BiomeGuide
@@ -11,7 +10,6 @@ import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.LowresSource
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -627,8 +625,6 @@ internal object JourneyMapEdits {
         ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor)
 
     private fun here(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()
-
-    private fun say(message: String) = Minecraft.getInstance().player?.sendSystemMessage(Component.literal(message))
 
     private val REGION_FILE = Regex("""(-?\d{1,7}),(-?\d{1,7})\.png""")
     private const val CHUNKS = JourneyMapFiles.REGION / 16

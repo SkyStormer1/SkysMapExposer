@@ -101,7 +101,7 @@ object Waypoints {
     private fun wrongDimension(): String? {
         val mapDimension = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor?.mapWorld?.currentDimension?.dimId
         if (mapDimension != null && Minecraft.getInstance().level?.dimension() != mapDimension) {
-            return "Go to ${mapDimension.identifier().path} first: waypoints are saved to the dimension you are in"
+            return "Go to the ${Ui.dimensionName(mapDimension.identifier().toString())} first: waypoints are saved to the dimension you are in"
         }
         return null
     }

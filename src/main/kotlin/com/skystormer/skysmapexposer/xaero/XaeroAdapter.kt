@@ -5,16 +5,11 @@ import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.ShareableWaypoint
-import com.mojang.brigadier.arguments.IntegerArgumentType
-import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.mojang.brigadier.context.CommandContext
 import com.skystormer.skysmapexposer.CaveNotice
-import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
-import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MapPrep
 import com.skystormer.skysmapexposer.Session
@@ -148,10 +143,6 @@ object XaeroAdapter : MapAdapter {
         )
     }
 
-    /**
-     * Downloads everything BlueMap has into the dimension the world map is showing; with
-     * [unexploredOnly], only into chunks you have never mapped.
-     */
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String? =
         TerrainFiles.add(file, id, unexploredOnly, confirmed)
 

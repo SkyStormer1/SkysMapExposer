@@ -147,11 +147,6 @@ internal object JourneyMapOtherMaps {
         done[dimension]?.remove(packXZ(regionX, regionZ))
     }
 
-    /** All of [dimension] done again when next on screen. Any thread. */
-    fun changed(dimension: String) {
-        done.remove(dimension)
-    }
-
     fun forget() {
         done.clear()
         regionList = null

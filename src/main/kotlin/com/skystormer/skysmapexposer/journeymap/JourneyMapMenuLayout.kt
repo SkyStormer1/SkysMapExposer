@@ -18,7 +18,7 @@ import net.minecraft.client.gui.screens.Screen
 internal object JourneyMapMenuLayout {
 
     private class Row(val item: ModPopupMenuImpl.MenuItem) : MenuLayout.Labelled {
-        override val menuLabel: String get() = item.label.replace(Regex("§."), "")
+        override val menuLabel: String get() = item.label.replace(FORMAT_CODE, "")
     }
 
     /** This mod's items on the menu being made, by label, to the id the layout knows each by. */
@@ -114,6 +114,7 @@ internal object JourneyMapMenuLayout {
     }
 
     private const val WAYPOINTS = "j_waypoints"
+    private val FORMAT_CODE = Regex("§.")
 
     /** JourneyMap's own items by their label in your language, to the id the layout knows each by. */
     private val OWN: Map<String, String> by lazy {

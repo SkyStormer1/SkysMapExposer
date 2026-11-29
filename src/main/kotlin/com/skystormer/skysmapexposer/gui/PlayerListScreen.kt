@@ -299,14 +299,14 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
 
     /**
      * Shows this player on the world map, switching the map to their dimension when it is showing
-     * another one. [MapView] puts that back when you leave the map, so a look at someone in the
-     * Nether does not quietly leave your map — and your minimap — stuck there.
+     * another one. The map puts that back when you leave it, so a look at someone in the Nether
+     * does not quietly leave your map (and on Xaero's, your minimap) stuck there.
      */
     private fun goTo(entry: Row) {
         val x = floor(entry.player.x).toInt()
         val z = floor(entry.player.z).toInt()
         if (MapMods.adapter?.goTo(entry.dimension, x, z, parent, entry.player.uuid) == true) {
-            // Only step back to a map that was already open. When it was not, MapView has just
+            // Only step back to a map that was already open. When it was not, Go to has just
             // opened one, and closing this list would put whatever was behind it back on top.
             if (parent is MapCamera) onClose()
         } else {

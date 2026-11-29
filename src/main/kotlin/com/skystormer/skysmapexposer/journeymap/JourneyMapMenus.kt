@@ -329,7 +329,6 @@ internal object JourneyMapMenus {
         return zoom?.takeIf { it > 0 }?.let { it / 512.0 } ?: state.blockSize
     }
 
-    /** The block under the mouse on JourneyMap's full-screen map, as JourneyMap itself works it out. */
     /**
      * [block]'s height as JourneyMap knows it, or null where it has mapped nothing: there its block
      * under the mouse carries a stand-in height, not the ground's.
@@ -340,6 +339,7 @@ internal object JourneyMapMenus {
         null
     }
 
+    /** The block under the mouse on JourneyMap's full-screen map, as JourneyMap itself works it out. */
     private fun blockAtMouse(map: IFullscreen): BlockPos? = try {
         (map as? Fullscreen)?.blockAtMouse
     } catch (e: LinkageError) {

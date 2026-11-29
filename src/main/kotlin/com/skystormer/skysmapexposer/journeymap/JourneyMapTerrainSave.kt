@@ -4,10 +4,8 @@ import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.packXZ
-import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapLayers
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.ShareFormat
 import com.skystormer.skysmapexposer.SharedTerrain
 import net.minecraft.client.Minecraft

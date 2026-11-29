@@ -142,7 +142,6 @@ object BlueMapPicture {
         return picture
     }
 
-    /** The finest tiles, of [size] blocks, a block rectangle overlaps. */
     /**
      * Whether any of [gaps] (chunks of region ([regionX], [regionZ]), index `z * 32 + x`) is under
      * BlueMap tile ([tileX], [tileZ]) of [size] blocks: a download filling only the gaps needs that
@@ -160,6 +159,7 @@ object BlueMapPicture {
         return false
     }
 
+    /** The finest tiles, of [size] blocks, a block rectangle overlaps. */
     fun tilesOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int, size: Int): List<Pair<Int, Int>> {
         val out = ArrayList<Pair<Int, Int>>()
         for (tx in Math.floorDiv(minX, size)..Math.floorDiv(maxX, size)) {

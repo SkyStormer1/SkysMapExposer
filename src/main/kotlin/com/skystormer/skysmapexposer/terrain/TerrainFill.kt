@@ -211,7 +211,6 @@ object TerrainFill {
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
 
-    /** Starts a fill around you. Call on the client thread; returns what to tell the player. */
     /**
      * Why a fill cannot start now (none of the mods chosen is installed or active here, no BlueMap
      * map for this dimension…), or null when it can: asked before offering one, and by [start].
@@ -227,6 +226,7 @@ object TerrainFill {
         return if (targets.isEmpty()) "Nothing to fill: " + notes.joinToString("; ") else null
     }
 
+    /** Starts a fill around you. Call on the client thread; returns what to tell the player. */
     fun start(): String {
         cannotStart()?.let { return it }
         val minecraft = Minecraft.getInstance()

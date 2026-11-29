@@ -52,6 +52,9 @@ import java.nio.file.Path
  * - `close` closes whatever screen is open
  * - `menurows` / `menupick <text>` logs the rows of Xaero's open right-click menu, or picks the first with that text
  * - `editmenu` opens the right-click menu editor
+ * - `clipboard` logs what is on the clipboard; `filehash <path>` the first bytes of a file's MD5, under the game folder
+ * - `xaerolayer` logs the dimension and cave layer Xaero's world map is on, as the writers see it
+ * - `sharescreen` opens the share screen for your first waypoint here, as a waypoint's Share… does
  * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
  * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
  * - `pingkey` logs what the ping key would do; `litematica <file> <x> <y> <z>` places a schematic (Litematica installed)
@@ -419,7 +422,6 @@ object AutoTest {
         }
     }
 
-    /** The command behind the newest chat button reading [text], as clicking it would run it. */
     // `fpslog on`: once a second, the frame rate, the longest frame seen (the last frame's time is
     // read every tick, so a single long frame between ticks can be missed), whether the window has
     // focus and the game's own frame limit and why (an unfocused game may be slowed on purpose, by the game or another mod), the screen open
@@ -461,6 +463,7 @@ object AutoTest {
         return (field.get(client.gui.hud.chat) as List<GuiMessage>).any { text in it.content().string }
     }
 
+    /** The command behind the newest chat button reading [text], as clicking it would run it. */
     private fun buttonCommand(client: Minecraft, text: String): String? {
         val field = ChatComponent::class.java.getDeclaredField("allMessages").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")

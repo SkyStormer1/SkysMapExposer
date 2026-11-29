@@ -59,7 +59,6 @@ object WaypointRules {
     private val FORMAT_CODE_AT_START = Regex("^(§.)+")
     private val NOT_LETTERS = Regex("[^A-Za-z0-9]+")
 
-    /** "Nether" for the Overworld and "Overworld" for the Nether: the dimensions with a counterpart. */
     /**
      * How far out your arrow goes on the full-screen map of [shown] while you are in [here], where
      * [Config.otherDimensionArrow] lets it show there: 8 for the Overworld seen from the Nether, an
@@ -72,6 +71,7 @@ object WaypointRules {
         else -> null
     }
 
+    /** "Nether" for the Overworld and "Overworld" for the Nether: the dimensions with a counterpart. */
     fun counterpartName(dimension: String?): String? = when (dimension) {
         Config.OVERWORLD -> "Nether"
         Config.NETHER -> "Overworld"

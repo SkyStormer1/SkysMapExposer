@@ -136,7 +136,7 @@ object BlockPalette {
     private fun linear(channel: Float): Float =
         if (channel <= 0.04045f) channel / 12.92f else ((channel + 0.055f) / 1.055f).pow(2.4f)
 
-    /** Whether a colour already in Oklab, at [height], is water (see `XaeroPalette.isWater`); no game classes, so usable off the client thread and by any map. */
+    /** Whether a colour already in Oklab, at [height], is water (see [BlockGuesser.isWater]); no game classes, so usable off the client thread and by any map. */
     fun isWater(l: Float, a: Float, b: Float, height: Int, hasSea: Boolean): Boolean {
         if (l >= WATER_LIGHT) return false
         if (b < WATER_BLUE) return true
@@ -144,7 +144,7 @@ object BlockPalette {
     }
 
     /**
-     * Whether a colour already in Oklab is swamp water (see `XaeroPalette.isMurky`). Clearly blue water is never murky: dark ocean
+     * Whether a colour already in Oklab is swamp water (see `BlockGuesser.isMurky`). Clearly blue water is never murky: dark ocean
      * is as dark and as faintly green as swamp water, and only swamp water is not blue.
      */
     fun isMurky(l: Float, a: Float, b: Float, height: Int, hasSea: Boolean): Boolean =

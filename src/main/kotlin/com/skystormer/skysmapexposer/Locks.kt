@@ -25,9 +25,6 @@ class Locks(private val file: Path, private val io: ExecutorService) {
 
     fun isLocked(uuid: UUID): Boolean = uuid in locked
 
-    /** Every locked player, whether or not they are online. */
-    fun all(): Set<UUID> = locked
-
     val size: Int get() = locked.size
 
     /** Locks or unlocks [uuid]. Returns whether it is locked afterwards. */
@@ -36,8 +33,6 @@ class Locks(private val file: Path, private val io: ExecutorService) {
         if (changed) save()
         return on
     }
-
-    fun toggle(uuid: UUID): Boolean = set(uuid, uuid !in locked)
 
     fun clear() {
         if (locked.isEmpty()) return
