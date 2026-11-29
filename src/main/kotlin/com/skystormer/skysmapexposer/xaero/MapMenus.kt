@@ -52,6 +52,10 @@ object MapMenus {
         selection: MapTileSelection?,
     ) {
         guard {
+            // Xaero gives 32767 for a block it has not mapped: no height, rather than one past the sky.
+            val level = Minecraft.getInstance().level
+            @Suppress("NAME_SHADOWING")
+            val y = y?.takeIf { level == null || it in level.minY..level.maxY }
             val where = dimension?.identifier()?.toString() ?: MarkerElements.worldMapDimension()
             // Each by the id the menu layout knows it by ([MenuLayout]), whatever its label says just now.
             val ours = ArrayList<Pair<String, RightClickOption>>()

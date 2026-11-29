@@ -222,6 +222,13 @@ object AutoTest {
                 }
                 "editmenu" -> Ui.open(com.skystormer.skysmapexposer.gui.MenuEditScreen(client.gui.screen(), if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP))
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
+                "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
+                // `sharescreen`: the share screen for your first waypoint here, as the waypoint's Share… opens it.
+                "sharescreen" -> {
+                    val (dimension, mine) = MapMods.adapter?.myWaypoints() ?: return Log.warn("AutoTest: no waypoints")
+                    val first = mine.firstOrNull() ?: return Log.warn("AutoTest: no waypoints")
+                    Ui.open(com.skystormer.skysmapexposer.gui.ShareScreen.forWaypoint(client.gui.screen(), dimension, first.waypoint))
+                }
                 "click" -> {
                     val command = buttonCommand(client, rest)
                     if (command == null) Log.warn("AutoTest: no chat button '{}'", rest)
@@ -454,7 +461,7 @@ object AutoTest {
             var found: String? = null
             message.content().visit({ style, part ->
                 val click = style.clickEvent
-                if (part == text && click is ClickEvent.RunCommand) found = click.command()
+                if (part.trim() == text.trim() && click is ClickEvent.RunCommand) found = click.command()
                 java.util.Optional.empty<Unit>()
             }, Style.EMPTY)
             if (found != null) return found

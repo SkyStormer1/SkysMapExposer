@@ -211,16 +211,29 @@ object TerrainFill {
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
 
     /** Starts a fill around you. Call on the client thread; returns what to tell the player. */
-    fun start(): String {
+    /**
+     * Why a fill cannot start now (none of the mods chosen is installed or active here, no BlueMap
+     * map for this dimension…), or null when it can: asked before offering one, and by [start].
+     */
+    fun cannotStart(): String? {
         if (running) return "A terrain fill is already running"
-        val minecraft = Minecraft.getInstance()
-        val level = minecraft.level ?: return "Join a world first"
-        val player = minecraft.player ?: return "Join a world first"
+        val level = Minecraft.getInstance().level ?: return "Join a world first"
         val session = Session.current ?: return "This server has no BlueMap set up"
-        val dimension = level.dimension().identifier().toString()
-        val map = session.server.markersFor(dimension) ?: return "No BlueMap map is set for this dimension"
+        session.server.markersFor(level.dimension().identifier().toString()) ?: return "No BlueMap map is set for this dimension"
         if (FillTarget.installed().isEmpty()) return "Install Bobby, Voxy or Distant Horizons to use this"
         if (FillTarget.chosen().isEmpty()) return "Switch on at least one mod to fill"
+        val (targets, notes) = FillTarget.ready(level, PalettedContainerFactory.create(level.registryAccess()))
+        return if (targets.isEmpty()) "Nothing to fill: " + notes.joinToString("; ") else null
+    }
+
+    fun start(): String {
+        cannotStart()?.let { return it }
+        val minecraft = Minecraft.getInstance()
+        val level = minecraft.level!!
+        val player = minecraft.player ?: return "Join a world first"
+        val session = Session.current!!
+        val dimension = level.dimension().identifier().toString()
+        val map = session.server.markersFor(dimension)!!
 
         val factory = PalettedContainerFactory.create(level.registryAccess())
         val (targets, notes) = FillTarget.ready(level, factory)

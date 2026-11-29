@@ -159,9 +159,10 @@ internal object JourneyMapMenus {
         JourneyMapMenuLayout.begin(map.screen)
         // The line at the top: the block clicked, copied when clicked ([MenuLayout]'s "coords").
         blockAtMouse(map)?.let { at ->
-            item(menu, "coords", "§6X ${at.x}  Y ${at.y}  Z ${at.z}") { block -> Ui.copy(block.x, block.y, block.z, dimension) }
+            // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
+            item(menu, "coords", "§6X ${at.x}  Y ${mappedHeight(at) ?: "?"}  Z ${at.z}") { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
         }
-        item(menu, "copy", "Copy coordinates") { block -> Ui.copy(block.x, block.y, block.z, dimension) }
+        item(menu, "copy", "Copy coordinates") { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
         if (dimension != null && PlayerPings.recipients().isNotEmpty()) {
             item(menu, "ping", "Ping here") { block -> Ui.say(PlayerPings.sendFromMap(dimension, block.x, block.z, mappedHeight(block))) }
         }

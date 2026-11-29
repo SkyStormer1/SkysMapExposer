@@ -261,6 +261,12 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
      * download and that it cannot be undone, and starts only on **Start**.
      */
     private fun askToFill() {
+        // Nothing to fill here: say so, rather than estimate and ask about a fill that cannot start.
+        TerrainFill.cannotStart()?.let {
+            fillStatus = it
+            rebuildWidgets()
+            return
+        }
         checkingFill = true
         fillStatus = "Checking BlueMap's 3D tiles around you…"
         rebuildWidgets()
