@@ -8,7 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import javax.imageio.ImageIO
 
-/** A lowres tile must be exactly its map's shape, checked before it is decoded (alarm A1). */
+/** A lowres tile must be exactly its map's shape, checked before it is decoded. */
 class TileShapeTest {
 
     private fun png(width: Int, height: Int): ByteArray {

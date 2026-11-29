@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Every job's requests share one limit on how many reach BlueMap at once (alarm A2). */
+/** Every job's requests share one limit on how many reach BlueMap at once. */
 class RequestLimitTest {
 
     private lateinit var server: HttpServer
