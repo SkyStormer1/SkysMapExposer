@@ -47,9 +47,22 @@ object MinimapMarkerElements {
             // The same dimension Xaero's own minimap terrain uses, which is the world map's
             // current one rather than the one you are standing in: that is what MinimapOverlay
             // draws under these pins, so following anything else would put them out of step.
-            context.pins = MarkerElements.pinsForWorldMap().filter(::shows)
+            val all = MarkerElements.pinsForWorldMap()
+            val now = System.currentTimeMillis()
+            // Which are in range changes as you move, so they are looked at again each second, and at
+            // once when the pins change; not every frame.
+            if (all !== shownFrom || now - shownAt >= REFILTER_MS) {
+                shown = all.filter(::shows)
+                shownFrom = all
+                shownAt = now
+            }
+            context.pins = shown
             context.next = 0
         }
+
+        private var shown: List<Markers.Pin> = emptyList()
+        private var shownFrom: List<Markers.Pin>? = null
+        private var shownAt = 0L
 
         override fun hasNext(location: MinimapElementRenderLocation, context: Context): Boolean = context.next < context.pins.size
 
@@ -203,4 +216,7 @@ object MinimapMarkerElements {
 
     /** How far a ping's beam rises above its head, before a pin's size is applied. */
     private const val BEAM_HEIGHT = 40
+
+    /** How often the minimap looks again at which pins are in range. */
+    private const val REFILTER_MS = 1_000L
 }

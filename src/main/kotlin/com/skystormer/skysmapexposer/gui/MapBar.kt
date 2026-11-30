@@ -311,11 +311,24 @@ object MapBar {
         }
 
         /** What the list shows: the biomes matching the search, picked ones first. */
+        // Asked for several times a frame: made again only when the search, the picks or the biomes change.
+        private var listedSearch: String? = null
+        private var listedPicks = -1
+        private var listedFrom: List<Pair<ResourceKey<Biome>, String>>? = null
+        private var listedCache: List<Pair<ResourceKey<Biome>, String>> = emptyList()
+
         private fun listed(): List<Pair<ResourceKey<Biome>, String>> {
-            val wanted = search.value.trim().lowercase()
-            val matching = allBiomes().filter { wanted.isEmpty() || wanted in it.second.lowercase() }
+            val all = allBiomes()
+            val search = search.value
+            if (search == listedSearch && BiomePicks.version == listedPicks && all === listedFrom) return listedCache
+            val wanted = search.trim().lowercase()
+            val matching = all.filter { wanted.isEmpty() || wanted in it.second.lowercase() }
             val (picked, rest) = matching.partition { BiomePicks.isPicked(it.first) }
-            return picked + rest
+            listedSearch = search
+            listedPicks = BiomePicks.version
+            listedFrom = all
+            listedCache = picked + rest
+            return listedCache
         }
 
         fun searched() {

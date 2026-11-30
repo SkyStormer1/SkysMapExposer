@@ -45,6 +45,8 @@ object MarkerElements {
         val players: Boolean,
     ) {
         var pins: List<Markers.Pin> = emptyList()
+        /** The list [pins] was filtered from, so it is filtered again only when that changes, not every frame. */
+        var pinsFrom: List<Markers.Pin>? = null
         var next = 0
         var iconRenderer: MultiTextureRenderTypeRenderer? = null
     }
@@ -62,7 +64,16 @@ object MarkerElements {
 
     class Provider : ElementRenderProvider<Markers.Pin, Context>() {
         override fun begin(location: ElementRenderLocation, context: Context) {
-            context.pins = if (location == ElementRenderLocation.WORLD_MAP) pinsForWorldMap().filter { (it !is Markers.Point) == context.players } else emptyList()
+            if (location != ElementRenderLocation.WORLD_MAP) {
+                context.pins = emptyList()
+                context.pinsFrom = null
+            } else {
+                val all = pinsForWorldMap()
+                if (all !== context.pinsFrom) {
+                    context.pins = all.filter { (it !is Markers.Point) == context.players }
+                    context.pinsFrom = all
+                }
+            }
             context.next = 0
         }
 
