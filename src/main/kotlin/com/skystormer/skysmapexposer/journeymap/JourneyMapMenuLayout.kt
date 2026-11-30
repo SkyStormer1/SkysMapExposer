@@ -79,9 +79,9 @@ internal object JourneyMapMenuLayout {
             list.clear()
             arranged.header.forEach { list += it.item }
             put(impl, arranged.menu)
-            if (arranged.more.isNotEmpty()) put(impl.createSubItemList("More") as ModPopupMenuImpl, arranged.more)
+            if (arranged.more.isNotEmpty()) put(impl.createSubItemList(Ui.text("skysmapexposer.jm.more")) as ModPopupMenuImpl, arranged.more)
             val over = parent
-            impl.addMenuItem("§7Edit menu…") { Ui.open(MenuEditScreen(over, MenuLayout.JOURNEYMAP)) }
+            impl.addMenuItem(Ui.text("skysmapexposer.jm.7edit_menu")) { Ui.open(MenuEditScreen(over, MenuLayout.JOURNEYMAP)) }
         } catch (e: Throwable) {
             Log.warn("Could not lay out JourneyMap's right-click menu: {}", e.toString())
         }

@@ -88,11 +88,11 @@ object XaeroWriter {
     /** The map the world map is showing, or why there is none to work on yet. */
     fun shown(): Pair<Shown?, String?> {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
-            ?: return null to "Xaero's world map is not ready yet; open it once and try again"
-        val dimension = processor.mapWorld?.currentDimension ?: return null to "Xaero has no dimension open"
-        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to "Xaero's dimension has no id"
-        val multiworld = dimension.currentMultiworld ?: return null to "Xaero has not chosen a map folder for this dimension yet"
-        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return null to "Xaero has not chosen a map folder for this dimension yet"
+            ?: return null to Ui.text("skysmapexposer.xaero.xaeros_world_map_not")
+        val dimension = processor.mapWorld?.currentDimension ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")
+        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")
+        val multiworld = dimension.currentMultiworld ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
+        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
         return Shown(processor, dimension, dimensionId, base, processor.currentCaveLayer) to null
     }
 

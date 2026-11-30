@@ -12,6 +12,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.TilePixels
 import com.skystormer.skysmapexposer.TileIndex
 import com.skystormer.skysmapexposer.TileStore
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.UnshowableRegions
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.TileStore.Mask
@@ -75,33 +76,33 @@ object Backfill {
      * [standDown], which logs each reason once).
      */
     fun target(mapProcessor: MapProcessor, standDown: (String, String) -> Unit): Target? {
-        if (!Config.enabled) return standDown("off", "Backfill is switched off").let { null }
-        val session = Session.current ?: return standDown("no-session", "This server has no BlueMap set up").let { null }
+        if (!Config.enabled) return standDown("off", Ui.text("skysmapexposer.xaero.backfill_switched_off")).let { null }
+        val session = Session.current ?: return standDown("no-session", Ui.text("skysmapexposer.xaero.this_server_has_no")).let { null }
         val dimension: MapDimension = mapProcessor.mapWorld?.currentDimension
-            ?: return standDown("no-dimension", "Xaero has no dimension open").let { null }
+            ?: return standDown("no-dimension", Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")).let { null }
         val dimensionId = dimension.dimId?.identifier()?.toString()
-            ?: return standDown("no-dimension-id", "Xaero's dimension has no id").let { null }
+            ?: return standDown("no-dimension-id", Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")).let { null }
         val mapId = session.server.mapFor(dimensionId)
-            ?: return standDown("no-map:$dimensionId", "BlueMap is not used for $dimensionId").let { null }
+            ?: return standDown("no-map:$dimensionId", Ui.text("skysmapexposer.xaero.bluemap_not_used_for", dimensionId)).let { null }
         // In the Nether, BlueMap's map of the roof goes over Xaero's surface, and a map of the inside over its cave layer.
         val layer = XaeroWriter.blueMapLayer(dimensionId, mapId, mapProcessor.currentCaveLayer)
             ?: return caveReason(dimensionId, mapId).let { (key, why) -> standDown(key, why) }.let { null }
         val layout = session.layout(mapId)
-            ?: return standDown("layout:$mapId", "Waiting for BlueMap's settings for map '$mapId'").let { null }
+            ?: return standDown("layout:$mapId", Ui.text("skysmapexposer.xaero.waiting_for_bluemaps_settings", mapId)).let { null }
         val multiworld = dimension.currentMultiworld
-            ?: return standDown("no-folder", "Xaero has not chosen a map folder for this dimension yet").let { null }
+            ?: return standDown("no-folder", Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
         val base = dimension.mainFolderPath?.resolve(multiworld)
-            ?: return standDown("no-folder", "Xaero has not chosen a map folder for this dimension yet").let { null }
+            ?: return standDown("no-folder", Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
         return Target(session, dimensionId, mapId, layout, XaeroWriter.layerFolder(base, layer), layer)
     }
 
     /** Why nothing is drawn over the layer Xaero shows, for [target]'s stand-down: its key and the reason. */
     private fun caveReason(dimensionId: String, mapId: String): Pair<String, String> =
-        if (!XaeroWriter.hasCeiling(dimensionId)) "cave" to "Xaero is in cave mode; BlueMap only has the surface"
+        if (!XaeroWriter.hasCeiling(dimensionId)) "cave" to Ui.text("skysmapexposer.xaero.xaero_in_cave_mode")
         else when (XaeroWriter.viewOf(mapId)) {
-            null -> "view:$mapId" to "Checking whether BlueMap map '$mapId' shows the roof or the inside"
-            MapLayers.View.ROOF -> "roof:$mapId" to "BlueMap map '$mapId' shows the roof, and Xaero is showing the inside"
-            MapLayers.View.INSIDE -> "inside:$mapId" to "BlueMap map '$mapId' shows the inside, and Xaero is showing the roof"
+            null -> "view:$mapId" to Ui.text("skysmapexposer.xaero.checking_whether_bluemap_map", mapId)
+            MapLayers.View.ROOF -> "roof:$mapId" to Ui.text("skysmapexposer.xaero.bluemap_map_shows_roof", mapId)
+            MapLayers.View.INSIDE -> "inside:$mapId" to Ui.text("skysmapexposer.xaero.bluemap_map_shows_inside", mapId)
         }
 
     /**

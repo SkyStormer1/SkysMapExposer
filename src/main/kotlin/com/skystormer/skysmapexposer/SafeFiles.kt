@@ -65,7 +65,7 @@ object SafeFiles {
         if (Files.notExists(path)) return
         try {
             DataInputStream(BufferedInputStream(GZIPInputStream(Files.newInputStream(path)))).use { input ->
-                check(input.readInt() == magic) { "not a $what file" }
+                check(input.readInt() == magic) { Ui.text("skysmapexposer.core.not_file", what) }
                 input.readInt() // format version, 1 so far
                 body(input)
             }

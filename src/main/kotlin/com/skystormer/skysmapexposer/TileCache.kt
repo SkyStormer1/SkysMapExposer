@@ -15,7 +15,7 @@ object TileCache {
 
     /** @property tiles tiles with a picture on disk. */
     class Size(val bytes: Long, val tiles: Int) {
-        override fun toString() = "${megabytes(bytes)} · %,d tiles".format(tiles)
+        override fun toString() = Ui.text("skysmapexposer.core.cache_size", megabytes(bytes), tiles)
     }
 
     /** Leftover `.tmp` files deleted (from a game closed part way through a write); and its size. */

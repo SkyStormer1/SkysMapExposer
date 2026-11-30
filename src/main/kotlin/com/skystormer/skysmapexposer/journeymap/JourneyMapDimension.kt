@@ -122,7 +122,7 @@ object JourneyMapDimension {
         val shown = map.uiState?.dimension?.identifier()?.toString()
         val next = CYCLE[(CYCLE.indexOf(shown) + 1) % CYCLE.size]
         show(map, levelKey(next))
-        Ui.say("Showing the ${Ui.dimensionName(next)}")
+        Ui.say(Ui.text("skysmapexposer.jm.showing", Ui.dimensionName(next)))
     }
 
     /** Back to your own dimension, next time JourneyMap refreshes the map. */

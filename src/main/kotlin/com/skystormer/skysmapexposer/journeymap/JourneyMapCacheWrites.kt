@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.Log
@@ -66,7 +67,7 @@ internal object JourneyMapCacheWrites {
                 Int::class.javaPrimitiveType, Map::class.java, Array<DataLayer>::class.java,
             ).apply { isAccessible = true }
         } catch (e: Throwable) {
-            stop("JourneyMap's chunk snapshot is not built as expected", e)
+            stop(Ui.text("skysmapexposer.jm.journeymaps_chunk_snapshot_not"), e)
             null
         }
     }
@@ -142,7 +143,7 @@ internal object JourneyMapCacheWrites {
                         JourneyMapOtherMaps.changed(dimension, region.regionX, region.regionZ)
                     }
                 } catch (e: Throwable) {
-                    stop("writing region ${region.regionX}, ${region.regionZ}", e)
+                    stop(Ui.text("skysmapexposer.jm.writing_region", region.regionX, region.regionZ), e)
                 } finally {
                     waiting.decrementAndGet()
                 }
@@ -185,7 +186,7 @@ internal object JourneyMapCacheWrites {
             }
             Files.deleteIfExists(ledger)
         } catch (e: Throwable) {
-            stop("taking back an undone job's chunks", e)
+            stop(Ui.text("skysmapexposer.jm.taking_back_undone_jobs"), e)
         } finally {
             try { target.close() } catch (e: Throwable) { Log.warn("Could not close JourneyMap's chunk cache store: {}", e.toString()) }
         }

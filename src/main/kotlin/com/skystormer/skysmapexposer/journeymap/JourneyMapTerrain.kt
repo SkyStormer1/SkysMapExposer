@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.PictureUploads
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
@@ -133,11 +134,11 @@ internal object JourneyMapTerrain {
         val now = System.currentTimeMillis()
         val state = api.getUIState(ui)
         val off = when {
-            session == null -> "this server has no BlueMap set up"
-            !Config.enabled -> "switched off"
-            state == null -> "JourneyMap has not said what it shows"
-            !state.active -> if (fullscreen) "the full-screen map is closed" else "the minimap is hidden"
-            state.mapType != Context.MapType.Day && state.mapType != Context.MapType.Underground -> "BlueMap shows on JourneyMap's day and cave maps"
+            session == null -> Ui.text("skysmapexposer.jm.this_server_has_no")
+            !Config.enabled -> Ui.text("skysmapexposer.jm.switched_off")
+            state == null -> Ui.text("skysmapexposer.jm.journeymap_has_not_said")
+            !state.active -> if (fullscreen) Ui.text("skysmapexposer.jm.full_screen_map_closed") else Ui.text("skysmapexposer.jm.minimap_hidden")
+            state.mapType != Context.MapType.Day && state.mapType != Context.MapType.Underground -> Ui.text("skysmapexposer.jm.bluemap_shows_on_journeymaps")
             else -> null
         }
         say(off ?: "")
@@ -149,20 +150,20 @@ internal object JourneyMapTerrain {
             return
         }
         lastActive[ui] = now
-        val dimension = state.dimension?.identifier()?.toString() ?: return say("JourneyMap's map has no dimension")
-        val map = session.server.mapFor(dimension) ?: return clear(ui).also { say("BlueMap is not used for $dimension") }
-        val layout = session.layout(map) ?: return say("waiting for BlueMap's settings for '$map'")
+        val dimension = state.dimension?.identifier()?.toString() ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_has_no"))
+        val map = session.server.mapFor(dimension) ?: return clear(ui).also { say(Ui.text("skysmapexposer.jm.bluemap_not_used_for", dimension)) }
+        val layout = session.layout(map) ?: return say(Ui.text("skysmapexposer.jm.waiting_for_bluemaps_settings", map))
         // Only on the layer BlueMap's picture belongs in, as on Xaero's map: the surface (JourneyMap's
         // day map), or in the Nether whichever of the roof or the inside BlueMap's map shows.
         if (!JourneyMapAdapter.blueMapLayerShown(session, dimension, map, state)) {
             clear(ui)
-            say(if (state.mapType == Context.MapType.Underground) "BlueMap only has the surface here" else "BlueMap's map here shows the inside; switch to the cave map")
+            say(if (state.mapType == Context.MapType.Underground) Ui.text("skysmapexposer.jm.bluemap_only_has_surface") else Ui.text("skysmapexposer.jm.bluemaps_map_here_shows"))
             return
         }
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
         val area = ScreenSquares.areaOf(ui, state)
-            ?: return say(if (fullscreen) "JourneyMap has not said what is on screen" else "waiting for the minimap to draw")
+            ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.journeymap_has_not_said_2") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
         val (minX, minZ, maxX, maxZ) = area
 
         // The tile's own size for this zoom, as on Xaero's map ([TilePixels.factorsFor]); coarser
@@ -205,7 +206,7 @@ internal object JourneyMapTerrain {
 
         // What JourneyMap holds of this map just now, by region: what it is drawing.
         val folder = Folder(dimension, state.mapType, if (state.mapType == Context.MapType.Underground) state.chunkY else null)
-        val holding = heldRegions(folder) ?: return say("JourneyMap's map folder is not known yet")
+        val holding = heldRegions(folder) ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_folder_not"))
 
         // Around you JourneyMap is mapping as you go.
         val player = Minecraft.getInstance().player
@@ -238,7 +239,7 @@ internal object JourneyMapTerrain {
             decide(square, held ?: State().also { squares[square] = it }, pass, folder, nearYou)
             if (squares[square]?.complete != true) waiting++
         }
-        say(if (waiting > 0) "filling in $waiting of ${wanted.size} squares" else "")
+        say(if (waiting > 0) Ui.text("skysmapexposer.jm.filling_in_squares", waiting, wanted.size) else "")
         // Once everything on screen is up: the next zoom out, over twice the room, built ahead and kept
         // aside, so zooming out shows it at once rather than filling in from the middle.
         if (fullscreen && waiting == 0 && building.isEmpty()) {
@@ -678,8 +679,8 @@ internal object JourneyMapTerrain {
     fun summary(): String {
         val full = squares.count { (square, held) -> square.ui == Context.UI.Fullscreen && held.picture != null && !held.hidden }
         val mini = squares.count { (square, held) -> square.ui == Context.UI.Minimap && held.picture != null }
-        return "$full picture${if (full == 1) "" else "s"} of terrain" + (if (note.isEmpty()) "" else " ($note)") +
-            ", $mini on the minimap" + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
+        return Ui.plural("skysmapexposer.jm.pictures_of_terrain", full) + (if (note.isEmpty()) "" else " ($note)") +
+            Ui.text("skysmapexposer.jm.on_the_minimap", mini) + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
     }
 
     /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapMinimap] to draw. */

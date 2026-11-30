@@ -156,7 +156,7 @@ internal object JourneyMapPins {
         image.setDisplayWidth(size).setDisplayHeight(size).centerAnchors()
         val overlay = MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(pin), image)
         overlay.setDimension(dimension)
-        overlay.setTitle(if (pin is Markers.Ping) "${pin.label} pinged here" else pin.label)
+        overlay.setTitle(if (pin is Markers.Ping) Ui.text("skysmapexposer.jm.pinged_here", pin.label) else pin.label)
         overlay.setDisplayOrder(if (pin is Markers.Ping) PING_ORDER else POINT_ORDER)
         overlay.setActiveUIs(Context.UI.Fullscreen, Context.UI.Minimap)
         overlay.setOverlayListener(PinMenu(pin, dimensionId))
@@ -233,15 +233,15 @@ internal object JourneyMapPins {
         override fun onOverlayMenuPopup(state: UIState, mouse: Point2D.Double, block: BlockPos, menu: ModPopupMenu) {
             val player = shown[key]?.player ?: return
             val locked = LockedPlayers.isLocked(uuid)
-            menu.addMenuItem(if (locked) "Unlock ${player.label}" else "Lock on to ${player.label}") {
+            menu.addMenuItem(if (locked) Ui.text("skysmapexposer.jm.unlock", player.label) else Ui.text("skysmapexposer.jm.lock_on", player.label)) {
                 LockedPlayers.set(player, !locked)
                 lastPins = null // the label shows whether they are locked
             }
             val trusted = PlayerPings.isTrusted(uuid)
-            menu.addMenuItem(if (trusted) "Stop trusting" else "Trust for pings") { PlayerPings.setTrusted(uuid, !trusted) }
+            menu.addMenuItem(if (trusted) Ui.text("skysmapexposer.jm.stop_trusting") else Ui.text("skysmapexposer.jm.trust_for_pings")) { PlayerPings.setTrusted(uuid, !trusted) }
             if (trusted) {
                 val pinged = PlayerPings.isPingedTo(uuid)
-                menu.addMenuItem(if (pinged) "Stop sending pings" else "Send my pings") { PlayerPings.setPingedTo(uuid, !pinged) }
+                menu.addMenuItem(if (pinged) Ui.text("skysmapexposer.jm.stop_sending_pings") else Ui.text("skysmapexposer.jm.send_my_pings")) { PlayerPings.setPingedTo(uuid, !pinged) }
             }
             waypointEntries(menu, player, dimension)
         }
@@ -249,10 +249,10 @@ internal object JourneyMapPins {
 
     private fun waypointEntries(menu: ModPopupMenu, pin: Markers.Pin, dimension: String) {
         val api = JourneyMapAdapter.api ?: return
-        menu.addMenuItem("Save as waypoint") { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = false)) }
-        menu.addMenuItem("Set temporary waypoint") { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = true)) }
-        menu.addMenuItem("Copy coordinates") { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }
-        menu.addMenuItem("Share…") { Ui.open(ShareScreen.forPin(Minecraft.getInstance().gui.screen(), dimension, pin)) }
+        menu.addMenuItem(Ui.text("skysmapexposer.jm.save_as_waypoint")) { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = false)) }
+        menu.addMenuItem(Ui.text("skysmapexposer.jm.set_temporary_waypoint")) { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = true)) }
+        menu.addMenuItem(Ui.text("skysmapexposer.jm.copy_coordinates")) { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }
+        menu.addMenuItem(Ui.text("skysmapexposer.jm.share")) { Ui.open(ShareScreen.forPin(Minecraft.getInstance().gui.screen(), dimension, pin)) }
     }
 
     // ---- pictures ----

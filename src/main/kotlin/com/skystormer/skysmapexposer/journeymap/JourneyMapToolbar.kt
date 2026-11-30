@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.Ui
 import journeymap.client.io.ThemeLoader
 import journeymap.client.ui.fullscreen.Fullscreen
 import journeymap.client.ui.theme.Theme
@@ -74,7 +75,7 @@ internal object JourneyMapToolbar {
 
     /** JourneyMap's own themed button, with a picture that can change. */
     private class DimensionButton(theme: Theme, icon: Identifier, press: () -> Unit) :
-        ThemeButton(theme, "Dimension", icon, Button.OnPress { press() }) {
+        ThemeButton(theme, Ui.text("skysmapexposer.jm.dimension"), icon, Button.OnPress { press() }) {
 
         fun picture(next: Identifier) {
             if (icon == next) return

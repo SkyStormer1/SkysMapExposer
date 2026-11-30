@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.MapAge
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.packXZ
@@ -53,11 +54,11 @@ internal object JourneyMapTerrainSave {
      * [confirmed]; it never starts without room for it. The outcome comes in chat.
      */
     fun save(dimension: String, wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer {
-        if (saving) return SharedTerrain.Answer("A map is already being saved to a file; right-click the map and choose Stop saving to stop it")
-        val registries = Minecraft.getInstance().level?.registryAccess() ?: return SharedTerrain.Answer("Not in a world")
-        val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return SharedTerrain.Answer("JourneyMap has no map for this world yet")
+        if (saving) return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.map_already_being_saved"))
+        val registries = Minecraft.getInstance().level?.registryAccess() ?: return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.not_in_world"))
+        val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.journeymap_has_no_map"))
         val regions = SharedTerrain.regionsIn(wanted, SharedTerrain.regionFiles(folder, JourneyMapChunkCache.FILE_NAME))
-        if (regions.isEmpty()) return SharedTerrain.Answer("Nothing of JourneyMap's there to save: it has no chunks cached there")
+        if (regions.isEmpty()) return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.nothing_journeymaps_there_save"))
         val area = wanted ?: SharedTerrain.spanning(regions)!!
         SharedTerrain.noRoom(regions.size)?.let { return SharedTerrain.Answer(it) }
         if (!confirmed) SharedTerrain.bigWarning(area.width, area.height, regions.size)?.let { return SharedTerrain.Answer(it, confirm = true) }
@@ -70,13 +71,13 @@ internal object JourneyMapTerrainSave {
                 write(me, dimension, area, regions, folder, registries, old)
             } catch (e: Exception) {
                 Log.error("Could not save terrain from JourneyMap", e)
-                Component.literal("Saving stopped: ${e.message ?: e.javaClass.simpleName}")
+                Component.translatable("skysmapexposer.jm.saving_stopped", e.message ?: e.javaClass.simpleName)
             } finally {
                 saving = false
             }
             Minecraft.getInstance().execute { Minecraft.getInstance().player?.sendSystemMessage(message) }
         }
-        return SharedTerrain.Answer("Saving the terrain of ${area.width} × ${area.height} chunks to a file…")
+        return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.saving_terrain_chunks_file", area.width, area.height))
     }
 
     /**
@@ -108,7 +109,7 @@ internal object JourneyMapTerrainSave {
                 SharedTerrain.startFile(out, me, dimension, MapLayers.SURFACE, area)
                 for ((index, region) in regions.withIndex()) {
                     if (cancelled) throw Stopped()
-                    if (SharedTerrain.nearlyFull()) throw java.io.IOException("the drive is nearly full")
+                    if (SharedTerrain.nearlyFull()) throw java.io.IOException(Ui.text("skysmapexposer.jm.drive_nearly_full"))
                     val (rx, rz) = region
                     val cache = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(cacheFolder, rx, rz), registries, withBlocks = true)
                     val writer = SharedTerrain.Writer()
@@ -129,12 +130,12 @@ internal object JourneyMapTerrainSave {
             }
             if (chunks == 0) {
                 Files.deleteIfExists(part)
-                return Component.literal(SharedTerrain.nothingSaved(oldLeftOut, "Nothing of JourneyMap's there to save: it has no chunks cached there"))
+                return Component.literal(SharedTerrain.nothingSaved(oldLeftOut, Ui.text("skysmapexposer.jm.nothing_journeymaps_there_save")))
             }
             Files.move(part, file, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: Stopped) {
             runCatching { Files.deleteIfExists(part) }
-            return Component.literal("Stopped saving the terrain file; nothing of it was kept")
+            return Component.translatable("skysmapexposer.jm.stopped_saving_terrain_file")
         } catch (e: Exception) {
             runCatching { Files.deleteIfExists(part) }
             throw e

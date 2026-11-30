@@ -365,9 +365,9 @@ object SharedTerrain {
     private fun read(path: Path): Opened {
         DataInputStream(Files.newInputStream(path).buffered()).use { input ->
             val magic = ByteArray(MAGIC.size).also { input.readFully(it) }
-            if (!magic.contentEquals(MAGIC)) error("it is not a Sky's Map Exposer map")
+            if (!magic.contentEquals(MAGIC)) error(Ui.text("skysmapexposer.shared.not_skys_map_exposer"))
             val version = input.readInt()
-            if (version !in 1..VERSION) error("it was made by a different version of the mod")
+            if (version !in 1..VERSION) error(Ui.text("skysmapexposer.shared.was_made_by_different"))
             val from = input.readUTF()
             val dimensionId = input.readUTF()
             val layer = if (version >= 2) input.readInt() else MapLayers.SURFACE
@@ -384,13 +384,13 @@ object SharedTerrain {
                 val rz = input.readInt()
                 val chunks = input.readInt()
                 val length = input.readInt()
-                if (chunks !in 1..32 * 32 || length !in 1..MAX_ENTRY) error("it is damaged")
+                if (chunks !in 1..32 * 32 || length !in 1..MAX_ENTRY) error(Ui.text("skysmapexposer.shared.damaged"))
                 offset += 16
                 entries.add(Entry(rx, rz, chunks, offset, length))
                 input.skipNBytes(length.toLong())
                 offset += length
             }
-            if (entries.isEmpty()) error("it holds no terrain")
+            if (entries.isEmpty()) error(Ui.text("skysmapexposer.shared.holds_no_terrain"))
             return Opened(path, from, dimensionId, layer, area, entries)
         }
     }

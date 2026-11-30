@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.PictureUploads
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
@@ -116,7 +117,7 @@ internal object JourneyMapBiomes {
         val state = api.getUIState(ui)
         val wantedHere = BiomePicks.any && (fullscreen || Config.minimapBiomes)
         if (!wantedHere || state == null || !state.active) {
-            if (fullscreen) note = if (BiomePicks.any) "the full-screen map is closed" else ""
+            if (fullscreen) note = if (BiomePicks.any) Ui.text("skysmapexposer.jm.full_screen_map_closed") else ""
             // Kept while the map is closed for a moment; let go once it has stayed closed, or nothing is wanted.
             if (shown.keys.any { it.second == ui } && (!wantedHere || now - (lastActive[ui] ?: 0L) > KEEP_CLOSED_MS)) clear(ui)
             return
@@ -125,7 +126,7 @@ internal object JourneyMapBiomes {
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return
         val dimension = state.dimension?.identifier()?.toString() ?: return
         if (!JourneyMapChunkCache.knownFormat) {
-            if (fullscreen) note = "this JourneyMap keeps its chunk cache in a format this mod does not know"
+            if (fullscreen) note = Ui.text("skysmapexposer.jm.this_journeymap_keeps_its")
             return
         }
         val layer = layerOf(state)
@@ -133,7 +134,7 @@ internal object JourneyMapBiomes {
         val onScreen = ScreenSquares(bounds, REGION)
         // Regions on screen, nearest first: every one is read, however far out.
         val regions = onScreen.nearestFirst().take(MAX_GRIDS).map { (x, z) -> Area(dimension, x, z, layer) }
-        if (fullscreen) note = if (onScreen.count > MAX_GRIDS) "zoomed too far out to tint it all" else ""
+        if (fullscreen) note = if (onScreen.count > MAX_GRIDS) Ui.text("skysmapexposer.jm.zoomed_too_far_out") else ""
         // Pictures: a region each close up, more regions each the further out, so there are never more than MAX_SHOWN.
         var group = 1
         fun count(group: Int) = ScreenSquares(bounds, REGION * group).count
@@ -487,8 +488,8 @@ internal object JourneyMapBiomes {
         fun regionsOn(ui: Context.UI) = shown.entries.filter { it.key.second == ui && it.value.picture != null }.sumOf { it.key.first.group * it.key.first.group }
         val regions = regionsOn(Context.UI.Fullscreen)
         val biomes = BiomePicks.all.size
-        return "tinting $biomes biome${if (biomes == 1) "" else "s"} in $regions region${if (regions == 1) "" else "s"}" +
-            (if (note.isEmpty()) "" else " ($note)") + ", ${regionsOn(Context.UI.Minimap)} on the minimap"
+        return Ui.plural("skysmapexposer.jm.tinting_biomes", biomes, Ui.plural("skysmapexposer.jm.in_regions", regions)) +
+            (if (note.isEmpty()) "" else " ($note)") + Ui.text("skysmapexposer.jm.on_the_minimap", regionsOn(Context.UI.Minimap))
     }
 
     private fun cellIndex(x: Int, z: Int) = z * CELLS + x

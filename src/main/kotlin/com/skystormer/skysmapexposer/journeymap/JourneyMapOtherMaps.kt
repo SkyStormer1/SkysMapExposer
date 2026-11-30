@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
@@ -117,7 +118,7 @@ internal object JourneyMapOtherMaps {
                     try {
                         run(job)
                     } catch (e: Throwable) {
-                        stop("drawing region ${job.regionX}, ${job.regionZ}", e)
+                        stop(Ui.text("skysmapexposer.jm.drawing_region", job.regionX, job.regionZ), e)
                     } finally {
                         doneHere.merge(region, wanted, Int::or)
                         inFlight.remove(region)
