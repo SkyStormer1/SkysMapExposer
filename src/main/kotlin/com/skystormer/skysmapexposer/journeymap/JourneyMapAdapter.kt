@@ -180,9 +180,9 @@ object JourneyMapAdapter : MapAdapter {
         root.then(biomeCommand())
         // The same as Xaero's: the chunks between two block positions, from the map shown.
         root.then(SharedTerrain.command({ area, confirmed ->
-            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer("Not in a world")
+            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.map.not_in_world"))
         }) {
-            if (JourneyMapTerrainSave.cancel()) "Stopping the terrain file save…" else "No map file is being saved"
+            if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.map.stopping_terrain_file_save") else Ui.text("skysmapexposer.map.no_map_file_being")
         })
     }
 
@@ -195,9 +195,9 @@ object JourneyMapAdapter : MapAdapter {
         fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
         return ClientCommands.literal("biome")
             .executes {
-                Ui.reply(it, if (!BiomePicks.any) "No biomes are highlighted" else BiomePicks.all.keys.joinToString(", ", "Highlighted: ") { key -> BiomePicks.nameOf(key) })
+                Ui.reply(it, if (!BiomePicks.any) Ui.text("skysmapexposer.map.no_biomes_are_highlighted") else BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { key -> BiomePicks.nameOf(key) })
             }
-            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, "Biome highlights cleared") })
+            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
             .then(ClientCommands.argument("biome", StringArgumentType.greedyString())
                 .suggests { _, builder ->
                     val typed = builder.remaining.lowercase()
@@ -208,18 +208,17 @@ object JourneyMapAdapter : MapAdapter {
                     val typed = StringArgumentType.getString(it, "biome").trim()
                     val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
                         ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
-                        ?: return@executes Ui.reply(it, "No biome called '$typed' here")
+                        ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
                     BiomePicks.toggle(biome)
-                    Ui.reply(it, (if (BiomePicks.isPicked(biome)) "Highlighting " else "No longer highlighting ") + BiomePicks.nameOf(biome))
+                    Ui.reply(it, Ui.text(if (BiomePicks.isPicked(biome)) "skysmapexposer.map.highlighting" else "skysmapexposer.map.no_longer_highlighting", BiomePicks.nameOf(biome)))
                 })
     }
 
     override fun status(say: (String) -> Unit) {
-        say("JourneyMap plugin: " + if (api != null) "§aloaded" else "§cnot started (needs JourneyMap's API 2)")
-        if (api != null) say("On JourneyMap: ${JourneyMapPins.summary()}, ${JourneyMapTerrain.summary()}" + (JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
-        fun mark(ok: Boolean) = if (ok) "§aok§r" else "§cmissing§r"
-        say("JourneyMap hooks: dimension ${mark(dimensionHooked())}, minimap ${mark(minimapHooked() && JourneyMapMinimap.working)}, chunk cache ${mark(JourneyMapChunkCache.knownFormat)}, " +
-            "internals " + if (missingInternals.isEmpty()) mark(true) else "§c${missingInternals.joinToString { it.first }} missing§r")
+        say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.aloaded") else Ui.text("skysmapexposer.map.cnot_started_needs_journeymaps"))
+        if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
+        fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
+        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked() && JourneyMapMinimap.working), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.c_missing_r", missingInternals.joinToString { it.first }))
     }
 
     /** The full-screen map's dimension while it is open; otherwise yours, which it opens on. */
@@ -260,10 +259,10 @@ object JourneyMapAdapter : MapAdapter {
         properties.save()
         val state = journeymap.client.ui.fullscreen.Fullscreen.state()
         if (state.mapType?.isUnderground == true) state.setMapType(journeymap.client.model.map.MapType.day(levelKey(dimension)))
-        "JourneyMap's full-screen map no longer switches to caves when you go underground, so BlueMap's terrain shows; its caves button turns that back on"
+        Ui.text("skysmapexposer.map.journeymaps_full_screen_map")
     } catch (e: Throwable) {
         Log.error("Could not switch JourneyMap's full-screen map to the surface", e)
-        "Could not switch JourneyMap's map to the surface; pick the day map at the top of the map instead"
+        Ui.text("skysmapexposer.map.could_not_switch_journeymaps_2")
     }
 
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String =
@@ -280,7 +279,7 @@ object JourneyMapAdapter : MapAdapter {
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? = api?.let { JourneyMapWaypoints.mine(it, dimension) }
 
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
-        api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: "JourneyMap has not started this mod's plugin"
+        api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: Ui.text("skysmapexposer.map.journeymap_has_not_started_2")
 
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L

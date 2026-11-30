@@ -243,25 +243,25 @@ object XaeroAdapter : MapAdapter {
         root
             // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
             .then(SharedTerrain.command(TerrainFiles::save) {
-                if (TerrainFiles.cancel()) "Stopped saving the map file" else "No map file is being saved"
+                if (TerrainFiles.cancel()) Ui.text("skysmapexposer.map.stopped_saving_map_file") else Ui.text("skysmapexposer.map.no_map_file_being")
             })
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
-                Ui.reply(it, "Open the world map where it shows black; the next frame writes what Xaero has of each region there to the log")
+                Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
             }))
     }
 
     override fun status(say: (String) -> Unit) {
-        say("Xaero hook: " + if (hookInstalled()) "§aok" else "§cmissing: this Xaero's World Map version is not supported")
-        fun mark(ok: Boolean) = if (ok) "§aok§r" else "§cmissing§r"
+        say(Ui.text("skysmapexposer.map.xaero_hook") + if (hookInstalled()) Ui.text("skysmapexposer.map.aok") else Ui.text("skysmapexposer.map.cmissing_this_xaeros_world"))
+        fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
         say(
-            "Hidden on another dimension's map — arrow: ${mark(arrowHooked())}, minimap elements: ${mark(elementsHooked())}" +
-                if (MapMods.xaeroMinimap) ", entities: ${mark(radarHooked())}, tracked players: ${mark(trackerHooked())}" else ""
+            Ui.text("skysmapexposer.map.hidden_on_another_dimensions", mark(arrowHooked()), mark(elementsHooked())) +
+                if (MapMods.xaeroMinimap) Ui.text("skysmapexposer.map.entities_tracked_players", mark(radarHooked()), mark(trackerHooked())) else ""
         )
         val session = Session.current ?: return
-        say(if (Minecraft.getInstance().hasSingleplayerServer()) "Xaero's map: built from your world's save (single player)" else "Xaero region files: ${session.regionAges.count()}")
+        say(if (Minecraft.getInstance().hasSingleplayerServer()) Ui.text("skysmapexposer.map.xaeros_map_built_from") else Ui.text("skysmapexposer.map.xaero_region_files", session.regionAges.count()))
         val unshowable = session.unshowable.count
-        if (unshowable > 0) say("§e$unshowable region(s) Xaero has a file for but can't show are covered by BlueMap§r (the log names them)")
+        if (unshowable > 0) say(Ui.text("skysmapexposer.map.e_region_xaero_has", unshowable))
     }
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()
@@ -289,17 +289,17 @@ object XaeroAdapter : MapAdapter {
      * Xaero then shows the surface even when its cave mode comes on, until that button turns it back.
      */
     override fun showSurface(dimension: String): String {
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return "Xaero's World Map has not started for this world yet"
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Ui.text("skysmapexposer.map.xaeros_world_map_has")
         val name = Ui.dimensionName(dimension) ?: dimension
         val mapDimension = try {
             processor.mapWorld?.getDimension(levelKey(dimension))
         } catch (e: Exception) {
             null
-        } ?: return "Xaero's World Map has no map of the $name yet"
-        if (mapDimension.caveModeType == 0) return "Cave mode is already off on Xaero's world map of the $name"
+        } ?: return Ui.text("skysmapexposer.map.xaeros_world_map_has_2", name)
+        if (mapDimension.caveModeType == 0) return Ui.text("skysmapexposer.map.cave_mode_already_off", name)
         repeat(3) { if (mapDimension.caveModeType != 0) mapDimension.toggleCaveModeType(true) }
         synchronized(processor.uiSync) { mapDimension.saveConfigUnsynced() }
-        return "Cave mode is off on Xaero's world map of the $name, so BlueMap's terrain shows; the cave button on the map turns it back on"
+        return Ui.text("skysmapexposer.map.cave_mode_off_on", name)
     }
 
     override fun summary(): String = Overlay.lastSummary
@@ -311,7 +311,7 @@ object XaeroAdapter : MapAdapter {
         WaypointShare.add(dimension, from, waypoints)
 
     override fun downloadStatus(): String? =
-        if (BlueMapDownload.running) BlueMapDownload.status() ?: "A download from BlueMap is running." else null
+        if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
 
     override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
