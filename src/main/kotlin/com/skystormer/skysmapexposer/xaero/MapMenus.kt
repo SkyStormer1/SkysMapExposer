@@ -59,20 +59,20 @@ object MapMenus {
             val where = dimension?.identifier()?.toString() ?: MarkerElements.worldMapDimension()
             // Each by the id the menu layout knows it by ([MenuLayout]), whatever its label says just now.
             val ours = ArrayList<Pair<String, RightClickOption>>()
-            ours += "copy" to option("Copy coordinates", 0, target) { Ui.copy(x, y, z, where) }
+            ours += "copy" to option(Ui.text("skysmapexposer.menu.copy_coordinates"), 0, target) { Ui.copy(x, y, z, where) }
             ours += "save" to saveOption(target, selection)
             ours += "sharewp" to waypointsOption(target)
             if (where != null) ours += "ping" to pingOption(target, x, y, z, where)
             if (where != null) counterpartOption(target, x, z, where)?.let { ours += "counter" to it }
             // The list reads BlueMap, so it is only worth offering on a server that has one.
             if (Session.current != null) {
-                ours += "players" to option("Players…", 0, target) { parent -> Ui.open(PlayerListScreen(parent)) }
+                ours += "players" to option(Ui.text("skysmapexposer.menu.players_2"), 0, target) { parent -> Ui.open(PlayerListScreen(parent)) }
                 if (selection != null) ours += "download" to downloadOption(target, x, z, selection)
-                ours += "season" to clearOption(target, ClearRules.Kind.OLD_SEASON, "Clear old season…",
-                    "Takes your map from before the season began (/mapexposer season) off this dimension's map. Asks first; each region is copied aside.")
+                ours += "season" to clearOption(target, ClearRules.Kind.OLD_SEASON, Ui.text("skysmapexposer.menu.clear_old_season"),
+                    Ui.text("skysmapexposer.menu.takes_your_map_from"))
             }
-            ours += "border" to clearOption(target, ClearRules.Kind.BORDER, "Clear past border…",
-                "Takes your map beyond the world border off this dimension's map. Asks first; each region is copied aside.")
+            ours += "border" to clearOption(target, ClearRules.Kind.BORDER, Ui.text("skysmapexposer.menu.clear_past_border"),
+                Ui.text("skysmapexposer.menu.takes_your_map_beyond"))
             // On the end for now: the menu is put in your layout as Xaero opens it, once every mod has added its rows.
             XaeroMenus.prepare(ours, selection) { Ui.copy(x, y, z, where) }
             options.addAll(ours.map { it.second })
@@ -87,7 +87,7 @@ object MapMenus {
         val busy = BlueMapDownload.running
         val tooltip = listOf(
             Component.literal(name.removeSuffix("…")),
-            Component.literal(if (busy) "§7Something is already being written into your map." else "§7$tip"),
+            Component.literal(if (busy) Ui.text("skysmapexposer.menu.7something_already_being_written") else Ui.text("skysmapexposer.menu.7", tip)),
         )
         return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
@@ -103,10 +103,10 @@ object MapMenus {
     private fun counterpartOption(target: IRightClickableElement, x: Int, z: Int, dimension: String): RightClickOption? {
         val other = WaypointRules.counterpartName(dimension) ?: return null
         val tooltip = listOf(
-            Component.literal("Temporary waypoint in the $other"),
-            Component.literal("§7" + WaypointRules.counterpartTip(x, z, dimension)),
+            Component.translatable("skysmapexposer.menu.temporary_waypoint_in", other),
+            Component.translatable("skysmapexposer.menu.7", WaypointRules.counterpartTip(x, z, dimension)),
         )
-        return MenuTooltips.Option("$other temp waypoint", target, tooltip) { Waypoints.setCounterpart(x, z, dimension) }
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.temp_waypoint", other), target, tooltip) { Waypoints.setCounterpart(x, z, dimension) }
             .also { it.setActive(Waypoints.available()) }
     }
 
@@ -119,20 +119,20 @@ object MapMenus {
         val busy = BlueMapDownload.running
         val picked = ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom).takeIf { it.width > 1 || it.height > 1 }
         val tooltip = listOf(
-            Component.literal("Download BlueMap"),
+            Component.translatable("skysmapexposer.menu.download_bluemap"),
             Component.literal(
-                if (busy) "§7A download is already running."
-                else "§7Asks in chat: ${picked?.let { "the ${it.width} × ${it.height} chunks picked" } ?: "this region"} or everything, only where your map has nothing or over it too. Each region is backed up just before it is replaced."
+                if (busy) Ui.text("skysmapexposer.menu.7a_download_already_running")
+                else Ui.text("skysmapexposer.menu.7asks_in_chat_everything", picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region"))
             ),
         )
-        return MenuTooltips.Option("Download BlueMap…", target, tooltip) { DownloadOffer.offer(x, z, picked) }
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.download_bluemap_2"), target, tooltip) { DownloadOffer.offer(x, z, picked) }
             .also { it.setActive(!busy) }
     }
 
     private fun sizeOf(selection: MapTileSelection): String {
         val wide = selection.right - selection.left + 1
         val high = selection.bottom - selection.top + 1
-        return if (wide == 1 && high == 1) "This chunk" else "These $wide × $high chunks"
+        return if (wide == 1 && high == 1) Ui.text("skysmapexposer.menu.this_chunk") else Ui.text("skysmapexposer.menu.these_chunks", wide, high)
     }
 
     /**
@@ -142,18 +142,18 @@ object MapMenus {
      */
     private fun saveOption(target: IRightClickableElement, selection: MapTileSelection?): RightClickOption {
         if (TerrainFiles.busy) {
-            val tooltip = listOf(Component.literal("Stop saving the terrain file"), Component.literal("§7Nothing of it is kept."))
-            return MenuTooltips.Option("Stop saving", target, tooltip) {
-                TerrainFiles.tell(if (TerrainFiles.cancel()) "Stopped saving the terrain file; nothing of it was kept" else "No terrain file is being saved")
+            val tooltip = listOf(Component.translatable("skysmapexposer.menu.stop_saving_terrain_file"), Component.translatable("skysmapexposer.menu.7nothing_kept"))
+            return MenuTooltips.Option(Ui.text("skysmapexposer.menu.stop_saving"), target, tooltip) {
+                TerrainFiles.tell(if (TerrainFiles.cancel()) Ui.text("skysmapexposer.menu.stopped_saving_terrain_file") else Ui.text("skysmapexposer.menu.no_terrain_file_being"))
             }
         }
         val dragged = selection != null && (selection.right > selection.left || selection.bottom > selection.top)
-        val what = if (dragged) "${sizeOf(selection)} of your map" else "All of this dimension's map (drag with the right button held to pick an area instead)"
+        val what = if (dragged) Ui.text("skysmapexposer.menu.your_map", sizeOf(selection)) else Ui.text("skysmapexposer.menu.all_this_dimensions_map")
         val tooltip = listOf(
-            Component.literal("Save terrain to a file"),
-            Component.literal("§7$what, every block, saved in the \"shared maps\" folder of your game folder. Send the file to anyone; they drop it onto their game window to add it. Asks first if it is big."),
+            Component.translatable("skysmapexposer.menu.save_terrain_file"),
+            Component.translatable("skysmapexposer.menu.7_every_block_saved", what),
         )
-        return MenuTooltips.Option("Save terrain file", target, tooltip) { parent ->
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.save_terrain_file_2"), target, tooltip) { parent ->
             startSave(parent, if (dragged) ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom) else null)
         }
     }
@@ -165,11 +165,11 @@ object MapMenus {
         Ui.open(ConfirmScreen(
             { yes ->
                 Ui.open(parent)
-                TerrainFiles.tell(if (yes) TerrainFiles.save(area, confirmed = true).text else "Not saved")
+                TerrainFiles.tell(if (yes) TerrainFiles.save(area, confirmed = true).text else Ui.text("skysmapexposer.menu.not_saved"))
             },
-            Component.literal("Save this much?"),
+            Component.translatable("skysmapexposer.menu.save_this_much"),
             Component.literal(answer.text),
-            Component.literal("Save"),
+            Component.translatable("skysmapexposer.menu.save_2"),
             CommonComponents.GUI_CANCEL,
         ))
     }
@@ -178,18 +178,18 @@ object MapMenus {
     private fun waypointsOption(target: IRightClickableElement): RightClickOption {
         val busy = ChatShare.sending
         val tooltip = listOf(
-            Component.literal("Share waypoints with a player"),
+            Component.translatable("skysmapexposer.menu.share_waypoints_with_player"),
             Component.literal(
                 when {
-                    !Waypoints.available() -> "§7Needs Xaero's Minimap."
-                    busy -> "§7Something is already being shared; /mapexposer share cancel stops it."
-                    else -> "§7Pick waypoints of any dimension, then a player or everyone. A player with this mod gets them packed by private message; anyone else gets Xaero's waypoint lines."
+                    !Waypoints.available() -> Ui.text("skysmapexposer.menu.7needs_xaeros_minimap")
+                    busy -> Ui.text("skysmapexposer.menu.7something_already_being_shared")
+                    else -> Ui.text("skysmapexposer.menu.7pick_waypoints_any_dimension")
                 }
             ),
         )
-        return MenuTooltips.Option("Share waypoints…", target, tooltip) { parent ->
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.share_waypoints"), target, tooltip) { parent ->
             val mine = WaypointShare.mine()
-            if (mine == null) Ui.say("Xaero's Minimap has no waypoint world open")
+            if (mine == null) Ui.say(Ui.text("skysmapexposer.menu.xaeros_minimap_has_no"))
             else Ui.open(WaypointShareScreen(parent, mine.first, mine.second))
         }.also { it.setActive(Waypoints.available() && !busy) }
     }
@@ -198,13 +198,13 @@ object MapMenus {
     private fun pingOption(target: IRightClickableElement, x: Int, y: Int?, z: Int, dimension: String): RightClickOption {
         val to = PlayerPings.recipients()
         val tooltip = listOf(
-            Component.literal("Ping this spot"),
+            Component.translatable("skysmapexposer.menu.ping_this_spot"),
             Component.literal(
-                if (to.isEmpty()) "§7Nobody you ping is online. Trust someone, then pick them with Ping in the player list or /mapexposer pingto add."
-                else "§7A flashing beam here for ${to.joinToString()}. Sent by private message."
+                if (to.isEmpty()) Ui.text("skysmapexposer.menu.7nobody_you_ping_online")
+                else Ui.text("skysmapexposer.menu.7a_flashing_beam_here", to.joinToString())
             ),
         )
-        return MenuTooltips.Option("Ping here", target, tooltip) { Ui.say(PlayerPings.sendFromMap(dimension, x, z, y)) }
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.ping_here"), target, tooltip) { Ui.say(PlayerPings.sendFromMap(dimension, x, z, y)) }
             .also { it.setActive(to.isNotEmpty()) }
     }
 
@@ -260,7 +260,7 @@ object MapMenus {
             val at = options.indexOfFirst { (it as? RightClickOptionAccess)?.`skysmapexposer$name`() == "gui.xaero_right_click_waypoint_share" }
             if (at < 0 || !Waypoints.available()) return@guard
             val (dimension, shared) = WaypointShare.shareable(waypoint.original) ?: return@guard
-            options[at] = option("Share…", at, target) { parent ->
+            options[at] = option(Ui.text("skysmapexposer.menu.share"), at, target) { parent ->
                 Ui.open(ShareScreen.forWaypoint(parent, dimension, shared))
             }
         }

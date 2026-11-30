@@ -86,9 +86,9 @@ object MenuLayout {
 
     /** The lines at the top that [map] has, by id, with what the editor calls them. */
     fun headerLines(map: String): List<Pair<String, String>> = if (map == XAERO) {
-        listOf("title" to "Title (Choose an Option)", "chunk" to "Chunk coordinates", "coords" to "Coordinates (click to copy)", "distance" to "Distance from you")
+        listOf("title" to Ui.text("skysmapexposer.menu.title_choose_option"), "chunk" to Ui.text("skysmapexposer.menu.chunk_coordinates"), "coords" to Ui.text("skysmapexposer.menu.coordinates_click_copy"), "distance" to Ui.text("skysmapexposer.menu.distance_from_you"))
     } else {
-        listOf("coords" to "Coordinates (click to copy)")
+        listOf("coords" to Ui.text("skysmapexposer.menu.coordinates_click_copy"))
     }
 
     /** Every id [map]'s layout mentions or the menu has shown, for the editor to list the ones not placed. */
@@ -112,13 +112,13 @@ object MenuLayout {
             mapOf("title" to true, "chunk" to true, "coords" to true, "distance" to true),
             listOf(
                 Entry.Item("x_wp"), Entry.Item("ping"), Entry.Item("players"),
-                Entry.Group("g1", "Waypoints", listOf("x_tmp", "counter", "sharewp", "x_wpmenu")),
-                Entry.Group("g2", "BlueMap", listOf("download", "save")),
+                Entry.Group("g1", Ui.text("skysmapexposer.menu.waypoints"), listOf("x_tmp", "counter", "sharewp", "x_wpmenu")),
+                Entry.Group("g2", Ui.text("skysmapexposer.menu.bluemap"), listOf("download", "save")),
                 Entry.Item("x_tp"),
             ),
             listOf(
                 Entry.Item("copy"), Entry.Item("x_share"), Entry.Item("x_png"), Entry.Item("x_settings"),
-                Entry.Group("g3", "Map clean-up", listOf("season", "border")),
+                Entry.Group("g3", Ui.text("skysmapexposer.menu.map_clean_up"), listOf("season", "border")),
             ),
         )
     } else {
@@ -126,14 +126,14 @@ object MenuLayout {
             mapOf("coords" to true),
             listOf(
                 Entry.Item("j_wp"), Entry.Item("ping"), Entry.Item("players"),
-                Entry.Group("g1", "Waypoints", listOf("j_tmp", "j_global", "counter", "sharewp", "j_showall", "j_hideall")),
-                Entry.Group("g2", "BlueMap", listOf("download", "save")),
-                Entry.Group("g3", "Biomes", listOf("highlight", "clearhighlights")),
+                Entry.Group("g1", Ui.text("skysmapexposer.menu.waypoints"), listOf("j_tmp", "j_global", "counter", "sharewp", "j_showall", "j_hideall")),
+                Entry.Group("g2", Ui.text("skysmapexposer.menu.bluemap"), listOf("download", "save")),
+                Entry.Group("g3", Ui.text("skysmapexposer.menu.biomes"), listOf("highlight", "clearhighlights")),
                 Entry.Item("j_tp"),
             ),
             listOf(
                 Entry.Item("copy"), Entry.Item("j_adv"),
-                Entry.Group("g4", "Map clean-up", listOf("season", "border")),
+                Entry.Group("g4", Ui.text("skysmapexposer.menu.map_clean_up"), listOf("season", "border")),
             ),
         )
     }
@@ -154,15 +154,15 @@ object MenuLayout {
     }
 
     private val KNOWN = mapOf(
-        "x_wp" to "Create Waypoint", "x_tmp" to "Set Temporary Waypoint", "x_tp" to "Teleport Here",
-        "x_share" to "Share Location In Chat", "x_wpmenu" to "Open Waypoint Menu", "x_png" to "Export Map as PNG",
-        "x_settings" to "Open Settings",
-        "j_wp" to "Create Waypoint", "j_tmp" to "Temp Waypoint", "j_global" to "Create Global Waypoint", "j_tp" to "Teleport",
-        "j_showall" to "Show all waypoints", "j_hideall" to "Hide all waypoints", "j_adv" to "Advanced (delete region)",
-        "copy" to "Copy coordinates", "ping" to "Ping here", "players" to "Players…", "counter" to "Other dimension temp waypoint",
-        "sharewp" to "Share waypoints…", "download" to "Download BlueMap…", "save" to "Save terrain file",
-        "highlight" to "Highlight biome", "clearhighlights" to "Clear biome highlights",
-        "season" to "Clear old season…", "border" to "Clear past border…",
+        "x_wp" to Ui.text("skysmapexposer.menu.create_waypoint"), "x_tmp" to Ui.text("skysmapexposer.menu.set_temporary_waypoint"), "x_tp" to Ui.text("skysmapexposer.menu.teleport_here"),
+        "x_share" to Ui.text("skysmapexposer.menu.share_location_in_chat"), "x_wpmenu" to Ui.text("skysmapexposer.menu.open_waypoint_menu"), "x_png" to Ui.text("skysmapexposer.menu.export_map_as_png"),
+        "x_settings" to Ui.text("skysmapexposer.menu.open_settings"),
+        "j_wp" to Ui.text("skysmapexposer.menu.create_waypoint"), "j_tmp" to Ui.text("skysmapexposer.menu.temp_waypoint_2"), "j_global" to Ui.text("skysmapexposer.menu.create_global_waypoint"), "j_tp" to Ui.text("skysmapexposer.menu.teleport"),
+        "j_showall" to Ui.text("skysmapexposer.menu.show_all_waypoints"), "j_hideall" to Ui.text("skysmapexposer.menu.hide_all_waypoints"), "j_adv" to Ui.text("skysmapexposer.menu.advanced_delete_region"),
+        "copy" to Ui.text("skysmapexposer.menu.copy_coordinates"), "ping" to Ui.text("skysmapexposer.menu.ping_here"), "players" to Ui.text("skysmapexposer.menu.players_2"), "counter" to Ui.text("skysmapexposer.menu.other_dimension_temp_waypoint"),
+        "sharewp" to Ui.text("skysmapexposer.menu.share_waypoints"), "download" to Ui.text("skysmapexposer.menu.download_bluemap_2"), "save" to Ui.text("skysmapexposer.menu.save_terrain_file_2"),
+        "highlight" to Ui.text("skysmapexposer.menu.highlight_biome"), "clearhighlights" to Ui.text("skysmapexposer.menu.clear_biome_highlights"),
+        "season" to Ui.text("skysmapexposer.menu.clear_old_season"), "border" to Ui.text("skysmapexposer.menu.clear_past_border"),
     )
 
     // Saving

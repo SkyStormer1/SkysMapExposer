@@ -50,11 +50,11 @@ internal object JourneyMapMenus {
         Ui.open(ConfirmScreen(
             { yes ->
                 Ui.open(parent)
-                Ui.say(if (yes) JourneyMapTerrainSave.save(dimension, area, confirmed = true).text else "Not saved")
+                Ui.say(if (yes) JourneyMapTerrainSave.save(dimension, area, confirmed = true).text else Ui.text("skysmapexposer.menu.not_saved"))
             },
-            Component.literal("Save this much?"),
+            Component.translatable("skysmapexposer.menu.save_this_much"),
             Component.literal(answer.text),
-            Component.literal("Save"),
+            Component.translatable("skysmapexposer.menu.save_2"),
             CommonComponents.GUI_CANCEL,
         ))
     }
@@ -98,8 +98,8 @@ internal object JourneyMapMenus {
                 // Xaero's map has a dimension button of its own; this is JourneyMap's, at the end of the
                 // top row ([JourneyMapToolbar]), or here in the side column if that hook could not apply.
                 if (!JourneyMapToolbar.inTopRow) {
-                    event.themeButtonDisplay.addThemeButton("Dimension", JourneyMapToolbar.iconFor(event.fullscreen?.uiState?.dimension)) { event.fullscreen?.let(JourneyMapDimension::showNext) }
-                        .setTooltip("Shows the next of the Overworld, the Nether and the End; back to yours when you leave the map")
+                    event.themeButtonDisplay.addThemeButton(Ui.text("skysmapexposer.menu.dimension"), JourneyMapToolbar.iconFor(event.fullscreen?.uiState?.dimension)) { event.fullscreen?.let(JourneyMapDimension::showNext) }
+                        .setTooltip(Ui.text("skysmapexposer.menu.shows_next_overworld_nether"))
                 }
             }
         }
@@ -142,7 +142,7 @@ internal object JourneyMapMenus {
         val waypoint = event.waypoint ?: return
         val map = event.fullscreen ?: return
         val dimension = map.uiState?.dimension?.identifier()?.toString() ?: return
-        event.popupMenu.addMenuItem("Share…") {
+        event.popupMenu.addMenuItem(Ui.text("skysmapexposer.menu.share")) {
             val shared = JourneyMapWaypoints.shareable(waypoint, dimension)
             Ui.open(ShareScreen.forWaypoint(map.screen, dimension, shared))
         }
@@ -162,45 +162,45 @@ internal object JourneyMapMenus {
             // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
             item(menu, "coords", "§6X ${at.x}  Y ${mappedHeight(at) ?: "?"}  Z ${at.z}") { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
         }
-        item(menu, "copy", "Copy coordinates") { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
+        item(menu, "copy", Ui.text("skysmapexposer.menu.copy_coordinates")) { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
         if (dimension != null && PlayerPings.recipients().isNotEmpty()) {
-            item(menu, "ping", "Ping here") { block -> Ui.say(PlayerPings.sendFromMap(dimension, block.x, block.z, mappedHeight(block))) }
+            item(menu, "ping", Ui.text("skysmapexposer.menu.ping_here")) { block -> Ui.say(PlayerPings.sendFromMap(dimension, block.x, block.z, mappedHeight(block))) }
         }
         val api = JourneyMapAdapter.api
         if (api != null) {
-            item(menu, "sharewp", "Share waypoints…") {
+            item(menu, "sharewp", Ui.text("skysmapexposer.menu.share_waypoints")) {
                 val mine = JourneyMapWaypoints.mine(api)
-                if (mine == null || mine.second.isEmpty()) Ui.say("You have no saved waypoints here to share")
+                if (mine == null || mine.second.isEmpty()) Ui.say(Ui.text("skysmapexposer.menu.you_have_no_saved"))
                 else Ui.open(WaypointShareScreen(map.screen, mine.first, mine.second))
             }
             // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), else the
             // whole map. JourneyMap's menu has no tooltips, so the entry says which.
             val picked = JourneyMapSelection.area
             if (dimension != null && JourneyMapTerrainSave.busy) {
-                item(menu, "save", "Stop saving") { Ui.say(if (JourneyMapTerrainSave.cancel()) "Stopping the terrain file save…" else "No terrain file is being saved") }
+                item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.say(if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.menu.stopping_terrain_file_save") else Ui.text("skysmapexposer.menu.no_terrain_file_being")) }
             } else if (dimension != null) {
-                item(menu, "save", if (picked != null) "Save terrain file (area)" else "Save terrain file (whole map)") { startSave(map.screen, dimension, picked) }
+                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { startSave(map.screen, dimension, picked) }
             }
             val other = dimension?.let(WaypointRules::counterpartName)
             if (other != null) {
-                item(menu, "counter", "$other temp waypoint") { block -> Ui.say(JourneyMapWaypoints.counterpart(api, block.x, block.z, dimension)) }
+                item(menu, "counter", Ui.text("skysmapexposer.menu.temp_waypoint", other)) { block -> Ui.say(JourneyMapWaypoints.counterpart(api, block.x, block.z, dimension)) }
             }
         }
         // Biome highlight, as Xaero's map bar picks them: the biome JourneyMap knows under the click.
         val biome = blockAtMouse(map)?.let { JourneyMapBiomes.biomeAt(map.uiState, it.x, it.z) }
         if (biome != null) {
             val name = BiomePicks.nameOf(biome)
-            item(menu, "highlight", if (BiomePicks.isPicked(biome)) "Stop highlighting $name" else "Highlight $name") { BiomePicks.toggle(biome) }
+            item(menu, "highlight", if (BiomePicks.isPicked(biome)) Ui.text("skysmapexposer.menu.stop_highlighting", name) else Ui.text("skysmapexposer.menu.highlight_2", name)) { BiomePicks.toggle(biome) }
         }
-        if (BiomePicks.any) item(menu, "clearhighlights", "Clear biome highlights") { BiomePicks.clear() }
+        if (BiomePicks.any) item(menu, "clearhighlights", Ui.text("skysmapexposer.menu.clear_biome_highlights")) { BiomePicks.clear() }
         // The list and downloads read BlueMap, so they are only worth offering on a server that has one.
         if (Session.current != null) {
-            item(menu, "players", "Players…") { Ui.open(PlayerListScreen(map.screen)) }
+            item(menu, "players", Ui.text("skysmapexposer.menu.players_2")) { Ui.open(PlayerListScreen(map.screen)) }
             if (!JourneyMapEdits.running) {
-                item(menu, "download", "Download BlueMap…") { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
+                item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_2")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
                 // As on Xaero's map: what would go is said in chat, with the button to go ahead.
-                item(menu, "season", "Clear old season…") { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.OLD_SEASON) }
-                item(menu, "border", "Clear past border…") { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.BORDER) }
+                item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.OLD_SEASON) }
+                item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.BORDER) }
             }
         }
     }
@@ -224,7 +224,7 @@ internal object JourneyMapMenus {
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
         val above = listOfNotNull(
             JourneyMapEdits.status() ?: MapPrep.status() ?: CaveNotice.line(),
-            BiomePicks.all.keys.takeIf { it.isNotEmpty() }?.joinToString(", ", "Highlighted: ") { BiomePicks.nameOf(it) },
+            BiomePicks.all.keys.takeIf { it.isNotEmpty() }?.joinToString(", ", Ui.text("skysmapexposer.menu.highlighted")) { BiomePicks.nameOf(it) },
         ).filter { it.isNotBlank() }
         JourneyMapSelection.draw(map, event.graphics)
         if (below.isEmpty() && above.isEmpty()) return
