@@ -8,6 +8,7 @@ plugins {
     // own; this supplies the official Mojang mappings for it.
     id("dev.kikugie.loom-back-compat")
     id("org.jetbrains.kotlin.jvm")
+    id("org.jlleitschuh.gradle.ktlint") version "13.0.0"
 }
 
 version = "${property("mod_version")}+${property("minecraft_version")}"

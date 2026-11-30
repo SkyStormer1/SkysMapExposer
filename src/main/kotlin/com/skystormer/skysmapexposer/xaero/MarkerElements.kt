@@ -9,11 +9,6 @@ import com.skystormer.skysmapexposer.PinDrawing
 import com.skystormer.skysmapexposer.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
-//? if >=26.3 {
-import com.mojang.renderpearl.api.textures.GpuTextureView
-//?} else {
-/*import com.mojang.blaze3d.textures.GpuTextureView
-*///?}
 import net.fabricmc.loader.api.FabricLoader
 import com.skystormer.skysmapexposer.gui.ShareScreen
 import net.minecraft.client.Minecraft

@@ -58,7 +58,7 @@ object Ui {
         val text = ChatCoords.format(name, x, y, z, where)
         try {
             Minecraft.getInstance().keyboardHandler.setClipboard(text)
-            say("Copied ${name?.let { "$it, " } ?: ""}${x}, ${y ?: "~"}, $z in the ${dimensionName(where)}: paste it in chat to share")
+            say("Copied ${name?.let { "$it, " } ?: ""}$x, ${y ?: "~"}, $z in the ${dimensionName(where)}: paste it in chat to share")
         } catch (e: Throwable) {
             Log.error("Could not copy $text to the clipboard", e)
             say("Could not copy $text to the clipboard")

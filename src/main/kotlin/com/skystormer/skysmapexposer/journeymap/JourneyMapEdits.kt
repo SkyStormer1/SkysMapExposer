@@ -279,7 +279,7 @@ internal object JourneyMapEdits {
                 }
                 region to JourneyMapShared.picture(region)
             } catch (e: Exception) {
-                Log.error("Could not read region ${rx}_${rz} of ${file.path}; left it out", e)
+                Log.error("Could not read region ${rx}_$rz of ${file.path}; left it out", e)
                 job.done.incrementAndGet()
                 job.skipped.add(rx, rz, "couldn't read it from the file")
                 continue

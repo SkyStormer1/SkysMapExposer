@@ -160,8 +160,7 @@ object MapBorder {
                 if (q < 0) return false
             } else {
                 val t = q / p
-                if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t }
-                else { if (t < t0) return false; if (t < t1) t1 = t }
+                if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t } else { if (t < t0) return false; if (t < t1) t1 = t }
             }
         }
         return true

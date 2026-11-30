@@ -1,0 +1,29 @@
+root = true
+
+# ktlint, set to this code's own style: long lines, compact one-line functions and signatures, and
+# builder chains indented as they are. The rules left on catch real mistakes (unused imports,
+# spacing, needless braces) and every rule the code already keeps. Import order and comment spacing
+# stay off: Stonecutter's `//?` version markers sit among imports and must keep their exact form.
+[*.{kt,kts}]
+ktlint_code_style = intellij_idea
+max_line_length = off
+ktlint_standard_argument-list-wrapping = disabled
+ktlint_standard_wrapping = disabled
+ktlint_standard_statement-wrapping = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_parameter-list-wrapping = disabled
+ktlint_standard_multiline-if-else = disabled
+ktlint_standard_spacing-between-declarations-with-comments = disabled
+ktlint_standard_spacing-between-declarations-with-annotations = disabled
+ktlint_standard_indent = disabled
+ktlint_standard_trailing-comma-on-call-site = disabled
+ktlint_standard_import-ordering = disabled
+ktlint_standard_comment-spacing = disabled
+ktlint_standard_class-signature = disabled
+ktlint_standard_multiline-loop = disabled
+ktlint_standard_condition-wrapping = disabled
+ktlint_standard_comment-wrapping = disabled
+ktlint_standard_function-expression-body = disabled
+ktlint_standard_block-comment-initial-star-alignment = disabled
+ktlint_standard_annotation = disabled
+ktlint_standard_trailing-comma-on-declaration-site = disabled
