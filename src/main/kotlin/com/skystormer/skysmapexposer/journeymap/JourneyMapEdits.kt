@@ -123,7 +123,7 @@ internal object JourneyMapEdits {
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(dimension)?.let { day -> MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(day, x, z) } } else null
         find(job, "SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
-            blocks?.let { Ui.text("skysmapexposer.edit.blocks", it.minX, it.minZ, it.maxX, it.maxZ) } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
+            blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.edit.downloading_from_bluemap_into")
     }
 
@@ -610,7 +610,7 @@ internal object JourneyMapEdits {
 
     private val REGION_FILE = Regex("""(-?\d{1,7}),(-?\d{1,7})\.png""")
     private const val CHUNKS = JourneyMapFiles.REGION / 16
-    private const val UNREADABLE = "JourneyMap's file of it couldn't be read; the log says why"
+    private val UNREADABLE get() = Ui.text("skysmapexposer.edit.unreadable")
     private const val QUEUE = 4
     private const val MAX_WAITING = 32
     private const val RETRY_MS = 2_000L
@@ -618,6 +618,6 @@ internal object JourneyMapEdits {
     private const val MAX_WRITING = 2
     /** How long a region may stay open in JourneyMap before it is skipped, as Xaero's wait for a region to load. */
     private const val WAIT_MS = 60_000L
-    private const val KEPT_OPEN = "JourneyMap kept it open; move away from it and download it again"
+    private val KEPT_OPEN get() = Ui.text("skysmapexposer.edit.kept_open")
     private const val MAX_CACHE_BEHIND = 3
 }

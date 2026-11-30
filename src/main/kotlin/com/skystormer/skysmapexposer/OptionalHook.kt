@@ -28,6 +28,6 @@ object OptionalHooks {
 
     /** For `/mapexposer`, the same line on either map. */
     fun line(): String =
-        if (missing.isEmpty()) "Optional hooks: §aall applied"
-        else "Optional hooks: §c${missing.size} missing§r (${missing.joinToString { it.hook }}); the log says what each costs"
+        if (missing.isEmpty()) Ui.text("skysmapexposer.core.hooks_all_applied")
+        else Ui.text("skysmapexposer.core.hooks_missing", missing.size, missing.joinToString { it.hook })
 }

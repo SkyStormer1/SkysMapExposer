@@ -29,7 +29,7 @@ internal object JourneyMapToolbar {
     private val OVERWORLD = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_overworld.png")
     private val NETHER = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_nether.png")
     private val END = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_end.png")
-    private const val TIP = "Shows the next of the Overworld, the Nether and the End; back to yours when you leave the map"
+    private val TIP get() = Ui.text("skysmapexposer.jm.shows_next_overworld_nether")
 
     /** Whether the button goes at the end of the top row; if not, JourneyMap's side column takes it. */
     val inTopRow: Boolean get() = MapExposerClient.injected("journeymap.client.ui.fullscreen.Fullscreen", "dimensionButton")

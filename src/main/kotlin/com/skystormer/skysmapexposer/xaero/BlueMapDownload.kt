@@ -163,7 +163,7 @@ object BlueMapDownload {
         find(started)
         Log.info(
             "Download from BlueMap map '{}' into the {} started: {}{}", mapId, started.name,
-            area?.let { Ui.text("skysmapexposer.download.blocks", it.minX, it.minZ, it.maxX, it.maxZ) } ?: "everything BlueMap has",
+            area?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has",
             if (unexploredOnly) " (unexplored chunks only)" else "",
         )
         return Ui.text("skysmapexposer.download.downloading_from_bluemap_2", note?.let { " ($it)" } ?: "")

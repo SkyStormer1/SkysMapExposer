@@ -395,7 +395,6 @@
   "skysmapexposer.download.xaeros_dimension_has_no": "Xaero's dimension has no id",
   "skysmapexposer.download.no_bluemap_map_set": "No BlueMap map is set for the %s; add one in the settings",
   "skysmapexposer.download.xaero_has_not_chosen": "Xaero has not chosen a map folder for this dimension yet",
-  "skysmapexposer.download.blocks": "blocks %s, %s to %s, %s",
   "skysmapexposer.download.downloading_from_bluemap_2": "Downloading from BlueMap…%s",
   "skysmapexposer.download.adding_map": "Adding %s's map",
   "skysmapexposer.download.map": "%s's map",
@@ -682,7 +681,6 @@
   "skysmapexposer.edit.no_bluemap_map_set": "No BlueMap map is set for the %s; add one in the settings",
   "skysmapexposer.edit.bluemaps_map_here_shows": "BlueMap's map here shows the inside, which JourneyMap keeps in its cave maps; only the surface can be downloaded",
   "skysmapexposer.edit.download": "Download",
-  "skysmapexposer.edit.blocks": "blocks %s, %s to %s, %s",
   "skysmapexposer.edit.downloading_from_bluemap_into": "Downloading from BlueMap into JourneyMap's map…",
   "skysmapexposer.edit.this_map_journeymaps_day": "This map is of %s of the %s; JourneyMap's day map is the surface, so only Xaero's map can take it",
   "skysmapexposer.edit.adding_map": "Adding %s's map",
@@ -984,5 +982,13 @@
   "skysmapexposer.shared.was_made_by_different": "it was made by a different version of the mod",
   "skysmapexposer.shared.damaged": "it is damaged",
   "skysmapexposer.shared.holds_no_terrain": "it holds no terrain",
-  "skysmapexposer.core.cache_size": "%s · %,d tiles"
+  "skysmapexposer.core.cache_size": "%s · %,d tiles",
+  "skysmapexposer.core.hooks_all_applied": "Optional hooks: §aall applied",
+  "skysmapexposer.core.hooks_missing": "Optional hooks: §c%s missing§r (%s); the log says what each costs",
+  "skysmapexposer.err.still_checking_whether_bluemaps": "Still checking whether BlueMap's map here shows the roof or the inside; try again in a moment",
+  "skysmapexposer.err.bluemaps_map_here_shows": "BlueMap's map here shows the roof, so it goes into Xaero's roof layer; the inside, which Xaero is showing, is left as it is",
+  "skysmapexposer.err.bluemaps_map_here_shows_2": "BlueMap's map here shows the inside, not the roof Xaero's world map is showing; switch it to the cave view and try again",
+  "skysmapexposer.edit.unreadable": "JourneyMap's file of it couldn't be read; the log says why",
+  "skysmapexposer.edit.kept_open": "JourneyMap kept it open; move away from it and download it again",
+  "skysmapexposer.jm.shows_next_overworld_nether": "Shows the next of the Overworld, the Nether and the End; back to yours when you leave the map"
 }
