@@ -452,6 +452,39 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   JourneyMap's chunk cache, so it holds the chunks JourneyMap has cached, and either map can add it.
   A file of a cave layer only goes into Xaero's.
 
+## Commands
+
+Every command starts with `/mapexposer`; pressing Tab completes the rest. Most are also buttons in
+chat, the settings or the map's right-click menu. A test checks that this table names every command.
+
+| Command | What it does |
+|:--|:--|
+| `/mapexposer` | What is drawing and why not, which hooks applied, the server's BlueMap and texture memory |
+| `on` · `off` | Switches the mod on or off |
+| `reload` | Reads the settings file again |
+| `setup` · `setup off` | Sets this server's BlueMap up; `off` stops asking on this server |
+| `players` | Opens the player list |
+| `ping <x> <z>` | Pings that spot for the players who trust you |
+| `trust <player>` · `untrust <player>` | Shows or stops showing that player's pings |
+| `pingto` · `pingto add <player>` · `pingto remove <player>` | Lists, adds or removes the players your pings go to |
+| `share <player> waypoints` · `share cancel` | Sends your waypoints to a player in chat, or stops a share |
+| `shared <id> waypoints` · `shared <id> blank` · `shared <id> all` | Takes what was shared with you: its waypoints, or a map file into the unexplored parts or over everything |
+| `download unexplored` · `download all` · `download cancel` | Downloads BlueMap into your map where you have nothing, or everywhere, or stops |
+| `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
+| `backup` · `backups` | Copies the map on screen, or lists the copies |
+| `undo` · `redo` · `restore [<name>]` | Takes back the last change, puts it back, or puts back a named copy |
+| `season` · `season set <time>` · `season remove` | Lists, sets or takes away the start of a season |
+| `stale <days>` | After how many days your own map counts as out of date, so BlueMap's newer picture shows over it |
+| `clear oldseason` · `clear border <radius> [<centerX> <centerZ>]` | Clears your map from before the season, or past a border |
+| `terrain save <x1> <z1> <x2> <z2>` · `terrain save all` · `terrain cancel` | Saves a map file of an area or the whole map, or stops |
+| `terrain open <file>` | Opens a map file from the shared maps folder |
+| `refresh` | Has BlueMap's tiles on screen checked again (every 30 seconds at most) |
+| `prepare` · `prepare cancel` | Downloads and readies every tile BlueMap has in the background, or stops |
+| `skipped` | Lists the regions the last download, clear or import left out, and why |
+| `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
+| `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
+| `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
+
 ## Limits
 
 - Surface only: in Xaero's cave mode only borders and markers are drawn, not terrain, and a
