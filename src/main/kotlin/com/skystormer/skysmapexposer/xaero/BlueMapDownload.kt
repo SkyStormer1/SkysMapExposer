@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Backups
+import com.skystormer.skysmapexposer.BackupCommands
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlueMap
@@ -535,11 +536,11 @@ object BlueMapDownload {
         Ui.say(job.message)
         // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.
         val batch = Backups.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }
-        batch?.let { Backups.changed(".zip", job.title.replaceFirstChar(Char::lowercase), it) }
+        batch?.let { BackupCommands.changed(".zip", job.title.replaceFirstChar(Char::lowercase), it) }
         // A clear offers its own [Undo] in its summary.
         val restore = batch?.takeIf { job.summary == null || job.error != null }
         if (skipped > 0 || restore != null || job.error != null) {
-            val button = restore?.let { Backups.undoButton() }
+            val button = restore?.let { BackupCommands.undoButton() }
             Minecraft.getInstance().player?.sendSystemMessage(job.endLine(if (job.error != null) job.message else head, button))
         }
     }

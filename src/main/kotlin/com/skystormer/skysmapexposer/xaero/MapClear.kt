@@ -58,7 +58,7 @@ object MapClear {
                 Minecraft.getInstance().player?.sendSystemMessage(
                     Component.translatable("skysmapexposer.edit.cleared_chunks", tally.cleared, rule.what).let { message ->
                         if (batch == null) message
-                        else message.append(com.skystormer.skysmapexposer.Backups.undoButton())
+                        else message.append(com.skystormer.skysmapexposer.BackupCommands.undoButton())
                     }
                 )
                 Ui.text("skysmapexposer.edit.xaero_cleared_chunks", tally.cleared, rule.what, if (batch != null) Ui.text("skysmapexposer.edit.mapexposer_undo_puts_them") else "")

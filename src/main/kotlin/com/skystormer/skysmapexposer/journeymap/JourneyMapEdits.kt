@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.Backups
+import com.skystormer.skysmapexposer.BackupCommands
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlockGuesser
@@ -598,8 +599,8 @@ internal object JourneyMapEdits {
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.fetchNote())
         val batch = if (job.changed > 0) Backups.batchName(job.label) else null
-        batch?.let { Backups.changed(".png", job.title.replaceFirstChar(Char::lowercase), it) }
-        val restore = batch?.let { Backups.undoButton() }
+        batch?.let { BackupCommands.changed(".png", job.title.replaceFirstChar(Char::lowercase), it) }
+        val restore = batch?.let { BackupCommands.undoButton() }
         Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head, restore))
     }
 

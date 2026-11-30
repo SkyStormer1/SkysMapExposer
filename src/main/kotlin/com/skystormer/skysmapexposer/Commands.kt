@@ -134,7 +134,7 @@ object Commands {
         if (MapMods.adapter?.canDownload == true) root.then(DownloadOffer.command())
         if (MapMods.adapter != null) {
             root.then(ClearRules.command())
-            Backups.commands(root)
+            BackupCommands.commands(root)
         }
         MapMods.adapter?.commands(root)
         dispatcher.register(root)
