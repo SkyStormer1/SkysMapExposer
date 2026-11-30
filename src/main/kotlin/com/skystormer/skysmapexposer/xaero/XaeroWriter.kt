@@ -238,7 +238,7 @@ object XaeroWriter {
             // A chunk only partly inside is never written into while unmapped ([writeTileChunk]).
             if (area != null && !(area.contains(cx * 16, cz * 16) && area.contains(cx * 16 + 15, cz * 16 + 15))) continue
             val tileChunk = region.getChunk((i and 31) shr 2, (i shr 5) shr 2)
-            val tile = tileChunk?.takeIf { it.loadState.toInt() == LOADED }?.getTile(i and 3, (i shr 5) and 3)
+            val tile = tileChunk?.takeIf { it.loadState == LOADED }?.getTile(i and 3, (i shr 5) and 3)
             if (tile == null || !tile.isLoaded || age?.isOld(cx, cz) == true) gaps.set(i)
         }
         return gaps
