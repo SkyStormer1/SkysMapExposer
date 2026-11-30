@@ -209,7 +209,7 @@ object Backups {
                 regions.size to null
             } catch (e: Exception) {
                 Log.error("Could not copy the map", e)
-                null to Ui.text("skysmapexposer.backup.could_not_copy_map_2")
+                null to Ui.text("skysmapexposer.backup.could_not_copy_map")
             }
             Minecraft.getInstance().execute { copying = false; done(outcome.first, outcome.second) }
         }
@@ -308,7 +308,7 @@ object Backups {
             }
         } catch (e: Exception) {
             Log.error("Could not read the copy '$name'", e)
-            return null to Ui.text("skysmapexposer.backup.could_not_read_copy_2", name)
+            return null to Ui.text("skysmapexposer.backup.could_not_read_copy", name)
         }
         if (regions.isEmpty()) return null to Ui.text("skysmapexposer.backup.copy_has_no_regions", name)
         if (origin == null) Log.warn("Restoring '{}', which does not say where it came from, into the {}", name, nameOf(target.dimensionId))
@@ -438,7 +438,7 @@ object Backups {
      * The [Undo] button for a job's end message: takes back the last change to the map, which right
      * after a job is that job (the preview names it first), so it can be redone afterwards.
      */
-    fun undoButton(): Component = ChatButton.of(Ui.text("skysmapexposer.backup.undo_2"), "/mapexposer undo", Ui.text("skysmapexposer.backup.takes_this_back_mapexposer"))
+    fun undoButton(): Component = ChatButton.of(Ui.text("skysmapexposer.backup.undo_button"), "/mapexposer undo", Ui.text("skysmapexposer.backup.takes_this_back_mapexposer"))
 
     /** This map's newest copy: one of the other map's would only be refused. */
     private fun newest(): String? = MapMods.adapter?.regionExtension?.let(::newestOf)
@@ -450,7 +450,7 @@ object Backups {
         if (root == null || all.isEmpty()) return Ui.reply(context, Ui.text("skysmapexposer.backup.no_copies_map_yet"))
         context.source.sendFeedback(Component.translatable("skysmapexposer.backup.copies_map_newest_first"))
         all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it§7  (${mapName(extensionOf(root, it))})")) }
-        if (all.size > 10) Ui.reply(context, Ui.text("skysmapexposer.backup.7and_more", all.size - 10))
+        if (all.size > 10) Ui.reply(context, Ui.text("skysmapexposer.backup.and_more", all.size - 10))
         return 1
     }
 
@@ -480,17 +480,17 @@ object Backups {
             return 0
         }
         val target = preview.target
-        val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_2", target.layer), Ui.dimensionName(target.dimensionId) ?: target.dimensionId)
+        val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_of", target.layer), Ui.dimensionName(target.dimensionId) ?: target.dimensionId)
         val count = preview.regions.size
         if (!confirmed) {
             val notes = buildString {
                 if (preview.origin == null) append(Ui.text("skysmapexposer.backup.ethis_copy_from_before"))
                 val unsaved = preview.origin?.unsaved?.size ?: 0
-                if (unsaved > 0) append(Ui.text("skysmapexposer.backup.7_its_regions_were", unsaved))
+                if (unsaved > 0) append(Ui.text("skysmapexposer.backup.regions_without_newest", unsaved))
             }
             context.source.sendFeedback(
                 Component.literal(Ui.plural("skysmapexposer.backup.restore_ask", count, where, preview.created, notes))
-                    .append(ChatButton.of(Ui.text("skysmapexposer.backup.restore_2"), "/mapexposer restore \"$name\" confirm", Ui.text("skysmapexposer.backup.puts_back_now", name)))
+                    .append(ChatButton.of(Ui.text("skysmapexposer.backup.restore_button"), "/mapexposer restore \"$name\" confirm", Ui.text("skysmapexposer.backup.puts_back_now", name)))
             )
             return 1
         }
@@ -499,10 +499,10 @@ object Backups {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
             }
-            changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.restore_3", name), restored.before)
+            changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), restored.before)
             context.source.sendFeedback(
-                Component.translatable("skysmapexposer.backup.put_b_r_regions", restored.regions.size, where, name)
-                    .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_2"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map")))
+                Component.translatable("skysmapexposer.backup.put_back_regions", restored.regions.size, where, name)
+                    .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_button"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map")))
             )
             note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         }

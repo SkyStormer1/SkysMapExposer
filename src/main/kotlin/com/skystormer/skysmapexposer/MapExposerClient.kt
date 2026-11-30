@@ -142,7 +142,7 @@ object MapExposerClient : ClientModInitializer {
                 Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
                 if (!noMapSaid && !MapMods.any) {
                     noMapSaid = true
-                    player.sendSystemMessage(Component.translatable("skysmapexposer.chat.eskys_map_exposer_has"))
+                    player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
                 }
             }
             MapMods.adapter?.tick(client, Session.current)

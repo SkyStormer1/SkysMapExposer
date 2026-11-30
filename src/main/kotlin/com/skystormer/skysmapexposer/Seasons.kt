@@ -18,9 +18,9 @@ object Seasons {
     /** Each dimension's season start on this server, as words. */
     fun list(): String {
         val server = Config.serverFor(MapExposerClient.addressOf(Minecraft.getInstance()))
-            ?: return Ui.text("skysmapexposer.err.this_server_not_set")
-        if (server.coverBefore.isEmpty()) return Ui.text("skysmapexposer.err.no_season_start_set")
-        return Ui.text("skysmapexposer.err.season_start", server.coverBefore.entries.joinToString(", ") { (dimension, millis) ->
+            ?: return Ui.text("skysmapexposer.season.server_not_set_up")
+        if (server.coverBefore.isEmpty()) return Ui.text("skysmapexposer.season.none_set")
+        return Ui.text("skysmapexposer.season.starts", server.coverBefore.entries.joinToString(", ") { (dimension, millis) ->
             "${Ui.dimensionName(dimension) ?: dimension} ${format(Clock.minutesOf(millis))}"
         })
     }
@@ -31,19 +31,19 @@ object Seasons {
      * being written. Returns what to tell the player.
      */
     fun set(text: String?, dimension: String?, busy: Boolean): String {
-        if (busy) return Ui.text("skysmapexposer.err.wait_for_what_being")
+        if (busy) return Ui.text("skysmapexposer.season.wait_for_writes")
         val address = MapExposerClient.addressOf(Minecraft.getInstance())
-        val server = Config.serverFor(address) ?: return Ui.text("skysmapexposer.err.this_server_not_set_2")
-        dimension ?: return Ui.text("skysmapexposer.err.not_in_world")
+        val server = Config.serverFor(address) ?: return Ui.text("skysmapexposer.season.server_not_set_up_add")
+        dimension ?: return Ui.text("skysmapexposer.core.not_in_world")
         val name = Ui.dimensionName(dimension) ?: dimension
-        val millis = text?.let { parse(it) ?: return Ui.text("skysmapexposer.err.write_time_as_yyyy") }
+        val millis = text?.let { parse(it) ?: return Ui.text("skysmapexposer.season.time_format") }
         val cover = LinkedHashMap(server.coverBefore)
         if (millis == null) cover.remove(dimension) else cover[dimension] = millis
         Config.servers = Config.servers.map { if (it === server) Config.Server(it.addresses, it.url, it.maps, it.off, cover) else it }
         Config.save()
         Session.start(address)
-        return if (millis == null) Ui.text("skysmapexposer.err.has_no_season_start", name)
-        else Ui.text("skysmapexposer.err.season_started_your_map", name, format(Clock.minutesOf(millis)))
+        return if (millis == null) Ui.text("skysmapexposer.season.none_for_dimension", name)
+        else Ui.text("skysmapexposer.season.started", name, format(Clock.minutesOf(millis)))
     }
 
     /** [text] as a time, `yyyy-MM-dd HH:mm`, a date alone, or `now`; null if it is none of those (or blank). */

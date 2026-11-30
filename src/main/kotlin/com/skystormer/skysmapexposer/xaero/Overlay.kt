@@ -72,7 +72,7 @@ object Overlay {
                 // reaches past the edges, and Xaero leaves regions out there unloaded.
                 val seen = MapViewport.onScreen(matrix, cameraX, cameraZ)
                 Backfill.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
-                if (debug) Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.xaero.7wrote_what_xaero_has"))
+                if (debug) Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.xaero.wrote_regions_to_log"))
             }
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
             val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true)

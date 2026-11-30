@@ -180,7 +180,7 @@ object BlueMapDownload {
             area?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has",
             if (unexploredOnly) " (unexplored chunks only)" else "",
         )
-        return Ui.text("skysmapexposer.download.downloading_from_bluemap_2", note?.let { " ($it)" } ?: "")
+        return Ui.text("skysmapexposer.download.downloading_with_note", note?.let { " ($it)" } ?: "")
     }
 
     /**
@@ -194,7 +194,7 @@ object BlueMapDownload {
     ): String =
         if (Minecraft.getInstance().hasSingleplayerServer()) SINGLE_PLAYER
         else startLocal(regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), afterword, null)
-            ?.let { Ui.text("skysmapexposer.download.adding_map_2", from) }
+            ?.let { Ui.text("skysmapexposer.download.adding_players_map", from) }
             ?: lastRefusal
 
     /** Why [startLocal] last said no. */

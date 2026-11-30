@@ -136,7 +136,7 @@ internal object JourneyMapTerrain {
         val off = when {
             session == null -> Ui.text("skysmapexposer.jm.this_server_has_no")
             !Config.enabled -> Ui.text("skysmapexposer.jm.switched_off")
-            state == null -> Ui.text("skysmapexposer.jm.journeymap_has_not_said")
+            state == null -> Ui.text("skysmapexposer.jm.not_said_what_shows")
             !state.active -> if (fullscreen) Ui.text("skysmapexposer.jm.full_screen_map_closed") else Ui.text("skysmapexposer.jm.minimap_hidden")
             state.mapType != Context.MapType.Day && state.mapType != Context.MapType.Underground -> Ui.text("skysmapexposer.jm.bluemap_shows_on_journeymaps")
             else -> null
@@ -163,7 +163,7 @@ internal object JourneyMapTerrain {
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
         val area = ScreenSquares.areaOf(ui, state)
-            ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.journeymap_has_not_said_2") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
+            ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.not_said_what_on_screen") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
         val (minX, minZ, maxX, maxZ) = area
 
         // The tile's own size for this zoom, as on Xaero's map ([TilePixels.factorsFor]); coarser

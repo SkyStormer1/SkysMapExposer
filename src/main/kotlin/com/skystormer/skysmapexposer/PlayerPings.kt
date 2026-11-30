@@ -290,13 +290,13 @@ object PlayerPings {
         val minecraft = Minecraft.getInstance()
         if (ping.verified && Config.pingSound) minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f))
         val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
-        val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.7_unverified_r")
+        val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         val id = ChatShare.offerWaypoints(
             ping.from, ping.dimensionId,
             listOf(ShareFormat.SharedWaypoint(Ui.text("skysmapexposer.chat.ping", ping.from).take(SHARE_NAME_LIMIT), ping.from.take(1), ping.x, ping.y + 1, ping.z, true, 0)),
         )
         minecraft.player?.sendSystemMessage(
-            Component.translatable("skysmapexposer.chat.b_r_pinged_in", ping.from, unverified, ping.x, ping.y, ping.z, name)
+            Component.translatable("skysmapexposer.chat.player_pinged", ping.from, unverified, ping.x, ping.y, ping.z, name)
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoint"), "/mapexposer shared $id waypoints", Ui.text("skysmapexposer.chat.keeps_this_spot_as")))
         )
     }

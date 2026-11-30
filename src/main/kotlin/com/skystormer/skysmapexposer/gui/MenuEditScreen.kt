@@ -34,7 +34,7 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         val left = (this.width - width) / 2
         var y = 6
         val mapName = if (map == MenuLayout.XAERO) Ui.text("skysmapexposer.screen.xaeros_world_map") else Ui.text("skysmapexposer.screen.journeymap")
-        addRenderableWidget(StringWidget(left, y, width, font.lineHeight, Component.translatable("skysmapexposer.screen.edit_menu_2", mapName), font))
+        addRenderableWidget(StringWidget(left, y, width, font.lineHeight, Component.translatable("skysmapexposer.screen.edit_menu_title", mapName), font))
         y += font.lineHeight + GAP
 
         // The lines at the top, each switched on or off.
@@ -51,7 +51,7 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         // The menu or More, and a new group in the one shown.
         val third = (width - GAP * 2) / 3
         val moreCount = count(layout.more)
-        addRenderableWidget(Button.builder(Component.literal(if (!showingMore) Ui.text("skysmapexposer.screen.e_nmenu") else Ui.text("skysmapexposer.screen.menu"))) { showingMore = false; pages.page = 0; rebuildWidgets() }
+        addRenderableWidget(Button.builder(Component.literal(if (!showingMore) Ui.text("skysmapexposer.screen.menu_heading") else Ui.text("skysmapexposer.screen.menu"))) { showingMore = false; pages.page = 0; rebuildWidgets() }
             .bounds(left, y, third, ROW).tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.what_right_click_menu"))).build())
         addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.more", if (showingMore) "§e§n" else "", moreCount)) { showingMore = true; pages.page = 0; rebuildWidgets() }
             .bounds(left + third + GAP, y, third, ROW).tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.what_you_hid_still"))).build())
@@ -69,7 +69,7 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         }
         if (all.isEmpty()) {
             addRenderableWidget(StringWidget(left, y + 6, width, font.lineHeight,
-                Component.literal(if (showingMore) Ui.text("skysmapexposer.screen.7nothing_hidden_so_more") else Ui.text("skysmapexposer.screen.7everything_hidden_menu_shows")), font))
+                Component.literal(if (showingMore) Ui.text("skysmapexposer.screen.nothing_hidden") else Ui.text("skysmapexposer.screen.everything_hidden")), font))
         }
 
         // Pages, reset and done, along the bottom.
@@ -78,7 +78,7 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         addRenderableWidget(Button.builder(Component.literal("<")) { pages.page--; rebuildWidgets() }.bounds(left, bottom - ROW - GAP, quarter / 2 - 2, ROW).build()).active = pages.hasPrevious
         addRenderableWidget(Button.builder(Component.literal(">")) { pages.page++; rebuildWidgets() }.bounds(left + quarter / 2 + 2, bottom - ROW - GAP, quarter / 2 - 2, ROW).build()).active = pages.hasNext
         addRenderableWidget(StringWidget(left + quarter + GAP, bottom - ROW - GAP + 6, width - quarter - GAP, font.lineHeight,
-            Component.translatable("skysmapexposer.screen.7page_changes_show_next", pages.page + 1, pages.count), font))
+            Component.translatable("skysmapexposer.screen.page_changes_show_next", pages.page + 1, pages.count), font))
         addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.reset_default")) {
             MenuLayout.reset(map)
             layout = withAll(MenuLayout.get(map))
@@ -100,7 +100,7 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         val flipText = if (showingMore) Ui.text("skysmapexposer.screen.show") else Ui.text("skysmapexposer.screen.hide")
         when (line) {
             is Line.Empty -> addRenderableWidget(StringWidget(left + INDENT, y + 6, width - INDENT, font.lineHeight,
-                Component.translatable("skysmapexposer.screen.8empty_stays_off_menu"), font))
+                Component.translatable("skysmapexposer.screen.empty_group"), font))
             is Line.Group -> {
                 val box = EditBox(font, left, y, labelWidth, ROW, Component.translatable("skysmapexposer.screen.group_name"))
                 box.setMaxLength(24)
@@ -208,15 +208,15 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
     private fun newGroup() {
         val taken = (layout.menu + layout.more).map { it.id }.toSet()
         val id = generateSequence(1) { it + 1 }.map { "g$it" }.first { it !in taken }
-        change(withShown(shown() + Entry.Group(id, Ui.text("skysmapexposer.screen.new_group_2"), emptyList())))
+        change(withShown(shown() + Entry.Group(id, Ui.text("skysmapexposer.screen.new_group_name"), emptyList())))
     }
 
     private fun count(list: List<Entry>) = list.sumOf { if (it is Entry.Group) it.items.size else 1 }
 
     private fun shortHeader(id: String) = when (id) {
-        "title" -> Ui.text("skysmapexposer.screen.title_2")
-        "chunk" -> Ui.text("skysmapexposer.screen.chunk_2")
-        "distance" -> Ui.text("skysmapexposer.screen.distance_2")
+        "title" -> Ui.text("skysmapexposer.screen.title_label")
+        "chunk" -> Ui.text("skysmapexposer.screen.chunk_label")
+        "distance" -> Ui.text("skysmapexposer.screen.distance_label")
         else -> Ui.text("skysmapexposer.screen.coords")
     }
 

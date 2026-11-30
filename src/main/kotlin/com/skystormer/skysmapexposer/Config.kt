@@ -139,9 +139,9 @@ object Config {
      * you have Xaero's player radar switched off.
      */
     enum class MinimapPlayers(private val key: String) {
-        OFF("skysmapexposer.err.no_players"),
-        FAR_ONLY("skysmapexposer.err.players_out_range"),
-        ALWAYS("skysmapexposer.err.all_players"),
+        OFF("skysmapexposer.settings.minimap_players_off"),
+        FAR_ONLY("skysmapexposer.settings.minimap_players_far"),
+        ALWAYS("skysmapexposer.settings.minimap_players_all"),
         ;
 
         /** Looked up each time it is shown, as the enum is made before the game's language is loaded. */
@@ -374,14 +374,14 @@ object Config {
                         list.add(server(entry.asJsonObject))
                     } catch (e: Exception) {
                         Log.warn("Could not read server {} in {} ({}); it is left out: {}", index + 1, path, e.toString(), entry)
-                        skipped.add(Ui.text("skysmapexposer.err.server", index + 1))
+                        skipped.add(Ui.text("skysmapexposer.config.server", index + 1))
                     }
                 }
                 servers = list
             }
         }
-        if (json == null) keepAside(path, Ui.text("skysmapexposer.err.its_settings"))
-        else if (skipped.isNotEmpty()) keepAside(path, Ui.text("skysmapexposer.err.part_its_settings", skipped.joinToString()))
+        if (json == null) keepAside(path, Ui.text("skysmapexposer.config.its_settings"))
+        else if (skipped.isNotEmpty()) keepAside(path, Ui.text("skysmapexposer.config.part_its_settings", skipped.joinToString()))
     }
 
     private fun server(entry: JsonObject) = Server(
@@ -418,11 +418,11 @@ object Config {
         loadProblem = try {
             Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
             Log.warn("Kept the settings file as it was in {}", copy)
-            Ui.text("skysmapexposer.err.skys_map_exposer_couldnt", what, copy.fileName)
+            Ui.text("skysmapexposer.config.could_not_read_kept", what, copy.fileName)
         } catch (e: Exception) {
             Log.error("Could not copy $path aside; settings will not be saved this game", e)
             saveBlocked = true
-            Ui.text("skysmapexposer.err.skys_map_exposer_couldnt_2", what)
+            Ui.text("skysmapexposer.config.could_not_read_or_copy", what)
         }
     }
 

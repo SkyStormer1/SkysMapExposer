@@ -37,7 +37,7 @@ object JourneyMapBackups {
     fun backUpWholeMap(done: (String) -> Unit): String {
         if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return Ui.text("skysmapexposer.edit.wait_for_what_being")
         val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
+        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
         val regions = Backups.regionsIn(target.folder)
         val held = HashMap<String, IntArray>()
@@ -62,7 +62,7 @@ object JourneyMapBackups {
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
         if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return Ui.text("skysmapexposer.edit.wait_for_what_being")
-        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
+        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
         // What JourneyMap holds of the regions is read here, on the game thread; the files are copied
@@ -87,7 +87,7 @@ object JourneyMapBackups {
         Backups.putBackInBackground(root, preview, Backups.server(), current) { restored, error ->
             if (restored == null) {
                 Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
-                done(null, Ui.text("skysmapexposer.edit.could_not_put_copy_2", error?.message ?: error?.javaClass?.simpleName))
+                done(null, Ui.text("skysmapexposer.edit.could_not_put_back", error?.message ?: error?.javaClass?.simpleName))
             } else {
                 done(restored, afterRestore(preview, restored))
             }

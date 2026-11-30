@@ -68,8 +68,8 @@ object WaypointShare {
         val session = BuiltInHudModules.MINIMAP.currentSession ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running"))
         val name = Ui.dimensionName(dimensionId) ?: dimensionId
         val target = levelKey(dimensionId)
-        val world = Waypoints.worldFor(target) ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no_4", name))
-        val set = world.currentWaypointSet ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no_5", name))
+        val world = Waypoints.worldFor(target) ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_waypoints_go_there", name))
+        val set = world.currentWaypointSet ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_set_for", name))
         var added = 0
         for (w in waypoints) {
             if (set.waypoints.any { it.x == w.x && it.z == w.z && it.getName() == w.name }) continue

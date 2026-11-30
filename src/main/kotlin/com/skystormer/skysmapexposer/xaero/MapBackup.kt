@@ -48,7 +48,7 @@ object MapBackup {
         if (id in kept) return Kept.Yes
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         return try {
-            val into = Backups.batchFolder(label, origin) ?: return Kept.No(Ui.text("skysmapexposer.edit.this_server_has_no_3"))
+            val into = Backups.batchFolder(label, origin) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
             if (!current) Backups.noteUnsaved(origin, label, file)
             Backups.copyAside(origin.folder, into, file)
             kept.add(id)
@@ -126,7 +126,7 @@ object MapBackup {
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
             val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(shown.name, shown.layer))
-            val into = Backups.backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
+            val into = Backups.backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
             val regions = Backups.regionsIn(shown.folder)
             val waiting = regions.filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
             snapshot = Snapshot(origin, name, into, waiting, done)
@@ -183,7 +183,7 @@ object MapBackup {
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
         if (BlueMapDownload.running) return Ui.text("skysmapexposer.edit.something_being_written_into")
-        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
+        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         // The files go back off the game thread; Xaero is told on it once they are in.
         Backups.putBackInBackground(root, preview, Backups.server(), putBackOne = { batch, target, entry ->
             Backups.putBackFile(batch, target, entry)
@@ -191,7 +191,7 @@ object MapBackup {
         }) { restored, error ->
             if (restored == null) {
                 Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
-                done(null, Ui.text("skysmapexposer.edit.could_not_put_copy_2", error?.message ?: error?.javaClass?.simpleName))
+                done(null, Ui.text("skysmapexposer.edit.could_not_put_back", error?.message ?: error?.javaClass?.simpleName))
             } else {
                 done(restored, reread(preview, restored))
             }
@@ -217,7 +217,7 @@ object MapBackup {
             Ui.text("skysmapexposer.edit.zoom_in_over_them", if (nearYou > 0) Ui.text("skysmapexposer.edit.them_are_right_around", nearYou) else "")
         } catch (e: Throwable) {
             Log.error("Could not have Xaero read the restored regions of '${preview.name}' again", e)
-            Ui.text("skysmapexposer.edit.they_are_back_in_2")
+            Ui.text("skysmapexposer.edit.back_after_restart")
         }
     }
 

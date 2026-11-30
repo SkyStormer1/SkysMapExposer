@@ -185,6 +185,31 @@ class TranslationKeysTest {
         assertTrue(unused.isEmpty(), "keys in en_us.json that no code uses: $unused")
     }
 
+    /**
+     * A key is what a translator sees beside the English, and renaming one later loses every
+     * translation of it, so each says what its line is: not `_2` beside a near twin, and no colour
+     * code's digit run into its name (`7nothing_kept`).
+     */
+    @Test
+    fun `key names say what the line is`() {
+        val clumsy = english.keys.map { it.removeSuffix(".one").removeSuffix(".other") }.distinct()
+            .filter { Regex("""_\d+$""").containsMatchIn(it) || Regex("""\.\d[a-z]""").containsMatchIn(it) }
+        assertTrue(clumsy.isEmpty(), "key names that do not say what the line is: $clumsy")
+    }
+
+    /**
+     * A translation may word a line however it likes, so nothing decides what to do by comparing
+     * with, or looking for a word in, a looked-up line: it keeps the fact it needs (a count, a flag).
+     */
+    @Test
+    fun `nothing decides by reading a looked-up line back`() {
+        val reads = Regex("""(?:==|!=)\s*Ui\.(?:text|plural)\(|\.(?:startsWith|endsWith|contains|equals)\(\s*Ui\.(?:text|plural)\(""")
+        val found = sources.flatMap { (file, text) ->
+            reads.findAll(text).map { "$file:${text.substring(0, it.range.first).count { c -> c == '\n' } + 1}" }
+        }
+        assertTrue(found.isEmpty(), "a looked-up line compared or searched: $found")
+    }
+
     @Test
     fun `a plural has both forms, and every line reads as a format`() {
         val bases = english.keys.filter { it.endsWith(".one") || it.endsWith(".other") }.map { it.substringBeforeLast('.') }.toSet()

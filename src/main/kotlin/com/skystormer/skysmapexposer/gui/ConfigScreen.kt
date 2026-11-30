@@ -201,7 +201,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         val chosen = FillTarget.chosen()
         val about = when {
             installed.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_from_bluemap")
-            chosen.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_from_bluemap_2")
+            chosen.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_switch_on_mods")
             else -> Ui.plural("skysmapexposer.settings.fill_with", chosen.size, chosen.joinToString(Ui.text("skysmapexposer.settings.and")))
         }
         // As many lines as the text wraps to, so the buttons never sit on it.
@@ -274,7 +274,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
                     }
                     minecraft.gui.setScreen(this)
                 },
-                Component.translatable("skysmapexposer.settings.fill_from_bluemap_2"),
+                Component.translatable("skysmapexposer.settings.fill_from_bluemap_ask"),
                 Component.literal(estimate.text),
                 Component.translatable("skysmapexposer.settings.start"),
                 CommonComponents.GUI_CANCEL,
@@ -444,12 +444,12 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Ui.text("skysmapexposer.settings.size_other_players_heads")))
         y += ROW + GAP
         addRenderableWidget(scaleSlider(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.minimap_icons"), Config::minimapMarkerScale,
-            Ui.text("skysmapexposer.settings.size_bluemaps_markers_on_2")))
+            Ui.text("skysmapexposer.settings.minimap_marker_size_tip")))
         addRenderableWidget(scaleSlider(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.minimap_heads"), Config::minimapHeadScale,
-            Ui.text("skysmapexposer.settings.size_other_players_heads_2")))
+            Ui.text("skysmapexposer.settings.minimap_head_size_tip")))
         y += ROW + GAP * 3
 
-        button(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.players_2"), Ui.text("skysmapexposer.settings.everyone_bluemap_can_see")) {
+        button(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.players_button"), Ui.text("skysmapexposer.settings.everyone_bluemap_can_see")) {
             minecraft.gui.setScreen(PlayerListScreen(this))
         }
         val menuMap = if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP
@@ -492,7 +492,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         y += ROW + GAP
 
         for ((dimension, name) in DIMENSIONS) {
-            label(left, y, labelWidth, Ui.text("skysmapexposer.settings.map_2", name))
+            label(left, y, labelWidth, Ui.text("skysmapexposer.settings.map_of", name))
             val box = field(fieldLeft, y, fieldWidth - switchWidth - GAP, draft.maps[dimension] ?: "", Ui.text("skysmapexposer.settings.blank_none"))
             box.setTooltip(SafeTooltip.of(
                 Ui.text("skysmapexposer.settings.which_bluemap_map_shows", name)
@@ -500,7 +500,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             mapBoxes[dimension] = box
             val terrain = CycleButton.onOffBuilder(dimension !in draft.off)
                 .displayOnlyValue()
-                .create(left + WIDTH - switchWidth, y, switchWidth, ROW, Component.translatable("skysmapexposer.settings.terrain_2", name)) { _, on ->
+                .create(left + WIDTH - switchWidth, y, switchWidth, ROW, Component.translatable("skysmapexposer.settings.terrain_of", name)) { _, on ->
                     if (on) draft.off.remove(dimension) else draft.off.add(dimension)
                 }
             terrain.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.fill_in_with_this", name)))
@@ -672,7 +672,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             show(Ui.text("skysmapexposer.settings.type_bluemap_address_first"))
             return
         }
-        address.problem?.let { return show(Ui.text("skysmapexposer.settings.bluemap_address_2", it)) }
+        address.problem?.let { return show(Ui.text("skysmapexposer.settings.bluemap_address_is", it)) }
         show(Ui.text("skysmapexposer.settings.asking", address.fixed?.let { Ui.text("skysmapexposer.settings.fixed_address", it) } ?: "", url))
         background("SkysMapExposer find maps", Thread.NORM_PRIORITY) {
             // A path after the address can be where BlueMap lives (behind a web server at /map/), or
@@ -819,7 +819,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     private fun cleanUrl(typed: String, addresses: String): SettingsCheck.Address {
         val address = SettingsCheck.blueMapAddress(withPort(typed, addresses))
         when {
-            address.problem != null -> show(Ui.text("skysmapexposer.settings.bluemap_address_2", address.problem))
+            address.problem != null -> show(Ui.text("skysmapexposer.settings.bluemap_address_is", address.problem))
             address.fixed != null -> show(Ui.text("skysmapexposer.settings.fixed_bluemap_address", address.fixed))
         }
         return if (address.problem == null) address else SettingsCheck.Address(typed.trim(), null, address.problem)

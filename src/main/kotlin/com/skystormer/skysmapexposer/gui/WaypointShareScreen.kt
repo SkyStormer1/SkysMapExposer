@@ -122,11 +122,11 @@ class WaypointShareScreen(
                 message = Component.literal(if (entries.isEmpty()) Ui.text("skysmapexposer.screen.you_have_no_waypoints") else Ui.text("skysmapexposer.screen.none_by_that_name"))
             }
         }
-        pageLabel?.message = Component.translatable("skysmapexposer.screen.7page_ticked", pages.page + 1, pages.count, picked.size)
+        pageLabel?.message = Component.translatable("skysmapexposer.screen.page_ticked", pages.page + 1, pages.count, picked.size)
         previous?.active = pages.hasPrevious
         nextPage?.active = pages.hasNext
         shareButton?.active = picked.isNotEmpty()
-        shareButton?.message = Component.literal(if (picked.isEmpty()) Ui.text("skysmapexposer.screen.share_with") else Ui.text("skysmapexposer.screen.share_with_2", picked.size))
+        shareButton?.message = Component.literal(if (picked.isEmpty()) Ui.text("skysmapexposer.screen.share_with") else Ui.text("skysmapexposer.screen.share_what_with", picked.size))
     }
 
     private fun next() {

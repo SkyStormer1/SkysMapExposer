@@ -235,7 +235,7 @@ object TerrainFiles {
             val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
             val command = "/mapexposer shared $id ${if (unexploredOnly) "blank" else "all"} confirm"
             Minecraft.getInstance().player?.sendSystemMessage(
-                Component.translatable("skysmapexposer.edit.ethis_map_but_world", SharedTerrain.layerName(file.layer), name, SharedTerrain.layerName(shown.layer), SharedTerrain.layerName(file.layer))
+                Component.translatable("skysmapexposer.edit.layer_mismatch", SharedTerrain.layerName(file.layer), name, SharedTerrain.layerName(shown.layer), SharedTerrain.layerName(file.layer))
                     .append(ChatButton.of(Ui.text("skysmapexposer.edit.add_anyway"), command, Ui.text("skysmapexposer.edit.adds", SharedTerrain.layerName(file.layer))))
             )
             return null

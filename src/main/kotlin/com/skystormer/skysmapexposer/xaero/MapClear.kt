@@ -61,10 +61,10 @@ object MapClear {
                         else message.append(com.skystormer.skysmapexposer.Backups.undoButton())
                     }
                 )
-                Ui.text("skysmapexposer.edit.cleared_chunks_2", tally.cleared, rule.what, if (batch != null) Ui.text("skysmapexposer.edit.mapexposer_undo_puts_them") else "")
+                Ui.text("skysmapexposer.edit.xaero_cleared_chunks", tally.cleared, rule.what, if (batch != null) Ui.text("skysmapexposer.edit.mapexposer_undo_puts_them") else "")
             }
         } ?: return BlueMapDownload.lastRefusal
-        return Ui.text("skysmapexposer.edit.clearing_2", rule.what)
+        return Ui.text("skysmapexposer.edit.xaero_clearing", rule.what)
     }
 
     private class Plan(val dimensionId: String, val layer: Int, val regions: List<Pair<Int, Int>>, val rule: ClearRules.Rule)

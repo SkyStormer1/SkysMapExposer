@@ -49,11 +49,11 @@ object MapLayers {
     fun downloadLayer(shownLayer: Int, hasCeiling: Boolean, view: View?): Pair<Int?, String?> = when {
         // Caves elsewhere: BlueMap has only the surface, so that is where it goes.
         !hasCeiling -> SURFACE to null
-        view == null -> null to Ui.text("skysmapexposer.err.still_checking_whether_bluemaps")
+        view == null -> null to Ui.text("skysmapexposer.layers.still_checking_view")
         view == View.ROOF -> SURFACE to if (shownLayer == SURFACE) null else
-            Ui.text("skysmapexposer.err.bluemaps_map_here_shows")
+            Ui.text("skysmapexposer.layers.roof_goes_to_roof_layer")
         shownLayer == SURFACE -> null to
-            Ui.text("skysmapexposer.err.bluemaps_map_here_shows_2")
+            Ui.text("skysmapexposer.layers.inside_not_roof")
         else -> shownLayer to null
     }
 }

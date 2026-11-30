@@ -196,7 +196,7 @@ object MapBar {
 
         init {
             setBordered(false)
-            setHint(Component.translatable("skysmapexposer.bar.search_biomes_2"))
+            setHint(Component.translatable("skysmapexposer.bar.search_biomes_hint"))
             setMaxLength(40)
         }
 

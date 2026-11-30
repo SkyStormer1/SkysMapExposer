@@ -108,7 +108,7 @@ internal object JourneyMapEdits {
 
     /** Downloads BlueMap into the dimension you are in; [area] (chunks, inclusive) for those chunks only. What to tell you. */
     fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String {
-        val session = Session.current ?: return Ui.text("skysmapexposer.edit.this_server_has_no")
+        val session = Session.current ?: return Ui.text("skysmapexposer.edit.no_bluemap_set_up")
         val dimension = here() ?: return Ui.text("skysmapexposer.edit.not_in_world")
         val mapId = session.server.markersFor(dimension)
             ?: return Ui.text("skysmapexposer.edit.no_bluemap_map_set", Ui.dimensionName(dimension))
@@ -352,7 +352,7 @@ internal object JourneyMapEdits {
             ClearRules.mismatch(previewed.first, previewed.second, dimension, MapLayers.SURFACE) { Ui.dimensionName(it) ?: it }?.let { return it }
         }
         if (regions.isEmpty()) return rule.nothing
-        val session = Session.current ?: return Ui.text("skysmapexposer.edit.this_server_has_no")
+        val session = Session.current ?: return Ui.text("skysmapexposer.edit.no_bluemap_set_up")
         val job = begin(Ui.text("skysmapexposer.edit.title_clear"), session, dimension) ?: return busyOrMissing()
         find(job, "SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return Ui.text("skysmapexposer.edit.clearing_from_journeymaps_map", rule.what)

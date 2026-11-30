@@ -31,7 +31,7 @@ object Waypoints {
     fun save(pin: Markers.Pin) = say(Ui.text("skysmapexposer.xaero.could_not_save_as", pin.label), Ui.text("skysmapexposer.xaero.save")) { add(pin) }
 
     /** A temporary waypoint on [pin], made by Xaero exactly as its own menu makes one: gone when you leave. */
-    fun setTemporary(pin: Markers.Pin) = say(Ui.text("skysmapexposer.xaero.could_not_set_temporary", pin.label), Ui.text("skysmapexposer.xaero.set")) { temporary(pin) }
+    fun setTemporary(pin: Markers.Pin) = say(Ui.text("skysmapexposer.xaero.could_not_set_temporary_on", pin.label), Ui.text("skysmapexposer.xaero.set")) { temporary(pin) }
 
     /** Says what [action] answers on the action bar; if it fails, logs [failed] and says it could not [verb] the waypoint. */
     private inline fun say(failed: String, verb: String, action: () -> String) {
@@ -49,7 +49,7 @@ object Waypoints {
         if (!available()) return Ui.text("skysmapexposer.xaero.temporary_waypoints_need_xaeros")
         wrongDimension()?.let { return it }
         val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
-        val world = session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no")
+        val world = session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
         session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt())
         return Ui.text("skysmapexposer.xaero.temporary_waypoint_set_on", pin.label)
     }
@@ -64,15 +64,15 @@ object Waypoints {
      * unknown.
      */
     fun setCounterpart(x: Int, z: Int, dimension: String) =
-        say(Ui.text("skysmapexposer.xaero.could_not_set_temporary_2"), Ui.text("skysmapexposer.xaero.set")) { counterpart(x, z, dimension) }
+        say(Ui.text("skysmapexposer.xaero.could_not_set_temporary_other"), Ui.text("skysmapexposer.xaero.set")) { counterpart(x, z, dimension) }
 
     private fun counterpart(x: Int, z: Int, dimension: String): String {
         if (!available()) return Ui.text("skysmapexposer.xaero.temporary_waypoints_need_xaeros")
         val toNether = dimension == Config.OVERWORLD
         val target = if (toNether) Level.NETHER else Level.OVERWORLD
         val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
-        session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no")
-        val world = worldFor(target) ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no_2", WaypointRules.counterpartName(dimension))
+        session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
+        val world = worldFor(target) ?: return Ui.text("skysmapexposer.xaero.minimap_no_waypoints_for", WaypointRules.counterpartName(dimension))
         // Xaero converts from the scale it is given to the world's own, so the coordinates go in as
         // they are in the dimension clicked, with that dimension's scale.
         val scale = if (toNether) 1.0 else Config.NETHER_SCALE.toDouble()
@@ -110,8 +110,8 @@ object Waypoints {
         if (!available()) return Ui.text("skysmapexposer.xaero.saving_waypoints_needs_xaeros")
         wrongDimension()?.let { return it }
         val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
-        val world = session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no")
-        val set = world.currentWaypointSet ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_has_no_3")
+        val world = session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
+        val set = world.currentWaypointSet ?: return Ui.text("skysmapexposer.xaero.minimap_no_set_selected")
         val x = floor(pin.x).toInt()
         val y = floor(pin.y).toInt()
         val z = floor(pin.z).toInt()

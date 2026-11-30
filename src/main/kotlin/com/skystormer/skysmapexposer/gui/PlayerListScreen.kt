@@ -286,7 +286,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         val player = entry.player
         val coordinates = "${player.x.toInt()}, ${player.y.toInt()}, ${player.z.toInt()}"
         val distance = buildString {
-            distanceTo(entry)?.let { append(it.toInt()).append(Ui.text("skysmapexposer.screen.m_away")) }
+            distanceTo(entry)?.let { append(it.toInt()).append(Ui.text("skysmapexposer.screen.metres_away")) }
             if (allDimensions) {
                 if (isNotEmpty()) append(" · ")
                 append(Ui.dimensionName(entry.dimension) ?: entry.dimension)

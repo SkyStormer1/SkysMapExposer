@@ -54,7 +54,7 @@ internal object JourneyMapMenus {
             },
             Component.translatable("skysmapexposer.menu.save_this_much"),
             Component.literal(answer.text),
-            Component.translatable("skysmapexposer.menu.save_2"),
+            Component.translatable("skysmapexposer.menu.save_item"),
             CommonComponents.GUI_CANCEL,
         ))
     }
@@ -190,14 +190,14 @@ internal object JourneyMapMenus {
         val biome = blockAtMouse(map)?.let { JourneyMapBiomes.biomeAt(map.uiState, it.x, it.z) }
         if (biome != null) {
             val name = BiomePicks.nameOf(biome)
-            item(menu, "highlight", if (BiomePicks.isPicked(biome)) Ui.text("skysmapexposer.menu.stop_highlighting", name) else Ui.text("skysmapexposer.menu.highlight_2", name)) { BiomePicks.toggle(biome) }
+            item(menu, "highlight", if (BiomePicks.isPicked(biome)) Ui.text("skysmapexposer.menu.stop_highlighting", name) else Ui.text("skysmapexposer.menu.highlight_named", name)) { BiomePicks.toggle(biome) }
         }
         if (BiomePicks.any) item(menu, "clearhighlights", Ui.text("skysmapexposer.menu.clear_biome_highlights")) { BiomePicks.clear() }
         // The list and downloads read BlueMap, so they are only worth offering on a server that has one.
         if (Session.current != null) {
-            item(menu, "players", Ui.text("skysmapexposer.menu.players_2")) { Ui.open(PlayerListScreen(map.screen)) }
+            item(menu, "players", Ui.text("skysmapexposer.menu.players_item")) { Ui.open(PlayerListScreen(map.screen)) }
             if (!JourneyMapEdits.running) {
-                item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_2")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
+                item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_item")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
                 // As on Xaero's map: what would go is said in chat, with the button to go ahead.
                 item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.OLD_SEASON) }
                 item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.BORDER) }

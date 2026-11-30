@@ -109,7 +109,7 @@ object SharedTerrain {
      */
     fun savedMessage(chunks: Int, file: Path, size: Long, oldLeftOut: Int, extra: String = ""): Component {
         val note = extra + if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.chunks_from_before_season", oldLeftOut) else ""
-        return Component.translatable("skysmapexposer.shared.saved_terrain_chunks_b", chunks, file.fileName, SharedTerrain.size(size), note)
+        return Component.translatable("skysmapexposer.shared.saved_terrain", chunks, file.fileName, SharedTerrain.size(size), note)
             .append(Component.translatable("skysmapexposer.shared.open_folder").withStyle { style ->
                 style.withColor(ChatFormatting.GREEN)
                     .withClickEvent(ClickEvent.OpenFile(folder))
@@ -331,7 +331,7 @@ object SharedTerrain {
             read(path)
         } catch (e: Exception) {
             Log.error("Could not open the map file $path", e)
-            player.sendSystemMessage(Component.translatable("skysmapexposer.shared.7_could_not_be", path.fileName, e.message ?: e.javaClass.simpleName))
+            player.sendSystemMessage(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
             return
         }
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
@@ -341,7 +341,7 @@ object SharedTerrain {
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
         player.sendSystemMessage(
-            Component.translatable("skysmapexposer.shared.b_rs_terrain_chunks", file.from, file.chunks, name, layer, file.area.x, file.area.z)
+            Component.translatable("skysmapexposer.shared.someones_terrain", file.from, file.chunks, name, layer, file.area.x, file.area.z)
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
                 .append(Component.literal(" "))
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))

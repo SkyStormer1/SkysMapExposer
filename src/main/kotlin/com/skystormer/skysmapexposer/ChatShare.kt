@@ -296,7 +296,7 @@ object ChatShare {
         arrived = ::waypointsArrived,
         failed = { e ->
             Log.error("Could not read a batch shared in chat", e)
-            Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.chat.7part_something_shared_with"))
+            Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.chat.part_unreadable"))
         },
         decode = unpacking,
         onClient = { Minecraft.getInstance().execute(it) },
@@ -360,7 +360,7 @@ object ChatShare {
         val name = Ui.dimensionName(received.dimensionId) ?: received.dimensionId
         val list = waypoints.take(15).joinToString("\n") { "${it.name}  ${it.x}, ${if (it.yIncluded) "${it.y}, " else ""}${it.z}" } +
             if (waypoints.size > 15) Ui.text("skysmapexposer.chat.more", waypoints.size - 15) else ""
-        val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.7_unverified_r")
+        val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         Minecraft.getInstance().player?.sendSystemMessage(
             Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))

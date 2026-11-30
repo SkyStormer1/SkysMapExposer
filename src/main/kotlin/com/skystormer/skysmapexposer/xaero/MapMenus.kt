@@ -66,7 +66,7 @@ object MapMenus {
             if (where != null) counterpartOption(target, x, z, where)?.let { ours += "counter" to it }
             // The list reads BlueMap, so it is only worth offering on a server that has one.
             if (Session.current != null) {
-                ours += "players" to option(Ui.text("skysmapexposer.menu.players_2"), 0, target) { parent -> Ui.open(PlayerListScreen(parent)) }
+                ours += "players" to option(Ui.text("skysmapexposer.menu.players_item"), 0, target) { parent -> Ui.open(PlayerListScreen(parent)) }
                 if (selection != null) ours += "download" to downloadOption(target, x, z, selection)
                 ours += "season" to clearOption(target, ClearRules.Kind.OLD_SEASON, Ui.text("skysmapexposer.menu.clear_old_season"),
                     Ui.text("skysmapexposer.menu.takes_your_map_from"))
@@ -87,7 +87,7 @@ object MapMenus {
         val busy = BlueMapDownload.running
         val tooltip = listOf(
             Component.literal(name.removeSuffix("…")),
-            Component.literal(if (busy) Ui.text("skysmapexposer.menu.7something_already_being_written") else "§7$tip"),
+            Component.literal(if (busy) Ui.text("skysmapexposer.menu.busy_writing") else "§7$tip"),
         )
         return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
@@ -121,11 +121,11 @@ object MapMenus {
         val tooltip = listOf(
             Component.translatable("skysmapexposer.menu.download_bluemap"),
             Component.literal(
-                if (busy) Ui.text("skysmapexposer.menu.7a_download_already_running")
-                else Ui.text("skysmapexposer.menu.7asks_in_chat_everything", picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region"))
+                if (busy) Ui.text("skysmapexposer.menu.download_running")
+                else Ui.text("skysmapexposer.menu.download_tip", picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region"))
             ),
         )
-        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.download_bluemap_2"), target, tooltip) { DownloadOffer.offer(x, z, picked) }
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.download_bluemap_item"), target, tooltip) { DownloadOffer.offer(x, z, picked) }
             .also { it.setActive(!busy) }
     }
 
@@ -142,7 +142,7 @@ object MapMenus {
      */
     private fun saveOption(target: IRightClickableElement, selection: MapTileSelection?): RightClickOption {
         if (TerrainFiles.busy) {
-            val tooltip = listOf(Component.translatable("skysmapexposer.menu.stop_saving_terrain_file"), Component.translatable("skysmapexposer.menu.7nothing_kept"))
+            val tooltip = listOf(Component.translatable("skysmapexposer.menu.stop_saving_terrain_file"), Component.translatable("skysmapexposer.menu.nothing_kept"))
             return MenuTooltips.Option(Ui.text("skysmapexposer.menu.stop_saving"), target, tooltip) {
                 TerrainFiles.tell(if (TerrainFiles.cancel()) Ui.text("skysmapexposer.menu.stopped_saving_terrain_file") else Ui.text("skysmapexposer.menu.no_terrain_file_being"))
             }
@@ -151,9 +151,9 @@ object MapMenus {
         val what = if (dragged) Ui.text("skysmapexposer.menu.your_map", sizeOf(selection)) else Ui.text("skysmapexposer.menu.all_this_dimensions_map")
         val tooltip = listOf(
             Component.translatable("skysmapexposer.menu.save_terrain_file"),
-            Component.translatable("skysmapexposer.menu.7_every_block_saved", what),
+            Component.translatable("skysmapexposer.menu.save_terrain_tip", what),
         )
-        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.save_terrain_file_2"), target, tooltip) { parent ->
+        return MenuTooltips.Option(Ui.text("skysmapexposer.menu.save_terrain_file_item"), target, tooltip) { parent ->
             startSave(parent, if (dragged) ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom) else null)
         }
     }
@@ -169,7 +169,7 @@ object MapMenus {
             },
             Component.translatable("skysmapexposer.menu.save_this_much"),
             Component.literal(answer.text),
-            Component.translatable("skysmapexposer.menu.save_2"),
+            Component.translatable("skysmapexposer.menu.save_item"),
             CommonComponents.GUI_CANCEL,
         ))
     }
@@ -181,9 +181,9 @@ object MapMenus {
             Component.translatable("skysmapexposer.menu.share_waypoints_with_player"),
             Component.literal(
                 when {
-                    !Waypoints.available() -> Ui.text("skysmapexposer.menu.7needs_xaeros_minimap")
-                    busy -> Ui.text("skysmapexposer.menu.7something_already_being_shared")
-                    else -> Ui.text("skysmapexposer.menu.7pick_waypoints_any_dimension")
+                    !Waypoints.available() -> Ui.text("skysmapexposer.menu.needs_xaeros_minimap")
+                    busy -> Ui.text("skysmapexposer.menu.busy_sharing")
+                    else -> Ui.text("skysmapexposer.menu.share_waypoints_tip")
                 }
             ),
         )
@@ -200,8 +200,8 @@ object MapMenus {
         val tooltip = listOf(
             Component.translatable("skysmapexposer.menu.ping_this_spot"),
             Component.literal(
-                if (to.isEmpty()) Ui.text("skysmapexposer.menu.7nobody_you_ping_online")
-                else Ui.text("skysmapexposer.menu.7a_flashing_beam_here", to.joinToString())
+                if (to.isEmpty()) Ui.text("skysmapexposer.menu.nobody_to_ping")
+                else Ui.text("skysmapexposer.menu.ping_tip", to.joinToString())
             ),
         )
         return MenuTooltips.Option(Ui.text("skysmapexposer.menu.ping_here"), target, tooltip) { Ui.say(PlayerPings.sendFromMap(dimension, x, z, y)) }

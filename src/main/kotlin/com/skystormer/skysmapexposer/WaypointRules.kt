@@ -92,8 +92,8 @@ object WaypointRules {
 
     /** What a counterpart waypoint for this block would be, for the menu's tooltip. */
     fun counterpartTip(x: Int, z: Int, dimension: String): String =
-        if (dimension == Config.OVERWORLD) Ui.text("skysmapexposer.err.at_on_nether_roof", counterpartCoordinates(x, z, dimension))
-        else Ui.text("skysmapexposer.err.at_height_unknown_shows", counterpartCoordinates(x, z, dimension))
+        if (dimension == Config.OVERWORLD) Ui.text("skysmapexposer.waypoint.nether_roof_tip", counterpartCoordinates(x, z, dimension))
+        else Ui.text("skysmapexposer.waypoint.height_unknown_tip", counterpartCoordinates(x, z, dimension))
 }
 
 /** One of your waypoints, offered to share, and the set or group the map keeps it in. */

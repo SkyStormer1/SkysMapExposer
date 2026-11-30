@@ -158,10 +158,10 @@ object MenuLayout {
         "x_wp" to "skysmapexposer.menu.create_waypoint", "x_tmp" to "skysmapexposer.menu.set_temporary_waypoint", "x_tp" to "skysmapexposer.menu.teleport_here",
         "x_share" to "skysmapexposer.menu.share_location_in_chat", "x_wpmenu" to "skysmapexposer.menu.open_waypoint_menu", "x_png" to "skysmapexposer.menu.export_map_as_png",
         "x_settings" to "skysmapexposer.menu.open_settings",
-        "j_wp" to "skysmapexposer.menu.create_waypoint", "j_tmp" to "skysmapexposer.menu.temp_waypoint_2", "j_global" to "skysmapexposer.menu.create_global_waypoint", "j_tp" to "skysmapexposer.menu.teleport",
+        "j_wp" to "skysmapexposer.menu.create_waypoint", "j_tmp" to "skysmapexposer.menu.temp_waypoint_item", "j_global" to "skysmapexposer.menu.create_global_waypoint", "j_tp" to "skysmapexposer.menu.teleport",
         "j_showall" to "skysmapexposer.menu.show_all_waypoints", "j_hideall" to "skysmapexposer.menu.hide_all_waypoints", "j_adv" to "skysmapexposer.menu.advanced_delete_region",
-        "copy" to "skysmapexposer.menu.copy_coordinates", "ping" to "skysmapexposer.menu.ping_here", "players" to "skysmapexposer.menu.players_2", "counter" to "skysmapexposer.menu.other_dimension_temp_waypoint",
-        "sharewp" to "skysmapexposer.menu.share_waypoints", "download" to "skysmapexposer.menu.download_bluemap_2", "save" to "skysmapexposer.menu.save_terrain_file_2",
+        "copy" to "skysmapexposer.menu.copy_coordinates", "ping" to "skysmapexposer.menu.ping_here", "players" to "skysmapexposer.menu.players_item", "counter" to "skysmapexposer.menu.other_dimension_temp_waypoint",
+        "sharewp" to "skysmapexposer.menu.share_waypoints", "download" to "skysmapexposer.menu.download_bluemap_item", "save" to "skysmapexposer.menu.save_terrain_file_item",
         "highlight" to "skysmapexposer.menu.highlight_biome", "clearhighlights" to "skysmapexposer.menu.clear_biome_highlights",
         "season" to "skysmapexposer.menu.clear_old_season", "border" to "skysmapexposer.menu.clear_past_border",
     )

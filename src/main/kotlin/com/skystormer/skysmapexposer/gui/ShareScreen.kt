@@ -124,7 +124,7 @@ class ShareScreen(
 
         /** Picks who gets [waypoint] of [dimension]: a player, or everyone in chat; back to [parent] after. */
         fun forWaypoint(parent: Screen?, dimension: String, waypoint: ShareFormat.SharedWaypoint): ShareScreen =
-            ShareScreen(parent, Ui.text("skysmapexposer.screen.share_with_2", waypoint.name), everyone = { ChatShare.shareWaypointsWithEveryone(dimension, listOf(waypoint)) }) { name ->
+            ShareScreen(parent, Ui.text("skysmapexposer.screen.share_what_with", waypoint.name), everyone = { ChatShare.shareWaypointsWithEveryone(dimension, listOf(waypoint)) }) { name ->
                 ChatShare.shareWaypoints(name, dimension, listOf(waypoint))
             }
 

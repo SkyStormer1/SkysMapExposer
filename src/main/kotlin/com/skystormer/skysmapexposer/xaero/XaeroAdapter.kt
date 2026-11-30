@@ -252,7 +252,7 @@ object XaeroAdapter : MapAdapter {
     }
 
     override fun status(say: (String) -> Unit) {
-        say(Ui.text("skysmapexposer.map.xaero_hook") + if (hookInstalled()) Ui.text("skysmapexposer.map.aok") else Ui.text("skysmapexposer.map.cmissing_this_xaeros_world"))
+        say(Ui.text("skysmapexposer.map.xaero_hook") + if (hookInstalled()) Ui.text("skysmapexposer.map.ok") else Ui.text("skysmapexposer.map.unsupported_xaero"))
         fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
         say(
             Ui.text("skysmapexposer.map.hidden_on_another_dimensions", mark(arrowHooked()), mark(elementsHooked())) +
@@ -261,7 +261,7 @@ object XaeroAdapter : MapAdapter {
         val session = Session.current ?: return
         say(if (Minecraft.getInstance().hasSingleplayerServer()) Ui.text("skysmapexposer.map.xaeros_map_built_from") else Ui.text("skysmapexposer.map.xaero_region_files", session.regionAges.count()))
         val unshowable = session.unshowable.count
-        if (unshowable > 0) say(Ui.text("skysmapexposer.map.e_region_xaero_has", unshowable))
+        if (unshowable > 0) say(Ui.text("skysmapexposer.map.unshowable_regions", unshowable))
     }
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()
@@ -289,13 +289,13 @@ object XaeroAdapter : MapAdapter {
      * Xaero then shows the surface even when its cave mode comes on, until that button turns it back.
      */
     override fun showSurface(dimension: String): String {
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Ui.text("skysmapexposer.map.xaeros_world_map_has")
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Ui.text("skysmapexposer.map.xaero_not_started")
         val name = Ui.dimensionName(dimension) ?: dimension
         val mapDimension = try {
             processor.mapWorld?.getDimension(levelKey(dimension))
         } catch (e: Exception) {
             null
-        } ?: return Ui.text("skysmapexposer.map.xaeros_world_map_has_2", name)
+        } ?: return Ui.text("skysmapexposer.map.xaero_no_map_of", name)
         if (mapDimension.caveModeType == 0) return Ui.text("skysmapexposer.map.cave_mode_already_off", name)
         repeat(3) { if (mapDimension.caveModeType != 0) mapDimension.toggleCaveModeType(true) }
         synchronized(processor.uiSync) { mapDimension.saveConfigUnsynced() }

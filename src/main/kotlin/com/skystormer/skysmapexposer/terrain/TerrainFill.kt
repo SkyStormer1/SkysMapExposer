@@ -204,7 +204,7 @@ object TerrainFill {
         val size = missing * averageBytes
         val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
         else Ui.text("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
-        return Estimate(Ui.text("skysmapexposer.fill.fill_blocks_around_you_2", blocks, download, warning))
+        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning))
     }
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
@@ -352,7 +352,7 @@ object TerrainFill {
         } catch (e: Exception) {
             if (job.cancelled) {
                 // Leaving the world closes the mods' storage under us; that is a stop, not a fault.
-                job.message = Ui.text("skysmapexposer.fill.stopped_2", summary(job))
+                job.message = Ui.text("skysmapexposer.fill.stopped_summary", summary(job))
                 Log.info("Terrain fill stopped on leaving: {}", summary(job))
             } else {
                 job.message = Ui.text("skysmapexposer.fill.failed", e.message ?: e.javaClass.simpleName)

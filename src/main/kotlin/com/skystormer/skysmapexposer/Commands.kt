@@ -155,15 +155,15 @@ object Commands {
     private fun status(context: CommandContext<FabricClientCommandSource>): Int {
         val source = context.source
         val session = Session.current
-        source.sendFeedback(Component.translatable("skysmapexposer.cmd.bskys_map_exposer_r", if (Config.enabled) Ui.text("skysmapexposer.cmd.on") else Ui.text("skysmapexposer.cmd.off"), Config.staleDays))
+        source.sendFeedback(Component.translatable("skysmapexposer.cmd.status_header", if (Config.enabled) Ui.text("skysmapexposer.cmd.on") else Ui.text("skysmapexposer.cmd.off"), Config.staleDays))
         val say = { line: String -> source.sendFeedback(Component.literal(line)) }
-        MapMods.adapter?.status(say) ?: say(Ui.text("skysmapexposer.cmd.eno_map_show_anything"))
+        MapMods.adapter?.status(say) ?: say(Ui.text("skysmapexposer.cmd.no_map_mod"))
         if (MapMods.adapter != null) say(OptionalHooks.line())
         val off = HookErrors.switchedOff()
-        if (off.isNotEmpty()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.coff_after_error_until", off.joinToString()))
-        if (!MapExposerClient.dropHookInstalled()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.edropping_map_files_onto"))
+        if (off.isNotEmpty()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.off_after_error", off.joinToString()))
+        if (!MapExposerClient.dropHookInstalled()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.drop_files_missing"))
         if (session == null) {
-            source.sendFeedback(Component.translatable("skysmapexposer.cmd.ethis_server_has_no"))
+            source.sendFeedback(Component.translatable("skysmapexposer.cmd.no_bluemap_configured"))
         } else {
             val level = Minecraft.getInstance().level
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0

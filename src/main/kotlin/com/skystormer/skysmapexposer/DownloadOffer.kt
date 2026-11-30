@@ -36,7 +36,7 @@ object DownloadOffer {
         val message = Component.translatable("skysmapexposer.chat.download_bluemap_into_your")
             .append(here)
             .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", Ui.text("skysmapexposer.chat.only_where_your_map_2")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", Ui.text("skysmapexposer.chat.download_unexplored_tip")))
             .append(" ")
             .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "/mapexposer download all", Ui.text("skysmapexposer.chat.everywhere_bluemap_has_map")))
         Minecraft.getInstance().player?.sendSystemMessage(message)
