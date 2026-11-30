@@ -35,6 +35,10 @@ One section per version, newest first, written from the commits when the version
 - If an update to Xaero's World Map renames something Map Exposer reaches into, the game still starts and only that feature goes.
 - Asks for Fabric Loader 0.18.4 (26.2) or 0.19.3 (26.3) and any Fabric Language Kotlin on Kotlin 2.4, what the mod really needs, instead of the newest.
 
+**README**
+- Real screenshots of 1.10.0: Xaero's map with the bar and picked biomes, the whole world in its border, BlueMap filling in an old map, JourneyMap, the right-click menus with what the mod adds marked, the menu editor, the settings tabs, the player list, a locked-on player and a ping.
+- The settings table goes tab by tab and has every setting; new sections on the right-click menu and on translating; undo and redo in what the mod does; the Fabric Loader versions the jars really ask for.
+
 **For developers**
 - GitHub Actions builds both versions and runs the tests on every push; ktlint checks the code.
 - The README's Commands table is checked by a test against the code.

@@ -74,6 +74,8 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
 Until you download, your own map is never changed. Remove the mod and Xaero's map is exactly as it
 was, and wherever you go, Xaero maps the area again and your own map takes over from BlueMap.
 
+<p align="center"><img src="docs/backfill.png" width="560" alt="One island on Xaero's World Map, labelled: the top part, where Xaero's map is blank or old, is BlueMap's backfill, and the bottom part, inside a red line, is Xaero's own render"></p>
+
 ![Xaero's World Map zoomed out over a whole server: BlueMap's terrain inside a red round world border, with hundreds of shop and banner markers and the map bar](docs/world-border.png)
 
 ## Installing
@@ -216,7 +218,7 @@ are saved to the dimension you are standing in, so the world map must be showing
 **Set temporary waypoint** puts one of Xaero's own temporary waypoints on the marker instead, the
 same as Xaero's "Set Temporary Waypoint": handy for walking to a shop, and gone when you leave.
 
-![Two of Xaero's right-click menus: a BlueMap shop marker's, with Save as waypoint, Set temporary waypoint, Copy coordinates and Share…, and the map's own, with Ping here, Players… and the Waypoints, BlueMap and More groups](docs/menus.png)
+![Two of Xaero's right-click menus, with what Map Exposer adds boxed in green: all of a BlueMap shop marker's menu (Save as waypoint, Set temporary waypoint, Copy coordinates, Share…), and on the map's own menu Ping here, Players…, BlueMap, More and Edit menu…](docs/menus.png)
 
 ## The right-click menu
 
@@ -615,7 +617,7 @@ Written from scratch; no code was copied from any other project.
   None of their code was copied.
 
 The picture at the top and the minimap one are illustrations drawn for this page. The rest are real
-screenshots, from a test world with made-up players.
+screenshots; those of 1.10.0 come from a test world with made-up players.
 
 ## License
 
