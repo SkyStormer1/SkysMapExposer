@@ -53,11 +53,8 @@ internal object JourneyMapEdits {
     /**
      * One region to change: [apply] changes its pixels in place, true if it changed any; then [cache]
      * is shown the region's pixels as they now are, to put in JourneyMap's chunk cache what took
-     * ([JourneyMapCacheWrites]). Client thread.
-     */
-    /**
-     * One region's change. [prepare] runs on the game thread first, for what may only be read there
-     * (a clear's chunk dates); [apply] and [cache] may then run on the writer thread.
+     * ([JourneyMapCacheWrites]). [prepare] runs on the game thread first, for what may only be read
+     * there (a clear's chunk dates); [apply] and [cache] may then run on the writer thread.
      */
     private class Edit(
         val regionX: Int,

@@ -182,10 +182,6 @@ object Backups {
     }
 
     /**
-     * Copies region file [region] from [from] into [into], keeping its date, and checks the copy;
-     * a region with no file yet is noted as absent, so restoring removes whatever is added.
-     */
-    /**
      * A whole map's copy, made off the game thread so a big map never freezes it, for both maps:
      * [regions] (file names) copied from [from], except those in [pictures], which are written from
      * the pixels a map holds in memory with [writePicture]; then [origin]'s note. [done] is told on
@@ -213,6 +209,10 @@ object Backups {
         }
     }
 
+    /**
+     * Copies region file [region] from [from] into [into], keeping its date, and checks the copy;
+     * a region with no file yet is noted as absent, so restoring removes whatever is added.
+     */
     fun copyAside(from: Path, into: Path, region: String) {
         Files.createDirectories(into)
         val source = from.resolve(region)
@@ -312,13 +312,6 @@ object Backups {
     /** What [putBack] did: the regions put back, and the copy of what they were before. */
     class Restored(val regions: List<Pair<Int, Int>>, val before: String)
 
-    /**
-     * Puts [preview]'s regions back, keeping their file dates, after copying what is there now into
-     * a new folder of [root] (with its own [INFO]) to undo it with; nothing is changed if that copy
-     * cannot be made. [current] copies one region as it is now (by default its file; a map holding
-     * newer of it in memory copies that); [putBackOne] puts one back (by default the file, or no
-     * file for an [ABSENT] one).
-     */
     /** Whether a restore, undo or redo is putting files back off the game thread; nothing else writes into a map meanwhile. */
     @Volatile
     var restoring = false
@@ -344,6 +337,13 @@ object Backups {
         }
     }
 
+    /**
+     * Puts [preview]'s regions back, keeping their file dates, after copying what is there now into
+     * a new folder of [root] (with its own [INFO]) to undo it with; nothing is changed if that copy
+     * cannot be made. [current] copies one region as it is now (by default its file; a map holding
+     * newer of it in memory copies that); [putBackOne] puts one back (by default the file, or no
+     * file for an [ABSENT] one).
+     */
     fun putBack(
         root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
