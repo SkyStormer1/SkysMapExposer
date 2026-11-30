@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import java.util.zip.ZipFile
 
 plugins {
@@ -121,6 +122,8 @@ tasks.withType<JavaCompile>().configureEach {
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_25
+        // Kotlin 2.4's library and no newer, so any Fabric Language Kotlin on Kotlin 2.4 runs it (`kotlin_min`).
+        apiVersion = KotlinVersion.KOTLIN_2_4
     }
 }
 
@@ -133,9 +136,9 @@ java {
 val resourceProperties = mapOf(
     "version" to version,
     "minecraft_version" to property("minecraft_version"),
-    "loader_version" to property("loader_version"),
+    "loader_min" to property("loader_min"),
     "xaero_worldmap_min" to property("xaero_worldmap_min"),
-    "fabric_kotlin_version" to property("fabric_kotlin_version"),
+    "kotlin_min" to property("kotlin_min"),
     "java_version" to javaVersion.majorVersion,
 )
 

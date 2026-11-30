@@ -41,9 +41,9 @@
     "skysmapexposer.journeymap.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=${loader_version}",
+    "fabricloader": ">=${loader_min}",
     "fabric-api": "*",
-    "fabric-language-kotlin": ">=${fabric_kotlin_version}",
+    "fabric-language-kotlin": ">=${kotlin_min}",
     "minecraft": "${minecraft_version}",
     "java": ">=${java_version}"
   },
