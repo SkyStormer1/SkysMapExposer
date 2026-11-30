@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MenuLayout
@@ -44,7 +45,7 @@ import kotlin.reflect.KProperty0
  *
  * Built from plain vanilla widgets rather than a config library, like About Face Easy Place's.
  */
-class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal("Sky's Map Exposer")) {
+class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translatable("skysmapexposer.settings.skys_map_exposer")) {
 
     /** A server entry being edited. Kept across [rebuildWidgets], which switching server causes. */
     private class Draft(
@@ -69,7 +70,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         )
     }.toMutableList()
 
-    private enum class Page(val title: String) { MAP("Map"), SERVER("Server"), TILES("Tiles"), EXPERIMENTAL("Experimental") }
+    private enum class Page(val title: String) { MAP(Ui.text("skysmapexposer.settings.map")), SERVER(Ui.text("skysmapexposer.settings.server")), TILES(Ui.text("skysmapexposer.settings.tiles")), EXPERIMENTAL(Ui.text("skysmapexposer.settings.experimental")) }
 
     private var page = Page.MAP
     /** The settings as changed here, put into effect by Done. */
@@ -115,7 +116,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
             val index = drafts.indexOfFirst { draft -> splitAddresses(draft.addresses).any { Config.normalise(it) == wanted } }
             if (index >= 0) return index
             drafts.add(newDraft(here))
-            message = Component.literal("$here is not set up yet. Enter its BlueMap address, then press Find maps.")
+            message = Component.translatable("skysmapexposer.settings.not_set_up_yet", here)
             page = Page.SERVER
             return drafts.size - 1
         }
@@ -123,8 +124,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         return 0
     }
 
-    override val resetTip = "Puts the Map tab's switches and sizes, and how long saved pictures are kept, back to how the mod comes. " +
-        "Your servers and their BlueMap addresses are kept."
+    override val resetTip = Ui.text("skysmapexposer.settings.puts_map_tabs_switches")
 
     override fun resetToDefaults() {
         keepEdits()
@@ -173,27 +173,20 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
     /** Settings that may get you in trouble on some servers, off as the mod comes, and the ping sound. */
     private fun experimentalPage(left: Int, top: Int) {
         var y = top
-        note(left, y, Component.literal("These may get you warned, muted or kicked on some servers. Use them where you know the rules."))
+        note(left, y, Component.translatable("skysmapexposer.settings.these_may_get_you"))
         y += font.lineHeight * 2 + GAP * 2
-        val floor = CycleButton.builder<Boolean>({ Component.literal(if (it) "High res" else "Low res") }, edits[Config::seaFloorHires])
+        val floor = CycleButton.builder<Boolean>({ Component.literal(if (it) Ui.text("skysmapexposer.settings.high_res") else Ui.text("skysmapexposer.settings.low_res")) }, edits[Config::seaFloorHires])
             .withValues(false, true)
-            .create(left, y, WIDTH, ROW, Component.literal("Sea floor")) { _, value -> edits[Config::seaFloorHires] = value }
+            .create(left, y, WIDTH, ROW, Component.translatable("skysmapexposer.settings.sea_floor")) { _, value -> edits[Config::seaFloorHires] = value }
         floor.setTooltip(SafeTooltip.of(
-            "Low res: the sea from BlueMap's flat pictures, which are one blue all over and quick to download. " +
-                "High res: close up on the world map, the sea floor under the water from BlueMap's 3D tiles, shaded the way " +
-                "Xaero shades water. Those are about 90 KB for each 32 blocks square of sea, downloaded two at a time and " +
-                "kept on disk, downloaded again where BlueMap's map changes. The sea on screen is downloaded at any zoom, " +
-                "nearest the middle first, so zooming in later finds it ready; the first time, a stretch of sea takes a " +
-                "minute or so. Needs Terrain on."))
+            Ui.text("skysmapexposer.settings.low_res_sea_from")))
         addRenderableWidget(floor)
         y += ROW + GAP
-        addRenderableWidget(toggle(left, y, WIDTH, "Ping sound", Config::pingSound,
-            "Play a bell when a ping from someone you trust arrives. Off, the beam still flashes and chat still says so."))
+        addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.ping_sound"), Config::pingSound,
+            Ui.text("skysmapexposer.settings.play_bell_when_ping")))
         y += ROW + GAP
-        addRenderableWidget(toggle(left, y, WIDTH, "Ping key: double-press up close", Config::pingDoublePressNear,
-            "While a block, a creature or a Litematica schematic block is within your reach, the ping key pings only on " +
-                "a double press, so it can share the middle mouse button with pick block: one press swaps blocks, two " +
-                "ping there. Out of reach, one press pings."))
+        addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.ping_key_double_press"), Config::pingDoublePressNear,
+            Ui.text("skysmapexposer.settings.while_block_creature_litematica")))
         y += ROW + GAP * 3
         terrainFillRows(left, y)
     }
@@ -207,11 +200,9 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         val installed = FillTarget.installed()
         val chosen = FillTarget.chosen()
         val about = when {
-            installed.isEmpty() -> "Far terrain from BlueMap: install Bobby, Voxy or Distant Horizons and this can fill " +
-                "their far-away terrain from BlueMap's 3D map."
-            chosen.isEmpty() -> "Far terrain from BlueMap: switch on the mods to fill below."
-            else -> "Fill ${chosen.joinToString(" and ")} with terrain from BlueMap's 3D map, " +
-                "only where ${if (chosen.size == 1) "it has" else "they have"} nothing of your own."
+            installed.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_from_bluemap")
+            chosen.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_from_bluemap_2")
+            else -> Ui.plural("skysmapexposer.settings.fill_with", chosen.size, chosen.joinToString(Ui.text("skysmapexposer.settings.and")))
         }
         // As many lines as the text wraps to, so the buttons never sit on it.
         y = note(left, y, Component.literal(about)) + GAP * 2
@@ -220,7 +211,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
             val mods = Columns(left, installed.size)
             installed.forEachIndexed { i, mod ->
                 addRenderableWidget(toggle(mods.x(i), y, mods.width(i), mod, mod !in Config.fillOff,
-                    "Whether the fill gives terrain to $mod.") { on ->
+                    Ui.text("skysmapexposer.settings.whether_fill_gives_terrain", mod)) { on ->
                     if (on) Config.fillOff.remove(mod) else Config.fillOff.add(mod)
                     rebuildWidgets()
                 }.also { it.active = !TerrainFill.running })
@@ -228,23 +219,19 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
             y += ROW + GAP
         }
         val halves = Columns(left, 2)
-        val size = CycleButton.builder<Int>({ Component.literal("$it blocks") }, TerrainFill.radius)
+        val size = CycleButton.builder<Int>({ Component.translatable("skysmapexposer.settings.blocks", it) }, TerrainFill.radius)
             .withValues(TerrainFill.RADII)
-            .create(left, y, halves.width(0), ROW, Component.literal("Around you")) { _, value -> TerrainFill.radius = value }
+            .create(left, y, halves.width(0), ROW, Component.translatable("skysmapexposer.settings.around_you")) { _, value -> TerrainFill.radius = value }
         size.setTooltip(SafeTooltip.of(
-            "How far from where you stand to fill, in every direction. Bigger takes longer: BlueMap's 3D tiles are " +
-                "downloaded a couple at a time so the server is not slowed down."))
+            Ui.text("skysmapexposer.settings.how_far_from_where")))
         size.active = chosen.isNotEmpty() && !TerrainFill.running
         addRenderableWidget(size)
         val button = if (TerrainFill.running) {
-            button(halves.x(1), y, halves.width(1), "Stop filling") { TerrainFill.cancel(); rebuildWidgets() }
+            button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.stop_filling")) { TerrainFill.cancel(); rebuildWidgets() }
         } else {
             // Known not to work here (no 3D tiles): greyed out, saying why.
-            button(halves.x(1), y, halves.width(1), "Fill from BlueMap", TerrainFill.knownProblem() ?: (
-                "Rebuilds the chunks around you from BlueMap's 3D map and hands them to " +
-                    (chosen.joinToString(" and ").ifEmpty { "the mods switched on above" }) +
-                    ". Only chunks a mod has nothing for are filled, and a chunk you load for real later replaces the filled one. " +
-                    "You are shown how much it downloads before it starts.")) { askToFill() }
+            button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.fill_from_bluemap"), TerrainFill.knownProblem() ?: (
+                Ui.text("skysmapexposer.settings.rebuilds_chunks_around_you", chosen.joinToString(Ui.text("skysmapexposer.settings.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") }))) { askToFill() }
         }
         button.active = TerrainFill.running || (chosen.isNotEmpty() && TerrainFill.knownProblem() == null && !checkingFill)
         y += ROW + GAP
@@ -267,7 +254,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
             return
         }
         checkingFill = true
-        fillStatus = "Checking BlueMap's 3D tiles around you…"
+        fillStatus = Ui.text("skysmapexposer.settings.checking_bluemaps_3d_tiles")
         rebuildWidgets()
         TerrainFill.check { problem, estimate ->
             checkingFill = false
@@ -283,13 +270,13 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
                         fillStatus = TerrainFill.start()
                         Log.info("Terrain fill: {}", fillStatus)
                     } else {
-                        fillStatus = "Not started; nothing was downloaded."
+                        fillStatus = Ui.text("skysmapexposer.settings.not_started_nothing_was")
                     }
                     minecraft.gui.setScreen(this)
                 },
-                Component.literal("Fill from BlueMap?"),
+                Component.translatable("skysmapexposer.settings.fill_from_bluemap_2"),
                 Component.literal(estimate.text),
-                Component.literal("Start"),
+                Component.translatable("skysmapexposer.settings.start"),
                 CommonComponents.GUI_CANCEL,
             ))
         }
@@ -300,7 +287,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
     private var prepareWasRunning = MapPrep.running
     private var prepareSaid = ""
     private var cacheWidget: MultiLineTextWidget? = null
-    private var cacheLine = "Tile cache: counting…"
+    private var cacheLine = Ui.text("skysmapexposer.settings.tile_cache_counting")
     private var cacheCounted = false
 
     override fun tick() {
@@ -320,15 +307,15 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
     }
 
     private fun prepareLine(): String = MapPrep.status() ?: prepareSaid.ifEmpty {
-        if (Session.current == null) "Not on a server with BlueMap." else "Not preparing the map now."
+        if (Session.current == null) Ui.text("skysmapexposer.settings.not_on_server_with") else Ui.text("skysmapexposer.settings.not_preparing_map_now")
     }
 
     /** "Every 3 days" for 72 hours; "Off" for 0. */
     private fun everyLabel(hours: Int): String = when {
-        hours == 0 -> "Off"
-        hours % 168 == 0 -> if (hours == 168) "Every week" else "Every ${hours / 168} weeks"
-        hours % 24 == 0 -> if (hours == 24) "Every day" else "Every ${hours / 24} days"
-        else -> "Every $hours hours"
+        hours == 0 -> Ui.text("skysmapexposer.settings.off")
+        hours % 168 == 0 -> Ui.plural("skysmapexposer.settings.every_weeks", hours / 168)
+        hours % 24 == 0 -> Ui.plural("skysmapexposer.settings.every_days", hours / 24)
+        else -> Ui.text("skysmapexposer.settings.every_hours", hours)
     }
 
     /** Preparing the whole map in the background, how often tiles are downloaded whole, the video memory tiles hold, and the tile cache on disk. */
@@ -336,13 +323,12 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         var y = top
         val halves = Columns(left, 2)
         val session = Session.current
-        addRenderableWidget(toggle(left, y, halves.width(0), "Prepare map", Config::prepareMap,
-            "After you join, download every tile BlueMap has, a few a second, and make it ready to draw, so the map is ready " +
-                "before you open it. Tiles you are looking at always come first."))
+        addRenderableWidget(toggle(left, y, halves.width(0), Ui.text("skysmapexposer.settings.prepare_map"), Config::prepareMap,
+            Ui.text("skysmapexposer.settings.after_you_join_download")))
         val button = if (MapPrep.running) {
-            button(halves.x(1), y, halves.width(1), "Stop preparing") { MapPrep.cancel(); prepareSaid = "Stopped; what is done stays."; rebuildWidgets() }
+            button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.stop_preparing")) { MapPrep.cancel(); prepareSaid = Ui.text("skysmapexposer.settings.stopped_what_done_stays"); rebuildWidgets() }
         } else {
-            button(halves.x(1), y, halves.width(1), "Prepare now", "Go over the whole map now: tiles already on disk and up to date are skipped.") {
+            button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.prepare_now"), Ui.text("skysmapexposer.settings.go_over_whole_map")) {
                 prepareSaid = session?.let { MapPrep.start(it, MapMods.adapter?.shownDimension()) } ?: ""
                 rebuildWidgets()
             }
@@ -356,16 +342,13 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         val choices = (Config.FULL_DOWNLOAD_CHOICES + hours).distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
         val full = CycleButton.builder<Int>({ Component.literal(everyLabel(it)) }, hours)
             .withValues(choices)
-            .create(left, y, WIDTH, ROW, Component.literal("Full download")) { _, value -> edits[Config::fullDownloadHours] = value }
+            .create(left, y, WIDTH, ROW, Component.translatable("skysmapexposer.settings.full_download")) { _, value -> edits[Config::fullDownloadHours] = value }
         full.setTooltip(SafeTooltip.of(
-            "Every ${Config.tileCheckMinutes} minutes a tile on screen is only asked \"has it changed?\", and downloaded " +
-                "only if it has. This is how often each tile is downloaded whole anyway, in case a change was missed. " +
-                "Each tile comes due a little later than this, up to half as long again, so they do not all download at once " +
-                "when you join. Off: only what the checks find changed is downloaded."))
+            Ui.text("skysmapexposer.settings.every_minutes_tile_on", Config.tileCheckMinutes)))
         addRenderableWidget(full)
         y += ROW + GAP * 3
 
-        val memory = session?.let { MapExposerClient.textureMemory(it) } ?: "Texture memory: not on a server with BlueMap"
+        val memory = session?.let { MapExposerClient.textureMemory(it) } ?: Ui.text("skysmapexposer.settings.texture_memory_not_on")
         status(left, y, memory, 2)
         y += font.lineHeight * 2 + GAP * 3
 
@@ -375,10 +358,9 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         }
         cacheWidget = status(left, y, cacheLine, 2)
         y += font.lineHeight * 2 + GAP
-        button(left, y, WIDTH, "Clear tile cache",
-            "Deletes BlueMap's tiles kept on disk for this server, and the ones in memory; they are downloaded again as " +
-                "they are needed. Preparing the map stops first, and starts over afterwards. Your own map is not touched.") {
-            cacheLine = "Clearing the tile cache…"
+        button(left, y, WIDTH, Ui.text("skysmapexposer.settings.clear_tile_cache"),
+            Ui.text("skysmapexposer.settings.deletes_bluemaps_tiles_kept")) {
+            cacheLine = Ui.text("skysmapexposer.settings.clearing_tile_cache")
             session?.clearTiles { said ->
                 cacheLine = said
                 countCache()
@@ -393,10 +375,10 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         background("SkysMapExposer cache size") {
             val line = try {
                 val all = TileCache.measureAll(root)
-                if (session == null) "Tile cache, all servers: $all"
-                else "Tile cache: ${TileCache.measure(session.folder.resolve("tiles"))} here; $all for all servers"
+                if (session == null) Ui.text("skysmapexposer.settings.tile_cache_all_servers", all)
+                else Ui.text("skysmapexposer.settings.tile_cache_here_for", TileCache.measure(session.folder.resolve("tiles")), all)
             } catch (e: Exception) {
-                "Tile cache: could not count it (${e.message ?: e.javaClass.simpleName})"
+                Ui.text("skysmapexposer.settings.tile_cache_could_not", e.message ?: e.javaClass.simpleName)
             }
             minecraft.execute { cacheLine = line }
         }
@@ -408,37 +390,32 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         val halves = Columns(left, 2)
         val quarters = Columns(left, 4)
 
-        addRenderableWidget(toggle(quarters.x(0), y, quarters.width(0), "Terrain", Config::enabled, "Fill in your map with BlueMap's terrain."))
-        addRenderableWidget(toggle(quarters.x(1), y, quarters.width(1), "Markers", Config::showMarkers, "Show BlueMap's markers (shops, banners…) on the world map and minimap."))
-        addRenderableWidget(toggle(quarters.x(2), y, quarters.width(2), "Borders", Config::showOutlines, "Draw BlueMap's world border and zones on both maps."))
-        addRenderableWidget(toggle(quarters.x(3), y, quarters.width(3), "Players", Config::showPlayers, "Show other players BlueMap reports, in their own dimension."))
+        addRenderableWidget(toggle(quarters.x(0), y, quarters.width(0), Ui.text("skysmapexposer.settings.terrain"), Config::enabled, Ui.text("skysmapexposer.settings.fill_in_your_map")))
+        addRenderableWidget(toggle(quarters.x(1), y, quarters.width(1), Ui.text("skysmapexposer.settings.markers"), Config::showMarkers, Ui.text("skysmapexposer.settings.show_bluemaps_markers_shops")))
+        addRenderableWidget(toggle(quarters.x(2), y, quarters.width(2), Ui.text("skysmapexposer.settings.borders"), Config::showOutlines, Ui.text("skysmapexposer.settings.draw_bluemaps_world_border")))
+        addRenderableWidget(toggle(quarters.x(3), y, quarters.width(3), Ui.text("skysmapexposer.settings.players"), Config::showPlayers, Ui.text("skysmapexposer.settings.show_other_players_bluemap")))
         y += ROW + GAP
 
-        addRenderableWidget(toggle(left, y, halves.width(0), "Other dimension XZ", Config::otherDimensionCoords,
-            "On the world map, under the coordinates of the block under the mouse: the same block in the other dimension. " +
-                "Viewing the Nether, the Overworld's (eight times as far); viewing the Overworld, the Nether's (an eighth)."))
-        addRenderableWidget(toggle(halves.x(1), y, halves.width(1), "Other dimension arrow", Config::otherDimensionArrow,
-            "Your arrow on the full-screen map of the Nether while you are in the Overworld, and the other way round, " +
-                "where you are in that dimension's terms (an eighth, or eight times, as far out). Never on the End's map."))
+        addRenderableWidget(toggle(left, y, halves.width(0), Ui.text("skysmapexposer.settings.other_dimension_xz"), Config::otherDimensionCoords,
+            Ui.text("skysmapexposer.settings.on_world_map_under")))
+        addRenderableWidget(toggle(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.other_dimension_arrow"), Config::otherDimensionArrow,
+            Ui.text("skysmapexposer.settings.your_arrow_on_full")))
         y += ROW + GAP
 
-        addRenderableWidget(toggle(left, y, halves.width(0), "Minimap tint", Config::minimapBiomes,
-            "The biomes picked in the map panel's Terrain list are tinted on the minimap as well as the world map."))
-        addRenderableWidget(toggle(halves.x(1), y, halves.width(1), "Pings", Config::pings,
-            "Show the spots players you trust ping, as a flashing beam. Trust someone in the player list."))
+        addRenderableWidget(toggle(left, y, halves.width(0), Ui.text("skysmapexposer.settings.minimap_tint"), Config::minimapBiomes,
+            Ui.text("skysmapexposer.settings.biomes_picked_in_map")))
+        addRenderableWidget(toggle(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.pings"), Config::pings,
+            Ui.text("skysmapexposer.settings.show_spots_players_you")))
         y += ROW + GAP
 
-        addRenderableWidget(toggle(left, y, halves.width(0), "Waypoints follow map", Config::matchWaypointsToDimension,
-            "The world map shows the waypoints of the dimension it is showing, not the one you are in. This switches on " +
-                "Xaero's own setting for it when you join a world; off leaves Xaero's setting as it is."))
+        addRenderableWidget(toggle(left, y, halves.width(0), Ui.text("skysmapexposer.settings.waypoints_follow_map"), Config::matchWaypointsToDimension,
+            Ui.text("skysmapexposer.settings.world_map_shows_waypoints")))
         val minimapChoice = CycleButton.builder<Config.MinimapPlayers>({ Component.literal(it.label) }, edits[Config::minimapPlayers])
             .withValues(Config.MinimapPlayers.entries.toList())
             .displayOnlyValue()
-            .create(halves.x(1), y, halves.width(1), ROW, Component.literal("Minimap players")) { _, value -> edits[Config::minimapPlayers] = value }
+            .create(halves.x(1), y, halves.width(1), ROW, Component.translatable("skysmapexposer.settings.minimap_players")) { _, value -> edits[Config::minimapPlayers] = value }
         minimapChoice.setTooltip(SafeTooltip.of(
-            "Which players the minimap shows. BlueMap knows where everyone is, so a zoomed out minimap can keep them " +
-                "on screen after they leave your render distance. Out of range leaves the ones near you to Xaero's own " +
-                "radar, so nobody is drawn twice; choose All players if you have that radar switched off."
+            Ui.text("skysmapexposer.settings.which_players_minimap_shows")
         ))
         addRenderableWidget(minimapChoice)
         y += ROW + GAP * 3
@@ -446,38 +423,38 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         // How old your map may get, and how far minimap markers reach.
         val staleLabel = 80
         val staleBoxWidth = 28
-        label(left, y, staleLabel, "Replace after")
+        label(left, y, staleLabel, Ui.text("skysmapexposer.settings.replace_after"))
         staleBox = field(left + staleLabel, y, staleBoxWidth, staleDays, "7").also {
             it.setTooltip(SafeTooltip.of(
-                "Days before your own map counts as out of date. After that, BlueMap's picture replaces it wherever BlueMap has changed since you were last there."
+                Ui.text("skysmapexposer.settings.days_before_your_own")
             ))
         }
-        label(left + staleLabel + staleBoxWidth + 4, y, 26, "days")
+        label(left + staleLabel + staleBoxWidth + 4, y, 26, Ui.text("skysmapexposer.settings.days"))
         val sliderLeft = left + staleLabel + staleBoxWidth + 32
         addRenderableWidget(StepSlider(sliderLeft, y, left + WIDTH - sliderLeft, Config.MIN_SHRINK_CHUNKS.toDouble(), Config.MAX_SHRINK_CHUNKS.toDouble(), 1.0,
-            edits[Config::minimapShrinkChunks].toDouble(), { "Markers within ${it.roundToInt()} chunks" },
-            "BlueMap markers show on the minimap only within this distance, smaller the further away they are. The world map still shows them all.",
+            edits[Config::minimapShrinkChunks].toDouble(), { Ui.text("skysmapexposer.settings.markers_within_chunks", it.roundToInt()) },
+            Ui.text("skysmapexposer.settings.bluemap_markers_show_on"),
         ) { edits[Config::minimapShrinkChunks] = it.roundToInt() })
         y += ROW + GAP
 
         // Sizes: markers and players' heads, on the world map and on the minimap, each on its own.
-        addRenderableWidget(scaleSlider(halves.x(0), y, halves.width(0), "Map icons", Config::worldMapMarkerScale,
-            "Size of BlueMap's markers on the world map."))
-        addRenderableWidget(scaleSlider(halves.x(1), y, halves.width(1), "Map heads", Config::playerHeadScale,
-            "Size of other players' heads on the world map and over a player you have locked on to. The same size on screen at any GUI scale."))
+        addRenderableWidget(scaleSlider(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.map_icons"), Config::worldMapMarkerScale,
+            Ui.text("skysmapexposer.settings.size_bluemaps_markers_on")))
+        addRenderableWidget(scaleSlider(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.map_heads"), Config::playerHeadScale,
+            Ui.text("skysmapexposer.settings.size_other_players_heads")))
         y += ROW + GAP
-        addRenderableWidget(scaleSlider(halves.x(0), y, halves.width(0), "Minimap icons", Config::minimapMarkerScale,
-            "Size of BlueMap's markers on the minimap. They still shrink with distance."))
-        addRenderableWidget(scaleSlider(halves.x(1), y, halves.width(1), "Minimap heads", Config::minimapHeadScale,
-            "Size of other players' heads on the minimap."))
+        addRenderableWidget(scaleSlider(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.minimap_icons"), Config::minimapMarkerScale,
+            Ui.text("skysmapexposer.settings.size_bluemaps_markers_on_2")))
+        addRenderableWidget(scaleSlider(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.minimap_heads"), Config::minimapHeadScale,
+            Ui.text("skysmapexposer.settings.size_other_players_heads_2")))
         y += ROW + GAP * 3
 
-        button(halves.x(0), y, halves.width(0), "Players…", "Everyone BlueMap can see: jump the map to them, lock on, or copy their coordinates.") {
+        button(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.players_2"), Ui.text("skysmapexposer.settings.everyone_bluemap_can_see")) {
             minecraft.gui.setScreen(PlayerListScreen(this))
         }
         val menuMap = if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP
-        button(halves.x(1), y, halves.width(1), "Edit right-click menu…",
-            "The world map's right-click menu your way: order, groups, and what is hidden under More. Also at the bottom of the menu itself.") {
+        button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.edit_right_click_menu"),
+            Ui.text("skysmapexposer.settings.world_maps_right_click")) {
             minecraft.gui.setScreen(MenuEditScreen(this, menuMap))
         }.active = MapMods.any
     }
@@ -492,66 +469,64 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
 
         val choices = drafts.indices.toList() + NEW
         addRenderableWidget(
-            CycleButton.builder<Int>({ index -> Component.literal(if (index == NEW) "+ Add a server" else describe(drafts[index])) }, selected)
+            CycleButton.builder<Int>({ index -> Component.literal(if (index == NEW) Ui.text("skysmapexposer.settings.add_server") else describe(drafts[index])) }, selected)
                 .withValues(choices)
-                .create(left, y, WIDTH, ROW, Component.literal("Server")) { _, index -> switchTo(index) }
+                .create(left, y, WIDTH, ROW, Component.translatable("skysmapexposer.settings.server")) { _, index -> switchTo(index) }
         )
         y += ROW + GAP
 
         val draft = drafts[selected]
-        label(left, y, labelWidth, "Server address")
+        label(left, y, labelWidth, Ui.text("skysmapexposer.settings.server_address"))
         addressBox = field(fieldLeft, y, fieldWidth, draft.addresses, "play.example.com, 1.2.3.4").also {
             it.setTooltip(SafeTooltip.of(
-                "Every name you join this server by, as typed in your server list, separated by commas."
+                Ui.text("skysmapexposer.settings.every_name_you_join")
             ))
         }
         y += ROW + GAP
-        label(left, y, labelWidth, "BlueMap address")
+        label(left, y, labelWidth, Ui.text("skysmapexposer.settings.bluemap_address"))
         urlBox = field(fieldLeft, y, fieldWidth, draft.url, "https://map.example.com/").also {
             it.setTooltip(SafeTooltip.of(
-                "The web address of the server's BlueMap: the page you open in a browser to see the map. " +
-                    "Just its port (like 8100) is enough when it runs on the server's own address."
+                Ui.text("skysmapexposer.settings.web_address_servers_bluemap")
             ))
         }
         y += ROW + GAP
 
         for ((dimension, name) in DIMENSIONS) {
-            label(left, y, labelWidth, "$name map")
-            val box = field(fieldLeft, y, fieldWidth - switchWidth - GAP, draft.maps[dimension] ?: "", "blank = none")
+            label(left, y, labelWidth, Ui.text("skysmapexposer.settings.map_2", name))
+            val box = field(fieldLeft, y, fieldWidth - switchWidth - GAP, draft.maps[dimension] ?: "", Ui.text("skysmapexposer.settings.blank_none"))
             box.setTooltip(SafeTooltip.of(
-                "Which BlueMap map shows the $name. Find maps lists them. Its border, markers and players show even with its terrain off."
+                Ui.text("skysmapexposer.settings.which_bluemap_map_shows", name)
             ))
             mapBoxes[dimension] = box
             val terrain = CycleButton.onOffBuilder(dimension !in draft.off)
                 .displayOnlyValue()
-                .create(left + WIDTH - switchWidth, y, switchWidth, ROW, Component.literal("$name terrain")) { _, on ->
+                .create(left + WIDTH - switchWidth, y, switchWidth, ROW, Component.translatable("skysmapexposer.settings.terrain_2", name)) { _, on ->
                     if (on) draft.off.remove(dimension) else draft.off.add(dimension)
                 }
-            terrain.setTooltip(SafeTooltip.of("Fill in the $name with this map's terrain."))
+            terrain.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.fill_in_with_this", name)))
             addRenderableWidget(terrain)
             y += ROW + GAP
         }
 
-        label(left, y, labelWidth, "Cover map before")
-        val cover = field(fieldLeft, y, fieldWidth - switchWidth - GAP, draft.coverOverworld, "blank = never")
+        label(left, y, labelWidth, Ui.text("skysmapexposer.settings.cover_map_before"))
+        val cover = field(fieldLeft, y, fieldWidth - switchWidth - GAP, draft.coverOverworld, Ui.text("skysmapexposer.settings.blank_never"))
         cover.setTooltip(SafeTooltip.of(
-            "Your overworld map from before this date and time (yyyy-MM-dd HH:mm) is covered by BlueMap however recent it is. For a map left over from a previous season."
+            Ui.text("skysmapexposer.settings.your_overworld_map_from")
         ))
         coverBox = cover
-        button(left + WIDTH - switchWidth, y, switchWidth, "Now") { cover.value = formatTime(System.currentTimeMillis()) }
+        button(left + WIDTH - switchWidth, y, switchWidth, Ui.text("skysmapexposer.settings.now")) { cover.value = formatTime(System.currentTimeMillis()) }
         y += ROW + GAP
 
-        addRenderableWidget(toggle(left, y, WIDTH, "Downloads guess biomes", Config::guessBiomes,
-            "When downloading, guess the biome of blocks you have never been to from BlueMap's colours, so grass, " +
-                "leaves and water come out the right shade. Overworld only."))
+        addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.downloads_guess_biomes"), Config::guessBiomes,
+            Ui.text("skysmapexposer.settings.when_downloading_guess_biome")))
         y += ROW + GAP
 
         messageWidget = status(left, y, message, 2)
         y += font.lineHeight * 2 + GAP
 
         val thirds = Columns(left, 3)
-        button(thirds.x(0), y, thirds.width(0), "Find maps") { findMaps() }
-        button(thirds.x(1), y, thirds.width(1), "Remove server") { removeSelected() }
+        button(thirds.x(0), y, thirds.width(0), Ui.text("skysmapexposer.settings.find_maps")) { findMaps() }
+        button(thirds.x(1), y, thirds.width(1), Ui.text("skysmapexposer.settings.remove_server")) { removeSelected() }
         downloadButton(thirds.x(2), y, thirds.width(2))
         // With an address and no maps picked yet, they are looked up at once, once per server shown.
         if (draft.url.isNotBlank() && DIMENSIONS.all { draft.maps[it.first].isNullOrBlank() } && autoFound.add(draft)) findMaps()
@@ -569,17 +544,15 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
     private fun downloadButton(x: Int, y: Int, width: Int) {
         val downloading = MapMods.adapter?.downloadStatus()
         if (downloading != null) {
-            button(x, y, width, "Stop download", downloading) {
+            button(x, y, width, Ui.text("skysmapexposer.settings.stop_download"), downloading) {
                 MapMods.adapter?.cancelDownload()
-                message = Component.literal("Stopping the download after the region it is on.")
+                message = Component.translatable("skysmapexposer.settings.stopping_download_after_region")
                 rebuildWidgets()
             }
             return
         }
-        button(x, y, width, "Download…",
-            "Saves your changes and asks in chat, as the map's right-click Download BlueMap does: the region " +
-                "you are in or everything, only where your map has nothing or over it too. Each region of your " +
-                "map is backed up just before it is changed.") { saveAndOfferDownload() }
+        button(x, y, width, Ui.text("skysmapexposer.settings.download"),
+            Ui.text("skysmapexposer.settings.saves_your_changes_asks")) { saveAndOfferDownload() }
             // Downloads write into the map's own files: Xaero's World Map or JourneyMap.
             .active = Session.current != null && MapMods.adapter?.canDownload == true
     }
@@ -589,7 +562,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         onClose()
         if (minecraft.gui.screen() === this) return
         val player = minecraft.player ?: return
-        DownloadOffer.offer(player.blockX, player.blockZ, null, "the 512-block region you are in")
+        DownloadOffer.offer(player.blockX, player.blockZ, null, Ui.text("skysmapexposer.settings.512_block_region_you"))
     }
 
     /** A slider from [min] to [max] in steps of [step], reading [label] of the value. */
@@ -685,7 +658,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         drafts.removeAt(selected)
         if (drafts.isEmpty()) drafts.add(newDraft(connectedAddress ?: ""))
         selected = selected.coerceAtMost(drafts.size - 1)
-        message = Component.literal("Removed. Done saves that; Cancel keeps the server.")
+        message = Component.translatable("skysmapexposer.settings.removed_done_saves_that")
         rebuildWidgets()
     }
 
@@ -696,11 +669,11 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         val url = address.url
         if (url != box.value) box.value = url
         if (url.isEmpty()) {
-            show("Type the BlueMap address first: the page you open in a browser.")
+            show(Ui.text("skysmapexposer.settings.type_bluemap_address_first"))
             return
         }
-        address.problem?.let { return show("BlueMap address: $it") }
-        show((address.fixed?.let { "Fixed the address ($it). " } ?: "") + "Asking $url…")
+        address.problem?.let { return show(Ui.text("skysmapexposer.settings.bluemap_address_2", it)) }
+        show(Ui.text("skysmapexposer.settings.asking", address.fixed?.let { Ui.text("skysmapexposer.settings.fixed_address", it) } ?: "", url))
         background("SkysMapExposer find maps", Thread.NORM_PRIORITY) {
             // A path after the address can be where BlueMap lives (behind a web server at /map/), or
             // left over from a browser; with no BlueMap there, the address's root is tried as well.
@@ -721,10 +694,9 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
                         val box = mapBoxes[dimension] ?: continue
                         if (box.value.isBlank()) guessMap(dimension, maps)?.let { box.value = it }
                     }
-                    show((if (found != url) "No BlueMap at $url, so its root is used. " else "") +
-                        "Maps here: " + maps.joinToString(", ") { (id, name) -> "$id ($name)" })
+                    show(Ui.text("skysmapexposer.settings.maps_here", if (found != url) Ui.text("skysmapexposer.settings.no_bluemap_at_so", url) else "", maps.joinToString(", ") { (id, name) -> "$id ($name)" }))
                 }
-                result.onFailure { show("Could not reach BlueMap at $url: ${it.message ?: it.javaClass.simpleName}") }
+                result.onFailure { show(Ui.text("skysmapexposer.settings.could_not_reach_bluemap", url, it.message ?: it.javaClass.simpleName)) }
             }
         }
     }
@@ -767,10 +739,10 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         if (state() == initial) return leave()
         minecraft.gui.setScreen(ConfirmScreen(
             { discard -> if (discard) leave() else minecraft.gui.setScreen(this) },
-            Component.literal("Discard changes?"),
-            Component.literal("Nothing changed here is saved."),
-            Component.literal("Discard"),
-            Component.literal("Keep editing"),
+            Component.translatable("skysmapexposer.settings.discard_changes"),
+            Component.translatable("skysmapexposer.settings.nothing_changed_here_saved"),
+            Component.translatable("skysmapexposer.settings.discard"),
+            Component.translatable("skysmapexposer.settings.keep_editing"),
         ))
     }
 
@@ -797,7 +769,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         keepEdits()
         check()?.let { (said, where) ->
             problem = where
-            problemText = "$said. Fix it, or Cancel to leave without saving."
+            problemText = Ui.text("skysmapexposer.settings.fix_cancel_leave_without", said)
             page = where.page
             selected = where.server
             rebuildWidgets()
@@ -835,7 +807,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
     private fun describeServer(server: Config.Server): String = SettingsCheck.serverKey(server)
 
     private fun describe(draft: Draft): String =
-        splitAddresses(draft.addresses).firstOrNull() ?: "(new server)"
+        splitAddresses(draft.addresses).firstOrNull() ?: Ui.text("skysmapexposer.settings.new_server")
 
     private fun splitAddresses(text: String): List<String> =
         text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -847,8 +819,8 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
     private fun cleanUrl(typed: String, addresses: String): SettingsCheck.Address {
         val address = SettingsCheck.blueMapAddress(withPort(typed, addresses))
         when {
-            address.problem != null -> show("BlueMap address: ${address.problem}")
-            address.fixed != null -> show("Fixed the BlueMap address: ${address.fixed}")
+            address.problem != null -> show(Ui.text("skysmapexposer.settings.bluemap_address_2", address.problem))
+            address.fixed != null -> show(Ui.text("skysmapexposer.settings.fixed_bluemap_address", address.fixed))
         }
         return if (address.problem == null) address else SettingsCheck.Address(typed.trim(), null, address.problem)
     }
@@ -878,6 +850,6 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.literal(
         const val GAP = 2
         const val NEW = -1
         const val PROBLEM_COLOUR = 0xFFFF5555.toInt()
-        val DIMENSIONS = listOf(Config.OVERWORLD to "Overworld", Config.NETHER to "Nether", Config.END to "End")
+        val DIMENSIONS = listOf(Config.OVERWORLD to Ui.text("skysmapexposer.dimension.overworld"), Config.NETHER to Ui.text("skysmapexposer.dimension.nether"), Config.END to Ui.text("skysmapexposer.dimension.end"))
     }
 }

@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.mojang.blaze3d.platform.InputConstants
+import com.skystormer.skysmapexposer.Ui
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.fabricmc.loader.api.FabricLoader
@@ -349,12 +350,12 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
             graphics.outline(onto.int("x") - 1, onto.int("y") - 1, onto.int("w") + 2, onto.int("h") + height + 2, 0xFFFFFFFF.toInt())
         }
         if (idle) when (zone) {
-            Zone.ROWS -> tip(graphics, "Drag to show more or fewer lines", mouseX, mouseY)
-            Zone.WIDTH -> tip(graphics, "Drag to widen", mouseX, mouseY)
-            Zone.CORNER -> tip(graphics, "Drag to make it bigger or smaller", mouseX, mouseY)
+            Zone.ROWS -> tip(graphics, Ui.text("skysmapexposer.bar.drag_show_more_fewer"), mouseX, mouseY)
+            Zone.WIDTH -> tip(graphics, Ui.text("skysmapexposer.bar.drag_widen"), mouseX, mouseY)
+            Zone.CORNER -> tip(graphics, Ui.text("skysmapexposer.bar.drag_make_bigger_smaller"), mouseX, mouseY)
             else -> {}
         }
-        if (drag == Drag.CORNER) tip(graphics, "Size ${"%.2f".format(scale).trimEnd('0').trimEnd('.')}x", mouseX, mouseY)
+        if (drag == Drag.CORNER) tip(graphics, Ui.text("skysmapexposer.bar.size_x", "%.2f".format(scale).trimEnd('0').trimEnd('.')), mouseX, mouseY)
     }
 
     private fun tip(graphics: GuiGraphicsExtractor, text: String, mouseX: Int, mouseY: Int) = tooltip(graphics, text, mouseX, mouseY)

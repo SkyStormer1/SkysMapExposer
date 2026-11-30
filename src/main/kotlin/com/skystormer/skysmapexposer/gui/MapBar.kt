@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MapRefresh
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.Ui
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
@@ -49,10 +50,10 @@ object MapBar {
     private const val WHITE = 0xFFFFFFFF.toInt()
     private const val OFF = 0xFF9A9A9A.toInt()
 
-    private const val TITLE = "Map Exposer"
-    private const val SET = "Set"
-    private const val REFRESH = "Refresh"
-    private const val CLEAR = "Clear"
+    private val TITLE get() = Ui.text("skysmapexposer.bar.title")
+    private val SET get() = Ui.text("skysmapexposer.bar.set")
+    private val REFRESH get() = Ui.text("skysmapexposer.bar.refresh")
+    private val CLEAR get() = Ui.text("skysmapexposer.bar.clear")
 
     /** How wide a tooltip may be before it wraps onto another line. */
     private const val TOOLTIP_WIDTH = 190
@@ -60,25 +61,25 @@ object MapBar {
     private class Switch(val label: String, val tip: String, val on: () -> Boolean, val press: (Screen) -> Unit)
 
     private val SWITCHES = listOfNotNull(
-        Switch("Terrain", "BlueMap's terrain where your map is blank or old", { Config.enabled }) {
+        Switch(Ui.text("skysmapexposer.bar.terrain"), Ui.text("skysmapexposer.bar.bluemaps_terrain_where_your"), { Config.enabled }) {
             Config.enabled = !Config.enabled; Config.save()
         },
-        Switch("Markers", "BlueMap's markers: shops, banners and the like", { Config.showMarkers }) {
+        Switch(Ui.text("skysmapexposer.bar.markers"), Ui.text("skysmapexposer.bar.bluemaps_markers_shops_banners"), { Config.showMarkers }) {
             Config.showMarkers = !Config.showMarkers; Config.save()
         },
-        Switch("Borders", "BlueMap's outlines: the world border and zones", { Config.showOutlines }) {
+        Switch(Ui.text("skysmapexposer.bar.borders"), Ui.text("skysmapexposer.bar.bluemaps_outlines_world_border"), { Config.showOutlines }) {
             Config.showOutlines = !Config.showOutlines; Config.save()
         },
-        Switch("Players", "Other players' heads, on both maps and over the ones you lock on to", { Config.showPlayers }) {
+        Switch(Ui.text("skysmapexposer.bar.players"), Ui.text("skysmapexposer.bar.other_players_heads_on"), { Config.showPlayers }) {
             Config.showPlayers = !Config.showPlayers; Config.save()
         },
         // Only with a minimap that shows them: Xaero's Minimap (or Fair-Play), or JourneyMap's.
         if (MapMods.adapter?.tintsMinimap == true) {
-            Switch("Minimap", "The biomes you pick below, tinted on the minimap too", { Config.minimapBiomes }) {
+            Switch(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.bar.biomes_you_pick_below"), { Config.minimapBiomes }) {
                 Config.minimapBiomes = !Config.minimapBiomes; Config.save()
             }
         } else null,
-        Switch("List", "Everyone online: search, go to, lock on", { true }) { screen ->
+        Switch(Ui.text("skysmapexposer.bar.list"), Ui.text("skysmapexposer.bar.everyone_online_search_go"), { true }) { screen ->
             Minecraft.getInstance().gui.setScreen(PlayerListScreen(screen))
         },
     )
@@ -182,13 +183,13 @@ object MapBar {
      * The search box. A real widget of the screen, so that while it has the focus Xaero knows text
      * is being typed and keeps its own keys to itself, but drawn by the panel at the panel's size.
      */
-    class SearchBox : EditBox(Minecraft.getInstance().font, 0, 0, 0, ROW, Component.literal("Search biomes")) {
+    class SearchBox : EditBox(Minecraft.getInstance().font, 0, 0, 0, ROW, Component.translatable("skysmapexposer.bar.search_biomes")) {
         var covered: (Double, Double) -> Boolean = { _, _ -> false }
         private var drawing = false
 
         init {
             setBordered(false)
-            setHint(Component.literal("Search biomes…"))
+            setHint(Component.translatable("skysmapexposer.bar.search_biomes_2"))
             setMaxLength(40)
         }
 
@@ -400,9 +401,9 @@ object MapBar {
             // Greyed out while it cools down.
             button(graphics, REFRESH, refreshLeft, 0, Session.current != null && MapRefresh.secondsLeft() == 0, overRefresh)
             button(graphics, SET, setLeft, 0, true, overSet)
-            if (idle && overSet) tooltip(graphics, "Settings: servers, BlueMap addresses, sizes, downloads", mouseX, mouseY)
+            if (idle && overSet) tooltip(graphics, Ui.text("skysmapexposer.bar.settings_servers_bluemap_addresses"), mouseX, mouseY)
             else if (idle && overRefresh) tooltip(graphics, MapRefresh.tip(), mouseX, mouseY)
-            else if (idle && overHeader) tooltip(graphics, "Click to fold the bar away or open it. Drag to move it, or under another panel to dock it there.", mouseX, mouseY)
+            else if (idle && overHeader) tooltip(graphics, Ui.text("skysmapexposer.bar.click_fold_bar_away"), mouseX, mouseY)
             if (!open) return
 
             // The switches.
@@ -412,7 +413,7 @@ object MapBar {
                 val hovered = overSwitches && switchAt(mx) === switch
                 button(graphics, switch.label, left, ROW, switch.on(), hovered)
                 if (idle && hovered) {
-                    val state = if (switch.label == "List") "" else if (switch.on()) ": on" else ": off"
+                    val state = if (switch.label == Ui.text("skysmapexposer.bar.list")) "" else if (switch.on()) Ui.text("skysmapexposer.bar.on") else Ui.text("skysmapexposer.bar.off")
                     tooltip(graphics, switch.tip + state, mouseX, mouseY)
                 }
                 left += switchWidth(switch.label) + PAD
@@ -425,13 +426,13 @@ object MapBar {
             if (BiomePicks.any) {
                 val overClear = inside && ly in searchTop until searchTop + ROW && mx >= clearLeft
                 button(graphics, CLEAR, clearLeft, searchTop, false, overClear)
-                if (idle && overClear) tooltip(graphics, "Stop highlighting every biome", mouseX, mouseY)
+                if (idle && overClear) tooltip(graphics, Ui.text("skysmapexposer.bar.stop_highlighting_every_biome"), mouseX, mouseY)
             }
 
             // The biomes, scrolled.
             val rows = shownRows
             if (listed.isEmpty()) {
-                graphics.text(font, if (search.value.isBlank()) "No biomes known yet" else "No biome matches", 3, listTop + 2, OFF, false)
+                graphics.text(font, if (search.value.isBlank()) Ui.text("skysmapexposer.bar.no_biomes_known_yet") else Ui.text("skysmapexposer.bar.no_biome_matches"), 3, listTop + 2, OFF, false)
             }
             for (i in 0 until rows) {
                 val (biome, name) = listed.getOrNull(i + offset) ?: break
@@ -442,7 +443,7 @@ object MapBar {
                 if (colour != null) graphics.fill(3, top + 2, 10, top + 9, colour or 0xFF000000.toInt())
                 else graphics.outline(3, top + 2, 7, 7, 0x80FFFFFF.toInt())
                 graphics.text(font, font.plainSubstrByWidth(name, baseWidth - 18), 14, top + 2, if (colour != null) WHITE else 0xFFD0D0D0.toInt(), false)
-                if (over) tooltip(graphics, (if (colour != null) "Stop highlighting " else "Highlight ") + name + " on the map", mouseX, mouseY)
+                if (over) tooltip(graphics, Ui.text(if (colour != null) "skysmapexposer.bar.stop_highlighting" else "skysmapexposer.bar.highlight", name), mouseX, mouseY)
             }
         }
 
@@ -454,7 +455,7 @@ object MapBar {
                 else -> 0x20FFFFFF
             }
             graphics.fill(left, top + 1, left + switchWidth(label), top + ROW - 1, fill)
-            val lit = on || label == SET || label == CLEAR || label == "List"
+            val lit = on || label == SET || label == CLEAR || label == Ui.text("skysmapexposer.bar.list")
             graphics.text(font, label, left + 2, top + 2, if (lit) WHITE else OFF, false)
         }
 
