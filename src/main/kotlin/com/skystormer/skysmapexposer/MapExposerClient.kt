@@ -135,7 +135,7 @@ object MapExposerClient : ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register { client ->
             if (!hookChecked) {
                 hookChecked = true
-                MapMods.adapter?.checkHooks()
+                MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
                 if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
             }
             client.player?.let { player ->

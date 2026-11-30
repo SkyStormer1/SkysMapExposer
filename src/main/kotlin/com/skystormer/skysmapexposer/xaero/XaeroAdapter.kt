@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.levelKey
@@ -167,13 +168,7 @@ object XaeroAdapter : MapAdapter {
         if (MapMods.xaeroMinimap && !minimapHookInstalled()) {
             Log.warn("This version of Xaero's Minimap is not supported; nothing will be drawn on it")
         }
-        if (!MapExposerClient.injected("xaero.map.gui.GuiMap", "drawBiomeHighlight")) {
-            Log.warn("Could not hook Xaero's map drawing for biome highlights; picking a biome will show nothing")
-        }
         if (!arrowHooked()) Log.warn("Could not hook Xaero's player arrow; it will show on another dimension's map")
-        for ((type, hook, lost) in OPTIONAL_HOOKS) {
-            if (!MapExposerClient.injected(type, hook)) Log.warn("Could not hook Xaero's {}; {}", type.substringAfterLast('.'), lost)
-        }
         if (!elementsHooked()) Log.warn("Could not hook the minimap's elements on Xaero's map; they will show on another dimension's map")
         if (MapMods.xaeroMinimap) {
             // The drawing gate is the one that has to hold; the other is only a shortcut.
@@ -186,16 +181,31 @@ object XaeroAdapter : MapAdapter {
         }
     }
 
-    /** Hooks that may not apply to another Xaero (`require = 0`) and have no line of their own above: where, the hook, and what goes without it. */
-    private val OPTIONAL_HOOKS = listOf(
-        Triple("xaero.map.gui.GuiMap", "panelsFirst", "clicks on the map's panels will also reach Xaero's buttons under them"),
-        Triple("xaero.map.gui.GuiMap", "scrollBar", "the mouse wheel over the map bar will zoom the map instead"),
-        Triple("xaero.map.gui.GuiMap", "addMenuOptions", "this mod's lines will be missing from the map's right-click menu"),
-        Triple("xaero.map.gui.GuiMap", "beforeWidgets", "the other dimension's coordinates and the download line will not show at the top of the map"),
-        Triple("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
-        Triple("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
-        Triple("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
-        Triple("net.minecraft.client.gui.components.ChatComponent", "clickableCoords", "positions written in chat will not be clickable"),
+    /** Hooks that may not apply to another Xaero (`require = 0`) and have no line of their own in [checkHooks] and [status]. */
+    override val optionalHooks: List<OptionalHook> get() = HOOKS + if (MapMods.xaeroMinimap) MINIMAP_HOOKS else emptyList()
+
+    private val MINIMAP_HOOKS = listOf(
+        OptionalHook("xaero.hud.minimap.player.tracker.PlayerTrackerMinimapElementRenderer", "hideTrackerInOtherDimension", "only half of the tracked-player hook applied; they are still hidden, less cheaply"),
+    )
+
+    private val HOOKS = listOf(
+        OptionalHook("xaero.map.gui.GuiMap", "drawBiomeHighlight", "picking a biome will show nothing on the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "panelsLetGo", "letting go of the mouse over a panel will also reach Xaero's map"),
+        OptionalHook("xaero.map.gui.GuiMap", "resetTopLines", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "coordinatesLine", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "biomeLine", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "beforeMenu", "Xaero's right-click menu will be drawn under the map bar's panels"),
+        OptionalHook("xaero.map.gui.GuiMap", "menuOpened", "a group of the right-click menu will not open where the menu was"),
+        OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "quietPage", "opening a page of the right-click menu will click twice"),
+        OptionalHook("net.minecraft.client.gui.screens.Screen", "noHoverUnderPanels", "Xaero's buttons under a panel will light up and show tooltips while the mouse is over the panel"),
+        OptionalHook("xaero.map.region.MapPixel", "skysmapexposer\$light", "terrain files saved from the map will keep full light and no glow"),
+        OptionalHook("xaero.map.gui.GuiMap", "panelsFirst", "clicks on the map's panels will also reach Xaero's buttons under them"),
+        OptionalHook("xaero.map.gui.GuiMap", "scrollBar", "the mouse wheel over the map bar will zoom the map instead"),
+        OptionalHook("xaero.map.gui.GuiMap", "addMenuOptions", "this mod's lines will be missing from the map's right-click menu"),
+        OptionalHook("xaero.map.gui.GuiMap", "beforeWidgets", "the other dimension's coordinates and the download line will not show at the top of the map"),
+        OptionalHook("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
+        OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
     )
 
     private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")

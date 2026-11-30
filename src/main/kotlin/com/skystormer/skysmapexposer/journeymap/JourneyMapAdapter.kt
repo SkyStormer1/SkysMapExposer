@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
@@ -48,42 +49,42 @@ object JourneyMapAdapter : MapAdapter {
     override fun init() = JourneyMapMenus.register()
 
     /**
-     * This mod's optional hooks into JourneyMap and the internals it calls ([missingInternals]),
-     * checked once at start as Xaero's hooks are: whatever is missing is said in the log, and the
-     * internals in `/mapexposer` too.
+     * The hooks into JourneyMap with lines of their own and the internals it calls ([missingInternals]),
+     * checked once at start; whatever is missing is said in the log, and the internals in
+     * `/mapexposer` too. The other optional hooks are [optionalHooks].
      */
     override fun checkHooks() {
         if (!dimensionHooked()) Log.warn("Could not hook JourneyMap's full-screen map; its dimension button will snap back to yours")
         if (!minimapHooked()) Log.warn("Could not hook JourneyMap's map drawing; BlueMap's terrain and the biome tint will not show on its maps")
-        for ((type, hook, lost) in OPTIONAL_HOOKS) {
-            if (!MapExposerClient.injected(type, hook)) Log.warn("Could not hook JourneyMap's {}; {}", type.substringAfterLast('.'), lost)
-        }
         missingInternals.forEach { Log.warn("This JourneyMap has no {}; {}", it.first, it.second) }
     }
 
     /** Hooks that may not apply to another JourneyMap (`require = 0`): where, the hook's name, and what goes without it. */
-    private val OPTIONAL_HOOKS = listOf(
-        Triple("journeymap.client.ui.fullscreen.layer.BlockInfoLayer", "keptBiome", "its line under the mouse will not name the biome of downloaded and shared areas"),
-        Triple("journeymap.client.data.SnapshotBlockDataAccessor", "sharedBiome", "downloaded and shared areas will not have their biomes in its own lookups"),
-        Triple("journeymap.client.ui.component.dropdown.PopupMenu", "barUnderMenu", "the map bar will not show while its right-click menu is open"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "selfOnlyWhereItMeansSomething", "your arrow will show on the End's map, or with the setting off"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "selfInShownDimension", "your arrow on another dimension's map will sit at your own coordinates, not that dimension's"),
-        Triple("journeymap.client.model.map.MapState", "radarOnlyAtHome", "the creatures and players around you will show on another dimension's map"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
-        Triple("journeymap.client.waypoint.ClientWaypointImpl", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
-        Triple("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
-        Triple("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
-        Triple("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
-        Triple("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
-        Triple("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
-        Triple("journeymap.client.cartography.render.TopoRenderer", "otherWorldTop", "the topo map of a toggled dimension will be shaded by your dimension's height"),
-        Triple("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "keepPickedDimension", "changing the map's type will take another dimension's map back to yours"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "chatOfShown", "its Chat Position key on another dimension's map will give your dimension's scale"),
-        Triple("journeymap.client.model.map.MapState", "waypointsOfShown", "another dimension's map will lose its waypoints while you drag it"),
-        Triple("journeymap.client.event.handlers.PopupMenuEventHandler", "madeInShown", "a temporary waypoint made on another dimension's map will go into yours"),
-        Triple("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "madeInShown", "a waypoint made in its editor from another dimension's map will go into yours"),
-        Triple("journeymap.client.command.CmdShareWaypoint", "ctrlShowsOnMap", "Ctrl+click on a position in chat will add it to its pending waypoints instead of showing it"),
+    override val optionalHooks = listOf(
+        OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicStart", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicEnd", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "placeInShown", "a waypoint made where you stand from another dimension's map will take your own place, not that dimension's"),
+        OptionalHook("journeymap.client.ui.fullscreen.layer.BlockInfoLayer", "keptBiome", "its line under the mouse will not name the biome of downloaded and shared areas"),
+        OptionalHook("journeymap.client.data.SnapshotBlockDataAccessor", "sharedBiome", "downloaded and shared areas will not have their biomes in its own lookups"),
+        OptionalHook("journeymap.client.ui.component.dropdown.PopupMenu", "barUnderMenu", "the map bar will not show while its right-click menu is open"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "selfOnlyWhereItMeansSomething", "your arrow will show on the End's map, or with the setting off"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "selfInShownDimension", "your arrow on another dimension's map will sit at your own coordinates, not that dimension's"),
+        OptionalHook("journeymap.client.model.map.MapState", "radarOnlyAtHome", "the creatures and players around you will show on another dimension's map"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
+        OptionalHook("journeymap.client.waypoint.ClientWaypointImpl", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
+        OptionalHook("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
+        OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
+        OptionalHook("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
+        OptionalHook("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
+        OptionalHook("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
+        OptionalHook("journeymap.client.cartography.render.TopoRenderer", "otherWorldTop", "the topo map of a toggled dimension will be shaded by your dimension's height"),
+        OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "keepPickedDimension", "changing the map's type will take another dimension's map back to yours"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "chatOfShown", "its Chat Position key on another dimension's map will give your dimension's scale"),
+        OptionalHook("journeymap.client.model.map.MapState", "waypointsOfShown", "another dimension's map will lose its waypoints while you drag it"),
+        OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "madeInShown", "a temporary waypoint made on another dimension's map will go into yours"),
+        OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "madeInShown", "a waypoint made in its editor from another dimension's map will go into yours"),
+        OptionalHook("journeymap.client.command.CmdShareWaypoint", "ctrlShowsOnMap", "Ctrl+click on a position in chat will add it to its pending waypoints instead of showing it"),
     )
 
     /**

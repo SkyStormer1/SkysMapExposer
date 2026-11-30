@@ -18,7 +18,10 @@ interface MapAdapter {
     /** Once, as the game starts: hooks into the map's own screens and events. */
     fun init()
 
-    /** Once the game is up: logs which of this mod's hooks into the map did not take. */
+    /** Hooks into the map that may not apply to another version of it, checked at start by [OptionalHooks]. */
+    val optionalHooks: List<OptionalHook>
+
+    /** Once the game is up: logs which of this mod's required hooks into the map did not take; the optional ones are [optionalHooks]. */
     fun checkHooks()
 
     fun join()
