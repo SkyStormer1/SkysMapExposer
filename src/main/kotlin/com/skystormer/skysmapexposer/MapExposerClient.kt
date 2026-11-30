@@ -62,11 +62,11 @@ object MapExposerClient : ClientModInitializer {
         val pacer = FramePacer.game
         val mb = 1024 * 1024
         val notes = listOfNotNull(
-            "drawn ${session.tiles.coarser} step(s) coarser to fit".takeIf { session.tiles.coarser > 0 },
-            "budget halved: Java memory is low".takeIf { pacer.heapLow },
-            "map preparing waits: the game is busy".takeIf { pacer.slow },
+            Ui.text("skysmapexposer.chat.drawn_step_coarser_fit", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
+            Ui.text("skysmapexposer.chat.budget_halved_java_memory").takeIf { pacer.heapLow },
+            Ui.text("skysmapexposer.chat.map_preparing_waits_game").takeIf { pacer.slow },
         )
-        return "Texture memory ${session.tiles.heldBytes / mb} / ${pacer.budgetBytes() / mb} MB" + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
+        return Ui.text("skysmapexposer.chat.texture_memory_mb", session.tiles.heldBytes / mb, pacer.budgetBytes() / mb) + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
     }
 
     /** Whether dropping map files onto the game window reaches [TerrainFiles] (`MouseHandlerMixin`). */
@@ -142,7 +142,7 @@ object MapExposerClient : ClientModInitializer {
                 Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
                 if (!noMapSaid && !MapMods.any) {
                     noMapSaid = true
-                    player.sendSystemMessage(Component.literal("§eSky's Map Exposer has no map to show anything on: install Xaero's World Map or JourneyMap"))
+                    player.sendSystemMessage(Component.translatable("skysmapexposer.chat.eskys_map_exposer_has"))
                 }
             }
             MapMods.adapter?.tick(client, Session.current)

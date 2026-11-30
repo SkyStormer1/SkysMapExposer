@@ -20,10 +20,10 @@ object SetupPrompt {
         val key = Config.normalise(address)
         if (key in Config.setupDeclined || !told.add(key)) return
         Minecraft.getInstance().player?.sendSystemMessage(
-            Component.literal("§7[Map Exposer]§r $address isn't set up. If it has a BlueMap, add its address and your map fills in from it.  ")
-                .append(ChatButton.of("[Set up]", "/mapexposer setup", "Opens the settings on a new entry for $address: type its BlueMap address and the maps are found."))
+            Component.translatable("skysmapexposer.chat.7_map_exposer_r", address)
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.set_up"), "/mapexposer setup", Ui.text("skysmapexposer.chat.opens_settings_on_new", address)))
                 .append(Component.literal(" "))
-                .append(ChatButton.of("[Not this server]", "/mapexposer setup off", "Stops this line for $address. The settings can still add it."))
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.not_this_server"), "/mapexposer setup off", Ui.text("skysmapexposer.chat.stops_this_line_for", address)))
         )
     }
 
@@ -36,10 +36,10 @@ object SetupPrompt {
 
     /** `/mapexposer setup off`: no more "isn't set up" line for the server you are on. */
     fun decline(): String {
-        if (Minecraft.getInstance().hasSingleplayerServer()) return "There is no set-up line in single player"
-        val address = MapExposerClient.addressOf(Minecraft.getInstance()) ?: return "Not on a server"
+        if (Minecraft.getInstance().hasSingleplayerServer()) return Ui.text("skysmapexposer.chat.there_no_set_up")
+        val address = MapExposerClient.addressOf(Minecraft.getInstance()) ?: return Ui.text("skysmapexposer.chat.not_on_server_2")
         Config.setupDeclined.add(Config.normalise(address))
         Config.save()
-        return "No more set-up line for $address"
+        return Ui.text("skysmapexposer.chat.no_more_set_up", address)
     }
 }

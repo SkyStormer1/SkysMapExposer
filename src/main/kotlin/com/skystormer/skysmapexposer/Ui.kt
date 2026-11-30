@@ -68,9 +68,9 @@ object Ui {
     /** "Overworld", "Nether", "End", or the id without `minecraft:` for any other dimension. */
     fun dimensionName(dimension: String?): String? = when (dimension) {
         null -> null
-        Config.OVERWORLD -> "Overworld"
-        Config.NETHER -> "Nether"
-        Config.END -> "End"
+        Config.OVERWORLD -> Ui.text("skysmapexposer.dimension.overworld")
+        Config.NETHER -> Ui.text("skysmapexposer.dimension.nether")
+        Config.END -> Ui.text("skysmapexposer.dimension.end")
         else -> dimension.removePrefix("minecraft:")
     }
 
@@ -89,10 +89,10 @@ object Ui {
         val text = ChatCoords.format(name, x, y, z, where)
         try {
             Minecraft.getInstance().keyboardHandler.setClipboard(text)
-            say("Copied ${name?.let { "$it, " } ?: ""}$x, ${y ?: "~"}, $z in the ${dimensionName(where)}: paste it in chat to share")
+            say(Ui.text("skysmapexposer.chat.copied_in_paste_in", name?.let { "$it, " } ?: "", x, y ?: "~", z, dimensionName(where)))
         } catch (e: Throwable) {
             Log.error("Could not copy $text to the clipboard", e)
-            say("Could not copy $text to the clipboard")
+            say(Ui.text("skysmapexposer.chat.could_not_copy_clipboard", text))
         }
     }
 }

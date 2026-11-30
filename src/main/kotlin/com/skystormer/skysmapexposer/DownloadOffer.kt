@@ -20,25 +20,25 @@ object DownloadOffer {
      * Asks in chat what to download, after a right-click at block ([x], [z]): [picked], the chunks
      * dragged over, when there are any, else the 512-block region there ([region] says which); or everything.
      */
-    fun offer(x: Int, z: Int, picked: ShareFormat.Area?, region: String = "the 512-block region you clicked") {
+    fun offer(x: Int, z: Int, picked: ShareFormat.Area?, region: String = Ui.text("skysmapexposer.chat.512_block_region_you")) {
         Ui.open(null)
         val here = if (picked != null) {
             val blocks = "${picked.left * 16} ${picked.top * 16} ${picked.right * 16 + 15} ${picked.bottom * 16 + 15}"
-            val size = "the ${picked.width} × ${picked.height} chunks you picked"
-            ChatButton.of("[Picked area, unexplored]", "/mapexposer download area $blocks", "Only where your map has nothing, in $size.")
+            val size = Ui.text("skysmapexposer.chat.chunks_you_picked", picked.width, picked.height)
+            ChatButton.of(Ui.text("skysmapexposer.chat.picked_area_unexplored"), "/mapexposer download area $blocks", Ui.text("skysmapexposer.chat.only_where_your_map", size))
                 .copy().append(" ")
-                .append(ChatButton.of("[Picked area]", "/mapexposer download area $blocks all", "All of $size, over your own map too."))
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.picked_area"), "/mapexposer download area $blocks all", Ui.text("skysmapexposer.chat.all_over_your_own", size)))
         } else {
-            ChatButton.of("[This region, unexplored]", "/mapexposer download region $x $z", "Only where your map has nothing, in $region.")
+            ChatButton.of(Ui.text("skysmapexposer.chat.this_region_unexplored"), "/mapexposer download region $x $z", Ui.text("skysmapexposer.chat.only_where_your_map", region))
                 .copy().append(" ")
-                .append(ChatButton.of("[This region]", "/mapexposer download region $x $z all", "All of $region, over your own map too."))
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.this_region"), "/mapexposer download region $x $z all", Ui.text("skysmapexposer.chat.all_over_your_own", region)))
         }
-        val message = Component.literal("Download BlueMap into your map, backing up each region first: ")
+        val message = Component.translatable("skysmapexposer.chat.download_bluemap_into_your")
             .append(here)
             .append(" ")
-            .append(ChatButton.of("[Everything, unexplored]", "/mapexposer download unexplored", "Only where your map has nothing, everywhere BlueMap has the map."))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", Ui.text("skysmapexposer.chat.only_where_your_map_2")))
             .append(" ")
-            .append(ChatButton.of("[Everything]", "/mapexposer download all", "Everywhere BlueMap has the map, over your own map too."))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "/mapexposer download all", Ui.text("skysmapexposer.chat.everywhere_bluemap_has_map")))
         Minecraft.getInstance().player?.sendSystemMessage(message)
     }
 
@@ -48,7 +48,7 @@ object DownloadOffer {
      */
     fun command(): LiteralArgumentBuilder<FabricClientCommandSource> {
         fun start(context: CommandContext<FabricClientCommandSource>, unexploredOnly: Boolean, area: ShareFormat.Area?): Int =
-            Ui.reply(context, MapMods.adapter?.download(unexploredOnly, area) ?: "No map mod to download into")
+            Ui.reply(context, MapMods.adapter?.download(unexploredOnly, area) ?: Ui.text("skysmapexposer.chat.no_map_mod_download"))
         return ClientCommands.literal("download")
             .then(ClientCommands.literal("all").executes { start(it, false, null) })
             .then(ClientCommands.literal("unexplored").executes { start(it, true, null) })
@@ -67,7 +67,7 @@ object DownloadOffer {
                             .executes { start(it, true, SharedTerrain.areaOf(it)) }
                             .then(ClientCommands.literal("all").executes { start(it, false, SharedTerrain.areaOf(it)) }))))))
             .then(ClientCommands.literal("cancel").executes {
-                Ui.reply(it, if (MapMods.adapter?.cancelDownload() == true) "Stopping after the region it is on" else "Nothing is being written into your map")
+                Ui.reply(it, if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.chat.stopping_after_region_on") else Ui.text("skysmapexposer.chat.nothing_being_written_into"))
             })
     }
 

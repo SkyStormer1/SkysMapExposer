@@ -96,9 +96,9 @@ object BlueMapDownload {
         /** Only chunks you have never mapped are written; the rest of your map is left as it is. */
         val unexploredOnly: Boolean,
         /** "Download from BlueMap", or what else is being written, for the messages. */
-        title: String = "Download from BlueMap",
-        val doing: String = "Downloading from BlueMap",
-        val source: String = "BlueMap",
+        title: String = Ui.text("skysmapexposer.download.download_from_bluemap"),
+        val doing: String = Ui.text("skysmapexposer.download.downloading_from_bluemap"),
+        val source: String = Ui.text("skysmapexposer.download.bluemap"),
         capacity: Int = 2,
         /** Xaero's cave layer written into: the surface, except for a shared map read from a cave layer. */
         val layer: Int = MapLayers.SURFACE,
@@ -142,17 +142,17 @@ object BlueMapDownload {
      * mapped. Returns what to tell the player.
      */
     fun start(area: BlockArea?, unexploredOnly: Boolean = false): String {
-        if (running) return "A download from BlueMap is already running"
+        if (running) return Ui.text("skysmapexposer.download.download_from_bluemap_already")
         if (Minecraft.getInstance().hasSingleplayerServer()) return SINGLE_PLAYER
-        val session = Session.current ?: return "This server has no BlueMap set up"
+        val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
-            ?: return "Xaero's world map is not ready yet; open it once and try again"
-        val dimension = processor.mapWorld?.currentDimension ?: return "Xaero has no dimension open"
-        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return "Xaero's dimension has no id"
+            ?: return Ui.text("skysmapexposer.download.xaeros_world_map_not")
+        val dimension = processor.mapWorld?.currentDimension ?: return Ui.text("skysmapexposer.download.xaero_has_no_dimension")
+        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return Ui.text("skysmapexposer.download.xaeros_dimension_has_no")
         val mapId = session.server.markersFor(dimensionId)
-            ?: return "No BlueMap map is set for the ${Ui.dimensionName(dimensionId)}; add one in the settings"
-        val multiworld = dimension.currentMultiworld ?: return "Xaero has not chosen a map folder for this dimension yet"
-        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return "Xaero has not chosen a map folder for this dimension yet"
+            ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimensionId))
+        val multiworld = dimension.currentMultiworld ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
+        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
         // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
         val (into, note) = MapLayers.downloadLayer(processor.currentCaveLayer, XaeroWriter.hasCeiling(dimensionId), XaeroWriter.viewOf(mapId))
         val layer = into ?: return note!!
@@ -163,10 +163,10 @@ object BlueMapDownload {
         find(started)
         Log.info(
             "Download from BlueMap map '{}' into the {} started: {}{}", mapId, started.name,
-            area?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has",
+            area?.let { Ui.text("skysmapexposer.download.blocks", it.minX, it.minZ, it.maxX, it.maxZ) } ?: "everything BlueMap has",
             if (unexploredOnly) " (unexplored chunks only)" else "",
         )
-        return "Downloading from BlueMap…" + (note?.let { " ($it)" } ?: "")
+        return Ui.text("skysmapexposer.download.downloading_from_bluemap_2", note?.let { " ($it)" } ?: "")
     }
 
     /**
@@ -179,8 +179,8 @@ object BlueMapDownload {
         afterword: () -> String = { "" },
     ): String =
         if (Minecraft.getInstance().hasSingleplayerServer()) SINGLE_PLAYER
-        else startLocal(regions, dimensionId, layer, unexploredOnly, "Adding $from's map", "Adding $from's map", "$from's map", afterword, null)
-            ?.let { "Adding $from's map…" }
+        else startLocal(regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), afterword, null)
+            ?.let { Ui.text("skysmapexposer.download.adding_map_2", from) }
             ?: lastRefusal
 
     /** Why [startLocal] last said no. */
@@ -204,11 +204,11 @@ object BlueMapDownload {
         summary: ((XaeroWriter.Tally) -> String)?,
     ): String? {
         fun no(why: String): String? = null.also { lastRefusal = why }
-        if (running) return no("Something is already being written into your map; try again when it has finished")
+        if (running) return no(Ui.text("skysmapexposer.download.something_already_being_written"))
         val (shown, why) = XaeroWriter.shown()
         shown ?: return no(why!!)
         val name = Ui.dimensionName(dimensionId) ?: dimensionId
-        if (shown.dimensionId != dimensionId) return no("That map is of the $name; switch the world map to the $name and try again")
+        if (shown.dimensionId != dimensionId) return no(Ui.text("skysmapexposer.download.that_map_switch_world", name, name))
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             title = title, doing = doing, source = source, capacity = Int.MAX_VALUE,
@@ -261,15 +261,15 @@ object BlueMapDownload {
             job.blueMap?.close()
             if (job.cancelled && job.phase == Phase.FINDING) {
                 job.phase = Phase.CANCELLED
-                job.message = "Download from BlueMap cancelled before anything was written"
+                job.message = Ui.text("skysmapexposer.download.download_from_bluemap_cancelled")
                 job.endedAt = System.currentTimeMillis()
             }
         },
     ) {
-        job.message = "Asking BlueMap what it has…"
+        job.message = Ui.text("skysmapexposer.download.asking_bluemap_what_has")
         val found = job.findOnBlueMap(job.blueMap!!, job.mapId!!, job.area) ?: return@findOff
         job.total = found.regions.size
-        if (found.regions.isEmpty()) return@findOff fail(job, "BlueMap has nothing there to download")
+        if (found.regions.isEmpty()) return@findOff fail(job, Ui.text("skysmapexposer.download.bluemap_has_nothing_there"))
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
         job.phase = Phase.WRITING
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
@@ -355,12 +355,11 @@ object BlueMapDownload {
         if (finished || (job.cancelled && job.active == null)) {
             job.phase = Phase.FINISHING
             if (job.saving.isEmpty()) end(job)
-            else job.message = "${job.title}: waiting for Xaero to save the last ${job.saving.size} region(s)…"
+            else job.message = Ui.text("skysmapexposer.download.waiting_for_xaero_save", job.title, job.saving.size)
         } else if (job.active?.backedUp == false) {
-            job.message = "${job.doing}: having Xaero save region ${job.done.get() + 1} of ${job.total} before copying it aside…"
+            job.message = Ui.text("skysmapexposer.download.having_xaero_save_region", job.doing, job.done.get() + 1, job.total)
         } else {
-            job.message = "${job.doing}: region ${job.done.get() + 1} of ${job.total} " +
-                "(${job.tally.newChunks + job.tally.replacedChunks} chunks so far)"
+            job.message = Ui.text("skysmapexposer.download.region_chunks_so_far", job.doing, job.done.get() + 1, job.total, job.tally.newChunks + job.tally.replacedChunks)
         }
         // Away from the map, the action bar says how it is going.
         job.sayProgress(job.message)
@@ -403,13 +402,13 @@ object BlueMapDownload {
         // Nether and back), so the one the job started with may no longer be the one it shows.
         val dimension = processor.mapWorld?.currentDimension
         if (dimension == null || dimension.dimId?.identifier()?.toString() != job.dimensionId) {
-            return "${job.title} paused: switch the world map back to the ${job.name} to carry on"
+            return Ui.text("skysmapexposer.download.paused_switch_world_map", job.title, job.name)
         }
         // On a server with several worlds behind a proxy, Xaero can switch map folders (its
         // multiworld) within the same dimension; the job's regions are in the folder it started in.
         val base = dimension.currentMultiworld?.let { dimension.mainFolderPath?.resolve(it) }
         if (base == null || !job.folder.startsWith(base)) {
-            return "${job.title} paused: Xaero is showing another map folder of the ${job.name}; switch back to the one it started in to carry on"
+            return Ui.text("skysmapexposer.download.paused_xaero_showing_another", job.title, job.name)
         }
         return null
     }
@@ -446,7 +445,7 @@ object BlueMapDownload {
                     Log.info("Download: Xaero has not loaded region {}_{} yet; trying it again at the end", pending.regionX, pending.regionZ)
                     return
                 }
-                job.skipped.add(pending.regionX, pending.regionZ, "${SkippedRegions.NOT_LOADED} in ${LOAD_WAIT / 1000} s")
+                job.skipped.add(pending.regionX, pending.regionZ, Ui.text("skysmapexposer.download.in", SkippedRegions.NOT_LOADED, LOAD_WAIT / 1000))
                 job.done.incrementAndGet()
                 job.active = null
                 Log.warn("Download: Xaero did not load region {}_{} within {} s; skipped it", pending.regionX, pending.regionZ, LOAD_WAIT / 1000)
@@ -503,14 +502,14 @@ object BlueMapDownload {
         job.probing.clear()
         val chunks = t.newChunks + t.replacedChunks
         val took = job.took()
-        val head = if (job.cancelled) "${job.title} stopped after $took" else if (job.session == null) "${job.title}: done in $took" else "Downloaded from BlueMap in $took"
+        val head = if (job.cancelled) Ui.text("skysmapexposer.download.stopped_after", job.title, took) else if (job.session == null) Ui.text("skysmapexposer.download.done_in", job.title, took) else Ui.text("skysmapexposer.download.downloaded_from_bluemap_in", took)
         val skipped = job.skipped.size
-        val skippedNote = if (skipped > 0) ", $skipped region${if (skipped == 1) "" else "s"} skipped (see chat)" else ""
+        val skippedNote = if (skipped > 0) Ui.plural("skysmapexposer.download.skipped_note", skipped) else ""
         job.message = when {
-            job.error != null -> "${job.error} Written before it stopped: $chunks chunks."
+            job.error != null -> Ui.text("skysmapexposer.download.written_before_stopped_chunks", job.error, chunks)
             job.summary != null -> (if (job.cancelled) "$head: " else "") + job.summary.invoke(t) + skippedNote
-            chunks == 0 && !job.cancelled -> "${job.source} had nothing new there: your map already matches it" + skippedNote
-            else -> "$head: $chunks chunks (${t.newChunks} new, ${t.replacedChunks} updated)$skippedNote"
+            chunks == 0 && !job.cancelled -> Ui.text("skysmapexposer.download.had_nothing_new_there", job.source, skippedNote)
+            else -> Ui.text("skysmapexposer.download.chunks_new_updated", head, chunks, t.newChunks, t.replacedChunks, skippedNote)
         } + job.afterword()
         Log.info(
             "{} finished{} in {}: {} new chunks, {} updated, {} pixels written, {} of yours kept as they matched, " +
@@ -538,8 +537,7 @@ object BlueMapDownload {
      * of 1,024 downloaded chunks saved as 4 after a second download into it). The overlay still
      * draws BlueMap's terrain there; JourneyMap keeps downloads in single player too.
      */
-    private const val SINGLE_PLAYER = "Downloads and shared maps go into Xaero's map only on a server: in single player Xaero " +
-        "rebuilds its map from your world's save and drops them. BlueMap's terrain still shows on the map while Terrain is on."
+    private val SINGLE_PLAYER get() = Ui.text("skysmapexposer.download.downloads_shared_maps_go")
     /** Regions looked at ahead of the one whose tiles are being fetched, and at once on the client thread. */
     private const val PROBE_AHEAD = 4
     private const val PROBES_AT_ONCE = 2

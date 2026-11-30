@@ -152,12 +152,12 @@ object PlayerPings {
 
     /** Pings block ([x], [z]) of [dimension]; [y] is a guess from what is loaded unless given. Returns what to tell the player. */
     fun send(dimension: String, x: Int, z: Int, y: Int): String {
-        val me = Minecraft.getInstance().player ?: return "Not in a world"
+        val me = Minecraft.getInstance().player ?: return Ui.text("skysmapexposer.chat.not_in_world")
         val to = recipients()
-        if (to.isEmpty()) return "Nobody you ping is online; pick who with Ping in the player list or /mapexposer pingto add <player>"
-        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return "Still sending your last ping"
+        if (to.isEmpty()) return Ui.text("skysmapexposer.chat.nobody_you_ping_online")
+        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return Ui.text("skysmapexposer.chat.still_sending_your_last")
         show(me.gameProfile.name(), me.uuid, dimension, x, y, z)
-        return "Pinged ${to.joinToString()}"
+        return Ui.text("skysmapexposer.chat.pinged", to.joinToString())
     }
 
     /**
@@ -168,7 +168,7 @@ object PlayerPings {
      */
     fun sendLookedAt(byKey: Boolean = true): String? {
         val minecraft = Minecraft.getInstance()
-        val me = minecraft.player ?: return "Not in a world"
+        val me = minecraft.player ?: return Ui.text("skysmapexposer.chat.not_in_world")
         if (byKey && Config.pingDoublePressNear && pickableInReach(minecraft, me)) {
             val now = Util.getMillis()
             val second = now - lastNearPress <= DOUBLE_PRESS_MILLIS
@@ -176,7 +176,7 @@ object PlayerPings {
             if (!second) return null
         }
         val hit = me.pick(KEY_REACH, 1f, false)
-        if (hit.type != HitResult.Type.BLOCK) return "Nothing to ping there; look at a block"
+        if (hit.type != HitResult.Type.BLOCK) return Ui.text("skysmapexposer.chat.nothing_ping_there_look")
         val pos = (hit as BlockHitResult).blockPos
         return send(me.level().dimension().identifier().toString(), pos.x, pos.z, pos.y)
     }
@@ -234,7 +234,7 @@ object PlayerPings {
             }
             Minecraft.getInstance().execute { Ui.say(send(dimension, x, z, y ?: guessedY(dimension))) }
         }
-        return "Finding the height there on BlueMap…"
+        return Ui.text("skysmapexposer.chat.finding_height_there_on")
     }
 
     /** BlueMap's ground height at block ([x], [z]) of map [mapId], from its finest tile; null where it has nothing. Off the client thread. */
@@ -290,14 +290,14 @@ object PlayerPings {
         val minecraft = Minecraft.getInstance()
         if (ping.verified && Config.pingSound) minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f))
         val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
-        val unverified = if (ping.verified) "" else " §7(unverified)§r"
+        val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.7_unverified_r")
         val id = ChatShare.offerWaypoints(
             ping.from, ping.dimensionId,
-            listOf(ShareFormat.SharedWaypoint("Ping ${ping.from}".take(SHARE_NAME_LIMIT), ping.from.take(1), ping.x, ping.y + 1, ping.z, true, 0)),
+            listOf(ShareFormat.SharedWaypoint(Ui.text("skysmapexposer.chat.ping", ping.from).take(SHARE_NAME_LIMIT), ping.from.take(1), ping.x, ping.y + 1, ping.z, true, 0)),
         )
         minecraft.player?.sendSystemMessage(
-            Component.literal("§b${ping.from}§r$unverified pinged ${ping.x}, ${ping.y}, ${ping.z} in the $name  ")
-                .append(ChatButton.of("[Add waypoint]", "/mapexposer shared $id waypoints", "Keeps this spot as a waypoint; the ping itself is about to go."))
+            Component.translatable("skysmapexposer.chat.b_r_pinged_in", ping.from, unverified, ping.x, ping.y, ping.z, name)
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoint"), "/mapexposer shared $id waypoints", Ui.text("skysmapexposer.chat.keeps_this_spot_as")))
         )
     }
 }

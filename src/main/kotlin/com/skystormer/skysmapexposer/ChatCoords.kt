@@ -110,11 +110,11 @@ object ChatCoords {
             else -> ChatFormatting.GREEN
         }
         fun hover(action: String) = Component.empty()
-            .append(Component.literal(position.name ?: "Position").withStyle(ChatFormatting.BOLD))
-            .append(Component.literal("\n${position.x}, ${position.y}, ${position.z} in the $dimension").withStyle(ChatFormatting.GRAY))
+            .append(Component.literal(position.name ?: Ui.text("skysmapexposer.chat.position")).withStyle(ChatFormatting.BOLD))
+            .append(Component.translatable("skysmapexposer.chat.in", position.x, position.y, position.z, dimension).withStyle(ChatFormatting.GRAY))
             .append(Component.literal("\n\n$action").withStyle(ChatFormatting.YELLOW))
         val line = Component.empty().withStyle {
-            it.withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id")).withHoverEvent(HoverEvent.ShowText(hover("Click to show on the world map")))
+            it.withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id")).withHoverEvent(HoverEvent.ShowText(hover(Ui.text("skysmapexposer.chat.click_show_on_world"))))
         }
             .append(Component.literal("◆ ").withStyle(colour))
         position.name?.let { line.append(Component.literal("$it ").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD)) }
@@ -122,7 +122,7 @@ object ChatCoords {
             .append(Component.literal(" $dimension").withStyle(ChatFormatting.GRAY))
         val save = Component.literal(" [+]").withStyle {
             it.withColor(ChatFormatting.GREEN).withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id save"))
-                .withHoverEvent(HoverEvent.ShowText(hover("Click to save as a waypoint")))
+                .withHoverEvent(HoverEvent.ShowText(hover(Ui.text("skysmapexposer.chat.click_save_as_waypoint"))))
         }
         return Component.empty().append(line).append(save)
     }
@@ -141,8 +141,8 @@ object ChatCoords {
      * saved as a waypoint. What to tell you.
      */
     fun clicked(id: Int, save: Boolean): String? {
-        val position = offered[id] ?: return "That position is from an earlier game; ask for it again"
-        val adapter = MapMods.adapter ?: return "No map mod to put it on"
+        val position = offered[id] ?: return Ui.text("skysmapexposer.chat.that_position_from_earlier")
+        val adapter = MapMods.adapter ?: return Ui.text("skysmapexposer.chat.no_map_mod_put")
         if (!save) {
             // The game puts the chat screen back once a command clicked in it has run, which closed
             // the map opened from it at once: opened on the next tick instead ([tick]).
@@ -154,8 +154,8 @@ object ChatCoords {
         val said = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
         val where = Ui.dimensionName(position.dimension) ?: position.dimension
         return when {
-            said.startsWith("Added") -> "Saved \"$name\" as a waypoint in the $where"
-            said.startsWith("You already have") -> "You already have \"$name\" as a waypoint in the $where"
+            said.startsWith(Ui.text("skysmapexposer.chat.added_prefix")) -> Ui.text("skysmapexposer.chat.saved_as_waypoint_in", name, where)
+            said.startsWith(Ui.text("skysmapexposer.chat.already_prefix")) -> Ui.text("skysmapexposer.chat.you_already_have_as", name, where)
             else -> said
         }
     }
@@ -176,7 +176,7 @@ object ChatCoords {
         // the player list a Go to there came from.
         if (Minecraft.getInstance().gui.screen() is net.minecraft.client.gui.screens.ChatScreen) Ui.open(null)
         val shown = MapMods.adapter?.goTo(position.dimension, position.x, position.z, null, null) ?: false
-        if (!shown) Ui.say("The map can't show that just now")
+        if (!shown) Ui.say(Ui.text("skysmapexposer.chat.map_cant_show_that"))
     }
 
     /**

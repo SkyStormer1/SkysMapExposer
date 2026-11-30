@@ -99,7 +99,7 @@ object ClearRules {
         /** Whether chunk (x, z) goes. */
         val clears: (Int, Int) -> Boolean,
         /** What to say when no region may hold any. */
-        val nothing: String = "Nothing to clear: you have no $what",
+        val nothing: String = Ui.text("skysmapexposer.chat.nothing_clear_you_have", what),
         /** For a border, which shape is used and how big it is, so the preview shows what it goes by. */
         val shape: String? = null,
     )
@@ -110,8 +110,8 @@ object ClearRules {
      */
     fun of(kind: Kind, box: MapBorder.Box?, dimensionId: String, name: String, age: () -> MapAge?): Pair<Rule?, String?> = when (kind) {
         Kind.OLD_SEASON -> {
-            val dates = age() ?: return null to "No season start is set for the $name; /mapexposer season set <yyyy-MM-dd HH:mm> sets it"
-            Rule("$name map from before ${Seasons.format(dates.seasonStart)}", dates::mayHoldOld, dates::isOld) to null
+            val dates = age() ?: return null to Ui.text("skysmapexposer.chat.no_season_start_set", name)
+            Rule(Ui.text("skysmapexposer.chat.map_from_before", name, Seasons.format(dates.seasonStart)), dates::mayHoldOld, dates::isOld) to null
         }
         Kind.BORDER -> {
             val (shape, why) = MapBorder.border(box, dimensionId, name)
@@ -137,8 +137,8 @@ object ClearRules {
     fun mismatch(dimensionId: String, layer: Int, shownDimension: String, shownLayer: Int, nameOf: (String) -> String): String? {
         val name = nameOf(dimensionId)
         return when {
-            dimensionId != shownDimension -> "This clear is for the $name; switch the map there and click again."
-            layer != shownLayer -> "This clear is for ${SharedTerrain.layerName(layer)} of the $name, but the map shows ${SharedTerrain.layerName(shownLayer)}; switch back and click again."
+            dimensionId != shownDimension -> Ui.text("skysmapexposer.chat.this_clear_for_switch", name)
+            layer != shownLayer -> Ui.text("skysmapexposer.chat.this_clear_for_but", SharedTerrain.layerName(layer), name, SharedTerrain.layerName(shownLayer))
             else -> null
         }
     }
@@ -160,11 +160,11 @@ object ClearRules {
         }
         fun confirm(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) =
             ClientCommands.literal("confirm")
-                .executes { Ui.reply(it, MapMods.adapter?.clear(kind, box(it), null) ?: "No map mod") }
+                .executes { Ui.reply(it, MapMods.adapter?.clear(kind, box(it), null) ?: Ui.text("skysmapexposer.chat.no_map_mod")) }
                 .then(ClientCommands.argument("dimension", StringArgumentType.string())
                     .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).executes {
                         val previewed = StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer")
-                        Ui.reply(it, MapMods.adapter?.clear(kind, box(it), previewed) ?: "No map mod")
+                        Ui.reply(it, MapMods.adapter?.clear(kind, box(it), previewed) ?: Ui.text("skysmapexposer.chat.no_map_mod"))
                     }))
         val clear = ClientCommands.literal("clear")
         for (kind in Kind.entries) {

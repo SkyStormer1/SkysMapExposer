@@ -14,7 +14,7 @@ import net.minecraft.network.chat.Component
  */
 object CaveNotice {
 
-    const val LINE = "No BlueMap terrain in cave mode: BlueMap only has the surface"
+    val LINE get() = Ui.text("skysmapexposer.chat.cave_line")
 
     /** How long [line] stays up after the map last showed caves; long enough to bridge a missed frame. */
     private const val LINE_MILLIS = 1_500L
@@ -47,10 +47,10 @@ object CaveNotice {
         if (!Config.caveNotice) return
         val name = Ui.dimensionName(dimension) ?: dimension
         player.sendSystemMessage(
-            Component.literal("§7[Map Exposer]§r BlueMap's terrain only shows on the surface map, and your full-screen map of the $name was in cave mode.  ")
-                .append(ChatButton.of("[Show the surface]", "/mapexposer surface $dimension", "Switches the full-screen map's cave mode off for the $name, so BlueMap's terrain shows. Your map's own cave button turns it back on."))
+            Component.translatable("skysmapexposer.chat.7_map_exposer_r_2", name)
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.show_surface"), "/mapexposer surface $dimension", Ui.text("skysmapexposer.chat.switches_full_screen_maps", name)))
                 .append(Component.literal(" "))
-                .append(ChatButton.of("[Don't tell me again]", "/mapexposer cavenotice off", "The line at the top of the map still says why while it shows caves."))
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.dont_tell_me_again"), "/mapexposer cavenotice off", Ui.text("skysmapexposer.chat.line_at_top_map")))
         )
     }
 

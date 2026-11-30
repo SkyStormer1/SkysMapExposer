@@ -52,7 +52,7 @@ open class RegionJob<T>(
     @Volatile var alreadyMapped = 0
 
     /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
-    fun fetchNote(): String = onBlueMap?.let { "; $alreadyMapped regions already mapped everywhere, ${it.fetched.get()} BlueMap tiles fetched" } ?: ""
+    fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
 
     /** [regions] in order of distance from where you were when it started, nearest first. */
     fun nearestFirst(regions: Collection<Pair<Int, Int>>): List<Pair<Int, Int>> = regions.sortedBy { (rx, rz) ->
@@ -79,7 +79,7 @@ open class RegionJob<T>(
             if (cancelled) Log.info("{} stopped part way: {}", title, e.toString())
             else {
                 Log.error("$title failed", e)
-                failed("$title stopped: ${e.message ?: e.javaClass.simpleName}. The log says more.")
+                failed(Ui.text("skysmapexposer.chat.stopped_log_says_more", title, e.message ?: e.javaClass.simpleName))
             }
         } finally {
             finding = false
@@ -205,7 +205,7 @@ open class RegionJob<T>(
         if (count > 0) {
             line.append("\n" + skipped.summary() + "  ")
             if (count > SkippedRegions.SHOWN) {
-                line.append(ChatButton.of("[List all $count]", "/mapexposer skipped", skipped.all().take(40).joinToString("\n")))
+                line.append(ChatButton.of(Ui.text("skysmapexposer.chat.list_all", count), "/mapexposer skipped", skipped.all().take(40).joinToString("\n")))
                 line.append("  ")
             }
         }
