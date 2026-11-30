@@ -61,17 +61,17 @@ object MapMenus {
             val ours = ArrayList<Pair<String, RightClickOption>>()
             ours += "copy" to option("Copy coordinates", 0, target) { Ui.copy(x, y, z, where) }
             ours += "save" to saveOption(target, selection)
-            ours += "sharewp" to waypointsOption(0, target)
-            if (where != null) ours += "ping" to pingOption(0, target, x, y, z, where)
+            ours += "sharewp" to waypointsOption(target)
+            if (where != null) ours += "ping" to pingOption(target, x, y, z, where)
             if (where != null) counterpartOption(target, x, z, where)?.let { ours += "counter" to it }
             // The list reads BlueMap, so it is only worth offering on a server that has one.
             if (Session.current != null) {
                 ours += "players" to option("Players…", 0, target) { parent -> Ui.open(PlayerListScreen(parent)) }
-                if (selection != null) ours += "download" to downloadOption(0, target, x, z, selection)
-                ours += "season" to clearOption(0, target, ClearRules.Kind.OLD_SEASON, "Clear old season…",
+                if (selection != null) ours += "download" to downloadOption(target, x, z, selection)
+                ours += "season" to clearOption(target, ClearRules.Kind.OLD_SEASON, "Clear old season…",
                     "Takes your map from before the season began (/mapexposer season) off this dimension's map. Asks first; each region is copied aside.")
             }
-            ours += "border" to clearOption(0, target, ClearRules.Kind.BORDER, "Clear past border…",
+            ours += "border" to clearOption(target, ClearRules.Kind.BORDER, "Clear past border…",
                 "Takes your map beyond the world border off this dimension's map. Asks first; each region is copied aside.")
             // On the end for now: the menu is put in your layout as Xaero opens it, once every mod has added its rows.
             XaeroMenus.prepare(ours, selection) { Ui.copy(x, y, z, where) }
@@ -83,13 +83,13 @@ object MapMenus {
      * "Clear …": closes the map and asks in chat, where the button to go ahead is. Nothing is
      * taken off the map from here.
      */
-    private fun clearOption(index: Int, target: IRightClickableElement, kind: ClearRules.Kind, name: String, tip: String): RightClickOption {
+    private fun clearOption(target: IRightClickableElement, kind: ClearRules.Kind, name: String, tip: String): RightClickOption {
         val busy = BlueMapDownload.running
         val tooltip = listOf(
             Component.literal(name.removeSuffix("…")),
             Component.literal(if (busy) "§7Something is already being written into your map." else "§7$tip"),
         )
-        return MenuTooltips.Option(name, index, target, tooltip) {
+        return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
             Minecraft.getInstance().player?.sendSystemMessage(MapClear.preview(kind))
         }.also { it.setActive(!busy) }
@@ -106,7 +106,7 @@ object MapMenus {
             Component.literal("Temporary waypoint in the $other"),
             Component.literal("§7" + WaypointRules.counterpartTip(x, z, dimension)),
         )
-        return MenuTooltips.Option("$other temp waypoint", 0, target, tooltip) { Waypoints.setCounterpart(x, z, dimension) }
+        return MenuTooltips.Option("$other temp waypoint", target, tooltip) { Waypoints.setCounterpart(x, z, dimension) }
             .also { it.setActive(Waypoints.available()) }
     }
 
@@ -115,7 +115,7 @@ object MapMenus {
      * chunks Xaero has selected, when a right-button drag picked more than one, else the region of
      * block ([x], [z]); or everything.
      */
-    private fun downloadOption(index: Int, target: IRightClickableElement, x: Int, z: Int, selection: MapTileSelection): RightClickOption {
+    private fun downloadOption(target: IRightClickableElement, x: Int, z: Int, selection: MapTileSelection): RightClickOption {
         val busy = BlueMapDownload.running
         val picked = ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom).takeIf { it.width > 1 || it.height > 1 }
         val tooltip = listOf(
@@ -125,7 +125,7 @@ object MapMenus {
                 else "§7Asks in chat: ${picked?.let { "the ${it.width} × ${it.height} chunks picked" } ?: "this region"} or everything, only where your map has nothing or over it too. Each region is backed up just before it is replaced."
             ),
         )
-        return MenuTooltips.Option("Download BlueMap…", index, target, tooltip) { DownloadOffer.offer(x, z, picked) }
+        return MenuTooltips.Option("Download BlueMap…", target, tooltip) { DownloadOffer.offer(x, z, picked) }
             .also { it.setActive(!busy) }
     }
 
@@ -143,7 +143,7 @@ object MapMenus {
     private fun saveOption(target: IRightClickableElement, selection: MapTileSelection?): RightClickOption {
         if (TerrainFiles.busy) {
             val tooltip = listOf(Component.literal("Stop saving the terrain file"), Component.literal("§7Nothing of it is kept."))
-            return MenuTooltips.Option("Stop saving", 0, target, tooltip) {
+            return MenuTooltips.Option("Stop saving", target, tooltip) {
                 TerrainFiles.tell(if (TerrainFiles.cancel()) "Stopped saving the terrain file; nothing of it was kept" else "No terrain file is being saved")
             }
         }
@@ -153,7 +153,7 @@ object MapMenus {
             Component.literal("Save terrain to a file"),
             Component.literal("§7$what, every block, saved in the \"shared maps\" folder of your game folder. Send the file to anyone; they drop it onto their game window to add it. Asks first if it is big."),
         )
-        return MenuTooltips.Option("Save terrain file", 0, target, tooltip) { parent ->
+        return MenuTooltips.Option("Save terrain file", target, tooltip) { parent ->
             startSave(parent, if (dragged) ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom) else null)
         }
     }
@@ -175,7 +175,7 @@ object MapMenus {
     }
 
     /** "Share waypoints…": pick some of the waypoints of the dimension you are in, then who gets them. */
-    private fun waypointsOption(index: Int, target: IRightClickableElement): RightClickOption {
+    private fun waypointsOption(target: IRightClickableElement): RightClickOption {
         val busy = ChatShare.sending
         val tooltip = listOf(
             Component.literal("Share waypoints with a player"),
@@ -187,7 +187,7 @@ object MapMenus {
                 }
             ),
         )
-        return MenuTooltips.Option("Share waypoints…", index, target, tooltip) { parent ->
+        return MenuTooltips.Option("Share waypoints…", target, tooltip) { parent ->
             val mine = WaypointShare.mine()
             if (mine == null) Ui.say("Xaero's Minimap has no waypoint world open")
             else Ui.open(WaypointShareScreen(parent, mine.first, mine.second))
@@ -195,7 +195,7 @@ object MapMenus {
     }
 
     /** "Ping here": flashes a beam on this block for those online you ping. */
-    private fun pingOption(index: Int, target: IRightClickableElement, x: Int, y: Int?, z: Int, dimension: String): RightClickOption {
+    private fun pingOption(target: IRightClickableElement, x: Int, y: Int?, z: Int, dimension: String): RightClickOption {
         val to = PlayerPings.recipients()
         val tooltip = listOf(
             Component.literal("Ping this spot"),
@@ -204,7 +204,7 @@ object MapMenus {
                 else "§7A flashing beam here for ${to.joinToString()}. Sent by private message."
             ),
         )
-        return MenuTooltips.Option("Ping here", index, target, tooltip) { Ui.say(PlayerPings.sendFromMap(dimension, x, z, y)) }
+        return MenuTooltips.Option("Ping here", target, tooltip) { Ui.say(PlayerPings.sendFromMap(dimension, x, z, y)) }
             .also { it.setActive(to.isNotEmpty()) }
     }
 
