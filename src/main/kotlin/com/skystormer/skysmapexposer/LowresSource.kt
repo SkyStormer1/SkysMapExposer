@@ -15,24 +15,36 @@ class LowresSource(
     private val load: (Int, Int) -> BlueMapPicture.Tile?,
 ) : BiomeFeatures.Ground {
 
-    /** One tile and, for each of its blocks, Oklab and whether it is water. */
-    class Lowres(val tile: BlueMapPicture.Tile, hasSea: Boolean) {
-        val l = FloatArray(tile.colour.size)
-        val a = FloatArray(tile.colour.size)
-        val b = FloatArray(tile.colour.size)
-        val water = BooleanArray(tile.colour.size)
+    /**
+     * One tile and, for each of its blocks, Oklab and whether it is water: worked out only when first
+     * asked for ([sample], biome guessing), so a download without a biome guide never pays for it.
+     */
+    class Lowres(val tile: BlueMapPicture.Tile, private val hasSea: Boolean) {
+        private class Lab(size: Int) {
+            val l = FloatArray(size)
+            val a = FloatArray(size)
+            val b = FloatArray(size)
+            val water = BooleanArray(size)
+        }
 
-        init {
+        private val lab: Lab by lazy(LazyThreadSafetyMode.NONE) {
+            val out = Lab(tile.colour.size)
             for (i in tile.colour.indices) {
                 val colour = tile.colour[i]
                 if (colour == 0) continue
                 val lab = BlockPalette.toLab(colour and 0xFFFFFF)
-                l[i] = lab.l
-                a[i] = lab.a
-                b[i] = lab.b
-                water[i] = BlockPalette.isWater(lab.l, lab.a, lab.b, tile.height[i].toInt(), hasSea)
+                out.l[i] = lab.l
+                out.a[i] = lab.a
+                out.b[i] = lab.b
+                out.water[i] = BlockPalette.isWater(lab.l, lab.a, lab.b, tile.height[i].toInt(), hasSea)
             }
+            out
         }
+
+        val l: FloatArray get() = lab.l
+        val a: FloatArray get() = lab.a
+        val b: FloatArray get() = lab.b
+        val water: BooleanArray get() = lab.water
     }
 
     private val cache = lruMap<Long, Lowres?>(KEEP)

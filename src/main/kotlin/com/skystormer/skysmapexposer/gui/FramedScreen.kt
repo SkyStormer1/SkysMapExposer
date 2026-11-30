@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.mojang.blaze3d.platform.InputConstants
+import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
@@ -27,7 +28,7 @@ abstract class FramedScreen(title: Component) : Screen(title) {
     protected abstract fun resetToDefaults()
 
     /** What **Reset to defaults** puts back, and anything it leaves alone. */
-    protected open val resetTip: String = "Puts every setting here back to how the mod comes."
+    protected open val resetTip: String = Ui.text("skysmapexposer.screen.puts_every_setting_here")
 
     /** Whether there is a **Cancel** between Reset and Done, which calls [cancel]. */
     protected open val cancellable: Boolean = false
@@ -57,13 +58,13 @@ abstract class FramedScreen(title: Component) : Screen(title) {
         val each = (footerWidth - GAP * (parts - 1)) / parts
         val left = width / 2 - footerWidth / 2
         val y = height - FOOTER / 2 - ROW / 2
-        val reset = Button.builder(Component.literal(RESET)) { reset() }
+        val reset = Button.builder(Component.translatable(RESET)) { reset() }
             .bounds(left, y, each, ROW)
             .tooltip(SafeTooltip.of(resetTip))
             .build()
         val cancel = if (cancellable) {
             Button.builder(CommonComponents.GUI_CANCEL) { cancel() }.bounds(left + each + GAP, y, each, ROW)
-                .tooltip(SafeTooltip.of("Leave without saving any of the changes made here.")).build()
+                .tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.leave_without_saving_any"))).build()
         } else null
         val doneLeft = left + (each + GAP) * (parts - 1)
         val done = Button.builder(CommonComponents.GUI_DONE) { onClose() }.bounds(doneLeft, y, left + footerWidth - doneLeft, ROW).build()
@@ -89,7 +90,7 @@ abstract class FramedScreen(title: Component) : Screen(title) {
     private fun reset() {
         if (!resetArmed) {
             resetArmed = true
-            resetButton?.message = Component.literal(RESET_AGAIN)
+            resetButton?.message = Component.translatable(RESET_AGAIN)
             return
         }
         resetToDefaults()
@@ -161,7 +162,7 @@ abstract class FramedScreen(title: Component) : Screen(title) {
         }
         if (resetArmed && fixed.none { it.isMouseOver(event.x(), event.y()) }) {
             resetArmed = false
-            resetButton?.message = Component.literal(RESET)
+            resetButton?.message = Component.translatable(RESET)
         }
         return super.mouseClicked(event, doubleClick)
     }
@@ -189,8 +190,8 @@ abstract class FramedScreen(title: Component) : Screen(title) {
     }
 
     companion object {
-        private const val RESET = "Reset to defaults"
-        private const val RESET_AGAIN = "Click again to reset"
+        private const val RESET = "skysmapexposer.screen.reset_defaults"
+        private const val RESET_AGAIN = "skysmapexposer.screen.reset_again"
         const val HEADER = 24
         const val FOOTER = 32
         private const val FOOTER_WIDTH = 308

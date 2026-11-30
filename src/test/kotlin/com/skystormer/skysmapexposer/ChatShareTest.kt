@@ -130,11 +130,11 @@ class ChatShareTest {
         assertTrue(bob.commands.isEmpty())
 
         for (name in listOf("A1x", "B2x", "C3x", "D4x", "E5x")) assertTrue(bob.inbox.chat(Kind.PRIVATE, name, ask(name)))
-        assertEquals(listOf("msg A1x ${MARKER}!Bob", "msg B2x ${MARKER}!Bob", "msg C3x ${MARKER}!Bob"), bob.commands)
+        assertEquals(listOf("msg A1x $MARKER!Bob", "msg B2x $MARKER!Bob", "msg C3x $MARKER!Bob"), bob.commands)
 
         bob.now += 61_000
         assertTrue(bob.inbox.chat(Kind.PRIVATE, "D4x", ask("D4x")))
-        assertEquals("msg D4x ${MARKER}!Bob", bob.commands.last())
+        assertEquals("msg D4x $MARKER!Bob", bob.commands.last())
     }
 
     @Test

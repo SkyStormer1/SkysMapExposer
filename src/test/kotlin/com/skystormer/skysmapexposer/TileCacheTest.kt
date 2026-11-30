@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -201,9 +202,12 @@ class TileCacheTest {
         assertEquals(TileStore.State.READY, tile.state)
         assertTrue(built.contentEquals(Files.readAllBytes(picture(folder))))
 
+        // Used as an index ([TileIndex]): what it said of the finer tiles goes with its old picture.
+        tile.finerPresence = ByteArray(1) { 1 }
         serve(tilePath, Reply(200, png(0xFF993366.toInt()), etag = "\"two\""))
         store.get(key, 1, 4)
         assertFalse(built.contentEquals(Files.readAllBytes(picture(folder))), "the change was not taken")
+        assertNull(tile.finerPresence, "an index tile kept answers read off its old picture")
         // Flat ground at height 64 (0x40), lit as Xaero lights it.
         val lit = TilePixels.xaeroLight(64, 64, 64)
         val expected = listOf(0x99, 0x33, 0x66).map { (it * lit).toInt().coerceAtMost(255) }.let { (r, g, b) -> (r shl 16) or (g shl 8) or b }
@@ -362,27 +366,94 @@ class TileCacheTest {
     }
 
     @Test
-    fun `slow frames halve uploads and pause background work, fast ones bring them back`() {
+    fun `slow frames pause background work, fast ones bring it back`() {
         var clock = 1L
-        val pacer = FramePacer(clock = { clock }, freeHeap = { 0.5 })
-        repeat(60) { clock += 40_000_000L; pacer.frame() } // 25 fps for 2.4 s
+        var frame = 40_000_000L // each frame takes 40 ms to work out
+        val pacer = FramePacer(frameTime = { frame }, clock = { clock }, freeHeap = { 0.5 })
+        repeat(60) { clock += 50_000_000L; pacer.tick() } // 3 s of ticks
         assertTrue(pacer.slow && pacer.paused)
-        assertTrue(pacer.uploads <= 2, "${pacer.uploads}")
-        repeat(600) { clock += 10_000_000L; pacer.frame() } // 100 fps for 6 s
+        frame = 5_000_000L
+        repeat(60) { clock += 50_000_000L; pacer.tick() }
         assertFalse(pacer.paused)
-        assertEquals(FramePacer.MAX_UPLOADS, pacer.uploads)
+    }
 
-        // Two maps drawn in one frame count once.
-        val twice = FramePacer(clock = { clock }, freeHeap = { 0.5 })
-        repeat(200) { clock += 15_000_000L; twice.frame(); clock += 100_000L; twice.frame() }
-        assertFalse(twice.slow)
+    @Test
+    fun `a game held to a low frame rate is not busy`() {
+        // 30 fps from a frame limit (or the game slowing itself while you are away): 33 ms between
+        // frames, but each takes only 4 ms to work out, and that is what is measured.
+        var clock = 1L
+        val pacer = FramePacer(frameTime = { 4_000_000L }, clock = { clock }, freeHeap = { 0.5 })
+        repeat(100) { clock += 50_000_000L; pacer.tick() }
+        assertFalse(pacer.slow)
+    }
+
+    @Test
+    fun `a map frame uploads and builds masks until its time is up, at least one of each`() {
+        var clock = 0L
+        // Each upload or mask takes 1.5 ms: three fit in the world map's 4 ms.
+        val world = FrameBudget(clock = { clock })
+        var uploads = 0
+        while (world.upload()) { uploads++; clock += 1_500_000L }
+        assertEquals(3, uploads)
+        clock = 0L
+        val worldMasks = FrameBudget(clock = { clock })
+        var masks = 0
+        while (worldMasks.mask()) { masks++; clock += 1_500_000L }
+        assertEquals(3, masks)
+
+        // However slow, one of each still goes in, so a struggling game still fills in.
+        clock = 0L
+        val slow = FrameBudget(FrameBudget.MINIMAP_SLICE_NS, clock = { clock })
+        assertTrue(slow.upload()); clock += 50_000_000L
+        assertFalse(slow.upload())
+        assertTrue(slow.mask())
+        assertFalse(slow.mask())
+
+        // Quick ones stop at the most allowed, however much time is left.
+        val quick = FrameBudget(maxUploads = 4, maxMasks = 2, clock = { 0L })
+        assertEquals(4, generateSequence { quick.upload().takeIf { it } }.count())
+        assertEquals(2, generateSequence { quick.mask().takeIf { it } }.count())
+    }
+
+    @Test
+    fun `over its cap, the tile cache lets go of the tiles changed longest ago, each tile's files together`(@TempDir folder: Path) {
+        val base = folder.resolve("world/1")
+        Files.createDirectories(base)
+        // Ten tiles of 1,000 bytes each (picture and note), tile 0 the oldest.
+        for (i in 0 until 10) {
+            for ((ext, size) in listOf("smet" to 900, "meta" to 100)) {
+                val file = base.resolve("${i}_0.$ext")
+                Files.write(file, ByteArray(size))
+                Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1_000_000L + i * 1000L))
+            }
+        }
+        assertEquals(0, TileCache.cap(folder, 20_000), "under the cap, nothing goes")
+        val dropped = TileCache.cap(folder, 6_000)
+        // Down to under nine tenths of 6,000 bytes: five tiles left.
+        assertEquals(5, dropped)
+        for (i in 0 until 5) assertFalse(Files.exists(base.resolve("${i}_0.smet")) || Files.exists(base.resolve("${i}_0.meta")), "old tile $i gone whole")
+        for (i in 5 until 10) assertTrue(Files.exists(base.resolve("${i}_0.smet")) && Files.exists(base.resolve("${i}_0.meta")), "newer tile $i kept")
+    }
+
+    @Test
+    fun `JourneyMap's finished pictures go up a few a tick, within the frame budget`() {
+        var done = 0
+        repeat(20) { PictureUploads.add { done++ } }
+        PictureUploads.tick(FrameBudget(maxUploads = 8, clock = { 0L }))
+        assertEquals(8, done, "at most eight in one tick")
+        var clock = 0L
+        // Each takes 3 ms: two fit in the 4 ms of a tick.
+        PictureUploads.tick(FrameBudget(clock = { clock.also { clock += 3_000_000L } }))
+        assertEquals(10, done)
+        repeat(5) { PictureUploads.tick() }
+        assertEquals(20, done, "the rest go up over the next ticks")
     }
 
     @Test
     fun `little Java heap halves the budget and pauses background work`() {
         var clock = 1L
-        val pacer = FramePacer(clock = { clock }, freeHeap = { 0.1 })
-        repeat(80) { clock += 15_000_000L; pacer.frame() }
+        val pacer = FramePacer(frameTime = { 5_000_000L }, clock = { clock }, freeHeap = { 0.1 })
+        repeat(40) { clock += 50_000_000L; pacer.tick() }
         assertTrue(pacer.heapLow && pacer.paused)
         assertEquals(Config.textureBudgetMb * 1024L * 1024L / 2, pacer.budgetBytes())
     }
@@ -391,9 +462,9 @@ class TileCacheTest {
     fun `a region whose file is there but which Xaero never loads is covered, one still loading is not`(@TempDir folder: Path) {
         val regions = UnshowableRegions(null, Direct())
         var now = 0L
-        repeat(20) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_LOADED, now); now += 1000 }
+        repeat(20) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertFalse(regions.covers(folder, 1, 2, 500), "covered while it may only be loading")
-        repeat(15) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_LOADED, now); now += 1000 }
+        repeat(15) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertTrue(regions.covers(folder, 1, 2, 500))
         assertEquals(1, regions.count)
 
@@ -401,8 +472,8 @@ class TileCacheTest {
         repeat(60) { regions.observe(folder, 3, 3, 500, UnshowableRegions.Seen.NOTHING, now); now += 1000 }
         assertFalse(regions.covers(folder, 3, 3, 500))
         // Off screen in between: the wait starts again.
-        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_LOADED, now)
-        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_LOADED, now + 60_000)
+        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_SHOWN, now)
+        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_SHOWN, now + 60_000)
         assertFalse(regions.covers(folder, 4, 4, 500))
     }
 
@@ -411,13 +482,13 @@ class TileCacheTest {
         val file = folder.resolve("unshowable.json")
         val regions = UnshowableRegions(file, Direct())
         var now = 0L
-        repeat(35) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_LOADED, now); now += 1000 }
+        repeat(35) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertTrue(regions.covers(folder, 1, 2, 500))
         regions.save()
         assertTrue(UnshowableRegions(file, Direct()).covers(folder, 1, 2, 500), "not kept on disk")
 
         assertFalse(regions.covers(folder, 1, 2, 600)) // Xaero saved the region again
-        regions.observe(folder, 1, 2, 600, UnshowableRegions.Seen.LOADED, now)
+        regions.observe(folder, 1, 2, 600, UnshowableRegions.Seen.SHOWN, now)
         assertEquals(0, regions.count)
     }
 }

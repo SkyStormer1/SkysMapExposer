@@ -47,6 +47,12 @@ open class RegionJob<T>(
     val done = AtomicInteger()
     val ready = LinkedBlockingQueue<T>(capacity)
     val skipped = SkippedRegions()
+    /** What BlueMap was asked ([findOnBlueMap]), and regions your map already had everywhere, for the log. */
+    @Volatile var onBlueMap: Found? = null
+    @Volatile var alreadyMapped = 0
+
+    /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
+    fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
 
     /** [regions] in order of distance from where you were when it started, nearest first. */
     fun nearestFirst(regions: Collection<Pair<Int, Int>>): List<Pair<Int, Int>> = regions.sortedBy { (rx, rz) ->
@@ -69,8 +75,12 @@ open class RegionJob<T>(
         try {
             find()
         } catch (e: Throwable) {
-            Log.error("$title failed", e)
-            failed("$title stopped: ${e.message ?: e.javaClass.simpleName}. The log says more.")
+            // Cancelled, or left the server, part way through a fetch: stopped as asked, not failed.
+            if (cancelled) Log.info("{} stopped part way: {}", title, e.toString())
+            else {
+                Log.error("$title failed", e)
+                failed(Ui.text("skysmapexposer.chat.stopped_log_says_more", title, e.message ?: e.javaClass.simpleName))
+            }
         } finally {
             finding = false
             found = true
@@ -79,7 +89,31 @@ open class RegionJob<T>(
     }
 
     /** What [findOnBlueMap] found: BlueMap's finest tiles worth reading, and the regions over them, nearest first. */
-    class Found(val tileSize: Int, val finest: Set<Pair<Int, Int>>, val regions: List<Pair<Int, Int>>)
+    class Found(private val blueMap: BlueMap, private val mapId: String, val tileSize: Int, val finest: Set<Pair<Int, Int>>, val regions: List<Pair<Int, Int>>) {
+        /** How many tiles [tile] has fetched from BlueMap, for the log. */
+        val fetched = AtomicInteger()
+
+        /**
+         * Tiles as BlueMap sent them, compressed, a few hundred KB each: a tile neighbouring regions
+         * need again is decoded again from here rather than fetched again. Decoded tiles are several
+         * MB each, so only a handful of those are kept, by whoever decodes them.
+         */
+        private val sent = lruMap<Pair<Int, Int>, ByteArray>(KEEP_SENT)
+
+        /** Finest tile ([tx], [tz]) fetched (once) and decoded, or null where BlueMap has nothing worth reading. */
+        fun tile(tx: Int, tz: Int): BlueMapPicture.Tile? {
+            if (tx to tz !in finest) return null
+            val key = tx to tz
+            val bytes = synchronized(sent) { sent[key] } ?: run {
+                // An empty one stands for a tile BlueMap had nothing in, so that is not asked again either.
+                val fetchedNow = blueMap.tile(mapId, 1, tx, tz) ?: NOTHING
+                fetched.incrementAndGet()
+                synchronized(sent) { sent[key] = fetchedNow }
+                fetchedNow
+            }
+            return if (bytes.isEmpty()) null else BlueMapPicture.decode(tx, tz, tileSize, bytes)
+        }
+    }
 
     /**
      * Asks BlueMap what it has of map [mapId]: every finest tile under [area], or, with no area, the
@@ -103,7 +137,54 @@ open class RegionJob<T>(
             for ((tx, tz) in finest) found.addAll(BlueMapPicture.regionsOver(tx * size, tz * size, tx * size + size - 1, tz * size + size - 1))
             regions = found
         }
-        return Found(size, finest, nearestFirst(regions))
+        return Found(blueMap, mapId, size, finest, nearestFirst(regions))
+    }
+
+    /**
+     * Each region BlueMap has of [found], nearest first, as a picture ([BlueMapPicture.region]) of the
+     * blocks inside [area] (all of it when null), with its biomes guessed by [guide] when given, handed
+     * to [each] until it returns false or the job is cancelled. With only unexplored chunks to fill,
+     * [gapsOf] tells a region's gaps ([BlueMapPicture.anyGapUnder]): one with none is skipped before
+     * anything is fetched, and only BlueMap's tiles over the rest's are. The same for both maps. Finding thread.
+     */
+    fun forEachBlueMapRegion(
+        found: Found, area: BlockArea?, guide: BiomeGuide?, gapsOf: ((Int, Int) -> java.util.BitSet?)?,
+        each: (BlueMapPicture.RegionPicture) -> Boolean,
+    ) {
+        onBlueMap = found
+        total = found.regions.size
+        finding = false
+        val size = found.tileSize
+        // Decoded tiles, kept while neighbouring regions still need them; and their colours for the biomes.
+        val source = LowresSource(size, hasSea = dimensionId == Config.OVERWORLD, found::tile)
+        for ((rx, rz) in found.regions) {
+            if (cancelled) break
+            val gaps = gapsOf?.invoke(rx, rz)
+            if (cancelled) break
+            if (gaps != null && gaps.isEmpty) {
+                alreadyMapped++
+                done.incrementAndGet()
+                continue
+            }
+            val picture = BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
+                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+            }
+            if (picture.count == 0) {
+                done.incrementAndGet()
+                continue
+            }
+            picture.guess = guide?.let {
+                runCatching { it.guess(source, rx, rz) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+            }
+            if (!each(picture)) break
+        }
+    }
+
+    private var progressTicks = 0
+
+    /** Client thread, each tick the job works: away from the map (no screen open), the action bar says [line] every 2 s. */
+    fun sayProgress(line: String) {
+        if (++progressTicks % 40 == 0 && Minecraft.getInstance().gui.screen() == null) Ui.say(line)
     }
 
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */
@@ -124,7 +205,7 @@ open class RegionJob<T>(
         if (count > 0) {
             line.append("\n" + skipped.summary() + "  ")
             if (count > SkippedRegions.SHOWN) {
-                line.append(ChatButton.of("[List all $count]", "/mapexposer skipped", skipped.all().take(40).joinToString("\n")))
+                line.append(ChatButton.of(Ui.text("skysmapexposer.chat.list_all", count), "/mapexposer skipped", skipped.all().take(40).joinToString("\n")))
                 line.append("  ")
             }
         }
@@ -133,6 +214,10 @@ open class RegionJob<T>(
     }
 
     companion object {
+        /** BlueMap tiles kept as sent, per job: some tens of MB at most. */
+        private const val KEEP_SENT = 96
+        private val NOTHING = ByteArray(0)
+
         /** The last job started in either map, for `/mapexposer skipped`; null after leaving a server. */
         @Volatile
         var last: RegionJob<*>? = null

@@ -9,7 +9,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadFactory
 
 /**
  * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
@@ -20,8 +19,8 @@ import java.util.concurrent.ThreadFactory
  */
 class Session private constructor(val server: Config.Server, val folder: Path) {
 
-    private val io: ExecutorService = Executors.newSingleThreadExecutor(daemon("SkysMapExposer IO"))
-    private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemon("SkysMapExposer fetch"))
+    private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
+    private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
 
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
@@ -47,6 +46,11 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             try {
                 val size = TileCache.tidy(folder.resolve("tiles"))
                 Log.info("Tile cache for {}: {}", server.addresses.first(), size)
+                val capBytes = Config.tileCacheMb * 1024L * 1024L
+                if (capBytes > 0 && size.bytes > capBytes) {
+                    val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
+                    Log.info("Tile cache for {} was over its {} MB: the {} tiles changed longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
+                }
             } catch (e: Exception) {
                 Log.warn("Could not look over the tile cache for {}: {}", server.addresses.first(), e.toString())
             }
@@ -65,10 +69,10 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             val said = try {
                 TileCache.clear(folder.resolve("tiles"))
                 seaFloor.clearDisk()
-                "Tile cache cleared"
+                Ui.text("skysmapexposer.cache.cleared")
             } catch (e: Exception) {
                 Log.warn("Could not clear the tile cache: {}", e.toString())
-                "Could not clear all of the tile cache: ${e.message ?: e.javaClass.simpleName}"
+                Ui.text("skysmapexposer.cache.could_not_clear", e.message ?: e.javaClass.simpleName)
             }
             Minecraft.getInstance().execute {
                 if (current === this) {
@@ -180,8 +184,8 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         }
     }
 
-    private fun close() {
-        MapPrep.forget()
+    private fun close(restarting: Boolean) {
+        MapPrep.forget(resume = restarting)
         visits.save()
         gaps.save()
         unshowable.save()
@@ -197,11 +201,12 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
 
+        @Volatile
         var current: Session? = null
             private set
 
         fun start(address: String?) {
-            end()
+            end(restarting = true)
             val server = Config.serverFor(address)
             if (server == null) return
             current = Session(server, folderFor(server.addresses.first()))
@@ -215,13 +220,10 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             return Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(name)
         }
 
-        fun end() {
-            current?.close()
+        /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
+        fun end(restarting: Boolean = false) {
+            current?.close(restarting)
             current = null
-        }
-
-        private fun daemon(name: String): ThreadFactory = ThreadFactory { task ->
-            Thread(task, name).apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
         }
     }
 }

@@ -43,8 +43,8 @@ class ShareScreen(
         addRenderableWidget(StringWidget(left, y, width, font.lineHeight, title, font))
         y += font.lineHeight + GAP * 2
         val arrows = ROW + GAP
-        val box = EditBox(font, left, y, width - arrows * 2, ROW, Component.literal("Search"))
-        box.setHint(Component.literal("Search players"))
+        val box = EditBox(font, left, y, width - arrows * 2, ROW, Component.translatable("skysmapexposer.screen.search"))
+        box.setHint(Component.translatable("skysmapexposer.screen.search_players"))
         box.setValue(search?.value ?: "")
         box.setResponder { pages.page = 0; fill() }
         search = box
@@ -53,8 +53,8 @@ class ShareScreen(
         nextPage = addRenderableWidget(Button.builder(Component.literal(">")) { turn(1) }.bounds(left + width - arrows + GAP, y, ROW, ROW).build())
         y += ROW + GAP * 2
         everyone?.let { toAll ->
-            addRenderableWidget(Button.builder(Component.literal("Everyone, in chat")) { done(toAll()) }.bounds(left, y, width, ROW)
-                .tooltip(SafeTooltip.of("Posts them in chat as Xaero's waypoint lines: anyone with Xaero's Minimap or JourneyMap can add them, with this mod or without.")).build())
+            addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.everyone_in_chat")) { done(toAll()) }.bounds(left, y, width, ROW)
+                .tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.posts_them_in_chat"))).build())
             y += ROW + GAP
         }
         rows.clear()
@@ -81,7 +81,7 @@ class ShareScreen(
         val wanted = search?.value?.trim()?.lowercase().orEmpty()
         val names = ChatShare.others().filter { wanted in it.lowercase() }
         val onPage = pages.of(names, ROWS)
-        pageLabel?.message = Component.literal("§7Page ${pages.page + 1} of ${pages.count} · ${names.size} player${if (names.size == 1) "" else "s"}")
+        pageLabel?.message = Component.literal(Ui.plural("skysmapexposer.screen.page_players", names.size, pages.page + 1, pages.count))
         previous?.active = pages.hasPrevious
         nextPage?.active = pages.hasNext
         rows.forEachIndexed { i, row ->
@@ -94,7 +94,7 @@ class ShareScreen(
             rows.first().apply {
                 visible = true
                 active = false
-                message = Component.literal(if (wanted.isEmpty()) "Nobody else is on the server" else "Nobody by that name")
+                message = Component.literal(if (wanted.isEmpty()) Ui.text("skysmapexposer.screen.nobody_else_on_server") else Ui.text("skysmapexposer.screen.nobody_by_that_name"))
             }
         }
     }
@@ -124,7 +124,7 @@ class ShareScreen(
 
         /** Picks who gets [waypoint] of [dimension]: a player, or everyone in chat; back to [parent] after. */
         fun forWaypoint(parent: Screen?, dimension: String, waypoint: ShareFormat.SharedWaypoint): ShareScreen =
-            ShareScreen(parent, "Share ${waypoint.name} with…", everyone = { ChatShare.shareWaypointsWithEveryone(dimension, listOf(waypoint)) }) { name ->
+            ShareScreen(parent, Ui.text("skysmapexposer.screen.share_what_with", waypoint.name), everyone = { ChatShare.shareWaypointsWithEveryone(dimension, listOf(waypoint)) }) { name ->
                 ChatShare.shareWaypoints(name, dimension, listOf(waypoint))
             }
 

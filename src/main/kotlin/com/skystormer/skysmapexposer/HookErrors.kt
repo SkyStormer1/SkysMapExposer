@@ -35,12 +35,20 @@ object HookErrors {
         if (!off.add(feature)) return
         Log.error("The $feature hit an error and is off until you rejoin", e)
         Minecraft.getInstance().player?.sendSystemMessage(
-            Component.literal("§7Sky's Map Exposer: the $feature hit an error and is off until you rejoin. The log says why.")
+            Component.translatable("skysmapexposer.chat.hook_error", label(feature))
         )
     }
 
     /** What is switched off, for `/mapexposer`; empty when nothing is. */
-    fun switchedOff(): List<String> = off.toList()
+    fun switchedOff(): List<String> = off.map(::label)
+
+    /** [feature] as the player reads it; the constants above stay English, as names in the log. */
+    private fun label(feature: String): String = when (feature) {
+        WORLD_MAP -> Ui.text("skysmapexposer.hook.world_map")
+        MINIMAP -> Ui.text("skysmapexposer.hook.minimap")
+        OTHER_DIMENSION -> Ui.text("skysmapexposer.hook.other_dimension")
+        else -> feature
+    }
 
     /** On leaving a world: a rejoin gives everything another go. */
     fun forget() = off.clear()

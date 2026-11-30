@@ -1,11 +1,15 @@
 package com.skystormer.skysmapexposer
 
+import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
+import net.minecraft.client.player.LocalPlayer
 import net.minecraft.client.resources.sounds.SimpleSoundInstance
 import net.minecraft.core.BlockPos
 import net.minecraft.network.chat.Component
 import net.minecraft.sounds.SoundEvents
 import net.minecraft.util.Util
+import net.minecraft.world.level.ClipContext
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.HitResult
@@ -30,6 +34,14 @@ object PlayerPings {
     /** How far the ping key reaches, in blocks; only what the game has loaded can be hit. */
     private const val KEY_REACH = 1024.0
     private const val SHARE_NAME_LIMIT = 24
+    /** Where a roofed dimension's roof starts, as the Nether's bedrock ceiling does at 123 to 127. */
+    private const val ROOF = 120
+    /** How soon a second press of the ping key pings what is within reach. */
+    private const val DOUBLE_PRESS_MILLIS = 400L
+    /** When the ping key was last pressed with something within reach, left to pick block; 0 after a double press. */
+    private var lastNearPress = 0L
+    /** The height of a ping in another dimension than yours with nothing better to go on. */
+    private const val UNKNOWN_Y = 64
 
     private class Active(val from: String, val pin: Markers.Ping, val dimension: String, val startedAt: Long)
 
@@ -139,37 +151,126 @@ object PlayerPings {
     // ---- sending ----
 
     /** Pings block ([x], [z]) of [dimension]; [y] is a guess from what is loaded unless given. Returns what to tell the player. */
-    fun send(dimension: String, x: Int, z: Int, y: Int = surface(dimension, x, z)): String {
-        val me = Minecraft.getInstance().player ?: return "Not in a world"
+    fun send(dimension: String, x: Int, z: Int, y: Int): String {
+        val me = Minecraft.getInstance().player ?: return Ui.text("skysmapexposer.chat.not_in_world")
         val to = recipients()
-        if (to.isEmpty()) return "Nobody you ping is online; pick who with Ping in the player list or /mapexposer pingto add <player>"
-        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return "Still sending your last ping"
+        if (to.isEmpty()) return Ui.text("skysmapexposer.chat.nobody_you_ping_online")
+        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return Ui.text("skysmapexposer.chat.still_sending_your_last")
         show(me.gameProfile.name(), me.uuid, dimension, x, y, z)
-        return "Pinged ${to.joinToString()}"
+        return Ui.text("skysmapexposer.chat.pinged", to.joinToString())
     }
 
-    /** Pings the block you are looking at. Returns what to tell the player. */
-    fun sendLookedAt(): String {
+    /**
+     * Pings the block you are looking at. Returns what to tell the player, or null when the key is
+     * left to pick block: something within your reach ([Config.pingDoublePressNear]), unless this is
+     * the second press within [DOUBLE_PRESS_MILLIS]; not for a command typed ([byKey] false), which
+     * always pings.
+     */
+    fun sendLookedAt(byKey: Boolean = true): String? {
         val minecraft = Minecraft.getInstance()
-        val me = minecraft.player ?: return "Not in a world"
+        val me = minecraft.player ?: return Ui.text("skysmapexposer.chat.not_in_world")
+        if (byKey && Config.pingDoublePressNear && pickableInReach(minecraft, me)) {
+            val now = Util.getMillis()
+            val second = now - lastNearPress <= DOUBLE_PRESS_MILLIS
+            lastNearPress = if (second) 0L else now
+            if (!second) return null
+        }
         val hit = me.pick(KEY_REACH, 1f, false)
-        if (hit.type != HitResult.Type.BLOCK) return "Nothing to ping there; look at a block"
+        if (hit.type != HitResult.Type.BLOCK) return Ui.text("skysmapexposer.chat.nothing_ping_there_look")
         val pos = (hit as BlockHitResult).blockPos
         return send(me.level().dimension().identifier().toString(), pos.x, pos.z, pos.y)
     }
 
-    /** Pings block ([x], [z]) right-clicked on the world map, at [mapY], the height the map shows, when it knows one. */
-    fun sendFromMap(dimension: String, x: Int, z: Int, mapY: Int?): String =
-        send(dimension, x, z, mapY?.takeIf { Minecraft.getInstance().level?.isOutsideBuildHeight(it) == false } ?: surface(dimension, x, z))
+    /**
+     * Whether pick block (the game's, or Litematica's for its schematic) has something within your
+     * reach to take: the game's own target, which it only finds within reach, or a block of
+     * Litematica's schematic world along your view as far as Litematica looks, your reach.
+     */
+    private fun pickableInReach(minecraft: Minecraft, me: LocalPlayer): Boolean {
+        if (minecraft.hitResult?.type.let { it != null && it != HitResult.Type.MISS }) return true
+        val schematic = try {
+            schematicWorld?.invoke(null) as? Level
+        } catch (e: ReflectiveOperationException) {
+            null
+        } ?: return false
+        val eye = me.getEyePosition(1f)
+        val end = eye.add(me.getViewVector(1f).scale(me.blockInteractionRange()))
+        return try {
+            schematic.clip(ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, me)).type == HitResult.Type.BLOCK
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
 
-    /** The top block at ([x], [z]) if you are in [dimension] with that chunk loaded, else what you stand on. */
-    private fun surface(dimension: String, x: Int, z: Int): Int {
+    /** Litematica's `SchematicWorldHandler.getSchematicWorld()`, when Litematica is installed; looked up by name, as it is optional. */
+    private val schematicWorld: java.lang.reflect.Method? by lazy {
+        if (!FabricLoader.getInstance().isModLoaded("litematica")) return@lazy null
+        try {
+            Class.forName("fi.dy.masa.litematica.world.SchematicWorldHandler").getMethod("getSchematicWorld")
+        } catch (e: ReflectiveOperationException) {
+            Log.warn("Litematica's schematic world could not be found; the ping key will not leave its blocks to pick block: {}", e.toString())
+            null
+        }
+    }
+
+    /**
+     * Pings block ([x], [z]) of [dimension], from the map or `/mapexposer ping x z`, at the first height
+     * there is to go on: [mapY], the height the map shows there (in the Nether the roof on a map of
+     * the roof, the floor on a cave map); else the ground, where you are in that dimension with the
+     * chunk loaded ([loadedGround]); else BlueMap's height there, fetched first, as when the map has
+     * nothing drawn; else where you stand, or [UNKNOWN_Y]. Returns what to tell the player now.
+     */
+    fun sendFromMap(dimension: String, x: Int, z: Int, mapY: Int?): String {
+        mapY?.takeIf { Minecraft.getInstance().level?.isOutsideBuildHeight(it) == false }?.let { return send(dimension, x, z, it) }
+        loadedGround(dimension, x, z)?.let { return send(dimension, x, z, it) }
+        val session = Session.current
+        val mapId = session?.server?.markersFor(dimension) ?: return send(dimension, x, z, guessedY(dimension))
+        background("SkysMapExposer ping height") {
+            val y = try {
+                blueMapHeight(session.blueMap, mapId, x, z)
+            } catch (e: Exception) {
+                Log.warn("Could not read BlueMap's height for a ping at {}, {}: {}", x, z, e.toString())
+                null
+            }
+            Minecraft.getInstance().execute { Ui.say(send(dimension, x, z, y ?: guessedY(dimension))) }
+        }
+        return Ui.text("skysmapexposer.chat.finding_height_there_on")
+    }
+
+    /** BlueMap's ground height at block ([x], [z]) of map [mapId], from its finest tile; null where it has nothing. Off the client thread. */
+    private fun blueMapHeight(blueMap: BlueMap, mapId: String, x: Int, z: Int): Int? {
+        val size = blueMap.layout(mapId).tileSize
+        val tileX = Math.floorDiv(x, size)
+        val tileZ = Math.floorDiv(z, size)
+        val bytes = blueMap.tile(mapId, 1, tileX, tileZ) ?: return null
+        val tile = BlueMapPicture.decode(tileX, tileZ, size, bytes)
+        val i = (z - tileZ * size) * size + (x - tileX * size)
+        return if (tile.colour[i] == 0) null else tile.height[i].toInt()
+    }
+
+    /**
+     * The ground at ([x], [z]) if you are in [dimension] with that chunk loaded: its top block, or
+     * under a roof (the Nether) the first floor at or below your eyes, the level a cave map shows
+     * around you; null otherwise.
+     */
+    private fun loadedGround(dimension: String, x: Int, z: Int): Int? {
         val minecraft = Minecraft.getInstance()
-        val level = minecraft.level
-        val own = (minecraft.player?.blockY ?: 64) - 1
-        if (level == null || level.dimension().identifier().toString() != dimension) return own
-        if (!level.chunkSource.hasChunk(x shr 4, z shr 4)) return own
-        return level.getHeightmapPos(Heightmap.Types.WORLD_SURFACE, BlockPos(x, 0, z)).y - 1
+        val level = minecraft.level ?: return null
+        val player = minecraft.player ?: return null
+        if (level.dimension().identifier().toString() != dimension || !level.chunkSource.hasChunk(x shr 4, z shr 4)) return null
+        if (!level.dimensionType().hasCeiling()) return level.getHeightmapPos(Heightmap.Types.WORLD_SURFACE, BlockPos(x, 0, z)).y - 1
+        // Down from your eyes (never above the roof) to the first open space, then on down to what it stands on.
+        val pos = BlockPos.MutableBlockPos(x, minOf(ROOF - 1, player.blockY + 1), z)
+        while (pos.y > level.minY && !level.getBlockState(pos).isAir) pos.move(0, -1, 0)
+        while (pos.y > level.minY && level.getBlockState(pos).isAir) pos.move(0, -1, 0)
+        return pos.y.takeIf { it > level.minY }
+    }
+
+    /** With nothing to go on: what you stand on, in [dimension]; from another dimension [UNKNOWN_Y]. */
+    private fun guessedY(dimension: String): Int {
+        val minecraft = Minecraft.getInstance()
+        val here = minecraft.level?.dimension()?.identifier()?.toString() == dimension
+        return minecraft.player?.blockY?.minus(1)?.takeIf { here } ?: UNKNOWN_Y
     }
 
     // ---- receiving ----
@@ -189,14 +290,14 @@ object PlayerPings {
         val minecraft = Minecraft.getInstance()
         if (ping.verified && Config.pingSound) minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f))
         val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
-        val unverified = if (ping.verified) "" else " §7(unverified)§r"
+        val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         val id = ChatShare.offerWaypoints(
             ping.from, ping.dimensionId,
-            listOf(ShareFormat.SharedWaypoint("Ping ${ping.from}".take(SHARE_NAME_LIMIT), ping.from.take(1), ping.x, ping.y + 1, ping.z, true, 0)),
+            listOf(ShareFormat.SharedWaypoint(Ui.text("skysmapexposer.chat.ping", ping.from).take(SHARE_NAME_LIMIT), ping.from.take(1), ping.x, ping.y + 1, ping.z, true, 0)),
         )
         minecraft.player?.sendSystemMessage(
-            Component.literal("§b${ping.from}§r$unverified pinged ${ping.x}, ${ping.y}, ${ping.z} in the $name  ")
-                .append(ChatButton.of("[Add waypoint]", "/mapexposer shared $id waypoints", "Keeps this spot as a waypoint; the ping itself is about to go."))
+            Component.translatable("skysmapexposer.chat.player_pinged", ping.from, unverified, ping.x, ping.y, ping.z, name)
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoint"), "/mapexposer shared $id waypoints", Ui.text("skysmapexposer.chat.keeps_this_spot_as")))
         )
     }
 }

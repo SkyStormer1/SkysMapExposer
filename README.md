@@ -3,7 +3,7 @@
 <h1 align="center">BlueMap Unlocked: Sky's Map Exposer</h1>
 
 <p align="center">
-A client-side Fabric mod for Minecraft 26.3 that brings a server's <b>BlueMap</b> into
+A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>BlueMap</b> into
 <b>Xaero's World Map</b>, <b>Xaero's Minimap</b> or <b>JourneyMap</b>, and more.
 </p>
 
@@ -15,7 +15,7 @@ A client-side Fabric mod for Minecraft 26.3 that brings a server's <b>BlueMap</b
 </p>
 
 <p align="center">
-  <img alt="Minecraft 26.3" src="https://img.shields.io/badge/Minecraft-26.3-blue?style=flat-square">
+  <img alt="Minecraft 26.2 and 26.3" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3-blue?style=flat-square">
   <img alt="Fabric" src="https://img.shields.io/badge/Loader-Fabric-lightgrey?style=flat-square">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/Licence-MIT-green?style=flat-square"></a>
   <a href="https://github.com/SkyStormer1/SkysMapExposer/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/SkyStormer1/SkysMapExposer/total?style=flat-square&label=downloads"></a>
@@ -75,7 +75,7 @@ was, and wherever you go, Xaero maps the area again and your own map takes over 
 
 You need:
 
-- Minecraft **26.3** with **Fabric Loader** 0.19.5 or newer
+- Minecraft **26.2** (Fabric Loader 0.19.3 or newer) or **26.3** (Fabric Loader 0.19.5 or newer), with the jar made for it
 - **Fabric API** and **Fabric Language Kotlin**
 - One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer
   ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
@@ -258,13 +258,15 @@ anything of yours that already looks like BlueMap is left exactly as it was.
 **Backups.** Each region of your map is copied just before a download first changes it, into
 `skysmapexposer/<server>/backups/` in your game folder, one folder per download. Each folder
 remembers which dimension, layer and map folder it came from, and goes back there whatever the
-world map is showing. Downloads, clears and map files end with a **[Restore]** button. To undo:
+world map is showing. Downloads, clears and map files end with an **[Undo]** button. To undo:
 
 - `/mapexposer backups` lists them, newest first;
+- `/mapexposer undo` takes back the last change to your map, and `/mapexposer redo` puts it back
+  again, one change at a time, as in any editor; each says what it would do first, with a button;
 - `/mapexposer restore <name>` says what it would put back and where, with a **[Restore]** button
   to go ahead. `/mapexposer restore` on its own does that for the newest, and pressing Tab after
   `restore ` lists their names. Your map of those regions is copied aside first, so the end
-  message offers **[Undo restore]**;
+  message offers **[Undo]**;
 - `/mapexposer backup` copies the layer of the dimension the map is showing at any time, to go
   back to later. Xaero is asked to save what it has explored first.
 
@@ -310,13 +312,15 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
 
 ## Sharing with other players
 
-Right-click the world map for these. The ones that send by private message only work with a player
-who also has the mod: they are asked first, with one readable line, and if they don't answer,
-nothing more is sent. Everything else travels hidden from both chats.
+Right-click the world map for these. A player who also has the mod gets waypoints packed small by
+private message, hidden from both chats: they are asked first, with one readable line. A player
+who doesn't answer gets the waypoints as Xaero's own waypoint lines instead (up to 25), which
+Xaero's Minimap and JourneyMap both read and offer to add.
 
 - **Share waypoints…**: tick some waypoints of the dimension you are in, then pick a player. An
-  **[Add waypoints]** button adds them to their selected waypoint set, leaving out any they already
-  have. Needs Xaero's Minimap at both ends.
+  **[Add waypoints]** button adds them to their selected waypoint set (JourneyMap: its "Map Exposer"
+  group), leaving out any they already have. **Share…** on one waypoint, marker or player does the
+  same for that one, and either can go to **Everyone, in chat** as Xaero's waypoint lines.
 - **Save terrain file**: drag over some chunks with the right mouse button, then choose it; after a
   plain right-click it saves all of this dimension's map instead. Every block of your map there,
   exactly as Xaero keeps it, is saved to a `.smemap` file in the `shared maps` folder of your game
@@ -378,15 +382,17 @@ before** in the settings, and the other dimensions' cover your map the same way.
   `/mapexposer clear border <radius> [<centerX> <centerZ>]`.
 
 Each says in chat what it would take off and waits for you to click **[Clear]**. Every region is
-backed up just before it is changed, and a **[Restore]** button at the end puts it all back. Zoomed
+backed up just before it is changed, and an **[Undo]** button at the end puts it all back. Zoomed
 out, a cleared region may look blank until you zoom in on it once.
 
 ## Copying coordinates
 
-Right-click anywhere on the world map for **Copy coordinates**, which puts `-350 200 (Overworld)`
-on your clipboard. On a marker or a player you get their height too, as `-350 72 200 (Overworld)`.
-The numbers come first, the way `/tp` and most chat messages want them, with the dimension after —
-the map can be switched between dimensions, so coordinates without it can mean the wrong place.
+Right-click anywhere on the world map for **Copy coordinates**, which puts
+`[x:-350, y:72, z:200, dim:minecraft:overworld]` on your clipboard (a marker's or player's with
+its name too). That is how JourneyMap writes a position in chat, so pasted in chat it is clickable
+for players of either map: to show it on the map, or **[+]** to save it as a waypoint. Where the
+map has not recorded a height, `y:64` stands in for it. The dimension comes with it, since the map
+can be switched between dimensions.
 
 ## How "old" is decided
 
@@ -446,6 +452,39 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   JourneyMap's chunk cache, so it holds the chunks JourneyMap has cached, and either map can add it.
   A file of a cave layer only goes into Xaero's.
 
+## Commands
+
+Every command starts with `/mapexposer`; pressing Tab completes the rest. Most are also buttons in
+chat, the settings or the map's right-click menu. A test checks that this table names every command.
+
+| Command | What it does |
+|:--|:--|
+| `/mapexposer` | What is drawing and why not, which hooks applied, the server's BlueMap and texture memory |
+| `on` · `off` | Switches the mod on or off |
+| `reload` | Reads the settings file again |
+| `setup` · `setup off` | Sets this server's BlueMap up; `off` stops asking on this server |
+| `players` | Opens the player list |
+| `ping <x> <z>` | Pings that spot for the players who trust you |
+| `trust <player>` · `untrust <player>` | Shows or stops showing that player's pings |
+| `pingto` · `pingto add <player>` · `pingto remove <player>` | Lists, adds or removes the players your pings go to |
+| `share <player> waypoints` · `share cancel` | Sends your waypoints to a player in chat, or stops a share |
+| `shared <id> waypoints` · `shared <id> blank` · `shared <id> all` | Takes what was shared with you: its waypoints, or a map file into the unexplored parts or over everything |
+| `download unexplored` · `download all` · `download cancel` | Downloads BlueMap into your map where you have nothing, or everywhere, or stops |
+| `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
+| `backup` · `backups` | Copies the map on screen, or lists the copies |
+| `undo` · `redo` · `restore [<name>]` | Takes back the last change, puts it back, or puts back a named copy |
+| `season` · `season set <time>` · `season remove` | Lists, sets or takes away the start of a season |
+| `stale <days>` | After how many days your own map counts as out of date, so BlueMap's newer picture shows over it |
+| `clear oldseason` · `clear border <radius> [<centerX> <centerZ>]` | Clears your map from before the season, or past a border |
+| `terrain save <x1> <z1> <x2> <z2>` · `terrain save all` · `terrain cancel` | Saves a map file of an area or the whole map, or stops |
+| `terrain open <file>` | Opens a map file from the shared maps folder |
+| `refresh` | Has BlueMap's tiles on screen checked again (every 30 seconds at most) |
+| `prepare` · `prepare cancel` | Downloads and readies every tile BlueMap has in the background, or stops |
+| `skipped` | Lists the regions the last download, clear or import left out, and why |
+| `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
+| `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
+| `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
+
 ## Limits
 
 - Surface only: in Xaero's cave mode only borders and markers are drawn, not terrain, and a
@@ -489,8 +528,8 @@ Written from scratch; no code was copied from any other project.
   and API. None of their code was copied.
 - JourneyMap (under its own licence) is compiled against, never bundled. Map Exposer uses its plugin
   API, and reads its map folders, region cache and chunk cache through JourneyMap's own classes;
-  two mixins keep its full-screen map on a picked dimension and draw BlueMap's terrain into its
-  minimap. None of its code was copied.
+  its mixins (each optional) keep its full-screen map on a picked dimension, draw BlueMap's terrain
+  under its grid, and lay out its right-click menu. None of its code was copied.
 - Xaero's World Map and Minimap are closed source. They are compiled against, never bundled.
   Their class, method and field names, and the layout of their map files, were read to place the
   mixins, use their element and waypoint systems, and write downloads through Xaero's own map code.

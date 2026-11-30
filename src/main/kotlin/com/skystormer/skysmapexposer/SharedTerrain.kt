@@ -2,7 +2,10 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.ShareFormat.unzigzag
 import com.skystormer.skysmapexposer.ShareFormat.varint
+import com.mojang.brigadier.arguments.IntegerArgumentType
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.ChatFormatting
@@ -105,14 +108,12 @@ object SharedTerrain {
      * chunks were left out, anything else to say ([extra]), and a button that opens the folder.
      */
     fun savedMessage(chunks: Int, file: Path, size: Long, oldLeftOut: Int, extra: String = ""): Component {
-        val note = extra + if (oldLeftOut > 0) " ($oldLeftOut chunks from before the season began were left out)" else ""
-        return Component.literal("Saved the terrain of $chunks chunks to §b${file.fileName}§r (${SharedTerrain.size(size)})$note  ")
-            .append(Component.literal("[Open folder]").withStyle { style ->
+        val note = extra + if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.chunks_from_before_season", oldLeftOut) else ""
+        return Component.translatable("skysmapexposer.shared.saved_terrain", chunks, file.fileName, SharedTerrain.size(size), note)
+            .append(Component.translatable("skysmapexposer.shared.open_folder").withStyle { style ->
                 style.withColor(ChatFormatting.GREEN)
                     .withClickEvent(ClickEvent.OpenFile(folder))
-                    .withHoverEvent(HoverEvent.ShowText(Component.literal(
-                        "Opens the shared maps folder. Send the file to whoever you like; they drop it onto their game window to add it."
-                    )))
+                    .withHoverEvent(HoverEvent.ShowText(Component.translatable("skysmapexposer.shared.opens_shared_maps_folder")))
             })
     }
 
@@ -126,8 +127,36 @@ object SharedTerrain {
     fun reply(context: CommandContext<FabricClientCommandSource>, answer: Answer): Int {
         if (!answer.confirm) return Ui.reply(context, answer.text)
         val command = context.input.removePrefix("/").trim() + " confirm"
-        context.source.sendFeedback(Component.literal(answer.text + "  ").append(ChatButton.of("[Save anyway]", "/$command", "Starts saving it")))
+        context.source.sendFeedback(Component.literal(answer.text + "  ").append(ChatButton.of(Ui.text("skysmapexposer.shared.save_anyway"), "/$command", Ui.text("skysmapexposer.shared.starts_saving"))))
         return 1
+    }
+
+    /**
+     * `terrain save <x1> <z1> <x2> <z2> [confirm]`, `terrain save all [confirm]` and `terrain cancel`,
+     * for either map: [save] is given the chunks between the two block positions, inclusive (null
+     * for the whole map shown) and whether it was confirmed; [cancel] says what stopping came to.
+     */
+    fun command(save: (ShareFormat.Area?, Boolean) -> Answer, cancel: () -> String): LiteralArgumentBuilder<FabricClientCommandSource> {
+        fun run(context: CommandContext<FabricClientCommandSource>, whole: Boolean, confirmed: Boolean) =
+            reply(context, save(if (whole) null else areaOf(context), confirmed))
+        return ClientCommands.literal("terrain")
+            .then(ClientCommands.literal("save")
+                .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
+                    .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
+                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
+                            .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
+                                .executes { run(it, whole = false, confirmed = false) }
+                                .then(ClientCommands.literal("confirm").executes { run(it, whole = false, confirmed = true) })))))
+                .then(ClientCommands.literal("all")
+                    .executes { run(it, whole = true, confirmed = false) }
+                    .then(ClientCommands.literal("confirm").executes { run(it, whole = true, confirmed = true) })))
+            .then(ClientCommands.literal("cancel").executes { Ui.reply(it, cancel()) })
+    }
+
+    /** The chunks between block positions x1, z1 and x2, z2 of a command, inclusive. */
+    fun areaOf(context: CommandContext<FabricClientCommandSource>): ShareFormat.Area {
+        fun chunk(name: String) = Math.floorDiv(IntegerArgumentType.getInteger(context, name), 16)
+        return ShareFormat.Area(minOf(chunk("x1"), chunk("x2")), minOf(chunk("z1"), chunk("z2")), maxOf(chunk("x1"), chunk("x2")), maxOf(chunk("z1"), chunk("z2")))
     }
 
     /**
@@ -171,7 +200,7 @@ object SharedTerrain {
         val free = freeSpace() ?: return null
         val needed = estimate(regions)
         if (free >= needed + ROOM_SPARE) return null
-        return "Not enough room on the drive for that: it may need about ${size(needed)}, and ${size(free)} is free"
+        return Ui.text("skysmapexposer.shared.not_enough_room_on", size(needed), size(free))
     }
 
     /**
@@ -180,10 +209,8 @@ object SharedTerrain {
      */
     fun bigWarning(width: Int, height: Int, regions: Int): String? {
         if (width <= WARN_SIDE && height <= WARN_SIDE) return null
-        val free = freeSpace()?.let { ", and ${size(it)} is free" } ?: ""
-        return "That is $width × $height chunks: $regions regions of your map. The file may be about " +
-            "${size(estimate(regions))}$free. Saving takes a while (you can keep playing and stop it from " +
-            "the map's right-click menu), and whoever gets the file needs a version of the mod from 1.10 on."
+        val free = freeSpace()?.let { Ui.text("skysmapexposer.shared.free", size(it)) } ?: ""
+        return Ui.text("skysmapexposer.shared.that_chunks_regions_your", width, height, regions, size(estimate(regions)), free)
     }
 
     /** True once the drive is so full that a save going on should stop rather than fill it. */
@@ -208,7 +235,7 @@ object SharedTerrain {
 
     /** What to say when a save found nothing: all [oldLeftOut] chunks there were old-season, else [none]. */
     fun nothingSaved(oldLeftOut: Int, none: String): String =
-        if (oldLeftOut > 0) "Nothing of your map there to save: all $oldLeftOut chunks you have there are from before the season began" else none
+        if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.nothing_your_map_there", oldLeftOut) else none
 
     /** Starts a terrain file: everything before the regions. */
     fun startFile(out: DataOutputStream, from: String, dimensionId: String, layer: Int, area: ShareFormat.Area) {
@@ -304,7 +331,7 @@ object SharedTerrain {
             read(path)
         } catch (e: Exception) {
             Log.error("Could not open the map file $path", e)
-            player.sendSystemMessage(Component.literal("§7${path.fileName} could not be opened: ${e.message ?: e.javaClass.simpleName}"))
+            player.sendSystemMessage(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
             return
         }
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
@@ -314,14 +341,14 @@ object SharedTerrain {
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
         player.sendSystemMessage(
-            Component.literal("§b${file.from}§r's terrain: ${file.chunks} chunks of the $name$layer near ${file.area.x}, ${file.area.z}  ")
-                .append(ChatButton.of("[Add to unexplored only]", "/mapexposer shared $id blank", "Only fills chunks you have never mapped."))
+            Component.translatable("skysmapexposer.shared.someones_terrain", file.from, file.chunks, name, layer, file.area.x, file.area.z)
+                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
                 .append(Component.literal(" "))
-                .append(ChatButton.of("[Add all]", "/mapexposer shared $id all", "Also replaces your own map there. Each region is backed up first."))
+                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))
         )
     }
 
-    fun layerName(layer: Int) = if (layer == MapLayers.SURFACE) "the surface" else "cave layer $layer"
+    fun layerName(layer: Int) = if (layer == MapLayers.SURFACE) Ui.text("skysmapexposer.shared.surface") else Ui.text("skysmapexposer.shared.cave_layer", layer)
 
     /** The files in the shared maps folder, newest first, by name. */
     fun list(): List<String> = try {
@@ -338,9 +365,9 @@ object SharedTerrain {
     private fun read(path: Path): Opened {
         DataInputStream(Files.newInputStream(path).buffered()).use { input ->
             val magic = ByteArray(MAGIC.size).also { input.readFully(it) }
-            if (!magic.contentEquals(MAGIC)) error("it is not a Sky's Map Exposer map")
+            if (!magic.contentEquals(MAGIC)) error(Ui.text("skysmapexposer.shared.not_skys_map_exposer"))
             val version = input.readInt()
-            if (version !in 1..VERSION) error("it was made by a different version of the mod")
+            if (version !in 1..VERSION) error(Ui.text("skysmapexposer.shared.was_made_by_different"))
             val from = input.readUTF()
             val dimensionId = input.readUTF()
             val layer = if (version >= 2) input.readInt() else MapLayers.SURFACE
@@ -357,13 +384,13 @@ object SharedTerrain {
                 val rz = input.readInt()
                 val chunks = input.readInt()
                 val length = input.readInt()
-                if (chunks !in 1..32 * 32 || length !in 1..MAX_ENTRY) error("it is damaged")
+                if (chunks !in 1..32 * 32 || length !in 1..MAX_ENTRY) error(Ui.text("skysmapexposer.shared.damaged"))
                 offset += 16
                 entries.add(Entry(rx, rz, chunks, offset, length))
                 input.skipNBytes(length.toLong())
                 offset += length
             }
-            if (entries.isEmpty()) error("it holds no terrain")
+            if (entries.isEmpty()) error(Ui.text("skysmapexposer.shared.holds_no_terrain"))
             return Opened(path, from, dimensionId, layer, area, entries)
         }
     }

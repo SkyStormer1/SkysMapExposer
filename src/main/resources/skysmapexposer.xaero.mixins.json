@@ -1,0 +1,14 @@
+{
+  "required": false,
+  "plugin": "com.skystormer.skysmapexposer.plugin.MapMixinPlugin",
+  "package": "com.skystormer.skysmapexposer.mixin.xaero",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "client": [
+    "GuiMapMixin",
+    "MapPixelAccess",
+    "ScreenBaseAccess"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

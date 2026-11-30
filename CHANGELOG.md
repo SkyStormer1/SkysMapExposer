@@ -1,0 +1,42 @@
+# Changelog
+
+One section per version, newest first, written from the commits when the version is released.
+
+## 1.10.0
+
+**New**
+- Undo and redo for every change to your map, on both maps: `/mapexposer undo` and `/mapexposer redo`, with an **[Undo]** button after each download, clear, restore and shared map.
+- A cap for each server's tile cache on disk (`tileCacheMb` in the settings file, 2048 MB by default, 0 for none); past it, the tiles changed longest ago go when you join.
+- JourneyMap downloads and clears show how they are going on the action bar when the map is closed, as Xaero's do.
+- `/mapexposer` says which optional hooks did not apply, the same way on both maps.
+- Every line the mod shows (settings, map bar, chat lines and buttons, command answers, menus, errors) is in `assets/skysmapexposer/lang/en_us.json`, so the mod can be translated; English reads as before. A translation may word any line as it likes, and the map bar, settings tabs and menu editor follow a change of language without a restart.
+
+**Smoother**
+- JourneyMap downloads, shared maps and clears write their region files off the game thread (20 to 50 ms a region before).
+- JourneyMap's terrain and biome pictures go up a few a tick within a time limit, as Xaero's do each frame.
+- Whole-map copies, restores, undo and redo copy their files off the game thread on both maps, so a big map never freezes the game.
+- Xaero's map puts terrain up within a time limit each frame (4 ms on the world map, 1 ms on the minimap) rather than a count that fell to one below 40 fps.
+- The busy check that pauses map preparing reads Minecraft's own frame time, so a game held to a low frame rate, or slowed while you are away, no longer counts as busy; it now works on JourneyMap too.
+- Fewer lists and lines made every frame (map bar biomes, map pins, status lines).
+
+**Fixed**
+- Zoomed out, land BlueMap draws during your visit now shows without rejoining.
+- JourneyMap no longer leaves a thin strip without terrain at the left or top edge of the screen.
+- A BlueMap server that stalls part way through a reply no longer holds one of the six request places until you leave.
+- Leaving a world while tiles load no longer logs each as failed, or deletes a saved tile read at that moment.
+- Undo and redo go on past a change whose copy was deleted.
+- JourneyMap keeps a download's copies when every region was new, so undo can remove them.
+- Shared positions and Copy coordinates never carry a made-up height.
+- A whole-map copy and a download, clear or restore wait for each other, so a copy is always of one moment.
+- While a restore or a whole-map copy holds Xaero's map, starting a download, `/mapexposer` and `download cancel` say so, rather than that a download is running or was stopped.
+- A sea floor download cancelled on purpose (`reload`, saving the settings, leaving) is no longer logged as failed.
+
+**Safer to update**
+- If an update to Xaero's World Map renames something Map Exposer reaches into, the game still starts and only that feature goes.
+- Asks for Fabric Loader 0.18.4 (26.2) or 0.19.3 (26.3) and any Fabric Language Kotlin on Kotlin 2.4, what the mod really needs, instead of the newest.
+
+**For developers**
+- GitHub Actions builds both versions and runs the tests on every push; ktlint checks the code.
+- The README's Commands table is checked by a test against the code.
+- Translation keys are named for what each line says; tests keep English out of the code, key names tidy, and decisions from reading a translated line back.
+- Copy commands (BackupCommands), the settings screen's address helpers (ServerFields) and JourneyMap's terrain pictures (TerrainPicture) in files of their own.

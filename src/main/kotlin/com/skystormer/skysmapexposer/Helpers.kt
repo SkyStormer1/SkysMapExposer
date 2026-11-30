@@ -23,6 +23,10 @@ fun packXZ(x: Int, z: Int): Long = (x.toLong() shl 32) or (z.toLong() and 0xFFFF
  */
 fun chunkKey(chunkX: Int, chunkZ: Int): Long = (chunkX.toLong() and 0xFFFFFFFFL) or (chunkZ.toLong() shl 32)
 
+/** Daemon threads called [name] for a pool, at low priority unless told otherwise. */
+fun daemonThreads(name: String, priority: Int = Thread.MIN_PRIORITY): java.util.concurrent.ThreadFactory =
+    java.util.concurrent.ThreadFactory { task -> Thread(task, name).apply { isDaemon = true; this.priority = priority } }
+
 /** Runs [work] on a daemon thread called [name], at low priority unless told otherwise. */
 fun background(name: String, priority: Int = Thread.MIN_PRIORITY, work: () -> Unit): Thread =
     Thread(work, name).apply {

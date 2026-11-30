@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.FramePacer
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.HookErrors
 //? if >=26.3 {
 import com.mojang.renderpearl.api.textures.GpuTextureView
@@ -28,9 +28,6 @@ import java.util.function.Consumer
  */
 object MinimapOverlay {
 
-    var lastSummary = "The minimap has not been drawn yet."
-        private set
-
     @JvmStatic
     fun draw(
         mapProcessor: MapProcessor,
@@ -47,7 +44,6 @@ object MinimapOverlay {
         finalizer: Consumer<GpuTextureView>?,
     ) {
         HookErrors.guard(HookErrors.MINIMAP) {
-            FramePacer.game.frame()
             val matrix: Matrix4f = pose.last().pose()
 
             // The minimap's view bounds come in Xaero's 64-block units.
@@ -62,11 +58,12 @@ object MinimapOverlay {
             BiomeHighlight.drawMinimap(mapProcessor, overlayBuffer, matrix, blocksPerUnit, originX, originZ, minX, maxX, minZ, maxZ)
             Outlines.drawFor(mapProcessor, overlayBuffer, matrix, originX, originZ, blocksPerUnit, minX, maxX, minZ, maxZ)
 
-            val target = Backfill.target(mapProcessor, ::standDown) ?: return
+            // Why nothing is drawn is the world map's to say (`/mapexposer`); the minimap just leaves it out.
+            val target = Backfill.target(mapProcessor) { _, _ -> } ?: return
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
 
-            val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, Backfill.Budget(uploads = minOf(4, FramePacer.game.uploads), masks = 4))
-                ?: return standDown("too-far", "The minimap covers too much to backfill")
+            val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, FrameBudget(FrameBudget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))
+                ?: return
 
             var renderer: MultiTextureRenderTypeRenderer? = null
             // Handed back to Xaero even if a piece fails, so its renderer is never left half used.
@@ -99,11 +96,6 @@ object MinimapOverlay {
             } finally {
                 renderer?.let(rendererProvider::draw)
             }
-            lastSummary = plan.summary
         }
-    }
-
-    private fun standDown(key: String, reason: String) {
-        lastSummary = "Not drawing: $reason."
     }
 }

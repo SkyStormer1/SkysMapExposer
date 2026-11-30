@@ -24,8 +24,8 @@ class SkippedRegions {
         if (regions.isEmpty()) return ""
         val named = regions.entries.take(SHOWN).joinToString(", ") { line(it.key, it.value) }
         val more = regions.size - SHOWN
-        return "${regions.size} region${if (regions.size == 1) "" else "s"} skipped: $named" +
-            (if (more > 0) " and $more more" else "") +
+        return Ui.plural("skysmapexposer.skipped.regions_skipped", regions.size, named) +
+            (if (more > 0) Ui.text("skysmapexposer.skipped.and_more", more) else "") +
             (if (NOT_LOADED in regions.values) ". $ADVICE" else "")
     }
 
@@ -34,10 +34,19 @@ class SkippedRegions {
 
     companion object {
         const val SHOWN = 5
-        const val NOT_LOADED = "Xaero didn't load it"
-        const val ADVICE = "Open the world map there and try again; if it keeps happening, the region file may be damaged"
+        val NOT_LOADED get() = Ui.text("skysmapexposer.skipped.xaero_did_not_load")
+        val ADVICE get() = Ui.text("skysmapexposer.skipped.advice")
 
-        fun notBackedUp(why: String) = "couldn't back it up: $why"
+        fun notBackedUp(why: String) = Ui.text("skysmapexposer.skipped.couldnt_back_up", why)
+
+        /** Why a copy could not be made, in a few words; the full error, file names and all, is in the log. */
+        fun whyNotCopied(e: Throwable): String = when (e) {
+            is java.nio.file.AccessDeniedException -> Ui.text("skysmapexposer.skipped.copies_not_writable")
+            is java.nio.file.FileAlreadyExistsException, is java.nio.file.NotDirectoryException -> Ui.text("skysmapexposer.skipped.file_in_way")
+            is java.nio.file.NoSuchFileException -> Ui.text("skysmapexposer.skipped.file_went_away")
+            is java.nio.file.FileSystemException -> e.reason?.takeIf { it.isNotBlank() } ?: Ui.text("skysmapexposer.skipped.drive_refused")
+            else -> e.message?.takeIf { it.length <= 80 } ?: e.javaClass.simpleName
+        }
     }
 }
 
@@ -49,7 +58,7 @@ object TickGuard {
         } catch (e: Throwable) {
             Log.error("$what hit an error and stopped", e)
             try {
-                stop("$what stopped after an error: ${e.message ?: e.javaClass.simpleName}. What was written before is kept; the log says more.")
+                stop(Ui.text("skysmapexposer.skipped.stopped_after_error", what, e.message ?: e.javaClass.simpleName))
             } catch (again: Throwable) {
                 Log.error("Could not stop $what cleanly", again)
             }

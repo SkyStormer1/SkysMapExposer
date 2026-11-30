@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.xaero
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.BlockGuesser
 import com.skystormer.skysmapexposer.BlueMapPicture
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
@@ -87,11 +88,11 @@ object XaeroWriter {
     /** The map the world map is showing, or why there is none to work on yet. */
     fun shown(): Pair<Shown?, String?> {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
-            ?: return null to "Xaero's world map is not ready yet; open it once and try again"
-        val dimension = processor.mapWorld?.currentDimension ?: return null to "Xaero has no dimension open"
-        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to "Xaero's dimension has no id"
-        val multiworld = dimension.currentMultiworld ?: return null to "Xaero has not chosen a map folder for this dimension yet"
-        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return null to "Xaero has not chosen a map folder for this dimension yet"
+            ?: return null to Ui.text("skysmapexposer.xaero.xaeros_world_map_not")
+        val dimension = processor.mapWorld?.currentDimension ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")
+        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")
+        val multiworld = dimension.currentMultiworld ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
+        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
         return Shown(processor, dimension, dimensionId, base, processor.currentCaveLayer) to null
     }
 
@@ -222,6 +223,26 @@ object XaeroWriter {
 
     /** Whether Xaero has saved [region] since [finish]. */
     fun saved(region: MapRegion): Boolean = !region.isResaving
+
+    /**
+     * The chunks of [region] (index `z * 32 + x`) a download filling only unexplored chunks would
+     * write into: within [area] (all of the region when null), and not mapped, or mapped before the
+     * season ([age]). Empty when the region is mapped everywhere it would write. The caller holds
+     * the region's lock; client thread, as [MapAge] is.
+     */
+    fun gaps(region: MapRegion, area: com.skystormer.skysmapexposer.BlockArea?, age: MapAge?): java.util.BitSet {
+        val gaps = java.util.BitSet()
+        for (i in 0 until 1024) {
+            val cx = region.regionX * 32 + (i and 31)
+            val cz = region.regionZ * 32 + (i shr 5)
+            // A chunk only partly inside is never written into while unmapped ([writeTileChunk]).
+            if (area != null && !(area.contains(cx * 16, cz * 16) && area.contains(cx * 16 + 15, cz * 16 + 15))) continue
+            val tileChunk = region.getChunk((i and 31) shr 2, (i shr 5) shr 2)
+            val tile = tileChunk?.takeIf { it.loadState == LOADED }?.getTile(i and 3, (i shr 5) and 3)
+            if (tile == null || !tile.isLoaded || age?.isOld(cx, cz) == true) gaps.set(i)
+        }
+        return gaps
+    }
 
     private fun writeTileChunk(
         processor: MapProcessor,

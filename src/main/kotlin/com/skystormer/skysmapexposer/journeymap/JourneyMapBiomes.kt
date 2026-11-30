@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.PictureUploads
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
@@ -86,7 +89,7 @@ internal object JourneyMapBiomes {
     private val building = HashSet<Pair<Square, Context.UI>>()
 
     private val builder by lazy {
-        Executors.newFixedThreadPool(BUILDERS) { Thread(it, "Map Exposer JourneyMap biome pictures").apply { isDaemon = true } }
+        Executors.newFixedThreadPool(BUILDERS, daemonThreads("SkysMapExposer JourneyMap biome pictures", Thread.NORM_PRIORITY - 1))
     }
 
     /** Bumped on leaving, so a grid read for the last world is thrown away when it arrives. */
@@ -94,7 +97,7 @@ internal object JourneyMapBiomes {
 
     /** Started the first time a grid is read. */
     private val worker by lazy {
-        Executors.newFixedThreadPool(READERS) { Thread(it, "Map Exposer JourneyMap biomes").apply { isDaemon = true } }
+        Executors.newFixedThreadPool(READERS, daemonThreads("SkysMapExposer JourneyMap biomes", Thread.NORM_PRIORITY - 1))
     }
 
     private val lastActive = HashMap<Context.UI, Long>()
@@ -114,7 +117,7 @@ internal object JourneyMapBiomes {
         val state = api.getUIState(ui)
         val wantedHere = BiomePicks.any && (fullscreen || Config.minimapBiomes)
         if (!wantedHere || state == null || !state.active) {
-            if (fullscreen) note = if (BiomePicks.any) "the full-screen map is closed" else ""
+            if (fullscreen) note = if (BiomePicks.any) Ui.text("skysmapexposer.jm.full_screen_map_closed") else ""
             // Kept while the map is closed for a moment; let go once it has stayed closed, or nothing is wanted.
             if (shown.keys.any { it.second == ui } && (!wantedHere || now - (lastActive[ui] ?: 0L) > KEEP_CLOSED_MS)) clear(ui)
             return
@@ -123,7 +126,7 @@ internal object JourneyMapBiomes {
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return
         val dimension = state.dimension?.identifier()?.toString() ?: return
         if (!JourneyMapChunkCache.knownFormat) {
-            if (fullscreen) note = "this JourneyMap keeps its chunk cache in a format this mod does not know"
+            if (fullscreen) note = Ui.text("skysmapexposer.jm.this_journeymap_keeps_its")
             return
         }
         val layer = layerOf(state)
@@ -131,7 +134,7 @@ internal object JourneyMapBiomes {
         val onScreen = ScreenSquares(bounds, REGION)
         // Regions on screen, nearest first: every one is read, however far out.
         val regions = onScreen.nearestFirst().take(MAX_GRIDS).map { (x, z) -> Area(dimension, x, z, layer) }
-        if (fullscreen) note = if (onScreen.count > MAX_GRIDS) "zoomed too far out to tint it all" else ""
+        if (fullscreen) note = if (onScreen.count > MAX_GRIDS) Ui.text("skysmapexposer.jm.zoomed_too_far_out") else ""
         // Pictures: a region each close up, more regions each the further out, so there are never more than MAX_SHOWN.
         var group = 1
         fun count(group: Int) = ScreenSquares(bounds, REGION * group).count
@@ -394,12 +397,13 @@ internal object JourneyMapBiomes {
                 Log.warn("Could not make the biome tint of {}: {}", square, e.toString())
                 null
             }
-            Minecraft.getInstance().execute {
+            // Put up within the shared per-tick budget, as the terrain pictures are.
+            PictureUploads.add {
                 building.remove(key)
                 // Picks changed or a world left meanwhile: made again from the new ones next tick.
                 if (generation != this.generation || version != BiomePicks.version) {
                     image?.close()
-                    return@execute
+                    return@add
                 }
                 remove(key)
                 shown[key] = Tint(stamp, version, image?.let { RegionPicture.show("biomes", square.x * square.span, square.z * square.span, square.span / square.side, it, ui) })
@@ -417,7 +421,17 @@ internal object JourneyMapBiomes {
         val perPixel = square.span / side
         val sliceY = sliceY(square.layer)
         val colourOf = HashMap<Grid, IntArray>()
-        fun gridOfCell(cellX: Int, cellZ: Int): Grid? = near[packXZ(Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS))]
+        // Neighbouring pixels nearly always share a grid: the last one is kept rather than looked up again.
+        var lastKey = Long.MIN_VALUE
+        var lastGrid: Grid? = null
+        fun gridOfCell(cellX: Int, cellZ: Int): Grid? {
+            val key = packXZ(Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS))
+            if (key != lastKey) {
+                lastKey = key
+                lastGrid = near[key]
+            }
+            return lastGrid
+        }
         val image = NativeImage(side, side, true)
         var any = false
         for (pz in 0 until side) for (px in 0 until side) {
@@ -474,8 +488,8 @@ internal object JourneyMapBiomes {
         fun regionsOn(ui: Context.UI) = shown.entries.filter { it.key.second == ui && it.value.picture != null }.sumOf { it.key.first.group * it.key.first.group }
         val regions = regionsOn(Context.UI.Fullscreen)
         val biomes = BiomePicks.all.size
-        return "tinting $biomes biome${if (biomes == 1) "" else "s"} in $regions region${if (regions == 1) "" else "s"}" +
-            (if (note.isEmpty()) "" else " ($note)") + ", ${regionsOn(Context.UI.Minimap)} on the minimap"
+        return Ui.plural("skysmapexposer.jm.tinting_biomes", biomes, Ui.plural("skysmapexposer.jm.in_regions", regions)) +
+            (if (note.isEmpty()) "" else " ($note)") + Ui.text("skysmapexposer.jm.on_the_minimap", regionsOn(Context.UI.Minimap))
     }
 
     private fun cellIndex(x: Int, z: Int) = z * CELLS + x

@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.ShareableWaypoint
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.ShareFormat
 import net.minecraft.client.resources.language.I18n
 import xaero.common.minimap.waypoints.Waypoint
@@ -62,13 +63,13 @@ object WaypointShare {
      * Adds [waypoints] from [from] to the selected set of [dimensionId]'s waypoints, leaving out
      * any you already have (same name and place). Returns what to tell the player.
      */
-    fun add(dimensionId: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String {
-        if (!Waypoints.available()) return "Adding waypoints needs Xaero's Minimap"
-        val session = BuiltInHudModules.MINIMAP.currentSession ?: return "Xaero's Minimap is not running"
+    fun add(dimensionId: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded {
+        if (!Waypoints.available()) return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.adding_waypoints_needs_xaeros"))
+        val session = BuiltInHudModules.MINIMAP.currentSession ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running"))
         val name = Ui.dimensionName(dimensionId) ?: dimensionId
         val target = levelKey(dimensionId)
-        val world = Waypoints.worldFor(target) ?: return "Xaero's Minimap has no waypoints for the $name yet; go there once first"
-        val set = world.currentWaypointSet ?: return "Xaero's Minimap has no waypoint set selected for the $name"
+        val world = Waypoints.worldFor(target) ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_waypoints_go_there", name))
+        val set = world.currentWaypointSet ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_set_for", name))
         var added = 0
         for (w in waypoints) {
             if (set.waypoints.any { it.x == w.x && it.z == w.z && it.getName() == w.name }) continue
@@ -79,12 +80,13 @@ object WaypointShare {
             set.add(waypoint)
             added++
         }
-        if (added == 0) return "You already have all ${waypoints.size} of $from's waypoints"
+        if (added == 0) return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.you_already_have_all", waypoints.size, from), 0)
         session.worldManagerIO.saveWorld(world)
         SupportMods.xaeroMinimap?.requestWaypointsRefresh()
         Log.info("Added {} waypoints from {} to the {} (set {})", added, from, dimensionId, set.name)
         val skipped = waypoints.size - added
-        return "Added $added of $from's waypoints to the $name (set \"${setName(set.name)}\")" +
-            if (skipped > 0) "; $skipped you already had" else ""
+        val said = Ui.text("skysmapexposer.xaero.added_waypoints_set", added, from, name, setName(set.name)) +
+            if (skipped > 0) Ui.text("skysmapexposer.xaero.you_already_had", skipped) else ""
+        return MapAdapter.WaypointsAdded(said, added)
     }
 }

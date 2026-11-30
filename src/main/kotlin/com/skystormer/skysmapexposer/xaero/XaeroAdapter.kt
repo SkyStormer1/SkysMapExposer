@@ -1,22 +1,21 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.OptionalHook
+import com.skystormer.skysmapexposer.Backups
+import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.ShareableWaypoint
-import com.mojang.brigadier.arguments.IntegerArgumentType
-import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.mojang.brigadier.context.CommandContext
 import com.skystormer.skysmapexposer.CaveNotice
-import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
-import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MapPrep
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.SharedTerrain
+import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
@@ -68,31 +67,32 @@ object XaeroAdapter : MapAdapter {
         false
     }
 
-    /**
-     * This mod's bar ([MapBar]) on Xaero's world map, and a line at the top of the map saying how a
-     * download is going.
-     */
+    /** This mod's bar ([MapBar]) on Xaero's world map. */
     private fun addToMapScreen() {
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             if (screen.javaClass.name != "xaero.map.gui.GuiMap") return@register
             try {
                 MapBar.addTo(screen)
-
-                ScreenEvents.afterExtract(screen).register { _, graphics, _, _, _ ->
-                    val status = BlueMapDownload.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return@register
-                    val font = Screens.getMinecraft(screen).font
-                    val half = font.width(status) / 2 + 4
-                    val middle = screen.width / 2
-                    // Under Xaero's own lines at the top (the block under the mouse, its biome, and
-                    // the other dimension's coordinates), never over them.
-                    val top = STATUS_TOP
-                    graphics.fill(middle - half, top, middle + half, top + 12, 0xA0000000.toInt())
-                    graphics.centeredText(font, status, middle, top + 2, 0xFFFFFFFF.toInt())
-                }
             } catch (e: Throwable) {
                 Log.error("Could not add the bar to Xaero's world map", e)
             }
         }
+    }
+
+    /**
+     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: a line at the top of
+     * the map saying how a download, a map file or the map's preparation is going, or why there is
+     * no BlueMap terrain in cave mode. Under Xaero's own lines at the top (the block under the mouse,
+     * its biome, and the other dimension's coordinates), never over them.
+     */
+    @JvmStatic
+    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) {
+        val status = BlueMapDownload.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
+        val font = Screens.getMinecraft(screen).font
+        val half = font.width(status) / 2 + 4
+        val middle = screen.width / 2
+        graphics.fill(middle - half, STATUS_TOP, middle + half, STATUS_TOP + 12, 0xA0000000.toInt())
+        graphics.centeredText(font, status, middle, STATUS_TOP + 2, 0xFFFFFFFF.toInt())
     }
 
     /**
@@ -144,160 +144,16 @@ object XaeroAdapter : MapAdapter {
         )
     }
 
-    /**
-     * Downloads everything BlueMap has into the dimension the world map is showing; with
-     * [unexploredOnly], only into chunks you have never mapped.
-     */
-    private fun download(context: CommandContext<FabricClientCommandSource>, unexploredOnly: Boolean): Int {
-        return Ui.reply(context, BlueMapDownload.start(null, unexploredOnly))
-    }
-
-    /** The chunks between two block positions of a command, inclusive: left, top, right, bottom. */
-    private fun chunks(context: CommandContext<FabricClientCommandSource>): IntArray {
-        fun chunk(name: String) = Math.floorDiv(IntegerArgumentType.getInteger(context, name), 16)
-        val (x1, x2) = chunk("x1") to chunk("x2")
-        val (z1, z2) = chunk("z1") to chunk("z2")
-        return intArrayOf(minOf(x1, x2), minOf(z1, z2), maxOf(x1, x2), maxOf(z1, z2))
-    }
-
-    /**
-     * The terrain of the chunks between two block positions, inclusive, or of the whole map
-     * ([whole]), to a file in the shared maps folder. A big one asks first ([SharedTerrain.reply]).
-     */
-    private fun saveTerrain(context: CommandContext<FabricClientCommandSource>, whole: Boolean, confirmed: Boolean): Int {
-        val area = if (whole) null else chunks(context).let { (left, top, right, bottom) -> ShareFormat.Area(left, top, right, bottom) }
-        return SharedTerrain.reply(context, TerrainFiles.save(area, confirmed))
-    }
-
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String? =
         TerrainFiles.add(file, id, unexploredOnly, confirmed)
 
-    private fun cancelDownloadCommand(context: CommandContext<FabricClientCommandSource>): Int {
-        if (BlueMapDownload.cancel()) {
-            context.source.sendFeedback(Component.literal("Stopping the download after the region it is on"))
-        } else {
-            context.source.sendFeedback(Component.literal("No download from BlueMap is running"))
-        }
-        return 1
-    }
+    override val regionExtension get() = ".zip"
 
-    /** Copies every region of the layer on screen, to retreat to. */
-    private fun backup(context: CommandContext<FabricClientCommandSource>): Int {
-        val now = MapBackup.snapshot { done ->
-            Minecraft.getInstance().player?.sendSystemMessage(Component.literal(done))
-        }
-        if (now.isNotEmpty()) Ui.reply(context, now)
-        return 1
-    }
+    override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
 
-    private fun backups(context: CommandContext<FabricClientCommandSource>): Int {
-        val all = MapBackup.names()
-        if (all.isEmpty()) {
-            return Ui.reply(context, "No copies of the map yet; /mapexposer backup takes one")
-        }
-        context.source.sendFeedback(Component.literal("Copies of the map, newest first:"))
-        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it")) }
-        if (all.size > 10) Ui.reply(context, "  §7and ${all.size - 10} more")
-        return 1
-    }
+    override fun backUpWholeMap(done: (String) -> Unit): String = MapBackup.snapshot(done)
 
-    /**
-     * Says what putting copy [name] back would do, with a button; [confirmed], does it. [plain] is
-     * `/mapexposer restore` with no name, which never takes a copy that does not say where it came
-     * from. Xaero holds regions open, so each one restored is marked for Xaero to read the file now
-     * there when it is next on screen.
-     */
-    private fun restore(context: CommandContext<FabricClientCommandSource>, name: String?, plain: Boolean, confirmed: Boolean): Int {
-        if (name == null) {
-            context.source.sendError(Component.literal("There are no copies to put back"))
-            return 0
-        }
-        val root = MapBackup.backupRoot()
-        if (root == null) {
-            context.source.sendError(Component.literal("This server has no folder for copies"))
-            return 0
-        }
-        val (preview, why) = MapBackup.preview(root, name, plain, MapBackup.server(), MapBackup.shownTarget()) { Ui.dimensionName(it) ?: it }
-        if (preview == null) {
-            context.source.sendError(Component.literal(why!!))
-            return 0
-        }
-        val target = preview.target
-        val where = (if (target.layer == MapLayers.SURFACE) "" else "cave layer ${target.layer} of ") + "the ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId}"
-        val count = preview.regions.size
-        if (!confirmed) {
-            val notes = buildString {
-                if (preview.origin == null) append(" §eThis copy is from before 1.9.2 and does not say which map it came from; it goes into the map on screen.§r")
-                val unsaved = preview.origin?.unsaved?.size ?: 0
-                if (unsaved > 0) append(" §7$unsaved of its regions were copied without Xaero's newest exploring, which it did not save in time.§r")
-            }
-            context.source.sendFeedback(
-                Component.literal("Restore $count region${if (count == 1) "" else "s"} of $where from ${preview.created}? " +
-                    "Your current map of those regions is copied aside first.$notes  ")
-                    .append(ChatButton.of("[Restore]", "/mapexposer restore \"$name\" confirm", "Puts $name back now."))
-            )
-            return 1
-        }
-        val (restored, failed) = MapBackup.restore(preview)
-        if (restored == null) {
-            context.source.sendError(Component.literal(failed!!))
-            return 0
-        }
-        context.source.sendFeedback(
-            Component.literal("Put §b${restored.regions.size}§r regions of $where back from §b$name§r.  ")
-                .append(ChatButton.of("[Undo restore]", "/mapexposer restore \"${restored.before}\" confirm", "Puts back your map as it was just before: ${restored.before}"))
-        )
-        if (MapBackup.nearYou > 0) {
-            context.source.sendFeedback(Component.literal(
-                "§7${MapBackup.nearYou} of them are right around you, where Xaero is mapping what you see; " +
-                    "they show as put back once you move a few regions away, or after a restart"
-            ))
-        }
-        return Ui.reply(context, "§7Zoom in over them to have Xaero read them again")
-    }
-
-    /** `clear <kind>` says what would go; `clear <kind> confirm` takes it off the map. */
-    private fun clearCommand(kind: MapClear.Kind) =
-        ClientCommands.literal(kind.word)
-            .executes { context ->
-                MapClear.preview(kind)?.let { context.source.sendFeedback(Component.literal(it)) }
-                1
-            }
-            .then(confirmClear { context, previewed ->
-                Ui.reply(context, MapClear.confirm(kind, previewed = previewed))
-            })
-            .also { if (kind == MapClear.Kind.BORDER) it.then(borderBox()) }
-
-    /**
-     * `confirm`, typed; or `confirm "<dimension>" <layer>`, as the preview's button sends it, which
-     * refuses if the world map has moved on to another map since.
-     */
-    private fun confirmClear(run: (CommandContext<FabricClientCommandSource>, Pair<String, Int>?) -> Int) =
-        ClientCommands.literal("confirm").executes { run(it, null) }
-            .then(ClientCommands.argument("dimension", StringArgumentType.string())
-                .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).executes {
-                    run(it, StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer"))
-                }))
-
-    /** `clear border <radius> [<centerX> <centerZ>] [confirm]`: a border given by hand. */
-    private fun borderBox() = ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-        .executes { clearBox(it, false, false, null) }
-        .then(confirmClear { context, previewed -> clearBox(context, false, true, previewed) })
-        .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
-            .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                .executes { clearBox(it, true, false, null) }
-                .then(confirmClear { context, previewed -> clearBox(context, true, true, previewed) })))
-
-    private fun clearBox(context: CommandContext<FabricClientCommandSource>, centred: Boolean, confirm: Boolean, previewed: Pair<String, Int>?): Int {
-        val box = MapBorder.Box(
-            IntegerArgumentType.getInteger(context, "radius"),
-            if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
-            if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
-        )
-        val said = if (confirm) MapClear.confirm(MapClear.Kind.BORDER, box, previewed) else MapClear.preview(MapClear.Kind.BORDER, box)
-        said?.let { context.source.sendFeedback(Component.literal(it)) }
-        return 1
-    }
+    override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
 
     override fun init() {
         addToMapScreen()
@@ -312,9 +168,6 @@ object XaeroAdapter : MapAdapter {
         if (MapMods.xaeroMinimap && !minimapHookInstalled()) {
             Log.warn("This version of Xaero's Minimap is not supported; nothing will be drawn on it")
         }
-        if (!MapExposerClient.injected("xaero.map.gui.GuiMap", "drawBiomeHighlight")) {
-            Log.warn("Could not hook Xaero's map drawing for biome highlights; picking a biome will show nothing")
-        }
         if (!arrowHooked()) Log.warn("Could not hook Xaero's player arrow; it will show on another dimension's map")
         if (!elementsHooked()) Log.warn("Could not hook the minimap's elements on Xaero's map; they will show on another dimension's map")
         if (MapMods.xaeroMinimap) {
@@ -327,6 +180,33 @@ object XaeroAdapter : MapAdapter {
             if (!trackerHooked()) Log.warn("Could not hook Xaero's tracked players; they will show on another dimension's map")
         }
     }
+
+    /** Hooks that may not apply to another Xaero (`require = 0`) and have no line of their own in [checkHooks] and [status]. */
+    override val optionalHooks: List<OptionalHook> get() = HOOKS + if (MapMods.xaeroMinimap) MINIMAP_HOOKS else emptyList()
+
+    private val MINIMAP_HOOKS = listOf(
+        OptionalHook("xaero.hud.minimap.player.tracker.PlayerTrackerMinimapElementRenderer", "hideTrackerInOtherDimension", "only half of the tracked-player hook applied; they are still hidden, less cheaply"),
+    )
+
+    private val HOOKS = listOf(
+        OptionalHook("xaero.map.gui.GuiMap", "drawBiomeHighlight", "picking a biome will show nothing on the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "panelsLetGo", "letting go of the mouse over a panel will also reach Xaero's map"),
+        OptionalHook("xaero.map.gui.GuiMap", "resetTopLines", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "coordinatesLine", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "biomeLine", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "beforeMenu", "Xaero's right-click menu will be drawn under the map bar's panels"),
+        OptionalHook("xaero.map.gui.GuiMap", "menuOpened", "a group of the right-click menu will not open where the menu was"),
+        OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "quietPage", "opening a page of the right-click menu will click twice"),
+        OptionalHook("net.minecraft.client.gui.screens.Screen", "noHoverUnderPanels", "Xaero's buttons under a panel will light up and show tooltips while the mouse is over the panel"),
+        OptionalHook("xaero.map.region.MapPixel", "skysmapexposer\$light", "terrain files saved from the map will keep full light and no glow"),
+        OptionalHook("xaero.map.gui.GuiMap", "panelsFirst", "clicks on the map's panels will also reach Xaero's buttons under them"),
+        OptionalHook("xaero.map.gui.GuiMap", "scrollBar", "the mouse wheel over the map bar will zoom the map instead"),
+        OptionalHook("xaero.map.gui.GuiMap", "addMenuOptions", "this mod's lines will be missing from the map's right-click menu"),
+        OptionalHook("xaero.map.gui.GuiMap", "beforeWidgets", "the other dimension's coordinates and the download line will not show at the top of the map"),
+        OptionalHook("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
+        OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
+    )
 
     private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")
     private fun elementsHooked() = MapExposerClient.injected("xaero.map.mods.minimap.element.MinimapElementRendererWrapper", "hideMinimapElementsInOtherDimension")
@@ -355,69 +235,33 @@ object XaeroAdapter : MapAdapter {
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
+    override fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component = MapClear.preview(kind, box)
+
+    override fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = MapClear.confirm(kind, box, previewed)
+
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
-            .then(
-                ClientCommands.literal("download")
-                    .then(ClientCommands.literal("all").executes { download(it, unexploredOnly = false) })
-                    .then(ClientCommands.literal("unexplored").executes { download(it, unexploredOnly = true) })
-                    .then(ClientCommands.literal("cancel").executes(::cancelDownloadCommand))
-            )
-            .then(
-                ClientCommands.literal("terrain")
-                    .then(ClientCommands.literal("save")
-                        .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                            .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                                .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                                    .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                                        .executes { saveTerrain(it, whole = false, confirmed = false) }
-                                        .then(ClientCommands.literal("confirm").executes { saveTerrain(it, whole = false, confirmed = true) })))))
-                        .then(ClientCommands.literal("all")
-                            .executes { saveTerrain(it, whole = true, confirmed = false) }
-                            .then(ClientCommands.literal("confirm").executes { saveTerrain(it, whole = true, confirmed = true) })))
-                    .then(ClientCommands.literal("cancel").executes {
-                        Ui.reply(it, if (TerrainFiles.cancel()) "Stopped saving the map file" else "No map file is being saved")
-                    })
-            )
-            .then(
-                ClientCommands.literal("clear")
-                    .then(clearCommand(MapClear.Kind.OLD_SEASON))
-                    .then(clearCommand(MapClear.Kind.BORDER))
-            )
-            .then(ClientCommands.literal("backup").executes(::backup))
-            .then(ClientCommands.literal("backups").executes(::backups))
-            .then(
-                ClientCommands.literal("restore")
-                    .executes { restore(it, MapBackup.names().firstOrNull(), plain = true, confirmed = false) }
-                    .then(
-                        ClientCommands.argument("name", StringArgumentType.string())
-                            .suggests { _, builder ->
-                                MapBackup.names().filter { it.startsWith(builder.remaining) }.forEach(builder::suggest)
-                                builder.buildFuture()
-                            }
-                            .executes { restore(it, StringArgumentType.getString(it, "name"), plain = false, confirmed = false) }
-                            .then(ClientCommands.literal("confirm").executes {
-                                restore(it, StringArgumentType.getString(it, "name"), plain = false, confirmed = true)
-                            })
-                    )
-            )
+            // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
+            .then(SharedTerrain.command(TerrainFiles::save) {
+                if (TerrainFiles.cancel()) Ui.text("skysmapexposer.map.stopped_saving_map_file") else Ui.text("skysmapexposer.map.no_map_file_being")
+            })
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
-                Ui.reply(it, "Open the world map where it shows black; the next frame writes what Xaero has of each region there to the log")
+                Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
             }))
     }
 
     override fun status(say: (String) -> Unit) {
-        say("Xaero hook: " + if (hookInstalled()) "§aok" else "§cmissing: this Xaero's World Map version is not supported")
-        fun mark(ok: Boolean) = if (ok) "§aok§r" else "§cmissing§r"
+        say(Ui.text("skysmapexposer.map.xaero_hook") + if (hookInstalled()) Ui.text("skysmapexposer.map.ok") else Ui.text("skysmapexposer.map.unsupported_xaero"))
+        fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
         say(
-            "Hidden on another dimension's map — arrow: ${mark(arrowHooked())}, minimap elements: ${mark(elementsHooked())}" +
-                if (MapMods.xaeroMinimap) ", entities: ${mark(radarHooked())}, tracked players: ${mark(trackerHooked())}" else ""
+            Ui.text("skysmapexposer.map.hidden_on_another_dimensions", mark(arrowHooked()), mark(elementsHooked())) +
+                if (MapMods.xaeroMinimap) Ui.text("skysmapexposer.map.entities_tracked_players", mark(radarHooked()), mark(trackerHooked())) else ""
         )
         val session = Session.current ?: return
-        say("Xaero region files: ${session.regionAges.count()}")
+        say(if (Minecraft.getInstance().hasSingleplayerServer()) Ui.text("skysmapexposer.map.xaeros_map_built_from") else Ui.text("skysmapexposer.map.xaero_region_files", session.regionAges.count()))
         val unshowable = session.unshowable.count
-        if (unshowable > 0) say("§e$unshowable region(s) Xaero has a file for but can't show are covered by BlueMap§r (the log names them)")
+        if (unshowable > 0) say(Ui.text("skysmapexposer.map.unshowable_regions", unshowable))
     }
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()
@@ -445,17 +289,17 @@ object XaeroAdapter : MapAdapter {
      * Xaero then shows the surface even when its cave mode comes on, until that button turns it back.
      */
     override fun showSurface(dimension: String): String {
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return "Xaero's World Map has not started for this world yet"
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Ui.text("skysmapexposer.map.xaero_not_started")
         val name = Ui.dimensionName(dimension) ?: dimension
         val mapDimension = try {
             processor.mapWorld?.getDimension(levelKey(dimension))
         } catch (e: Exception) {
             null
-        } ?: return "Xaero's World Map has no map of the $name yet"
-        if (mapDimension.caveModeType == 0) return "Cave mode is already off on Xaero's world map of the $name"
+        } ?: return Ui.text("skysmapexposer.map.xaero_no_map_of", name)
+        if (mapDimension.caveModeType == 0) return Ui.text("skysmapexposer.map.cave_mode_already_off", name)
         repeat(3) { if (mapDimension.caveModeType != 0) mapDimension.toggleCaveModeType(true) }
         synchronized(processor.uiSync) { mapDimension.saveConfigUnsynced() }
-        return "Cave mode is off on Xaero's world map of the $name, so BlueMap's terrain shows; the cave button on the map turns it back on"
+        return Ui.text("skysmapexposer.map.cave_mode_off_on", name)
     }
 
     override fun summary(): String = Overlay.lastSummary
@@ -463,15 +307,16 @@ object XaeroAdapter : MapAdapter {
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? =
         if (!Waypoints.available()) null else WaypointShare.mine(dimension)
 
-    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
+    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         WaypointShare.add(dimension, from, waypoints)
 
     override fun downloadStatus(): String? =
-        if (BlueMapDownload.running) BlueMapDownload.status() ?: "A download from BlueMap is running." else null
+        BlueMapDownload.busyElsewhere() ?: if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
 
     override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
     override val canDownload: Boolean get() = true
 
-    override fun download(unexploredOnly: Boolean): String = BlueMapDownload.start(null, unexploredOnly)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String =
+        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly)
 }

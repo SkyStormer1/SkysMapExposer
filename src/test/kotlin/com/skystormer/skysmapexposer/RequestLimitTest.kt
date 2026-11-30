@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Every job's requests share one limit on how many reach BlueMap at once (alarm A2). */
+/** Every job's requests share one limit on how many reach BlueMap at once. */
 class RequestLimitTest {
 
     private lateinit var server: HttpServer
@@ -53,6 +53,29 @@ class RequestLimitTest {
         pool.shutdown()
         assertTrue(most.get() in 1..6, "at most 6 at once, saw ${most.get()}")
         assertEquals(6, most.get())
+    }
+
+    @Test
+    fun aReplyThatStallsPartWayIsGivenUpAndFreesItsPlace() {
+        server.createContext("/stall") { exchange ->
+            exchange.sendResponseHeaders(200, 1000)
+            exchange.responseBody.write(ByteArray(100))
+            exchange.responseBody.flush()
+            Thread.sleep(5_000)
+            exchange.close()
+        }
+        server.createContext("/quick") { exchange ->
+            exchange.sendResponseHeaders(404, -1)
+            exchange.close()
+        }
+        val blueMap = BlueMap(url(), replyDeadlineMs = 500)
+        val pool = Executors.newFixedThreadPool(6)
+        // As many stalled replies as there are places: each must give up rather than hold its place.
+        val stalled = (0 until 6).map { pool.submit<Boolean> { runCatching { blueMap.file("stall") }.isFailure } }
+        stalled.forEach { assertTrue(it.get(3, TimeUnit.SECONDS), "a stalled reply fails within its deadline") }
+        pool.shutdown()
+        assertEquals(null, blueMap.file("quick"), "with the stalled ones given up, another request gets through")
+        release.countDown()
     }
 
     @Test

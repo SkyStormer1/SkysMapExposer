@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.SeaFloor
@@ -31,6 +32,17 @@ object JourneyMapDimension {
     fun showingOther(): Boolean {
         val picked = chosen ?: return false
         return picked != Minecraft.getInstance().level?.dimension()
+    }
+
+    /**
+     * For `FullscreenSelfMixin`: how far out your arrow goes on the other dimension's map shown
+     * ([WaypointRules.arrowScale]), or null to leave it off. JourneyMap places it at your own
+     * coordinates whatever the map shows, so they are scaled by this first.
+     */
+    @JvmStatic
+    fun arrowScale(): Double? {
+        val shown = chosen ?: return null
+        return WaypointRules.arrowScale(Minecraft.getInstance().level?.dimension()?.identifier()?.toString(), shown.identifier().toString())
     }
 
     /** How deep the render thread is in JourneyMap's work for the full-screen map: drawing it, its Chat Position key. */
@@ -90,7 +102,7 @@ object JourneyMapDimension {
         val type = if (roofed) Context.MapType.Underground else Context.MapType.Day
         // A cave map needs a height to slice at: in your own dimension where you are, as JourneyMap
         // shows it (on the Nether's roof, the roof); from another, the Nether's middle.
-        val slice = if (!roofed) null else if (dimension == here && player != null) player.blockY shr 4 else ROOFED_SLICE
+        val slice = if (!roofed) null else if (dimension == here) player.blockY shr 4 else ROOFED_SLICE
         map.updateMapType(type, slice, dimension)
     }
 
@@ -110,7 +122,7 @@ object JourneyMapDimension {
         val shown = map.uiState?.dimension?.identifier()?.toString()
         val next = CYCLE[(CYCLE.indexOf(shown) + 1) % CYCLE.size]
         show(map, levelKey(next))
-        Ui.say("Showing the ${Ui.dimensionName(next)}")
+        Ui.say(Ui.text("skysmapexposer.jm.showing", Ui.dimensionName(next)))
     }
 
     /** Back to your own dimension, next time JourneyMap refreshes the map. */

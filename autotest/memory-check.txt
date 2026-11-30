@@ -1,4 +1,4 @@
-# Rule 5 memory check (JourneyMap plan): join and leave a world five times, opening the world
+# Memory check: join and leave a world five times, opening the world
 # map each visit. The heap after each leave should level off, not keep climbing.
 # Run with SME_AUTOTEST set to this file's full path.
 heap

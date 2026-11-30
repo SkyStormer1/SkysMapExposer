@@ -28,7 +28,7 @@ import kotlin.math.hypot
  * `/mapexposer players`. The list refreshes itself while it is open, because people move; the
  * mouse wheel turns the pages.
  */
-class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("Players")) {
+class PlayerListScreen(private val parent: Screen?) : Screen(Component.translatable("skysmapexposer.screen.players")) {
 
     /** One player, and the dimension of the BlueMap map they were found on. */
     private class Row(val dimension: String, val player: Markers.Player)
@@ -52,33 +52,42 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
     private lateinit var unlockAll: Button
 
     private val left get() = width / 2 - listWidth / 2
-    private val listWidth get() = minOf(MAX_WIDTH, width - 16)
+    /** As wide as the rows need ([wanted]), at least [MAX_WIDTH] where it fits, never wider than the screen. */
+    private val listWidth get() = minOf(maxOf(MAX_WIDTH, wanted), width - 16)
+    /** The width that shows every name, position and distance in full, worked out on opening. */
+    private var wanted = 0
 
     override fun init() {
+        wanted = players().takeIf { it.isNotEmpty() }?.let { all ->
+            val cells = all.map { text(it) }
+            PlayerRowWidget.widthFor(all.maxOf { font.width(it.player.label) }, cells.maxOf { font.width(it.first) }, cells.maxOf { font.width(it.second) }) +
+                GAP + (BUTTON + GAP) * 4
+        } ?: 0
         var y = 6
         val session = Session.current
         val heading = when {
-            session == null -> "Players: this server has no BlueMap in the settings"
-            else -> "Players on ${session.server.addresses.firstOrNull() ?: session.server.url}"
+            session == null -> Ui.text("skysmapexposer.screen.players_this_server_has")
+            else -> Ui.text("skysmapexposer.screen.players_on", session.server.addresses.firstOrNull() ?: session.server.url)
         }
         addRenderableWidget(StringWidget(left, y, listWidth, font.lineHeight, Component.literal(heading), font))
         y += font.lineHeight + GAP * 2
 
         val half = (listWidth - GAP) / 2
-        val search = EditBox(font, left, y, half, ROW, Component.literal("Search"))
-        search.setHint(Component.literal("Search names…"))
+        val search = EditBox(font, left, y, half, ROW, Component.translatable("skysmapexposer.screen.search"))
+        search.setHint(Component.translatable("skysmapexposer.screen.search_names"))
         search.setMaxLength(64)
         search.value = query
         search.setResponder { query = it; pages.page = 0; refreshRows(force = true) }
         addRenderableWidget(search)
         addRenderableWidget(
-            CycleButton.builder<Boolean>({ Component.literal(if (it) "All dimensions" else "My dimension") }, allDimensions)
+            CycleButton.builder<Boolean>({ Component.literal(if (it) Ui.text("skysmapexposer.screen.all_dimensions") else Ui.text("skysmapexposer.screen.my_dimension")) }, allDimensions)
                 .withValues(listOf(false, true))
                 .displayOnlyValue()
-                .create(left + half + GAP, y, listWidth - half - GAP, ROW, Component.literal("Dimension")) { _, all ->
+                .create(left + half + GAP, y, listWidth - half - GAP, ROW, Component.translatable("skysmapexposer.screen.dimension")) { _, all ->
                     allDimensions = all
                     pages.page = 0
-                    refreshRows(force = true)
+                    // Rows say their dimension too now, so the list is measured again.
+                    rebuildWidgets()
                 }
         )
         y += ROW + GAP * 2
@@ -95,12 +104,12 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
         next = addRenderableWidget(Button.builder(Component.literal(">")) { pages.page++; refreshRows(force = true) }
             .bounds(left + (quarter + GAP) * 2, y, quarter, ROW).build())
         unlockAll = addRenderableWidget(
-            Button.builder(Component.literal("Unlock all")) {
+            Button.builder(Component.translatable("skysmapexposer.screen.unlock_all")) {
                 Session.current?.locks?.clear()
-                Ui.say("Unlocked everyone")
+                Ui.say(Ui.text("skysmapexposer.screen.unlocked_everyone"))
                 refreshRows(force = true)
             }.bounds(left + (quarter + GAP) * 3, y, listWidth - (quarter + GAP) * 3, ROW)
-                .tooltip(SafeTooltip.of("Stop following every player you have locked on to."))
+                .tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.stop_following_every_player")))
                 .build()
         )
         y += ROW + GAP
@@ -164,11 +173,11 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
 
         if (players.isEmpty()) {
             val text = when {
-                Session.current == null -> "This server has no BlueMap in the settings, so there is nobody to list."
-                !Config.showPlayers -> "Players are switched off in the settings."
-                query.isNotBlank() -> "Nobody here matches \"$query\"."
-                allDimensions -> "BlueMap is not reporting anybody online."
-                else -> "Nobody else is in your dimension. Choose All dimensions to see the rest."
+                Session.current == null -> Ui.text("skysmapexposer.screen.this_server_has_no")
+                !Config.showPlayers -> Ui.text("skysmapexposer.screen.players_are_switched_off")
+                query.isNotBlank() -> Ui.text("skysmapexposer.screen.nobody_here_matches", query)
+                allDimensions -> Ui.text("skysmapexposer.screen.bluemap_not_reporting_anybody")
+                else -> Ui.text("skysmapexposer.screen.nobody_else_in_your")
             }
             row(StringWidget(left, rowsTop + 6, listWidth, font.lineHeight, Component.literal(text), font))
             return
@@ -176,7 +185,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
 
         // Go to moves the open world map, or opens one; either way only for the dimension it shows.
         val mapDimension = MapMods.adapter?.shownDimension() ?: myDimension()
-        val buttonWidth = 44
+        val buttonWidth = BUTTON
         val textWidth = listWidth - (buttonWidth + GAP) * 4
 
         // The columns are as wide as the widest thing going in them, measured over every player the
@@ -199,48 +208,47 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
                 player.uuid, player.label, coordinates, distance,
                 if (locked) LOCKED else NAME,
                 columns,
+                twoLines = wanted > listWidth,
             )
             text.setTooltip(SafeTooltip.of(
-                "${player.label}\n$coordinates in ${Ui.dimensionName(entry.dimension) ?: entry.dimension}\n" +
-                    if (locked) "Locked on: their head follows them in the world." else "Not locked on."
+                Ui.text("skysmapexposer.screen.player_tip", player.label, coordinates, Ui.dimensionName(entry.dimension) ?: entry.dimension) +
+                    if (locked) Ui.text("skysmapexposer.screen.locked_on_their_head") else Ui.text("skysmapexposer.screen.not_locked_on")
             ))
             row(text)
 
             var x = left + textWidth
             rowButton(
-                "Go to", x, y, buttonWidth,
-                (if (entry.dimension == mapDimension) "Zoom the world map in on ${player.label}."
-                else "Switch the world map to the ${Ui.dimensionName(entry.dimension) ?: entry.dimension} and zoom in on " +
-                    "${player.label}. It switches back when you leave the map.") +
-                    " Their head gets a rainbow outline until you leave the map.",
+                Ui.text("skysmapexposer.screen.go"), x, y, buttonWidth,
+                Ui.text("skysmapexposer.screen.their_head_gets_rainbow", if (entry.dimension == mapDimension) Ui.text("skysmapexposer.screen.zoom_world_map_in", player.label)
+                else Ui.text("skysmapexposer.screen.switch_world_map_zoom", Ui.dimensionName(entry.dimension) ?: entry.dimension, player.label)),
                 refresh = false,
             ) { goTo(entry) }
             x += buttonWidth + GAP
 
             val trusted = PlayerPings.isTrusted(player.uuid)
             rowButton(
-                if (trusted) "Untrust" else "Trust", x, y, buttonWidth,
-                if (trusted) "Stop taking pings from ${player.label} and sending yours to them."
-                else "Take pings from ${player.label}. Ping picks whether yours go to them.",
+                if (trusted) Ui.text("skysmapexposer.screen.untrust") else Ui.text("skysmapexposer.screen.trust"), x, y, buttonWidth,
+                if (trusted) Ui.text("skysmapexposer.screen.stop_taking_pings_from", player.label)
+                else Ui.text("skysmapexposer.screen.take_pings_from_ping", player.label),
             ) { PlayerPings.setTrusted(player.uuid, !trusted) }
             x += buttonWidth + GAP
 
             val pinged = PlayerPings.isPingedTo(player.uuid)
             rowButton(
-                if (pinged) "Unping" else "Ping", x, y, buttonWidth,
+                if (pinged) Ui.text("skysmapexposer.screen.unping") else Ui.text("skysmapexposer.screen.ping"), x, y, buttonWidth,
                 when {
-                    !trusted -> "Trust ${player.label} first to send them your pings."
-                    pinged -> "Stop sending your pings to ${player.label}."
-                    else -> "Send your pings to ${player.label}, by private message."
+                    !trusted -> Ui.text("skysmapexposer.screen.trust_first_send_them", player.label)
+                    pinged -> Ui.text("skysmapexposer.screen.stop_sending_your_pings", player.label)
+                    else -> Ui.text("skysmapexposer.screen.send_your_pings_by", player.label)
                 },
                 active = trusted,
             ) { PlayerPings.setPingedTo(player.uuid, !pinged) }
             x += buttonWidth + GAP
 
             rowButton(
-                if (locked) "Unlock" else "Lock", x, y, listWidth - (x - left),
-                if (locked) "Stop following ${player.label}."
-                else "Follow ${player.label}: their pin keeps up with them and their head shows over them in the world.",
+                if (locked) Ui.text("skysmapexposer.screen.unlock") else Ui.text("skysmapexposer.screen.lock"), x, y, listWidth - (x - left),
+                if (locked) Ui.text("skysmapexposer.screen.stop_following", player.label)
+                else Ui.text("skysmapexposer.screen.follow_their_pin_keeps", player.label),
                 active = Session.current != null,
             ) { LockedPlayers.set(player, !locked) }
             y += ROW + GAP
@@ -278,7 +286,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
         val player = entry.player
         val coordinates = "${player.x.toInt()}, ${player.y.toInt()}, ${player.z.toInt()}"
         val distance = buildString {
-            distanceTo(entry)?.let { append(it.toInt()).append("m away") }
+            distanceTo(entry)?.let { append(it.toInt()).append(Ui.text("skysmapexposer.screen.metres_away")) }
             if (allDimensions) {
                 if (isNotEmpty()) append(" · ")
                 append(Ui.dimensionName(entry.dimension) ?: entry.dimension)
@@ -289,18 +297,18 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
 
     /**
      * Shows this player on the world map, switching the map to their dimension when it is showing
-     * another one. [MapView] puts that back when you leave the map, so a look at someone in the
-     * Nether does not quietly leave your map — and your minimap — stuck there.
+     * another one. The map puts that back when you leave it, so a look at someone in the Nether
+     * does not quietly leave your map (and on Xaero's, your minimap) stuck there.
      */
     private fun goTo(entry: Row) {
         val x = floor(entry.player.x).toInt()
         val z = floor(entry.player.z).toInt()
         if (MapMods.adapter?.goTo(entry.dimension, x, z, parent, entry.player.uuid) == true) {
-            // Only step back to a map that was already open. When it was not, MapView has just
+            // Only step back to a map that was already open. When it was not, Go to has just
             // opened one, and closing this list would put whatever was behind it back on top.
             if (parent is MapCamera) onClose()
         } else {
-            Ui.say("Could not open the world map at ${entry.player.label}")
+            Ui.say(Ui.text("skysmapexposer.screen.could_not_open_world", entry.player.label))
         }
     }
 
@@ -333,6 +341,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.literal("
 
     companion object {
         private const val MAX_WIDTH = 420
+        private const val BUTTON = 44
         // ARGB: these are drawn onto the screen by PlayerRowWidget, not put in a Component.
         private const val NAME = 0xFFFFFFFF.toInt()
         private const val LOCKED = 0xFF55FF55.toInt()

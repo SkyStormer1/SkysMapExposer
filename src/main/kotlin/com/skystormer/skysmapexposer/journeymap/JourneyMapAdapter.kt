@@ -1,16 +1,16 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
-import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.mojang.brigadier.context.CommandContext
 import com.skystormer.skysmapexposer.BiomePicks
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapLayers
+import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.ShareFormat
@@ -49,35 +49,42 @@ object JourneyMapAdapter : MapAdapter {
     override fun init() = JourneyMapMenus.register()
 
     /**
-     * This mod's optional hooks into JourneyMap and the internals it calls ([missingInternals]),
-     * checked once at start as Xaero's hooks are: whatever is missing is said in the log, and the
-     * internals in `/mapexposer` too.
+     * The hooks into JourneyMap with lines of their own and the internals it calls ([missingInternals]),
+     * checked once at start; whatever is missing is said in the log, and the internals in
+     * `/mapexposer` too. The other optional hooks are [optionalHooks].
      */
     override fun checkHooks() {
         if (!dimensionHooked()) Log.warn("Could not hook JourneyMap's full-screen map; its dimension button will snap back to yours")
         if (!minimapHooked()) Log.warn("Could not hook JourneyMap's map drawing; BlueMap's terrain and the biome tint will not show on its maps")
-        for ((type, hook, lost) in OPTIONAL_HOOKS) {
-            if (!MapExposerClient.injected(type, hook)) Log.warn("Could not hook JourneyMap's {}; {}", type.substringAfterLast('.'), lost)
-        }
         missingInternals.forEach { Log.warn("This JourneyMap has no {}; {}", it.first, it.second) }
     }
 
     /** Hooks that may not apply to another JourneyMap (`require = 0`): where, the hook's name, and what goes without it. */
-    private val OPTIONAL_HOOKS = listOf(
-        Triple("journeymap.client.ui.fullscreen.layer.BlockInfoLayer", "keptBiome", "its line under the mouse will not name the biome of downloaded and shared areas"),
-        Triple("journeymap.client.data.SnapshotBlockDataAccessor", "sharedBiome", "downloaded and shared areas will not have their biomes in its own lookups"),
-        Triple("journeymap.client.ui.component.dropdown.PopupMenu", "barUnderMenu", "the map bar will not show while its right-click menu is open"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "selfOnlyAtHome", "your arrow will show on another dimension's map"),
-        Triple("journeymap.client.model.map.MapState", "radarOnlyAtHome", "the creatures and players around you will show on another dimension's map"),
-        Triple("journeymap.client.ui.fullscreen.Fullscreen", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
-        Triple("journeymap.client.waypoint.ClientWaypointImpl", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
-        Triple("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
-        Triple("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
-        Triple("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
-        Triple("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
-        Triple("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
-        Triple("journeymap.client.cartography.render.TopoRenderer", "otherWorldTop", "the topo map of a toggled dimension will be shaded by your dimension's height"),
-        Triple("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+    override val optionalHooks = listOf(
+        OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicStart", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicEnd", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "placeInShown", "a waypoint made where you stand from another dimension's map will take your own place, not that dimension's"),
+        OptionalHook("journeymap.client.ui.fullscreen.layer.BlockInfoLayer", "keptBiome", "its line under the mouse will not name the biome of downloaded and shared areas"),
+        OptionalHook("journeymap.client.data.SnapshotBlockDataAccessor", "sharedBiome", "downloaded and shared areas will not have their biomes in its own lookups"),
+        OptionalHook("journeymap.client.ui.component.dropdown.PopupMenu", "barUnderMenu", "the map bar will not show while its right-click menu is open"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "selfOnlyWhereItMeansSomething", "your arrow will show on the End's map, or with the setting off"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "selfInShownDimension", "your arrow on another dimension's map will sit at your own coordinates, not that dimension's"),
+        OptionalHook("journeymap.client.model.map.MapState", "radarOnlyAtHome", "the creatures and players around you will show on another dimension's map"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
+        OptionalHook("journeymap.client.waypoint.ClientWaypointImpl", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
+        OptionalHook("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
+        OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
+        OptionalHook("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
+        OptionalHook("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
+        OptionalHook("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
+        OptionalHook("journeymap.client.cartography.render.TopoRenderer", "otherWorldTop", "the topo map of a toggled dimension will be shaded by your dimension's height"),
+        OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "keepPickedDimension", "changing the map's type will take another dimension's map back to yours"),
+        OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "chatOfShown", "its Chat Position key on another dimension's map will give your dimension's scale"),
+        OptionalHook("journeymap.client.model.map.MapState", "waypointsOfShown", "another dimension's map will lose its waypoints while you drag it"),
+        OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "madeInShown", "a temporary waypoint made on another dimension's map will go into yours"),
+        OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "madeInShown", "a waypoint made in its editor from another dimension's map will go into yours"),
+        OptionalHook("journeymap.client.command.CmdShareWaypoint", "ctrlShowsOnMap", "Ctrl+click on a position in chat will add it to its pending waypoints instead of showing it"),
     )
 
     /**
@@ -128,6 +135,8 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun leave() {
         JourneyMapEdits.forget()
+        // A terrain file being saved stops, as Xaero's does: it reads this world's files.
+        JourneyMapTerrainSave.cancel()
         api?.let(JourneyMapWaypoints::forget)
         api?.removeAll(MOD_ID)
         JourneyMapPins.forget()
@@ -154,71 +163,27 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.tick(api)
     }
 
+    override val regionExtension get() = ".png"
+
+    override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapBackups.backupTarget()
+
+    override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapBackups.backUpWholeMap(done)
+
+    override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview, done: (com.skystormer.skysmapexposer.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
+
+    override fun clearPreview(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
+
+    override fun clear(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
+        JourneyMapEdits.clear(kind, box, previewed)
+
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
-        root.then(
-            ClientCommands.literal("download")
-                .then(ClientCommands.literal("all").executes { Ui.reply(it, JourneyMapEdits.download(unexploredOnly = false)) })
-                .then(ClientCommands.literal("unexplored").executes { Ui.reply(it, JourneyMapEdits.download(unexploredOnly = true)) })
-                .then(ClientCommands.literal("region").then(
-                    ClientCommands.argument("x", IntegerArgumentType.integer()).then(
-                        ClientCommands.argument("z", IntegerArgumentType.integer())
-                            .executes { Ui.reply(it, JourneyMapEdits.download(true, regionOf(it))) }
-                            .then(ClientCommands.literal("all").executes { Ui.reply(it, JourneyMapEdits.download(false, regionOf(it))) })
-                    )
-                ))
-                // The chunks between two block positions: the area picked on the map ([JourneyMapSelection]).
-                .then(ClientCommands.literal("area").then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                    .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                            .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                                .executes { Ui.reply(it, JourneyMapEdits.download(true, areaOf(it))) }
-                                .then(ClientCommands.literal("all").executes { Ui.reply(it, JourneyMapEdits.download(false, areaOf(it))) }))))))
-                .then(ClientCommands.literal("cancel").executes {
-                    Ui.reply(it, if (JourneyMapEdits.cancel()) "Stopping after the region it is on" else "Nothing is being written into JourneyMap's map")
-                })
-        )
-        root.then(ClientCommands.literal("undo").executes { Ui.reply(it, JourneyMapEdits.undo()) })
-        // `clear <kind>` says what would go; `clear <kind> confirm` takes it off; a border can be given by hand.
-        val clear = ClientCommands.literal("clear")
-        for (kind in JourneyMapEdits.Clear.entries) {
-            val node = ClientCommands.literal(kind.word)
-                .executes { it.source.sendFeedback(JourneyMapEdits.clearPreview(kind, null)); 1 }
-                .then(ClientCommands.literal("confirm").executes { Ui.reply(it, JourneyMapEdits.clear(kind, null)) })
-            if (kind == JourneyMapEdits.Clear.BORDER) {
-                node.then(ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-                    .executes { it.source.sendFeedback(JourneyMapEdits.clearPreview(kind, boxOf(it, false))); 1 }
-                    .then(ClientCommands.literal("confirm").executes { Ui.reply(it, JourneyMapEdits.clear(kind, boxOf(it, false))) })
-                    .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                            .executes { it.source.sendFeedback(JourneyMapEdits.clearPreview(kind, boxOf(it, true))); 1 }
-                            .then(ClientCommands.literal("confirm").executes { Ui.reply(it, JourneyMapEdits.clear(kind, boxOf(it, true))) }))))
-            }
-            clear.then(node)
-        }
-        root.then(clear)
         root.then(biomeCommand())
         // The same as Xaero's: the chunks between two block positions, from the map shown.
-        root.then(ClientCommands.literal("terrain")
-            .then(ClientCommands.literal("save")
-                .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                    .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                            .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                                .executes { saveTerrain(it, whole = false, confirmed = false) }
-                                .then(ClientCommands.literal("confirm").executes { saveTerrain(it, whole = false, confirmed = true) })))))
-                .then(ClientCommands.literal("all")
-                    .executes { saveTerrain(it, whole = true, confirmed = false) }
-                    .then(ClientCommands.literal("confirm").executes { saveTerrain(it, whole = true, confirmed = true) })))
-            .then(ClientCommands.literal("cancel").executes {
-                Ui.reply(it, if (JourneyMapTerrainSave.cancel()) "Stopping the terrain file save…" else "No map file is being saved")
-            }))
-    }
-
-    /** The chunks between two block positions, inclusive, or the whole map ([whole]) shown, to a terrain file; a big one asks first. */
-    private fun saveTerrain(context: CommandContext<FabricClientCommandSource>, whole: Boolean, confirmed: Boolean): Int {
-        val dimension = shownDimension() ?: return Ui.reply(context, "Not in a world")
-        val area = if (whole) null else areaOf(context)
-        return SharedTerrain.reply(context, JourneyMapTerrainSave.save(dimension, area, confirmed))
+        root.then(SharedTerrain.command({ area, confirmed ->
+            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.map.not_in_world"))
+        }) {
+            if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.map.stopping_terrain_file_save") else Ui.text("skysmapexposer.map.no_map_file_being")
+        })
     }
 
     /**
@@ -230,9 +195,9 @@ object JourneyMapAdapter : MapAdapter {
         fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
         return ClientCommands.literal("biome")
             .executes {
-                Ui.reply(it, if (!BiomePicks.any) "No biomes are highlighted" else BiomePicks.all.keys.joinToString(", ", "Highlighted: ") { key -> BiomePicks.nameOf(key) })
+                Ui.reply(it, if (!BiomePicks.any) Ui.text("skysmapexposer.map.no_biomes_are_highlighted") else BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { key -> BiomePicks.nameOf(key) })
             }
-            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, "Biome highlights cleared") })
+            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
             .then(ClientCommands.argument("biome", StringArgumentType.greedyString())
                 .suggests { _, builder ->
                     val typed = builder.remaining.lowercase()
@@ -243,37 +208,17 @@ object JourneyMapAdapter : MapAdapter {
                     val typed = StringArgumentType.getString(it, "biome").trim()
                     val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
                         ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
-                        ?: return@executes Ui.reply(it, "No biome called '$typed' here")
+                        ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
                     BiomePicks.toggle(biome)
-                    Ui.reply(it, (if (BiomePicks.isPicked(biome)) "Highlighting " else "No longer highlighting ") + BiomePicks.nameOf(biome))
+                    Ui.reply(it, Ui.text(if (BiomePicks.isPicked(biome)) "skysmapexposer.map.highlighting" else "skysmapexposer.map.no_longer_highlighting", BiomePicks.nameOf(biome)))
                 })
     }
 
-    /** The region holding block (`x`, `z`) of a command, as the chunks it covers. */
-    private fun regionOf(context: CommandContext<FabricClientCommandSource>): ShareFormat.Area {
-        val rx = Math.floorDiv(IntegerArgumentType.getInteger(context, "x"), JourneyMapFiles.REGION)
-        val rz = Math.floorDiv(IntegerArgumentType.getInteger(context, "z"), JourneyMapFiles.REGION)
-        return ShareFormat.Area(rx * 32, rz * 32, rx * 32 + 31, rz * 32 + 31)
-    }
-
-    /** The chunks between block positions x1, z1 and x2, z2, inclusive. */
-    private fun areaOf(context: CommandContext<FabricClientCommandSource>): ShareFormat.Area {
-        fun chunk(name: String) = Math.floorDiv(IntegerArgumentType.getInteger(context, name), 16)
-        return ShareFormat.Area(minOf(chunk("x1"), chunk("x2")), minOf(chunk("z1"), chunk("z2")), maxOf(chunk("x1"), chunk("x2")), maxOf(chunk("z1"), chunk("z2")))
-    }
-
-    private fun boxOf(context: CommandContext<FabricClientCommandSource>, centred: Boolean) = MapBorder.Box(
-        IntegerArgumentType.getInteger(context, "radius"),
-        if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
-        if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
-    )
-
     override fun status(say: (String) -> Unit) {
-        say("JourneyMap plugin: " + if (api != null) "§aloaded" else "§cnot started (needs JourneyMap's API 2)")
-        if (api != null) say("On JourneyMap: ${JourneyMapPins.summary()}, ${JourneyMapTerrain.summary()}" + (JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
-        fun mark(ok: Boolean) = if (ok) "§aok§r" else "§cmissing§r"
-        say("JourneyMap hooks: dimension ${mark(dimensionHooked())}, minimap ${mark(minimapHooked() && JourneyMapMinimap.working)}, chunk cache ${mark(JourneyMapChunkCache.knownFormat)}, " +
-            "internals " + if (missingInternals.isEmpty()) mark(true) else "§c${missingInternals.joinToString { it.first }} missing§r")
+        say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
+        if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
+        fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
+        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked() && JourneyMapMinimap.working), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
     }
 
     /** The full-screen map's dimension while it is open; otherwise yours, which it opens on. */
@@ -314,10 +259,10 @@ object JourneyMapAdapter : MapAdapter {
         properties.save()
         val state = journeymap.client.ui.fullscreen.Fullscreen.state()
         if (state.mapType?.isUnderground == true) state.setMapType(journeymap.client.model.map.MapType.day(levelKey(dimension)))
-        "JourneyMap's full-screen map no longer switches to caves when you go underground, so BlueMap's terrain shows; its caves button turns that back on"
+        Ui.text("skysmapexposer.map.journeymaps_full_screen_map")
     } catch (e: Throwable) {
         Log.error("Could not switch JourneyMap's full-screen map to the surface", e)
-        "Could not switch JourneyMap's map to the surface; pick the day map at the top of the map instead"
+        Ui.text("skysmapexposer.map.could_not_switch_to_surface")
     }
 
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String =
@@ -329,12 +274,12 @@ object JourneyMapAdapter : MapAdapter {
 
     override val canDownload: Boolean get() = true
 
-    override fun download(unexploredOnly: Boolean): String = JourneyMapEdits.download(unexploredOnly)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String = JourneyMapEdits.download(unexploredOnly, area)
 
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? = api?.let { JourneyMapWaypoints.mine(it, dimension) }
 
-    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
-        api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: "JourneyMap has not started this mod's plugin"
+    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
+        api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.map.plugin_not_started"))
 
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L

@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.xaero.MapBackup
-import com.skystormer.skysmapexposer.xaero.MapClear
 import com.skystormer.skysmapexposer.xaero.XaeroWriter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,7 +30,7 @@ class RestoreTest {
     private fun file(folder: Path, name: String, text: String, date: Long? = null): Path =
         Files.writeString(folder.resolve(name), text).also { if (date != null) Files.setLastModifiedTime(it, FileTime.fromMillis(date)) }
 
-    private fun batch(world: World, name: String, origin: MapBackup.Origin?, vararg regions: Pair<String, String?>): Path {
+    private fun batch(world: World, name: String, origin: Backups.Origin?, vararg regions: Pair<String, String?>): Path {
         val batch = Files.createDirectories(world.backups.resolve(name))
         origin?.write(batch)
         for ((region, text) in regions) {
@@ -45,17 +44,30 @@ class RestoreTest {
     }
 
     @Test
+    fun `a batch of only regions that had no file still has something to put back`(@TempDir root: Path) {
+        val batch = root.resolve("batch")
+        Files.createDirectories(batch)
+        Files.writeString(batch.resolve(Backups.INFO), "{}")
+        assertFalse(Backups.hasCopies(batch))
+        // JourneyMap's download into new ground: the region had no file, so undoing it removes the new one.
+        Files.writeString(batch.resolve("4,4.png" + Backups.ABSENT), "")
+        assertTrue(Backups.hasCopies(batch))
+        assertTrue(Backups.regionsIn(batch).isEmpty())
+        assertFalse(Backups.hasCopies(root.resolve("gone")))
+    }
+
+    @Test
     fun `an Overworld copy restored while viewing the Nether goes into the Overworld`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "downloaded")
         file(world.nether, "0_0.zip", "nether")
-        batch(world, "2026-10-20_14-03-11-Overworld", MapBackup.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "explored")
-        val shown = MapBackup.Target(nether, 80, world.nether)
+        batch(world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "explored")
+        val shown = Backups.Target(nether, 80, world.nether)
 
-        val (preview, why) = MapBackup.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, shown)
+        val (preview, why) = Backups.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, shown)
         assertNull(why)
         assertEquals(overworld, preview!!.target.dimensionId)
-        MapBackup.putBack(world.backups, preview, server)
+        Backups.putBack(world.backups, preview, server)
 
         assertEquals("explored", Files.readString(world.overworld.resolve("0_0.zip")))
         assertEquals(mapOf("0_0.zip" to "nether"), contents(world.nether))
@@ -67,32 +79,50 @@ class RestoreTest {
         file(world.overworld, "0_0.zip", "downloaded")
         file(world.overworld, "1_0.zip", "written where there was nothing")
         batch(
-            world, "2026-10-20_14-03-11-Overworld", MapBackup.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server),
+            world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server),
             "0_0.zip" to "explored", "1_0.zip" to null,
         )
         val before = contents(world.overworld)
 
-        val preview = MapBackup.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, null).first!!
-        val restored = MapBackup.putBack(world.backups, preview, server, LocalDateTime.of(2026, 10, 20, 15, 0, 0))
+        val preview = Backups.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, null).first!!
+        val restored = Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 10, 20, 15, 0, 0))
         assertEquals("2026-10-20_15-00-00-before-restore-Overworld", restored.before)
         assertEquals(mapOf("0_0.zip" to "explored"), contents(world.overworld))
-        assertNotNull(MapBackup.Origin.read(world.backups.resolve(restored.before)))
+        assertNotNull(Backups.Origin.read(world.backups.resolve(restored.before)))
 
-        val undo = MapBackup.preview(world.backups, restored.before, false, server, null).first!!
-        val again = MapBackup.putBack(world.backups, undo, server, LocalDateTime.of(2026, 10, 20, 15, 1, 0))
+        val undo = Backups.preview(world.backups, restored.before, false, server, null).first!!
+        val again = Backups.putBack(world.backups, undo, server, LocalDateTime.of(2026, 10, 20, 15, 1, 0))
         assertEquals(before, contents(world.overworld))
         assertEquals("2026-10-20_15-01-00-before-restore-Overworld", again.before) // not before-restore twice
+    }
+
+    @Test
+    fun `a copy says which map it is of, by its region files`(@TempDir root: Path) {
+        Files.createDirectories(root.resolve("2026-11-28_10-00-00-Overworld")).also { Files.writeString(it.resolve("3_1.zip"), "x") }
+        Files.createDirectories(root.resolve("2026-11-28_11-00-00-Overworld")).also { Files.writeString(it.resolve("3,1.png.absent"), "") }
+        Files.createDirectories(root.resolve("2026-11-28_12-00-00-Overworld")).also { Files.writeString(it.resolve(Backups.INFO), "{}") }
+        assertEquals(".zip", Backups.extensionOf(root, "2026-11-28_10-00-00-Overworld"))
+        assertEquals(".png", Backups.extensionOf(root, "2026-11-28_11-00-00-Overworld"))
+        assertNull(Backups.extensionOf(root, "2026-11-28_12-00-00-Overworld"))
+    }
+
+    @Test
+    fun `a copy that cannot be made says why in a few words, not with a whole path`() {
+        val blocked = java.nio.file.FileAlreadyExistsException("E:/long/path/backups/2026-11-28_23-56-31-Overworld")
+        assertEquals("a file is in the way of the copies folder", SkippedRegions.whyNotCopied(blocked))
+        assertEquals("not allowed to write in the copies folder", SkippedRegions.whyNotCopied(java.nio.file.AccessDeniedException("x")))
+        assertEquals("the drive refused (is it full?)", SkippedRegions.whyNotCopied(java.nio.file.FileSystemException("x")))
     }
 
     @Test
     fun `looking at a restore changes nothing`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "downloaded")
-        batch(world, "2026-10-20_14-03-11-Overworld", MapBackup.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "explored")
-        val (preview, _) = MapBackup.preview(world.backups, MapBackup.names(world.backups).first(), true, server, null)
+        batch(world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "explored")
+        val (preview, _) = Backups.preview(world.backups, Backups.names(world.backups).first(), true, server, null)
         assertNotNull(preview)
         assertEquals(mapOf("0_0.zip" to "downloaded"), contents(world.overworld))
-        assertEquals(listOf("2026-10-20_14-03-11-Overworld"), MapBackup.names(world.backups))
+        assertEquals(listOf("2026-10-20_14-03-11-Overworld"), Backups.names(world.backups))
     }
 
     @Test
@@ -100,13 +130,13 @@ class RestoreTest {
         val world = World(root)
         file(world.nether, "0_0.zip", "nether now")
         batch(world, "2026-10-01_10-00-00-Nether", null, "0_0.zip" to "old nether")
-        val shown = MapBackup.Target(nether, 80, world.nether)
+        val shown = Backups.Target(nether, 80, world.nether)
 
-        val (plain, why) = MapBackup.preview(world.backups, "2026-10-01_10-00-00-Nether", true, server, shown)
+        val (plain, why) = Backups.preview(world.backups, "2026-10-01_10-00-00-Nether", true, server, shown)
         assertNull(plain)
         assertTrue("before Sky's Map Exposer 1.9.2" in why!!, why)
 
-        val named = MapBackup.preview(world.backups, "2026-10-01_10-00-00-Nether", false, server, shown).first!!
+        val named = Backups.preview(world.backups, "2026-10-01_10-00-00-Nether", false, server, shown).first!!
         assertNull(named.origin)
         assertEquals(world.nether, named.target.folder)
         assertEquals("2026-10-01 10:00", named.created)
@@ -115,11 +145,11 @@ class RestoreTest {
     @Test
     fun `a copy of another server, or of a folder that is gone, is refused`(@TempDir root: Path) {
         val world = World(root)
-        batch(world, "a", MapBackup.Origin(overworld, XaeroWriter.SURFACE, world.overworld, "other.server"), "0_0.zip" to "x")
-        batch(world, "b", MapBackup.Origin(overworld, XaeroWriter.SURFACE, root.resolve("gone"), server), "0_0.zip" to "x")
-        assertTrue("another server" in MapBackup.preview(world.backups, "a", false, server, null).second!!)
-        assertTrue("is gone" in MapBackup.preview(world.backups, "b", false, server, null).second!!)
-        assertNull(MapBackup.preview(world.backups, "../map", false, server, null).first)
+        batch(world, "a", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, "other.server"), "0_0.zip" to "x")
+        batch(world, "b", Backups.Origin(overworld, XaeroWriter.SURFACE, root.resolve("gone"), server), "0_0.zip" to "x")
+        assertTrue("another server" in Backups.preview(world.backups, "a", false, server, null).second!!)
+        assertTrue("is gone" in Backups.preview(world.backups, "b", false, server, null).second!!)
+        assertNull(Backups.preview(world.backups, "../map", false, server, null).first)
     }
 
     @Test
@@ -127,30 +157,30 @@ class RestoreTest {
         val world = World(root)
         val date = 1_700_000_000_000L
         file(world.overworld, "0_0.zip", "downloaded")
-        val batch = batch(world, "2026-10-20_14-03-11-Overworld", MapBackup.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server))
+        val batch = batch(world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server))
         file(batch, "0_0.zip", "explored", date)
-        MapBackup.putBack(world.backups, MapBackup.preview(world.backups, batch.fileName.toString(), false, server, null).first!!, server)
+        Backups.putBack(world.backups, Backups.preview(world.backups, batch.fileName.toString(), false, server, null).first!!, server)
         assertEquals(date, Files.getLastModifiedTime(world.overworld.resolve("0_0.zip")).toMillis())
     }
 
     @Test
     fun `where a copy came from reads back as written`(@TempDir root: Path) {
-        val origin = MapBackup.Origin(nether, 80, root.resolve("caves/80"), server, 1234L, setOf("1_2.zip"))
+        val origin = Backups.Origin(nether, 80, root.resolve("caves/80"), server, 1234L, setOf("1_2.zip"))
         origin.write(root)
-        val read = MapBackup.Origin.read(root)!!
+        val read = Backups.Origin.read(root)!!
         assertEquals(listOf(nether, 80, root.resolve("caves/80").toAbsolutePath(), server, 1234L, setOf("1_2.zip")),
             listOf(read.dimensionId, read.layer, read.folder, read.server, read.created, read.unsaved))
-        Files.writeString(root.resolve(MapBackup.INFO), "{ broken")
-        assertNull(MapBackup.Origin.read(root))
+        Files.writeString(root.resolve(Backups.INFO), "{ broken")
+        assertNull(Backups.Origin.read(root))
     }
 
     @Test
     fun `a clear previewed for the Overworld and clicked while viewing the Nether is refused`() {
         val names = mapOf(overworld to "Overworld", nether to "Nether")
-        val why = MapClear.mismatch(overworld, XaeroWriter.SURFACE, nether, 80) { names.getValue(it) }
-        assertEquals("This clear is for the Overworld; switch the world map there and click again.", why)
-        assertTrue("cave layer 80" in MapClear.mismatch(nether, 80, nether, 40) { names.getValue(it) }!!)
-        assertNull(MapClear.mismatch(overworld, XaeroWriter.SURFACE, overworld, XaeroWriter.SURFACE) { names.getValue(it) })
+        val why = ClearRules.mismatch(overworld, XaeroWriter.SURFACE, nether, 80) { names.getValue(it) }
+        assertEquals("This clear is for the Overworld; switch the map there and click again.", why)
+        assertTrue("cave layer 80" in ClearRules.mismatch(nether, 80, nether, 40) { names.getValue(it) }!!)
+        assertNull(ClearRules.mismatch(overworld, XaeroWriter.SURFACE, overworld, XaeroWriter.SURFACE) { names.getValue(it) })
     }
 
     @Test

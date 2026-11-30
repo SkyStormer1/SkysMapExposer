@@ -18,14 +18,13 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  */
 object MenuTooltips {
 
-    /** A right-click option that explains itself when hovered. */
+    /** A right-click option that explains itself when hovered. Its index is 0: the menu's layout ([XaeroMenus]) places it. */
     open class Option(
         name: String,
-        index: Int,
         target: IRightClickableElement,
         val tooltip: List<Component>,
         private val action: (Screen) -> Unit,
-    ) : RightClickOption(name, index, target) {
+    ) : RightClickOption(name, 0, target) {
         override fun onAction(screen: Screen) = action(screen)
     }
 

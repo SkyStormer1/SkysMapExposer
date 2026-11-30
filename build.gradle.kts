@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import java.util.zip.ZipFile
 
 plugins {
@@ -7,6 +8,7 @@ plugins {
     // own; this supplies the official Mojang mappings for it.
     id("dev.kikugie.loom-back-compat")
     id("org.jetbrains.kotlin.jvm")
+    id("org.jlleitschuh.gradle.ktlint") version "13.0.0"
 }
 
 version = "${property("mod_version")}+${property("minecraft_version")}"
@@ -64,6 +66,19 @@ dependencies {
     val localVoxy = rootProject.file(".gradle/voxy/voxy-${property("minecraft_version")}.jar")
     if (localVoxy.exists()) modCompileOnly(files(localVoxy)) else modCompileOnly("maven.modrinth:voxy:${property("voxy_version")}")
     modCompileOnly("maven.modrinth:distanthorizons:${property("distanthorizons_version")}")
+    // `-PtestMods=bobby,voxy,dh,litematica` loads those in the dev client too: the fill's targets (Voxy
+    // needs Sodium), and Litematica (with MaLiLib), whose pick block the ping key gives way to.
+    val testMods = findProperty("testMods")?.toString()?.split(',')?.map { it.trim() }.orEmpty()
+    if ("bobby" in testMods) modLocalRuntime("maven.modrinth:bobby:${property("bobby_version")}")
+    if ("dh" in testMods) modLocalRuntime("maven.modrinth:distanthorizons:${property("distanthorizons_version")}")
+    if ("voxy" in testMods) {
+        modLocalRuntime("maven.modrinth:voxy:${property("voxy_version")}")
+        modLocalRuntime("maven.modrinth:sodium:${property("sodium_version")}")
+    }
+    if ("litematica" in testMods) {
+        modLocalRuntime("maven.modrinth:litematica:${property("litematica_version")}")
+        modLocalRuntime("maven.modrinth:malilib:${property("malilib_version")}")
+    }
 
     compileOnly(files(nestedJar("maven.modrinth:xaeros-world-map:${property("xaero_worldmap_version")}", "META-INF/jars/xaerolib-", "xaerolib")))
 
@@ -108,6 +123,8 @@ tasks.withType<JavaCompile>().configureEach {
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_25
+        // Kotlin 2.4's library and no newer, so any Fabric Language Kotlin on Kotlin 2.4 runs it (`kotlin_min`).
+        apiVersion = KotlinVersion.KOTLIN_2_4
     }
 }
 
@@ -120,9 +137,9 @@ java {
 val resourceProperties = mapOf(
     "version" to version,
     "minecraft_version" to property("minecraft_version"),
-    "loader_version" to property("loader_version"),
+    "loader_min" to property("loader_min"),
     "xaero_worldmap_min" to property("xaero_worldmap_min"),
-    "fabric_kotlin_version" to property("fabric_kotlin_version"),
+    "kotlin_min" to property("kotlin_min"),
     "java_version" to javaVersion.majorVersion,
 )
 
@@ -135,6 +152,17 @@ tasks.processResources {
 
 tasks.jar {
     from(rootProject.file("LICENSE")) { rename { "${it}_${base.archivesName.get()}" } }
+}
+
+// The test driver (AutoTest) is left out of the jar unless asked for: `-Pautotest` builds a jar for
+// testing (named -autotest), and a dev client run with SME_AUTOTEST set gets it as well. Stonecutter
+// still switches its version lines like any other file's.
+val withAutoTest = providers.gradleProperty("autotest").isPresent || System.getenv("SME_AUTOTEST") != null
+if (!withAutoTest) {
+    sourceSets.main { kotlin.exclude("com/skystormer/skysmapexposer/AutoTest.kt") }
+    tasks.named<Jar>("sourcesJar") { exclude("com/skystormer/skysmapexposer/AutoTest.kt") }
+} else {
+    tasks.jar { archiveClassifier = "autotest" }
 }
 
 // A development client drives itself through the steps in the file SME_AUTOTEST names (AutoTest).

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.journeymap
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.ShareFormat
 import com.skystormer.skysmapexposer.ShareableWaypoint
@@ -35,41 +36,45 @@ internal object JourneyMapWaypoints {
     private const val TEMPORARY = "skysmapexposer.temporary"
 
     /** [pin] of [dimension] as a waypoint: kept, or [temporary] for this visit only. */
-    fun save(api: IClientAPI, pin: Markers.Pin, dimension: String, temporary: Boolean): String = guard("save ${pin.label}") {
+    fun save(api: IClientAPI, pin: Markers.Pin, dimension: String, temporary: Boolean): String = guard(Ui.text("skysmapexposer.jm.save", pin.label)) {
         val x = floor(pin.x).toInt()
         val y = floor(pin.y).toInt()
         val z = floor(pin.z).toInt()
-        if (!temporary && has(api, dimension, pin.label, x, z)) return@guard "${pin.label} is already a waypoint"
+        if (!temporary && has(api, dimension, pin.label, x, z)) return@guard Ui.text("skysmapexposer.jm.already_waypoint", pin.label)
         add(api, dimension, pin.label, x, y, z, WaypointRules.RGB[WaypointRules.colourFor(pin)], temporary)
-        if (temporary) "Temporary waypoint set on ${pin.label}" else "Saved ${pin.label} as a waypoint"
+        if (temporary) Ui.text("skysmapexposer.jm.temporary_waypoint_set_on", pin.label) else Ui.text("skysmapexposer.jm.saved_as_waypoint", pin.label)
     }
 
     /** Waypoints [from] someone else, added to [dimension]'s, leaving out any you already have (same name and place). */
-    fun addShared(api: IClientAPI, dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
-        guard("add $from's waypoints") {
+    fun addShared(api: IClientAPI, dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded {
+        var count: Int? = null
+        val said = guard(Ui.text("skysmapexposer.jm.add_waypoints", from)) {
             var added = 0
             for (w in waypoints) {
                 if (has(api, dimension, w.name, w.x, w.z)) continue
                 add(api, dimension, w.name, w.x, w.y, w.z, WaypointRules.RGB[w.color.coerceIn(0, WaypointRules.RGB.lastIndex)], temporary = false)
                 added++
             }
+            count = added
             val name = Ui.dimensionName(dimension) ?: dimension
-            if (added == 0) "You already have all ${waypoints.size} of $from's waypoints"
-            else "Added $added of $from's waypoints to the $name (group \"$GROUP\")" +
-                (waypoints.size - added).let { if (it > 0) "; $it you already had" else "" }
+            if (added == 0) Ui.text("skysmapexposer.jm.you_already_have_all", waypoints.size, from)
+            else Ui.text("skysmapexposer.jm.added_waypoints_group", added, from, name, GROUP) +
+                (waypoints.size - added).let { if (it > 0) Ui.text("skysmapexposer.jm.you_already_had", it) else "" }
         }
+        return MapAdapter.WaypointsAdded(said, count)
+    }
 
     /**
      * A temporary waypoint at block ([x], [z])'s counterpart in the other dimension, an eighth as far
      * out in the Nether and eight times in the Overworld, as Xaero's menu sets one.
      */
-    fun counterpart(api: IClientAPI, x: Int, z: Int, dimension: String): String = guard("set a waypoint in the other dimension") {
-        val other = WaypointRules.counterpartName(dimension) ?: return@guard "Only the Overworld and the Nether have a counterpart"
+    fun counterpart(api: IClientAPI, x: Int, z: Int, dimension: String): String = guard(Ui.text("skysmapexposer.jm.set_waypoint_in_other")) {
+        val other = WaypointRules.counterpartName(dimension) ?: return@guard Ui.text("skysmapexposer.jm.only_overworld_nether_have")
         val target = if (dimension == Config.OVERWORLD) Config.NETHER else Config.OVERWORLD
         val (cx, cy, cz) = WaypointRules.counterpart(x, z, dimension)
         // JourneyMap needs a height; the Overworld has no rule for one, so it is sea level there.
-        add(api, target, "From the ${Ui.dimensionName(dimension)}", cx, cy ?: SEA_LEVEL, cz, WHITE, temporary = true)
-        "Temporary waypoint set in the $other at ${WaypointRules.counterpartCoordinates(x, z, dimension)}"
+        add(api, target, Ui.text("skysmapexposer.jm.from", Ui.dimensionName(dimension)), cx, cy ?: SEA_LEVEL, cz, WHITE, temporary = true)
+        Ui.text("skysmapexposer.jm.temporary_waypoint_set_in", other, WaypointRules.counterpartCoordinates(x, z, dimension))
     }
 
     /** Your waypoints of the dimension you are in, but not this mod's temporary ones, with the group each is in, to share. */
@@ -78,7 +83,7 @@ internal object JourneyMapWaypoints {
         val wanted = dimension ?: level.dimension().identifier().toString()
         val waypoints = api.getAllWaypoints(levelKey(wanted)).filter { !isTemporary(it) }
         return wanted to waypoints.map { w ->
-            val group = w.groupId?.let { api.getWaypointGroup(it)?.name } ?: "JourneyMap"
+            val group = w.groupId?.let { api.getWaypointGroup(it)?.name } ?: Ui.text("skysmapexposer.jm.journeymap")
             ShareableWaypoint(group, shareable(w, wanted))
         }
     }
@@ -141,7 +146,7 @@ internal object JourneyMapWaypoints {
         block()
     } catch (e: Exception) {
         Log.error("Could not $what on JourneyMap", e)
-        "Could not $what: ${e.message ?: e.javaClass.simpleName}"
+        Ui.text("skysmapexposer.jm.could_not", what, e.message ?: e.javaClass.simpleName)
     }
 
     private const val SEA_LEVEL = 63

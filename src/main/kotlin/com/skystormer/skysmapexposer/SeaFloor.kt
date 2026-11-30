@@ -66,7 +66,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         var waterColour: IntArray? = null
     }
 
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "SkysMapExposer sea floor").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer sea floor"))
     private val sources = ConcurrentHashMap<String, Source>()
     private val sourceFailedAt = ConcurrentHashMap<String, Long>()
     private val builds = HashMap<TileStore.Key, Build>()
@@ -91,7 +91,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     init {
         tiles.pictureChanged = { key, size, before, after -> if (!closed) worker.execute { changedUnder(key, size, before, after) } }
         repeat(DOWNLOADERS) { n ->
-            Thread(::download, "SkysMapExposer sea floor download ${n + 1}").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+            background("SkysMapExposer sea floor download ${n + 1}") { download() }
         }
     }
 
@@ -254,7 +254,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val columns = try {
                 fetch(hires)
             } catch (e: Exception) {
-                if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
+                // not a failure, so it neither warns nor uses up one of the few failures that are logged.
+                val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
+                if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 null
             }
             for (build in waiting) {

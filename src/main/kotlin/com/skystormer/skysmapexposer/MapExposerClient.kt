@@ -62,15 +62,29 @@ object MapExposerClient : ClientModInitializer {
         val pacer = FramePacer.game
         val mb = 1024 * 1024
         val notes = listOfNotNull(
-            "drawn ${session.tiles.coarser} step(s) coarser to fit".takeIf { session.tiles.coarser > 0 },
-            "budget halved: Java memory is low".takeIf { pacer.heapLow },
-            "uploading ${pacer.uploads} per frame: the game is busy".takeIf { pacer.slow },
+            Ui.text("skysmapexposer.chat.drawn_step_coarser_fit", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
+            Ui.text("skysmapexposer.chat.budget_halved_java_memory").takeIf { pacer.heapLow },
+            Ui.text("skysmapexposer.chat.map_preparing_waits_game").takeIf { pacer.slow },
         )
-        return "Texture memory ${session.tiles.heldBytes / mb} / ${pacer.budgetBytes() / mb} MB" + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
+        return Ui.text("skysmapexposer.chat.texture_memory_mb", session.tiles.heldBytes / mb, pacer.budgetBytes() / mb) + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
     }
 
     /** Whether dropping map files onto the game window reaches [TerrainFiles] (`MouseHandlerMixin`). */
     fun dropHookInstalled() = injected("net.minecraft.client.MouseHandler", "skysmapexposer\$onDrop")
+
+    /**
+     * The test driver (`AutoTest`), when a test launch names a steps file. It is only in jars built
+     * for testing (`-Pautotest`, or a dev client run with `SME_AUTOTEST`), never in a release, so
+     * it is found by name: loading it registers its own tick.
+     */
+    private fun startAutoTest() {
+        if (System.getProperty("skysmapexposer.autotest") == null) return
+        try {
+            Class.forName("com.skystormer.skysmapexposer.AutoTest")
+        } catch (e: ClassNotFoundException) {
+            Log.warn("A test steps file was given, but this jar was built without the test driver (-Pautotest)")
+        }
+    }
 
     override fun onInitializeClient() {
         Config.load()
@@ -82,11 +96,13 @@ object MapExposerClient : ClientModInitializer {
 
         MapMods.adapter?.init()
         ChatShare.register()
+        startAutoTest()
 
         // On the client thread, like leaving, so a quick rejoin never starts before the last leave ends.
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
             client.execute {
                 Session.start(addressOf(client))
+                SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
             }
@@ -119,24 +135,25 @@ object MapExposerClient : ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register { client ->
             if (!hookChecked) {
                 hookChecked = true
-                MapMods.adapter?.checkHooks()
+                MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
                 if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
             }
             client.player?.let { player ->
                 Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
                 if (!noMapSaid && !MapMods.any) {
                     noMapSaid = true
-                    player.sendSystemMessage(Component.literal("§eSky's Map Exposer has no map to show anything on: install Xaero's World Map or JourneyMap"))
+                    player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
                 }
             }
             MapMods.adapter?.tick(client, Session.current)
             ChatShare.tick()
             ChatCoords.tick()
             PlayerPings.tick()
-            while (pingKey.consumeClick()) Ui.say(PlayerPings.sendLookedAt())
+            while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
+            FramePacer.game.tick()
+            PictureUploads.tick()
             MapPrep.tick(Session.current)
             CaveNotice.tick(client)
-            AutoTest.tick(client)
             val session = Session.current ?: return@register
             ticks++
             // Chunks you stay near are kept up to date by Xaero, so they stay current here too.

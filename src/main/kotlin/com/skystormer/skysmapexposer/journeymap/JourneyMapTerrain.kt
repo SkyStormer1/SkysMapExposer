@@ -1,11 +1,15 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.PictureUploads
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
@@ -19,6 +23,9 @@ import journeymap.client.model.map.MapType
 import journeymap.client.model.region.RegionImageCache
 import journeymap.client.model.region.RegionImageSet
 import net.minecraft.client.Minecraft
+import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Made
+import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Sources
+import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Job
 import java.util.BitSet
 import java.util.concurrent.Executors
 
@@ -59,7 +66,7 @@ import java.util.concurrent.Executors
 internal object JourneyMapTerrain {
 
     /** [group] by [group] JourneyMap regions starting at region (`x * group`, `z * group`), on the full-screen map or the minimap. */
-    private data class Square(val dimension: String, val x: Int, val z: Int, val group: Int, val ui: Context.UI) {
+    internal data class Square(val dimension: String, val x: Int, val z: Int, val group: Int, val ui: Context.UI) {
         val span: Int get() = REGION * group
         val westX: Int get() = x * span
         val northZ: Int get() = z * span
@@ -68,9 +75,6 @@ internal object JourneyMapTerrain {
             westX < other.westX + other.span && other.westX < westX + span &&
                 northZ < other.northZ + other.span && other.northZ < northZ + other.span
     }
-
-    /** What a picture shows: its cells showing BlueMap, and its scale. */
-    private class Made(val wanted: BitSet, val scale: Int)
 
     /** A square on screen: its picture if it has one, and when and from what it was last decided. */
     private class State {
@@ -112,12 +116,7 @@ internal object JourneyMapTerrain {
     private var generation = 0
 
     /** Pictures are worked out and built here rather than on the session's workers, so they never wait behind tile downloads. */
-    private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)) { task ->
-        Thread(task, "SkysMapExposer JourneyMap terrain").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY - 1
-        }
-    }
+    private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4), daemonThreads("SkysMapExposer JourneyMap terrain", Thread.NORM_PRIORITY - 1))
 
     private val lastActive = HashMap<Context.UI, Long>()
 
@@ -135,11 +134,11 @@ internal object JourneyMapTerrain {
         val now = System.currentTimeMillis()
         val state = api.getUIState(ui)
         val off = when {
-            session == null -> "this server has no BlueMap set up"
-            !Config.enabled -> "switched off"
-            state == null -> "JourneyMap has not said what it shows"
-            !state.active -> if (fullscreen) "the full-screen map is closed" else "the minimap is hidden"
-            state.mapType != Context.MapType.Day && state.mapType != Context.MapType.Underground -> "BlueMap shows on JourneyMap's day and cave maps"
+            session == null -> Ui.text("skysmapexposer.jm.this_server_has_no")
+            !Config.enabled -> Ui.text("skysmapexposer.jm.switched_off")
+            state == null -> Ui.text("skysmapexposer.jm.not_said_what_shows")
+            !state.active -> if (fullscreen) Ui.text("skysmapexposer.jm.full_screen_map_closed") else Ui.text("skysmapexposer.jm.minimap_hidden")
+            state.mapType != Context.MapType.Day && state.mapType != Context.MapType.Underground -> Ui.text("skysmapexposer.jm.bluemap_shows_on_journeymaps")
             else -> null
         }
         say(off ?: "")
@@ -151,24 +150,21 @@ internal object JourneyMapTerrain {
             return
         }
         lastActive[ui] = now
-        val dimension = state.dimension?.identifier()?.toString() ?: return say("JourneyMap's map has no dimension")
-        val map = session.server.mapFor(dimension) ?: return clear(ui).also { say("BlueMap is not used for $dimension") }
-        val layout = session.layout(map) ?: return say("waiting for BlueMap's settings for '$map'")
+        val dimension = state.dimension?.identifier()?.toString() ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_has_no"))
+        val map = session.server.mapFor(dimension) ?: return clear(ui).also { say(Ui.text("skysmapexposer.jm.bluemap_not_used_for", dimension)) }
+        val layout = session.layout(map) ?: return say(Ui.text("skysmapexposer.jm.waiting_for_bluemaps_settings", map))
         // Only on the layer BlueMap's picture belongs in, as on Xaero's map: the surface (JourneyMap's
         // day map), or in the Nether whichever of the roof or the inside BlueMap's map shows.
         if (!JourneyMapAdapter.blueMapLayerShown(session, dimension, map, state)) {
             clear(ui)
-            say(if (state.mapType == Context.MapType.Underground) "BlueMap only has the surface here" else "BlueMap's map here shows the inside; switch to the cave map")
+            say(if (state.mapType == Context.MapType.Underground) Ui.text("skysmapexposer.jm.bluemap_only_has_surface") else Ui.text("skysmapexposer.jm.bluemaps_map_here_shows"))
             return
         }
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
         val area = ScreenSquares.areaOf(ui, state)
-            ?: return say(if (fullscreen) "JourneyMap has not said what is on screen" else "waiting for the minimap to draw")
-        val minX = area[0]
-        val minZ = area[1]
-        val maxX = area[2]
-        val maxZ = area[3]
+            ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.not_said_what_on_screen") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
+        val (minX, minZ, maxX, maxZ) = area
 
         // The tile's own size for this zoom, as on Xaero's map ([TilePixels.factorsFor]); coarser
         // only while the pictures on screen would not fit the budget.
@@ -210,7 +206,7 @@ internal object JourneyMapTerrain {
 
         // What JourneyMap holds of this map just now, by region: what it is drawing.
         val folder = Folder(dimension, state.mapType, if (state.mapType == Context.MapType.Underground) state.chunkY else null)
-        val holding = heldRegions(folder) ?: return say("JourneyMap's map folder is not known yet")
+        val holding = heldRegions(folder) ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_folder_not"))
 
         // Around you JourneyMap is mapping as you go.
         val player = Minecraft.getInstance().player
@@ -220,9 +216,7 @@ internal object JourneyMapTerrain {
         fun isNear(regionX: Int, regionZ: Int) = near && Math.abs(regionX - playerRegionX) <= 1 && Math.abs(regionZ - playerRegionZ) <= 1
 
         val seaFloor = Config.seaFloorHires && !SeaFloor.hasCeiling(dimension)
-        val useIndex = layout.lodCount > 1 &&
-            ((maxX - minX) / layout.tileSize + 1) * ((maxZ - minZ) / layout.tileSize + 1) > TileIndex.ABOVE
-        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), useIndex, seaFloor, now, ::isNear, minX, maxX, minZ, maxZ, centreX, centreZ)
+        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), seaFloor, now, ::isNear, minX, maxX, minZ, maxZ, centreX, centreZ)
 
         // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames.
         val started = System.nanoTime()
@@ -245,49 +239,26 @@ internal object JourneyMapTerrain {
             decide(square, held ?: State().also { squares[square] = it }, pass, folder, nearYou)
             if (squares[square]?.complete != true) waiting++
         }
-        say(if (waiting > 0) "filling in $waiting of ${wanted.size} squares" else "")
+        say(if (waiting > 0) Ui.text("skysmapexposer.jm.filling_in_squares", waiting, wanted.size) else "")
         // Once everything on screen is up: the next zoom out, over twice the room, built ahead and kept
         // aside, so zooming out shows it at once rather than filling in from the middle.
         if (fullscreen && waiting == 0 && building.isEmpty()) {
-            buildAhead(session, dimension, map, layout, folder, holding, factors, step, blocksPerPixel, seaFloor, now, ::isNear,
-                minX, maxX, minZ, maxZ, centreX, centreZ, started)
+            buildAhead(pass, dimension, folder, factors, step, blocksPerPixel, started)
         }
         if (mapped.size > MAX_REMEMBERED) mapped.entries.removeIf { now - it.value.at > FORGET_MS }
         if (seen.size > MAX_REMEMBERED) seen.entries.removeIf { now - it.value.at > FORGET_MS }
     }
 
     /** What every square on screen this tick is decided against. */
-    private class Pass(
+    private data class Pass(
         val session: Session, val map: String, val layout: BlueMap.MapLayout, val scale: Int,
-        val holding: Map<Long, RegionImageSet>, val mapType: MapType?, val useIndex: Boolean, val seaFloor: Boolean, val now: Long,
+        val holding: Map<Long, RegionImageSet>, val mapType: MapType?, val seaFloor: Boolean, val now: Long,
         val isNear: (Int, Int) -> Boolean,
         val minX: Double, val maxX: Double, val minZ: Double, val maxZ: Double, val centreX: Double, val centreZ: Double,
-    )
-
-    /**
-     * The tiles under a square for its picture: a grid of the finest tiles from ([firstX], [firstZ]),
-     * each READY, or the coarsest one standing in for it where [standIn], or null.
-     */
-    private class Sources(val firstX: Int, val firstZ: Int, val across: Int, val down: Int, val tiles: Array<TileStore.Tile?>, val standIn: BooleanArray) {
-        fun at(blockX: Int, blockZ: Int, tileSize: Int): Int {
-            val x = Math.floorDiv(blockX, tileSize) - firstX
-            val z = Math.floorDiv(blockZ, tileSize) - firstZ
-            return if (x !in 0 until across || z !in 0 until down) -1 else z * across + x
-        }
+    ) {
+        /** Over many tiles, BlueMap's index says which have anything before any is asked for ([TileIndex]). */
+        val useIndex = layout.lodCount > 1 && ((maxX - minX) / layout.tileSize + 1) * ((maxZ - minZ) / layout.tileSize + 1) > TileIndex.ABOVE
     }
-
-    /** Everything a square's picture is worked out from, gathered on the client thread for a builder. */
-    private class Job(
-        val square: Square, val sources: Sources, val tileSize: Int, val scale: Int,
-        /** What JourneyMap shows of each region of the square (z by x), by chunk. */
-        val regions: Array<BitSet>,
-        /** When you last saw each chunk, for the regions JourneyMap shows anything of; null for the rest. */
-        val seen: Array<IntArray?>,
-        val coverBefore: Int, val staleMinutes: Int, val nowMinute: Int,
-        /** The square's picture now, if any: a picture the same as it is not built again. */
-        val old: Made?,
-        val generation: Int,
-    )
 
     /**
      * Gathers what [square]'s picture is made from and, if any of it changed since it was last
@@ -507,34 +478,24 @@ internal object JourneyMapTerrain {
      * built off the map, nearest first within what is left of this tick's slice; skipped if they would
      * not fit half the texture budget.
      */
-    private fun buildAhead(
-        session: Session, dimension: String, map: String, layout: BlueMap.MapLayout, folder: Folder,
-        holding: Map<Long, RegionImageSet>, factors: List<Int>, step: Int, blocksPerPixel: Double, seaFloor: Boolean, now: Long,
-        isNear: (Int, Int) -> Boolean, minX: Double, maxX: Double, minZ: Double, maxZ: Double, centreX: Double, centreZ: Double, started: Long,
-    ) {
+    private fun buildAhead(onScreen: Pass, dimension: String, folder: Folder, factors: List<Int>, step: Int, blocksPerPixel: Double, started: Long) {
         val aheadStep = factors.indexOfLast { it <= (blocksPerPixel * 2).coerceAtLeast(1.0) }
         if (aheadStep <= step) return
         val scale = factors[aheadStep]
         val group = groupFor(scale)
         val span = REGION * group
-        val width = maxX - minX
-        val height = maxZ - minZ
-        val aMinX = centreX - width
-        val aMaxX = centreX + width
-        val aMinZ = centreZ - height
-        val aMaxZ = centreZ + height
+        val width = onScreen.maxX - onScreen.minX
+        val height = onScreen.maxZ - onScreen.minZ
+        val pass = with(onScreen) { copy(scale = scale, minX = centreX - width, maxX = centreX + width, minZ = centreZ - height, maxZ = centreZ + height) }
         val ahead = ArrayList<Square>()
-        for (z in Math.floorDiv(aMinZ.toInt(), span)..Math.floorDiv(aMaxZ.toInt(), span)) {
-            for (x in Math.floorDiv(aMinX.toInt(), span)..Math.floorDiv(aMaxX.toInt(), span)) ahead.add(Square(dimension, x, z, group, Context.UI.Fullscreen))
-        }
+        val area = ScreenSquares(doubleArrayOf(pass.minX, pass.minZ, pass.maxX, pass.maxZ), span)
+        for (z in area.top..area.bottom) for (x in area.left..area.right) ahead.add(Square(dimension, x, z, group, Context.UI.Fullscreen))
         if (ahead.size > MAX_SQUARES || ahead.size * pictureBytes(span, scale) > budget() / 2) return
-        ahead.sortBy { val dx = it.westX + it.span / 2.0 - centreX; val dz = it.northZ + it.span / 2.0 - centreZ; dx * dx + dz * dz }
-        val useIndex = layout.lodCount > 1 && ((aMaxX - aMinX) / layout.tileSize + 1) * ((aMaxZ - aMinZ) / layout.tileSize + 1) > TileIndex.ABOVE
-        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), useIndex, seaFloor, now, isNear, aMinX, aMaxX, aMinZ, aMaxZ, centreX, centreZ)
+        ahead.sortBy { val dx = it.westX + it.span / 2.0 - pass.centreX; val dz = it.northZ + it.span / 2.0 - pass.centreZ; dx * dx + dz * dz }
         for (square in ahead) {
             if (System.nanoTime() - started > SLICE_NS) return
             if (square in building || squares.containsKey(square)) continue
-            val held = State().also { it.hidden = true; it.lastWanted = now; squares[square] = it }
+            val held = State().also { it.hidden = true; it.lastWanted = pass.now; squares[square] = it }
             decide(square, held, pass, folder, nearYou = false)
         }
     }
@@ -567,44 +528,11 @@ internal object JourneyMapTerrain {
      */
     private fun build(session: Session, job: Job) {
         val square = job.square
-        val sources = job.sources
-        val size = job.tileSize
-        val scale = job.scale
-        val group = square.group
-        val byPixel = scale >= 16
-        // Rounded up: a tile size's factor need not divide the square; the last pixel runs a little past it.
-        val side = (square.span + scale - 1) / scale
-        val cells = if (byPixel) side else square.span / 16
-        val wanted = BitSet(cells * cells)
-        val firstChunkX = square.westX shr 4
-        val firstChunkZ = square.northZ shr 4
-        for (cz in 0 until cells) for (cx in 0 until cells) {
-            val chunkX = if (byPixel) (square.westX + cx * scale) shr 4 else firstChunkX + cx
-            val chunkZ = if (byPixel) (square.northZ + cz * scale) shr 4 else firstChunkZ + cz
-            val middleX = (chunkX shl 4) + 8
-            val middleZ = (chunkZ shl 4) + 8
-            val slot = sources.at(middleX, middleZ, size)
-            if (slot < 0) continue
-            val tile = sources.tiles[slot] ?: continue
-            // BlueMap must have something at the middle of the chunk, or it would replace your map with nothing.
-            if (!hasDataAt(tile, middleX, middleZ)) continue
-            val regionX = Math.floorDiv(chunkX, 32) - square.x * group
-            val regionZ = Math.floorDiv(chunkZ, 32) - square.z * group
-            if (regionX !in 0 until group || regionZ !in 0 until group) continue
-            val inRegion = Math.floorMod(chunkZ, 32) * 32 + Math.floorMod(chunkX, 32)
-            val index = cz * cells + cx
-            if (!job.regions[regionZ * group + regionX][inRegion]) { wanted.set(index); continue }
-            // A blurry stand-in only where JourneyMap shows nothing.
-            if (sources.standIn[slot]) continue
-            val seen = job.seen[regionZ * group + regionX]?.get(inRegion) ?: 0
-            if (job.coverBefore != 0 && seen < job.coverBefore) { wanted.set(index); continue }
-            // JourneyMap keeps no dates of its own, so ground never seen since the mod was installed counts as current.
-            if (seen != 0 && job.nowMinute - seen >= job.staleMinutes && tile.contentMinute > seen) wanted.set(index)
-        }
-        val made = Made(wanted, scale)
+        val wanted = TerrainPicture.wanted(job)
+        val made = Made(wanted, job.scale)
         val old = job.old
         // The same as the picture up: it stands.
-        if ((wanted.isEmpty && old == null) || (old != null && old.scale == scale && old.wanted == wanted)) {
+        if ((wanted.isEmpty && old == null) || (old != null && old.scale == job.scale && old.wanted == wanted)) {
             Minecraft.getInstance().execute { settle(square, job.generation, if (wanted.isEmpty) made else old ?: made, keep = !wanted.isEmpty) }
             return
         }
@@ -612,51 +540,14 @@ internal object JourneyMapTerrain {
             Minecraft.getInstance().execute { settle(square, job.generation, made, keep = false) }
             return
         }
-        val image = NativeImage(side, side, true)
-        // Each tile's picture as read for this one: (pixels, blocks a pixel), or null if it has none.
-        val pictures = HashMap<TileStore.Tile, Pair<IntArray, Int>?>()
-        try {
-            for (py in 0 until side) {
-                val blockZ = square.northZ + py * scale
-                for (px in 0 until side) {
-                    val blockX = square.westX + px * scale
-                    val cell = if (byPixel) py * cells + px else ((blockZ - square.northZ) shr 4) * cells + ((blockX - square.westX) shr 4)
-                    if (!wanted[cell]) continue
-                    val slot = sources.at(blockX, blockZ, size)
-                    if (slot < 0) continue
-                    val tile = sources.tiles[slot] ?: continue
-                    val per = tile.blocksPerPixel
-                    val reach = tile.tileSize * per
-                    val inX = Math.floorDiv(blockX - tile.key.x * reach, per)
-                    val inZ = Math.floorDiv(blockZ - tile.key.z * reach, per)
-                    if (inX !in 0 until tile.tileSize || inZ !in 0 until tile.tileSize || !tile.hasDataAt(inX, inZ)) continue
-                    val (pixels, factor) = pictures.getOrPut(tile) {
-                        // The finest tile's own smaller copy when it has one at this scale, else its
-                        // full one, sampled; a coarsest tile standing in, as it is. Sea floor in, either way.
-                        val smaller = if (sources.standIn[slot] || scale == 1) null else session.tiles.drawnPicture(tile, scale)
-                        smaller?.let { it to scale } ?: session.tiles.drawnPicture(tile, 1)?.let { it to 1 }
-                    } ?: continue
-                    val pictureSide = tile.tileSize / factor
-                    val colour = pixels[(inZ / factor).coerceAtMost(pictureSide - 1) * pictureSide + (inX / factor).coerceAtMost(pictureSide - 1)]
-                    if (colour != 0) image.setPixel(px, py, colour or OPAQUE)
-                }
-            }
+        val image = try {
+            TerrainPicture.paint(job, wanted, session.tiles)
         } catch (e: Exception) {
-            image.close()
             Minecraft.getInstance().execute { building.remove(square) }
             Log.warn("Could not build BlueMap's picture at {}, {} for JourneyMap: {}", square.westX, square.northZ, e.toString())
             return
         }
-        Minecraft.getInstance().execute { show(square, image, scale, job.generation, made) }
-    }
-
-    /** Whether [tile] (finest or coarsest) has anything at block ([x], [z]). */
-    private fun hasDataAt(tile: TileStore.Tile, x: Int, z: Int): Boolean {
-        val per = tile.blocksPerPixel
-        val reach = tile.tileSize * per
-        val pixelX = Math.floorDiv(x - tile.key.x * reach, per).coerceIn(0, tile.tileSize - 1)
-        val pixelZ = Math.floorDiv(z - tile.key.z * reach, per).coerceIn(0, tile.tileSize - 1)
-        return tile.hasDataAt(pixelX, pixelZ)
+        PictureUploads.add { show(square, image, job.scale, job.generation, made) }
     }
 
     /** Client thread: a square decided with no new picture: the one up stays ([keep]), or nothing is shown. */
@@ -693,8 +584,8 @@ internal object JourneyMapTerrain {
     fun summary(): String {
         val full = squares.count { (square, held) -> square.ui == Context.UI.Fullscreen && held.picture != null && !held.hidden }
         val mini = squares.count { (square, held) -> square.ui == Context.UI.Minimap && held.picture != null }
-        return "$full picture${if (full == 1) "" else "s"} of terrain" + (if (note.isEmpty()) "" else " ($note)") +
-            ", $mini on the minimap" + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
+        return Ui.plural("skysmapexposer.jm.pictures_of_terrain", full) + (if (note.isEmpty()) "" else " ($note)") +
+            Ui.text("skysmapexposer.jm.on_the_minimap", mini) + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
     }
 
     /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapMinimap] to draw. */
@@ -711,7 +602,8 @@ internal object JourneyMapTerrain {
         return group
     }
 
-    private fun budget(): Long = Config.textureBudgetMb.toLong() * 1024 * 1024
+    /** The texture budget, halved while Java memory is low, as on Xaero's map. */
+    private fun budget(): Long = FramePacer.game.budgetBytes()
 
     private fun pictureBytes(span: Int, scale: Int): Long = ((span + scale - 1) / scale).toLong().let { it * it * 4 }
 
@@ -737,5 +629,4 @@ internal object JourneyMapTerrain {
     private const val KEEP_CLOSED_MS = 30_000L
     private const val MAX_REMEMBERED = 20_000
     private const val FORGET_MS = 10 * 60_000L
-    private const val OPAQUE = 0xFF000000.toInt()
 }

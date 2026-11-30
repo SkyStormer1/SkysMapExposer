@@ -80,7 +80,11 @@ class TileStore(
         @Volatile
         var present: BitSet? = null
 
-        /** For an index tile: per finest tile inside it, 0 unknown, 1 nothing there, 2 something. */
+        /**
+         * For an index tile: per finest tile inside it, 0 unknown, 1 nothing there, 2 something.
+         * Worked out from [present] as asked ([TileIndex]), so forgotten whenever that changes.
+         */
+        @Volatile
         var finerPresence: ByteArray? = null
 
         /**
@@ -171,7 +175,9 @@ class TileStore(
     /** Tiles whose failure has been logged, so each is logged once. */
     private val logged: MutableSet<Key> = ConcurrentHashMap.newKeySet()
 
+    /** Not while leaving the world, which stops the work still going: that is no fault of the tile. */
     private fun warnOnce(key: Key, message: String, error: Throwable) {
+        if (Thread.currentThread().isInterrupted) return
         if (logged.add(key)) Log.warn("{} {}: {} (said once per tile)", message, key, error.toString())
     }
 
@@ -216,7 +222,7 @@ class TileStore(
         if (tile.state != State.READY || !tile.requested.add(factor)) return
         workers.execute {
             try {
-                tile.pending[factor] = drawnPicture(tile, factor) ?: throw IOException("the tile file has no 1:$factor picture")
+                tile.pending[factor] = drawnPicture(tile, factor) ?: throw IOException(Ui.text("skysmapexposer.core.tile_file_has_no", factor))
             } catch (e: Exception) {
                 warnOnce(tile.key, "Could not read BlueMap tile back from disk; loading it again in a minute", e)
                 tile.requested.remove(factor)
@@ -348,7 +354,7 @@ class TileStore(
             try {
                 blueMap.layout(key.map)
             } catch (e: IOException) {
-                throw IOException("BlueMap answers 404 and its settings for '${key.map}' do not load either (${e.message})", e)
+                throw IOException(Ui.text("skysmapexposer.core.bluemap_answers_404_its", key.map, e.message), e)
             }
             settingsLoadedAt[key.map] = now
         }
@@ -396,12 +402,14 @@ class TileStore(
             try {
                 val (header, present) = TileFile.presence(file)
                 val hash = meta.getProperty("hash")
-                if (header.tileSize != tile.tileSize) throw IOException("made for ${header.tileSize}-block tiles, not ${tile.tileSize}")
-                if (hash != null && header.hash != hash) throw IOException("made from another picture than the one last downloaded")
+                if (header.tileSize != tile.tileSize) throw IOException(Ui.text("skysmapexposer.core.made_for_block_tiles", header.tileSize, tile.tileSize))
+                if (hash != null && header.hash != hash) throw IOException(Ui.text("skysmapexposer.core.made_from_another_picture"))
                 tile.imageSize = header.imageSize
                 ready(tile, present, contentMinute)
                 return true
             } catch (e: Exception) {
+                // Stopped on leaving, not a bad file: kept for next time.
+                if (Thread.currentThread().isInterrupted) throw e
                 warnOnce(key, "A saved BlueMap tile does not read; fetching it again", e)
                 Files.deleteIfExists(file)
             }
@@ -413,9 +421,11 @@ class TileStore(
                 build(tile, bytes, meta.getProperty("hash") ?: sha1(bytes), contentMinute)
                 return true
             } catch (e: Exception) {
+                // Stopped on leaving, not a bad file: kept for next time.
+                if (Thread.currentThread().isInterrupted) throw e
                 warnOnce(key, "A saved BlueMap tile does not read; fetching it again", e)
             } finally {
-                Files.deleteIfExists(old)
+                if (!Thread.currentThread().isInterrupted) Files.deleteIfExists(old)
             }
         }
         return false
@@ -438,7 +448,7 @@ class TileStore(
     private fun download(tile: Tile, meta: Properties, now: Long) {
         when (val reply = fetch(tile.key)) {
             is BlueMap.TileReply.Image -> changed(tile, meta, reply, now)
-            is BlueMap.TileReply.NotModified -> throw IOException("BlueMap answered 304 to a plain request")
+            is BlueMap.TileReply.NotModified -> throw IOException(Ui.text("skysmapexposer.core.bluemap_answered_304_plain"))
             else -> markEmpty(tile, meta, now)
         }
         tile.checkedAt = now
@@ -577,6 +587,8 @@ class TileStore(
 
     private fun ready(tile: Tile, present: BitSet, contentMinute: Int) {
         tile.present = present
+        // An index tile's answers were read off its old picture: land BlueMap has drawn since must show.
+        tile.finerPresence = null
         tile.contentMinute = contentMinute
         tile.state = State.READY
     }

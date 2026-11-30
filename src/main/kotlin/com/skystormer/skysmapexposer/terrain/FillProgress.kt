@@ -1,4 +1,5 @@
 package com.skystormer.skysmapexposer.terrain
+import com.skystormer.skysmapexposer.Ui
 
 /**
  * What a terrain fill has met on its way: BlueMap 3D tiles that could not be downloaded or read
@@ -55,8 +56,8 @@ class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
         } catch (e: Exception) {
             active.remove(target)
             notes.add(
-                if (nowIn != null && nowIn != startedIn) "${target.name}: stopped when you left the $startedIn"
-                else "${target.name}: stopped (${e.message ?: e.javaClass.simpleName})",
+                if (nowIn != null && nowIn != startedIn) Ui.text("skysmapexposer.fill.stopped_when_you_left", target.name, startedIn)
+                else Ui.text("skysmapexposer.fill.target_stopped", target.name, e.message ?: e.javaClass.simpleName),
             )
             null
         }
@@ -64,7 +65,7 @@ class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
 
     /** Added to the end message: ", 12 tiles couldn't be read (see the log)", and the dropped mods. */
     fun afterword(): String =
-        (if (unreadable > 0) ", $unreadable tile${if (unreadable == 1) "" else "s"} couldn't be read (see the log)" else "") +
+        (if (unreadable > 0) Ui.plural("skysmapexposer.fill.unreadable", unreadable) else "") +
             (if (notes.isNotEmpty()) ". " + notes.joinToString("; ") else "")
 
     companion object {

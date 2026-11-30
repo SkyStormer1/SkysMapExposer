@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.Ui
 import journeymap.client.io.ThemeLoader
 import journeymap.client.ui.fullscreen.Fullscreen
 import journeymap.client.ui.theme.Theme
@@ -28,7 +29,7 @@ internal object JourneyMapToolbar {
     private val OVERWORLD = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_overworld.png")
     private val NETHER = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_nether.png")
     private val END = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_end.png")
-    private const val TIP = "Shows the next of the Overworld, the Nether and the End; back to yours when you leave the map"
+    private val TIP get() = Ui.text("skysmapexposer.jm.shows_next_overworld_nether")
 
     /** Whether the button goes at the end of the top row; if not, JourneyMap's side column takes it. */
     val inTopRow: Boolean get() = MapExposerClient.injected("journeymap.client.ui.fullscreen.Fullscreen", "dimensionButton")
@@ -74,7 +75,7 @@ internal object JourneyMapToolbar {
 
     /** JourneyMap's own themed button, with a picture that can change. */
     private class DimensionButton(theme: Theme, icon: Identifier, press: () -> Unit) :
-        ThemeButton(theme, "Dimension", icon, Button.OnPress { press() }) {
+        ThemeButton(theme, Ui.text("skysmapexposer.jm.dimension"), icon, Button.OnPress { press() }) {
 
         fun picture(next: Identifier) {
             if (icon == next) return

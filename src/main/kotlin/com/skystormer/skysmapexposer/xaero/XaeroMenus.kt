@@ -104,8 +104,8 @@ object XaeroMenus {
             val page = ArrayList<RightClickOption>()
             arranged.header.forEach { page += it.option }
             arranged.menu.forEach { page += row(it, target, inMore = false) }
-            if (arranged.more.isNotEmpty()) page += MapMenus.option("More  ›", 0, target) { pending = Page.More }
-            page += MapMenus.option("§7Edit menu…", 0, target) { parent -> Ui.open(MenuEditScreen(parent, MenuLayout.XAERO)) }
+            if (arranged.more.isNotEmpty()) page += MapMenus.option(Ui.text("skysmapexposer.xaero.more_arrow"), 0, target) { pending = Page.More }
+            page += MapMenus.option(Ui.text("skysmapexposer.xaero.edit_menu_item"), 0, target) { parent -> Ui.open(MenuEditScreen(parent, MenuLayout.XAERO)) }
             replace(options, page)
         } catch (e: Throwable) {
             Log.warn("Could not lay out Xaero's right-click menu: {}", e.toString())
@@ -145,7 +145,7 @@ object XaeroMenus {
         try {
             val element: IRightClickableElement = when (page) {
                 Page.Main -> map
-                Page.More -> PageElement(map, "More", Page.Main) { target -> arranged.more.map { row(it, target, inMore = true) } }
+                Page.More -> PageElement(map, Ui.text("skysmapexposer.xaero.more_item"), Page.Main) { target -> arranged.more.map { row(it, target, inMore = true) } }
                 is Page.Group -> PageElement(map, page.group.name, if (page.inMore) Page.More else Page.Main) { page.group.items.map { it.option } }
             }
             val access = map as GuiMapMenuAccess
@@ -173,7 +173,7 @@ object XaeroMenus {
             page += object : RightClickOption(name, 0, this) {
                 override fun onAction(screen: Screen) {}
             }
-            page += MapMenus.option("‹ Back", 0, this) { pending = back }
+            page += MapMenus.option(Ui.text("skysmapexposer.xaero.back"), 0, this) { pending = back }
             page += rows(this)
             renumber(page)
             return page

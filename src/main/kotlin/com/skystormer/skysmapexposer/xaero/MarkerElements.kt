@@ -9,11 +9,6 @@ import com.skystormer.skysmapexposer.PinDrawing
 import com.skystormer.skysmapexposer.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
-//? if >=26.3 {
-import com.mojang.renderpearl.api.textures.GpuTextureView
-//?} else {
-/*import com.mojang.blaze3d.textures.GpuTextureView
-*///?}
 import net.fabricmc.loader.api.FabricLoader
 import com.skystormer.skysmapexposer.gui.ShareScreen
 import net.minecraft.client.Minecraft
@@ -50,6 +45,8 @@ object MarkerElements {
         val players: Boolean,
     ) {
         var pins: List<Markers.Pin> = emptyList()
+        /** The list [pins] was filtered from, so it is filtered again only when that changes, not every frame. */
+        var pinsFrom: List<Markers.Pin>? = null
         var next = 0
         var iconRenderer: MultiTextureRenderTypeRenderer? = null
     }
@@ -67,7 +64,16 @@ object MarkerElements {
 
     class Provider : ElementRenderProvider<Markers.Pin, Context>() {
         override fun begin(location: ElementRenderLocation, context: Context) {
-            context.pins = if (location == ElementRenderLocation.WORLD_MAP) pinsForWorldMap().filter { (it !is Markers.Point) == context.players } else emptyList()
+            if (location != ElementRenderLocation.WORLD_MAP) {
+                context.pins = emptyList()
+                context.pinsFrom = null
+            } else {
+                val all = pinsForWorldMap()
+                if (all !== context.pinsFrom) {
+                    context.pins = all.filter { (it !is Markers.Point) == context.players }
+                    context.pinsFrom = all
+                }
+            }
             context.next = 0
         }
 
@@ -118,45 +124,45 @@ object MarkerElements {
                 val locks = Session.current?.locks
                 val locked = locks?.isLocked(pin.uuid) == true
                 options.add(
-                    MapMenus.option(if (locked) "Unlock ${pin.label}" else "Lock on to ${pin.label}", options.size, target) {
+                    MapMenus.option(if (locked) Ui.text("skysmapexposer.xaero.unlock", pin.label) else Ui.text("skysmapexposer.xaero.lock_on", pin.label), options.size, target) {
                         LockedPlayers.toggle(pin)
                     }.setActive(locks != null)
                 )
                 val trusted = PlayerPings.isTrusted(pin.uuid)
                 options.add(
-                    MapMenus.option(if (trusted) "Stop trusting" else "Trust for pings", options.size, target) {
+                    MapMenus.option(if (trusted) Ui.text("skysmapexposer.xaero.stop_trusting") else Ui.text("skysmapexposer.xaero.trust_for_pings"), options.size, target) {
                         PlayerPings.setTrusted(pin.uuid, !trusted)
                     }
                 )
                 if (trusted) {
                     val pinged = PlayerPings.isPingedTo(pin.uuid)
                     options.add(
-                        MapMenus.option(if (pinged) "Stop sending pings" else "Send my pings", options.size, target) {
+                        MapMenus.option(if (pinged) Ui.text("skysmapexposer.xaero.stop_sending_pings") else Ui.text("skysmapexposer.xaero.send_my_pings"), options.size, target) {
                             PlayerPings.setPingedTo(pin.uuid, !pinged)
                         }
                     )
                 }
             }
             options.add(
-                MapMenus.option("Save as waypoint", options.size, target) { Waypoints.save(pin) }
+                MapMenus.option(Ui.text("skysmapexposer.xaero.save_as_waypoint"), options.size, target) { Waypoints.save(pin) }
                     .setActive(Waypoints.available())
             )
             options.add(
-                MapMenus.option("Set temporary waypoint", options.size, target) { Waypoints.setTemporary(pin) }
+                MapMenus.option(Ui.text("skysmapexposer.xaero.set_temporary_waypoint"), options.size, target) { Waypoints.setTemporary(pin) }
                     .setActive(Waypoints.available())
             )
             // Pins are read from the BlueMap of the dimension the map is showing, so that is the
             // dimension their coordinates are in.
             options.add(
-                MapMenus.option("Copy coordinates", options.size, target) {
+                MapMenus.option(Ui.text("skysmapexposer.xaero.copy_coordinates"), options.size, target) {
                     Ui.copy(pin.x, pin.y, pin.z, worldMapDimension(), pin.label)
                 }
             )
             worldMapDimension()?.let { dimension ->
-                options.add(MapMenus.option("Share…", options.size, target) { parent -> Ui.open(ShareScreen.forPin(parent, dimension, pin)) })
+                options.add(MapMenus.option(Ui.text("skysmapexposer.xaero.share"), options.size, target) { parent -> Ui.open(ShareScreen.forPin(parent, dimension, pin)) })
             }
             if (FabricLoader.getInstance().isModLoaded("skysmapshapes")) {
-                options.add(MapMenus.option("Add shape here", options.size, target) { addShape(pin) })
+                options.add(MapMenus.option(Ui.text("skysmapexposer.xaero.add_shape_here"), options.size, target) { addShape(pin) })
             }
             return options
         }
@@ -173,10 +179,10 @@ object MarkerElements {
             val opened = Class.forName("com.skystormer.skysmapshapes.ShapesApi")
                 .getMethod("openNewShape", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
                 .invoke(null, dimension, floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt(), pin.label) as Boolean
-            if (!opened) say("Sky's Map Shapes could not add a shape here")
+            if (!opened) say(Ui.text("skysmapexposer.xaero.skys_map_shapes_could"))
         } catch (e: Throwable) {
             Log.error("Could not open Sky's Map Shapes for ${pin.label}", e)
-            say("This needs a newer Sky's Map Shapes")
+            say(Ui.text("skysmapexposer.xaero.this_needs_newer_skys"))
         }
     }
 
@@ -293,18 +299,18 @@ object MarkerElements {
 
     fun describe(pin: Markers.Pin): Component = when (pin) {
         is Markers.Point -> Component.literal(pin.label).append(
-            Component.literal("\n${pin.set} · ${pin.x.toInt()}, ${pin.y.toInt()}, ${pin.z.toInt()}\nRight-click to save as a waypoint")
+            Component.translatable("skysmapexposer.xaero.right_click_save_as", pin.set, pin.x.toInt(), pin.y.toInt(), pin.z.toInt())
                 .withStyle { it.withColor(0xAAAAAA) }
         )
         is Markers.Player -> Component.literal(pin.label).append(
             Component.literal(
-                "\nPlayer · ${pin.x.toInt()}, ${pin.y.toInt()}, ${pin.z.toInt()}" +
-                    if (LockedPlayers.isLocked(pin.uuid)) "\nLocked on: right-click to unlock" else "\nRight-click to lock on"
+                Ui.text("skysmapexposer.xaero.player", pin.x.toInt(), pin.y.toInt(), pin.z.toInt()) +
+                    if (LockedPlayers.isLocked(pin.uuid)) Ui.text("skysmapexposer.xaero.locked_on_right_click") else Ui.text("skysmapexposer.xaero.right_click_lock_on")
             ).withStyle { it.withColor(0xAAAAAA) }
         )
         is Markers.Ping -> Component.literal(pin.label).append(
             // A ping's pin stands on the block pinged, which is the height chat gave.
-            Component.literal("\nPing · ${pin.x.toInt()}, ${pin.y.toInt() - 1}, ${pin.z.toInt()}\nRight-click to save as a waypoint")
+            Component.translatable("skysmapexposer.xaero.ping_right_click_save", pin.x.toInt(), pin.y.toInt() - 1, pin.z.toInt())
                 .withStyle { it.withColor(0xAAAAAA) }
         )
     }

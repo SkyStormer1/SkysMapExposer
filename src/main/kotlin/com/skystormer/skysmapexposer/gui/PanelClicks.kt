@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.mojang.blaze3d.platform.InputConstants
-import com.skystormer.skysmapexposer.mixin.ScreenBaseAccess
+import com.skystormer.skysmapexposer.mixin.xaero.ScreenBaseAccess
 import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.MouseButtonEvent

@@ -3,8 +3,9 @@ package com.skystormer.skysmapexposer
 import org.slf4j.LoggerFactory
 
 /**
- * What the mod writes to the log: only things that went wrong. Why nothing is drawn at a given
- * moment is shown by `/mapexposer` instead of being written every frame.
+ * What the mod writes to the log: jobs started and finished, and things that went wrong, each
+ * once. Why nothing is drawn at a given moment is shown by `/mapexposer` instead of being written
+ * every frame.
  */
 object Log {
 

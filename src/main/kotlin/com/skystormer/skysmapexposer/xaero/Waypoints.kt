@@ -28,10 +28,10 @@ object Waypoints {
 
     fun available(): Boolean = MapMods.xaeroMinimap
 
-    fun save(pin: Markers.Pin) = say("Could not save ${pin.label} as a waypoint", "save") { add(pin) }
+    fun save(pin: Markers.Pin) = say(Ui.text("skysmapexposer.xaero.could_not_save_as", pin.label), Ui.text("skysmapexposer.xaero.save")) { add(pin) }
 
     /** A temporary waypoint on [pin], made by Xaero exactly as its own menu makes one: gone when you leave. */
-    fun setTemporary(pin: Markers.Pin) = say("Could not set a temporary waypoint on ${pin.label}", "set") { temporary(pin) }
+    fun setTemporary(pin: Markers.Pin) = say(Ui.text("skysmapexposer.xaero.could_not_set_temporary_on", pin.label), Ui.text("skysmapexposer.xaero.set")) { temporary(pin) }
 
     /** Says what [action] answers on the action bar; if it fails, logs [failed] and says it could not [verb] the waypoint. */
     private inline fun say(failed: String, verb: String, action: () -> String) {
@@ -40,18 +40,18 @@ object Waypoints {
                 action()
             } catch (e: Throwable) {
                 Log.error(failed, e)
-                "Could not $verb the waypoint: ${e.message ?: e.javaClass.simpleName}"
+                Ui.text("skysmapexposer.xaero.could_not_waypoint", verb, e.message ?: e.javaClass.simpleName)
             }
         )
     }
 
     private fun temporary(pin: Markers.Pin): String {
-        if (!available()) return "Temporary waypoints need Xaero's Minimap"
+        if (!available()) return Ui.text("skysmapexposer.xaero.temporary_waypoints_need_xaeros")
         wrongDimension()?.let { return it }
-        val session = BuiltInHudModules.MINIMAP.currentSession ?: return "Xaero's Minimap is not running"
-        val world = session.worldManager.currentWorld ?: return "Xaero's Minimap has no waypoint world open"
+        val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
+        val world = session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
         session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt())
-        return "Temporary waypoint set on ${pin.label}"
+        return Ui.text("skysmapexposer.xaero.temporary_waypoint_set_on", pin.label)
     }
 
     /**
@@ -64,22 +64,22 @@ object Waypoints {
      * unknown.
      */
     fun setCounterpart(x: Int, z: Int, dimension: String) =
-        say("Could not set a temporary waypoint in the other dimension", "set") { counterpart(x, z, dimension) }
+        say(Ui.text("skysmapexposer.xaero.could_not_set_temporary_other"), Ui.text("skysmapexposer.xaero.set")) { counterpart(x, z, dimension) }
 
     private fun counterpart(x: Int, z: Int, dimension: String): String {
-        if (!available()) return "Temporary waypoints need Xaero's Minimap"
+        if (!available()) return Ui.text("skysmapexposer.xaero.temporary_waypoints_need_xaeros")
         val toNether = dimension == Config.OVERWORLD
         val target = if (toNether) Level.NETHER else Level.OVERWORLD
-        val session = BuiltInHudModules.MINIMAP.currentSession ?: return "Xaero's Minimap is not running"
-        session.worldManager.currentWorld ?: return "Xaero's Minimap has no waypoint world open"
-        val world = worldFor(target) ?: return "Xaero's Minimap has no waypoints for the ${WaypointRules.counterpartName(dimension)} yet"
+        val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
+        session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
+        val world = worldFor(target) ?: return Ui.text("skysmapexposer.xaero.minimap_no_waypoints_for", WaypointRules.counterpartName(dimension))
         // Xaero converts from the scale it is given to the world's own, so the coordinates go in as
         // they are in the dimension clicked, with that dimension's scale.
         val scale = if (toNether) 1.0 else Config.NETHER_SCALE.toDouble()
         val y = if (toNether) WaypointRules.NETHER_Y else 0
         session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, x, y, z, toNether, scale)
         SupportMods.xaeroMinimap?.requestWaypointsRefresh()
-        return "Temporary waypoint set in the ${WaypointRules.counterpartName(dimension)} at ${WaypointRules.counterpartCoordinates(x, z, dimension)}"
+        return Ui.text("skysmapexposer.xaero.temporary_waypoint_set_in", WaypointRules.counterpartName(dimension), WaypointRules.counterpartCoordinates(x, z, dimension))
     }
 
     /**
@@ -101,23 +101,23 @@ object Waypoints {
     private fun wrongDimension(): String? {
         val mapDimension = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor?.mapWorld?.currentDimension?.dimId
         if (mapDimension != null && Minecraft.getInstance().level?.dimension() != mapDimension) {
-            return "Go to ${mapDimension.identifier().path} first: waypoints are saved to the dimension you are in"
+            return Ui.text("skysmapexposer.xaero.go_first_waypoints_are", Ui.dimensionName(mapDimension.identifier().toString()))
         }
         return null
     }
 
     private fun add(pin: Markers.Pin): String {
-        if (!available()) return "Saving waypoints needs Xaero's Minimap"
+        if (!available()) return Ui.text("skysmapexposer.xaero.saving_waypoints_needs_xaeros")
         wrongDimension()?.let { return it }
-        val session = BuiltInHudModules.MINIMAP.currentSession ?: return "Xaero's Minimap is not running"
-        val world = session.worldManager.currentWorld ?: return "Xaero's Minimap has no waypoint world open"
-        val set = world.currentWaypointSet ?: return "Xaero's Minimap has no waypoint set selected"
+        val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
+        val world = session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
+        val set = world.currentWaypointSet ?: return Ui.text("skysmapexposer.xaero.minimap_no_set_selected")
         val x = floor(pin.x).toInt()
         val y = floor(pin.y).toInt()
         val z = floor(pin.z).toInt()
-        if (set.waypoints.any { it.x == x && it.z == z && it.name == pin.label }) return "${pin.label} is already a waypoint"
+        if (set.waypoints.any { it.x == x && it.z == z && it.name == pin.label }) return Ui.text("skysmapexposer.xaero.already_waypoint", pin.label)
         set.add(Waypoint(x, y, z, pin.label, WaypointRules.initials(pin.label), WaypointColor.values()[WaypointRules.colourFor(pin)]))
         session.worldManagerIO.saveWorld(world)
-        return "Saved ${pin.label} as a waypoint"
+        return Ui.text("skysmapexposer.xaero.saved_as_waypoint", pin.label)
     }
 }

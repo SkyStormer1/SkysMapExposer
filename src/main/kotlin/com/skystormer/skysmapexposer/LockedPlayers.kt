@@ -26,13 +26,13 @@ object LockedPlayers {
     fun set(player: Markers.Player, on: Boolean): Boolean {
         val locks = Session.current?.locks
         if (locks == null) {
-            Ui.say("This server has no BlueMap set up, so there is nobody to lock on to")
+            Ui.say(Ui.text("skysmapexposer.chat.this_server_has_no"))
             return false
         }
         locks.set(player.uuid, on)
         Ui.say(
-            if (on) "Locked on to ${player.label}. Their head follows them until you unlock them."
-            else "Unlocked ${player.label}"
+            if (on) Ui.text("skysmapexposer.chat.locked_on_their_head", player.label)
+            else Ui.text("skysmapexposer.chat.unlocked", player.label)
         )
         return on
     }

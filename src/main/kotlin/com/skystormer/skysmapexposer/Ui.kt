@@ -1,10 +1,13 @@
 package com.skystormer.skysmapexposer
 
+import com.google.gson.JsonParser
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.locale.Language
 import net.minecraft.network.chat.Component
+import java.util.IllegalFormatException
 import kotlin.math.floor
 
 /** Small things every part of the mod says or shows, whichever map is installed. */
@@ -13,6 +16,34 @@ object Ui {
     /** True while [say] is showing a line, which passes through the same chat events as the server's. */
     var saying = false
         private set
+
+    /**
+     * The player's language's text for [key] in `assets/skysmapexposer/lang`, with [args] put in for
+     * its `%s`, as `I18n.get` gives it. Where the game has no language loaded yet (early start-up,
+     * tests), the mod's own `en_us.json`. Every player-facing line goes through this or
+     * `Component.translatable`; a test checks it. Arguments are `%s` only, which reads numbers the
+     * same in every locale and is all `Component.translatable` understands.
+     */
+    fun text(key: String, vararg args: Any?): String {
+        val language = try { Language.getInstance() } catch (_: Throwable) { null }
+        val pattern = if (language != null && language.has(key)) language.getOrDefault(key) else english[key] ?: key
+        return try { String.format(pattern, *args) } catch (_: IllegalFormatException) { pattern }
+    }
+
+    /** [text] of `key.one` for 1 and `key.other` for any other [n], with [n] and [args] put in. */
+    fun plural(key: String, n: Number, vararg args: Any?): String =
+        text(if (n.toLong() == 1L && n.toDouble() == 1.0) "$key.one" else "$key.other", n, *args)
+
+    private val english: Map<String, String> by lazy {
+        try {
+            Ui::class.java.getResourceAsStream("/assets/skysmapexposer/lang/en_us.json")!!.reader(Charsets.UTF_8).use { reader ->
+                JsonParser.parseReader(reader).asJsonObject.entrySet().associate { it.key to it.value.asString }
+            }
+        } catch (e: Throwable) {
+            Log.error("Could not read the mod's en_us.json", e)
+            emptyMap()
+        }
+    }
 
     /** [text] in chat as a command's reply; 1, the command's result. */
     fun reply(context: CommandContext<FabricClientCommandSource>, text: String): Int {
@@ -37,9 +68,9 @@ object Ui {
     /** "Overworld", "Nether", "End", or the id without `minecraft:` for any other dimension. */
     fun dimensionName(dimension: String?): String? = when (dimension) {
         null -> null
-        Config.OVERWORLD -> "Overworld"
-        Config.NETHER -> "Nether"
-        Config.END -> "End"
+        Config.OVERWORLD -> Ui.text("skysmapexposer.dimension.overworld")
+        Config.NETHER -> Ui.text("skysmapexposer.dimension.nether")
+        Config.END -> Ui.text("skysmapexposer.dimension.end")
         else -> dimension.removePrefix("minecraft:")
     }
 
@@ -58,10 +89,10 @@ object Ui {
         val text = ChatCoords.format(name, x, y, z, where)
         try {
             Minecraft.getInstance().keyboardHandler.setClipboard(text)
-            say("Copied ${name?.let { "$it, " } ?: ""}${x}, ${y ?: "~"}, $z in the ${dimensionName(where)}: paste it in chat to share")
+            say(Ui.text("skysmapexposer.chat.copied_in_paste_in", name?.let { "$it, " } ?: "", x, y ?: "~", z, dimensionName(where)))
         } catch (e: Throwable) {
             Log.error("Could not copy $text to the clipboard", e)
-            say("Could not copy $text to the clipboard")
+            say(Ui.text("skysmapexposer.chat.could_not_copy_clipboard", text))
         }
     }
 }

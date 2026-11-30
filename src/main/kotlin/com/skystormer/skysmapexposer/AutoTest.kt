@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.mojang.blaze3d.platform.InputConstants
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
@@ -29,6 +30,7 @@ import java.nio.file.Path
  * One step a line; `#` starts a comment:
  * - `wait <seconds>`
  * - `waitplayer <name>` waits until that player is on the server, to keep two test clients in step
+ * - `waitchat <text>` waits until a chat line containing that text has arrived
  * - `cmd <command>` runs a command as if typed in chat, this mod's client commands included
  * - `chat <text>` says something
  * - `look <yaw> <pitch>` turns you to look that way
@@ -50,6 +52,13 @@ import java.nio.file.Path
  * - `close` closes whatever screen is open
  * - `menurows` / `menupick <text>` logs the rows of Xaero's open right-click menu, or picks the first with that text
  * - `editmenu` opens the right-click menu editor
+ * - `clipboard` logs what is on the clipboard; `filehash <path>` the first bytes of a file's MD5, under the game folder
+ * - `xaerolayer` logs the dimension and cave layer Xaero's world map is on, as the writers see it
+ * - `sharescreen` opens the share screen for your first waypoint here, as a waypoint's Share… does
+ * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
+ * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
+ * - `pingkey` logs what the ping key would do; `litematica <file> <x> <y> <z>` places a schematic (Litematica installed)
+ * - `boxset <start>|<text>` puts <text> in the open screen's first text box whose text starts with <start>
  * - `zoom in|out` zooms the open screen, as JourneyMap's full-screen map does
  * - `gotoplayer` centres the map on the first player BlueMap lists in your dimension
  * - `addshared blank|all` adds the map file opened last, as its chat button would
@@ -57,11 +66,11 @@ import java.nio.file.Path
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
  * - `join <world>` opens that singleplayer world, first making it (creative, peaceful) if needed
  * - `server <address>` joins that server
- * - `guiscale <n>` sets the GUI scale (0 auto)
+ * - `guiscale <n>` sets the GUI scale (0 auto); `window <width> <height>` sizes the window
  * - `waitworld` waits until you are in a world with no screen open
  * - `leave` saves and quits to the title screen, as the pause menu does
  * - `waittitle` waits until you are back on the title screen
- * - `heap` collects garbage and logs the memory in use, for checking that leaving frees it
+ * - `heap` collects garbage and logs the memory in use, for checking that leaving frees it; `fps` logs the frame rate, `fpslog on|off` logs it every second
  * - `quit` closes the game
  *
  * Saving the file again once it has finished runs it again.
@@ -74,10 +83,16 @@ object AutoTest {
     private var waitUntil = 0L
     private var loadedFrom = 0L
 
+    // Loaded by name from MapExposerClient, only in jars built with the test driver.
+    init {
+        ClientTickEvents.END_CLIENT_TICK.register(::tick)
+    }
+
     fun tick(client: Minecraft) {
         val file = file ?: return
         if (client.gui.overlay() != null) return // still loading the game or its resources
         val now = System.currentTimeMillis()
+        fpsSample(client, now)
         // Saving the file again runs it again, so steps can be changed without restarting the game.
         val changed = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(0L)
         if (!started || (steps == null && changed != loadedFrom)) {
@@ -107,6 +122,12 @@ object AutoTest {
                         waitUntil = now + 1_000L
                     }
                 }
+                "waitchat" -> {
+                    if (!chatHas(client, rest)) {
+                        queue.addFirst(step)
+                        waitUntil = now + 500L
+                    }
+                }
                 "cmd" -> player.connection.sendCommand(rest.removePrefix("/"))
                 "chat" -> player.connection.sendChat(rest)
                 "look" -> {
@@ -123,13 +144,13 @@ object AutoTest {
                     val (x, y, z) = parts.take(3).map { it.toInt() }
                     val name = parts.getOrElse(3) { "Test" }
                     val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
-                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(dimension, "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0))))
+                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(dimension, "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0)))?.said)
                 }
                 "waypointin" -> {
                     val parts = rest.split(' ', limit = 5)
                     val (x, y, z) = parts.subList(1, 4).map { it.toInt() }
                     val name = parts.getOrElse(4) { "Test" }
-                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(parts[0], "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0))))
+                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(parts[0], "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0)))?.said)
                 }
                 "jmtype" -> {
                     // JourneyMap's full-screen map to Day, Night, Topo or Biome, through its API (found by name, so no JourneyMap is needed to build this).
@@ -181,8 +202,44 @@ object AutoTest {
                         if (i >= 0) menu.javaClass.getMethod("selectId", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(menu, i, false)
                     }
                 }
+                "settings" -> Ui.open(com.skystormer.skysmapexposer.gui.ConfigScreen(
+                    client.gui.screen() ?: if (client.level != null) net.minecraft.client.gui.screens.PauseScreen(true) else TitleScreen()))
+                "settingslog" -> Log.info("AutoTest: settings: {}", Config.toJson().apply { remove("servers") })
+                // `widgets`: every widget on the screen open, by what it says; `press <text>`: a left click in the
+                // middle of the first one whose text starts so, through the screen as a real click goes.
+                "widgets" -> Log.info("AutoTest: widgets: {}", client.gui.screen()?.children()?.filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()
+                    ?.joinToString(" | ") { it.message.string + if (it.active) "" else " (off)" })
+                // `bounds`: where every widget on the screen open is, one line each, to compare layouts.
+                "bounds" -> client.gui.screen()?.children()?.filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()?.forEach {
+                    Log.info("AutoTest: bounds {} {} {} {} {}", it.x, it.y, it.width, it.height, it.message.string)
+                }
+                "press" -> {
+                    val screen = client.gui.screen() ?: return Log.warn("AutoTest: no screen to press on")
+                    val widget = screen.children().filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()
+                        .firstOrNull { it.visible && it.active && it.message.string.startsWith(rest) } ?: return Log.warn("AutoTest: nothing reads '{}'", rest)
+                    val event = net.minecraft.client.input.MouseButtonEvent(widget.x + widget.width / 2.0, widget.y + widget.height / 2.0,
+                        net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0))
+                    screen.mouseClicked(event, false)
+                    screen.mouseReleased(event)
+                    Log.info("AutoTest: pressed '{}', now on {}", widget.message.string, client.gui.screen()?.javaClass?.simpleName)
+                }
                 "editmenu" -> Ui.open(com.skystormer.skysmapexposer.gui.MenuEditScreen(client.gui.screen(), if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP))
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
+                "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
+                // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
+                "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
+                // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
+                "filehash" -> {
+                    val file = client.gameDirectory.toPath().resolve(rest)
+                    val hash = if (java.nio.file.Files.exists(file)) java.security.MessageDigest.getInstance("MD5").digest(java.nio.file.Files.readAllBytes(file)).take(4).joinToString("") { "%02x".format(it) } else "none"
+                    Log.info("AutoTest: filehash {} {}", file.fileName, hash)
+                }
+                // `sharescreen`: the share screen for your first waypoint here, as the waypoint's Share… opens it.
+                "sharescreen" -> {
+                    val (dimension, mine) = MapMods.adapter?.myWaypoints() ?: return Log.warn("AutoTest: no waypoints")
+                    val first = mine.firstOrNull() ?: return Log.warn("AutoTest: no waypoints")
+                    Ui.open(com.skystormer.skysmapexposer.gui.ShareScreen.forWaypoint(client.gui.screen(), dimension, first.waypoint))
+                }
                 "click" -> {
                     val command = buttonCommand(client, rest)
                     if (command == null) Log.warn("AutoTest: no chat button '{}'", rest)
@@ -292,6 +349,14 @@ object AutoTest {
                     client.options.save()
                     client.resizeGui()
                 }
+                "window" -> {
+                    val (w, h) = rest.split(' ').map { it.toInt() }
+                    //? if >=26.3 {
+                    org.lwjgl.sdl.SDLVideo.SDL_SetWindowSize(client.window.handle(), w, h)
+                    //?} else {
+                    /*org.lwjgl.glfw.GLFW.glfwSetWindowSize(client.window.handle(), w, h)
+                    *///?}
+                }
                 // `server <address>`: joins that server, with its saved entry's settings where it has one.
                 "server" -> {
                     val list = net.minecraft.client.multiplayer.ServerList(client).apply { load() }
@@ -315,12 +380,87 @@ object AutoTest {
                     val runtime = Runtime.getRuntime()
                     Log.info("AutoTest: heap {} MB used of {} MB", (runtime.totalMemory() - runtime.freeMemory()) shr 20, runtime.maxMemory() shr 20)
                 }
+                // `boxset <start>|<text>`: the open screen's first text box whose text starts with <start> gets <text>.
+                "boxset" -> {
+                    val (start, text) = rest.split('|', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                    val box = client.gui.screen()?.children()?.filterIsInstance<net.minecraft.client.gui.components.EditBox>()
+                        ?.firstOrNull { it.value.startsWith(start) }
+                    if (box == null) Log.warn("AutoTest: no text box starting '{}'", start) else box.value = text
+                }
+                // `pingkey`: what the ping key would do now, without needing a key bound: ping, or leave it to pick block.
+                "pingkey" -> Log.info("AutoTest: ping key: {}", PlayerPings.sendLookedAt() ?: "left to pick block")
+                // `litematica <file> <x> <y> <z>`: places schematics/<file> with its corner there, as Litematica's own menu would.
+                "litematica" -> {
+                    val parts = rest.split(' ')
+                    val (x, y, z) = parts.takeLast(3).map { it.toInt() }
+                    val name = parts.dropLast(3).joinToString(" ")
+                    val schematic = Class.forName("fi.dy.masa.litematica.schematic.LitematicaSchematic")
+                        .getMethod("createFromFile", Path::class.java, String::class.java)
+                        .invoke(null, client.gameDirectory.toPath().resolve("schematics"), name) ?: error("Litematica could not read $name")
+                    val placementClass = Class.forName("fi.dy.masa.litematica.schematic.placement.SchematicPlacement")
+                    val placement = placementClass.getMethod(
+                        "createFor", schematic.javaClass, net.minecraft.core.BlockPos::class.java, String::class.java,
+                        Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+                    ).invoke(null, schematic, net.minecraft.core.BlockPos(x, y, z), name, true, true)
+                    val manager = Class.forName("fi.dy.masa.litematica.data.DataManager").getMethod("getSchematicPlacementManager").invoke(null)
+                    manager.javaClass.getMethod("addSchematicPlacement", placementClass, Boolean::class.javaPrimitiveType).invoke(manager, placement, true)
+                    Log.info("AutoTest: placed {} at {}, {}, {}", name, x, y, z)
+                }
+                "fps" -> Log.info("AutoTest: fps {}", client.fps)
+                "fpslog" -> {
+                    fpsLogging = rest != "off"
+                    fpsSecondStart = now
+                    fpsWorstNs = 0L
+                    fpsDips = 0
+                    if (!fpsLogging) Log.info("AutoTest: fpslog off")
+                }
                 "quit" -> client.stop()
                 else -> Log.warn("AutoTest: no such step '{}'", verb)
             }
         } catch (e: Exception) {
             Log.warn("AutoTest: step '{}' failed: {}", step, e.toString())
         }
+    }
+
+    // `fpslog on`: once a second, the frame rate, the longest frame seen (the last frame's time is
+    // read every tick, so a single long frame between ticks can be missed), whether the window has
+    // focus and the game's own frame limit and why (an unfocused game may be slowed on purpose, by the game or another mod), the screen open
+    // and any download, import or fill running, so a dip can be put next to what was happening.
+    private var fpsLogging = false
+    private var fpsSecondStart = 0L
+    private var fpsWorstNs = 0L
+    private var fpsDips = 0
+
+    private fun fpsSample(client: Minecraft, now: Long) {
+        if (!fpsLogging) return
+        // Counts as input, as a player at the keyboard gives: with none for a minute the game caps
+        // itself at 30 fps, after ten minutes at 10, which would read as lag.
+        client.framerateLimitTracker.onInputReceived()
+        fpsWorstNs = maxOf(fpsWorstNs, client.frameTimeNs)
+        if (now - fpsSecondStart < 1_000L) return
+        val fps = client.fps
+        val worstMs = fpsWorstNs / 1_000_000.0
+        val dip = fps < 60 || worstMs > 50.0
+        if (dip) fpsDips++
+        val jobs = listOfNotNull(
+            MapMods.adapter?.downloadStatus()?.let { "map: $it" },
+            com.skystormer.skysmapexposer.terrain.TerrainFill.status().takeIf { com.skystormer.skysmapexposer.terrain.TerrainFill.running }?.let { "fill: $it" },
+        ).joinToString("; ").ifEmpty { "-" }
+        Log.info(
+            "AutoTest: fpslog {} fps, worst frame {} ms, {} (limit {}, {}), screen {}, jobs {}{}",
+            fps, "%.1f".format(worstMs), if (client.isWindowActive) "focused" else "NOT focused",
+            client.framerateLimitTracker.framerateLimit, client.framerateLimitTracker.throttleReason,
+            client.gui.screen()?.javaClass?.simpleName ?: "none", jobs, if (dip) "  << DIP ($fpsDips so far)" else "",
+        )
+        fpsSecondStart = now
+        fpsWorstNs = 0L
+    }
+
+    /** Whether any chat line on record contains [text]. */
+    private fun chatHas(client: Minecraft, text: String): Boolean {
+        val field = ChatComponent::class.java.getDeclaredField("allMessages").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return (field.get(client.gui.hud.chat) as List<GuiMessage>).any { text in it.content().string }
     }
 
     /** The command behind the newest chat button reading [text], as clicking it would run it. */
@@ -332,7 +472,7 @@ object AutoTest {
             var found: String? = null
             message.content().visit({ style, part ->
                 val click = style.clickEvent
-                if (part == text && click is ClickEvent.RunCommand) found = click.command()
+                if (part.trim() == text.trim() && click is ClickEvent.RunCommand) found = click.command()
                 java.util.Optional.empty<Unit>()
             }, Style.EMPTY)
             if (found != null) return found

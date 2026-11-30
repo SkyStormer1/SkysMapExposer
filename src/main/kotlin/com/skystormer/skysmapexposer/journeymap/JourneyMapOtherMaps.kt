@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.SharedTerrain
@@ -66,7 +68,7 @@ internal object JourneyMapOtherMaps {
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
 
     private val worker by lazy {
-        Executors.newFixedThreadPool(WORKERS) { Thread(it, "SkysMapExposer JourneyMap other maps").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+        Executors.newFixedThreadPool(WORKERS, daemonThreads("SkysMapExposer JourneyMap other maps"))
     }
 
     /** JourneyMap's renderers keep what they are drawing in themselves: one set for each worker. */
@@ -116,7 +118,7 @@ internal object JourneyMapOtherMaps {
                     try {
                         run(job)
                     } catch (e: Throwable) {
-                        stop("drawing region ${job.regionX}, ${job.regionZ}", e)
+                        stop(Ui.text("skysmapexposer.jm.drawing_region", job.regionX, job.regionZ), e)
                     } finally {
                         doneHere.merge(region, wanted, Int::or)
                         inFlight.remove(region)
@@ -144,11 +146,6 @@ internal object JourneyMapOtherMaps {
     /** Region ([regionX], [regionZ]) of [dimension] changed in the cache (a download, a shared map, an undo): done again when next on screen. Any thread. */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {
         done[dimension]?.remove(packXZ(regionX, regionZ))
-    }
-
-    /** All of [dimension] done again when next on screen. Any thread. */
-    fun changed(dimension: String) {
-        done.remove(dimension)
     }
 
     fun forget() {

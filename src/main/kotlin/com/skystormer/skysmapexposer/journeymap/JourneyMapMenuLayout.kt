@@ -18,7 +18,7 @@ import net.minecraft.client.gui.screens.Screen
 internal object JourneyMapMenuLayout {
 
     private class Row(val item: ModPopupMenuImpl.MenuItem) : MenuLayout.Labelled {
-        override val menuLabel: String get() = item.label.replace(Regex("§."), "")
+        override val menuLabel: String get() = item.label.replace(FORMAT_CODE, "")
     }
 
     /** This mod's items on the menu being made, by label, to the id the layout knows each by. */
@@ -79,9 +79,9 @@ internal object JourneyMapMenuLayout {
             list.clear()
             arranged.header.forEach { list += it.item }
             put(impl, arranged.menu)
-            if (arranged.more.isNotEmpty()) put(impl.createSubItemList("More") as ModPopupMenuImpl, arranged.more)
+            if (arranged.more.isNotEmpty()) put(impl.createSubItemList(Ui.text("skysmapexposer.jm.more")) as ModPopupMenuImpl, arranged.more)
             val over = parent
-            impl.addMenuItem("§7Edit menu…") { Ui.open(MenuEditScreen(over, MenuLayout.JOURNEYMAP)) }
+            impl.addMenuItem(Ui.text("skysmapexposer.jm.edit_menu_item")) { Ui.open(MenuEditScreen(over, MenuLayout.JOURNEYMAP)) }
         } catch (e: Throwable) {
             Log.warn("Could not lay out JourneyMap's right-click menu: {}", e.toString())
         }
@@ -114,6 +114,7 @@ internal object JourneyMapMenuLayout {
     }
 
     private const val WAYPOINTS = "j_waypoints"
+    private val FORMAT_CODE = Regex("§.")
 
     /** JourneyMap's own items by their label in your language, to the id the layout knows each by. */
     private val OWN: Map<String, String> by lazy {

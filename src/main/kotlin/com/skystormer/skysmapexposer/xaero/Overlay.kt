@@ -1,11 +1,12 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.Session
 import com.mojang.blaze3d.vertex.VertexConsumer
+import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import org.joml.Matrix4f
@@ -32,9 +33,11 @@ object Overlay {
 
     private var regionsWatchedAt = 0L
 
-    /** One line on what the last frame did, for `/mapexposer` and the settings screen. */
-    var lastSummary = "The world map has not been opened yet."
+    /** One line on what the map last did, for `/mapexposer` and the settings screen; made at most once a second. */
+    var lastSummary = Ui.text("skysmapexposer.xaero.world_map_has_not")
         private set
+
+    private var summarisedAt = 0L
 
     @JvmStatic
     fun draw(
@@ -47,7 +50,6 @@ object Overlay {
         rendererProvider: MultiTextureRenderTypeRendererProvider,
     ) {
         HookErrors.guard(HookErrors.WORLD_MAP) {
-            FramePacer.game.frame()
             val view = MapViewport.of(matrix, cameraX, cameraZ)
             val blocksPerUnit = view.blocksPerUnit
             val minX = view.minX
@@ -65,13 +67,16 @@ object Overlay {
                 regionsWatchedAt = now
                 val debug = debugRegions
                 debugRegions = false
-                // Close up, Xaero always loads the regions it shows, so one it has not is one it cannot.
-                Backfill.watchRegions(target, mapProcessor, minX, maxX, minZ, maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
-                if (debug) Minecraft.getInstance().player?.sendSystemMessage(Component.literal("§7Wrote what Xaero has of each region in view to the log"))
+                // Close up, a region on screen that Xaero has tried but has nothing at all to draw
+                // for is one it cannot show. Only what is really on screen: the area drawn above
+                // reaches past the edges, and Xaero leaves regions out there unloaded.
+                val seen = MapViewport.onScreen(matrix, cameraX, cameraZ)
+                Backfill.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
+                if (debug) Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.xaero.wrote_regions_to_log"))
             }
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
-            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, Backfill.Budget(), seaFloor = true)
-                ?: return standDown("too-far", "Zoomed out too far to cover with BlueMap")
+            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true)
+                ?: return standDown("too-far", Ui.text("skysmapexposer.xaero.zoomed_out_too_far"))
 
             var renderer: MultiTextureRenderTypeRenderer? = null
             // Handed back to Xaero even if a piece fails, so its renderer is never left half used.
@@ -103,16 +108,20 @@ object Overlay {
                 Spinner.draw(buffer, matrix, plan.loading, target.layout.tileSize, flooredCameraX, flooredCameraZ, cameraX, cameraZ, blocksPerUnit)
             }
 
+            if (now - summarisedAt < SUMMARY_MS) return@guard
+            summarisedAt = now
             val floor = target.session.seaFloor
             val floorSaid = if (!Config.seaFloorHires) "" else
-                "; sea floor: ${floor.downloaded.get()} 3D tiles downloaded (${floor.downloadedBytes.get() / 1024} KB), ${floor.waiting} waiting"
-            lastSummary = plan.summary + floorSaid + " (${"%.2f".format(blocksPerUnit)} blocks per screen unit)"
+                Ui.text("skysmapexposer.xaero.sea_floor_3d_tiles", floor.downloaded.get(), floor.downloadedBytes.get() / 1024, floor.waiting)
+            lastSummary = plan.summary + floorSaid + Ui.text("skysmapexposer.xaero.blocks_per_screen_unit", "%.2f".format(blocksPerUnit))
         }
     }
 
     private fun standDown(key: String, reason: String) {
-        lastSummary = "Not drawing: $reason."
+        lastSummary = Ui.text("skysmapexposer.xaero.not_drawing", reason)
     }
+
+    private const val SUMMARY_MS = 1_000L
 }
 
 /**

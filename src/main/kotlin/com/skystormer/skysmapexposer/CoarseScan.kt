@@ -17,7 +17,7 @@ object CoarseScan {
      */
     class Result(val finest: Set<Pair<Int, Int>>, val rings: Int, val reach: Long, val limited: Boolean) {
         override fun toString() =
-            "${finest.size} finest tiles with something, ${rings} ring${if (rings == 1) "" else "s"} of coarsest tiles read " +
+            "${finest.size} finest tiles with something, $rings ring${if (rings == 1) "" else "s"} of coarsest tiles read " +
                 "(±$reach blocks)${if (limited) ", stopped at the limit of $MAX_TILES coarsest tiles" else ""}"
     }
 

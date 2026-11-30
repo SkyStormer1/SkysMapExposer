@@ -1,13 +1,15 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.ShareFormat.Area
 import com.skystormer.skysmapexposer.ShareFormat.Header
 import com.skystormer.skysmapexposer.ShareFormat.Source
 import com.skystormer.skysmapexposer.ShareFormat.Step
 import com.skystormer.skysmapexposer.ShareFormat.pack
-import com.skystormer.skysmapexposer.mixin.MapPixelAccess
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.mixin.xaero.MapPixelAccess
 import java.nio.file.Path
 import java.util.concurrent.ThreadLocalRandom
 import net.minecraft.world.level.block.Blocks
@@ -110,6 +112,7 @@ object TerrainFormat {
     ) : Source {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
         override val label = "terrain"
+        override val shown get() = Ui.text("skysmapexposer.chat.share_terrain")
         override val batches get() = parts.size
         override var count = 0
         var skippedRegions = 0
@@ -117,7 +120,7 @@ object TerrainFormat {
         /** Chunks left out for being from before the season began. */
         var oldChunks = 0
             private set
-        private val age = MapAge.of(dimensionId, folder)
+        private val age = MapBackup.age(dimensionId, folder)
         private var batch = 0
         private val pending = ArrayDeque<Pair<Int, Int>>()
         private var collector: Collector? = null
@@ -128,13 +131,13 @@ object TerrainFormat {
         private val asked = HashMap<Pair<Int, Int>, MapRegion>()
         /** How long one [next] may spend reading your map ([System.nanoTime]), so the game keeps its frame rate. */
         var budget = 2_000_000L
-        override val progress get() = "region ${minOf(batch + 1, batches)} of $batches"
+        override val progress get() = Ui.text("skysmapexposer.xaero.region", minOf(batch + 1, batches), batches)
 
         override fun next(): Step {
             if (batch >= parts.size) return Step.Done
             val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Step.Waiting
             if (processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() != dimensionId) {
-                return Step.Failed("the world map switched dimension while your map was being read")
+                return Step.Failed(Ui.text("skysmapexposer.xaero.world_map_switched_dimension"))
             }
             val (part, regions) = parts[batch]
             val collector = collector ?: run {
@@ -214,14 +217,14 @@ object TerrainFormat {
                 val folder = shown.folder
                 val files = SharedTerrain.regionFiles(folder, REGION_FILE)
                 val regions = SharedTerrain.regionsIn(wanted, files) { x, z -> (x to z) in files || processor.getLeafMapRegion(layer, x, z, false) != null }
-                val area = wanted ?: SharedTerrain.spanning(regions) ?: return null to "Nothing of your map to save yet: Xaero has not saved any of this dimension's map to disk; try again in a minute"
+                val area = wanted ?: SharedTerrain.spanning(regions) ?: return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
                 val parts = regions.map { (rx, rz) ->
                     Area(
                         maxOf(area.left, rx * 32), maxOf(area.top, rz * 32),
                         minOf(area.right, rx * 32 + 31), minOf(area.bottom, rz * 32 + 31),
                     ) to listOf(rx to rz)
                 }
-                if (parts.isEmpty()) return null to "Nothing of your map there to save: you have not mapped those chunks"
+                if (parts.isEmpty()) return null to Ui.text("skysmapexposer.xaero.nothing_your_map_there")
                 return RegionReader(from, shown.dimensionId, folder, layer, area, parts) to null
             }
         }
@@ -263,7 +266,8 @@ object TerrainFormat {
     }
 
     private fun lightAndGlow(pixel: Any): Int {
-        val access = pixel as MapPixelAccess
+        // Without its hook (an update to Xaero moved what it reads), a file keeps full light and no glow.
+        val access = pixel as? MapPixelAccess ?: return 15
         return (access.`skysmapexposer$light`().toInt() and 15) or (if (access.`skysmapexposer$glowing`()) 16 else 0)
     }
 }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
@@ -11,6 +12,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.TilePixels
 import com.skystormer.skysmapexposer.TileIndex
 import com.skystormer.skysmapexposer.TileStore
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.UnshowableRegions
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.TileStore.Mask
@@ -53,9 +55,12 @@ object Backfill {
 
     /**
      * What [plan] found: what to draw, the origins of the tiles still on their way (`x, z` in
-     * blocks, two to a tile) for a loading sign, and a line for the status screen.
+     * blocks, two to a tile) for a loading sign, and a line for the status screen, worked out only
+     * when it is read (`/mapexposer`, the settings), not every frame.
      */
-    class Plan(val pieces: List<Piece>, val loading: IntArray, val summary: String)
+    class Plan(val pieces: List<Piece>, val loading: IntArray, summary: () -> String) {
+        val summary: String by lazy(summary)
+    }
 
     /** What there is to draw for one dimension on one server: null with a reason if nothing. */
     class Target(
@@ -71,33 +76,33 @@ object Backfill {
      * [standDown], which logs each reason once).
      */
     fun target(mapProcessor: MapProcessor, standDown: (String, String) -> Unit): Target? {
-        if (!Config.enabled) return standDown("off", "Backfill is switched off").let { null }
-        val session = Session.current ?: return standDown("no-session", "This server has no BlueMap set up").let { null }
+        if (!Config.enabled) return standDown("off", Ui.text("skysmapexposer.xaero.backfill_switched_off")).let { null }
+        val session = Session.current ?: return standDown("no-session", Ui.text("skysmapexposer.xaero.this_server_has_no")).let { null }
         val dimension: MapDimension = mapProcessor.mapWorld?.currentDimension
-            ?: return standDown("no-dimension", "Xaero has no dimension open").let { null }
+            ?: return standDown("no-dimension", Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")).let { null }
         val dimensionId = dimension.dimId?.identifier()?.toString()
-            ?: return standDown("no-dimension-id", "Xaero's dimension has no id").let { null }
+            ?: return standDown("no-dimension-id", Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")).let { null }
         val mapId = session.server.mapFor(dimensionId)
-            ?: return standDown("no-map:$dimensionId", "BlueMap is not used for $dimensionId").let { null }
+            ?: return standDown("no-map:$dimensionId", Ui.text("skysmapexposer.xaero.bluemap_not_used_for", dimensionId)).let { null }
         // In the Nether, BlueMap's map of the roof goes over Xaero's surface, and a map of the inside over its cave layer.
         val layer = XaeroWriter.blueMapLayer(dimensionId, mapId, mapProcessor.currentCaveLayer)
             ?: return caveReason(dimensionId, mapId).let { (key, why) -> standDown(key, why) }.let { null }
         val layout = session.layout(mapId)
-            ?: return standDown("layout:$mapId", "Waiting for BlueMap's settings for map '$mapId'").let { null }
+            ?: return standDown("layout:$mapId", Ui.text("skysmapexposer.xaero.waiting_for_bluemaps_settings", mapId)).let { null }
         val multiworld = dimension.currentMultiworld
-            ?: return standDown("no-folder", "Xaero has not chosen a map folder for this dimension yet").let { null }
+            ?: return standDown("no-folder", Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
         val base = dimension.mainFolderPath?.resolve(multiworld)
-            ?: return standDown("no-folder", "Xaero has not chosen a map folder for this dimension yet").let { null }
+            ?: return standDown("no-folder", Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
         return Target(session, dimensionId, mapId, layout, XaeroWriter.layerFolder(base, layer), layer)
     }
 
     /** Why nothing is drawn over the layer Xaero shows, for [target]'s stand-down: its key and the reason. */
     private fun caveReason(dimensionId: String, mapId: String): Pair<String, String> =
-        if (!XaeroWriter.hasCeiling(dimensionId)) "cave" to "Xaero is in cave mode; BlueMap only has the surface"
+        if (!XaeroWriter.hasCeiling(dimensionId)) "cave" to Ui.text("skysmapexposer.xaero.xaero_in_cave_mode")
         else when (XaeroWriter.viewOf(mapId)) {
-            null -> "view:$mapId" to "Checking whether BlueMap map '$mapId' shows the roof or the inside"
-            MapLayers.View.ROOF -> "roof:$mapId" to "BlueMap map '$mapId' shows the roof, and Xaero is showing the inside"
-            MapLayers.View.INSIDE -> "inside:$mapId" to "BlueMap map '$mapId' shows the inside, and Xaero is showing the roof"
+            null -> "view:$mapId" to Ui.text("skysmapexposer.xaero.checking_whether_bluemap_map", mapId)
+            MapLayers.View.ROOF -> "roof:$mapId" to Ui.text("skysmapexposer.xaero.bluemap_map_shows_roof", mapId)
+            MapLayers.View.INSIDE -> "inside:$mapId" to Ui.text("skysmapexposer.xaero.bluemap_map_shows_inside", mapId)
         }
 
     /**
@@ -115,7 +120,7 @@ object Backfill {
         minZ: Double,
         maxZ: Double,
         wantedFactor: Int,
-        budget: Budget,
+        budget: FrameBudget,
         /** The world map, not the minimap: it asks for the sea floor ([SeaFloor]) if that is switched on, drawn close up and downloaded ahead further out. */
         seaFloor: Boolean = false,
     ): Plan? {
@@ -180,8 +185,7 @@ object Backfill {
             var mask = tile.mask
             val maskStale = mask == null || mask.contentMinute != tile.contentMinute ||
                 System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
-            if (maskStale && budget.masks > 0) {
-                budget.masks--
+            if (maskStale && budget.mask()) {
                 mask = buildMask(tile, originX, originZ, target, mapProcessor, now)
                 tile.mask = mask
             }
@@ -189,8 +193,7 @@ object Backfill {
             gaps += mask.xaeroGaps
             if (mask.count == 0) continue
 
-            val mayUpload = session.tiles.hasUploadWaiting(tile, factor) && budget.uploads > 0
-            if (mayUpload) budget.uploads--
+            val mayUpload = session.tiles.hasUploadWaiting(tile, factor) && budget.upload()
             val texture = session.tiles.textureOf(tile, factor, mayUpload)
             if (texture == null) { standInFor(); continue }
             tile.standIn = null
@@ -198,10 +201,12 @@ object Backfill {
         }
         session.tiles.trim(FramePacer.game.budgetBytes())
 
-        val summary = "${target.dimensionId} → '${target.mapId}' at 1:$factor: ${candidates.size} tiles with data in view " +
-            "($waitingForIndex awaiting the index), $ready ready, $waiting loading, $empty empty, $failed failed; " +
-            "${pieces.sumOf { it.mask.count }} rectangles from ${pieces.size} tiles ($standIns standing in); $gaps chunks are gaps in Xaero's map"
-        return Plan(pieces, loading.toIntArray(), summary)
+        val tiles = candidates.size
+        return Plan(pieces, loading.toIntArray()) {
+            "${target.dimensionId} → '${target.mapId}' at 1:$factor: $tiles tiles with data in view " +
+                "($waitingForIndex awaiting the index), $ready ready, $waiting loading, $empty empty, $failed failed; " +
+                "${pieces.sumOf { it.mask.count }} rectangles from ${pieces.size} tiles ($standIns standing in); $gaps chunks are gaps in Xaero's map"
+        }
     }
 
     /**
@@ -212,7 +217,7 @@ object Backfill {
      */
     private fun standIn(
         fine: TileStore.Tile, originX: Int, originZ: Int, target: Target, mapProcessor: MapProcessor,
-        budget: Budget, pieces: MutableList<Piece>, loading: MutableList<Int>,
+        budget: FrameBudget, pieces: MutableList<Piece>, loading: MutableList<Int>,
     ): Boolean {
         val session = target.session
         val layout = target.layout
@@ -229,8 +234,7 @@ object Backfill {
             session.tiles.requestFactor(coarse, 1)
             var mask = fine.standIn
             val stale = mask == null || fine.standInLod != lod || System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
-            if (stale && budget.masks > 0) {
-                budget.masks--
+            if (stale && budget.mask()) {
                 mask = buildStandInMask(coarse, coarseX * span, coarseZ * span, layout.blocksPerPixel(lod), originX, originZ, layout.tileSize, target, mapProcessor)
                 fine.standIn = mask
                 fine.standInLod = lod
@@ -243,8 +247,7 @@ object Backfill {
             if (mask.count == 0) return false // Xaero has all of it: nothing to wait for
             loading.add(originX)
             loading.add(originZ)
-            val mayUpload = session.tiles.hasUploadWaiting(coarse, 1) && budget.uploads > 0
-            if (mayUpload) budget.uploads--
+            val mayUpload = session.tiles.hasUploadWaiting(coarse, 1) && budget.upload()
             val texture = session.tiles.textureOf(coarse, 1, mayUpload) ?: return false
             pieces.add(Piece(texture, mask, coarseX * span, coarseZ * span, span))
             return true
@@ -278,12 +281,6 @@ object Backfill {
             coarse.hasDataAt(Math.floorDiv(x - coarseX, blocksPerPixel), Math.floorDiv(z - coarseZ, blocksPerPixel))
         }
     }
-
-    /**
-     * Uploads and mask builds allowed per frame, shared by the world map and the minimap. Uploads
-     * are fewer while frames are slow ([FramePacer]).
-     */
-    class Budget(var uploads: Int = FramePacer.game.uploads, var masks: Int = 8)
 
     /** Divisors of the tile size, so a shrunk tile is still a whole number of pixels across. */
     fun factorFor(tileSize: Int, blocksPerPixel: Float): Int =
@@ -468,8 +465,8 @@ object Backfill {
                 if (closeUp) {
                     val seen = when {
                         region == null -> UnshowableRegions.Seen.NOTHING
-                        state == LOADED -> UnshowableRegions.Seen.LOADED
-                        else -> UnshowableRegions.Seen.NOT_LOADED
+                        state == LOADED || showsPicture(region) -> UnshowableRegions.Seen.SHOWN
+                        else -> UnshowableRegions.Seen.NOT_SHOWN
                     }
                     session.unshowable.observe(folder, rx, rz, minute, seen, now)
                 }
@@ -495,11 +492,28 @@ object Backfill {
             var chunks = 0
             for (x in 0 until 8) for (z in 0 until 8) if (region.getChunk(x, z) != null) chunks++
             "load state $state, loaded ${region.isLoaded}, resting ${region.isResting}, has had terrain ${region.hasHadTerrain()}, " +
-                "being written ${region.isBeingWritten}, $chunks of 64 tile chunks"
+                "being written ${region.isBeingWritten}, $chunks of 64 tile chunks, ${pictures(region)} of 64 pictures on screen"
         } catch (e: RuntimeException) {
             "region object, load state $state, unreadable: $e"
         }
         return "${rx}_$rz: $xaero; $file"
+    }
+
+    /**
+     * Whether Xaero has a picture of [region] on the graphics card, which is what it draws. It
+     * often draws a region from its cache without loading the region's data at all, so "not
+     * loaded" alone does not mean the region is black on screen.
+     */
+    private fun showsPicture(region: xaero.map.region.MapRegion): Boolean = pictures(region) > 0
+
+    /** How many of [region]'s 64 pictures Xaero has on the graphics card. */
+    private fun pictures(region: xaero.map.region.MapRegion): Int = try {
+        var count = 0
+        for (x in 0 until 8) for (z in 0 until 8) if (region.getTexture(x, z)?.isUploaded == true) count++
+        count
+    } catch (e: RuntimeException) {
+        // Xaero's threads may be swapping the textures under us; count it as shown and ask again later.
+        64
     }
 
     /**

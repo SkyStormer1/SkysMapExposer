@@ -5,6 +5,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.nio.ByteBuffer
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.awt.image.BufferedImage
@@ -38,10 +43,14 @@ import kotlin.math.roundToInt
  * Everything a server sends is treated as untrusted: replies are capped in size, map ids are
  * checked before they go into a path, and layouts and images are checked before they are used.
  */
-class BlueMap(baseUrl: String) : AutoCloseable {
+class BlueMap(
+    baseUrl: String,
+    /** How long one whole reply may take, headers and body, before it is given up on. */
+    private val replyDeadlineMs: Long = REPLY_DEADLINE_MS,
+) : AutoCloseable {
 
-    /** The web address with exactly one trailing slash. */
-    val base: String = baseUrl.trimEnd('/') + "/"
+    /** The web address cleaned as the settings screen cleans it ([SettingsCheck.blueMapAddress]), with exactly one trailing slash. */
+    val base: String = SettingsCheck.blueMapAddress(baseUrl).takeIf { it.problem == null }?.url ?: (baseUrl.trimEnd('/') + "/")
 
     /** Requests of this one still waiting for their reply, so [close] can stop them. */
     private val inFlight: MutableSet<CompletableFuture<*>> = ConcurrentHashMap.newKeySet()
@@ -73,7 +82,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
     @Throws(IOException::class)
     private fun settings(map: String): JsonObject {
         val response = getText("maps/${checkMapId(map)}/settings.json")
-        if (response.statusCode() != 200) throw IOException("HTTP ${response.statusCode()} for $map settings")
+        if (response.statusCode() != 200) throw IOException(Ui.text("skysmapexposer.bluemap.http_settings", response.statusCode(), map))
         return JsonParser.parseString(response.body()).asJsonObject
     }
 
@@ -81,7 +90,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
     @Throws(IOException::class)
     fun layout(map: String): MapLayout {
         val lowres = settings(map).getAsJsonObject("lowres")
-            ?: throw IOException("$map has no lowres tiles")
+            ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_lowres_tiles", map))
         val layout = MapLayout(
             tileSize = lowres.getAsJsonArray("tileSize")[0].asInt,
             lodFactor = lowres.get("lodFactor").asInt,
@@ -89,7 +98,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         )
         // Sizes no BlueMap uses would overflow or loop for ever further on.
         if (layout.tileSize !in 1..MAX_TILE_SIZE || layout.lodFactor !in 1..MAX_LOD_FACTOR || layout.lodCount !in 1..MAX_LOD_COUNT) {
-            throw IOException("$map has an unusable layout: tiles ${layout.tileSize}, factor ${layout.lodFactor}, levels ${layout.lodCount}")
+            throw IOException(Ui.text("skysmapexposer.bluemap.unusable_layout", map, layout.tileSize, layout.lodFactor, layout.lodCount))
         }
         return layout
     }
@@ -162,10 +171,10 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         val response = getBytes(tilePath(map, lod, tileX, tileZ), headers)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
-            304 -> if (headers.isEmpty()) throw IOException("HTTP 304 unasked for tile $map/$lod/$tileX,$tileZ") else TileReply.NotModified
+            304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
             204 -> TileReply.Empty
             404 -> TileReply.NotFound
-            else -> throw IOException("HTTP ${response.statusCode()} for tile $map/$lod/$tileX,$tileZ")
+            else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_tile", response.statusCode(), map, lod, tileX, tileZ))
         }
     }
 
@@ -188,12 +197,12 @@ class BlueMap(baseUrl: String) : AutoCloseable {
     @Throws(IOException::class)
     fun hiresLayout(map: String): HiresLayout {
         val hires = settings(map).getAsJsonObject("hires")
-            ?: throw IOException("$map has no hires tiles")
+            ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_hires_tiles", map))
         val size = hires.getAsJsonArray("tileSize")[0].asInt
         val translate = hires.getAsJsonArray("translate")
         val layout = HiresLayout(size, translate?.get(0)?.asInt ?: 0, translate?.get(1)?.asInt ?: 0)
         if (layout.tileSize !in MIN_HIRES_TILE..MAX_HIRES_TILE || layout.offsetX !in 0 until size || layout.offsetZ !in 0 until size) {
-            throw IOException("$map has an unusable hires layout")
+            throw IOException(Ui.text("skysmapexposer.bluemap.unusable_hires_layout", map))
         }
         return layout
     }
@@ -218,9 +227,9 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", headers)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
-            304 -> if (headers.isEmpty()) throw IOException("HTTP 304 unasked for hires tile $map/$tileX,$tileZ") else TileReply.NotModified
+            304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
             204, 404 -> TileReply.Empty
-            else -> throw IOException("HTTP ${response.statusCode()} for hires tile $map/$tileX,$tileZ")
+            else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_hires_tile", response.statusCode(), map, tileX, tileZ))
         }
     }
 
@@ -238,7 +247,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
     @Throws(IOException::class)
     fun textureColours(map: String): List<Pair<String, Int>> {
         val response = getBytes("maps/${checkMapId(map)}/textures.json")
-        if (response.statusCode() != 200) throw IOException("HTTP ${response.statusCode()} for $map textures")
+        if (response.statusCode() != 200) throw IOException(Ui.text("skysmapexposer.bluemap.http_textures", response.statusCode(), map))
         val text = String(gunzipIfNeeded(response.body(), MAX_BODY), Charsets.UTF_8)
         return JsonParser.parseString(text).asJsonArray.map { entry ->
             val texture = entry.asJsonObject
@@ -281,7 +290,46 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         inFlight.forEach { it.cancel(true) }
     }
 
-    /** A reply, read whole on the calling thread, but never more than [MAX_BODY] bytes of it. */
+    /**
+     * A reply's body gathered as it arrives, given up once it passes [limit] bytes, so a reply is
+     * read whole inside the one wait [send] puts a deadline on.
+     */
+    private class CappedBody(private val limit: Int) : HttpResponse.BodySubscriber<ByteArray> {
+        private val result = CompletableFuture<ByteArray>()
+        private val out = ByteArrayOutputStream()
+        private var subscription: Flow.Subscription? = null
+
+        override fun getBody(): CompletionStage<ByteArray> = result
+
+        override fun onSubscribe(subscription: Flow.Subscription) {
+            this.subscription = subscription
+            subscription.request(Long.MAX_VALUE)
+        }
+
+        override fun onNext(item: List<ByteBuffer>) {
+            if (result.isDone) return
+            for (buffer in item) {
+                if (out.size() + buffer.remaining() > limit) {
+                    subscription?.cancel()
+                    result.completeExceptionally(IOException(Ui.text("skysmapexposer.bluemap.reply_too_big")))
+                    return
+                }
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                out.write(bytes)
+            }
+        }
+
+        override fun onError(throwable: Throwable) {
+            result.completeExceptionally(throwable)
+        }
+
+        override fun onComplete() {
+            result.complete(out.toByteArray())
+        }
+    }
+
+    /** A reply, read whole, but never more than [MAX_BODY] bytes of it. */
     private class Reply<T>(private val status: Int, private val content: T, private val headers: HttpHeaders? = null) {
         fun statusCode() = status
         fun body() = content
@@ -300,7 +348,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         }
         try {
             val response = get(path, headers)
-            return Reply(response.statusCode(), response.body().use(::readCapped), response.headers())
+            return Reply(response.statusCode(), response.body(), response.headers())
         } finally {
             REQUESTS.release()
         }
@@ -317,11 +365,11 @@ class BlueMap(baseUrl: String) : AutoCloseable {
      * reply, which every caller treats as nothing there. So a server cannot send the game to other
      * addresses, such as ones on the player's home network.
      */
-    private fun get(path: String, headers: List<Pair<String, String>>): HttpResponse<InputStream> {
+    private fun get(path: String, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
         val start = try {
             URI.create(base + path)
         } catch (e: IllegalArgumentException) {
-            throw IOException("not a usable address: $path", e)
+            throw IOException(Ui.text("skysmapexposer.bluemap.not_usable_address", path), e)
         }
         var uri = start
         repeat(MAX_REDIRECTS) {
@@ -331,10 +379,9 @@ class BlueMap(baseUrl: String) : AutoCloseable {
                 ?.let { runCatching { uri.resolve(it) }.getOrNull() }
                 ?.takeIf { sameServer(start, it) }
                 ?: return response
-            response.body().close()
             uri = next
         }
-        throw IOException("too many redirects: $path")
+        throw IOException(Ui.text("skysmapexposer.bluemap.too_many_redirects", path))
     }
 
     private fun sameServer(from: URI, to: URI): Boolean {
@@ -342,7 +389,11 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         return (from.scheme == to.scheme && from.port == to.port) || (from.scheme == "http" && to.scheme == "https")
     }
 
-    private fun send(uri: URI, headers: List<Pair<String, String>>): HttpResponse<InputStream> {
+    /**
+     * One request and its whole reply, which must arrive within [replyDeadlineMs]: a server that
+     * stalls part way through a reply would otherwise hold one of the [REQUESTS] permits for good.
+     */
+    private fun send(uri: URI, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
         val request = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(20))
             .header("User-Agent", "SkysMapExposer (Minecraft mod)")
@@ -350,11 +401,14 @@ class BlueMap(baseUrl: String) : AutoCloseable {
             .GET()
             .build()
         if (closed) throw IOException("closed")
-        val reply = CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
+        val reply = CLIENT.sendAsync(request) { CappedBody(MAX_BODY) }
         inFlight.add(reply)
         try {
             if (closed) reply.cancel(true)
-            return reply.get()
+            return reply.get(replyDeadlineMs, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            reply.cancel(true)
+            throw IOException(Ui.text("skysmapexposer.bluemap.stopped_answering"), e)
         } catch (e: InterruptedException) {
             reply.cancel(true)
             Thread.currentThread().interrupt()
@@ -397,6 +451,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
             "maps/${checkMapId(map)}/tiles/$lod/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.png"
 
         private const val MAX_BODY = 32 * 1024 * 1024
+        private const val REPLY_DEADLINE_MS = 60_000L
         private const val MAX_TILE_SIZE = 4096
 
         /** The biggest marker icon worth drawing. */
@@ -413,9 +468,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         fun folderName(map: String): String = if (isMapId(map)) map else "_"
 
         @Throws(IOException::class)
-        fun checkMapId(id: String): String = if (isMapId(id)) id else throw IOException("not a map id: $id")
-
-        private fun readCapped(stream: InputStream): ByteArray = stream.use { readAll(it, MAX_BODY, "reply too big") }
+        fun checkMapId(id: String): String = if (isMapId(id)) id else throw IOException(Ui.text("skysmapexposer.bluemap.not_map_id", id))
 
         /** All of [input], failing with [tooBig] once it is more than [limit] bytes. */
         private fun readAll(input: InputStream, limit: Int, tooBig: String): ByteArray {
@@ -450,15 +503,15 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         fun readImage(bytes: ByteArray, maxSide: Int): BufferedImage = readImage(bytes, maxSide, maxSide, exact = false)
 
         private fun readImage(bytes: ByteArray, maxWidth: Int, maxHeight: Int, exact: Boolean): BufferedImage {
-            val input = ImageIO.createImageInputStream(ByteArrayInputStream(bytes)) ?: throw IOException("not an image")
+            val input = ImageIO.createImageInputStream(ByteArrayInputStream(bytes)) ?: throw IOException(Ui.text("skysmapexposer.bluemap.not_image"))
             input.use {
-                val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: throw IOException("not an image")
+                val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: throw IOException(Ui.text("skysmapexposer.bluemap.not_image"))
                 try {
                     reader.input = input
                     val width = reader.getWidth(0)
                     val height = reader.getHeight(0)
                     val fits = if (exact) width == maxWidth && height == maxHeight else width in 1..maxWidth && height in 1..maxHeight
-                    if (!fits) throw IOException("unexpected image size ${width}x$height")
+                    if (!fits) throw IOException(Ui.text("skysmapexposer.bluemap.unexpected_image_size", width, height))
                     return reader.read(0)
                 } finally {
                     reader.dispose()
@@ -475,7 +528,7 @@ class BlueMap(baseUrl: String) : AutoCloseable {
         @Throws(IOException::class)
         fun gunzipIfNeeded(bytes: ByteArray, limit: Int): ByteArray {
             if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) return bytes
-            return GZIPInputStream(ByteArrayInputStream(bytes)).use { readAll(it, limit, "unpacks too big") }
+            return GZIPInputStream(ByteArrayInputStream(bytes)).use { readAll(it, limit, Ui.text("skysmapexposer.bluemap.unpacks_too_big")) }
         }
 
         private fun splitDigits(value: Int): String {

@@ -1,7 +1,9 @@
-package com.skystormer.skysmapexposer.mixin;
+package com.skystormer.skysmapexposer.mixin.xaero;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.skystormer.skysmapexposer.Log;
+import com.skystormer.skysmapexposer.xaero.XaeroAdapter;
 import com.skystormer.skysmapexposer.xaero.BiomeHighlight;
 import com.skystormer.skysmapexposer.HookErrors;
 import com.skystormer.skysmapexposer.MapCamera;
@@ -16,6 +18,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -64,6 +67,9 @@ import java.util.ArrayList;
  * <p>Other dimension: under Xaero's readout of the block under the mouse, the same block's
  * coordinates in the other dimension ({@link OtherDimensionCoords}).
  *
+ * <p>Layers: the widgets, panels included, are drawn in a layer above everything Xaero drew on the
+ * map, and the right-click menu in one above them, so a panel always covers the map's text.
+ *
  * <p>Camera: {@link MapCamera}, so the player list can move the open map to someone. Clicks over
  * a panel go to it before Xaero's buttons ({@link PanelClicks}). And the
  * mouse wheel goes to the {@link MapBar} first when it is over it, as Xaero would otherwise zoom.
@@ -93,6 +99,8 @@ public abstract class GuiMapMixin implements MapCamera {
     @Shadow private static double destScale;
     @Shadow private int mouseBlockPosX;
     @Shadow private int mouseBlockPosZ;
+    @Shadow private double prevPlayerDimDiv;
+    @Shadow private Entity player;
 
     /**
      * Moves the camera the way Xaero's own "hop to coordinates" does: detached from the player
@@ -116,6 +124,14 @@ public abstract class GuiMapMixin implements MapCamera {
     /**
      * Straight there, cancelling any glide already under way. Xaero puts the camera back on the
      * player every frame while it is attached, so that has to come off first.
+     *
+     * Xaero also moves the camera when the map's dimension changes, by your own position times the
+     * change in scale, so that you keep looking at the matching spot. It does that on the first
+     * frame it draws with a scale different from the one it last used ({@code prevPlayerDimDiv}),
+     * which on a big map can be well after the switch. A camera put on a spot asked for would then
+     * be carried off with it: with you standing near that spot, to about twice its coordinates. So
+     * the scale it last used is set to the one of the dimension now shown, and it has nothing to
+     * shift.
      */
     @Override
     public void skysmapexposerJumpTo(int x, int z) {
@@ -126,6 +142,15 @@ public abstract class GuiMapMixin implements MapCamera {
         cameraDestination = null;
         cameraDestinationAnimX = null;
         cameraDestinationAnimZ = null;
+        try {
+            var registry = mapProcessor.getWorldDimensionTypeRegistry();
+            var world = mapProcessor.getMapWorld();
+            if (registry != null && world != null && world.getCurrentDimension() != null && player != null) {
+                prevPlayerDimDiv = world.getCurrentDimension().calculateDimDiv(registry, player.level().dimensionType());
+            }
+        } catch (Throwable ignored) {
+            // Without it the jump still lands; Xaero may just shift it once afterwards.
+        }
     }
 
     /**
@@ -279,23 +304,47 @@ public abstract class GuiMapMixin implements MapCamera {
     }
 
     /**
-     * The other dimension's coordinates for the block under the mouse, one line under Xaero's own,
-     * in its style (Xaero puts its lines 10 apart). Only while Xaero shows the mouse's coordinates.
+     * Just before the screen draws its widgets: the other dimension's coordinates for the block under
+     * the mouse, one line under Xaero's own, in its style (Xaero puts its lines 10 apart), only while
+     * Xaero shows the mouse's coordinates; then a new layer, so the widgets (the panels among them)
+     * cover everything Xaero drew on the map. Within one layer the game draws all text after all
+     * shapes, so Xaero's readout and this line used to show through a panel over them.
      */
-    @Inject(method = "extractRenderState", at = @At("TAIL"), require = 0)
-    private void skysmapexposer$otherDimensionLine(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
-        if (skysmapexposer$topLineY < 0 || HookErrors.isOff(HookErrors.OTHER_DIMENSION)) return;
-        try {
-            Screen screen = (Screen) (Object) this;
-            int y = skysmapexposer$topLineY + 10;
-            String line = OtherDimensionCoords.forWorldMap(mouseBlockPosX, mouseBlockPosZ);
-            if (line != null) {
-                MapRenderHelper.drawCenteredStringWithBackground(graphics, Minecraft.getInstance().font, line,
-                        screen.width / 2, y, -1, 0f, 0f, 0f, 0.4f);
+    @Inject(
+            method = "extractRenderState",
+            at = @At(value = "INVOKE", target = "Lxaero/lib/client/gui/ScreenBase;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"),
+            require = 0
+    )
+    private void skysmapexposer$beforeWidgets(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (skysmapexposer$topLineY >= 0 && !HookErrors.isOff(HookErrors.OTHER_DIMENSION)) {
+            try {
+                Screen screen = (Screen) (Object) this;
+                int y = skysmapexposer$topLineY + 10;
+                String line = OtherDimensionCoords.forWorldMap(mouseBlockPosX, mouseBlockPosZ);
+                if (line != null) {
+                    MapRenderHelper.drawCenteredStringWithBackground(graphics, Minecraft.getInstance().font, line,
+                            screen.width / 2, y, -1, 0f, 0f, 0f, 0.4f);
+                }
+            } catch (Throwable e) {
+                HookErrors.failed(HookErrors.OTHER_DIMENSION, e);
             }
-        } catch (Throwable e) {
-            HookErrors.failed(HookErrors.OTHER_DIMENSION, e);
         }
+        try {
+            XaeroAdapter.drawStatusLine((Screen) (Object) this, graphics);
+        } catch (Throwable e) {
+            Log.INSTANCE.warn("Could not draw the status line on Xaero's map: {}", e.toString());
+        }
+        graphics.nextStratum();
+    }
+
+    /** Xaero's right-click menu in a layer of its own, over the panels, as it opens over everything else. */
+    @Inject(
+            method = "extractRenderState",
+            at = @At(value = "INVOKE", target = "Lxaero/map/gui/dropdown/rightclick/GuiRightClickMenu;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"),
+            require = 0
+    )
+    private void skysmapexposer$beforeMenu(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        graphics.nextStratum();
     }
 
     /** Where a right-click menu opens, so a group of it can open in its place (XaeroMenus). */

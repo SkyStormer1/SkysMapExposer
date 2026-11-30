@@ -70,8 +70,10 @@ object ShareFormat {
 
     /** Where batches to share come from, a tick at a time. */
     interface Source {
-        /** "terrain", "waypoints". */
+        /** "terrain", "waypoints": in the whisper that asks the other player, which stays English. */
         val label: String
+        /** [label] in the player's language, for chat. */
+        val shown: String
         val batches: Int
         /** Chunks (or waypoints) in the batches handed out so far. */
         val count: Int
@@ -83,6 +85,7 @@ object ShareFormat {
     /** Waypoints, all in one batch, packed when made. */
     class WaypointSource(private val bytes: ByteArray, private val waypoints: Int) : Source {
         override val label = "waypoints"
+        override val shown get() = Ui.text("skysmapexposer.chat.share_waypoints")
         override val batches = 1
         override var count = 0
         override val progress = ""

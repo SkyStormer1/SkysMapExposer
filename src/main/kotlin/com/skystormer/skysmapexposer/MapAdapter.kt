@@ -18,7 +18,10 @@ interface MapAdapter {
     /** Once, as the game starts: hooks into the map's own screens and events. */
     fun init()
 
-    /** Once the game is up: logs which of this mod's hooks into the map did not take. */
+    /** Hooks into the map that may not apply to another version of it, checked at start by [OptionalHooks]. */
+    val optionalHooks: List<OptionalHook>
+
+    /** Once the game is up: logs which of this mod's required hooks into the map did not take; the optional ones are [optionalHooks]. */
     fun checkHooks()
 
     fun join()
@@ -45,7 +48,7 @@ interface MapAdapter {
     fun fullMapOpen(screen: Screen?): Boolean = false
 
     /** Switches the full-screen map of [dimension] from caves to the surface, for good; what to tell you. */
-    fun showSurface(dimension: String): String = "This map can't be switched to the surface from here"
+    fun showSurface(dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_switch_surface")
 
     /**
      * Shows [x], [z] of [dimension] on the full-screen map, opening it over [from] if needed and
@@ -68,16 +71,22 @@ interface MapAdapter {
     /** Your waypoints of [dimension] (the one you are in when null), to share; null with none to read. */
     fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = null
 
-    /** Adds waypoints [from] someone else to [dimension]; what to tell you. */
-    fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
-        "This map can't take waypoints"
+    /**
+     * What adding waypoints did: the line to tell you ([said]) and how many went in ([added]; 0 when
+     * you had them all, null when none could be added), so a caller never has to read the line.
+     */
+    class WaypointsAdded(val said: String, val added: Int? = null)
+
+    /** Adds waypoints [from] someone else to [dimension]. */
+    fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): WaypointsAdded =
+        WaypointsAdded(Ui.text("skysmapexposer.chat.map_cant_take_waypoints"))
 
     /**
      * Adds shared terrain file [file] (opened as [id]) to this map; with [unexploredOnly], only where
      * it has nothing. What to tell the player, or null when it asked in chat instead.
      */
     fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String? =
-        "This map mod cannot take shared terrain files"
+        Ui.text("skysmapexposer.chat.this_map_mod_cannot")
 
     /** How a download into the map is going, while one runs. */
     fun downloadStatus(): String? = null
@@ -85,9 +94,38 @@ interface MapAdapter {
     /** Whether BlueMap can be downloaded into this map ([download]). */
     val canDownload: Boolean get() = false
 
-    /** Downloads BlueMap into this map for the dimension its full-screen map shows, all of it or only where it has nothing; what to tell you. */
-    fun download(unexploredOnly: Boolean): String = "This map can't take downloads"
+    /**
+     * Downloads BlueMap into this map, the chunks of [area] or everywhere BlueMap has the map, all of
+     * it or only where the map has nothing ([DownloadOffer]); what to tell you.
+     */
+    fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String = Ui.text("skysmapexposer.chat.map_cant_download")
 
     /** Stops a running download; false if none was running. */
     fun cancelDownload(): Boolean = false
+
+    /** The ending of this map's region files (`.zip`, `.png`), so a copy of another map's is never put back into it ([Backups]). */
+    val regionExtension: String get() = ""
+
+    /** The map on screen, where a copy that does not say where it came from goes ([Backups]); null if none. */
+    fun backupTarget(): Backups.Target? = null
+
+    /** Copies the whole map on screen ([Backups]); [done] is told the outcome. What to say now. */
+    fun backUpWholeMap(done: (String) -> Unit): String = Ui.text("skysmapexposer.chat.map_cant_copy")
+
+    /**
+     * Puts copy [preview] back into this map, off the game thread ([Backups.putBackInBackground]), and
+     * has it read the regions again; [done] is told on the game thread what was done and a note, or
+     * why not. Returns why it cannot start, or null once it has.
+     */
+    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = Ui.text("skysmapexposer.chat.map_cant_restore")
+
+    /** What clearing [kind] would take off this map, with a button to go ahead ([ClearRules.command]); or why it can't. */
+    fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): net.minecraft.network.chat.Component =
+        net.minecraft.network.chat.Component.translatable("skysmapexposer.chat.map_cant_clear")
+
+    /**
+     * Starts clearing [kind] off this map; [previewed] is the dimension and layer the preview's button
+     * was for, refused if the map has moved on since. What to tell you.
+     */
+    fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = Ui.text("skysmapexposer.chat.map_cant_clear")
 }

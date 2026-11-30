@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Ui
 import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.Registries
@@ -154,7 +155,7 @@ internal object JourneyMapChunkCache {
 
     private fun inflate(bytes: ByteArray, offset: Int, length: Int): DataInputStream {
         val inflated = InflaterInputStream(ByteArrayInputStream(bytes, offset, length)).use { it.readNBytes(MAX_INFLATED + 1) }
-        if (inflated.size > MAX_INFLATED) throw IOException("chunk too big")
+        if (inflated.size > MAX_INFLATED) throw IOException(Ui.text("skysmapexposer.jm.chunk_too_big"))
         return DataInputStream(ByteArrayInputStream(inflated))
     }
 
@@ -241,7 +242,7 @@ internal object JourneyMapChunkCache {
 
         private fun count(input: DataInputStream, max: Int): Int {
             val count = input.readInt()
-            if (count !in 0..max) throw IOException("bad count $count")
+            if (count !in 0..max) throw IOException(Ui.text("skysmapexposer.jm.bad_count", count))
             return count
         }
     }

@@ -26,7 +26,7 @@ class WaypointShareScreen(
     private val parent: Screen?,
     private var dimensionId: String,
     private var entries: List<ShareableWaypoint>,
-) : Screen(Component.literal("Share waypoints")) {
+) : Screen(Component.translatable("skysmapexposer.screen.share_waypoints")) {
 
     private val picked: MutableSet<ShareableWaypoint> = Collections.newSetFromMap(IdentityHashMap())
     private var search: EditBox? = null
@@ -48,12 +48,12 @@ class WaypointShareScreen(
         addRenderableWidget(StringWidget(left, y, width, font.lineHeight, title, font))
         y += font.lineHeight + GAP
         // The dimension's waypoints, any of the three, wherever you are: click for the next.
-        addRenderableWidget(Button.builder(Component.literal("${entries.size} in the $name" + (if (sets > 1) ", from $sets sets" else "") + "  ▸")) { nextDimension() }
-            .bounds(left, y, width, ROW).tooltip(SafeTooltip.of("Shows the waypoints of the next of the Overworld, the Nether and the End.")).build())
+        addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.in", entries.size, name, if (sets > 1) Ui.text("skysmapexposer.screen.from_sets", sets) else "")) { nextDimension() }
+            .bounds(left, y, width, ROW).tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.shows_waypoints_next_overworld"))).build())
         y += ROW + GAP * 2
 
-        val box = EditBox(font, left, y, width, ROW, Component.literal("Search"))
-        box.setHint(Component.literal("Search waypoints"))
+        val box = EditBox(font, left, y, width, ROW, Component.translatable("skysmapexposer.screen.search"))
+        box.setHint(Component.translatable("skysmapexposer.screen.search_waypoints"))
         box.setValue(search?.value ?: "")
         box.setResponder { pages.page = 0; fill() }
         search = box
@@ -61,9 +61,9 @@ class WaypointShareScreen(
         y += ROW + GAP
 
         val third = (width - GAP * 2) / 3
-        addRenderableWidget(Button.builder(Component.literal("Tick all")) { picked.addAll(shown); fill() }
-            .bounds(left, y, third, ROW).tooltip(SafeTooltip.of("Ticks every waypoint the search shows, on every page.")).build())
-        addRenderableWidget(Button.builder(Component.literal("Untick all")) { picked.clear(); fill() }
+        addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.tick_all")) { picked.addAll(shown); fill() }
+            .bounds(left, y, third, ROW).tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.ticks_every_waypoint_search"))).build())
+        addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.untick_all")) { picked.clear(); fill() }
             .bounds(left + third + GAP, y, third, ROW).build())
         previous = addRenderableWidget(Button.builder(Component.literal("<")) { pages.page--; fill() }
             .bounds(left + (third + GAP) * 2, y, (third - GAP) / 2, ROW).build())
@@ -82,7 +82,7 @@ class WaypointShareScreen(
         y += font.lineHeight + GAP * 2
 
         val half = (width - GAP) / 2
-        shareButton = addRenderableWidget(Button.builder(Component.literal("Share with…")) { next() }.bounds(left, y, half, ROW).build())
+        shareButton = addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.share_with")) { next() }.bounds(left, y, half, ROW).build())
         addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL) { onClose() }.bounds(left + half + GAP, y, width - half - GAP, ROW).build())
         setInitialFocus(box)
         fill()
@@ -113,26 +113,26 @@ class WaypointShareScreen(
             row.visible = entry != null
             row.active = entry != null
             row.message = Component.literal(if (entry == null) "" else (if (entry in picked) "§a☑ " else "§7☐ ") + "§r" + entry.label)
-            row.setTooltip(entry?.let { SafeTooltip.of("Set: ${it.set}") })
+            row.setTooltip(entry?.let { SafeTooltip.of(Ui.text("skysmapexposer.screen.set", it.set)) })
         }
         if (shown.isEmpty()) {
             rows.first().apply {
                 visible = true
                 active = false
-                message = Component.literal(if (entries.isEmpty()) "You have no waypoints there" else "None by that name")
+                message = Component.literal(if (entries.isEmpty()) Ui.text("skysmapexposer.screen.you_have_no_waypoints") else Ui.text("skysmapexposer.screen.none_by_that_name"))
             }
         }
-        pageLabel?.message = Component.literal("§7Page ${pages.page + 1} of ${pages.count} · ${picked.size} ticked")
+        pageLabel?.message = Component.translatable("skysmapexposer.screen.page_ticked", pages.page + 1, pages.count, picked.size)
         previous?.active = pages.hasPrevious
         nextPage?.active = pages.hasNext
         shareButton?.active = picked.isNotEmpty()
-        shareButton?.message = Component.literal(if (picked.isEmpty()) "Share with…" else "Share ${picked.size} with…")
+        shareButton?.message = Component.literal(if (picked.isEmpty()) Ui.text("skysmapexposer.screen.share_with") else Ui.text("skysmapexposer.screen.share_what_with", picked.size))
     }
 
     private fun next() {
         // In the order they are listed, not the order they were ticked.
         val chosen = entries.filter { it in picked }.map { it.waypoint }
-        Ui.open(ShareScreen(this, "Share ${chosen.size} waypoint${if (chosen.size == 1) "" else "s"} with…", parent,
+        Ui.open(ShareScreen(this, Ui.plural("skysmapexposer.screen.share_waypoints_with", chosen.size), parent,
             everyone = { ChatShare.shareWaypointsWithEveryone(dimensionId, chosen) }) { name ->
             ChatShare.shareWaypoints(name, dimensionId, chosen)
         })

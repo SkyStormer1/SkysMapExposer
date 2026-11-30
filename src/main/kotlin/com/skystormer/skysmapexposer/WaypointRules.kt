@@ -59,10 +59,22 @@ object WaypointRules {
     private val FORMAT_CODE_AT_START = Regex("^(§.)+")
     private val NOT_LETTERS = Regex("[^A-Za-z0-9]+")
 
+    /**
+     * How far out your arrow goes on the full-screen map of [shown] while you are in [here], where
+     * [Config.otherDimensionArrow] lets it show there: 8 for the Overworld seen from the Nether, an
+     * eighth the other way round; null anywhere else (the End, or a dimension of its own).
+     */
+    fun arrowScale(here: String?, shown: String?): Double? = when {
+        !Config.otherDimensionArrow -> null
+        here == Config.NETHER && shown == Config.OVERWORLD -> Config.NETHER_SCALE.toDouble()
+        here == Config.OVERWORLD && shown == Config.NETHER -> 1.0 / Config.NETHER_SCALE
+        else -> null
+    }
+
     /** "Nether" for the Overworld and "Overworld" for the Nether: the dimensions with a counterpart. */
     fun counterpartName(dimension: String?): String? = when (dimension) {
-        Config.OVERWORLD -> "Nether"
-        Config.NETHER -> "Overworld"
+        Config.OVERWORLD -> Ui.text("skysmapexposer.dimension.nether")
+        Config.NETHER -> Ui.text("skysmapexposer.dimension.overworld")
         else -> null
     }
 
@@ -80,8 +92,8 @@ object WaypointRules {
 
     /** What a counterpart waypoint for this block would be, for the menu's tooltip. */
     fun counterpartTip(x: Int, z: Int, dimension: String): String =
-        if (dimension == Config.OVERWORLD) "At ${counterpartCoordinates(x, z, dimension)}, on the Nether roof. It shows when you are in the Nether."
-        else "At ${counterpartCoordinates(x, z, dimension)}, height unknown. It shows when you are in the Overworld."
+        if (dimension == Config.OVERWORLD) Ui.text("skysmapexposer.waypoint.nether_roof_tip", counterpartCoordinates(x, z, dimension))
+        else Ui.text("skysmapexposer.waypoint.height_unknown_tip", counterpartCoordinates(x, z, dimension))
 }
 
 /** One of your waypoints, offered to share, and the set or group the map keeps it in. */

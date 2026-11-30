@@ -31,10 +31,9 @@ object MapRefresh {
 
     /** What its tooltip says now. */
     fun tip(now: Long = System.currentTimeMillis()): String = when {
-        Session.current == null -> "This server has no BlueMap set up"
-        secondsLeft(now) > 0 -> "Refresh available in ${secondsLeft(now)}s"
-        else -> "Download BlueMap's tiles in view again, for changes made since they were last checked. " +
-            "Zoomed far out, they are downloaded once you zoom in."
+        Session.current == null -> Ui.text("skysmapexposer.core.this_server_has_no")
+        secondsLeft(now) > 0 -> Ui.text("skysmapexposer.core.refresh_available_in", secondsLeft(now))
+        else -> Ui.text("skysmapexposer.core.download_bluemaps_tiles_in")
     }
 
     /** Presses it; false if it is cooling down or there is no BlueMap. */
