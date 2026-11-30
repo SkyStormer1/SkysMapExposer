@@ -9,7 +9,7 @@ One section per version, newest first, written from the commits when the version
 - A cap for each server's tile cache on disk (`tileCacheMb` in the settings file, 2048 MB by default, 0 for none); past it, the tiles changed longest ago go when you join.
 - JourneyMap downloads and clears show how they are going on the action bar when the map is closed, as Xaero's do.
 - `/mapexposer` says which optional hooks did not apply, the same way on both maps.
-- Every line the mod shows (settings, map bar, chat lines and buttons, command answers, menus, errors) is in `assets/skysmapexposer/lang/en_us.json`, so the mod can be translated; English reads as before.
+- Every line the mod shows (settings, map bar, chat lines and buttons, command answers, menus, errors) is in `assets/skysmapexposer/lang/en_us.json`, so the mod can be translated; English reads as before. A translation may word any line as it likes, and the map bar, settings tabs and menu editor follow a change of language without a restart.
 
 **Smoother**
 - JourneyMap downloads, shared maps and clears write their region files off the game thread (20 to 50 ms a region before).
@@ -27,6 +27,9 @@ One section per version, newest first, written from the commits when the version
 - Undo and redo go on past a change whose copy was deleted.
 - JourneyMap keeps a download's copies when every region was new, so undo can remove them.
 - Shared positions and Copy coordinates never carry a made-up height.
+- A whole-map copy and a download, clear or restore wait for each other, so a copy is always of one moment.
+- While a restore or a whole-map copy holds Xaero's map, starting a download, `/mapexposer` and `download cancel` say so, rather than that a download is running or was stopped.
+- A sea floor download cancelled on purpose (`reload`, saving the settings, leaving) is no longer logged as failed.
 
 **Safer to update**
 - If an update to Xaero's World Map renames something Map Exposer reaches into, the game still starts and only that feature goes.
@@ -35,3 +38,5 @@ One section per version, newest first, written from the commits when the version
 **For developers**
 - GitHub Actions builds both versions and runs the tests on every push; ktlint checks the code.
 - The README's Commands table is checked by a test against the code.
+- Translation keys are named for what each line says; tests keep English out of the code, key names tidy, and decisions from reading a translated line back.
+- Copy commands (BackupCommands), the settings screen's address helpers (ServerFields) and JourneyMap's terrain pictures (TerrainPicture) in files of their own.
