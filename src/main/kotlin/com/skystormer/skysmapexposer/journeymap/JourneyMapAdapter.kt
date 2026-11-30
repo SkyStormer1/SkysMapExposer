@@ -165,11 +165,11 @@ object JourneyMapAdapter : MapAdapter {
 
     override val regionExtension get() = ".png"
 
-    override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapEdits.backupTarget()
+    override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapBackups.backupTarget()
 
-    override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapEdits.backUpWholeMap(done)
+    override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapBackups.backUpWholeMap(done)
 
-    override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview, done: (com.skystormer.skysmapexposer.Backups.Restored?, String?) -> Unit): String? = JourneyMapEdits.restore(preview, done)
+    override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview, done: (com.skystormer.skysmapexposer.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
     override fun clearPreview(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
 
