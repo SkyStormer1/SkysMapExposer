@@ -406,7 +406,7 @@ internal object JourneyMapEdits {
     @Volatile internal var withdrawing = false
 
     private fun begin(name: String, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
-        if (job != null || withdrawing || Backups.restoring) return null
+        if (job != null || withdrawing || Backups.restoring || Backups.copying) return null
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
         Minecraft.getInstance().player ?: return null
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
@@ -423,6 +423,7 @@ internal object JourneyMapEdits {
         job != null -> "Something is already being written into JourneyMap's map"
         withdrawing -> "A restore is still taking its chunks back out of JourneyMap's chunk cache; try again in a moment"
         Backups.restoring -> "A restore is still putting regions back; try again in a moment"
+        Backups.copying -> "A copy of the map is being made; try again in a moment"
         else -> "JourneyMap has no map folder for this world yet"
     }
 

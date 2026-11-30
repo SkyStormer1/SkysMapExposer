@@ -109,6 +109,9 @@ object MapBackup {
 
     private var snapshot: Snapshot? = null
 
+    /** Whether a whole-map copy is waiting for Xaero to save or being written: no download starts meanwhile. */
+    val taking: Boolean get() = snapshot != null
+
     /**
      * Copies every region of the layer on screen (in the Nether usually a cave layer, not the
      * roof), once Xaero has saved what it holds of them in memory. The other layers and the
@@ -117,6 +120,7 @@ object MapBackup {
      */
     fun snapshot(done: (String) -> Unit): String {
         if (snapshot != null) return "A copy of the map is already being taken"
+        if (BlueMapDownload.running) return "Something is being written into your map; wait for it to finish, or cancel it, first"
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         return try {

@@ -132,9 +132,9 @@ object BlueMapDownload {
     @Volatile
     private var job: Job? = null
 
-    /** Whether a download is under way (and has not yet finished, failed or been cancelled), or a restore is putting files back. */
+    /** Whether a download is under way (and has not yet finished, failed or been cancelled), or a restore or a whole-map copy is running. */
     val running: Boolean
-        get() = Backups.restoring || job?.phase?.let { it != Phase.DONE && it != Phase.FAILED && it != Phase.CANCELLED } ?: false
+        get() = Backups.restoring || Backups.copying || MapBackup.taking || job?.phase?.let { it != Phase.DONE && it != Phase.FAILED && it != Phase.CANCELLED } ?: false
 
     /**
      * Starts a download of [area], or of everything BlueMap has when [area] is null, into the

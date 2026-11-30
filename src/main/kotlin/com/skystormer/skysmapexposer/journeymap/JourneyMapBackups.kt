@@ -35,6 +35,7 @@ object JourneyMapBackups {
      * off it. [done] is told the outcome; returns what to say now.
      */
     fun backUpWholeMap(done: (String) -> Unit): String {
+        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return "Wait for what is being written to finish, or cancel it first"
         val target = backupTarget() ?: return "JourneyMap has no map folder for this world yet"
         val root = Backups.backupRoot() ?: return "This server has no folder for copies"
         val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
@@ -60,7 +61,7 @@ object JourneyMapBackups {
      * chunk cache are taken back out. What was done and a note, or why not.
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring) return "Wait for what is being written to finish, or cancel it first"
+        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return "Wait for what is being written to finish, or cancel it first"
         val root = Backups.backupRoot() ?: return "This server has no folder for copies"
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder

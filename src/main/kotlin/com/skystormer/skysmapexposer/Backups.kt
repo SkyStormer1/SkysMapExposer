@@ -181,6 +181,11 @@ object Backups {
         runCatching { noted.write(into) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
     }
 
+    /** Whether a whole map is being copied ([copyInBackground]): nothing writes into a map meanwhile, so the copy is of one moment. */
+    @Volatile
+    var copying = false
+        private set
+
     /**
      * A whole map's copy, made off the game thread so a big map never freezes it, for both maps:
      * [regions] (file names) copied from [from], except those in [pictures], which are written from
@@ -192,6 +197,7 @@ object Backups {
         pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> },
         done: (copied: Int?, error: String?) -> Unit,
     ) {
+        copying = true
         background("SkysMapExposer map copy") {
             val outcome: Pair<Int?, String?> = try {
                 Files.createDirectories(into)
@@ -205,7 +211,7 @@ object Backups {
                 Log.error("Could not copy the map", e)
                 null to Ui.text("skysmapexposer.backup.could_not_copy_map_2")
             }
-            Minecraft.getInstance().execute { done(outcome.first, outcome.second) }
+            Minecraft.getInstance().execute { copying = false; done(outcome.first, outcome.second) }
         }
     }
 
