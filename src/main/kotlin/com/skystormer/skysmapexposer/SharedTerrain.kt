@@ -108,14 +108,12 @@ object SharedTerrain {
      * chunks were left out, anything else to say ([extra]), and a button that opens the folder.
      */
     fun savedMessage(chunks: Int, file: Path, size: Long, oldLeftOut: Int, extra: String = ""): Component {
-        val note = extra + if (oldLeftOut > 0) " ($oldLeftOut chunks from before the season began were left out)" else ""
-        return Component.literal("Saved the terrain of $chunks chunks to §b${file.fileName}§r (${SharedTerrain.size(size)})$note  ")
-            .append(Component.literal("[Open folder]").withStyle { style ->
+        val note = extra + if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.chunks_from_before_season", oldLeftOut) else ""
+        return Component.translatable("skysmapexposer.shared.saved_terrain_chunks_b", chunks, file.fileName, SharedTerrain.size(size), note)
+            .append(Component.translatable("skysmapexposer.shared.open_folder").withStyle { style ->
                 style.withColor(ChatFormatting.GREEN)
                     .withClickEvent(ClickEvent.OpenFile(folder))
-                    .withHoverEvent(HoverEvent.ShowText(Component.literal(
-                        "Opens the shared maps folder. Send the file to whoever you like; they drop it onto their game window to add it."
-                    )))
+                    .withHoverEvent(HoverEvent.ShowText(Component.translatable("skysmapexposer.shared.opens_shared_maps_folder")))
             })
     }
 
@@ -129,7 +127,7 @@ object SharedTerrain {
     fun reply(context: CommandContext<FabricClientCommandSource>, answer: Answer): Int {
         if (!answer.confirm) return Ui.reply(context, answer.text)
         val command = context.input.removePrefix("/").trim() + " confirm"
-        context.source.sendFeedback(Component.literal(answer.text + "  ").append(ChatButton.of("[Save anyway]", "/$command", "Starts saving it")))
+        context.source.sendFeedback(Component.literal(answer.text + "  ").append(ChatButton.of(Ui.text("skysmapexposer.shared.save_anyway"), "/$command", Ui.text("skysmapexposer.shared.starts_saving"))))
         return 1
     }
 
@@ -202,7 +200,7 @@ object SharedTerrain {
         val free = freeSpace() ?: return null
         val needed = estimate(regions)
         if (free >= needed + ROOM_SPARE) return null
-        return "Not enough room on the drive for that: it may need about ${size(needed)}, and ${size(free)} is free"
+        return Ui.text("skysmapexposer.shared.not_enough_room_on", size(needed), size(free))
     }
 
     /**
@@ -211,10 +209,8 @@ object SharedTerrain {
      */
     fun bigWarning(width: Int, height: Int, regions: Int): String? {
         if (width <= WARN_SIDE && height <= WARN_SIDE) return null
-        val free = freeSpace()?.let { ", and ${size(it)} is free" } ?: ""
-        return "That is $width × $height chunks: $regions regions of your map. The file may be about " +
-            "${size(estimate(regions))}$free. Saving takes a while (you can keep playing and stop it from " +
-            "the map's right-click menu), and whoever gets the file needs a version of the mod from 1.10 on."
+        val free = freeSpace()?.let { Ui.text("skysmapexposer.shared.free", size(it)) } ?: ""
+        return Ui.text("skysmapexposer.shared.that_chunks_regions_your", width, height, regions, size(estimate(regions)), free)
     }
 
     /** True once the drive is so full that a save going on should stop rather than fill it. */
@@ -239,7 +235,7 @@ object SharedTerrain {
 
     /** What to say when a save found nothing: all [oldLeftOut] chunks there were old-season, else [none]. */
     fun nothingSaved(oldLeftOut: Int, none: String): String =
-        if (oldLeftOut > 0) "Nothing of your map there to save: all $oldLeftOut chunks you have there are from before the season began" else none
+        if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.nothing_your_map_there", oldLeftOut) else none
 
     /** Starts a terrain file: everything before the regions. */
     fun startFile(out: DataOutputStream, from: String, dimensionId: String, layer: Int, area: ShareFormat.Area) {
@@ -335,7 +331,7 @@ object SharedTerrain {
             read(path)
         } catch (e: Exception) {
             Log.error("Could not open the map file $path", e)
-            player.sendSystemMessage(Component.literal("§7${path.fileName} could not be opened: ${e.message ?: e.javaClass.simpleName}"))
+            player.sendSystemMessage(Component.translatable("skysmapexposer.shared.7_could_not_be", path.fileName, e.message ?: e.javaClass.simpleName))
             return
         }
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
@@ -345,14 +341,14 @@ object SharedTerrain {
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
         player.sendSystemMessage(
-            Component.literal("§b${file.from}§r's terrain: ${file.chunks} chunks of the $name$layer near ${file.area.x}, ${file.area.z}  ")
-                .append(ChatButton.of("[Add to unexplored only]", "/mapexposer shared $id blank", "Only fills chunks you have never mapped."))
+            Component.translatable("skysmapexposer.shared.b_rs_terrain_chunks", file.from, file.chunks, name, layer, file.area.x, file.area.z)
+                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
                 .append(Component.literal(" "))
-                .append(ChatButton.of("[Add all]", "/mapexposer shared $id all", "Also replaces your own map there. Each region is backed up first."))
+                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))
         )
     }
 
-    fun layerName(layer: Int) = if (layer == MapLayers.SURFACE) "the surface" else "cave layer $layer"
+    fun layerName(layer: Int) = if (layer == MapLayers.SURFACE) Ui.text("skysmapexposer.shared.surface") else Ui.text("skysmapexposer.shared.cave_layer", layer)
 
     /** The files in the shared maps folder, newest first, by name. */
     fun list(): List<String> = try {

@@ -40,7 +40,7 @@ import java.time.format.DateTimeFormatter
 object Backups {
 
     val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
-    private val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern(Ui.text("skysmapexposer.backup.yyyy_mm_dd_hh_2"))
 
     /** In each folder of copies: where they came from. */
     const val INFO = "backup.json"
@@ -207,7 +207,7 @@ object Backups {
                 regions.size to null
             } catch (e: Exception) {
                 Log.error("Could not copy the map", e)
-                null to "Could not copy the map; the log says why"
+                null to Ui.text("skysmapexposer.backup.could_not_copy_map_2")
             }
             Minecraft.getInstance().execute { done(outcome.first, outcome.second) }
         }
@@ -220,7 +220,7 @@ object Backups {
             val copy = into.resolve(region)
             Files.copy(source, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
             // A copy that is not the whole file is no backup.
-            if (Files.size(copy) != Files.size(source)) throw IOException("the copy of $region came out a different size")
+            if (Files.size(copy) != Files.size(source)) throw IOException(Ui.text("skysmapexposer.backup.copy_came_out_different", region))
         } else {
             Files.writeString(into.resolve("$region$ABSENT"), "")
         }
@@ -250,8 +250,8 @@ object Backups {
     }
 
     private fun mapName(extension: String?): String = when (extension) {
-        ".zip" -> "Xaero's"
-        ".png" -> "JourneyMap"
+        ".zip" -> Ui.text("skysmapexposer.backup.xaeros")
+        ".png" -> Ui.text("skysmapexposer.backup.journeymap")
         else -> "?"
     }
 
@@ -284,17 +284,16 @@ object Backups {
     fun preview(root: Path, name: String, plain: Boolean, server: String, shown: Target?, nameOf: (String) -> String = { it }): Pair<Preview?, String?> {
         val batch = root.resolve(name)
         // A name is one of ours or it is nothing: no walking out of the folder with it.
-        if (batch.normalize().parent != root.normalize() || !Files.isDirectory(batch)) return null to "No copy called '$name'; /mapexposer backups lists them"
+        if (batch.normalize().parent != root.normalize() || !Files.isDirectory(batch)) return null to Ui.text("skysmapexposer.backup.no_copy_called_mapexposer", name)
         val origin = Origin.read(batch)
         val target = if (origin == null) {
             if (plain) {
-                return null to "The newest copy, $name, is from before Sky's Map Exposer 1.9.2 and does not say which map it came from. " +
-                    "/mapexposer restore $name puts it into the map on screen"
+                return null to Ui.text("skysmapexposer.backup.newest_copy_from_before", name, name)
             }
-            Target(shown?.dimensionId ?: return null to "Open the world map on the map this copy is for first", shown.layer, shown.folder)
+            Target(shown?.dimensionId ?: return null to Ui.text("skysmapexposer.backup.open_world_map_on"), shown.layer, shown.folder)
         } else {
-            if (origin.server != server) return null to "That copy is of another server (${origin.server}); join it there to put it back"
-            if (!Files.isDirectory(origin.folder)) return null to "The map folder that copy came from is gone: ${origin.folder}"
+            if (origin.server != server) return null to Ui.text("skysmapexposer.backup.that_copy_another_server", origin.server)
+            if (!Files.isDirectory(origin.folder)) return null to Ui.text("skysmapexposer.backup.map_folder_that_copy", origin.folder)
             Target(origin.dimensionId, origin.layer, origin.folder)
         }
         val regions = try {
@@ -303,9 +302,9 @@ object Backups {
             }
         } catch (e: Exception) {
             Log.error("Could not read the copy '$name'", e)
-            return null to "Could not read the copy '$name'; the log says why"
+            return null to Ui.text("skysmapexposer.backup.could_not_read_copy_2", name)
         }
-        if (regions.isEmpty()) return null to "The copy '$name' has no regions in it"
+        if (regions.isEmpty()) return null to Ui.text("skysmapexposer.backup.copy_has_no_regions", name)
         if (origin == null) Log.warn("Restoring '{}', which does not say where it came from, into the {}", name, nameOf(target.dimensionId))
         return Preview(name, batch, origin, target, regions) to null
     }
@@ -366,7 +365,7 @@ object Backups {
             Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
                 .write(aside)
         } catch (e: Throwable) {
-            throw IOException("could not copy your map aside before restoring (${e.message}), so nothing was changed", e)
+            throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
         }
         val restored = ArrayList<Pair<Int, Int>>()
         for (entry in preview.regions) {
@@ -393,7 +392,7 @@ object Backups {
     fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             .then(ClientCommands.literal("backup").executes { context ->
-                val adapter = MapMods.adapter ?: return@executes Ui.reply(context, "No map mod")
+                val adapter = MapMods.adapter ?: return@executes Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
                 val now = adapter.backUpWholeMap { done -> Minecraft.getInstance().player?.sendSystemMessage(Component.literal(done)) }
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
             })
@@ -425,15 +424,15 @@ object Backups {
      */
     fun otherMap(preview: Preview, extension: String): String? {
         if (preview.regions.all { it.removeSuffix(ABSENT).endsWith(extension) }) return null
-        val (copyOf, mod) = if (extension == ".zip") "JourneyMap's" to "JourneyMap" else "Xaero's" to "Xaero's World Map"
-        return "That copy is of $copyOf map; put it back with $mod installed"
+        val (copyOf, mod) = if (extension == ".zip") Ui.text("skysmapexposer.backup.journeymaps") to Ui.text("skysmapexposer.backup.journeymap") else Ui.text("skysmapexposer.backup.xaeros") to Ui.text("skysmapexposer.backup.xaeros_world_map")
+        return Ui.text("skysmapexposer.backup.that_copy_map_put", copyOf, mod)
     }
 
     /**
      * The [Undo] button for a job's end message: takes back the last change to the map, which right
      * after a job is that job (the preview names it first), so it can be redone afterwards.
      */
-    fun undoButton(): Component = ChatButton.of("[Undo]", "/mapexposer undo", "Takes this back; /mapexposer redo puts it back again.")
+    fun undoButton(): Component = ChatButton.of(Ui.text("skysmapexposer.backup.undo_2"), "/mapexposer undo", Ui.text("skysmapexposer.backup.takes_this_back_mapexposer"))
 
     /** This map's newest copy: one of the other map's would only be refused. */
     private fun newest(): String? = MapMods.adapter?.regionExtension?.let(::newestOf)
@@ -442,10 +441,10 @@ object Backups {
         val root = backupRoot()
         // A copy with no regions in it has nothing to put back.
         val all = root?.let { r -> names(r).filter { extensionOf(r, it) != null } }.orEmpty()
-        if (root == null || all.isEmpty()) return Ui.reply(context, "No copies of the map yet; /mapexposer backup takes one")
-        context.source.sendFeedback(Component.literal("Copies of the map, newest first:"))
-        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it§7  (${mapName(extensionOf(root, it))})")) }
-        if (all.size > 10) Ui.reply(context, "  §7and ${all.size - 10} more")
+        if (root == null || all.isEmpty()) return Ui.reply(context, Ui.text("skysmapexposer.backup.no_copies_map_yet"))
+        context.source.sendFeedback(Component.translatable("skysmapexposer.backup.copies_map_newest_first"))
+        all.take(10).forEach { context.source.sendFeedback(Component.translatable("skysmapexposer.backup.b_7", it, mapName(extensionOf(root, it)))) }
+        if (all.size > 10) Ui.reply(context, Ui.text("skysmapexposer.backup.7and_more", all.size - 10))
         return 1
     }
 
@@ -455,14 +454,14 @@ object Backups {
      * that does not say where it came from.
      */
     private fun restore(context: CommandContext<FabricClientCommandSource>, name: String?, plain: Boolean, confirmed: Boolean): Int {
-        val adapter = MapMods.adapter ?: return Ui.reply(context, "No map mod")
+        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
         if (name == null) {
-            context.source.sendError(Component.literal("There are no copies to put back"))
+            context.source.sendError(Component.translatable("skysmapexposer.backup.there_are_no_copies"))
             return 0
         }
         val root = backupRoot()
         if (root == null) {
-            context.source.sendError(Component.literal("This server has no folder for copies"))
+            context.source.sendError(Component.translatable("skysmapexposer.backup.this_server_has_no"))
             return 0
         }
         val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
@@ -475,18 +474,17 @@ object Backups {
             return 0
         }
         val target = preview.target
-        val where = (if (target.layer == MapLayers.SURFACE) "" else "cave layer ${target.layer} of ") + "the ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId}"
+        val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_2", target.layer), Ui.dimensionName(target.dimensionId) ?: target.dimensionId)
         val count = preview.regions.size
         if (!confirmed) {
             val notes = buildString {
-                if (preview.origin == null) append(" §eThis copy is from before 1.9.2 and does not say which map it came from; it goes into the map on screen.§r")
+                if (preview.origin == null) append(Ui.text("skysmapexposer.backup.ethis_copy_from_before"))
                 val unsaved = preview.origin?.unsaved?.size ?: 0
-                if (unsaved > 0) append(" §7$unsaved of its regions were copied without the map's newest exploring, which it did not save in time.§r")
+                if (unsaved > 0) append(Ui.text("skysmapexposer.backup.7_its_regions_were", unsaved))
             }
             context.source.sendFeedback(
-                Component.literal("Restore $count region${if (count == 1) "" else "s"} of $where from ${preview.created}? " +
-                    "Your current map of those regions is copied aside first.$notes  ")
-                    .append(ChatButton.of("[Restore]", "/mapexposer restore \"$name\" confirm", "Puts $name back now."))
+                Component.literal(Ui.plural("skysmapexposer.backup.restore_ask", count, where, preview.created, notes))
+                    .append(ChatButton.of(Ui.text("skysmapexposer.backup.restore_2"), "/mapexposer restore \"$name\" confirm", Ui.text("skysmapexposer.backup.puts_back_now", name)))
             )
             return 1
         }
@@ -495,18 +493,18 @@ object Backups {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
             }
-            changed(adapter.regionExtension, "the restore of $name", restored.before)
+            changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.restore_3", name), restored.before)
             context.source.sendFeedback(
-                Component.literal("Put §b${restored.regions.size}§r regions of $where back from §b$name§r.  ")
-                    .append(ChatButton.of("[Undo]", "/mapexposer undo", "Puts back your map as it was just before this restore."))
+                Component.translatable("skysmapexposer.backup.put_b_r_regions", restored.regions.size, where, name)
+                    .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_2"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map")))
             )
-            note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
+            note?.let { context.source.sendFeedback(Component.translatable("skysmapexposer.backup.7", it)) }
         }
         if (refused != null) {
             context.source.sendError(Component.literal(refused))
             return 0
         }
-        context.source.sendFeedback(Component.literal("§7Putting back $count region${if (count == 1) "" else "s"} of $where…"))
+        context.source.sendFeedback(Component.literal(Ui.plural("skysmapexposer.backup.putting_back", count, where)))
         return 1
     }
 
@@ -547,18 +545,18 @@ object Backups {
      * one undone ([UndoHistory.toRedo]): what it would do, with a button; [confirmed], does it.
      */
     private fun undo(context: CommandContext<FabricClientCommandSource>, redo: Boolean, confirmed: Boolean): Int {
-        val adapter = MapMods.adapter ?: return Ui.reply(context, "No map mod")
-        val root = backupRoot() ?: return Ui.reply(context, "This server has no folder for copies")
+        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
+        val root = backupRoot() ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.this_server_has_no"))
         val history = history(root)
         val word = if (redo) "redo" else "undo"
         val step = (if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension))
-            ?: return Ui.reply(context, if (redo) "Nothing to redo" else "Nothing to undo; /mapexposer backups lists the copies to restore by name")
-        val name = (if (redo) step.redo else step.batch) ?: return Ui.reply(context, "Nothing to $word")
+            ?: return Ui.reply(context, if (redo) Ui.text("skysmapexposer.backup.nothing_redo") else Ui.text("skysmapexposer.backup.nothing_undo_mapexposer_backups"))
+        val name = (if (redo) step.redo else step.batch) ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.nothing", word))
         // Its copy deleted by hand: left out, so the changes before it can still be undone.
         if (!hasCopies(root.resolve(name))) {
             history.drop(step)
             save(root, history)
-            context.source.sendError(Component.literal("The copy to $word ${step.what} with is gone, so it is left out; /mapexposer $word again goes on to the change before it"))
+            context.source.sendError(Component.translatable("skysmapexposer.backup.copy_with_gone_so", word, step.what, word))
             return 0
         }
         val (preview, why) = preview(root, name, false, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
@@ -567,14 +565,12 @@ object Backups {
             return 0
         }
         val count = preview.regions.size
-        val one = count == 1
-        val regions = "$count region${if (one) "" else "s"} of the ${Ui.dimensionName(preview.target.dimensionId) ?: preview.target.dimensionId}"
-        val title = word.replaceFirstChar(Char::uppercase)
+        val regions = Ui.plural("skysmapexposer.backup.regions_of", count, Ui.dimensionName(preview.target.dimensionId) ?: preview.target.dimensionId)
+        val title = Ui.text(if (redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")
         if (!confirmed) {
             context.source.sendFeedback(
-                Component.literal("$title ${step.what}? That puts back $regions as ${if (one) "it was" else "they were"} ${if (redo) "after" else "before"} it; " +
-                    "your current map of ${if (one) "it" else "them"} is copied aside first.  ")
-                    .append(ChatButton.of("[$title]", "/mapexposer $word confirm", "$title it now."))
+                Component.literal(Ui.plural(if (redo) "skysmapexposer.backup.redo_ask" else "skysmapexposer.backup.undo_ask", count, title, step.what, regions))
+                    .append(ChatButton.of("[$title]", "/mapexposer $word confirm", Ui.text("skysmapexposer.backup.now", title)))
             )
             return 1
         }
@@ -588,10 +584,10 @@ object Backups {
             save(root, history)
             val other = if (redo) "undo" else "redo"
             context.source.sendFeedback(
-                Component.literal("${if (redo) "Redid" else "Undid"} ${step.what}: put back $regions.  ")
-                    .append(ChatButton.of("[${other.replaceFirstChar(Char::uppercase)}]", "/mapexposer $other", if (redo) "Takes it back again." else "Puts it back again."))
+                Component.literal(Ui.text(if (redo) "skysmapexposer.backup.redid" else "skysmapexposer.backup.undid", step.what, regions))
+                    .append(ChatButton.of("[${Ui.text(if (redo) "skysmapexposer.backup.undo" else "skysmapexposer.backup.redo")}]", "/mapexposer $other", if (redo) Ui.text("skysmapexposer.backup.takes_back_again") else Ui.text("skysmapexposer.backup.puts_back_again")))
             )
-            note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
+            note?.let { context.source.sendFeedback(Component.translatable("skysmapexposer.backup.7", it)) }
         }
         if (refused != null) {
             context.source.sendError(Component.literal(refused))
