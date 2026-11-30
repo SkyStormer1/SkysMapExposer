@@ -311,7 +311,7 @@ object XaeroAdapter : MapAdapter {
         WaypointShare.add(dimension, from, waypoints)
 
     override fun downloadStatus(): String? =
-        if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
+        BlueMapDownload.busyElsewhere() ?: if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
 
     override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 

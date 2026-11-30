@@ -132,9 +132,23 @@ object BlueMapDownload {
     @Volatile
     private var job: Job? = null
 
-    /** Whether a download is under way (and has not yet finished, failed or been cancelled), or a restore or a whole-map copy is running. */
+    /** Whether a job of this file's is under way: it has not yet finished, failed or been cancelled. */
+    private val writing: Boolean
+        get() = job?.phase?.let { it != Phase.DONE && it != Phase.FAILED && it != Phase.CANCELLED } ?: false
+
+    /** Whether a download is under way, or a restore or a whole-map copy is running: nothing else may write into the map. */
     val running: Boolean
-        get() = Backups.restoring || Backups.copying || MapBackup.taking || job?.phase?.let { it != Phase.DONE && it != Phase.FAILED && it != Phase.CANCELLED } ?: false
+        get() = writing || busyElsewhere() != null
+
+    /**
+     * Why nothing may be written into the map when it is a restore or a whole-map copy that holds it,
+     * not a download, so the player is told what is really going on; null otherwise.
+     */
+    fun busyElsewhere(): String? = when {
+        Backups.restoring -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
+        Backups.copying || MapBackup.taking -> Ui.text("skysmapexposer.edit.copy_map_being_made")
+        else -> null
+    }
 
     /**
      * Starts a download of [area], or of everything BlueMap has when [area] is null, into the
@@ -142,7 +156,7 @@ object BlueMapDownload {
      * mapped. Returns what to tell the player.
      */
     fun start(area: BlockArea?, unexploredOnly: Boolean = false): String {
-        if (running) return Ui.text("skysmapexposer.download.download_from_bluemap_already")
+        if (running) return busyElsewhere() ?: Ui.text("skysmapexposer.download.download_from_bluemap_already")
         if (Minecraft.getInstance().hasSingleplayerServer()) return SINGLE_PLAYER
         val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
@@ -204,7 +218,7 @@ object BlueMapDownload {
         summary: ((XaeroWriter.Tally) -> String)?,
     ): String? {
         fun no(why: String): String? = null.also { lastRefusal = why }
-        if (running) return no(Ui.text("skysmapexposer.download.something_already_being_written"))
+        if (running) return no(busyElsewhere() ?: Ui.text("skysmapexposer.download.something_already_being_written"))
         val (shown, why) = XaeroWriter.shown()
         shown ?: return no(why!!)
         val name = Ui.dimensionName(dimensionId) ?: dimensionId
@@ -228,7 +242,7 @@ object BlueMapDownload {
     /** Stops after the region being written, which is finished rather than left half done. */
     fun cancel(): Boolean {
         val current = job ?: return false
-        if (!running) return false
+        if (!writing) return false
         current.cancelled = true
         return true
     }
