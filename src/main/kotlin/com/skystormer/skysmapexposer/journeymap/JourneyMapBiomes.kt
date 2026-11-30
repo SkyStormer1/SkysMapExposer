@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
@@ -395,12 +396,13 @@ internal object JourneyMapBiomes {
                 Log.warn("Could not make the biome tint of {}: {}", square, e.toString())
                 null
             }
-            Minecraft.getInstance().execute {
+            // Put up within the shared per-tick budget, as the terrain pictures are.
+            PictureUploads.add {
                 building.remove(key)
                 // Picks changed or a world left meanwhile: made again from the new ones next tick.
                 if (generation != this.generation || version != BiomePicks.version) {
                     image?.close()
-                    return@execute
+                    return@add
                 }
                 remove(key)
                 shown[key] = Tint(stamp, version, image?.let { RegionPicture.show("biomes", square.x * square.span, square.z * square.span, square.span / square.side, it, ui) })

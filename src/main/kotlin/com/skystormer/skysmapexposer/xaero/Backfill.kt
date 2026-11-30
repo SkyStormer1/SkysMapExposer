@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
@@ -118,7 +119,7 @@ object Backfill {
         minZ: Double,
         maxZ: Double,
         wantedFactor: Int,
-        budget: Budget,
+        budget: FrameBudget,
         /** The world map, not the minimap: it asks for the sea floor ([SeaFloor]) if that is switched on, drawn close up and downloaded ahead further out. */
         seaFloor: Boolean = false,
     ): Plan? {
@@ -215,7 +216,7 @@ object Backfill {
      */
     private fun standIn(
         fine: TileStore.Tile, originX: Int, originZ: Int, target: Target, mapProcessor: MapProcessor,
-        budget: Budget, pieces: MutableList<Piece>, loading: MutableList<Int>,
+        budget: FrameBudget, pieces: MutableList<Piece>, loading: MutableList<Int>,
     ): Boolean {
         val session = target.session
         val layout = target.layout
@@ -277,41 +278,6 @@ object Backfill {
         }
         return rectanglesOf(originX, originZ, tileSize, coarse.contentMinute, 0, ::wanted) { x, z ->
             coarse.hasDataAt(Math.floorDiv(x - coarseX, blocksPerPixel), Math.floorDiv(z - coarseZ, blocksPerPixel))
-        }
-    }
-
-    /**
-     * The game-thread time one frame of a map may spend on texture uploads and mask builds, as
-     * JourneyMap's terrain has its slice: once [sliceNanos] have gone by since it was made the rest
-     * wait for the next frame, though at least one of each goes in so a slow game still fills in.
-     * Never more than [maxUploads] and [maxMasks] a frame, since an upload's cost on the graphics
-     * card comes later than the call that starts it.
-     */
-    class Budget(
-        private val sliceNanos: Long = WORLD_MAP_SLICE_NS,
-        private val maxUploads: Int = 8,
-        private val maxMasks: Int = 8,
-        private val clock: () -> Long = System::nanoTime,
-    ) {
-        private val started = clock()
-        var uploads = 0
-            private set
-        var masks = 0
-            private set
-
-        private fun inTime() = clock() - started < sliceNanos
-
-        /** Whether one more texture may go up this frame; counts it if so. */
-        fun upload(): Boolean = (uploads < maxUploads && (uploads == 0 || inTime())).also { if (it) uploads++ }
-
-        /** Whether one more mask may be built this frame; counts it if so. */
-        fun mask(): Boolean = (masks < maxMasks && (masks == 0 || inTime())).also { if (it) masks++ }
-
-        companion object {
-            /** The world map: as long as JourneyMap's terrain gets. */
-            const val WORLD_MAP_SLICE_NS = 4_000_000L
-            /** The minimap is drawn all through play, so it gets less. */
-            const val MINIMAP_SLICE_NS = 1_000_000L
         }
     }
 

@@ -391,28 +391,42 @@ class TileCacheTest {
     fun `a map frame uploads and builds masks until its time is up, at least one of each`() {
         var clock = 0L
         // Each upload or mask takes 1.5 ms: three fit in the world map's 4 ms.
-        val world = Backfill.Budget(clock = { clock })
+        val world = FrameBudget(clock = { clock })
         var uploads = 0
         while (world.upload()) { uploads++; clock += 1_500_000L }
         assertEquals(3, uploads)
         clock = 0L
-        val worldMasks = Backfill.Budget(clock = { clock })
+        val worldMasks = FrameBudget(clock = { clock })
         var masks = 0
         while (worldMasks.mask()) { masks++; clock += 1_500_000L }
         assertEquals(3, masks)
 
         // However slow, one of each still goes in, so a struggling game still fills in.
         clock = 0L
-        val slow = Backfill.Budget(Backfill.Budget.MINIMAP_SLICE_NS, clock = { clock })
+        val slow = FrameBudget(FrameBudget.MINIMAP_SLICE_NS, clock = { clock })
         assertTrue(slow.upload()); clock += 50_000_000L
         assertFalse(slow.upload())
         assertTrue(slow.mask())
         assertFalse(slow.mask())
 
         // Quick ones stop at the most allowed, however much time is left.
-        val quick = Backfill.Budget(maxUploads = 4, maxMasks = 2, clock = { 0L })
+        val quick = FrameBudget(maxUploads = 4, maxMasks = 2, clock = { 0L })
         assertEquals(4, generateSequence { quick.upload().takeIf { it } }.count())
         assertEquals(2, generateSequence { quick.mask().takeIf { it } }.count())
+    }
+
+    @Test
+    fun `JourneyMap's finished pictures go up a few a tick, within the frame budget`() {
+        var done = 0
+        repeat(20) { PictureUploads.add { done++ } }
+        PictureUploads.tick(FrameBudget(maxUploads = 8, clock = { 0L }))
+        assertEquals(8, done, "at most eight in one tick")
+        var clock = 0L
+        // Each takes 3 ms: two fit in the 4 ms of a tick.
+        PictureUploads.tick(FrameBudget(clock = { clock.also { clock += 3_000_000L } }))
+        assertEquals(10, done)
+        repeat(5) { PictureUploads.tick() }
+        assertEquals(20, done, "the rest go up over the next ticks")
     }
 
     @Test

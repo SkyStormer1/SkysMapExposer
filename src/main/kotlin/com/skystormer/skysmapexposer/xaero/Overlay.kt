@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Markers
@@ -73,7 +74,7 @@ object Overlay {
                 if (debug) Minecraft.getInstance().player?.sendSystemMessage(Component.literal("§7Wrote what Xaero has of each region in view to the log"))
             }
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
-            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, Backfill.Budget(), seaFloor = true)
+            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true)
                 ?: return standDown("too-far", "Zoomed out too far to cover with BlueMap")
 
             var renderer: MultiTextureRenderTypeRenderer? = null

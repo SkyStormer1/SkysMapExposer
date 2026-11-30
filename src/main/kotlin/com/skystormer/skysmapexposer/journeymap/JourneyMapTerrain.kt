@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
@@ -631,7 +632,7 @@ internal object JourneyMapTerrain {
             Log.warn("Could not build BlueMap's picture at {}, {} for JourneyMap: {}", square.westX, square.northZ, e.toString())
             return
         }
-        Minecraft.getInstance().execute { show(square, image, scale, job.generation, made) }
+        PictureUploads.add { show(square, image, scale, job.generation, made) }
     }
 
     /** Whether [tile] (finest or coarsest) has anything at block ([x], [z]). */

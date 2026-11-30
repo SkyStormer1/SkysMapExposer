@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.HookErrors
 //? if >=26.3 {
 import com.mojang.renderpearl.api.textures.GpuTextureView
@@ -61,7 +62,7 @@ object MinimapOverlay {
             val target = Backfill.target(mapProcessor) { _, _ -> } ?: return
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
 
-            val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, Backfill.Budget(Backfill.Budget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))
+            val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, FrameBudget(FrameBudget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))
                 ?: return
 
             var renderer: MultiTextureRenderTypeRenderer? = null

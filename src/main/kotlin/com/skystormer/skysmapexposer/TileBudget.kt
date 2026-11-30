@@ -57,7 +57,7 @@ object Eviction {
  * frame limit, so a game capped at 30 fps, or slowed while you are away, is not counted as busy)
  * and keeps a rolling average: while that is over [SLOW_NANOS], background work is paused
  * ([paused]). With little Java heap left ([LOW_HEAP]), the memory budget is halved ([budgetBytes]).
- * What the maps do inside a frame has a time limit of its own (`Backfill.Budget`).
+ * What the maps do inside a frame has a time limit of its own ([FrameBudget]).
  */
 class FramePacer(
     /** How long the last frame took to work out, in nanoseconds. */
