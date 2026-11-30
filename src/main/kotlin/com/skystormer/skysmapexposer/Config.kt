@@ -138,10 +138,14 @@ object Config {
      * [FAR_ONLY] leaves the ones your game has loaded to the radar. Turn that off with [ALWAYS] if
      * you have Xaero's player radar switched off.
      */
-    enum class MinimapPlayers(val label: String) {
-        OFF(Ui.text("skysmapexposer.err.no_players")),
-        FAR_ONLY(Ui.text("skysmapexposer.err.players_out_range")),
-        ALWAYS(Ui.text("skysmapexposer.err.all_players")),
+    enum class MinimapPlayers(private val key: String) {
+        OFF("skysmapexposer.err.no_players"),
+        FAR_ONLY("skysmapexposer.err.players_out_range"),
+        ALWAYS("skysmapexposer.err.all_players"),
+        ;
+
+        /** Looked up each time it is shown, as the enum is made before the game's language is loaded. */
+        val label: String get() = Ui.text(key)
     }
 
     /**

@@ -110,7 +110,7 @@ object ChatShare {
         val source = ShareFormat.WaypointSource(ShareFormat.packWaypoints(header, waypoints), waypoints.size)
         val lines = waypoints.takeIf { it.size <= MAX_PLAIN }?.map { ChatCoords.xaeroLine(dimensionId, it) }
         outgoing = Outgoing(name, source, lines)
-        return Ui.text("skysmapexposer.chat.sharing_with", source.label, name)
+        return Ui.text("skysmapexposer.chat.sharing_with", source.shown, name)
     }
 
     /**
@@ -254,7 +254,7 @@ object ChatShare {
             when (val step = source.next()) {
                 is Step.Waiting -> {}
                 is Step.Failed -> stop(Ui.text("skysmapexposer.chat.sharing_stopped", step.message))
-                is Step.Done -> stop(Ui.text("skysmapexposer.chat.shared_with_in_messages", source.count, source.label, out.to, out.sent))
+                is Step.Done -> stop(Ui.text("skysmapexposer.chat.shared_with_in_messages", source.count, source.shown, out.to, out.sent))
                 is Step.Ready -> {
                     val parts = ShareInbox.messages(out.to, step.bytes, ThreadLocalRandom.current().nextInt(1 shl (2 * ChatChars.BITS)))
                     if (parts.isEmpty()) return stop(Ui.text("skysmapexposer.chat.batch_would_take_more", MAX_MESSAGES))
@@ -272,7 +272,7 @@ object ChatShare {
         out.sent++
         if (out.next < messages.size) {
             if (minecraft.gui.screen() == null || out.next % 4 == 0) {
-                Ui.say(Ui.text("skysmapexposer.chat.sharing_with_message", source.label, out.to, out.next, messages.size))
+                Ui.say(Ui.text("skysmapexposer.chat.sharing_with_message", source.shown, out.to, out.next, messages.size))
             }
             return
         }

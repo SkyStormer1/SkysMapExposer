@@ -76,7 +76,7 @@ object TerrainFill {
     ) {
         @Volatile var cancelled = false
         @Volatile var finished = false
-        @Volatile var message = "Starting…"
+        @Volatile var message = Ui.text("skysmapexposer.fill.starting")
         // Every target listed from the start, so one getting nothing shows as 0.
         val sent = LinkedHashMap<String, Int>().also { map -> targets.forEach { map[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
@@ -187,7 +187,7 @@ object TerrainFill {
     }
 
     private fun estimate(session: Session, map: String, x: Int, z: Int, blocks: Int, averageBytes: Long, chosen: List<String>): Estimate {
-        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(" and "))
+        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
         val layout = try {
             session.blueMap.hiresLayout(map)
         } catch (e: Exception) {

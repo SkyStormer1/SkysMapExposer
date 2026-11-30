@@ -112,6 +112,7 @@ object TerrainFormat {
     ) : Source {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
         override val label = "terrain"
+        override val shown get() = Ui.text("skysmapexposer.chat.share_terrain")
         override val batches get() = parts.size
         override var count = 0
         var skippedRegions = 0
