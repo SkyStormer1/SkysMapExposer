@@ -37,6 +37,41 @@ object TileCache {
         return Size(bytes, tiles)
     }
 
+    /**
+     * Keeps [folder] within [capBytes]: when it holds more, the tiles changed longest ago go (each
+     * tile's files together) until it is under nine tenths of it, so it is not trimmed again at
+     * once. How many tiles went. A tile that went is simply downloaded again if it is wanted.
+     */
+    fun cap(folder: Path, capBytes: Long): Int {
+        class Group(var bytes: Long = 0, var at: Long = 0, val files: MutableList<Path> = ArrayList(2))
+        val groups = HashMap<Path, Group>()
+        var total = 0L
+        if (!Files.isDirectory(folder)) return 0
+        Files.walkFileTree(folder, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val name = file.fileName.toString()
+                val stem = file.resolveSibling(name.substringBeforeLast('.'))
+                val group = groups.getOrPut(stem) { Group() }
+                group.bytes += attrs.size()
+                group.at = maxOf(group.at, attrs.lastModifiedTime().toMillis())
+                group.files.add(file)
+                total += attrs.size()
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
+        })
+        if (total <= capBytes) return 0
+        var dropped = 0
+        for (group in groups.values.sortedBy { it.at }) {
+            if (total < capBytes / 10 * 9) break
+            group.files.forEach { runCatching { Files.deleteIfExists(it) } }
+            total -= group.bytes
+            dropped++
+        }
+        return dropped
+    }
+
     /** Every server's tile cache under [root] (`skysmapexposer/`) together. */
     fun measureAll(root: Path): Size {
         if (!Files.isDirectory(root)) return Size(0, 0)

@@ -416,6 +416,26 @@ class TileCacheTest {
     }
 
     @Test
+    fun `over its cap, the tile cache lets go of the tiles changed longest ago, each tile's files together`(@TempDir folder: Path) {
+        val base = folder.resolve("world/1")
+        Files.createDirectories(base)
+        // Ten tiles of 1,000 bytes each (picture and note), tile 0 the oldest.
+        for (i in 0 until 10) {
+            for ((ext, size) in listOf("smet" to 900, "meta" to 100)) {
+                val file = base.resolve("${i}_0.$ext")
+                Files.write(file, ByteArray(size))
+                Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1_000_000L + i * 1000L))
+            }
+        }
+        assertEquals(0, TileCache.cap(folder, 20_000), "under the cap, nothing goes")
+        val dropped = TileCache.cap(folder, 6_000)
+        // Down to under nine tenths of 6,000 bytes: five tiles left.
+        assertEquals(5, dropped)
+        for (i in 0 until 5) assertFalse(Files.exists(base.resolve("${i}_0.smet")) || Files.exists(base.resolve("${i}_0.meta")), "old tile $i gone whole")
+        for (i in 5 until 10) assertTrue(Files.exists(base.resolve("${i}_0.smet")) && Files.exists(base.resolve("${i}_0.meta")), "newer tile $i kept")
+    }
+
+    @Test
     fun `JourneyMap's finished pictures go up a few a tick, within the frame budget`() {
         var done = 0
         repeat(20) { PictureUploads.add { done++ } }

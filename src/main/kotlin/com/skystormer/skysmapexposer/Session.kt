@@ -46,6 +46,11 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             try {
                 val size = TileCache.tidy(folder.resolve("tiles"))
                 Log.info("Tile cache for {}: {}", server.addresses.first(), size)
+                val capBytes = Config.tileCacheMb * 1024L * 1024L
+                if (capBytes > 0 && size.bytes > capBytes) {
+                    val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
+                    Log.info("Tile cache for {} was over its {} MB: the {} tiles changed longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
+                }
             } catch (e: Exception) {
                 Log.warn("Could not look over the tile cache for {}: {}", server.addresses.first(), e.toString())
             }

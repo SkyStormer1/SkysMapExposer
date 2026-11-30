@@ -73,6 +73,7 @@ class ConfigFileTest {
           "fullDownloadHours": 168,
           "markerRefreshSeconds": 60,
           "textureBudgetMb": 512,
+          "tileCacheMb": 4096,
           "prepareMap": false,
           "caveNotice": false,
           "seaFloorHires": true,

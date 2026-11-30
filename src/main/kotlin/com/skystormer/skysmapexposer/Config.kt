@@ -249,6 +249,9 @@ object Config {
     /** Video memory the BlueMap tiles may hold, in MB; tiles on screen are drawn coarser rather than dropped when over it. */
     var textureBudgetMb by int(256, 32, 8192)
 
+    /** Disk space one server's tile cache may use, in MB; past it, the tiles changed longest ago go when you join (0: no limit). */
+    var tileCacheMb by int(2048, 0)
+
     /** Whether every tile BlueMap has is downloaded and made ready in the background after joining ([MapPrep]), and how many a second at most. */
     var prepareMap by bool(true)
     var prepareTilesPerSecond by int(4, 1, 50)
