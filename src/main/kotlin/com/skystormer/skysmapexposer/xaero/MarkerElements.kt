@@ -44,8 +44,11 @@ object MarkerElements {
         /** Players' and pings' heads, or BlueMap's markers: the two are separate renderers, so the heads can go on top. */
         val players: Boolean,
     ) {
+        /** What this frame draws; [Provider.end] empties it, and [Provider.begin] sets it again from [filtered]. */
         var pins: List<Markers.Pin> = emptyList()
-        /** The list [pins] was filtered from, so it is filtered again only when that changes, not every frame. */
+        /** This renderer's share of [pinsFrom], kept across frames so it is filtered only when that changes. */
+        var filtered: List<Markers.Pin> = emptyList()
+        /** The list [filtered] was made from. */
         var pinsFrom: List<Markers.Pin>? = null
         var next = 0
         var iconRenderer: MultiTextureRenderTypeRenderer? = null
@@ -65,15 +68,16 @@ object MarkerElements {
     class Provider : ElementRenderProvider<Markers.Pin, Context>() {
         override fun begin(location: ElementRenderLocation, context: Context) {
             if (location != ElementRenderLocation.WORLD_MAP) {
-                context.pins = emptyList()
+                context.filtered = emptyList()
                 context.pinsFrom = null
             } else {
                 val all = pinsForWorldMap()
                 if (all !== context.pinsFrom) {
-                    context.pins = all.filter { (it !is Markers.Point) == context.players }
+                    context.filtered = all.filter { (it !is Markers.Point) == context.players }
                     context.pinsFrom = all
                 }
             }
+            context.pins = context.filtered
             context.next = 0
         }
 
