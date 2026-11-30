@@ -254,7 +254,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val columns = try {
                 fetch(hires)
             } catch (e: Exception) {
-                if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
+                // not a failure, so it neither warns nor uses up one of the few failures that are logged.
+                val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
+                if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 null
             }
             for (build in waiting) {
