@@ -67,15 +67,16 @@ internal object JourneyMapEdits {
     /** What the writer thread did with an [Edit]: the pixels written, or null if nothing changed or it failed. */
     private class Written(val edit: Edit, val pixels: IntArray?, val unreadable: Boolean = false)
 
-    /** [what] is "Download", "Clear" or "Adding Sam's map", which the title is made from. [label] names its batch of copies. */
-    private class Job(val what: String, val session: Session?, dimension: String, val folder: Path, val backups: Path, val label: String) : RegionJob<Edit>(
-        if (what.startsWith(Ui.text("skysmapexposer.edit.adding_prefix"))) Ui.text("skysmapexposer.edit.journeymaps_map", what) else Ui.text("skysmapexposer.edit.journeymaps_map_2", what), dimension, QUEUE,
+    /** [title] is the whole line, such as "Download of JourneyMap's map", so it reads well in any language. [label] names its batch of copies. */
+    private class Job(title: String, val session: Session?, dimension: String, val folder: Path, val backups: Path, val label: String) : RegionJob<Edit>(
+        title, dimension, QUEUE,
     ) {
         /**
          * Its own connection to BlueMap, as Xaero's download has: the session's is closed and replaced
          * whenever the settings are saved (or `reload`, `season set`), which would stop it part way.
          */
-        val blueMap: BlueMap? by lazy { session?.let { BlueMap(it.server.url) } }
+        val openedBlueMap = lazy { session?.let { BlueMap(it.server.url) } }
+        val blueMap: BlueMap? by openedBlueMap
         /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
         var cache: JourneyMapCacheWrites.Batch? = null
         var changed = 0
@@ -115,7 +116,7 @@ internal object JourneyMapEdits {
         if (SeaFloor.hasCeiling(dimension) && session.view(mapId) != MapLayers.View.ROOF) {
             return Ui.text("skysmapexposer.edit.bluemaps_map_here_shows")
         }
-        val job = begin(Ui.text("skysmapexposer.edit.download"), session, dimension, keepInCache = true) ?: return busyOrMissing()
+        val job = begin(Ui.text("skysmapexposer.edit.title_download"), session, dimension, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(dimension)
         val registries = Minecraft.getInstance().level!!.registryAccess()
         val blocks = area?.let(BlockArea::ofChunks)
@@ -276,7 +277,7 @@ internal object JourneyMapEdits {
         if (file.layer != MapLayers.SURFACE) {
             return Ui.text("skysmapexposer.edit.this_map_journeymaps_day", SharedTerrain.layerName(file.layer), name)
         }
-        val job = begin(Ui.text("skysmapexposer.edit.adding_map", file.from), Session.current, file.dimensionId, keepInCache = true) ?: return busyOrMissing()
+        val job = begin(Ui.text("skysmapexposer.edit.title_adding", file.from), Session.current, file.dimensionId, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { day -> MapAge.of(file.dimensionId) { x, z -> JourneyMapFiles.regionFile(day, x, z) } } else null
         find(job, "SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
@@ -352,7 +353,7 @@ internal object JourneyMapEdits {
         }
         if (regions.isEmpty()) return rule.nothing
         val session = Session.current ?: return Ui.text("skysmapexposer.edit.this_server_has_no")
-        val job = begin(Ui.text("skysmapexposer.edit.clear_2"), session, dimension) ?: return busyOrMissing()
+        val job = begin(Ui.text("skysmapexposer.edit.title_clear"), session, dimension) ?: return busyOrMissing()
         find(job, "SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return Ui.text("skysmapexposer.edit.clearing_from_journeymaps_map", rule.what)
     }
@@ -404,7 +405,7 @@ internal object JourneyMapEdits {
     /** While a restore takes its chunks back out of JourneyMap's chunk cache ([JourneyMapBackups]): no edit starts. */
     @Volatile internal var withdrawing = false
 
-    private fun begin(name: String, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
+    private fun begin(title: String, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
         if (job != null || withdrawing || Backups.restoring || Backups.copying) return null
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
         Minecraft.getInstance().player ?: return null
@@ -412,7 +413,7 @@ internal object JourneyMapEdits {
         Backups.forget()
         val label = Backups.label(Ui.dimensionName(dimension) ?: dimension, MapLayers.SURFACE)
         val backups = Backups.batchFolder(label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server())) ?: return null
-        val started = Job(name, session, dimension, folder, backups, label)
+        val started = Job(title, session, dimension, folder, backups, label)
         if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(backups))
         job = started
         return started
@@ -431,7 +432,7 @@ internal object JourneyMapEdits {
 
     /** Closes [job]'s own connection to BlueMap, if it opened one. */
     private fun closeBlueMap(job: Job) {
-        if (job.session != null && job.what == Ui.text("skysmapexposer.edit.download")) runCatching { job.blueMap?.close() }
+        if (job.openedBlueMap.isInitialized()) runCatching { job.blueMap?.close() }
     }
 
     /** Hands [edit] to the client thread; false once cancelled. */
@@ -450,7 +451,7 @@ internal object JourneyMapEdits {
     fun status(): String? {
         val running = job ?: return null
         val waitingNote = if (running.waiting.isNotEmpty()) Ui.text("skysmapexposer.edit.waiting_for_journeymap_let", running.waiting.size) else ""
-        return if (running.finding) Ui.text("skysmapexposer.edit.finding_regions", running.what)
+        return if (running.finding) Ui.text("skysmapexposer.edit.finding_regions", running.title)
         else Ui.text("skysmapexposer.edit.regions_changed", running.title, running.done.get(), running.total, running.changed, waitingNote)
     }
 

@@ -144,13 +144,13 @@ object AutoTest {
                     val (x, y, z) = parts.take(3).map { it.toInt() }
                     val name = parts.getOrElse(3) { "Test" }
                     val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
-                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(dimension, "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0))))
+                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(dimension, "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0)))?.said)
                 }
                 "waypointin" -> {
                     val parts = rest.split(' ', limit = 5)
                     val (x, y, z) = parts.subList(1, 4).map { it.toInt() }
                     val name = parts.getOrElse(4) { "Test" }
-                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(parts[0], "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0))))
+                    Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(parts[0], "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0)))?.said)
                 }
                 "jmtype" -> {
                     // JourneyMap's full-screen map to Day, Night, Topo or Biome, through its API (found by name, so no JourneyMap is needed to build this).

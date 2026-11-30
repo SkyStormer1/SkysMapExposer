@@ -370,6 +370,6 @@ object ChatShare {
     /** Adds shared waypoints [id] to yours. Returns what to tell the player. */
     fun addWaypoints(id: Int): String {
         val shared = receivedWaypoints[id] ?: return Ui.text("skysmapexposer.chat.those_shared_waypoints_are")
-        return MapMods.adapter?.addWaypoints(shared.dimensionId, shared.from, shared.waypoints) ?: Ui.text("skysmapexposer.chat.adding_waypoints_needs_map")
+        return MapMods.adapter?.addWaypoints(shared.dimensionId, shared.from, shared.waypoints)?.said ?: Ui.text("skysmapexposer.chat.adding_waypoints_needs_map")
     }
 }

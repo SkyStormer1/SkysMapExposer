@@ -71,9 +71,15 @@ interface MapAdapter {
     /** Your waypoints of [dimension] (the one you are in when null), to share; null with none to read. */
     fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = null
 
-    /** Adds waypoints [from] someone else to [dimension]; what to tell you. */
-    fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
-        Ui.text("skysmapexposer.chat.this_map_cant_take")
+    /**
+     * What adding waypoints did: the line to tell you ([said]) and how many went in ([added]; 0 when
+     * you had them all, null when none could be added), so a caller never has to read the line.
+     */
+    class WaypointsAdded(val said: String, val added: Int? = null)
+
+    /** Adds waypoints [from] someone else to [dimension]. */
+    fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): WaypointsAdded =
+        WaypointsAdded(Ui.text("skysmapexposer.chat.this_map_cant_take"))
 
     /**
      * Adds shared terrain file [file] (opened as [id]) to this map; with [unexploredOnly], only where

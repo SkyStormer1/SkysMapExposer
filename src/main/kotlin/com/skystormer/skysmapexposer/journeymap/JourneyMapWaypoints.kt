@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.journeymap
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.ShareFormat
 import com.skystormer.skysmapexposer.ShareableWaypoint
@@ -45,19 +46,23 @@ internal object JourneyMapWaypoints {
     }
 
     /** Waypoints [from] someone else, added to [dimension]'s, leaving out any you already have (same name and place). */
-    fun addShared(api: IClientAPI, dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
-        guard(Ui.text("skysmapexposer.jm.add_waypoints", from)) {
+    fun addShared(api: IClientAPI, dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded {
+        var count: Int? = null
+        val said = guard(Ui.text("skysmapexposer.jm.add_waypoints", from)) {
             var added = 0
             for (w in waypoints) {
                 if (has(api, dimension, w.name, w.x, w.z)) continue
                 add(api, dimension, w.name, w.x, w.y, w.z, WaypointRules.RGB[w.color.coerceIn(0, WaypointRules.RGB.lastIndex)], temporary = false)
                 added++
             }
+            count = added
             val name = Ui.dimensionName(dimension) ?: dimension
             if (added == 0) Ui.text("skysmapexposer.jm.you_already_have_all", waypoints.size, from)
             else Ui.text("skysmapexposer.jm.added_waypoints_group", added, from, name, GROUP) +
                 (waypoints.size - added).let { if (it > 0) Ui.text("skysmapexposer.jm.you_already_had", it) else "" }
         }
+        return MapAdapter.WaypointsAdded(said, count)
+    }
 
     /**
      * A temporary waypoint at block ([x], [z])'s counterpart in the other dimension, an eighth as far

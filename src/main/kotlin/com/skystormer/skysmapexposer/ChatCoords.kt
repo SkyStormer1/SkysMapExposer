@@ -151,13 +151,10 @@ object ChatCoords {
         }
         val name = position.name ?: "${position.x}, ${position.z}"
         val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y, position.z, true, 0)
-        val said = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
+        val result = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
         val where = Ui.dimensionName(position.dimension) ?: position.dimension
-        return when {
-            said.startsWith(Ui.text("skysmapexposer.chat.added_prefix")) -> Ui.text("skysmapexposer.chat.saved_as_waypoint_in", name, where)
-            said.startsWith(Ui.text("skysmapexposer.chat.already_prefix")) -> Ui.text("skysmapexposer.chat.you_already_have_as", name, where)
-            else -> said
-        }
+        val added = result.added ?: return result.said
+        return if (added > 0) Ui.text("skysmapexposer.chat.saved_as_waypoint_in", name, where) else Ui.text("skysmapexposer.chat.you_already_have_as", name, where)
     }
 
     /**

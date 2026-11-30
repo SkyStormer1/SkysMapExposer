@@ -307,7 +307,7 @@ object XaeroAdapter : MapAdapter {
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? =
         if (!Waypoints.available()) null else WaypointShare.mine(dimension)
 
-    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): String =
+    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         WaypointShare.add(dimension, from, waypoints)
 
     override fun downloadStatus(): String? =
