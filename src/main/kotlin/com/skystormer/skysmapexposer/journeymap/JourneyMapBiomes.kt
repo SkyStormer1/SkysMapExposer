@@ -420,7 +420,17 @@ internal object JourneyMapBiomes {
         val perPixel = square.span / side
         val sliceY = sliceY(square.layer)
         val colourOf = HashMap<Grid, IntArray>()
-        fun gridOfCell(cellX: Int, cellZ: Int): Grid? = near[packXZ(Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS))]
+        // Neighbouring pixels nearly always share a grid: the last one is kept rather than looked up again.
+        var lastKey = Long.MIN_VALUE
+        var lastGrid: Grid? = null
+        fun gridOfCell(cellX: Int, cellZ: Int): Grid? {
+            val key = packXZ(Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS))
+            if (key != lastKey) {
+                lastKey = key
+                lastGrid = near[key]
+            }
+            return lastGrid
+        }
         val image = NativeImage(side, side, true)
         var any = false
         for (pz in 0 until side) for (px in 0 until side) {

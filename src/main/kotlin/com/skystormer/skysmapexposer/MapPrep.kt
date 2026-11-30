@@ -65,6 +65,7 @@ object MapPrep {
 
     /** Starts (again) for [session], the map of [here] first. Returns what to tell the player. */
     fun start(session: Session, here: String?): String {
+        statusAt = 0L
         if (running) return "The map is already being prepared"
         if (MapMods.adapter == null) return "Preparing the map needs a map mod to draw it on"
         val dimensions = listOfNotNull(here) + session.server.maps.keys.filter { it != here }
@@ -79,6 +80,7 @@ object MapPrep {
 
     /** Stops it; the tiles done so far stay on disk. */
     fun cancel(): Boolean {
+        statusAt = 0L
         val current = job ?: return false
         if (current.ended != null) return false
         current.cancelled = true
@@ -91,6 +93,7 @@ object MapPrep {
      * with the new session.
      */
     fun forget(resume: Boolean = false) {
+        statusAt = 0L
         this.resume = resume && running
         job?.cancelled = true
         job = null
@@ -103,7 +106,19 @@ object MapPrep {
      * One line on how it is going, e.g. "Preparing map 'world': 1,240 / 3,180 tiles (39%)", or
      * null when there is nothing to say. "Map ready" shows for a few seconds at the end.
      */
+    private var statusAt = 0L
+    private var statusLine: String? = null
+
+    /** The line for the map's status bar, worked out at most once a second, as it is asked for every frame. */
     fun status(): String? {
+        val now = System.currentTimeMillis()
+        if (now - statusAt < STATUS_EVERY_MS) return statusLine
+        statusAt = now
+        statusLine = makeStatus()
+        return statusLine
+    }
+
+    private fun makeStatus(): String? {
         val current = job ?: return null
         current.ended?.let { ended ->
             return if (System.currentTimeMillis() - current.endedAt < SHOWN_AFTER) ended else null
@@ -188,4 +203,5 @@ object MapPrep {
             { (x, z) -> (x - middleX).toLong() * (x - middleX) + (z - middleZ).toLong() * (z - middleZ) }))
 
     private const val SHOWN_AFTER = 10_000L
+    private const val STATUS_EVERY_MS = 1_000L
 }
