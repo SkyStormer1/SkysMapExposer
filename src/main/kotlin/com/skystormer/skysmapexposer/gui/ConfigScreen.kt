@@ -70,13 +70,22 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         )
     }.toMutableList()
 
-    private enum class Page(val title: String) { MAP(Ui.text("skysmapexposer.settings.map")), SERVER(Ui.text("skysmapexposer.settings.server")), TILES(Ui.text("skysmapexposer.settings.tiles")), EXPERIMENTAL(Ui.text("skysmapexposer.settings.experimental")) }
+    /** The tabs, their titles looked up when shown so they follow the game's language. */
+    private enum class Page(private val key: String) {
+        MAP("skysmapexposer.settings.map"),
+        SERVER("skysmapexposer.settings.server"),
+        TILES("skysmapexposer.settings.tiles"),
+        EXPERIMENTAL("skysmapexposer.settings.experimental"),
+        ;
+
+        val title: String get() = Ui.text(key)
+    }
 
     private var page = Page.MAP
     /** The settings as changed here, put into effect by Done. */
     private val edits = Config.edits()
     /** Typed as text, so a half-typed number is kept until Done checks it. */
-    private var staleDays = formatDays(Config.staleDays)
+    private var staleDays = ServerFields.formatDays(Config.staleDays)
     private var message: Component = Component.literal((Session.current?.let { MapExposerClient.textureMemory(it) + ". " } ?: "") + (MapMods.adapter?.summary() ?: ""))
     private var selected: Int = pickInitialServer() // after message, which it may replace
 
@@ -113,7 +122,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         val here = connectedAddress
         if (here != null) {
             val wanted = Config.normalise(here)
-            val index = drafts.indexOfFirst { draft -> splitAddresses(draft.addresses).any { Config.normalise(it) == wanted } }
+            val index = drafts.indexOfFirst { draft -> ServerFields.splitAddresses(draft.addresses).any { Config.normalise(it) == wanted } }
             if (index >= 0) return index
             drafts.add(newDraft(here))
             message = Component.translatable("skysmapexposer.settings.not_set_up_yet", here)
@@ -134,7 +143,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Config::minimapMarkerScale, Config::otherDimensionCoords, Config::otherDimensionArrow, Config::minimapBiomes, Config::pings,
             Config::matchWaypointsToDimension, Config::guessBiomes,
         )
-        staleDays = formatDays(edits.default(Config::staleDays))
+        staleDays = ServerFields.formatDays(edits.default(Config::staleDays))
     }
 
     override fun content(top: Int) {
@@ -491,7 +500,8 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         }
         y += ROW + GAP
 
-        for ((dimension, name) in DIMENSIONS) {
+        for (dimension in DIMENSIONS) {
+            val name = Ui.dimensionName(dimension) ?: dimension
             label(left, y, labelWidth, Ui.text("skysmapexposer.settings.map_of", name))
             val box = field(fieldLeft, y, fieldWidth - switchWidth - GAP, draft.maps[dimension] ?: "", Ui.text("skysmapexposer.settings.blank_none"))
             box.setTooltip(SafeTooltip.of(
@@ -529,7 +539,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         button(thirds.x(1), y, thirds.width(1), Ui.text("skysmapexposer.settings.remove_server")) { removeSelected() }
         downloadButton(thirds.x(2), y, thirds.width(2))
         // With an address and no maps picked yet, they are looked up at once, once per server shown.
-        if (draft.url.isNotBlank() && DIMENSIONS.all { draft.maps[it.first].isNullOrBlank() } && autoFound.add(draft)) findMaps()
+        if (draft.url.isNotBlank() && DIMENSIONS.all { draft.maps[it].isNullOrBlank() } && autoFound.add(draft)) findMaps()
     }
 
     /** The servers whose maps were looked up on their own already, so it happens once each. */
@@ -690,30 +700,14 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
                 }
                 result.onSuccess { maps ->
                     // Each dimension's box, if empty, gets the map whose id or name says it is that dimension's.
-                    for ((dimension, _) in DIMENSIONS) {
+                    for (dimension in DIMENSIONS) {
                         val box = mapBoxes[dimension] ?: continue
-                        if (box.value.isBlank()) guessMap(dimension, maps)?.let { box.value = it }
+                        if (box.value.isBlank()) ServerFields.guessMap(dimension, maps)?.let { box.value = it }
                     }
                     show(Ui.text("skysmapexposer.settings.maps_here", if (found != url) Ui.text("skysmapexposer.settings.no_bluemap_at_so", url) else "", maps.joinToString(", ") { (id, name) -> "$id ($name)" }))
                 }
                 result.onFailure { show(Ui.text("skysmapexposer.settings.could_not_reach_bluemap", url, it.message ?: it.javaClass.simpleName)) }
             }
-        }
-    }
-
-    /**
-     * The map of [maps] (id, name) for [dimension]: one named for the Nether or the End, and for the
-     * Overworld "world" or "overworld", else the first that is neither of the others.
-     */
-    private fun guessMap(dimension: String, maps: List<Pair<String, String>>): String? {
-        fun words(map: Pair<String, String>) = (map.first + " " + map.second).lowercase().replace('_', ' ').replace('-', ' ')
-        fun nether(map: Pair<String, String>) = "nether" in words(map)
-        fun end(map: Pair<String, String>) = Regex("""\bend\b""").containsMatchIn(words(map))
-        return when (dimension) {
-            Config.NETHER -> maps.firstOrNull(::nether)?.first
-            Config.END -> maps.firstOrNull { end(it) && !nether(it) }?.first
-            else -> (maps.firstOrNull { it.first.lowercase() in setOf("world", "overworld") }
-                ?: maps.firstOrNull { !nether(it) && !end(it) })?.first
         }
     }
 
@@ -728,8 +722,8 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
      */
     private fun state(): String = listOf(
         edits, staleDays.trim(), Config.fillOff.sorted(),
-        drafts.filter { splitAddresses(it.addresses).isNotEmpty() || it.url.isNotBlank() }.map { d ->
-            listOf(splitAddresses(d.addresses), d.url.trim(), d.maps.toSortedMap(), d.off.sorted(), d.coverOverworld.trim(), d.otherCover.toSortedMap())
+        drafts.filter { ServerFields.splitAddresses(it.addresses).isNotEmpty() || it.url.isNotBlank() }.map { d ->
+            listOf(ServerFields.splitAddresses(d.addresses), d.url.trim(), d.maps.toSortedMap(), d.off.sorted(), d.coverOverworld.trim(), d.otherCover.toSortedMap())
         },
     ).toString()
 
@@ -757,7 +751,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
      * left completely empty is not a problem: it is simply not saved.
      */
     private fun check(): Pair<String, Problem>? {
-        val entries = drafts.map { SettingsCheck.Entry(splitAddresses(it.addresses), it.url, it.coverOverworld) }
+        val entries = drafts.map { SettingsCheck.Entry(ServerFields.splitAddresses(it.addresses), it.url, it.coverOverworld) }
         val found = SettingsCheck.check(staleDays, entries, ::parseTime) ?: return null
         val where = if (found.field == SettingsCheck.Field.STALE) Problem(Page.MAP, selected, found.field)
         else Problem(Page.SERVER, found.server, found.field)
@@ -781,11 +775,11 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         edits.apply()
         staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 }?.let { Config.staleDays = it }
         Config.servers = drafts
-            .filter { splitAddresses(it.addresses).isNotEmpty() && it.url.isNotBlank() }
+            .filter { ServerFields.splitAddresses(it.addresses).isNotEmpty() && it.url.isNotBlank() }
             .map { draft ->
                 val cover = LinkedHashMap(draft.otherCover)
                 parseTime(draft.coverOverworld)?.let { cover[Config.OVERWORLD] = it }
-                Config.Server(splitAddresses(draft.addresses), draft.url.trim(), draft.maps.toMap(), draft.off.toSet(), cover)
+                Config.Server(ServerFields.splitAddresses(draft.addresses), draft.url.trim(), draft.maps.toMap(), draft.off.toSet(), cover)
             }
         Config.save()
         // Start again, as if just joined, only if this server's own settings changed: that drops
@@ -807,38 +801,20 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     private fun describeServer(server: Config.Server): String = SettingsCheck.serverKey(server)
 
     private fun describe(draft: Draft): String =
-        splitAddresses(draft.addresses).firstOrNull() ?: Ui.text("skysmapexposer.settings.new_server")
-
-    private fun splitAddresses(text: String): List<String> =
-        text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        ServerFields.splitAddresses(draft.addresses).firstOrNull() ?: Ui.text("skysmapexposer.settings.new_server")
 
     /**
      * The BlueMap address typed, cleaned ([SettingsCheck.blueMapAddress]) after a bare port is
      * given the server's name ([withPort]); says under the boxes what was fixed or what is wrong.
      */
     private fun cleanUrl(typed: String, addresses: String): SettingsCheck.Address {
-        val address = SettingsCheck.blueMapAddress(withPort(typed, addresses))
+        val address = SettingsCheck.blueMapAddress(ServerFields.withPort(typed, addresses))
         when {
             address.problem != null -> show(Ui.text("skysmapexposer.settings.bluemap_address_is", address.problem))
             address.fixed != null -> show(Ui.text("skysmapexposer.settings.fixed_bluemap_address", address.fixed))
         }
         return if (address.problem == null) address else SettingsCheck.Address(typed.trim(), null, address.problem)
     }
-
-    /**
-     * [typed] as a BlueMap address: just a port ("25464" or ":25464") becomes
-     * `http://<the server's first address>:<port>/`, as BlueMap usually runs on the same machine as
-     * the game; anything else is left as typed.
-     */
-    private fun withPort(typed: String, addresses: String): String {
-        val port = Regex(""":?(\d{1,5})""").matchEntire(typed.trim())?.groupValues?.get(1)?.toInt() ?: return typed
-        if (port !in 1..65535) return typed
-        val host = splitAddresses(addresses).firstOrNull()?.substringBefore(':')?.takeIf { it.isNotBlank() } ?: return typed
-        return "http://$host:$port/"
-    }
-
-    private fun formatDays(days: Double): String =
-        if (days == Math.floor(days)) days.toLong().toString() else days.toString()
 
     private fun formatTime(millis: Long): String = Seasons.format(Clock.minutesOf(millis))
 
@@ -850,6 +826,6 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         const val GAP = 2
         const val NEW = -1
         const val PROBLEM_COLOUR = 0xFFFF5555.toInt()
-        val DIMENSIONS = listOf(Config.OVERWORLD to Ui.text("skysmapexposer.dimension.overworld"), Config.NETHER to Ui.text("skysmapexposer.dimension.nether"), Config.END to Ui.text("skysmapexposer.dimension.end"))
+        val DIMENSIONS = listOf(Config.OVERWORLD, Config.NETHER, Config.END)
     }
 }
