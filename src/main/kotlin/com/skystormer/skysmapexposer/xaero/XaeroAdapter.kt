@@ -153,7 +153,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun backUpWholeMap(done: (String) -> Unit): String = MapBackup.snapshot(done)
 
-    override fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> = MapBackup.restore(preview)
+    override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
 
     override fun init() {
         addToMapScreen()

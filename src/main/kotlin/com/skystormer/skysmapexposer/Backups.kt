@@ -185,6 +185,34 @@ object Backups {
      * Copies region file [region] from [from] into [into], keeping its date, and checks the copy;
      * a region with no file yet is noted as absent, so restoring removes whatever is added.
      */
+    /**
+     * A whole map's copy, made off the game thread so a big map never freezes it, for both maps:
+     * [regions] (file names) copied from [from], except those in [pictures], which are written from
+     * the pixels a map holds in memory with [writePicture]; then [origin]'s note. [done] is told on
+     * the game thread how many regions went in, or why it failed.
+     */
+    fun copyInBackground(
+        from: Path, into: Path, regions: List<String>, origin: Origin,
+        pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> },
+        done: (copied: Int?, error: String?) -> Unit,
+    ) {
+        background("SkysMapExposer map copy") {
+            val outcome: Pair<Int?, String?> = try {
+                Files.createDirectories(into)
+                for (region in regions) {
+                    val held = pictures[region]
+                    if (held != null) writePicture(into.resolve(region), held) else copyAside(from, into, region)
+                }
+                origin.write(into)
+                regions.size to null
+            } catch (e: Exception) {
+                Log.error("Could not copy the map", e)
+                null to "Could not copy the map; the log says why"
+            }
+            Minecraft.getInstance().execute { done(outcome.first, outcome.second) }
+        }
+    }
+
     fun copyAside(from: Path, into: Path, region: String) {
         Files.createDirectories(into)
         val source = from.resolve(region)
@@ -292,6 +320,31 @@ object Backups {
      * newer of it in memory copies that); [putBackOne] puts one back (by default the file, or no
      * file for an [ABSENT] one).
      */
+    /** Whether a restore, undo or redo is putting files back off the game thread; nothing else writes into a map meanwhile. */
+    @Volatile
+    var restoring = false
+        private set
+
+    /**
+     * [putBack] off the game thread, so a big copy never freezes the game; [done] is told on the game
+     * thread what was put back, or what went wrong. Only one at a time ([restoring]).
+     */
+    fun putBackInBackground(
+        root: Path, preview: Preview, server: String,
+        current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
+        putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
+        done: (Restored?, Throwable?) -> Unit,
+    ) {
+        restoring = true
+        background("SkysMapExposer map restore") {
+            val result = runCatching { putBack(root, preview, server, current = current, putBackOne = putBackOne) }
+            Minecraft.getInstance().execute {
+                restoring = false
+                done(result.getOrNull(), result.exceptionOrNull())
+            }
+        }
+    }
+
     fun putBack(
         root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
@@ -437,17 +490,23 @@ object Backups {
             )
             return 1
         }
-        val (restored, failed) = adapter.restore(preview)
-        if (restored == null) {
-            context.source.sendError(Component.literal(failed!!))
+        val refused = adapter.restore(preview) { restored, note ->
+            if (restored == null) {
+                context.source.sendError(Component.literal(note!!))
+                return@restore
+            }
+            changed(adapter.regionExtension, "the restore of $name", restored.before)
+            context.source.sendFeedback(
+                Component.literal("Put §b${restored.regions.size}§r regions of $where back from §b$name§r.  ")
+                    .append(ChatButton.of("[Undo]", "/mapexposer undo", "Puts back your map as it was just before this restore."))
+            )
+            note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
+        }
+        if (refused != null) {
+            context.source.sendError(Component.literal(refused))
             return 0
         }
-        changed(adapter.regionExtension, "the restore of $name", restored.before)
-        context.source.sendFeedback(
-            Component.literal("Put §b${restored.regions.size}§r regions of $where back from §b$name§r.  ")
-                .append(ChatButton.of("[Undo]", "/mapexposer undo", "Puts back your map as it was just before this restore."))
-        )
-        failed?.let { context.source.sendFeedback(Component.literal("§7$it")) }
+        context.source.sendFeedback(Component.literal("§7Putting back $count region${if (count == 1) "" else "s"} of $where…"))
         return 1
     }
 
@@ -519,19 +578,25 @@ object Backups {
             )
             return 1
         }
-        val (restored, note) = adapter.restore(preview)
-        if (restored == null) {
-            context.source.sendError(Component.literal(note!!))
+        // Nothing else can change the history meanwhile: no job or other restore starts while this runs.
+        val refused = adapter.restore(preview) { restored, note ->
+            if (restored == null) {
+                context.source.sendError(Component.literal(note!!))
+                return@restore
+            }
+            if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)
+            save(root, history)
+            val other = if (redo) "undo" else "redo"
+            context.source.sendFeedback(
+                Component.literal("${if (redo) "Redid" else "Undid"} ${step.what}: put back $regions.  ")
+                    .append(ChatButton.of("[${other.replaceFirstChar(Char::uppercase)}]", "/mapexposer $other", if (redo) "Takes it back again." else "Puts it back again."))
+            )
+            note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
+        }
+        if (refused != null) {
+            context.source.sendError(Component.literal(refused))
             return 0
         }
-        if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)
-        save(root, history)
-        val other = if (redo) "undo" else "redo"
-        context.source.sendFeedback(
-            Component.literal("${if (redo) "Redid" else "Undid"} ${step.what}: put back $regions.  ")
-                .append(ChatButton.of("[${other.replaceFirstChar(Char::uppercase)}]", "/mapexposer $other", if (redo) "Takes it back again." else "Puts it back again."))
-        )
-        note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         return 1
     }
 }

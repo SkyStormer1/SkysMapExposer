@@ -106,8 +106,12 @@ interface MapAdapter {
     /** Copies the whole map on screen ([Backups]); [done] is told the outcome. What to say now. */
     fun backUpWholeMap(done: (String) -> Unit): String = "This map can't be copied"
 
-    /** Puts copy [preview] back into this map and has it read the regions again: what was done and a note, or why not. */
-    fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> = null to "This map can't be restored"
+    /**
+     * Puts copy [preview] back into this map, off the game thread ([Backups.putBackInBackground]), and
+     * has it read the regions again; [done] is told on the game thread what was done and a note, or
+     * why not. Returns why it cannot start, or null once it has.
+     */
+    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = "This map can't be restored"
 
     /** What clearing [kind] would take off this map, with a button to go ahead ([ClearRules.command]); or why it can't. */
     fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): net.minecraft.network.chat.Component =

@@ -411,7 +411,7 @@ internal object JourneyMapEdits {
     @Volatile private var withdrawing = false
 
     private fun begin(name: String, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
-        if (job != null || withdrawing) return null
+        if (job != null || withdrawing || Backups.restoring) return null
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
         Minecraft.getInstance().player ?: return null
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
@@ -427,6 +427,7 @@ internal object JourneyMapEdits {
     private fun busyOrMissing(): String = when {
         job != null -> "Something is already being written into JourneyMap's map"
         withdrawing -> "A restore is still taking its chunks back out of JourneyMap's chunk cache; try again in a moment"
+        Backups.restoring -> "A restore is still putting regions back; try again in a moment"
         else -> "JourneyMap has no map folder for this world yet"
     }
 
@@ -616,33 +617,31 @@ internal object JourneyMapEdits {
      * Copies a region of JourneyMap's map as it is now: the picture JourneyMap holds in memory, which
      * may be newer than its file, else the file.
      */
-    private fun copyNow(dimension: String, from: Path, into: Path, region: String) {
-        val (rx, rz) = Backups.regionOf(region) ?: return Backups.copyAside(from, into, region)
-        val holder = if (JourneyMapFiles.held(from.parent, rx, rz)) JourneyMapFiles.heldDay(from.parent, dimension, rx, rz) else null
-        val pixels = holder?.let(JourneyMapFiles::pixelsOf) ?: return Backups.copyAside(from, into, region)
-        Files.createDirectories(into)
-        JourneyMapFiles.write(into.resolve(region), pixels)
-    }
 
     /** Copies JourneyMap's whole day map of the dimension you are in (`/mapexposer backup`). What to say. */
-    fun backUpWholeMap(): String {
+    /**
+     * Copies JourneyMap's map of the dimension you are in, as Xaero's is copied: the regions
+     * JourneyMap holds are read from its memory here, on the game thread, and everything is written
+     * off it. [done] is told the outcome; returns what to say now.
+     */
+    fun backUpWholeMap(done: (String) -> Unit): String {
         val target = backupTarget() ?: return "JourneyMap has no map folder for this world yet"
         val root = Backups.backupRoot() ?: return "This server has no folder for copies"
         val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
-        return try {
-            val into = root.resolve(name)
-            Files.createDirectories(into)
-            var copied = 0
-            for ((rx, rz) in Backups.regionsIn(target.folder)) {
-                copyNow(target.dimensionId, target.folder, into, JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString())
-                copied++
-            }
-            Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server()).write(into)
-            "Copied $copied regions of JourneyMap's ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId} map as $name"
-        } catch (e: Exception) {
-            Log.error("Could not copy JourneyMap's map", e)
-            "Could not copy the map; the log says why"
+        val regions = Backups.regionsIn(target.folder)
+        val held = HashMap<String, IntArray>()
+        for ((rx, rz) in regions) {
+            if (!JourneyMapFiles.held(target.folder.parent, rx, rz)) continue
+            val holder = JourneyMapFiles.heldDay(target.folder.parent, target.dimensionId, rx, rz) ?: continue
+            // A copy of the pixels, as JourneyMap keeps drawing into its own while the files are written.
+            JourneyMapFiles.pixelsOf(holder)?.let { held[JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString()] = it.copyOf() }
         }
+        val files = regions.map { (rx, rz) -> JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString() }
+        val origin = Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server())
+        Backups.copyInBackground(target.folder, root.resolve(name), files, origin, held, JourneyMapFiles::write) { copied, error ->
+            done(error ?: "Copied $copied regions of JourneyMap's ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId} map as $name")
+        }
+        return "Copying ${files.size} regions of JourneyMap's map…"
     }
 
     /**
@@ -650,23 +649,56 @@ internal object JourneyMapEdits {
      * there, as a download changes it, the rest as files; and the chunks the edit put in JourneyMap's
      * chunk cache are taken back out. What was done and a note, or why not.
      */
-    fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> {
-        if (job != null || withdrawing) return null to "Wait for what is being written to finish, or cancel it first"
-        val root = Backups.backupRoot() ?: return null to "This server has no folder for copies"
+    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
+        if (job != null || withdrawing || Backups.restoring) return "Wait for what is being written to finish, or cancel it first"
+        val root = Backups.backupRoot() ?: return "This server has no folder for copies"
         val dimension = preview.target.dimensionId
+        val folder = preview.target.folder
+        // What JourneyMap holds of the regions is read here, on the game thread; the files are copied
+        // aside and put back off it, and JourneyMap is told once they are in.
+        val holding = HashMap<String, IntArray>()
+        for (entry in preview.regions) {
+            val region = entry.removeSuffix(Backups.ABSENT)
+            val (rx, rz) = Backups.regionOf(region) ?: continue
+            if (!JourneyMapFiles.held(folder.parent, rx, rz)) continue
+            val holder = JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz) ?: continue
+            JourneyMapFiles.pixelsOf(holder)?.let { holding[region] = it.copyOf() }
+        }
+        val current = { from: Path, into: Path, region: String ->
+            val pixels = holding[region]
+            if (pixels == null) {
+                Backups.copyAside(from, into, region)
+            } else {
+                Files.createDirectories(into)
+                JourneyMapFiles.write(into.resolve(region), pixels)
+            }
+        }
+        Backups.putBackInBackground(root, preview, Backups.server(), current) { restored, error ->
+            if (restored == null) {
+                Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
+                done(null, "Could not put the copy back: ${error?.message ?: error?.javaClass?.simpleName}. The log says more.")
+            } else {
+                done(restored, afterRestore(preview, restored))
+            }
+        }
+        return null
+    }
+
+    /** Client thread: JourneyMap told about the regions a restore put back; the note for the player, if any. */
+    private fun afterRestore(preview: Backups.Preview, restored: Backups.Restored): String? {
+        val dimension = preview.target.dimensionId
+        val folder = preview.target.folder
         var held = 0
         return try {
-            val restored = Backups.putBack(root, preview, Backups.server(), current = { from, into, region -> copyNow(dimension, from, into, region) }) { batch, folder, entry ->
-                val region = entry.removeSuffix(Backups.ABSENT)
-                val (rx, rz) = Backups.regionOf(region) ?: return@putBack
-                Backups.putBackFile(batch, folder, entry)
+            for ((rx, rz) in restored.regions) {
+                val file = JourneyMapFiles.regionFile(folder, rx, rz)
                 val holder = if (JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz) else null
                 if (holder != null) {
                     // Held with its day picture: what JourneyMap holds would be saved over the file.
-                    val pixels = if (entry.endsWith(Backups.ABSENT)) IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) else JourneyMapFiles.read(batch.resolve(entry))
+                    val pixels = if (Files.exists(file)) JourneyMapFiles.read(file) else IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
                     if (pixels == null || !JourneyMapFiles.replaceHeld(holder, pixels)) held++
                 } else {
-                    JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(folder.resolve(region)))
+                    JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(file))
                 }
                 JourneyMapTerrain.changed(dimension, rx, rz)
             }
@@ -685,10 +717,10 @@ internal object JourneyMapEdits {
                 }
             }
             Log.info("Put back {} regions of {} into JourneyMap's {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
-            restored to (if (held > 0) "$held are open in JourneyMap, which would not take them back; move away from them and restore again" else null)
+            if (held > 0) "$held are open in JourneyMap, which would not take them back; move away from them and restore again" else null
         } catch (e: Throwable) {
-            Log.error("Could not put the copy '${preview.name}' back", e)
-            null to "Could not put the copy back: ${e.message ?: e.javaClass.simpleName}. The log says more."
+            Log.error("Could not tell JourneyMap about the restored regions of '${preview.name}'", e)
+            "They are back in the files; JourneyMap shows them after rejoining"
         }
     }
 

@@ -151,15 +151,12 @@ object MapBackup {
             snapshot = Snapshot(origin, taking.name, taking.into, taking.waiting, taking.done)
             if (taking.waiting.isNotEmpty()) return
             snapshot = null
-            Files.createDirectories(taking.into)
-            var copied = 0
-            for ((x, z) in Backups.regionsIn(origin.folder)) {
-                Backups.copyAside(origin.folder, taking.into, regionFile(x, z))
-                copied++
+            // Everything Xaero holds is saved by now: the files are copied off the game thread.
+            val regions = Backups.regionsIn(origin.folder).map { (x, z) -> regionFile(x, z) }
+            Backups.copyInBackground(origin.folder, taking.into, regions, origin) { copied, error ->
+                taking.done(error ?: ("Copied $copied regions of the ${Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId} as ${taking.name}" +
+                    if (origin.unsaved.isEmpty()) "" else "; ${origin.unsaved.size} without Xaero's newest exploring, which it did not save in time"))
             }
-            origin.write(taking.into)
-            taking.done("Copied $copied regions of the ${Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId} as ${taking.name}" +
-                if (origin.unsaved.isEmpty()) "" else "; ${origin.unsaved.size} without Xaero's newest exploring, which it did not save in time")
         } catch (e: Throwable) {
             snapshot = null
             Log.error("Could not take a copy of the map", e)
@@ -180,14 +177,27 @@ object MapBackup {
      * Restores [preview] and has Xaero read its regions again. Returns what was done, and a note on
      * regions around you; or why not.
      */
-    fun restore(preview: Backups.Preview): Pair<Backups.Restored?, String?> {
-        if (BlueMapDownload.running) return null to "Something is being written into your map; wait for it to finish, or cancel it, first"
-        val root = Backups.backupRoot() ?: return null to "This server has no folder for copies"
-        return try {
-            val restored = Backups.putBack(root, preview, Backups.server()) { batch, target, entry ->
-                Backups.putBackFile(batch, target, entry)
-                forgetPicture(target, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
+    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
+        if (BlueMapDownload.running) return "Something is being written into your map; wait for it to finish, or cancel it, first"
+        val root = Backups.backupRoot() ?: return "This server has no folder for copies"
+        // The files go back off the game thread; Xaero is told on it once they are in.
+        Backups.putBackInBackground(root, preview, Backups.server(), putBackOne = { batch, target, entry ->
+            Backups.putBackFile(batch, target, entry)
+            forgetPicture(target, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
+        }) { restored, error ->
+            if (restored == null) {
+                Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
+                done(null, "Could not put the copy back: ${error?.message ?: error?.javaClass?.simpleName}. The log says more.")
+            } else {
+                done(restored, reread(preview, restored))
             }
+        }
+        return null
+    }
+
+    /** Client thread: has Xaero read the restored regions again; the note for the player. */
+    private fun reread(preview: Backups.Preview, restored: Backups.Restored): String {
+        return try {
             var nearYou = 0
             val minecraft = Minecraft.getInstance()
             val player = minecraft.player
@@ -200,14 +210,12 @@ object MapBackup {
                 if (here && player != null && reaches(player.blockX, player.blockZ, x, z, reach)) nearYou++
             }
             Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
-            restored to (
-                (if (nearYou > 0) "$nearYou of them are right around you, where Xaero is mapping what you see; " +
-                    "they show as put back once you move a few regions away, or after a restart. " else "") +
-                    "Zoom in over them to have Xaero read them again"
-                )
+            (if (nearYou > 0) "$nearYou of them are right around you, where Xaero is mapping what you see; " +
+                "they show as put back once you move a few regions away, or after a restart. " else "") +
+                "Zoom in over them to have Xaero read them again"
         } catch (e: Throwable) {
-            Log.error("Could not put the copy '${preview.name}' back", e)
-            null to "Could not put the copy back: ${e.message ?: e.javaClass.simpleName}. The log says more."
+            Log.error("Could not have Xaero read the restored regions of '${preview.name}' again", e)
+            "They are back in the files; Xaero shows them after a restart"
         }
     }
 
