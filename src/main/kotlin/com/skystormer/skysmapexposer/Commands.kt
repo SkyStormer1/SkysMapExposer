@@ -146,8 +146,8 @@ object Commands {
         if (all.isEmpty()) context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.nothing_was_skipped"))
         else {
             context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.regions_skipped_region_x", all.size))
-            all.forEach { context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.text_2", it)) }
-            context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.7", SkippedRegions.ADVICE))
+            all.forEach { context.source.sendFeedback(Component.literal("  $it")) }
+            context.source.sendFeedback(Component.literal("§7${SkippedRegions.ADVICE}"))
         }
         return 1
     }
@@ -176,7 +176,7 @@ object Commands {
         }
         val locked = LockedPlayers.count()
         if (locked > 0) source.sendFeedback(Component.translatable("skysmapexposer.cmd.locked_on_player_mapexposer", locked))
-        MapMods.adapter?.summary()?.takeIf { it.isNotEmpty() }?.let { say(Ui.text("skysmapexposer.cmd.7", it)) }
+        MapMods.adapter?.summary()?.takeIf { it.isNotEmpty() }?.let { say("§7$it") }
         return 1
     }
 

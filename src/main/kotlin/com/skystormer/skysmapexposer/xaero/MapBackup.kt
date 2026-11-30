@@ -48,7 +48,7 @@ object MapBackup {
         if (id in kept) return Kept.Yes
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         return try {
-            val into = Backups.batchFolder(label, origin) ?: return Kept.No("this server has no folder for copies")
+            val into = Backups.batchFolder(label, origin) ?: return Kept.No(Ui.text("skysmapexposer.edit.this_server_has_no_3"))
             if (!current) Backups.noteUnsaved(origin, label, file)
             Backups.copyAside(origin.folder, into, file)
             kept.add(id)
@@ -119,22 +119,22 @@ object MapBackup {
      * outcome. Returns what to say now.
      */
     fun snapshot(done: (String) -> Unit): String {
-        if (snapshot != null) return "A copy of the map is already being taken"
-        if (BlueMapDownload.running) return "Something is being written into your map; wait for it to finish, or cancel it, first"
+        if (snapshot != null) return Ui.text("skysmapexposer.edit.copy_map_already_being")
+        if (BlueMapDownload.running) return Ui.text("skysmapexposer.edit.something_being_written_into")
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
             val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(shown.name, shown.layer))
-            val into = Backups.backupRoot()?.resolve(name) ?: return "This server has no folder for copies"
+            val into = Backups.backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
             val regions = Backups.regionsIn(shown.folder)
             val waiting = regions.filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
             snapshot = Snapshot(origin, name, into, waiting, done)
             tick()
-            if (snapshot == null) "" else "Having Xaero save ${waiting.size} region(s) it is holding first…"
+            if (snapshot == null) "" else Ui.text("skysmapexposer.edit.having_xaero_save_region", waiting.size)
         } catch (e: Throwable) {
             Log.error("Could not take a copy of the map", e)
-            "Could not copy the map; the log says why"
+            Ui.text("skysmapexposer.edit.could_not_copy_map")
         }
     }
 
@@ -158,13 +158,13 @@ object MapBackup {
             // Everything Xaero holds is saved by now: the files are copied off the game thread.
             val regions = Backups.regionsIn(origin.folder).map { (x, z) -> regionFile(x, z) }
             Backups.copyInBackground(origin.folder, taking.into, regions, origin) { copied, error ->
-                taking.done(error ?: ("Copied $copied regions of the ${Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId} as ${taking.name}" +
-                    if (origin.unsaved.isEmpty()) "" else "; ${origin.unsaved.size} without Xaero's newest exploring, which it did not save in time"))
+                taking.done(error ?: (Ui.text("skysmapexposer.edit.copied_regions_as", copied, Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId, taking.name) +
+                    if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)))
             }
         } catch (e: Throwable) {
             snapshot = null
             Log.error("Could not take a copy of the map", e)
-            taking.done("Could not copy the map; the log says why")
+            taking.done(Ui.text("skysmapexposer.edit.could_not_copy_map"))
         }
     }
 
@@ -182,8 +182,8 @@ object MapBackup {
      * regions around you; or why not.
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (BlueMapDownload.running) return "Something is being written into your map; wait for it to finish, or cancel it, first"
-        val root = Backups.backupRoot() ?: return "This server has no folder for copies"
+        if (BlueMapDownload.running) return Ui.text("skysmapexposer.edit.something_being_written_into")
+        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
         // The files go back off the game thread; Xaero is told on it once they are in.
         Backups.putBackInBackground(root, preview, Backups.server(), putBackOne = { batch, target, entry ->
             Backups.putBackFile(batch, target, entry)
@@ -191,7 +191,7 @@ object MapBackup {
         }) { restored, error ->
             if (restored == null) {
                 Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
-                done(null, "Could not put the copy back: ${error?.message ?: error?.javaClass?.simpleName}. The log says more.")
+                done(null, Ui.text("skysmapexposer.edit.could_not_put_copy_2", error?.message ?: error?.javaClass?.simpleName))
             } else {
                 done(restored, reread(preview, restored))
             }
@@ -214,12 +214,10 @@ object MapBackup {
                 if (here && player != null && reaches(player.blockX, player.blockZ, x, z, reach)) nearYou++
             }
             Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
-            (if (nearYou > 0) "$nearYou of them are right around you, where Xaero is mapping what you see; " +
-                "they show as put back once you move a few regions away, or after a restart. " else "") +
-                "Zoom in over them to have Xaero read them again"
+            Ui.text("skysmapexposer.edit.zoom_in_over_them", if (nearYou > 0) Ui.text("skysmapexposer.edit.them_are_right_around", nearYou) else "")
         } catch (e: Throwable) {
             Log.error("Could not have Xaero read the restored regions of '${preview.name}' again", e)
-            "They are back in the files; Xaero shows them after a restart"
+            Ui.text("skysmapexposer.edit.they_are_back_in_2")
         }
     }
 

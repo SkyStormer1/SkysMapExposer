@@ -35,9 +35,9 @@ object JourneyMapBackups {
      * off it. [done] is told the outcome; returns what to say now.
      */
     fun backUpWholeMap(done: (String) -> Unit): String {
-        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return "Wait for what is being written to finish, or cancel it first"
-        val target = backupTarget() ?: return "JourneyMap has no map folder for this world yet"
-        val root = Backups.backupRoot() ?: return "This server has no folder for copies"
+        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return Ui.text("skysmapexposer.edit.wait_for_what_being")
+        val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
+        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
         val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
         val regions = Backups.regionsIn(target.folder)
         val held = HashMap<String, IntArray>()
@@ -50,9 +50,9 @@ object JourneyMapBackups {
         val files = regions.map { (rx, rz) -> JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString() }
         val origin = Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server())
         Backups.copyInBackground(target.folder, root.resolve(name), files, origin, held, JourneyMapFiles::write) { copied, error ->
-            done(error ?: "Copied $copied regions of JourneyMap's ${Ui.dimensionName(target.dimensionId) ?: target.dimensionId} map as $name")
+            done(error ?: Ui.text("skysmapexposer.edit.copied_regions_journeymaps_map", copied, Ui.dimensionName(target.dimensionId) ?: target.dimensionId, name))
         }
-        return "Copying ${files.size} regions of JourneyMap's map…"
+        return Ui.text("skysmapexposer.edit.copying_regions_journeymaps_map", files.size)
     }
 
     /**
@@ -61,8 +61,8 @@ object JourneyMapBackups {
      * chunk cache are taken back out. What was done and a note, or why not.
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return "Wait for what is being written to finish, or cancel it first"
-        val root = Backups.backupRoot() ?: return "This server has no folder for copies"
+        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return Ui.text("skysmapexposer.edit.wait_for_what_being")
+        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.this_server_has_no_2")
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
         // What JourneyMap holds of the regions is read here, on the game thread; the files are copied
@@ -87,7 +87,7 @@ object JourneyMapBackups {
         Backups.putBackInBackground(root, preview, Backups.server(), current) { restored, error ->
             if (restored == null) {
                 Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
-                done(null, "Could not put the copy back: ${error?.message ?: error?.javaClass?.simpleName}. The log says more.")
+                done(null, Ui.text("skysmapexposer.edit.could_not_put_copy_2", error?.message ?: error?.javaClass?.simpleName))
             } else {
                 done(restored, afterRestore(preview, restored))
             }
@@ -128,10 +128,10 @@ object JourneyMapBackups {
                 }
             }
             Log.info("Put back {} regions of {} into JourneyMap's {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
-            if (held > 0) "$held are open in JourneyMap, which would not take them back; move away from them and restore again" else null
+            if (held > 0) Ui.text("skysmapexposer.edit.are_open_in_journeymap", held) else null
         } catch (e: Throwable) {
             Log.error("Could not tell JourneyMap about the restored regions of '${preview.name}'", e)
-            "They are back in the files; JourneyMap shows them after rejoining"
+            Ui.text("skysmapexposer.edit.they_are_back_in")
         }
     }
 }

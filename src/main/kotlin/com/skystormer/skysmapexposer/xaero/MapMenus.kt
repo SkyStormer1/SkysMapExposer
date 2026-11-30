@@ -87,7 +87,7 @@ object MapMenus {
         val busy = BlueMapDownload.running
         val tooltip = listOf(
             Component.literal(name.removeSuffix("…")),
-            Component.literal(if (busy) Ui.text("skysmapexposer.menu.7something_already_being_written") else Ui.text("skysmapexposer.menu.7", tip)),
+            Component.literal(if (busy) Ui.text("skysmapexposer.menu.7something_already_being_written") else "§7$tip"),
         )
         return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
@@ -104,7 +104,7 @@ object MapMenus {
         val other = WaypointRules.counterpartName(dimension) ?: return null
         val tooltip = listOf(
             Component.translatable("skysmapexposer.menu.temporary_waypoint_in", other),
-            Component.translatable("skysmapexposer.menu.7", WaypointRules.counterpartTip(x, z, dimension)),
+            Component.literal("§7" + WaypointRules.counterpartTip(x, z, dimension)),
         )
         return MenuTooltips.Option(Ui.text("skysmapexposer.menu.temp_waypoint", other), target, tooltip) { Waypoints.setCounterpart(x, z, dimension) }
             .also { it.setActive(Waypoints.available()) }

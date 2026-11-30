@@ -40,7 +40,7 @@ import java.time.format.DateTimeFormatter
 object Backups {
 
     val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
-    private val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern(Ui.text("skysmapexposer.backup.yyyy_mm_dd_hh_2"))
+    private val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     /** In each folder of copies: where they came from. */
     const val INFO = "backup.json"
@@ -449,7 +449,7 @@ object Backups {
         val all = root?.let { r -> names(r).filter { extensionOf(r, it) != null } }.orEmpty()
         if (root == null || all.isEmpty()) return Ui.reply(context, Ui.text("skysmapexposer.backup.no_copies_map_yet"))
         context.source.sendFeedback(Component.translatable("skysmapexposer.backup.copies_map_newest_first"))
-        all.take(10).forEach { context.source.sendFeedback(Component.translatable("skysmapexposer.backup.b_7", it, mapName(extensionOf(root, it)))) }
+        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it§7  (${mapName(extensionOf(root, it))})")) }
         if (all.size > 10) Ui.reply(context, Ui.text("skysmapexposer.backup.7and_more", all.size - 10))
         return 1
     }
@@ -504,7 +504,7 @@ object Backups {
                 Component.translatable("skysmapexposer.backup.put_b_r_regions", restored.regions.size, where, name)
                     .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_2"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map")))
             )
-            note?.let { context.source.sendFeedback(Component.translatable("skysmapexposer.backup.7", it)) }
+            note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         }
         if (refused != null) {
             context.source.sendError(Component.literal(refused))
@@ -593,7 +593,7 @@ object Backups {
                 Component.literal(Ui.text(if (redo) "skysmapexposer.backup.redid" else "skysmapexposer.backup.undid", step.what, regions))
                     .append(ChatButton.of("[${Ui.text(if (redo) "skysmapexposer.backup.undo" else "skysmapexposer.backup.redo")}]", "/mapexposer $other", if (redo) Ui.text("skysmapexposer.backup.takes_back_again") else Ui.text("skysmapexposer.backup.puts_back_again")))
             )
-            note?.let { context.source.sendFeedback(Component.translatable("skysmapexposer.backup.7", it)) }
+            note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         }
         if (refused != null) {
             context.source.sendError(Component.literal(refused))

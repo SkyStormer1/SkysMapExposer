@@ -28,9 +28,8 @@ object MapClear {
         if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
         // The button is for this map: clicked while the world map shows another, it refuses.
         val command = ClearRules.confirmCommand(kind, box, plan.dimensionId, plan.layer)
-        return Component.literal("Clear ${rule.what}? ${rule.shape?.let { "Border used: $it. " } ?: ""}Up to ${plan.regions.size} regions are looked at; each is copied aside first, " +
-            "so /mapexposer undo can put it back.  ")
-            .append(ChatButton.of("[Clear]", command, "Takes it off your map now."))
+        return Component.translatable("skysmapexposer.edit.clear_up_regions_are", rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: "", plan.regions.size)
+            .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
     }
 
     /**
@@ -50,22 +49,22 @@ object MapClear {
         var label = ""
         label = BlueMapDownload.startLocal(
             regions, plan.dimensionId, plan.layer, false,
-            title = "Clearing ${rule.what}", doing = "Clearing ${rule.what}", source = "",
+            title = Ui.text("skysmapexposer.edit.clearing", rule.what), doing = Ui.text("skysmapexposer.edit.clearing", rule.what), source = "",
         ) { tally ->
-            if (tally.cleared == 0) "Nothing to clear: you have no ${rule.what}"
+            if (tally.cleared == 0) Ui.text("skysmapexposer.edit.nothing_clear_you_have", rule.what)
             else {
                 val batch = com.skystormer.skysmapexposer.Backups.batchName(label)
                 // The action bar is gone in seconds, and the batch name is needed to undo this.
                 Minecraft.getInstance().player?.sendSystemMessage(
-                    Component.literal("Cleared ${tally.cleared} chunks of ${rule.what}.  ").let { message ->
+                    Component.translatable("skysmapexposer.edit.cleared_chunks", tally.cleared, rule.what).let { message ->
                         if (batch == null) message
                         else message.append(com.skystormer.skysmapexposer.Backups.undoButton())
                     }
                 )
-                "Cleared ${tally.cleared} chunks of ${rule.what}" + (if (batch != null) "; /mapexposer undo puts them back" else "")
+                Ui.text("skysmapexposer.edit.cleared_chunks_2", tally.cleared, rule.what, if (batch != null) Ui.text("skysmapexposer.edit.mapexposer_undo_puts_them") else "")
             }
         } ?: return BlueMapDownload.lastRefusal
-        return "Clearing ${rule.what}…"
+        return Ui.text("skysmapexposer.edit.clearing_2", rule.what)
     }
 
     private class Plan(val dimensionId: String, val layer: Int, val regions: List<Pair<Int, Int>>, val rule: ClearRules.Rule)
@@ -73,7 +72,7 @@ object MapClear {
     private fun plan(kind: ClearRules.Kind, box: MapBorder.Box?): Pair<Plan?, String?> {
         // Xaero builds its single-player map from the world's save, so cleared chunks would only come back.
         if (Minecraft.getInstance().hasSingleplayerServer()) {
-            return null to "Clearing goes into Xaero's map only on a server: in single player Xaero rebuilds its map from your world's save, so what was cleared would come straight back"
+            return null to Ui.text("skysmapexposer.edit.clearing_goes_into_xaeros")
         }
         val (shown, why) = XaeroWriter.shown()
         shown ?: return null to why
