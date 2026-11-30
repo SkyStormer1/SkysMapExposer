@@ -58,28 +58,35 @@ object MapBar {
     /** How wide a tooltip may be before it wraps onto another line. */
     private const val TOOLTIP_WIDTH = 190
 
-    private class Switch(val label: String, val tip: String, val on: () -> Boolean, val press: (Screen) -> Unit)
+    /**
+     * One button of the bar's row, its words looked up when drawn so they follow the game's language.
+     * [toggles] is false for one that only opens something (the list), which is never shown as off.
+     */
+    private class Switch(private val labelKey: String, private val tipKey: String, val on: () -> Boolean, val toggles: Boolean = true, val press: (Screen) -> Unit) {
+        val label: String get() = Ui.text(labelKey)
+        val tip: String get() = Ui.text(tipKey)
+    }
 
     private val SWITCHES = listOfNotNull(
-        Switch(Ui.text("skysmapexposer.bar.terrain"), Ui.text("skysmapexposer.bar.bluemaps_terrain_where_your"), { Config.enabled }) {
+        Switch("skysmapexposer.bar.terrain", "skysmapexposer.bar.bluemaps_terrain_where_your", { Config.enabled }) {
             Config.enabled = !Config.enabled; Config.save()
         },
-        Switch(Ui.text("skysmapexposer.bar.markers"), Ui.text("skysmapexposer.bar.bluemaps_markers_shops_banners"), { Config.showMarkers }) {
+        Switch("skysmapexposer.bar.markers", "skysmapexposer.bar.bluemaps_markers_shops_banners", { Config.showMarkers }) {
             Config.showMarkers = !Config.showMarkers; Config.save()
         },
-        Switch(Ui.text("skysmapexposer.bar.borders"), Ui.text("skysmapexposer.bar.bluemaps_outlines_world_border"), { Config.showOutlines }) {
+        Switch("skysmapexposer.bar.borders", "skysmapexposer.bar.bluemaps_outlines_world_border", { Config.showOutlines }) {
             Config.showOutlines = !Config.showOutlines; Config.save()
         },
-        Switch(Ui.text("skysmapexposer.bar.players"), Ui.text("skysmapexposer.bar.other_players_heads_on"), { Config.showPlayers }) {
+        Switch("skysmapexposer.bar.players", "skysmapexposer.bar.other_players_heads_on", { Config.showPlayers }) {
             Config.showPlayers = !Config.showPlayers; Config.save()
         },
         // Only with a minimap that shows them: Xaero's Minimap (or Fair-Play), or JourneyMap's.
         if (MapMods.adapter?.tintsMinimap == true) {
-            Switch(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.bar.biomes_you_pick_below"), { Config.minimapBiomes }) {
+            Switch("skysmapexposer.bar.minimap", "skysmapexposer.bar.biomes_you_pick_below", { Config.minimapBiomes }) {
                 Config.minimapBiomes = !Config.minimapBiomes; Config.save()
             }
         } else null,
-        Switch(Ui.text("skysmapexposer.bar.list"), Ui.text("skysmapexposer.bar.everyone_online_search_go"), { true }) { screen ->
+        Switch("skysmapexposer.bar.list", "skysmapexposer.bar.everyone_online_search_go", { true }, toggles = false) { screen ->
             Minecraft.getInstance().gui.setScreen(PlayerListScreen(screen))
         },
     )
@@ -411,9 +418,9 @@ object MapBar {
             var left = PAD
             for (switch in SWITCHES) {
                 val hovered = overSwitches && switchAt(mx) === switch
-                button(graphics, switch.label, left, ROW, switch.on(), hovered)
+                button(graphics, switch.label, left, ROW, switch.on(), hovered, lit = switch.on() || !switch.toggles)
                 if (idle && hovered) {
-                    val state = if (switch.label == Ui.text("skysmapexposer.bar.list")) "" else if (switch.on()) Ui.text("skysmapexposer.bar.on") else Ui.text("skysmapexposer.bar.off")
+                    val state = if (!switch.toggles) "" else if (switch.on()) Ui.text("skysmapexposer.bar.on") else Ui.text("skysmapexposer.bar.off")
                     tooltip(graphics, switch.tip + state, mouseX, mouseY)
                 }
                 left += switchWidth(switch.label) + PAD
@@ -425,7 +432,7 @@ object MapBar {
             search.drawAt(graphics, 3, searchTop + 2, searchWidth(), lx, ly, partialTick)
             if (BiomePicks.any) {
                 val overClear = inside && ly in searchTop until searchTop + ROW && mx >= clearLeft
-                button(graphics, CLEAR, clearLeft, searchTop, false, overClear)
+                button(graphics, CLEAR, clearLeft, searchTop, false, overClear, lit = true)
                 if (idle && overClear) tooltip(graphics, Ui.text("skysmapexposer.bar.stop_highlighting_every_biome"), mouseX, mouseY)
             }
 
@@ -447,7 +454,7 @@ object MapBar {
             }
         }
 
-        private fun button(graphics: GuiGraphicsExtractor, label: String, left: Int, top: Int, on: Boolean, hovered: Boolean) {
+        private fun button(graphics: GuiGraphicsExtractor, label: String, left: Int, top: Int, on: Boolean, hovered: Boolean, lit: Boolean = on) {
             val fill = when {
                 on && hovered -> 0x80FFFFFF.toInt()
                 on -> 0x60FFFFFF
@@ -455,7 +462,6 @@ object MapBar {
                 else -> 0x20FFFFFF
             }
             graphics.fill(left, top + 1, left + switchWidth(label), top + ROW - 1, fill)
-            val lit = on || label == SET || label == CLEAR || label == Ui.text("skysmapexposer.bar.list")
             graphics.text(font, label, left + 2, top + 2, if (lit) WHITE else OFF, false)
         }
 

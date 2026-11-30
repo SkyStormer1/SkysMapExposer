@@ -82,7 +82,7 @@ object MenuLayout {
     /** What the editor calls an item, for one that has been on the menu or that this mod knows. */
     fun name(map: String, id: String): String =
         // The maps' own by their plain names (Xaero's put a key hint in front of some); this mod's as last labelled.
-        (if (id.startsWith("x_") || id.startsWith("j_")) KNOWN[id] else null) ?: names[map]?.get(id) ?: KNOWN[id] ?: id
+        (if (id.startsWith("x_") || id.startsWith("j_")) KNOWN[id]?.let(Ui::text) else null) ?: names[map]?.get(id) ?: KNOWN[id]?.let(Ui::text) ?: id
 
     /** The lines at the top that [map] has, by id, with what the editor calls them. */
     fun headerLines(map: String): List<Pair<String, String>> = if (map == XAERO) {
@@ -153,16 +153,17 @@ object MenuLayout {
         val menuLabel: String
     }
 
+    /** Each item's name in the editor, as a key looked up when shown, so it follows the game's language. */
     private val KNOWN = mapOf(
-        "x_wp" to Ui.text("skysmapexposer.menu.create_waypoint"), "x_tmp" to Ui.text("skysmapexposer.menu.set_temporary_waypoint"), "x_tp" to Ui.text("skysmapexposer.menu.teleport_here"),
-        "x_share" to Ui.text("skysmapexposer.menu.share_location_in_chat"), "x_wpmenu" to Ui.text("skysmapexposer.menu.open_waypoint_menu"), "x_png" to Ui.text("skysmapexposer.menu.export_map_as_png"),
-        "x_settings" to Ui.text("skysmapexposer.menu.open_settings"),
-        "j_wp" to Ui.text("skysmapexposer.menu.create_waypoint"), "j_tmp" to Ui.text("skysmapexposer.menu.temp_waypoint_2"), "j_global" to Ui.text("skysmapexposer.menu.create_global_waypoint"), "j_tp" to Ui.text("skysmapexposer.menu.teleport"),
-        "j_showall" to Ui.text("skysmapexposer.menu.show_all_waypoints"), "j_hideall" to Ui.text("skysmapexposer.menu.hide_all_waypoints"), "j_adv" to Ui.text("skysmapexposer.menu.advanced_delete_region"),
-        "copy" to Ui.text("skysmapexposer.menu.copy_coordinates"), "ping" to Ui.text("skysmapexposer.menu.ping_here"), "players" to Ui.text("skysmapexposer.menu.players_2"), "counter" to Ui.text("skysmapexposer.menu.other_dimension_temp_waypoint"),
-        "sharewp" to Ui.text("skysmapexposer.menu.share_waypoints"), "download" to Ui.text("skysmapexposer.menu.download_bluemap_2"), "save" to Ui.text("skysmapexposer.menu.save_terrain_file_2"),
-        "highlight" to Ui.text("skysmapexposer.menu.highlight_biome"), "clearhighlights" to Ui.text("skysmapexposer.menu.clear_biome_highlights"),
-        "season" to Ui.text("skysmapexposer.menu.clear_old_season"), "border" to Ui.text("skysmapexposer.menu.clear_past_border"),
+        "x_wp" to "skysmapexposer.menu.create_waypoint", "x_tmp" to "skysmapexposer.menu.set_temporary_waypoint", "x_tp" to "skysmapexposer.menu.teleport_here",
+        "x_share" to "skysmapexposer.menu.share_location_in_chat", "x_wpmenu" to "skysmapexposer.menu.open_waypoint_menu", "x_png" to "skysmapexposer.menu.export_map_as_png",
+        "x_settings" to "skysmapexposer.menu.open_settings",
+        "j_wp" to "skysmapexposer.menu.create_waypoint", "j_tmp" to "skysmapexposer.menu.temp_waypoint_2", "j_global" to "skysmapexposer.menu.create_global_waypoint", "j_tp" to "skysmapexposer.menu.teleport",
+        "j_showall" to "skysmapexposer.menu.show_all_waypoints", "j_hideall" to "skysmapexposer.menu.hide_all_waypoints", "j_adv" to "skysmapexposer.menu.advanced_delete_region",
+        "copy" to "skysmapexposer.menu.copy_coordinates", "ping" to "skysmapexposer.menu.ping_here", "players" to "skysmapexposer.menu.players_2", "counter" to "skysmapexposer.menu.other_dimension_temp_waypoint",
+        "sharewp" to "skysmapexposer.menu.share_waypoints", "download" to "skysmapexposer.menu.download_bluemap_2", "save" to "skysmapexposer.menu.save_terrain_file_2",
+        "highlight" to "skysmapexposer.menu.highlight_biome", "clearhighlights" to "skysmapexposer.menu.clear_biome_highlights",
+        "season" to "skysmapexposer.menu.clear_old_season", "border" to "skysmapexposer.menu.clear_past_border",
     )
 
     // Saving
