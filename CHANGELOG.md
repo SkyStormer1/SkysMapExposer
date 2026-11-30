@@ -2,7 +2,7 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## 1.10.0-beta.4 (not released yet)
+## 1.10.0
 
 **New**
 - Undo and redo for every change to your map, on both maps: `/mapexposer undo` and `/mapexposer redo`, with an **[Undo]** button after each download, clear, restore and shared map.
