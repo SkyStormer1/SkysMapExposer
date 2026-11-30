@@ -34,6 +34,7 @@
   },
   "mixins": [
     "skysmapexposer.mixins.json",
+    "skysmapexposer.xaero.mixins.json",
     "skysmapexposer.minimap.mixins.json",
     "skysmapexposer.menu.mixins.json",
     "skysmapexposer.tooltip.mixins.json",

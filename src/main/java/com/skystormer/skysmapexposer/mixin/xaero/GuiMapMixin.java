@@ -1,4 +1,4 @@
-package com.skystormer.skysmapexposer.mixin;
+package com.skystormer.skysmapexposer.mixin.xaero;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;

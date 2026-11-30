@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.ShareFormat.Header
 import com.skystormer.skysmapexposer.ShareFormat.Source
 import com.skystormer.skysmapexposer.ShareFormat.Step
 import com.skystormer.skysmapexposer.ShareFormat.pack
-import com.skystormer.skysmapexposer.mixin.MapPixelAccess
+import com.skystormer.skysmapexposer.mixin.xaero.MapPixelAccess
 import java.nio.file.Path
 import java.util.concurrent.ThreadLocalRandom
 import net.minecraft.world.level.block.Blocks
@@ -264,7 +264,8 @@ object TerrainFormat {
     }
 
     private fun lightAndGlow(pixel: Any): Int {
-        val access = pixel as MapPixelAccess
+        // Without its hook (an update to Xaero moved what it reads), a file keeps full light and no glow.
+        val access = pixel as? MapPixelAccess ?: return 15
         return (access.`skysmapexposer$light`().toInt() and 15) or (if (access.`skysmapexposer$glowing`()) 16 else 0)
     }
 }
