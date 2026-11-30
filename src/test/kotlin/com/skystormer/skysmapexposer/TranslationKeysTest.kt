@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.google.gson.JsonParser
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -37,16 +38,126 @@ class TranslationKeysTest {
 
     @Test
     fun `no English written straight into a chat line, tooltip or reply`() {
-        val calls = listOf(
-            Regex("""(?:Component\.literal|Ui\.say|SafeTooltip\.of)\(\s*"((?:[^"\\]|\\.)*)""""),
-            Regex("""Ui\.reply\([^,()]+,\s*"((?:[^"\\]|\\.)*)""""),
-        )
-        val found = sources.flatMap { (file, text) ->
-            calls.flatMap { call -> call.findAll(text).map { file to it.groupValues[1] } }
-        }
+        val found = sources.flatMap { (file, text) -> shownLiterals(text).map { file to it } }
         assertTrue(found.isNotEmpty(), "found the calls")
         val english = found.filter { (_, literal) -> words(literal) }.map { (file, literal) -> "$file: \"$literal\"" }
         assertTrue(english.isEmpty(), "player-facing text not in en_us.json: $english")
+    }
+
+    @Test
+    fun `the check finds English in each place it looks`() {
+        val sample = """
+            Component.literal("Plain words")
+            Ui.say(name + " joined the game")
+            Ui.reply(it, if (ok) "All done" else Ui.text("skysmapexposer.chat.x"))
+            SafeTooltip.of(Ui.text("skysmapexposer.x.y", "stray words"))
+            Component.literal("§7${'$'}x, ${'$'}{y.z}")
+            Ui.reply(it, Ui.text("skysmapexposer.chat.z", "/mapexposer undo"))
+            job.message = "Starting up"
+            names.joinToString(" and ")
+        """
+        assertEquals(
+            listOf("Plain words", " joined the game", "All done", "stray words", "Starting up", " and "),
+            shownLiterals(sample).filter(::words),
+        )
+    }
+
+    /** Calls whose every argument the player sees, whether it is a whole line or a piece added to one. */
+    private val shownCalls = Regex("""(?:Component\.literal|Ui\.say|SafeTooltip\.of|Ui\.reply)\(""")
+
+    private val bareName = Regex("[a-z][A-Za-z_]*")
+
+    /** Fields a progress or refusal line is kept in until shown, and a list's separator, which the player reads too. */
+    private val shownValues = Regex("""\b(?:message|note|error|status)\s*=\s*"((?:[^"\\]|\\.)*)"|joinToString\(\s*"((?:[^"\\]|\\.)*)"""")
+
+    /**
+     * Every literal in [code] the player would read: anywhere inside a [shownCalls] call, but keys,
+     * commands and bare names (a command argument's, such as `"id"`), and [shownValues].
+     */
+    private fun shownLiterals(code: String): List<String> {
+        val out = ArrayList<String>()
+        for (call in shownCalls.findAll(code)) {
+            val open = call.range.last
+            out += literals(code.substring(open + 1, closing(code, open)))
+                .filterNot { keyLiteral.matches("\"$it\"") || it.startsWith("/") || bareName.matches(it) }
+        }
+        shownValues.findAll(code).forEach { match -> out += match.groupValues.drop(1).filter { it.isNotEmpty() } }
+        return out
+    }
+
+    /** The string literals in [code], templates each left as a space. */
+    private fun literals(code: String): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < code.length) {
+            if (code[i] != '"') {
+                i++
+                continue
+            }
+            val (text, end) = literalAt(code, i)
+            out += text
+            i = end
+        }
+        return out
+    }
+
+    /** The literal whose opening quote is at [start], templates left as a space and escapes left out, and the index after it. */
+    private fun literalAt(code: String, start: Int): Pair<String, Int> {
+        val quote = if (code.startsWith("\"\"\"", start)) "\"\"\"" else "\""
+        val text = StringBuilder()
+        var i = start + quote.length
+        while (i < code.length && !code.startsWith(quote, i)) {
+            when {
+                quote.length == 1 && code[i] == '\\' -> i += 2
+                code.startsWith("\${", i) -> {
+                    i = afterBraces(code, i + 2)
+                    text.append(' ')
+                }
+                code[i] == '$' && i + 1 < code.length && (code[i + 1].isLetter() || code[i + 1] == '_') -> {
+                    i++
+                    while (i < code.length && (code[i].isLetterOrDigit() || code[i] == '_')) i++
+                    text.append(' ')
+                }
+                else -> text.append(code[i++])
+            }
+        }
+        return text.toString() to i + quote.length
+    }
+
+    /** The index after the `}` that closes a template opened just before [from], strings inside skipped. */
+    private fun afterBraces(code: String, from: Int): Int {
+        var depth = 1
+        var i = from
+        while (i < code.length && depth > 0) {
+            when (code[i]) {
+                '{' -> depth++
+                '}' -> depth--
+                '"' -> {
+                    i = literalAt(code, i).second
+                    continue
+                }
+            }
+            i++
+        }
+        return i
+    }
+
+    /** The index of the `)` closing the `(` at [open], strings skipped. */
+    private fun closing(code: String, open: Int): Int {
+        var depth = 0
+        var i = open
+        while (i < code.length) {
+            when (code[i]) {
+                '(' -> depth++
+                ')' -> if (--depth == 0) return i
+                '"' -> {
+                    i = literalAt(code, i).second
+                    continue
+                }
+            }
+            i++
+        }
+        return code.length
     }
 
     /**
