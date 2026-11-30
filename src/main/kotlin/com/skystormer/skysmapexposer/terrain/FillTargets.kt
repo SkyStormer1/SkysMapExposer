@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.terrain
 import com.seibel.distanthorizons.api.DhApi
 import com.skystormer.skysmapexposer.Config
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
+import com.skystormer.skysmapexposer.Ui
 import de.johni0702.minecraft.bobby.FakeChunkManager
 import de.johni0702.minecraft.bobby.FakeChunkStorage
 import de.johni0702.minecraft.bobby.ext.ClientChunkCacheExt
@@ -137,9 +138,9 @@ class BobbyTarget private constructor(
 
         fun create(level: ClientLevel, factory: PalettedContainerFactory): Result<FillTarget> {
             val manager = (level.chunkSource as? ClientChunkCacheExt)?.bobby_getFakeChunkManager()
-                ?: return Result.failure(IllegalStateException("not active in this world (is it switched on?)"))
+                ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
             val storage = manager.storage
-                ?: return Result.failure(IllegalStateException("its \"dynamic multi-world\" setting is on, which this cannot write into"))
+                ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
             return Result.success(BobbyTarget(manager, storage, factory))
         }
     }
@@ -190,9 +191,9 @@ class VoxyTarget private constructor(
     companion object {
         fun create(level: ClientLevel): Result<FillTarget> {
             if (!VoxyCommon.isAvailable() || VoxyCommon.getInstance() == null) {
-                return Result.failure(IllegalStateException("switched off in its settings"))
+                return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.switched_off_in_its")))
             }
-            val world = WorldIdentifier.of(level) ?: return Result.failure(IllegalStateException("has no world open"))
+            val world = WorldIdentifier.of(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_open")))
             return Result.success(VoxyTarget(world, level.minY, level.height))
         }
     }
@@ -234,9 +235,9 @@ class DhTarget private constructor(
     companion object {
         fun create(level: ClientLevel): Result<FillTarget> {
             val proxy = DhApi.Delayed.worldProxy
-            if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException("has no world loaded"))
+            if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))
             val wrapper = proxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level }
-                ?: return Result.failure(IllegalStateException("has not loaded this dimension yet"))
+                ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_not_loaded_this")))
             return Result.success(DhTarget(level, wrapper))
         }
     }
