@@ -20,16 +20,16 @@ object SettingsCheck {
      */
     fun check(staleDays: String, entries: List<Entry>, parseTime: (String) -> Long?): Problem? {
         if (staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() } == null) {
-            return Problem("\"Replace after\" must be a number of days, 0 or more", -1, Field.STALE)
+            return Problem(Ui.text("skysmapexposer.err.replace_after_must_be"), -1, Field.STALE)
         }
         entries.forEachIndexed { i, entry ->
             val url = entry.url.trim()
             if (entry.addresses.isEmpty() && url.isEmpty()) return@forEachIndexed
-            if (entry.addresses.isEmpty()) return Problem("The server with BlueMap $url has no server address", i, Field.ADDRESS)
-            if (url.isEmpty()) return Problem("${entry.addresses.first()} has no BlueMap address", i, Field.URL)
+            if (entry.addresses.isEmpty()) return Problem(Ui.text("skysmapexposer.err.server_with_bluemap_has", url), i, Field.ADDRESS)
+            if (url.isEmpty()) return Problem(Ui.text("skysmapexposer.err.has_no_bluemap_address", entry.addresses.first()), i, Field.URL)
             blueMapAddress(url).problem?.let { return Problem("${entry.addresses.first()}: $it", i, Field.URL) }
             if (entry.coverOverworld.isNotBlank() && parseTime(entry.coverOverworld) == null) {
-                return Problem("${entry.addresses.first()}: the season date must look like 2026-10-20 14:00", i, Field.COVER)
+                return Problem(Ui.text("skysmapexposer.err.season_date_must_look", entry.addresses.first()), i, Field.COVER)
             }
         }
         return null
@@ -49,24 +49,24 @@ object SettingsCheck {
         val changes = ArrayList<String>()
         if (!text.contains("://")) {
             text = "http://$text"
-            changes += "added http://"
+            changes += Ui.text("skysmapexposer.err.added_http")
         }
         val uri = try {
             java.net.URI(text)
         } catch (e: java.net.URISyntaxException) {
-            return Address(typed.trim(), null, "\"${typed.trim()}\" is not a web address")
+            return Address(typed.trim(), null, Ui.text("skysmapexposer.err.not_web_address", typed.trim()))
         }
         val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return Address(typed.trim(), null, "a BlueMap address starts with http:// or https://")
+        if (scheme != "http" && scheme != "https") return Address(typed.trim(), null, Ui.text("skysmapexposer.err.bluemap_address_starts_with"))
         val host = uri.host
-        if (host.isNullOrBlank()) return Address(typed.trim(), null, "\"${typed.trim()}\" has no server name in it")
-        if (uri.rawFragment != null) changes += "took off #${uri.rawFragment.take(16)}${if (uri.rawFragment.length > 16) "…" else ""}"
-        if (uri.rawQuery != null) changes += "took off ?${uri.rawQuery.take(16)}"
+        if (host.isNullOrBlank()) return Address(typed.trim(), null, Ui.text("skysmapexposer.err.has_no_server_name", typed.trim()))
+        if (uri.rawFragment != null) changes += Ui.text("skysmapexposer.err.took_off", uri.rawFragment.take(16), if (uri.rawFragment.length > 16) "…" else "")
+        if (uri.rawQuery != null) changes += Ui.text("skysmapexposer.err.took_off_2", uri.rawQuery.take(16))
         var path = uri.rawPath.orEmpty()
         val last = path.substringAfterLast('/')
         if ('.' in last) {
             path = path.dropLast(last.length)
-            changes += "took off $last"
+            changes += Ui.text("skysmapexposer.err.took_off_3", last)
         }
         if (!path.endsWith('/')) path += "/"
         val port = if (uri.port >= 0) ":${uri.port}" else ""

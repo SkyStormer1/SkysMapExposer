@@ -40,12 +40,12 @@ object MapBorder {
      * outside the town.
      */
     fun border(box: Box?, dimensionId: String, name: String): Pair<Shape?, String?> {
-        val byHand = "If that is not the server's border, give its size: /mapexposer clear border <radius> [<centerX> <centerZ>]"
+        val byHand = Ui.text("skysmapexposer.err.if_that_not_servers")
         if (box != null) {
             val r = box.radius.toDouble()
             return square(
-                "your radius, ${size(2.0 * box.radius, box.centerX.toDouble(), box.centerZ.toDouble())}", "$name map more than ${box.radius} blocks from ${box.centerX}, ${box.centerZ}",
-                "Nothing to clear: all your $name map is within ${box.radius} blocks of ${box.centerX}, ${box.centerZ}",
+                Ui.text("skysmapexposer.err.your_radius", size(2.0 * box.radius, box.centerX.toDouble(), box.centerZ.toDouble())), Ui.text("skysmapexposer.err.map_more_than_blocks", name, box.radius, box.centerX, box.centerZ),
+                Ui.text("skysmapexposer.err.nothing_clear_all_your", name, box.radius, box.centerX, box.centerZ),
                 box.centerX - r, box.centerZ - r, box.centerX + r, box.centerZ + r,
             ) to null
         }
@@ -53,27 +53,26 @@ object MapBorder {
         val map = session?.server?.markersFor(dimensionId)
         if (session != null && map != null) {
             val snapshot = session.markers.of(map)
-                ?: return null to "BlueMap's markers for the $name are still being read; try again in a moment"
+                ?: return null to Ui.text("skysmapexposer.err.bluemaps_markers_for_are", name)
             val drawn = worldBorder(snapshot.outlines)
             if (drawn != null) return polygon(
-                drawn.label, drawn.points, "$name map beyond the world border on BlueMap",
-                "Nothing to clear: all your $name map is inside the world border on BlueMap. $byHand",
+                drawn.label, drawn.points, Ui.text("skysmapexposer.err.map_beyond_world_border", name),
+                Ui.text("skysmapexposer.err.nothing_clear_all_your_2", name, byHand),
             ) to null
         }
-        val level = Minecraft.getInstance().level ?: return null to "Not in a world"
+        val level = Minecraft.getInstance().level ?: return null to Ui.text("skysmapexposer.err.not_in_world")
         if (level.dimension().identifier().toString() != dimensionId) {
-            return null to "BlueMap shows no world border for the $name, and the game only knows the border of the dimension you are in; go to the $name first. $byHand"
+            return null to Ui.text("skysmapexposer.err.bluemap_shows_no_world", name, name, byHand)
         }
         val border = level.worldBorder
         val nothing = if (border.size >= 29_000_000.0) {
-            "Nothing to clear: BlueMap shows no world border for the $name, and the server has not set one of the game's own. $byHand"
+            Ui.text("skysmapexposer.err.nothing_clear_bluemap_shows", name, byHand)
         } else {
-            "Nothing to clear: all your $name map is inside the world border, x ${border.minX.toInt()} to ${border.maxX.toInt()}, " +
-                "z ${border.minZ.toInt()} to ${border.maxZ.toInt()}. $byHand"
+            Ui.text("skysmapexposer.err.nothing_clear_all_your_3", name, border.minX.toInt(), border.maxX.toInt(), border.minZ.toInt(), border.maxZ.toInt(), byHand)
         }
         val across = maxOf(border.maxX - border.minX, border.maxZ - border.minZ)
-        val described = "the game's world border, ${size(across, (border.minX + border.maxX) / 2, (border.minZ + border.maxZ) / 2)}"
-        return square(described, "$name map beyond the world border", nothing, border.minX, border.minZ, border.maxX, border.maxZ) to null
+        val described = Ui.text("skysmapexposer.err.games_world_border", size(across, (border.minX + border.maxX) / 2, (border.minZ + border.maxZ) / 2))
+        return square(described, Ui.text("skysmapexposer.err.map_beyond_world_border_2", name), nothing, border.minX, border.minZ, border.maxX, border.maxZ) to null
     }
 
     private fun square(from: String, what: String, nothing: String, minX: Double, minZ: Double, maxX: Double, maxZ: Double) = Shape(
@@ -95,7 +94,7 @@ object MapBorder {
             minX = minOf(minX, points[i * 2].toDouble()); maxX = maxOf(maxX, points[i * 2].toDouble())
             minZ = minOf(minZ, points[i * 2 + 1].toDouble()); maxZ = maxOf(maxZ, points[i * 2 + 1].toDouble())
         }
-        val described = "BlueMap marker '$label', ${size(maxOf(maxX - minX, maxZ - minZ), (minX + maxX) / 2, (minZ + maxZ) / 2)}"
+        val described = Ui.text("skysmapexposer.err.bluemap_marker", label, size(maxOf(maxX - minX, maxZ - minZ), (minX + maxX) / 2, (minZ + maxZ) / 2))
         fun contains(x: Double, z: Double): Boolean {
             var inside = false
             var j = n - 1
@@ -147,7 +146,7 @@ object MapBorder {
 
     /** "about 20,000 blocks across, around 0, 0" */
     private fun size(across: Double, centerX: Double, centerZ: Double) =
-        "about ${"%,d".format(across.roundToLong())} blocks across, around ${centerX.roundToLong()}, ${centerZ.roundToLong()}"
+        Ui.text("skysmapexposer.err.about_blocks_across_around", "%,d".format(across.roundToLong()), centerX.roundToLong(), centerZ.roundToLong())
 
     /** Whether the line from (ax, az) to (bx, bz) passes through the box, by clipping it to the box. */
     private fun segmentMeetsBox(ax: Double, az: Double, bx: Double, bz: Double, x0: Double, z0: Double, x1: Double, z1: Double): Boolean {

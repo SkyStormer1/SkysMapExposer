@@ -69,10 +69,10 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             val said = try {
                 TileCache.clear(folder.resolve("tiles"))
                 seaFloor.clearDisk()
-                "Tile cache cleared"
+                Ui.text("skysmapexposer.err.tile_cache_cleared")
             } catch (e: Exception) {
                 Log.warn("Could not clear the tile cache: {}", e.toString())
-                "Could not clear all of the tile cache: ${e.message ?: e.javaClass.simpleName}"
+                Ui.text("skysmapexposer.err.could_not_clear_all", e.message ?: e.javaClass.simpleName)
             }
             Minecraft.getInstance().execute {
                 if (current === this) {

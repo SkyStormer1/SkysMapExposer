@@ -24,8 +24,8 @@ class SkippedRegions {
         if (regions.isEmpty()) return ""
         val named = regions.entries.take(SHOWN).joinToString(", ") { line(it.key, it.value) }
         val more = regions.size - SHOWN
-        return "${regions.size} region${if (regions.size == 1) "" else "s"} skipped: $named" +
-            (if (more > 0) " and $more more" else "") +
+        return Ui.plural("skysmapexposer.err.regions_skipped", regions.size, named) +
+            (if (more > 0) Ui.text("skysmapexposer.err.more", more) else "") +
             (if (NOT_LOADED in regions.values) ". $ADVICE" else "")
     }
 
@@ -34,17 +34,17 @@ class SkippedRegions {
 
     companion object {
         const val SHOWN = 5
-        const val NOT_LOADED = "Xaero didn't load it"
-        const val ADVICE = "Each one says why. Run it again for those regions (having the map show them first helps); one that keeps failing may have a damaged file"
+        val NOT_LOADED get() = Ui.text("skysmapexposer.err.not_loaded")
+        val ADVICE get() = Ui.text("skysmapexposer.err.advice")
 
-        fun notBackedUp(why: String) = "couldn't back it up: $why"
+        fun notBackedUp(why: String) = Ui.text("skysmapexposer.err.couldnt_back_up", why)
 
         /** Why a copy could not be made, in a few words; the full error, file names and all, is in the log. */
         fun whyNotCopied(e: Throwable): String = when (e) {
-            is java.nio.file.AccessDeniedException -> "not allowed to write in the copies folder"
-            is java.nio.file.FileAlreadyExistsException, is java.nio.file.NotDirectoryException -> "a file is in the way of the copies folder"
-            is java.nio.file.NoSuchFileException -> "the map's file went away while it was being copied"
-            is java.nio.file.FileSystemException -> e.reason?.takeIf { it.isNotBlank() } ?: "the drive refused (is it full?)"
+            is java.nio.file.AccessDeniedException -> Ui.text("skysmapexposer.err.not_allowed_write_in")
+            is java.nio.file.FileAlreadyExistsException, is java.nio.file.NotDirectoryException -> Ui.text("skysmapexposer.err.file_in_way_copies")
+            is java.nio.file.NoSuchFileException -> Ui.text("skysmapexposer.err.maps_file_went_away")
+            is java.nio.file.FileSystemException -> e.reason?.takeIf { it.isNotBlank() } ?: Ui.text("skysmapexposer.err.drive_refused_full")
             else -> e.message?.takeIf { it.length <= 80 } ?: e.javaClass.simpleName
         }
     }
@@ -58,7 +58,7 @@ object TickGuard {
         } catch (e: Throwable) {
             Log.error("$what hit an error and stopped", e)
             try {
-                stop("$what stopped after an error: ${e.message ?: e.javaClass.simpleName}. What was written before is kept; the log says more.")
+                stop(Ui.text("skysmapexposer.err.stopped_after_error_what", what, e.message ?: e.javaClass.simpleName))
             } catch (again: Throwable) {
                 Log.error("Could not stop $what cleanly", again)
             }

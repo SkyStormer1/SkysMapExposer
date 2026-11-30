@@ -73,8 +73,8 @@ object WaypointRules {
 
     /** "Nether" for the Overworld and "Overworld" for the Nether: the dimensions with a counterpart. */
     fun counterpartName(dimension: String?): String? = when (dimension) {
-        Config.OVERWORLD -> "Nether"
-        Config.NETHER -> "Overworld"
+        Config.OVERWORLD -> Ui.text("skysmapexposer.dimension.nether")
+        Config.NETHER -> Ui.text("skysmapexposer.dimension.overworld")
         else -> null
     }
 
@@ -92,8 +92,8 @@ object WaypointRules {
 
     /** What a counterpart waypoint for this block would be, for the menu's tooltip. */
     fun counterpartTip(x: Int, z: Int, dimension: String): String =
-        if (dimension == Config.OVERWORLD) "At ${counterpartCoordinates(x, z, dimension)}, on the Nether roof. It shows when you are in the Nether."
-        else "At ${counterpartCoordinates(x, z, dimension)}, height unknown. It shows when you are in the Overworld."
+        if (dimension == Config.OVERWORLD) Ui.text("skysmapexposer.err.at_on_nether_roof", counterpartCoordinates(x, z, dimension))
+        else Ui.text("skysmapexposer.err.at_height_unknown_shows", counterpartCoordinates(x, z, dimension))
 }
 
 /** One of your waypoints, offered to share, and the set or group the map keeps it in. */

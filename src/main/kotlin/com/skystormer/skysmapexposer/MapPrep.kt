@@ -66,16 +66,16 @@ object MapPrep {
     /** Starts (again) for [session], the map of [here] first. Returns what to tell the player. */
     fun start(session: Session, here: String?): String {
         statusAt = 0L
-        if (running) return "The map is already being prepared"
-        if (MapMods.adapter == null) return "Preparing the map needs a map mod to draw it on"
+        if (running) return Ui.text("skysmapexposer.err.map_already_being_prepared")
+        if (MapMods.adapter == null) return Ui.text("skysmapexposer.err.preparing_map_needs_map")
         val dimensions = listOfNotNull(here) + session.server.maps.keys.filter { it != here }
         val maps = dimensions.mapNotNull { dimension -> session.server.mapFor(dimension)?.let { dimension to it } }.distinctBy { it.second }
-        if (maps.isEmpty()) return "No BlueMap map's terrain is used on this server"
+        if (maps.isEmpty()) return Ui.text("skysmapexposer.err.no_bluemap_maps_terrain")
         val started = Job(session, maps)
         job = started
         background("SkysMapExposer prepare") { work(started) }
         Log.info("Preparing BlueMap's maps in the background: {}", maps.joinToString { "'${it.second}'" })
-        return "Preparing the map in the background"
+        return Ui.text("skysmapexposer.err.preparing_map_in_background")
     }
 
     /** Stops it; the tiles done so far stay on disk. */
@@ -124,10 +124,10 @@ object MapPrep {
             return if (System.currentTimeMillis() - current.endedAt < SHOWN_AFTER) ended else null
         }
         if (current.cancelled) return null
-        val head = "Preparing map '${current.map}'"
-        if (current.finding) return "$head: finding BlueMap's tiles…"
+        val head = Ui.text("skysmapexposer.err.preparing_map", current.map)
+        if (current.finding) return Ui.text("skysmapexposer.err.finding_bluemaps_tiles", head)
         val percent = if (current.total == 0) 0 else current.done * 100 / current.total
-        return "$head: %,d / %,d tiles (%d%%)".format(current.done, current.total, percent) + if (gameBusy) ", paused: game is busy" else ""
+        return Ui.text("skysmapexposer.err.prep_tiles", head, current.done, current.total, percent) + if (gameBusy) Ui.text("skysmapexposer.err.paused_game_busy") else ""
     }
 
     // ---- the preparing thread ----
@@ -144,14 +144,14 @@ object MapPrep {
                 if (job.cancelled) return
                 if (!prepare(job, target)) job.left.add(Ui.dimensionName(target.first) ?: target.first)
             }
-            val leftOut = if (job.left.isEmpty()) "" else " (left out, as your map shows it in cave mode: ${job.left.joinToString()})"
-            end(job, "Map ready$leftOut")
+            val leftOut = if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.err.left_out_as_your", job.left.joinToString())
+            end(job, Ui.text("skysmapexposer.err.map_ready", leftOut))
         } catch (e: Exception) {
             if (job.cancelled) return
             Log.warn("Preparing the map stopped: {}", e.toString())
-            end(job, "Preparing the map stopped: ${e.message ?: e.javaClass.simpleName}")
+            end(job, Ui.text("skysmapexposer.err.preparing_map_stopped_2", e.message ?: e.javaClass.simpleName))
         } finally {
-            if (job.cancelled && job.ended == null) end(job, "Preparing the map stopped")
+            if (job.cancelled && job.ended == null) end(job, Ui.text("skysmapexposer.err.preparing_map_stopped_3"))
         }
     }
 

@@ -139,9 +139,9 @@ object Config {
      * you have Xaero's player radar switched off.
      */
     enum class MinimapPlayers(val label: String) {
-        OFF("No players"),
-        FAR_ONLY("Players out of range"),
-        ALWAYS("All players"),
+        OFF(Ui.text("skysmapexposer.err.no_players")),
+        FAR_ONLY(Ui.text("skysmapexposer.err.players_out_range")),
+        ALWAYS(Ui.text("skysmapexposer.err.all_players")),
     }
 
     /**
@@ -370,14 +370,14 @@ object Config {
                         list.add(server(entry.asJsonObject))
                     } catch (e: Exception) {
                         Log.warn("Could not read server {} in {} ({}); it is left out: {}", index + 1, path, e.toString(), entry)
-                        skipped.add("server ${index + 1}")
+                        skipped.add(Ui.text("skysmapexposer.err.server", index + 1))
                     }
                 }
                 servers = list
             }
         }
-        if (json == null) keepAside(path, "its settings")
-        else if (skipped.isNotEmpty()) keepAside(path, "part of its settings (${skipped.joinToString()})")
+        if (json == null) keepAside(path, Ui.text("skysmapexposer.err.its_settings"))
+        else if (skipped.isNotEmpty()) keepAside(path, Ui.text("skysmapexposer.err.part_its_settings", skipped.joinToString()))
     }
 
     private fun server(entry: JsonObject) = Server(
@@ -414,11 +414,11 @@ object Config {
         loadProblem = try {
             Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
             Log.warn("Kept the settings file as it was in {}", copy)
-            "Sky's Map Exposer couldn't read $what; the original was kept as ${copy.fileName}"
+            Ui.text("skysmapexposer.err.skys_map_exposer_couldnt", what, copy.fileName)
         } catch (e: Exception) {
             Log.error("Could not copy $path aside; settings will not be saved this game", e)
             saveBlocked = true
-            "Sky's Map Exposer couldn't read $what, nor copy the file aside, so settings won't be saved this game. The log says why."
+            Ui.text("skysmapexposer.err.skys_map_exposer_couldnt_2", what)
         }
     }
 
