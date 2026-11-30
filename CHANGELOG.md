@@ -9,6 +9,7 @@ One section per version, newest first, written from the commits when the version
 - A cap for each server's tile cache on disk (`tileCacheMb` in the settings file, 2048 MB by default, 0 for none); past it, the tiles changed longest ago go when you join.
 - JourneyMap downloads and clears show how they are going on the action bar when the map is closed, as Xaero's do.
 - `/mapexposer` says which optional hooks did not apply, the same way on both maps.
+- Every line the mod shows (settings, map bar, chat lines and buttons, command answers, menus, errors) is in `assets/skysmapexposer/lang/en_us.json`, so the mod can be translated; English reads as before.
 
 **Smoother**
 - JourneyMap downloads, shared maps and clears write their region files off the game thread (20 to 50 ms a region before).
