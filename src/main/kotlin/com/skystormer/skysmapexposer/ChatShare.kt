@@ -361,10 +361,11 @@ object ChatShare {
         val list = waypoints.take(15).joinToString("\n") { "${it.name}  ${it.x}, ${if (it.yIncluded) "${it.y}, " else ""}${it.z}" } +
             if (waypoints.size > 15) Ui.text("skysmapexposer.chat.more", waypoints.size - 15) else ""
         val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.unverified")
-        Minecraft.getInstance().player?.sendSystemMessage(
-            Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))
-        )
+        val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))
+        // Go to shows the first; the rest are listed on the Add button's tip.
+        waypoints.firstOrNull()?.let { line.append(" ").append(ChatCoords.goToButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
+        Minecraft.getInstance().player?.sendSystemMessage(line)
     }
 
     /** Adds shared waypoints [id] to yours. Returns what to tell the player. */

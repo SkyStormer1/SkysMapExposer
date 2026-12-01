@@ -77,6 +77,15 @@ internal object JourneyMapWaypoints {
         Ui.text("skysmapexposer.jm.temporary_waypoint_set_in", other, WaypointRules.counterpartCoordinates(x, z, dimension))
     }
 
+    /**
+     * A temporary waypoint called [name] at ([x], [y], [z]) of [dimension], for a [Go to] in chat.
+     * JourneyMap needs a height, so sea level where none is known.
+     */
+    fun temporaryAt(api: IClientAPI, dimension: String, name: String, x: Int, y: Int?, z: Int): String = guard(Ui.text("skysmapexposer.jm.save", name)) {
+        add(api, dimension, name, x, y ?: SEA_LEVEL, z, WHITE, temporary = true)
+        Ui.text("skysmapexposer.jm.temporary_waypoint_set_on", name)
+    }
+
     /** Your waypoints of the dimension you are in, but not this mod's temporary ones, with the group each is in, to share. */
     fun mine(api: IClientAPI, dimension: String? = null): Pair<String, List<ShareableWaypoint>>? {
         val level = Minecraft.getInstance().level ?: return null

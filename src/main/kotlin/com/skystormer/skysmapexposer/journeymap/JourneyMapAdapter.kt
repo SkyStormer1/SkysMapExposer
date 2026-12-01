@@ -281,6 +281,9 @@ object JourneyMapAdapter : MapAdapter {
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.map.plugin_not_started"))
 
+    override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
+        api?.let { JourneyMapWaypoints.temporaryAt(it, dimension, name, x, y, z) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
+
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L
 

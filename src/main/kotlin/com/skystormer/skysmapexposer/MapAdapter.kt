@@ -77,6 +77,14 @@ interface MapAdapter {
      */
     class WaypointsAdded(val said: String, val added: Int? = null)
 
+    /**
+     * A temporary waypoint called [name] (where the map lets one be named) at ([x], [y], [z]) of
+     * [dimension], in that dimension's own waypoints wherever you are, gone when you leave; [y] null
+     * when not known. What to tell you.
+     */
+    fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
+        Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+
     /** Adds waypoints [from] someone else to [dimension]. */
     fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): WaypointsAdded =
         WaypointsAdded(Ui.text("skysmapexposer.chat.map_cant_take_waypoints"))

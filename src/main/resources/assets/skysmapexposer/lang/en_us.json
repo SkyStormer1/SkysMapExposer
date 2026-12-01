@@ -350,6 +350,8 @@
   "skysmapexposer.chat.ping": "Ping %s",
   "skysmapexposer.chat.player_pinged": "§b%s§r%s pinged %s, %s, %s in the %s  ",
   "skysmapexposer.chat.add_waypoint": "[Add waypoint]",
+  "skysmapexposer.chat.go_to": "[Go to]",
+  "skysmapexposer.chat.shows_on_map_temporary_waypoint": "Shows %s on the map and puts a temporary waypoint there",
   "skysmapexposer.chat.keeps_this_spot_as": "Keeps this spot as a waypoint; the ping itself is about to go.",
   "skysmapexposer.chat.nothing_clear_you_have": "Nothing to clear: you have no %s",
   "skysmapexposer.chat.no_season_start_set": "No season start is set for the %s; /mapexposer season set <yyyy-MM-dd HH:mm> sets it",
