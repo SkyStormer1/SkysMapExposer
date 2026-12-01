@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.levelKey
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
@@ -95,6 +96,29 @@ object Waypoints {
         val path = current.container.root.path.resolve(session.dimensionHelper.getDimensionDirectoryName(target))
         val container = manager.getWorldContainerNullable(path)
         return container?.getFirstWorldConnectedTo(current) ?: container?.firstWorld ?: manager.getWorld(path.resolve("waypoints"))
+    }
+
+    /**
+     * A temporary waypoint at ([x], [y], [z]) of [dimension], in that dimension's own waypoints
+     * wherever you are, made by Xaero as its own menu makes one: gone when you leave. For a [Go to]
+     * in chat; Xaero names it itself, so [name] is only for what to tell you.
+     */
+    fun temporaryAt(dimension: String, name: String, x: Int, y: Int?, z: Int): String = try {
+        temporaryIn(dimension, name, x, y, z)
+    } catch (e: Throwable) {
+        Log.error(Ui.text("skysmapexposer.xaero.could_not_set_temporary_on", name), e)
+        Ui.text("skysmapexposer.xaero.could_not_waypoint", Ui.text("skysmapexposer.xaero.set"), e.message ?: e.javaClass.simpleName)
+    }
+
+    private fun temporaryIn(dimension: String, name: String, x: Int, y: Int?, z: Int): String {
+        if (!available()) return Ui.text("skysmapexposer.xaero.temporary_waypoints_need_xaeros")
+        val session = BuiltInHudModules.MINIMAP.currentSession ?: return Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
+        session.worldManager.currentWorld ?: return Ui.text("skysmapexposer.xaero.minimap_no_world_open")
+        val world = worldFor(levelKey(dimension)) ?: return Ui.text("skysmapexposer.xaero.minimap_no_waypoints_for", Ui.dimensionName(dimension) ?: dimension)
+        // Given in the dimension's own coordinates at its own scale, so Xaero converts nothing.
+        val scale = if (dimension == Config.NETHER) Config.NETHER_SCALE.toDouble() else 1.0
+        session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, x, y ?: 0, z, y != null, scale)
+        return Ui.text("skysmapexposer.xaero.temporary_waypoint_set_on", name)
     }
 
     /** Why a waypoint cannot go on a pin of the map's dimension from here, or null when it can. */
