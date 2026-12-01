@@ -132,10 +132,16 @@ object PlayerPings {
     /** Whether [uuid] told you they trust you for pings. */
     fun trustsMe(uuid: UUID): Boolean = isIn(Config.trustsMe, uuid)
 
-    /** [from] told you, through their copy of the mod, that they trust you for pings, or no longer do. */
+    /**
+     * [from] told you, through their copy of the mod, that they trust you for pings, or no longer do.
+     * News that they trust you, from someone you trust, is answered once with your own note: they
+     * may not have had the mod when you told them. Their reply is no news, so it ends there.
+     */
     fun trustNote(from: String, trusts: Boolean) {
-        val uuid = online(from)?.first ?: return
+        val (uuid, name) = online(from) ?: return
+        val news = trustsMe(uuid) != trusts
         setIn(Config.trustsMe, uuid, trusts)
+        if (news && trusts && isTrusted(uuid)) ChatShare.trustNote(name, true)
     }
 
     /**
