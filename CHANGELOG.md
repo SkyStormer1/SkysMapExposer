@@ -10,6 +10,7 @@ One section per version, newest first, written from the commits when the version
 - JourneyMap downloads and clears show how they are going on the action bar when the map is closed, as Xaero's do.
 - `/mapexposer` says which optional hooks did not apply, the same way on both maps.
 - Every line the mod shows (settings, map bar, chat lines and buttons, command answers, menus, errors) is in `assets/skysmapexposer/lang/en_us.json`, so the mod can be translated; English reads as before. A translation may word any line as it likes, and the map bar, settings tabs and menu editor follow a change of language without a restart.
+- Pings and shared waypoints get **[Temp waypoint]** and **[Go to]** buttons in chat: a temporary waypoint on the spot, in that dimension's waypoints wherever you are, or the map opened there, as the player list's Go to does. On both maps.
 
 **Smoother**
 - JourneyMap downloads, shared maps and clears write their region files off the game thread (20 to 50 ms a region before).
