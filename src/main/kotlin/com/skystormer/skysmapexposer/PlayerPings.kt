@@ -38,6 +38,9 @@ object PlayerPings {
     private const val ROOF = 120
     /** How soon a second press of the ping key pings what is within reach. */
     private const val DOUBLE_PRESS_MILLIS = 400L
+
+    /** How often, in client ticks, players online are checked for a change of trust to tell them. */
+    private const val TELL_TRUST_TICKS = 20
     /** When the ping key was last pressed with something within reach, left to pick block; 0 after a double press. */
     private var lastNearPress = 0L
     /** The height of a ping in another dimension than yours with nothing better to go on. */
@@ -48,6 +51,9 @@ object PlayerPings {
     /** The ping on show from each sender, by lower case name. */
     private val active = LinkedHashMap<String, Active>()
     private val lastArrived = HashMap<String, Long>()
+
+    /** Client ticks, for telling trust ([tellTrust]) once a second rather than every tick. */
+    private var ticks = 0
 
     /** Each dimension's pings as pins, the Overworld's and the Nether's in each other too; replaced when they change. */
     private var byDimension: Map<String, List<Markers.Ping>> = emptyMap()
@@ -64,6 +70,7 @@ object PlayerPings {
     }
 
     fun tick() {
+        if (++ticks % TELL_TRUST_TICKS == 0) tellTrust()
         val now = Util.getMillis()
         if (active.values.removeIf { now - it.startedAt >= FLASHES * FLASH_MILLIS }) rebuild()
     }
@@ -119,8 +126,34 @@ object PlayerPings {
         setIn(Config.trusted, uuid, trusted)
     }
 
-    /** Whether your pings go to [uuid]: only those you trust and picked. */
+    /** Whether you picked [uuid], whom you trust, to send your pings to ([recipients] also needs them to trust you). */
     fun isPingedTo(uuid: UUID): Boolean = isTrusted(uuid) && isIn(Config.pingTo, uuid)
+
+    /** Whether [uuid] told you they trust you for pings. */
+    fun trustsMe(uuid: UUID): Boolean = isIn(Config.trustsMe, uuid)
+
+    /** [from] told you, through their copy of the mod, that they trust you for pings, or no longer do. */
+    fun trustNote(from: String, trusts: Boolean) {
+        val uuid = online(from)?.first ?: return
+        setIn(Config.trustsMe, uuid, trusts)
+    }
+
+    /**
+     * Tells each player online whom you trust that you do, and each you stopped trusting that you
+     * no longer do, once ([Config.toldTrust]): the note that lets them send you pings.
+     */
+    private fun tellTrust() {
+        val minecraft = Minecraft.getInstance()
+        val me = minecraft.player?.uuid ?: return
+        for (info in minecraft.connection?.onlinePlayers.orEmpty()) {
+            val uuid = info.profile.id()
+            if (uuid == me) continue
+            val trusted = isTrusted(uuid)
+            if (trusted == isIn(Config.toldTrust, uuid)) continue
+            ChatShare.trustNote(info.profile.name(), trusted)
+            setIn(Config.toldTrust, uuid, trusted)
+        }
+    }
 
     /** Sends your pings to [uuid], whom you trust, or stops. */
     fun setPingedTo(uuid: UUID, on: Boolean) {
@@ -140,8 +173,11 @@ object PlayerPings {
     /** The names of everyone trusted who is on the server now. */
     fun trustedOnline(): List<String> = onlineWhere(::isTrusted)
 
-    /** The names of those online who get your pings. */
-    fun recipients(): List<String> = onlineWhere(::isPingedTo)
+    /** The names of those online who get your pings: picked, and trusting you too. */
+    fun recipients(): List<String> = onlineWhere { isPingedTo(it) && trustsMe(it) }
+
+    /** Those online you picked to ping who have not told you they trust you, so get no pings. */
+    fun pickedNotTrustingMe(): List<String> = onlineWhere { isPingedTo(it) && !trustsMe(it) }
 
     /** The player of that name on the server, for the trust commands. */
     fun online(name: String): Pair<UUID, String>? = Minecraft.getInstance().connection?.onlinePlayers.orEmpty()
@@ -154,7 +190,11 @@ object PlayerPings {
     fun send(dimension: String, x: Int, z: Int, y: Int): String {
         val me = Minecraft.getInstance().player ?: return Ui.text("skysmapexposer.chat.not_in_world")
         val to = recipients()
-        if (to.isEmpty()) return Ui.text("skysmapexposer.chat.nobody_you_ping_online")
+        if (to.isEmpty()) {
+            val waiting = pickedNotTrustingMe()
+            return if (waiting.isEmpty()) Ui.text("skysmapexposer.chat.nobody_you_ping_online")
+            else Ui.text("skysmapexposer.chat.have_not_trusted_you", waiting.joinToString())
+        }
         if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return Ui.text("skysmapexposer.chat.still_sending_your_last")
         show(me.gameProfile.name(), me.uuid, dimension, x, y, z)
         return Ui.text("skysmapexposer.chat.pinged", to.joinToString())

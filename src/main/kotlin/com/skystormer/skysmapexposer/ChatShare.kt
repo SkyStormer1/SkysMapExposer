@@ -31,8 +31,9 @@ import java.util.concurrent.ThreadLocalRandom
  * lines ([ChatCoords.xaeroLine]), which Xaero's Minimap and JourneyMap read; nothing else is sent.
  * Waypoints can also go to everyone, as those lines in chat ([shareWaypointsWithEveryone]).
  *
- * Pings ([PlayerPings]) go the same way at the same pace, one message each, without asking first:
- * they only go to players you put on your trusted list, and read as a ping if they lack the mod.
+ * Pings ([PlayerPings]) go the same way at the same pace, one message each, and only to players you
+ * trust who told you they trust you too: trusting someone sends them a note saying so, untrusting
+ * one taking it back ([trustNote]), so a ping never goes to anyone who has not trusted you.
  *
  * Receiving ([ShareInbox]): only private messages count, from the player the share names. Valid
  * parts are hidden from chat; a button adds the waypoints to yours.
@@ -70,6 +71,9 @@ object ChatShare {
 
     /** Pings waiting for their turn: who to, and the message. */
     private val pings = ArrayDeque<Pair<String, String>>()
+
+    /** Trust notes waiting for their turn ([trustNote]): who to, and the message. */
+    private val notes = ArrayDeque<Pair<String, String>>()
 
     /** Xaero's waypoint lines waiting for their turn: who to (null for everyone, in chat), and the line. */
     private val plain = ArrayDeque<Pair<String?, String>>()
@@ -128,6 +132,11 @@ object ChatShare {
 
     private fun busy() = Ui.text("skysmapexposer.chat.already_sharing_with_someone")
 
+    /** Tells [to] by private message that you now trust them for pings, or no longer do. */
+    fun trustNote(to: String, trusts: Boolean) {
+        notes.addLast(to to ShareInbox.trustBody(me(), trusts))
+    }
+
     /** Queues ping [body] for each of [to]; false if the last ping is still going out. */
     fun ping(to: List<String>, body: String): Boolean {
         if (pings.isNotEmpty()) return false
@@ -160,6 +169,7 @@ object ChatShare {
     fun forget() {
         outgoing = null
         pings.clear()
+        notes.clear()
         plain.clear()
         inbox.forget()
         receivedWaypoints.clear()
@@ -213,10 +223,12 @@ object ChatShare {
         if (plain.isEmpty()) Ui.say(if (to != null) Ui.plural("skysmapexposer.chat.shared_with", plainSent, to) else Ui.plural("skysmapexposer.chat.shared_in_chat", plainSent))
     }
 
+    /** The next trust note, else the next ping. */
     private fun tickPings() {
-        if (pings.isEmpty() || !mayTalk()) return
+        val queue = if (notes.isNotEmpty()) notes else pings
+        if (queue.isEmpty() || !mayTalk()) return
         val connection = Minecraft.getInstance().player?.connection ?: return
-        val (to, body) = pings.removeFirst()
+        val (to, body) = queue.removeFirst()
         if (others().any { it == to }) whisper(to, body, connection)
     }
 
@@ -301,6 +313,7 @@ object ChatShare {
         decode = unpacking,
         onClient = { Minecraft.getInstance().execute(it) },
         pinged = PlayerPings::received,
+        trustNote = PlayerPings::trustNote,
     )
 
     fun register() {

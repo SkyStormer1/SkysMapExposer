@@ -238,6 +238,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
                 if (pinged) Ui.text("skysmapexposer.screen.unping") else Ui.text("skysmapexposer.screen.ping"), x, y, buttonWidth,
                 when {
                     !trusted -> Ui.text("skysmapexposer.screen.trust_first_send_them", player.label)
+                    pinged && !PlayerPings.trustsMe(player.uuid) -> Ui.text("skysmapexposer.screen.pings_wait_until_they_trust", player.label)
                     pinged -> Ui.text("skysmapexposer.screen.stop_sending_your_pings", player.label)
                     else -> Ui.text("skysmapexposer.screen.send_your_pings_by", player.label)
                 },

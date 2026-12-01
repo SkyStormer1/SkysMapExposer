@@ -236,6 +236,12 @@ object Config {
     /** Of those, the players who get your pings, by server address as [trusted]. */
     val pingTo: MutableMap<String, MutableSet<UUID>> = HashMap()
 
+    /** The players who told you they trust you for pings: only they are sent yours. By server, as [trusted]. */
+    val trustsMe: MutableMap<String, MutableSet<UUID>> = HashMap()
+
+    /** The players told you trust them, so a change of [trusted] is told once. By server, as [trusted]. */
+    val toldTrust: MutableMap<String, MutableSet<UUID>> = HashMap()
+
     /**
      * How often a tile on screen is asked about on the server ("has it changed?", which costs
      * nothing when the server can say "not modified"), and how often it is downloaded whole anyway
@@ -355,6 +361,8 @@ object Config {
             if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf(::minimapHeadScale)::load)
             read("trusted") { readPlayers(it, trusted) }
             read("pingTo") { readPlayers(it, pingTo) }
+            read("trustsMe") { readPlayers(it, trustsMe) }
+            read("toldTrust") { readPlayers(it, toldTrust) }
             read("fillOff") { element ->
                 val names = element.asJsonArray.map { it.asString }
                 fillOff.clear()
@@ -444,6 +452,9 @@ object Config {
         for (setting in settings) json.add(setting.key, setting.json())
         json.add("trusted", playersJson(trusted))
         json.add("pingTo", playersJson(pingTo))
+        // Left out while empty, so a settings file only grows them once pings have been used.
+        if (trustsMe.isNotEmpty()) json.add("trustsMe", playersJson(trustsMe))
+        if (toldTrust.isNotEmpty()) json.add("toldTrust", playersJson(toldTrust))
         json.add("fillOff", JsonArray().also { list -> fillOff.sorted().forEach(list::add) })
         json.add("setupDeclined", JsonArray().also { list -> setupDeclined.sorted().forEach(list::add) })
         val array = JsonArray()

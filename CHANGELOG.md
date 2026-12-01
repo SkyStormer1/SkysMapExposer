@@ -11,6 +11,7 @@ One section per version, newest first, written from the commits when the version
 - `/mapexposer` says which optional hooks did not apply, the same way on both maps.
 - Every line the mod shows (settings, map bar, chat lines and buttons, command answers, menus, errors) is in `assets/skysmapexposer/lang/en_us.json`, so the mod can be translated; English reads as before. A translation may word any line as it likes, and the map bar, settings tabs and menu editor follow a change of language without a restart.
 - Pings and shared waypoints get **[Temp waypoint]** and **[Go to]** buttons in chat: a temporary waypoint on the spot, in that dimension's waypoints wherever you are, or the map opened there, as the player list's Go to does. On both maps.
+- Pings only go to players who trust you back: trusting someone sends them a short note saying so (untrusting, one taking it back), so a player without the mod never gets a ping, only that one note if you trust them. Players on an earlier 1.10.0 or older get no pings until they update.
 
 **Smoother**
 - JourneyMap downloads, shared maps and clears write their region files off the game thread (20 to 50 ms a region before).
