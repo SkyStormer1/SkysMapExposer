@@ -363,7 +363,8 @@ object ChatShare {
         val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
             .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))
-        // Go to shows the first; the rest are listed on the Add button's tip.
+        // One waypoint gets Temp waypoint too; Go to shows the first, the rest listed on the Add button's tip.
+        waypoints.singleOrNull()?.let { line.append(" ").append(ChatCoords.temporaryButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
         waypoints.firstOrNull()?.let { line.append(" ").append(ChatCoords.goToButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
         Minecraft.getInstance().player?.sendSystemMessage(line)
     }

@@ -98,7 +98,8 @@ object Commands {
                     ClientCommands.literal("chatpos").then(ClientCommands.argument("id", IntegerArgumentType.integer(0))
                         .executes { ChatCoords.clicked(IntegerArgumentType.getInteger(it, "id"), save = false)?.let { text -> Ui.reply(it, text) } ?: 1 }
                         .then(ClientCommands.literal("save")
-                            .executes { ChatCoords.clicked(IntegerArgumentType.getInteger(it, "id"), save = true)?.let { text -> Ui.reply(it, text) } ?: 1 }))
+                            .executes { ChatCoords.clicked(IntegerArgumentType.getInteger(it, "id"), save = true)?.let { text -> Ui.reply(it, text) } ?: 1 })
+                        .then(ClientCommands.literal("temp").executes { Ui.reply(it, ChatCoords.temporary(IntegerArgumentType.getInteger(it, "id"))) }))
                 )
                 .then(
                     ClientCommands.literal("surface").then(

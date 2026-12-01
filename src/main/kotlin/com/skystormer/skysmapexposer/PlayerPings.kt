@@ -299,6 +299,8 @@ object PlayerPings {
             Component.translatable("skysmapexposer.chat.player_pinged", ping.from, unverified, ping.x, ping.y, ping.z, name)
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoint"), "/mapexposer shared $id waypoints", Ui.text("skysmapexposer.chat.keeps_this_spot_as")))
                 .append(" ")
+                .append(ChatCoords.temporaryButton(Ui.text("skysmapexposer.chat.ping", ping.from), ping.x, ping.y, ping.z, ping.dimensionId))
+                .append(" ")
                 .append(ChatCoords.goToButton(Ui.text("skysmapexposer.chat.ping", ping.from), ping.x, ping.y, ping.z, ping.dimensionId))
         )
     }

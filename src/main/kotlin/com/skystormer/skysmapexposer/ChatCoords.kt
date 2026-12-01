@@ -18,8 +18,7 @@ import java.util.concurrent.ThreadLocalRandom
  */
 object ChatCoords {
 
-    /** A position in chat; [temporary] also puts a temporary waypoint on it when shown ([goToButton]). */
-    class Position(val name: String?, val x: Int, val y: Int, val z: Int, val dimension: String, val temporary: Boolean = false)
+    class Position(val name: String?, val x: Int, val y: Int, val z: Int, val dimension: String)
 
     /** [x], [y], [z] of [dimension] in JourneyMap's chat form, with [name] if given; a height the map does not know is written as [UNKNOWN_Y]. */
     fun format(name: String?, x: Int, y: Int?, z: Int, dimension: String): String = buildString {
@@ -129,16 +128,35 @@ object ChatCoords {
     }
 
     /**
-     * A green [Go to] chat button for a ping or a shared waypoint: puts a temporary waypoint on
-     * ([x], [y], [z]) of [dimension], called [name] where the map lets it be named, and shows it on
-     * the map, switching dimension if need be, as clicking a position in chat does.
+     * A green [Go to] chat button for a ping or a shared waypoint: shows ([x], [z]) of [dimension]
+     * on the map, switching dimension if need be, as clicking a position in chat does. [name] is what
+     * its tip says is shown.
      */
     fun goToButton(name: String, x: Int, y: Int, z: Int, dimension: String): Component =
         ChatButton.of(
             Ui.text("skysmapexposer.chat.go_to"),
-            "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension, temporary = true))}",
-            Ui.text("skysmapexposer.chat.shows_on_map_temporary_waypoint", name),
+            "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension))}",
+            Ui.text("skysmapexposer.chat.shows_on_the_map", name),
         )
+
+    /**
+     * A green [Temp waypoint] chat button for a ping or a shared waypoint: a temporary waypoint on
+     * ([x], [y], [z]) of [dimension], called [name] where the map lets it be named, in that
+     * dimension's waypoints wherever you are; gone when you leave.
+     */
+    fun temporaryButton(name: String, x: Int, y: Int, z: Int, dimension: String): Component =
+        ChatButton.of(
+            Ui.text("skysmapexposer.chat.temp_waypoint"),
+            "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension))} temp",
+            Ui.text("skysmapexposer.chat.puts_temporary_waypoint_on", name),
+        )
+
+    /** `/mapexposer chatpos <id> temp`: a temporary waypoint on the position clicked. What to tell you. */
+    fun temporary(id: Int): String {
+        val position = offered[id] ?: return Ui.text("skysmapexposer.chat.that_position_from_earlier")
+        val adapter = MapMods.adapter ?: return Ui.text("skysmapexposer.chat.no_map_mod_put")
+        return adapter.setTemporary(position.dimension, position.name ?: "${position.x}, ${position.z}", position.x, position.y, position.z)
+    }
 
     private fun remember(position: Position): Int {
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
@@ -185,12 +203,7 @@ object ChatCoords {
         // Chat closed first: the map would otherwise put it back when it closes, as it does for
         // the player list a Go to there came from.
         if (Minecraft.getInstance().gui.screen() is net.minecraft.client.gui.screens.ChatScreen) Ui.open(null)
-        val adapter = MapMods.adapter
-        // Before the map opens, so the waypoint is on it straight away.
-        if (position.temporary && adapter != null) {
-            Ui.say(adapter.setTemporary(position.dimension, position.name ?: "${position.x}, ${position.z}", position.x, position.y, position.z))
-        }
-        val shown = adapter?.goTo(position.dimension, position.x, position.z, null, null) ?: false
+        val shown = MapMods.adapter?.goTo(position.dimension, position.x, position.z, null, null) ?: false
         if (!shown) Ui.say(Ui.text("skysmapexposer.chat.map_cant_show_that"))
     }
 
