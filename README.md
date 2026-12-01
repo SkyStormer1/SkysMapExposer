@@ -387,7 +387,7 @@ Xaero's Minimap and JourneyMap both read and offer to add.
 
 - **Share waypoints…**: tick some waypoints of the dimension you are in, then pick a player. An
   **[Add waypoints]** button adds them to their selected waypoint set (JourneyMap: its "Map Exposer"
-  group), leaving out any they already have, and **[Go to]** puts a temporary waypoint on the first one and opens their map there.
+  group), leaving out any they already have, and **[Go to]** opens their map on the first one (a single waypoint also gets **[Temp waypoint]**).
   **Share…** on one waypoint, marker or player does the
   same for that one, and either can go to **Everyone, in chat** as Xaero's waypoint lines.
 - **Save terrain file**: drag over some chunks with the right mouse button, then choose it; after a
@@ -424,7 +424,7 @@ pick one in Controls) to ping the block you are looking at, or use `/mapexposer 
 A beam flashes five times from the spot up into the sky and goes: on your screen, however far away it is, on the
 world map and on the minimap, with the sender's head. An Overworld ping shows at the matching spot
 when you are in the Nether, and the other way round. Chat keeps a line with an **[Add waypoint]**
-button and a **[Go to]** button, which puts a temporary waypoint on the spot and opens the map there (in its own dimension). The **Pings** setting turns them off. On servers where the game cannot check who sent a
+button, a **[Temp waypoint]** button for a temporary one that goes when you leave, and a **[Go to]** button that opens the map on the spot (in its own dimension). The **Pings** setting turns them off. On servers where the game cannot check who sent a
 private message (see [Privacy](#privacy)), a ping's chat line is marked "(unverified)" and it plays
 no sound.
 
