@@ -35,6 +35,8 @@ class ShareInbox(
     private val clock: () -> Long = System::currentTimeMillis,
     /** A ping, whoever it is from: whether to believe them is [PlayerPings]'s to decide. */
     private val pinged: (ReceivedPing) -> Unit = {},
+    /** A player told you they trust you for pings (true), or no longer do (false). */
+    private val trustNote: (from: String, trusts: Boolean) -> Unit = { _, _ -> },
 ) {
     /** Where a chat message came from, as the game tells it. */
     enum class Kind {
@@ -120,6 +122,12 @@ class ShareInbox(
             ANSWER -> {
                 if (!rest.drop(1).equals(from, ignoreCase = true)) return false
                 withMod.add(from.lowercase())
+                return true
+            }
+            TRUST, UNTRUST -> {
+                if (!rest.drop(1).substringBefore(':').equals(from, ignoreCase = true)) return false
+                withMod.add(from.lowercase())
+                trustNote(from, rest.first() == TRUST)
                 return true
             }
             PING -> {
@@ -224,6 +232,9 @@ class ShareInbox(
         const val ANSWER = '!'
         /** After [MARKER]: a ping ([pingBody]), which reads as one to anyone without this mod too. */
         const val PING = '*'
+        /** After [MARKER]: "I trust you for pings", and "no longer" ([trustBody]): readable by anyone, hidden by this mod. */
+        const val TRUST = '+'
+        const val UNTRUST = '~'
         const val ANSWER_WAIT = 15_000L
         const val ANSWERS_PER_MINUTE = 3
         private const val MINUTE = 60_000L
@@ -278,6 +289,14 @@ class ShareInbox(
 
         /** The private message that pings block ([x], [y], [z]) of [dimension]. */
         fun pingBody(x: Int, y: Int, z: Int, dimension: String) = "$MARKER$PING ping at $x $y $z in $dimension"
+
+        /**
+         * [me] telling another player they now trust them for pings, or no longer do. Written so
+         * someone without this mod, who would see it, can tell what it is.
+         */
+        fun trustBody(me: String, trusts: Boolean) =
+            if (trusts) "$MARKER$TRUST$me: trusts you for map pings with the mod Sky's Map Exposer. You can ignore this."
+            else "$MARKER$UNTRUST$me: no longer trusts you for map pings (Sky's Map Exposer)."
 
         /** The messages, without `msg <name> `, that carry [bytes] as transfer [id] to [to]. */
         fun messages(to: String, bytes: ByteArray, id: Int): List<String> {

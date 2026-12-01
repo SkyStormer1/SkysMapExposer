@@ -411,7 +411,10 @@ Messages go out slowly, well under a vanilla server's spam limit. Being muted, o
 
 Trust a player and you can show each other a spot, on this server only. Use **Trust** in the player
 list, right-click them on the map, or `/mapexposer trust <player>`; `/mapexposer untrust <player>`
-stops it. Both of you need to trust each other, and pings from anyone else are dropped unseen.
+stops it. Both of you need to trust each other: trusting someone sends them a short note saying so
+(and untrusting one taking it back), and your pings only ever go to players whose note you have.
+Pings from anyone you don't trust are dropped unseen. Someone without the mod gets no pings at all;
+the only thing they could ever see is that one note, if you choose to trust them.
 
 Your pings go only to those you pick: **Ping** beside a trusted player in the player list, **Send my
 pings** when you right-click them on the map, or `/mapexposer pingto add <player>`
@@ -430,8 +433,8 @@ no sound.
 
 ![A ping at night: a light blue beam rising into the sky from the spot, with the sender's head and distance at its foot, and the ping on the minimap](docs/ping.png)
 
-Pings are plain private messages. A trusted player without the mod reads one as a line of
-coordinates, and server staff who can read private messages can read them too. With a lot of trusted
+Pings and trust notes are private messages, so server staff who can read private messages can read
+them too. With a lot of trusted
 players online the last gets it a few seconds after the first, to stay under the spam limit.
 
 ## Seasons and clearing your map
