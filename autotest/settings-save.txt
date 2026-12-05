@@ -1,0 +1,48 @@
+# Save and Cancel on the settings screen, with real clicks (1280 x 800, GUI scale 2): Clickable
+# positions switched off and saved, then back on; then Markers switched and Cancel pressed, which
+# asks first and changes nothing. Run with SME_AUTOTEST set to this file's full path.
+wait 2
+window 1280 800
+guiscale 2
+join clothtest
+waitworld
+wait 3
+settings
+wait 1
+press Chat
+wait 1
+moveto 1017 235
+button left down
+button left up
+wait 1
+widgets
+screenshot
+press Save & Quit
+wait 1
+settingslog
+settings
+wait 1
+press Chat
+wait 1
+moveto 1017 235
+button left down
+button left up
+wait 1
+press Save & Quit
+wait 1
+settingslog
+settings
+wait 1
+moveto 1017 331
+button left down
+button left up
+wait 1
+press Cancel
+wait 1
+widgets
+screenshot
+close
+settingslog
+leave
+waittitle
+quit

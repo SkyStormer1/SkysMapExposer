@@ -10,7 +10,6 @@ import net.fabricmc.loader.api.FabricLoader
 import kotlin.properties.PropertyDelegateProvider
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
-import kotlin.reflect.KProperty0
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -59,11 +58,11 @@ object Config {
     private fun double(default: Double, max: Double = Double.MAX_VALUE) = setting(default, { it.asDouble.coerceAtMost(max) }, ::JsonPrimitive)
     private fun string(default: String) = setting(default, { it.asString }, ::JsonPrimitive)
 
-    private fun settingOf(property: KProperty<*>): Setting<*> = settings.first { it.key == property.name }
+    private fun settingOf(name: String): Setting<*> = settings.firstOrNull { it.key == name } ?: error("No setting called $name")
 
     /**
-     * A copy of the settings to change at leisure, as the settings screen does, by property
-     * (`edits[Config::pings] = false`). [apply] puts into effect only what was changed here, so a
+     * A copy of the settings to change at leisure, as the settings screen does, by name
+     * (`edits["pings"] = false`). [apply] puts into effect only what was changed here, so a
      * setting changed elsewhere meanwhile is not put back.
      */
     class Edits internal constructor() {
@@ -71,10 +70,10 @@ object Config {
         private val values = HashMap(before)
 
         @Suppress("UNCHECKED_CAST")
-        operator fun <T> get(property: KProperty0<T>): T = values[settingOf(property)] as T
-        operator fun <T> set(property: KProperty0<T>, value: T) { values[settingOf(property)] = value }
+        operator fun <T> get(name: String): T = values[settingOf(name)] as T
+        operator fun <T> set(name: String, value: T) { values[settingOf(name)] = value }
         @Suppress("UNCHECKED_CAST")
-        fun <T> default(property: KProperty0<T>): T = settingOf(property).default as T
+        fun <T> default(name: String): T = settingOf(name).default as T
         fun apply() = values.forEach { (setting, value) -> if (value != before[setting]) setting.take(value) }
     }
 
@@ -370,7 +369,7 @@ object Config {
             }
             for (setting in settings) read(setting.key, setting::load)
             // Before it had its own setting, the minimap used the world map's.
-            if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf(::minimapHeadScale)::load)
+            if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf("minimapHeadScale")::load)
             read("trusted") { readPlayers(it, trusted) }
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }

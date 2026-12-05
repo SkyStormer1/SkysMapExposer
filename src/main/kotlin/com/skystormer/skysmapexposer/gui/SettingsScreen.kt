@@ -35,7 +35,6 @@ import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.Style
 import java.util.Optional
 import kotlin.math.roundToInt
-import kotlin.reflect.KProperty0
 
 /**
  * The settings screen: everything in `config/skysmapexposer.json`, built with Cloth Config, on six
@@ -83,7 +82,7 @@ object SettingsScreen {
             chatTab()
             experimentalTab()
             if (connectedAddress != null && Config.serverFor(connectedAddress) == null) config.setFallbackCategory(servers)
-            config.setSavingRunnable(::save)
+            config.setSavingRunnable { save() }
             screen = config.build()
             return screen
         }
@@ -94,33 +93,33 @@ object SettingsScreen {
 
         private fun mapTab() {
             val tab = category("skysmapexposer.settings.map")
-            val terrain = toggle("skysmapexposer.settings.terrain", "skysmapexposer.settings.fill_in_your_map", Config::enabled)
+            val terrain = toggle("skysmapexposer.settings.terrain", "skysmapexposer.settings.fill_in_your_map", "enabled")
             tab.addEntry(terrain)
             tab.addEntry(
-                entries.startDoubleField(Component.translatable("skysmapexposer.settings.replace_after_days"), edits[Config::staleDays])
+                entries.startDoubleField(Component.translatable("skysmapexposer.settings.replace_after_days"), edits.get<Double>("staleDays"))
                     .setMin(0.0)
-                    .setDefaultValue(edits.default(Config::staleDays))
+                    .setDefaultValue(edits.default<Double>("staleDays"))
                     .setTooltip(*tip("skysmapexposer.settings.days_before_your_own"))
-                    .setSaveConsumer { edits[Config::staleDays] = it }
+                    .setSaveConsumer { edits["staleDays"] = it }
                     .setRequirement(Requirement.isTrue(terrain))
                     .build(),
             )
-            val markers = toggle("skysmapexposer.settings.markers", "skysmapexposer.settings.show_bluemaps_markers_shops", Config::showMarkers)
+            val markers = toggle("skysmapexposer.settings.markers", "skysmapexposer.settings.show_bluemaps_markers_shops", "showMarkers")
             tab.addEntry(markers)
-            tab.addEntry(toggle("skysmapexposer.settings.borders", "skysmapexposer.settings.draw_bluemaps_world_border", Config::showOutlines))
-            tab.addEntry(toggle("skysmapexposer.settings.minimap_tint", "skysmapexposer.settings.biomes_picked_in_map", Config::minimapBiomes))
-            tab.addEntry(toggle("skysmapexposer.settings.other_dimension_xz", "skysmapexposer.settings.on_world_map_under", Config::otherDimensionCoords))
-            tab.addEntry(toggle("skysmapexposer.settings.other_dimension_arrow", "skysmapexposer.settings.your_arrow_on_full", Config::otherDimensionArrow))
+            tab.addEntry(toggle("skysmapexposer.settings.borders", "skysmapexposer.settings.draw_bluemaps_world_border", "showOutlines"))
+            tab.addEntry(toggle("skysmapexposer.settings.minimap_tint", "skysmapexposer.settings.biomes_picked_in_map", "minimapBiomes"))
+            tab.addEntry(toggle("skysmapexposer.settings.other_dimension_xz", "skysmapexposer.settings.on_world_map_under", "otherDimensionCoords"))
+            tab.addEntry(toggle("skysmapexposer.settings.other_dimension_arrow", "skysmapexposer.settings.your_arrow_on_full", "otherDimensionArrow"))
             if (MapMods.xaeroWorldMap) {
-                tab.addEntry(toggle("skysmapexposer.settings.waypoints_follow_map", "skysmapexposer.settings.world_map_shows_waypoints", Config::matchWaypointsToDimension))
+                tab.addEntry(toggle("skysmapexposer.settings.waypoints_follow_map", "skysmapexposer.settings.world_map_shows_waypoints", "matchWaypointsToDimension"))
             }
             tab.addEntry(
                 group(
                     "skysmapexposer.settings.marker_sizes", true,
-                    percent("skysmapexposer.settings.map_icons", "skysmapexposer.settings.size_bluemaps_markers_on", Config::worldMapMarkerScale, SCALE_MIN, SCALE_MAX, markers),
-                    percent("skysmapexposer.settings.minimap_icons", "skysmapexposer.settings.minimap_marker_size_tip", Config::minimapMarkerScale, SCALE_MIN, SCALE_MAX, markers),
+                    percent("skysmapexposer.settings.map_icons", "skysmapexposer.settings.size_bluemaps_markers_on", "worldMapMarkerScale", SCALE_MIN, SCALE_MAX, markers),
+                    percent("skysmapexposer.settings.minimap_icons", "skysmapexposer.settings.minimap_marker_size_tip", "minimapMarkerScale", SCALE_MIN, SCALE_MAX, markers),
                     slider(
-                        "skysmapexposer.settings.minimap_marker_reach", "skysmapexposer.settings.bluemap_markers_show_on", Config::minimapShrinkChunks,
+                        "skysmapexposer.settings.minimap_marker_reach", "skysmapexposer.settings.bluemap_markers_show_on", "minimapShrinkChunks",
                         Config.MIN_SHRINK_CHUNKS, Config.MAX_SHRINK_CHUNKS, markers,
                     ) { Component.translatable("skysmapexposer.settings.chunks", it) },
                 ),
@@ -128,11 +127,11 @@ object SettingsScreen {
             tab.addEntry(
                 group(
                     "skysmapexposer.settings.map_bar", false,
-                    slider("skysmapexposer.settings.bar_rows", "skysmapexposer.settings.bar_rows_tip", Config::barRows, 1, 40) {
+                    slider("skysmapexposer.settings.bar_rows", "skysmapexposer.settings.bar_rows_tip", "barRows", 1, 40) {
                         Component.literal(Ui.plural("skysmapexposer.settings.rows", it))
                     },
-                    percent("skysmapexposer.settings.bar_size", "skysmapexposer.settings.bar_size_tip", Config::barScale, 50, 400),
-                    percent("skysmapexposer.settings.panel_max_size", "skysmapexposer.settings.panel_max_size_tip", Config::panelMaxScale, 100, 400),
+                    percent("skysmapexposer.settings.bar_size", "skysmapexposer.settings.bar_size_tip", "barScale", 50, 400),
+                    percent("skysmapexposer.settings.panel_max_size", "skysmapexposer.settings.panel_max_size_tip", "panelMaxScale", 100, 400),
                 ),
             )
             val menuMap = if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP
@@ -150,15 +149,15 @@ object SettingsScreen {
 
         private fun playersTab() {
             val tab = category("skysmapexposer.settings.players_and_pings")
-            val players = toggle("skysmapexposer.settings.players", "skysmapexposer.settings.show_other_players_bluemap", Config::showPlayers)
+            val players = toggle("skysmapexposer.settings.players", "skysmapexposer.settings.show_other_players_bluemap", "showPlayers")
             tab.addEntry(players)
             tab.addEntry(
-                selector("skysmapexposer.settings.minimap_players", "skysmapexposer.settings.which_players_minimap_shows", Config::minimapPlayers, Config.MinimapPlayers.entries.toTypedArray(), players) {
+                selector("skysmapexposer.settings.minimap_players", "skysmapexposer.settings.which_players_minimap_shows", "minimapPlayers", Config.MinimapPlayers.entries.toTypedArray(), players) {
                     Component.literal(it.label)
                 },
             )
-            tab.addEntry(percent("skysmapexposer.settings.map_heads", "skysmapexposer.settings.size_other_players_heads", Config::playerHeadScale, SCALE_MIN, SCALE_MAX, players))
-            tab.addEntry(percent("skysmapexposer.settings.minimap_heads", "skysmapexposer.settings.minimap_head_size_tip", Config::minimapHeadScale, SCALE_MIN, SCALE_MAX, players))
+            tab.addEntry(percent("skysmapexposer.settings.map_heads", "skysmapexposer.settings.size_other_players_heads", "playerHeadScale", SCALE_MIN, SCALE_MAX, players))
+            tab.addEntry(percent("skysmapexposer.settings.minimap_heads", "skysmapexposer.settings.minimap_head_size_tip", "minimapHeadScale", SCALE_MIN, SCALE_MAX, players))
             tab.addEntry(
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.player_list"),
@@ -167,20 +166,20 @@ object SettingsScreen {
                     },
                 ),
             )
-            val pings = toggle("skysmapexposer.settings.pings", "skysmapexposer.settings.show_spots_players_you", Config::pings)
-            val sound = toggle("skysmapexposer.settings.ping_sound", "skysmapexposer.settings.play_bell_when_ping", Config::pingSound, pings)
+            val pings = toggle("skysmapexposer.settings.pings", "skysmapexposer.settings.show_spots_players_you", "pings")
+            val sound = toggle("skysmapexposer.settings.ping_sound", "skysmapexposer.settings.play_bell_when_ping", "pingSound", pings)
             tab.addEntry(
                 group(
                     "skysmapexposer.settings.pings", true,
                     pings,
                     sound,
-                    slider("skysmapexposer.settings.ping_volume", "skysmapexposer.settings.ping_volume_tip", Config::pingVolume, 0, 100, Requirement.all(Requirement.isTrue(pings), Requirement.isTrue(sound))) {
+                    slider("skysmapexposer.settings.ping_volume", "skysmapexposer.settings.ping_volume_tip", "pingVolume", 0, 100, Requirement.all(Requirement.isTrue(pings), Requirement.isTrue(sound))) {
                         Component.translatable("skysmapexposer.settings.percent", it)
                     },
-                    slider("skysmapexposer.settings.ping_flashes", "skysmapexposer.settings.ping_flashes_tip", Config::pingFlashes, 1, 20, Requirement.isTrue(pings)) {
+                    slider("skysmapexposer.settings.ping_flashes", "skysmapexposer.settings.ping_flashes_tip", "pingFlashes", 1, 20, Requirement.isTrue(pings)) {
                         Component.translatable("skysmapexposer.settings.seconds", "%.1f".format(it * PlayerPings.FLASH_MILLIS / 1000.0))
                     },
-                    toggle("skysmapexposer.settings.ping_key_double_press", "skysmapexposer.settings.while_block_creature_litematica", Config::pingDoublePressNear, pings),
+                    toggle("skysmapexposer.settings.ping_key_double_press", "skysmapexposer.settings.while_block_creature_litematica", "pingDoublePressNear", pings),
                 ),
             )
         }
@@ -205,7 +204,7 @@ object SettingsScreen {
             rows += ServerRows(null, if (notSetUp) connectedAddress else "", notSetUp || rows.isEmpty())
             tab.addEntry(StatusEntry({ serversNote }))
             rows.forEach { tab.addEntry(it.group()) }
-            tab.addEntry(toggle("skysmapexposer.settings.downloads_guess_biomes", "skysmapexposer.settings.when_downloading_guess_biome", Config::guessBiomes))
+            tab.addEntry(toggle("skysmapexposer.settings.downloads_guess_biomes", "skysmapexposer.settings.when_downloading_guess_biome", "guessBiomes"))
             tab.addEntry(
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.download_into_map"),
@@ -292,7 +291,7 @@ object SettingsScreen {
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
                 if (removed) return Optional.empty()
                 val entry = SettingsCheck.Entry(typedAddresses, ServerFields.withPort(url.value, addresses.value), cover.value)
-                val (where, said) = SettingsCheck.problemIn(entry, Seasons::parse) ?: return Optional.empty()
+                val (where, said) = SettingsCheck.problemIn(entry) { Seasons.parse(it) } ?: return Optional.empty()
                 return if (where == field) Optional.of(Component.literal(said)) else Optional.empty()
             }
 
@@ -393,10 +392,10 @@ object SettingsScreen {
 
         private fun tilesTab() {
             val tab = category("skysmapexposer.settings.tiles")
-            val prepare = toggle("skysmapexposer.settings.prepare_map", "skysmapexposer.settings.after_you_join_download", Config::prepareMap)
+            val prepare = toggle("skysmapexposer.settings.prepare_map", "skysmapexposer.settings.after_you_join_download", "prepareMap")
             tab.addEntry(prepare)
             tab.addEntry(
-                slider("skysmapexposer.settings.prepare_speed", "skysmapexposer.settings.prepare_speed_tip", Config::prepareTilesPerSecond, 1, 50, Requirement.isTrue(prepare)) {
+                slider("skysmapexposer.settings.prepare_speed", "skysmapexposer.settings.prepare_speed_tip", "prepareTilesPerSecond", 1, 50, Requirement.isTrue(prepare)) {
                     Component.literal(Ui.plural("skysmapexposer.settings.tiles_a_second", it))
                 },
             )
@@ -419,24 +418,24 @@ object SettingsScreen {
             )
             tab.addEntry(StatusEntry({ prepareLine() }))
             tab.addEntry(
-                choice("skysmapexposer.settings.check_tiles", "skysmapexposer.settings.check_tiles_tip", Config::tileCheckMinutes, TILE_CHECK_CHOICES) { minutes ->
+                choice("skysmapexposer.settings.check_tiles", "skysmapexposer.settings.check_tiles_tip", "tileCheckMinutes", TILE_CHECK_CHOICES) { minutes ->
                     if (minutes % 60 == 0) Ui.plural("skysmapexposer.settings.every_hours", minutes / 60) else Ui.plural("skysmapexposer.settings.every_minutes", minutes)
                 },
             )
-            tab.addEntry(choice("skysmapexposer.settings.full_download", "skysmapexposer.settings.full_download_tip", Config::fullDownloadHours, Config.FULL_DOWNLOAD_CHOICES, ::everyLabel))
+            tab.addEntry(choice("skysmapexposer.settings.full_download", "skysmapexposer.settings.full_download_tip", "fullDownloadHours", Config.FULL_DOWNLOAD_CHOICES) { everyLabel(it) })
             tab.addEntry(
-                choice("skysmapexposer.settings.marker_refresh", "skysmapexposer.settings.marker_refresh_tip", Config::markerRefreshSeconds, MARKER_REFRESH_CHOICES) { seconds ->
+                choice("skysmapexposer.settings.marker_refresh", "skysmapexposer.settings.marker_refresh_tip", "markerRefreshSeconds", MARKER_REFRESH_CHOICES) { seconds ->
                     if (seconds % 60 == 0) Ui.plural("skysmapexposer.settings.every_minutes", seconds / 60) else Ui.plural("skysmapexposer.settings.every_seconds", seconds)
                 },
             )
             tab.addEntry(
-                choice("skysmapexposer.settings.texture_budget", "skysmapexposer.settings.texture_budget_tip", Config::textureBudgetMb, TEXTURE_CHOICES) {
+                choice("skysmapexposer.settings.texture_budget", "skysmapexposer.settings.texture_budget_tip", "textureBudgetMb", TEXTURE_CHOICES) {
                     TileCache.megabytes(it * MB)
                 },
             )
             tab.addEntry(StatusEntry({ Session.current?.let { MapExposerClient.textureMemory(it) } ?: Ui.text("skysmapexposer.settings.texture_memory_not_on") }))
             tab.addEntry(
-                choice("skysmapexposer.settings.tile_cache_cap", "skysmapexposer.settings.tile_cache_cap_tip", Config::tileCacheMb, CACHE_CHOICES) {
+                choice("skysmapexposer.settings.tile_cache_cap", "skysmapexposer.settings.tile_cache_cap_tip", "tileCacheMb", CACHE_CHOICES) {
                     if (it == 0) Ui.text("skysmapexposer.settings.no_limit") else TileCache.megabytes(it * MB)
                 },
             )
@@ -490,10 +489,10 @@ object SettingsScreen {
 
         private fun chatTab() {
             val tab = category("skysmapexposer.settings.chat")
-            tab.addEntry(toggle("skysmapexposer.settings.chat_positions", "skysmapexposer.settings.chat_positions_tip", Config::chatPositions))
-            tab.addEntry(toggle("skysmapexposer.settings.cave_notice", "skysmapexposer.settings.cave_notice_tip", Config::caveNotice))
-            tab.addEntry(toggle("skysmapexposer.settings.progress_lines", "skysmapexposer.settings.progress_lines_tip", Config::progressLines))
-            val prompt = toggle("skysmapexposer.settings.setup_prompt", "skysmapexposer.settings.setup_prompt_tip", Config::setupPrompt)
+            tab.addEntry(toggle("skysmapexposer.settings.chat_positions", "skysmapexposer.settings.chat_positions_tip", "chatPositions"))
+            tab.addEntry(toggle("skysmapexposer.settings.cave_notice", "skysmapexposer.settings.cave_notice_tip", "caveNotice"))
+            tab.addEntry(toggle("skysmapexposer.settings.progress_lines", "skysmapexposer.settings.progress_lines_tip", "progressLines"))
+            val prompt = toggle("skysmapexposer.settings.setup_prompt", "skysmapexposer.settings.setup_prompt_tip", "setupPrompt")
             tab.addEntry(prompt)
             tab.addEntry(
                 ButtonsEntry(
@@ -528,7 +527,7 @@ object SettingsScreen {
             val tab = category("skysmapexposer.settings.experimental")
             tab.addEntry(StatusEntry({ Ui.text("skysmapexposer.settings.these_may_get_you") }, StatusEntry.WARNING))
             tab.addEntry(
-                selector("skysmapexposer.settings.sea_floor", "skysmapexposer.settings.low_res_sea_from", Config::seaFloorHires, arrayOf(false, true)) {
+                selector("skysmapexposer.settings.sea_floor", "skysmapexposer.settings.low_res_sea_from", "seaFloorHires", arrayOf(false, true)) {
                     Component.translatable(if (it) "skysmapexposer.settings.high_res" else "skysmapexposer.settings.low_res")
                 },
             )
@@ -620,7 +619,7 @@ object SettingsScreen {
 
         /** **Save**, after each entry has put its value into [edits]: puts into effect what was changed, and starts the server again only if its own settings changed. */
         private fun save() {
-            if (Config.seaFloorHires && !edits[Config::seaFloorHires]) Session.current?.seaFloor?.clear()
+            if (Config.seaFloorHires && !edits.get<Boolean>("seaFloorHires")) Session.current?.seaFloor?.clear()
             edits.apply()
             fillSwitches.forEach { (mod, switch) -> if (switch.value) Config.fillOff.remove(mod) else Config.fillOff.add(mod) }
             if (!TerrainFill.running) TerrainFill.radius = fillRadius.value
@@ -642,9 +641,9 @@ object SettingsScreen {
         // ---- Entry helpers ----
 
         /** An on/off switch for one of [edits], greyed out unless [needs] is on. */
-        private fun toggle(key: String, tipKey: String, setting: KProperty0<Boolean>, needs: BooleanListEntry? = null): BooleanListEntry =
+        private fun toggle(key: String, tipKey: String, setting: String, needs: BooleanListEntry? = null): BooleanListEntry =
             entries.startBooleanToggle(Component.translatable(key), edits[setting])
-                .setDefaultValue(edits.default(setting))
+                .setDefaultValue(edits.default<Boolean>(setting))
                 .setTooltip(*tip(tipKey))
                 .setSaveConsumer { edits[setting] = it }
                 .also { builder -> needs?.let { builder.setRequirement(Requirement.isTrue(it)) } }
@@ -652,23 +651,23 @@ object SettingsScreen {
 
         /** A whole number from [min] to [max] for one of [edits], shown by [text]. */
         private fun slider(
-            key: String, tipKey: String, setting: KProperty0<Int>, min: Int, max: Int, needs: Requirement? = null, text: (Int) -> Component,
+            key: String, tipKey: String, setting: String, min: Int, max: Int, needs: Requirement? = null, text: (Int) -> Component,
         ): IntegerSliderEntry =
-            entries.startIntSlider(Component.translatable(key), edits[setting].coerceIn(min, max), min, max)
-                .setDefaultValue(edits.default(setting))
+            entries.startIntSlider(Component.translatable(key), edits.get<Int>(setting).coerceIn(min, max), min, max)
+                .setDefaultValue(edits.default<Int>(setting))
                 .setTextGetter { text(it) }
                 .setTooltip(*tip(tipKey))
                 .setSaveConsumer { edits[setting] = it }
                 .also { builder -> needs?.let(builder::setRequirement) }
                 .build()
 
-        private fun slider(key: String, tipKey: String, setting: KProperty0<Int>, min: Int, max: Int, needs: BooleanListEntry, text: (Int) -> Component) =
+        private fun slider(key: String, tipKey: String, setting: String, min: Int, max: Int, needs: BooleanListEntry, text: (Int) -> Component) =
             slider(key, tipKey, setting, min, max, Requirement.isTrue(needs), text)
 
         /** A size, shown in percent from [min] to [max], for one of [edits]. */
-        private fun percent(key: String, tipKey: String, setting: KProperty0<Float>, min: Int, max: Int, needs: BooleanListEntry? = null): IntegerSliderEntry =
-            entries.startIntSlider(Component.translatable(key), (edits[setting] * 100).roundToInt().coerceIn(min, max), min, max)
-                .setDefaultValue((edits.default(setting) * 100).roundToInt())
+        private fun percent(key: String, tipKey: String, setting: String, min: Int, max: Int, needs: BooleanListEntry? = null): IntegerSliderEntry =
+            entries.startIntSlider(Component.translatable(key), (edits.get<Float>(setting) * 100).roundToInt().coerceIn(min, max), min, max)
+                .setDefaultValue((edits.default<Float>(setting) * 100).roundToInt())
                 .setTextGetter { Component.translatable("skysmapexposer.settings.percent", it) }
                 .setTooltip(*tip(tipKey))
                 .setSaveConsumer { edits[setting] = it / 100f }
@@ -677,10 +676,10 @@ object SettingsScreen {
 
         /** One of [values] for one of [edits], shown by [label], greyed out unless [needs] is on. */
         private fun <T : Any> selector(
-            key: String, tipKey: String, setting: KProperty0<T>, values: Array<T>, needs: BooleanListEntry? = null, label: (T) -> Component,
+            key: String, tipKey: String, setting: String, values: Array<T>, needs: BooleanListEntry? = null, label: (T) -> Component,
         ): SelectionListEntry<T> =
-            entries.startSelector(Component.translatable(key), values, edits[setting])
-                .setDefaultValue(edits.default(setting))
+            entries.startSelector(Component.translatable(key), values, edits.get<T>(setting))
+                .setDefaultValue(edits.default<T>(setting))
                 .setNameProvider(label)
                 .setTooltip(*tip(tipKey))
                 .setSaveConsumer { edits[setting] = it }
@@ -688,12 +687,14 @@ object SettingsScreen {
                 .build()
 
         /** One of [choices] (and whatever the file has, if it is none of them) for one of [edits], shown by [label]. */
-        private fun choice(key: String, tipKey: String, setting: KProperty0<Int>, choices: List<Int>, label: (Int) -> String): SelectionListEntry<Int> =
+        private fun choice(key: String, tipKey: String, setting: String, choices: List<Int>, label: (Int) -> String): SelectionListEntry<Int> =
             selector(key, tipKey, setting, choices(choices, edits[setting])) { Component.literal(label(it)) }
 
         /** [choices] with [current] among them, smallest first and 0 (off, or no limit) last. */
-        private fun choices(choices: List<Int>, current: Int): Array<Int> =
-            (choices + current).distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }.toTypedArray()
+        private fun choices(choices: List<Int>, current: Int): Array<Int> {
+            val sorted = (choices + current).distinct().sorted()
+            return (sorted.filter { it != 0 } + sorted.filter { it == 0 }).toTypedArray()
+        }
 
         /** Entries in a group that folds away, open to start with when [expanded]. */
         private fun group(key: String, expanded: Boolean, vararg list: AbstractConfigListEntry<*>): AbstractConfigListEntry<*> =

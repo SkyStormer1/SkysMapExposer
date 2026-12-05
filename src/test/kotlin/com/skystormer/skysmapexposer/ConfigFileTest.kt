@@ -109,15 +109,15 @@ class ConfigFileTest {
         Config.pings = true
         Config.barRows = 6
         val edits = Config.edits()
-        edits[Config::pings] = false
+        edits["pings"] = false
         assertEquals(true, Config.pings)
-        assertEquals(false, edits[Config::pings])
+        assertEquals(false, edits.get<Boolean>("pings"))
         // Changed elsewhere meanwhile (the map bar, say): not put back by the screen's Done.
         Config.barRows = 12
         edits.apply()
         assertEquals(false, Config.pings)
         assertEquals(12, Config.barRows)
-        assertEquals(7.0, edits.default(Config::staleDays))
+        assertEquals(7.0, edits.default<Double>("staleDays"))
     }
 
     @Test
