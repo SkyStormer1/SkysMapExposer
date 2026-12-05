@@ -102,6 +102,8 @@ object SettingsScreen {
             tab.addEntry(
                 entries.startDoubleField(Component.translatable("skysmapexposer.settings.replace_after_days"), edits.get<Double>("staleDays"))
                     .setMin(0.0)
+                    // "NaN" and "Infinity" read as numbers, but the settings file cannot hold them: every save would fail.
+                    .setErrorSupplier { if (it.isFinite()) Optional.empty() else Optional.of(Component.translatable("skysmapexposer.check.replace_after_days")) }
                     .setDefaultValue(edits.default<Double>("staleDays"))
                     .setTooltip(*tip("skysmapexposer.settings.days_before_your_own"))
                     .setSaveConsumer { edits["staleDays"] = it }
