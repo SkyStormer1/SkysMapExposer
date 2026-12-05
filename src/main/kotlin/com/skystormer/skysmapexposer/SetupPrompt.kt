@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.gui.ConfigScreen
+import com.skystormer.skysmapexposer.gui.SettingsScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
 import net.minecraft.network.chat.Component
@@ -16,7 +16,7 @@ object SetupPrompt {
     private val told = HashSet<String>()
 
     fun joined(address: String?) {
-        if (address == null || address == "singleplayer" || Config.serverFor(address) != null) return
+        if (!Config.setupPrompt || address == null || address == "singleplayer" || Config.serverFor(address) != null) return
         val key = Config.normalise(address)
         if (key in Config.setupDeclined || !told.add(key)) return
         Minecraft.getInstance().player?.sendSystemMessage(
@@ -31,7 +31,7 @@ object SetupPrompt {
     fun openSettings() {
         val minecraft = Minecraft.getInstance()
         // After the chat screen the command came from has closed, or it would close this too.
-        minecraft.execute { Ui.open(ConfigScreen(PauseScreen(true))) }
+        minecraft.execute { Ui.open(SettingsScreen.create(PauseScreen(true))) }
     }
 
     /** `/mapexposer setup off`: no more "isn't set up" line for the server you are on. */

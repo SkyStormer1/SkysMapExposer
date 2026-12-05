@@ -20,7 +20,7 @@ import kotlin.math.sin
 /**
  * Pings between players who trust each other: a spot on the map or in the world, sent by private
  * message ([ChatShare]) to those online you picked to ping ([Config.pingTo]). It shows as a beam
- * on the HUD ([PlayerBeacon]), the world map and the minimap, flashes [FLASHES] times and goes.
+ * on the HUD ([PlayerBeacon]), the world map and the minimap, flashes [Config.pingFlashes] times and goes.
  *
  * Trust is by player and per server ([Config.trusted]). A ping from anyone else is dropped, hidden.
  * Someone's newest ping replaces their last, so nobody can stack them up, and [MIN_GAP_MILLIS]
@@ -28,8 +28,7 @@ import kotlin.math.sin
  */
 object PlayerPings {
 
-    private const val FLASHES = 5
-    private const val FLASH_MILLIS = 1200L
+    const val FLASH_MILLIS = 1200L
     private const val MIN_GAP_MILLIS = 2000L
     /** How far the ping key reaches, in blocks; only what the game has loaded can be hit. */
     private const val KEY_REACH = 1024.0
@@ -63,7 +62,7 @@ object PlayerPings {
 
     val showing: Boolean get() = active.isNotEmpty()
 
-    /** How lit a ping's beam is right now, 0 to 1: [FLASHES] smooth pulses. */
+    /** How lit a ping's beam is right now, 0 to 1: [Config.pingFlashes] smooth pulses. */
     fun brightness(ping: Markers.Ping): Float {
         val phase = (Util.getMillis() - ping.startedAt) % FLASH_MILLIS / FLASH_MILLIS.toDouble()
         return sin(PI * phase).let { (it * it).toFloat() }
@@ -72,7 +71,7 @@ object PlayerPings {
     fun tick() {
         if (++ticks % TELL_TRUST_TICKS == 0) tellTrust()
         val now = Util.getMillis()
-        if (active.values.removeIf { now - it.startedAt >= FLASHES * FLASH_MILLIS }) rebuild()
+        if (active.values.removeIf { now - it.startedAt >= Config.pingFlashes * FLASH_MILLIS }) rebuild()
     }
 
     /** Leaving the server. */
@@ -334,7 +333,9 @@ object PlayerPings {
         // fake: it shows its beam but plays no sound.
         show(ping.from, uuid, ping.dimensionId, ping.x, ping.y, ping.z)
         val minecraft = Minecraft.getInstance()
-        if (ping.verified && Config.pingSound) minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f))
+        if (ping.verified && Config.pingSound && Config.pingVolume > 0) {
+            minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f, Config.pingVolume / 100f))
+        }
         val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
         val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         val id = ChatShare.offerWaypoints(

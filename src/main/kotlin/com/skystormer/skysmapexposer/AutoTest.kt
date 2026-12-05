@@ -202,7 +202,7 @@ object AutoTest {
                         if (i >= 0) menu.javaClass.getMethod("selectId", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(menu, i, false)
                     }
                 }
-                "settings" -> Ui.open(com.skystormer.skysmapexposer.gui.ConfigScreen(
+                "settings" -> Ui.open(com.skystormer.skysmapexposer.gui.SettingsScreen.create(
                     client.gui.screen() ?: if (client.level != null) net.minecraft.client.gui.screens.PauseScreen(true) else TitleScreen()))
                 "settingslog" -> Log.info("AutoTest: settings: {}", Config.toJson().apply { remove("servers") })
                 // `widgets`: every widget on the screen open, by what it says; `press <text>`: a left click in the

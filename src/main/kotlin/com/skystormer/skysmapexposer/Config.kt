@@ -20,10 +20,10 @@ import java.util.UUID
 
 /**
  * `config/skysmapexposer.json`: which servers have a BlueMap, where, and when your own map counts as
- * out of date. Edited in game through the settings screen.
+ * out of date. Edited in game through the settings screen ([gui.SettingsScreen]).
  *
- * Read and written by hand with Gson, which Minecraft already ships, rather than through a config
- * library the mod would then depend on.
+ * The screen is built with Cloth Config, but the file is read and written here by hand with Gson,
+ * one setting at a time, so a typo in it costs only that setting rather than the whole file.
  */
 object Config {
 
@@ -75,10 +75,7 @@ object Config {
         operator fun <T> set(property: KProperty0<T>, value: T) { values[settingOf(property)] = value }
         @Suppress("UNCHECKED_CAST")
         fun <T> default(property: KProperty0<T>): T = settingOf(property).default as T
-        fun reset(vararg properties: KProperty0<*>) = properties.forEach { values[settingOf(it)] = settingOf(it).default }
         fun apply() = values.forEach { (setting, value) -> if (value != before[setting]) setting.take(value) }
-        /** Equal for two copies holding the same values. */
-        override fun toString() = values.entries.associate { it.key.key to it.value }.toSortedMap().toString()
     }
 
     fun edits() = Edits()
@@ -230,6 +227,12 @@ object Config {
      */
     var pingDoublePressNear by bool(true)
 
+    /** How many times a ping's beam flashes before it goes, each flash [PlayerPings.FLASH_MILLIS] long. */
+    var pingFlashes by int(5, 1, 20)
+
+    /** How loud a ping's bell is, in percent. */
+    var pingVolume by int(100, 0, 100)
+
     /** The players whose pings you take and who get yours, by server address as [normalise] writes it. */
     val trusted: MutableMap<String, MutableSet<UUID>> = HashMap()
 
@@ -268,6 +271,15 @@ object Config {
 
     /** Whether chat says, once a visit, why BlueMap's terrain is missing while the full-screen map shows caves ([CaveNotice]). */
     var caveNotice by bool(true)
+
+    /** Whether positions written in chat can be clicked to see them on Xaero's map, or saved ([ChatCoords]). */
+    var chatPositions by bool(true)
+
+    /** Whether joining a server not set up yet says so in chat, with a button to set it up ([SetupPrompt]). */
+    var setupPrompt by bool(true)
+
+    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.sayProgress]). */
+    var progressLines by bool(true)
 
     /** None until you add one in the settings screen. */
     var servers: List<Server> = emptyList()

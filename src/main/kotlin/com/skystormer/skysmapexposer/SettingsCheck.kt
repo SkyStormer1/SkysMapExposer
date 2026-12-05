@@ -22,15 +22,22 @@ object SettingsCheck {
         if (staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() } == null) {
             return Problem(Ui.text("skysmapexposer.check.replace_after_days"), -1, Field.STALE)
         }
-        entries.forEachIndexed { i, entry ->
-            val url = entry.url.trim()
-            if (entry.addresses.isEmpty() && url.isEmpty()) return@forEachIndexed
-            if (entry.addresses.isEmpty()) return Problem(Ui.text("skysmapexposer.check.no_server_address", url), i, Field.ADDRESS)
-            if (url.isEmpty()) return Problem(Ui.text("skysmapexposer.check.no_bluemap_address", entry.addresses.first()), i, Field.URL)
-            blueMapAddress(url).problem?.let { return Problem("${entry.addresses.first()}: $it", i, Field.URL) }
-            if (entry.coverOverworld.isNotBlank() && parseTime(entry.coverOverworld) == null) {
-                return Problem(Ui.text("skysmapexposer.check.season_date_format", entry.addresses.first()), i, Field.COVER)
-            }
+        entries.forEachIndexed { i, entry -> problemIn(entry, parseTime)?.let { (field, message) -> return Problem(message, i, field) } }
+        return null
+    }
+
+    /**
+     * What stops one server entry being saved, and which box it is in, or null. The settings screen
+     * asks it for each box as it is typed in, so the box turns red at once.
+     */
+    fun problemIn(entry: Entry, parseTime: (String) -> Long?): Pair<Field, String>? {
+        val url = entry.url.trim()
+        if (entry.addresses.isEmpty() && url.isEmpty()) return null
+        if (entry.addresses.isEmpty()) return Field.ADDRESS to Ui.text("skysmapexposer.check.no_server_address", url)
+        if (url.isEmpty()) return Field.URL to Ui.text("skysmapexposer.check.no_bluemap_address", entry.addresses.first())
+        blueMapAddress(url).problem?.let { return Field.URL to "${entry.addresses.first()}: $it" }
+        if (entry.coverOverworld.isNotBlank() && parseTime(entry.coverOverworld) == null) {
+            return Field.COVER to Ui.text("skysmapexposer.check.season_date_format", entry.addresses.first())
         }
         return null
     }

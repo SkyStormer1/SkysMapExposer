@@ -1,0 +1,32 @@
+# Opens the settings screen in a world and screenshots each tab. Run with SME_AUTOTEST set to
+# this file's full path; the screenshots go to the run folder's screenshots.
+wait 2
+window 1280 800
+guiscale 2
+join clothtest
+waitworld
+wait 4
+settings
+wait 2
+widgets
+bounds
+screenshot
+press Players & pings
+wait 1
+screenshot
+press Servers
+wait 1
+screenshot
+press Tiles
+wait 2
+screenshot
+press Chat
+wait 1
+screenshot
+press Experimental
+wait 1
+screenshot
+close
+leave
+waittitle
+quit

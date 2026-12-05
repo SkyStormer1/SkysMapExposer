@@ -43,10 +43,4 @@ class ServerFieldsTest {
         // "Endless" is not the End: only "end" as a word counts.
         assertNull(ServerFields.guessMap(Config.END, listOf("endless" to "Endless plains")))
     }
-
-    @Test
-    fun `whole days show without a decimal point`() {
-        assertEquals("7", ServerFields.formatDays(7.0))
-        assertEquals("0.5", ServerFields.formatDays(0.5))
-    }
 }

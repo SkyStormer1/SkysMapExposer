@@ -55,6 +55,8 @@ class ConfigFileTest {
           "pings": false,
           "pingSound": false,
           "pingDoublePressNear": false,
+          "pingFlashes": 9,
+          "pingVolume": 40,
           "trusted": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "pingTo": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "fillOff": ["Bobby", "Voxy"],
@@ -76,6 +78,9 @@ class ConfigFileTest {
           "tileCacheMb": 4096,
           "prepareMap": false,
           "caveNotice": false,
+          "chatPositions": false,
+          "setupPrompt": false,
+          "progressLines": false,
           "seaFloorHires": true,
           "prepareTilesPerSecond": 8,
           "servers": [
@@ -104,7 +109,6 @@ class ConfigFileTest {
         Config.pings = true
         Config.barRows = 6
         val edits = Config.edits()
-        val untouched = edits.toString()
         edits[Config::pings] = false
         assertEquals(true, Config.pings)
         assertEquals(false, edits[Config::pings])
@@ -113,9 +117,6 @@ class ConfigFileTest {
         edits.apply()
         assertEquals(false, Config.pings)
         assertEquals(12, Config.barRows)
-        edits.reset(Config::pings)
-        assertEquals(true, edits[Config::pings])
-        assertEquals(untouched, edits.toString())
         assertEquals(7.0, edits.default(Config::staleDays))
     }
 
@@ -124,7 +125,7 @@ class ConfigFileTest {
         val file = folder.resolve("skysmapexposer.json")
         Files.writeString(file, """
             { "barRows": 99, "playerHeadScale": 9.0, "minimapShrinkChunks": 1, "fullDownloadHours": 1,
-              "textureBudgetMb": 1, "markerRefreshSeconds": 0, "servers": [] }
+              "textureBudgetMb": 1, "markerRefreshSeconds": 0, "pingFlashes": 99, "pingVolume": 150, "servers": [] }
         """.trimIndent())
         Config.load(file)
         assertEquals(40, Config.barRows)
@@ -134,5 +135,7 @@ class ConfigFileTest {
         assertEquals(4, Config.fullDownloadHours)
         assertEquals(32, Config.textureBudgetMb)
         assertEquals(5, Config.markerRefreshSeconds)
+        assertEquals(20, Config.pingFlashes)
+        assertEquals(100, Config.pingVolume)
     }
 }
