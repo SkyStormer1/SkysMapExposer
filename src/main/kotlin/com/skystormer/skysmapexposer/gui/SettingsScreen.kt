@@ -34,6 +34,7 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.Style
+import java.lang.ref.WeakReference
 import java.util.Optional
 import kotlin.math.roundToInt
 
@@ -53,7 +54,13 @@ import kotlin.math.roundToInt
  */
 object SettingsScreen {
 
-    fun create(parent: Screen?): Screen = Builder(parent).build()
+    fun create(parent: Screen?): Screen = Builder(parent).build().also { shown = WeakReference(it) }
+
+    /** The screen made last, to tell it from other mods' Cloth Config screens. */
+    private var shown = WeakReference<Screen>(null)
+
+    /** Whether this mod's settings screen is the one up. */
+    fun isShown(): Boolean = Minecraft.getInstance().gui.screen().let { it != null && it === shown.get() }
 
     private class Builder(private val parent: Screen?) {
 

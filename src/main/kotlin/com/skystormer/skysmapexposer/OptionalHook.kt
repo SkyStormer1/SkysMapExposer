@@ -18,6 +18,10 @@ object OptionalHooks {
     private val SHARED = listOf(
         OptionalHook("net.minecraft.client.gui.components.ChatComponent", "clickableCoords", "positions written in chat will not be clickable"),
         OptionalHook("net.minecraft.client.gui.components.WidgetTooltipHolder", "keepOnScreen", "this mod's tooltips may run off the edge of the screen"),
+        // Into Cloth Config, which the settings screen is built with.
+        OptionalHook("me.shedaniel.clothconfig2.gui.entries.BooleanListEntry", "narrowStart", "on a small screen the settings' switches may cover their names"),
+        OptionalHook("me.shedaniel.clothconfig2.gui.entries.BooleanListEntry", "narrowColumn", "on a small screen the settings' switches may cover their names"),
+        OptionalHook("me.shedaniel.clothconfig2.gui.entries.TextFieldListEntry", "narrowBox", "on a small screen the settings' text boxes may cover their names"),
     )
 
     /** Once at start: says in the log what each missing hook costs, the map's [hooks] and the game's, and keeps them for [line]. */

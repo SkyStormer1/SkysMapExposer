@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "com.skystormer.skysmapexposer.mixin.settings",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "client": [
+    "ClothColumnMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
