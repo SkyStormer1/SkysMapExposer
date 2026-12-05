@@ -109,7 +109,7 @@ The mod does nothing until you tell it where a server's BlueMap is. You do this 
    not use BlueMap there.
 5. Press **Save & Quit**. Open the world map (M). Unexplored areas now show BlueMap's terrain.
 
-![The settings screen's Map and Server tabs, filled in for play.example.com with its BlueMap at http://play.example.com:8100/](docs/settings.png)
+![The settings screen's Map and Servers tabs, with play.example.com set up and its BlueMap at http://play.example.com:8100/](docs/settings.png)
 
 ### The settings
 
@@ -186,6 +186,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+
+![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
 **Save & Quit** saves once everything checks out: a server without a BlueMap address or a mistyped
 season date turns red, and nothing is saved until it is fixed. **Cancel** leaves without saving,

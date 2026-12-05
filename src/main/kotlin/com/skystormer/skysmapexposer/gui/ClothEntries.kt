@@ -124,8 +124,11 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
         lines.forEachIndexed { i, line -> graphics.text(font, line, x, y + PAD + i * LINE, if (isEnabled) colour else DISABLED) }
     }
 
-    /** At least one line high even while it says nothing, so it is still drawn, and read, when it has something to say. */
-    override fun getItemHeight(): Int = PAD * 2 + maxOf(1, lines.size) * LINE
+    /** No room while it says nothing; a line as soon as it says something, until it is drawn and its lines counted. */
+    override fun getItemHeight(): Int {
+        val now = text()
+        return if (now.isEmpty()) 0 else PAD * 2 + (if (now == shown) maxOf(1, lines.size) else 1) * LINE
+    }
 
     override fun children(): List<GuiEventListener> = emptyList()
 

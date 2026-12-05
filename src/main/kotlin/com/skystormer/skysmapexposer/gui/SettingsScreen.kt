@@ -28,6 +28,7 @@ import me.shedaniel.clothconfig2.gui.entries.IntegerSliderEntry
 import me.shedaniel.clothconfig2.gui.entries.SelectionListEntry
 import me.shedaniel.clothconfig2.gui.entries.StringListEntry
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.ConfirmScreen
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.CommonComponents
@@ -196,12 +197,13 @@ object SettingsScreen {
             val here = connectedAddress?.let(Config::normalise)
             for (server in Config.servers) {
                 val connected = here != null && server.addresses.any { Config.normalise(it) == here }
-                rows += ServerRows(server, "", connected)
+                // Open: the server you are on, or your only server when you are on none.
+                rows += ServerRows(server, "", connected, connected || (here == null && Config.servers.size == 1))
             }
             // A new entry: for the server you are on when it is not set up, else an empty one to fill in.
             val notSetUp = connectedAddress != null && rows.none { it.connected }
             if (notSetUp) serversNote = Ui.text("skysmapexposer.settings.not_set_up_yet", connectedAddress)
-            rows += ServerRows(null, if (notSetUp) connectedAddress else "", notSetUp || rows.isEmpty())
+            rows += ServerRows(null, if (notSetUp) connectedAddress else "", notSetUp, notSetUp || rows.isEmpty())
             tab.addEntry(StatusEntry({ serversNote }))
             rows.forEach { tab.addEntry(it.group()) }
             tab.addEntry(toggle("skysmapexposer.settings.downloads_guess_biomes", "skysmapexposer.settings.when_downloading_guess_biome", "guessBiomes"))
@@ -232,7 +234,7 @@ object SettingsScreen {
          * own overworld map is covered regardless, Find maps, and removing it. [server] is null for a
          * new entry, saved only once something is typed in it.
          */
-        private inner class ServerRows(private val server: Config.Server?, newAddress: String, val connected: Boolean) {
+        private inner class ServerRows(private val server: Config.Server?, newAddress: String, val connected: Boolean, private val open: Boolean) {
 
             /** What Find maps found, or what is wrong with the BlueMap address. */
             private var note = ""
@@ -278,6 +280,13 @@ object SettingsScreen {
                     .build()
             }
 
+            init {
+                // Each box shows where its text starts, as a browser's address bar does, not where it ends.
+                (listOf(addresses, url, cover) + maps.values.map { it.first }).forEach { box ->
+                    box.children().filterIsInstance<EditBox>().forEach { it.moveCursorToStart(false) }
+                }
+            }
+
             val removed: Boolean get() = remove?.value == true
 
             private val typedAddresses: List<String> get() = ServerFields.splitAddresses(addresses.value)
@@ -321,7 +330,7 @@ object SettingsScreen {
                     },
                 )
                 remove?.let { list += it }
-                return entries.startSubCategory(Component.literal(title), list).setExpanded(connected).build()
+                return entries.startSubCategory(Component.literal(title), list).setExpanded(open).build()
             }
 
             /** As saved: null when it is removed, or left empty. */
