@@ -75,6 +75,9 @@ object SettingsScreen {
         private val serverBefore = connectedAddress?.let(Config::serverFor)?.let(SettingsCheck::serverKey)
         private val prepareWasOn = Config.prepareMap
 
+        /** On a server with no entry yet: the Servers tab opens with one started for it. Never single player, which has no BlueMap. */
+        private val notSetUp = connectedAddress != null && connectedAddress != "singleplayer" && Config.serverFor(connectedAddress) == null
+
         fun build(): Screen {
             mapTab()
             playersTab()
@@ -82,7 +85,7 @@ object SettingsScreen {
             tilesTab()
             chatTab()
             experimentalTab()
-            if (connectedAddress != null && Config.serverFor(connectedAddress) == null) config.setFallbackCategory(servers)
+            if (notSetUp) config.setFallbackCategory(servers)
             config.setSavingRunnable { save() }
             screen = config.build()
             return screen
@@ -201,9 +204,8 @@ object SettingsScreen {
                 rows += ServerRows(server, "", connected, connected || (here == null && Config.servers.size == 1))
             }
             // A new entry: for the server you are on when it is not set up, else an empty one to fill in.
-            val notSetUp = connectedAddress != null && rows.none { it.connected }
             if (notSetUp) serversNote = Ui.text("skysmapexposer.settings.not_set_up_yet", connectedAddress)
-            rows += ServerRows(null, if (notSetUp) connectedAddress else "", notSetUp, notSetUp || rows.isEmpty())
+            rows += ServerRows(null, if (notSetUp) connectedAddress.orEmpty() else "", notSetUp, notSetUp || rows.isEmpty())
             tab.addEntry(StatusEntry({ serversNote }))
             rows.forEach { tab.addEntry(it.group()) }
             tab.addEntry(toggle("skysmapexposer.settings.downloads_guess_biomes", "skysmapexposer.settings.when_downloading_guess_biome", "guessBiomes"))
@@ -234,7 +236,7 @@ object SettingsScreen {
          * own overworld map is covered regardless, Find maps, and removing it. [server] is null for a
          * new entry, saved only once something is typed in it.
          */
-        private inner class ServerRows(private val server: Config.Server?, newAddress: String, val connected: Boolean, private val open: Boolean) {
+        private inner class ServerRows(private val server: Config.Server?, private val newAddress: String, val connected: Boolean, private val open: Boolean) {
 
             /** What Find maps found, or what is wrong with the BlueMap address. */
             private var note = ""
@@ -294,11 +296,15 @@ object SettingsScreen {
             /** The BlueMap address as it is saved: a bare port given the server's name, then cleaned ([SettingsCheck.blueMapAddress]). */
             private val cleanUrl: SettingsCheck.Address get() = SettingsCheck.blueMapAddress(ServerFields.withPort(url.value, addresses.value))
 
-            /** Neither address typed: a new entry left empty, which is not saved. */
-            val empty: Boolean get() = typedAddresses.isEmpty() && url.value.isBlank()
+            /**
+             * Neither address typed, or a new entry still holding only the address it was started with
+             * for the server you are on: not saved, and no reason to hold Save back, so the rest of the
+             * settings can be saved on a server with no BlueMap.
+             */
+            val empty: Boolean get() = url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
-                if (removed) return Optional.empty()
+                if (removed || empty) return Optional.empty()
                 val entry = SettingsCheck.Entry(typedAddresses, ServerFields.withPort(url.value, addresses.value), cover.value)
                 val (where, said) = SettingsCheck.problemIn(entry) { Seasons.parse(it) } ?: return Optional.empty()
                 return if (where == field) Optional.of(Component.literal(said)) else Optional.empty()
