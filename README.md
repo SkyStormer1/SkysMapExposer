@@ -446,7 +446,7 @@ alone lets you see their pings without sending them yours.
 To ping, right-click the world map and choose **Ping here**, press the ping key (unbound until you
 pick one in Controls) to ping the block you are looking at, or use `/mapexposer ping <x> <z>`.
 
-A beam flashes five times from the spot up into the sky and goes: on your screen, however far away it is, on the
+A beam flashes from the spot up into the sky, five times unless **Ping length** in the settings says otherwise, and goes: on your screen, however far away it is, on the
 world map and on the minimap, with the sender's head. An Overworld ping shows at the matching spot
 when you are in the Nether, and the other way round. Chat keeps a line with an **[Add waypoint]**
 button, a **[Temp waypoint]** button for a temporary one that goes when you leave, and a **[Go to]** button that opens the map on the spot (in its own dimension). The **Pings** setting turns them off. On servers where the game cannot check who sent a

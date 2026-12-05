@@ -286,9 +286,7 @@ object SettingsScreen {
 
             init {
                 // Each box shows where its text starts, as a browser's address bar does, not where it ends.
-                (listOf(addresses, url, cover) + maps.values.map { it.first }).forEach { box ->
-                    box.children().filterIsInstance<EditBox>().forEach { it.moveCursorToStart(false) }
-                }
+                (listOf(addresses, url, cover) + maps.values.map { it.first }).forEach { it.box()?.moveCursorToStart(false) }
             }
 
             val removed: Boolean get() = remove?.value == true
@@ -334,7 +332,7 @@ object SettingsScreen {
                 list += ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.new_season"),
                     RowButton({ Ui.text("skysmapexposer.settings.cover_until_now") }, { Ui.text("skysmapexposer.settings.cover_until_now_tip") }) {
-                        cover.setValue(Seasons.format(Clock.minutesOf(System.currentTimeMillis())))
+                        cover.box()?.setValue(Seasons.format(Clock.minutesOf(System.currentTimeMillis())))
                     },
                 )
                 remove?.let { list += it }
@@ -363,7 +361,7 @@ object SettingsScreen {
                     return
                 }
                 val asked = address.url
-                if (asked != url.value) url.setValue(asked)
+                if (asked != url.value) url.box()?.setValue(asked)
                 note = Ui.text("skysmapexposer.settings.asking", address.fixed?.let { Ui.text("skysmapexposer.settings.fixed_address", it) } ?: "", asked)
                 background("SkysMapExposer find maps", Thread.NORM_PRIORITY) {
                     // A path after the address can be where BlueMap lives (behind a web server at /map/), or
@@ -375,10 +373,10 @@ object SettingsScreen {
                         runCatching { BlueMap(root).use { it.maps() } }.getOrElse { throw first }.also { found = root }
                     }
                     minecraft.execute {
-                        if (found != asked) url.setValue(found)
+                        if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
                             for ((dimension, entry) in maps) {
-                                if (entry.first.value.isBlank()) ServerFields.guessMap(dimension, list)?.let { entry.first.setValue(it) }
+                                if (entry.first.value.isBlank()) ServerFields.guessMap(dimension, list)?.let { entry.first.box()?.setValue(it) }
                             }
                             val moved = if (found != asked) Ui.text("skysmapexposer.settings.no_bluemap_at_so", asked) else ""
                             note = Ui.text("skysmapexposer.settings.maps_here", moved, list.joinToString(", ") { (id, name) -> "$id ($name)" })
@@ -681,15 +679,20 @@ object SettingsScreen {
         private fun slider(key: String, tipKey: String, setting: String, min: Int, max: Int, needs: BooleanListEntry, text: (Int) -> Component) =
             slider(key, tipKey, setting, min, max, Requirement.isTrue(needs), text)
 
-        /** A size, shown in percent from [min] to [max], for one of [edits]. */
-        private fun percent(key: String, tipKey: String, setting: String, min: Int, max: Int, needs: BooleanListEntry? = null): IntegerSliderEntry =
-            entries.startIntSlider(Component.translatable(key), (edits.get<Float>(setting) * 100).roundToInt().coerceIn(min, max), min, max)
+        /**
+         * A size, shown in percent from [min] to [max], for one of [edits]. Saved only if the slider was
+         * moved, so a size set finer elsewhere (dragging the map bar's corner) is not rounded by any Save.
+         */
+        private fun percent(key: String, tipKey: String, setting: String, min: Int, max: Int, needs: BooleanListEntry? = null): IntegerSliderEntry {
+            val shown = (edits.get<Float>(setting) * 100).roundToInt().coerceIn(min, max)
+            return entries.startIntSlider(Component.translatable(key), shown, min, max)
                 .setDefaultValue((edits.default<Float>(setting) * 100).roundToInt())
                 .setTextGetter { Component.translatable("skysmapexposer.settings.percent", it) }
                 .setTooltip(*tip(tipKey))
-                .setSaveConsumer { edits[setting] = it / 100f }
+                .setSaveConsumer { if (it != shown) edits[setting] = it / 100f }
                 .also { builder -> needs?.let { builder.setRequirement(Requirement.isTrue(it)) } }
                 .build()
+        }
 
         /** One of [values] for one of [edits], shown by [label], greyed out unless [needs] is on. */
         private fun <T : Any> selector(
@@ -718,6 +721,9 @@ object SettingsScreen {
             entries.startSubCategory(Component.translatable(key), list.toList()).setExpanded(expanded).build()
 
         private fun tip(key: String, vararg args: Any?): Array<Component> = lines(Ui.text(key, *args))
+
+        /** A text row's box, to put text in it (Cloth Config's own setValue is deprecated) or move its cursor. */
+        private fun StringListEntry.box(): EditBox? = children().firstNotNullOfOrNull { it as? EditBox }
 
         /** [text] cut into lines a tooltip's width, which Cloth Config would otherwise stretch across the screen. */
         private fun lines(text: String): Array<Component> =
