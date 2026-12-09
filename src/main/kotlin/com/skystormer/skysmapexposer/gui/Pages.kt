@@ -72,14 +72,14 @@ internal class PageRows(val pages: Pages) {
         val onPage = pages.of(items, perPage)
         rows.forEachIndexed { i, row ->
             val item = onPage.getOrNull(i)
-            row.visible = item != null
+            row.widgetVisible = item != null
             row.active = item != null
             row.message = Component.literal(item?.let(text) ?: "")
             row.setTooltip(item?.let(tooltip))
         }
         if (items.isEmpty()) {
             rows.firstOrNull()?.apply {
-                visible = true
+                widgetVisible = true
                 active = false
                 message = Component.literal(empty)
             }

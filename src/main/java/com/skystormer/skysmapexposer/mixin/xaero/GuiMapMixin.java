@@ -189,7 +189,11 @@ public abstract class GuiMapMixin implements MapCamera {
             require = 0
     )
     private void skysmapexposer$drawBackfill(
+            //? if >=26.4 {
+            /*GuiGraphicsExtractor graphics, CallbackInfo ci,
+            *///?} else {
             GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci,
+            //?}
             @Local(name = "matrix") Matrix4f matrix,
             @Local(name = "flooredCameraX") int flooredCameraX,
             @Local(name = "flooredCameraZ") int flooredCameraZ,
@@ -210,7 +214,11 @@ public abstract class GuiMapMixin implements MapCamera {
             require = 0
     )
     private void skysmapexposer$drawBiomeHighlight(
+            //? if >=26.4 {
+            /*GuiGraphicsExtractor graphics, CallbackInfo ci,
+            *///?} else {
             GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci,
+            //?}
             @Local(name = "matrix") Matrix4f matrix,
             @Local(name = "flooredCameraX") int flooredCameraX,
             @Local(name = "flooredCameraZ") int flooredCameraZ
@@ -283,7 +291,11 @@ public abstract class GuiMapMixin implements MapCamera {
     @Unique private boolean skysmapexposer$biomeNamed;
 
     @Inject(method = "extractRenderState", at = @At("HEAD"), require = 0)
+    //? if >=26.4 {
+    /*private void skysmapexposer$resetTopLines(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+    *///?} else {
     private void skysmapexposer$resetTopLines(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+    //?}
         skysmapexposer$topLineY = -1;
         skysmapexposer$biomeNamed = false;
     }
@@ -345,10 +357,18 @@ public abstract class GuiMapMixin implements MapCamera {
      */
     @Inject(
             method = "extractRenderState",
+            //? if >=26.4 {
+            /*at = @At(value = "INVOKE", target = "Lxaero/lib/client/gui/ScreenBase;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+            *///?} else {
             at = @At(value = "INVOKE", target = "Lxaero/lib/client/gui/ScreenBase;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"),
+            //?}
             require = 0
     )
+    //? if >=26.4 {
+    /*private void skysmapexposer$beforeWidgets(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+    *///?} else {
     private void skysmapexposer$beforeWidgets(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+    //?}
         // Both lines under Xaero's need the block under the mouse, which only GuiMapExtrasMixin reads.
         MapExtras extras = skysmapexposer$extras();
         // Where Xaero names no biome under the mouse (never explored): the overlay's guess, where its
@@ -390,10 +410,18 @@ public abstract class GuiMapMixin implements MapCamera {
     /** Xaero's right-click menu in a layer of its own, over the panels, as it opens over everything else. */
     @Inject(
             method = "extractRenderState",
+            //? if >=26.4 {
+            /*at = @At(value = "INVOKE", target = "Lxaero/map/gui/dropdown/rightclick/GuiRightClickMenu;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"),
+            *///?} else {
             at = @At(value = "INVOKE", target = "Lxaero/map/gui/dropdown/rightclick/GuiRightClickMenu;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"),
+            //?}
             require = 0
     )
+    //? if >=26.4 {
+    /*private void skysmapexposer$beforeMenu(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+    *///?} else {
     private void skysmapexposer$beforeMenu(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+    //?}
         graphics.nextStratum();
     }
 

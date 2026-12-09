@@ -7,6 +7,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.narration.NarratableEntry
+//? if >=26.4 {
+/*import net.minecraft.client.gui.narration.NarrationTrigger
+*///?}
 import net.minecraft.network.chat.Component
 import net.minecraft.util.FormattedCharSequence
 import java.util.Optional
@@ -79,11 +82,21 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
             widget.x = left + i * (each + GAP)
             widget.y = y
             widget.width = if (i < widgets.size - 1) each else column - (each + GAP) * i
+            //? if >=26.4 {
+            /*widget.extractRenderState(graphics)
+            *///?} else {
             widget.extractRenderState(graphics, mouseX, mouseY, delta)
+            //?}
         }
     }
 
     override fun children(): List<GuiEventListener> = widgets
+
+    //? if >=26.4 {
+    /*// 26.4 asks every entry this; Cloth Config's rows, built for 26.3, do not answer it.
+    override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority =
+        widgets.maxOfOrNull { it.narrationPriority(trigger) } ?: NarratableEntry.NarrationPriority.NONE
+    *///?}
 
     override fun narratables(): List<NarratableEntry> = widgets
 
@@ -125,6 +138,11 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
     private var shown: String? = null
     private var shownWidth = -1
     private var lines: List<FormattedCharSequence> = emptyList()
+
+    //? if >=26.4 {
+    /*// 26.4 asks every entry this; Cloth Config's rows, built for 26.3, do not answer it.
+    override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority = NarratableEntry.NarrationPriority.NONE
+    *///?}
 
     override fun getValue(): Any = Unit
 

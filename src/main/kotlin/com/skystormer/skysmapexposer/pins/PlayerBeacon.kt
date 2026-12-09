@@ -6,7 +6,9 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements
+//? if <26.4 {
 import net.minecraft.client.DeltaTracker
+//?}
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
@@ -76,10 +78,16 @@ object PlayerBeacon : HudElement {
         off = false
     }
 
+    //? if >=26.4 {
+    /*override fun extractRenderState(graphics: GuiGraphicsExtractor) {
+        try {
+            draw(graphics, graphics.deltaTracker().getGameTimeDeltaPartialTick(true))
+    *///?} else {
     override fun extractRenderState(graphics: GuiGraphicsExtractor, delta: DeltaTracker) {
         if (off) return
         try {
             draw(graphics, delta.getGameTimeDeltaPartialTick(true))
+    //?}
         } catch (e: Throwable) {
             // Every frame comes through here: said once, and given up only if it keeps happening,
             // not for one bad frame.
