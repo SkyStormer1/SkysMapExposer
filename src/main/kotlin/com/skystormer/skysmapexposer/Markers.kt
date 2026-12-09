@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer
 
-import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import com.google.gson.JsonObject
 import com.mojang.blaze3d.platform.NativeImage
@@ -9,7 +8,6 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 //?} else {
 /*import com.mojang.blaze3d.textures.GpuTextureView
 *///?}
-import net.minecraft.client.renderer.texture.DynamicTexture
 import java.awt.image.BufferedImage
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -73,7 +71,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     private class IconSlot {
         @Volatile
         var image: NativeImage? = null
-        var texture: DynamicTexture? = null
+        var texture: ModTexture? = null
         /** Where the texture is registered, so other maps (JourneyMap) can draw the same one. */
         var location: Identifier? = null
         @Volatile
@@ -150,16 +148,15 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         val slot = icons.getOrPut(path) {
             IconSlot().also { slot -> workers.execute { loadIcon(path, slot) } }
         }
-        slot.texture?.let { return Triple(it.textureView, slot.width, slot.height) }
+        slot.texture?.let { return Triple(it.view, slot.width, slot.height) }
         val image = synchronized(slot) { slot.image.also { slot.image = null } } ?: return null
         slot.width = image.width
         slot.height = image.height
-        val texture = DynamicTexture({ "skysmapexposer icon $path" }, image)
         val location = Identifier.fromNamespaceAndPath("skysmapexposer", "marker_icon/${nextIcon++}")
-        Minecraft.getInstance().textureManager.register(location, texture)
+        val texture = ModTexture("skysmapexposer icon $path", image).register(location)
         slot.texture = texture
         slot.location = location
-        return Triple(texture.textureView, slot.width, slot.height)
+        return Triple(texture.view, slot.width, slot.height)
     }
 
     /** Where icon [path] is registered as a texture, with its size, once it is loaded. Client thread. */
@@ -176,8 +173,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     fun close() {
         closed = true
         icons.values.forEach { slot ->
-            // Releasing the registered name closes the texture too.
-            slot.location?.let { Minecraft.getInstance().textureManager.release(it) } ?: slot.texture?.close()
+            slot.texture?.close()
             synchronized(slot) {
                 slot.image?.close()
                 slot.image = null

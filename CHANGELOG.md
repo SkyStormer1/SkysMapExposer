@@ -4,6 +4,11 @@ One section per version, newest first, written from the commits when the version
 
 ## Unreleased
 
+**Minecraft 26.4**
+- A jar for Minecraft 26.4 (Fabric Loader 0.20.0 or newer, Xaero's World Map 1.47.3 or newer). JourneyMap and Cloth Config have no 26.4 builds yet, so on 26.4 the settings screen and JourneyMap support wait for them.
+- 26.4 no longer blurs biome borders: a block shows its 4-block cell's biome. Biome borders on JourneyMap stay in 4-block steps on 26.4, as the game's own now are.
+- 26.4's new **ice caves** lie underground, so the biome guide, which reads BlueMap's picture from above, needed nothing new for them.
+
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
 - Six tabs instead of four: **Map**, **Players & pings**, **Servers**, **Tiles**, **Chat** and **Experimental**, with groups that fold away (Marker sizes, Map bar, Pings, one per server, Far terrain from BlueMap) and a search box.

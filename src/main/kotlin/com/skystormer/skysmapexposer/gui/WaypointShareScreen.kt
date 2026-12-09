@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.ChatShare
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.widgetVisible
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.StringWidget
@@ -110,14 +111,14 @@ class WaypointShareScreen(
         val onPage = pages.of(shown, ROWS)
         rows.forEachIndexed { i, row ->
             val entry = onPage.getOrNull(i)
-            row.visible = entry != null
+            row.widgetVisible = entry != null
             row.active = entry != null
             row.message = Component.literal(if (entry == null) "" else (if (entry in picked) "§a☑ " else "§7☐ ") + "§r" + entry.label)
             row.setTooltip(entry?.let { SafeTooltip.of(Ui.text("skysmapexposer.screen.set", it.set)) })
         }
         if (shown.isEmpty()) {
             rows.first().apply {
-                visible = true
+                widgetVisible = true
                 active = false
                 message = Component.literal(if (entries.isEmpty()) Ui.text("skysmapexposer.screen.you_have_no_waypoints") else Ui.text("skysmapexposer.screen.none_by_that_name"))
             }

@@ -733,8 +733,13 @@ object SettingsScreen {
         private fun StringListEntry.box(): EditBox? = children().firstNotNullOfOrNull { it as? EditBox }
 
         /** [text] cut into lines a tooltip's width, which Cloth Config would otherwise stretch across the screen. */
+        //? if >=26.4 {
+        /*private fun lines(text: String): Array<Component> =
+            minecraft.font.splitter.splitLines(text, TIP_WIDTH, Style.EMPTY).map { Component.literal(it.getString(Int.MAX_VALUE)) }.toTypedArray()
+        *///?} else {
         private fun lines(text: String): Array<Component> =
             minecraft.font.splitter.splitLines(text, TIP_WIDTH, Style.EMPTY).map { Component.literal(it.string) }.toTypedArray()
+        //?}
     }
 
     private val DIMENSIONS = listOf(Config.OVERWORLD, Config.NETHER, Config.END)

@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MapRefresh
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.widgetVisible
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
@@ -121,15 +122,24 @@ object MapBar {
     fun attachTo(screen: Screen) {
         val (panel, search) = newBar(screen)
         under = null
+        //? if >=26.4 {
+        /*ScreenEvents.afterExtract(screen).register { _, graphics ->
+            panel.extractRenderState(graphics)
+            // The screen drew its tooltip before this: the bar's own would be dropped with the
+            // frame, so it is drawn now, over the bar.
+            graphics.extractDeferredElements()
+        }
+        *///?} else {
         ScreenEvents.afterExtract(screen).register { _, graphics, mouseX, mouseY, partialTick ->
             panel.extractRenderState(graphics, mouseX, mouseY, partialTick)
             // The screen drew its tooltip before this: the bar's own would be dropped with the
             // frame, so it is drawn now, over the bar.
             graphics.extractDeferredElements(mouseX, mouseY, partialTick)
         }
+        //?}
         ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
             when {
-                search.visible && search.isMouseOver(event.x(), event.y()) -> {
+                search.widgetVisible && search.isMouseOver(event.x(), event.y()) -> {
                     search.isFocused = true
                     search.mouseClicked(event, false)
                     false
@@ -174,14 +184,18 @@ object MapBar {
     fun drawUnder(screen: Any, graphics: GuiGraphicsExtractor, partialTick: Float) {
         val panel = under?.get()?.takeIf { it.isOn(screen) } ?: return
         // The mouse far away: nothing under the menu lights up or shows a tooltip.
+        //? if >=26.4 {
+        /*graphics.extractWithoutMouse { panel.extractRenderState(graphics) }
+        *///?} else {
         panel.extractRenderState(graphics, -10_000, -10_000, partialTick)
+        //?}
     }
 
     /** Called before Xaero zooms the map: true when the wheel was over the bar and scrolled it. */
     @JvmStatic
     fun scrolled(mouseX: Double, mouseY: Double, amount: Double): Boolean {
         val panel = current.get() ?: return false
-        if (!panel.visible || !panel.isMouseOver(mouseX, mouseY)) return false
+        if (!panel.widgetVisible || !panel.isMouseOver(mouseX, mouseY)) return false
         panel.scroll(amount)
         return true
     }
@@ -200,9 +214,15 @@ object MapBar {
             setMaxLength(40)
         }
 
+        //? if >=26.4 {
+        /*override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+            if (drawing) super.extractWidgetRenderState(graphics)
+        }
+        *///?} else {
         override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
             if (drawing) super.extractWidgetRenderState(graphics, mouseX, mouseY, partialTick)
         }
+        //?}
 
         override fun isMouseOver(mouseX: Double, mouseY: Double): Boolean = super.isMouseOver(mouseX, mouseY) && !covered(mouseX, mouseY)
 
@@ -215,7 +235,11 @@ object MapBar {
             x = left; y = top; width = boxWidth; height = ROW
             drawing = true
             try {
+                //? if >=26.4 {
+                /*extractWidgetRenderState(graphics)
+                *///?} else {
                 extractWidgetRenderState(graphics, mouseX, mouseY, partialTick)
+                //?}
             } finally {
                 drawing = false
                 x = sx; y = sy; width = sw; height = sh
@@ -359,13 +383,13 @@ object MapBar {
          * mouse, so the panel has to leave the box's rectangle to the box.
          */
         override fun isMouseOver(mouseX: Double, mouseY: Double): Boolean =
-            super.isMouseOver(mouseX, mouseY) && !(search.visible && search.isMouseOver(mouseX, mouseY))
+            super.isMouseOver(mouseX, mouseY) && !(search.widgetVisible && search.isMouseOver(mouseX, mouseY))
 
         private fun searchWidth() = baseWidth - 6 - (if (BiomePicks.any) switchWidth(CLEAR) + PAD else 0)
 
         override fun afterLayout() {
             offset = offset.coerceIn(0, maxOf(0, itemCount() - shownRows))
-            search.visible = open
+            search.widgetVisible = open
             if (!open && search.isFocused) search.isFocused = false
             // Where the box is on screen, for the mouse: the whole row up to Clear. It is drawn by the panel.
             search.x = x + (3 * scale).toInt()

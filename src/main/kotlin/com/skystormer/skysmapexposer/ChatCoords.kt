@@ -76,7 +76,11 @@ object ChatCoords {
         if (found.isEmpty()) return null
         // The line as its styled pieces; each position in it is shown as [shown] instead of its raw text.
         val pieces = ArrayList<Pair<Style, String>>()
+        //? if >=26.4 {
+        /*message.visitUnbounded({ style, piece -> pieces.add(style to piece); Optional.empty<Unit>() }, Style.EMPTY)
+        *///?} else {
         message.visit({ style, piece -> pieces.add(style to piece); Optional.empty<Unit>() }, Style.EMPTY)
+        //?}
         val out = Component.empty()
         var at = 0
         for ((style, piece) in pieces) {

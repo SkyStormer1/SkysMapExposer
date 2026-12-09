@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.mojang.blaze3d.platform.InputConstants
+import com.skystormer.skysmapexposer.VersionCompat
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ShareFormat
 import journeymap.api.v2.client.event.FullscreenMapEvent
@@ -101,8 +102,7 @@ internal object JourneyMapSelection {
         holding = true
         moved = false
         pickedIn = JourneyMapAdapter.shownDimension()
-        val mouse = Minecraft.getInstance().mouseHandler
-        pressedAt = mouse.xpos() to mouse.ypos()
+        pressedAt = VersionCompat.mouseX() to VersionCompat.mouseY()
         pressedTime = System.currentTimeMillis()
         picked = null
     }
@@ -111,9 +111,8 @@ internal object JourneyMapSelection {
         // A box comes from holding the right button and moving: a click, even with the hand moving a
         // little, is only a click.
         if (!moved) {
-            val mouse = Minecraft.getInstance().mouseHandler
             val (x, y) = pressedAt
-            moved = System.currentTimeMillis() - pressedTime >= HOLD_MS && Math.hypot(mouse.xpos() - x, mouse.ypos() - y) >= DRAG_PIXELS
+            moved = System.currentTimeMillis() - pressedTime >= HOLD_MS && Math.hypot(VersionCompat.mouseX() - x, VersionCompat.mouseY() - y) >= DRAG_PIXELS
             if (!moved) return
         }
         end = map.blockAtMouse ?: return

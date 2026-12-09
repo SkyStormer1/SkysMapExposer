@@ -18,6 +18,20 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(Screen.class)
 public class ScreenHoverMixin {
 
+    //? if >=26.4 {
+    /*@WrapOperation(
+            method = "extractRenderState",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/Renderable;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V")
+    )
+    private void skysmapexposer$noHoverUnderPanels(Renderable renderable, GuiGraphicsExtractor graphics, Operation<Void> original) {
+        Screen screen = (Screen) (Object) this;
+        if (screen.getClass().getName().equals("xaero.map.gui.GuiMap") && PanelClicks.hidesHover(screen, renderable, graphics.mouseX(), graphics.mouseY())) {
+            graphics.extractWithoutMouse(() -> original.call(renderable, graphics));
+        } else {
+            original.call(renderable, graphics);
+        }
+    }
+    *///?} else {
     @WrapOperation(
             method = "extractRenderState",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/Renderable;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V")
@@ -30,4 +44,5 @@ public class ScreenHoverMixin {
             original.call(renderable, graphics, mouseX, mouseY, partialTick);
         }
     }
+    //?}
 }

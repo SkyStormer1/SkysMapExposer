@@ -334,7 +334,11 @@ object PlayerPings {
         show(ping.from, uuid, ping.dimensionId, ping.x, ping.y, ping.z)
         val minecraft = Minecraft.getInstance()
         if (ping.verified && Config.pingSound && Config.pingVolume > 0) {
+            //? if >=26.4 {
+            /*minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL, 1.5f, Config.pingVolume / 100f))
+            *///?} else {
             minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f, Config.pingVolume / 100f))
+            //?}
         }
         val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
         val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.unverified")

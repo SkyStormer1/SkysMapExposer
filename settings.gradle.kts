@@ -34,7 +34,7 @@ loomx {
 // that differ for another version are marked with //? comments.
 stonecutter {
     create(rootProject) {
-        versions("26.2", "26.3")
+        versions("26.2", "26.3", "26.4")
         vcsVersion = "26.3"
     }
 }

@@ -8,7 +8,6 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 import com.mojang.blaze3d.vertex.BufferBuilder
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.resources.Identifier
 import org.joml.Matrix4f
 
@@ -56,7 +55,7 @@ object PinDrawing {
         val minecraft = Minecraft.getInstance()
         val info = minecraft.connection?.getPlayerInfo(uuid) ?: return null
         val path = info.skin.body().texturePath()
-        val view = minecraft.textureManager.getTexture(path).textureView
+        val view = ModTexture.viewOf(path)
         return Icon(view, 8f / 64f, 8f / 64f, 16f / 64f, 16f / 64f, 8, 8)
     }
 
@@ -75,8 +74,8 @@ object PinDrawing {
             graphics.fill(x, y, x + size, y + size, NO_SKIN)
             return
         }
-        graphics.blit(RenderPipelines.GUI_TEXTURED, skin, x, y, 8f, 8f, size, size, 8, 8, 64, 64, -1)
-        graphics.blit(RenderPipelines.GUI_TEXTURED, skin, x, y, 40f, 8f, size, size, 8, 8, 64, 64, -1)
+        graphics.blit(VersionCompat.GUI_TEXTURED, skin, x, y, 8f, 8f, size, size, 8, 8, 64, 64, -1)
+        graphics.blit(VersionCompat.GUI_TEXTURED, skin, x, y, 40f, 8f, size, size, 8, 8, 64, 64, -1)
     }
 
     private const val NO_SKIN = 0xFF7F7F7F.toInt()

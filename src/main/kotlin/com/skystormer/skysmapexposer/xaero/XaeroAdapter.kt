@@ -26,7 +26,9 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
+//? if <26.4 {
 import net.minecraft.client.DeltaTracker
+//?}
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
@@ -159,7 +161,11 @@ object XaeroAdapter : MapAdapter {
         addToMapScreen()
         // Every frame, even under a screen: saving a terrain file reads a thin slice of your map.
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("skysmapexposer", "terrain_save"), object : HudElement {
+            //? if >=26.4 {
+            /*override fun extractRenderState(graphics: GuiGraphicsExtractor) = TerrainFiles.frame()
+            *///?} else {
             override fun extractRenderState(graphics: GuiGraphicsExtractor, delta: DeltaTracker) = TerrainFiles.frame()
+            //?}
         })
     }
 

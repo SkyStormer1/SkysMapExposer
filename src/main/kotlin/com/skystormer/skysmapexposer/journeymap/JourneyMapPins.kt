@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.journeymap
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.LockedPlayers
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapPins
@@ -24,7 +25,6 @@ import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
 import com.skystormer.skysmapexposer.gui.ShareScreen
 import net.minecraft.client.Minecraft
-import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -294,7 +294,7 @@ internal object JourneyMapPins {
             image.setPixel(x, y, if (edge) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         }
         val location = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_dot")
-        Minecraft.getInstance().textureManager.register(location, DynamicTexture({ "skysmapexposer dot" }, image))
+        ModTexture("skysmapexposer dot", image).register(location)
         location
     }
 

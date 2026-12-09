@@ -35,20 +35,31 @@ public class WidgetTooltipHolderMixin {
             method = "refreshTooltipForNextRenderPass",
             at = @At(
                     value = "INVOKE",
+                    //? if >=26.4 {
+                    /*target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;setTooltipForNextFrame(Lnet/minecraft/client/gui/Font;Ljava/util/List;Ljava/util/Optional;Lnet/minecraft/client/gui/screens/inventory/tooltip/ClientTooltipPositioner;IIZLnet/minecraft/resources/Identifier;I)V"
+                    *///?} else {
                     target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;setTooltipForNextFrame(Lnet/minecraft/client/gui/Font;Ljava/util/List;Ljava/util/Optional;Lnet/minecraft/client/gui/screens/inventory/tooltip/ClientTooltipPositioner;IIZLnet/minecraft/resources/Identifier;)V"
+                    //?}
             ),
             require = 0
     )
     private void skysmapexposer$keepOnScreen(
             GuiGraphicsExtractor graphics, Font font, List<FormattedCharSequence> lines, Optional<TooltipComponent> component,
             ClientTooltipPositioner positioner, int mouseX, int mouseY, boolean focused, Identifier style,
+            //? if >=26.4 {
+            /*int linesBeforeExtraSpace,
+            *///?}
             Operation<Void> original,
             @Local(argsOnly = true, ordinal = 0) boolean hovered,
             @Local(argsOnly = true) ScreenRectangle rectangle
     ) {
         String text = SafeTooltip.textOf(tooltip);
         if (text == null) {
+            //? if >=26.4 {
+            /*original.call(graphics, font, lines, component, positioner, mouseX, mouseY, focused, style, linesBeforeExtraSpace);
+            *///?} else {
             original.call(graphics, font, lines, component, positioner, mouseX, mouseY, focused, style);
+            //?}
         } else if (hovered) {
             SafeTooltip.draw(graphics, text, mouseX, mouseY);
         } else {

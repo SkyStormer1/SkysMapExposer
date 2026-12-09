@@ -175,7 +175,11 @@ object AutoTest {
                         val y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) - 1
                         if (seed == null || !level.hasChunk(x shr 4, z shr 4)) return@repeat
                         val cell = BiomeZoom.cellOf(seed, x, y, z)
+                        //? if >=26.4 {
+                        /*val ours = level.getUncachedBiome((cell shr 32).toInt(), y shr 2, cell.toInt())
+                        *///?} else {
                         val ours = level.getNoiseBiome((cell shr 32).toInt(), y shr 2, cell.toInt())
+                        //?}
                         total++
                         if (ours.unwrapKey() == level.getBiome(net.minecraft.core.BlockPos(x, y, z)).unwrapKey()) same++
                     }
@@ -216,7 +220,7 @@ object AutoTest {
                 "press" -> {
                     val screen = client.gui.screen() ?: return Log.warn("AutoTest: no screen to press on")
                     val widget = screen.children().filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()
-                        .firstOrNull { it.visible && it.active && it.message.string.startsWith(rest) } ?: return Log.warn("AutoTest: nothing reads '{}'", rest)
+                        .firstOrNull { it.widgetVisible && it.active && it.message.string.startsWith(rest) } ?: return Log.warn("AutoTest: nothing reads '{}'", rest)
                     val event = net.minecraft.client.input.MouseButtonEvent(widget.x + widget.width / 2.0, widget.y + widget.height / 2.0,
                         net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0))
                     screen.mouseClicked(event, false)
@@ -317,7 +321,7 @@ object AutoTest {
                     }
                     val scale = client.window.guiScale.toDouble()
                     val event = net.minecraft.client.input.MouseButtonEvent(
-                        client.mouseHandler.xpos() / scale, client.mouseHandler.ypos() / scale, net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT, 0),
+                        VersionCompat.mouseX() / scale, VersionCompat.mouseY() / scale, net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT, 0),
                     )
                     screen.mouseMoved(event.x(), event.y())
                     when (verb) {
@@ -470,7 +474,11 @@ object AutoTest {
         val messages = field.get(client.gui.hud.chat) as List<GuiMessage>
         for (message in messages) {
             var found: String? = null
+            //? if >=26.4 {
+            /*message.content().visitUnbounded({ style, part ->
+            *///?} else {
             message.content().visit({ style, part ->
+            //?}
                 val click = style.clickEvent
                 if (part.trim() == text.trim() && click is ClickEvent.RunCommand) found = click.command()
                 java.util.Optional.empty<Unit>()

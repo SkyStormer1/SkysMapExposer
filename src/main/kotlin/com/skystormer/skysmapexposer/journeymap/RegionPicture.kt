@@ -2,8 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.mojang.blaze3d.platform.NativeImage
 import journeymap.api.v2.common.Context
-import net.minecraft.client.Minecraft
-import net.minecraft.client.renderer.texture.DynamicTexture
+import com.skystormer.skysmapexposer.ModTexture
 import net.minecraft.resources.Identifier
 
 /**
@@ -15,6 +14,8 @@ import net.minecraft.resources.Identifier
  */
 internal class RegionPicture private constructor(
     val texture: Identifier,
+    /** The picture itself, registered as [texture]. */
+    private val gpu: ModTexture,
     /** The picture's side in pixels, and the blocks a pixel covers. */
     val side: Int,
     val scale: Int,
@@ -52,7 +53,7 @@ internal class RegionPicture private constructor(
 
     /** Frees its texture. */
     fun release() {
-        Minecraft.getInstance().textureManager.release(texture)
+        gpu.close()
     }
 
     companion object {
@@ -64,8 +65,9 @@ internal class RegionPicture private constructor(
          */
         fun show(kind: String, westX: Int, northZ: Int, scale: Int, image: NativeImage, ui: Context.UI, visible: Boolean = true): RegionPicture {
             val texture = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_$kind/${next++}")
-            Minecraft.getInstance().textureManager.register(texture, DynamicTexture({ "skysmapexposer $kind $westX,$northZ" }, image))
-            val picture = RegionPicture(texture, image.width, scale, westX, northZ, ui)
+            val side = image.width
+            val gpu = ModTexture("skysmapexposer $kind $westX,$northZ", image).register(texture)
+            val picture = RegionPicture(texture, gpu, side, scale, westX, northZ, ui)
             if (visible) picture.unhide()
             return picture
         }

@@ -170,7 +170,7 @@ class ChunkRebuilder(
                 if (voxel.water != 0) tint.water(voxel.water)
                 fill = when {
                     block == Blocks.WATER || block == Blocks.LAVA -> block.defaultBlockState()
-                    block in IN_WATER || state.getValueOrElse(BlockStateProperties.WATERLOGGED, false) -> Blocks.WATER.defaultBlockState()
+                    block in IN_WATER || state.getValueOrElse(BlockStateProperties.WATERLOGGED, false) == true -> Blocks.WATER.defaultBlockState()
                     voxel.edge && !voxel.down -> fillerFor(block, voxel)
                     else -> null
                 }

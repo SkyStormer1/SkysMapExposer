@@ -6,7 +6,6 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 //?} else {
 /*import com.mojang.blaze3d.textures.GpuTextureView
 *///?}
-import net.minecraft.client.renderer.texture.DynamicTexture
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -91,7 +90,7 @@ class TileStore(
          * Textures by blocks per pixel. The world map and the minimap usually want different ones
          * and are drawn in the same frames, so each keeps its own.
          */
-        val textures = HashMap<Int, DynamicTexture>()
+        val textures = HashMap<Int, ModTexture>()
 
         /** Shrunk pictures made on a worker, waiting to become [textures]. */
         val pending = ConcurrentHashMap<Int, IntArray>()
@@ -246,7 +245,7 @@ class TileStore(
                 for (x in 0 until side) image.setPixel(x, z, pixels[z * side + x] or TilePixels.OPAQUE)
             }
             close(tile, factor)
-            tile.textures[factor] = DynamicTexture({ "skysmapexposer ${tile.key} at 1:$factor" }, image)
+            tile.textures[factor] = ModTexture("skysmapexposer ${tile.key} at 1:$factor", image)
             account(tile, textureBytes(side))
             // Three sizes at most: the minimap's, the world map's, and the one it is zooming to;
             // and over the memory budget, only this one.
@@ -259,7 +258,7 @@ class TileStore(
             }
         }
         // Until the wanted size is ready, any size will do: better blurry than a hole.
-        return (tile.textures[factor] ?: tile.textures.values.firstOrNull())?.textureView
+        return (tile.textures[factor] ?: tile.textures.values.firstOrNull())?.view
     }
 
     /** [tile]'s picture at a block a pixel, `tileSize` square, as it is drawn; null if it has none. Blocking. */

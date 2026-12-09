@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.ChatShare
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.ShareFormat
+import com.skystormer.skysmapexposer.widgetVisible
 import com.skystormer.skysmapexposer.WaypointRules
 import kotlin.math.floor
 import net.minecraft.client.gui.components.Button
@@ -86,13 +87,13 @@ class ShareScreen(
         nextPage?.active = pages.hasNext
         rows.forEachIndexed { i, row ->
             val name = onPage.getOrNull(i)
-            row.visible = name != null
+            row.widgetVisible = name != null
             row.active = name != null
             row.message = Component.literal(name ?: "")
         }
         if (names.isEmpty()) {
             rows.first().apply {
-                visible = true
+                widgetVisible = true
                 active = false
                 message = Component.literal(if (wanted.isEmpty()) Ui.text("skysmapexposer.screen.nobody_else_on_server") else Ui.text("skysmapexposer.screen.nobody_by_that_name"))
             }

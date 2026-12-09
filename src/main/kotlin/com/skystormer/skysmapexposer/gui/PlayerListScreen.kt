@@ -323,8 +323,13 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     }
 
     /** A dark panel behind everything, so the text reads over any background. */
+    //? if >=26.4 {
+    /*override fun extractBackground(graphics: GuiGraphicsExtractor) {
+        super.extractBackground(graphics)
+    *///?} else {
     override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         super.extractBackground(graphics, mouseX, mouseY, partialTick)
+    //?}
         graphics.fill(left - 6, 2, left + listWidth + 6, height - 2, PANEL)
     }
 
