@@ -49,11 +49,19 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
 
     override fun getDefaultValue(): Optional<Any> = Optional.empty()
 
+    //? if >=26.4 {
+    /*// Cloth Config 26.4 leaves the mouse and partial tick to the graphics, as Minecraft does.
+    override fun extractRenderState(
+        graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int, isHovered: Boolean,
+    ) {
+        super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, isHovered)
+    *///?} else {
     override fun extractRenderState(
         graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int,
         mouseX: Int, mouseY: Int, isHovered: Boolean, delta: Float,
     ) {
         super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta)
+    //?}
         val minecraft = Minecraft.getInstance()
         val font = minecraft.font
         val name = displayedFieldName
@@ -93,7 +101,7 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
     override fun children(): List<GuiEventListener> = widgets
 
     //? if >=26.4 {
-    /*// 26.4 asks every entry this; Cloth Config's rows, built for 26.3, do not answer it.
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162) still leave it unanswered.
     override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority =
         widgets.maxOfOrNull { it.narrationPriority(trigger) } ?: NarratableEntry.NarrationPriority.NONE
     *///?}
@@ -140,7 +148,7 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
     private var lines: List<FormattedCharSequence> = emptyList()
 
     //? if >=26.4 {
-    /*// 26.4 asks every entry this; Cloth Config's rows, built for 26.3, do not answer it.
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162) still leave it unanswered.
     override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority = NarratableEntry.NarrationPriority.NONE
     *///?}
 
@@ -148,11 +156,19 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
 
     override fun getDefaultValue(): Optional<Any> = Optional.empty()
 
+    //? if >=26.4 {
+    /*// Cloth Config 26.4 leaves the mouse and partial tick to the graphics, as Minecraft does.
+    override fun extractRenderState(
+        graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int, isHovered: Boolean,
+    ) {
+        super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, isHovered)
+    *///?} else {
     override fun extractRenderState(
         graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int,
         mouseX: Int, mouseY: Int, isHovered: Boolean, delta: Float,
     ) {
         super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta)
+    //?}
         val font = Minecraft.getInstance().font
         val now = text()
         if (now != shown || entryWidth != shownWidth) {
