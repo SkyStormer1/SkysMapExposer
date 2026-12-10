@@ -5,7 +5,7 @@ One section per version, newest first, written from the commits when the version
 ## Unreleased
 
 **Minecraft 26.4**
-- A jar for Minecraft 26.4 (Fabric Loader 0.20.0 or newer, Xaero's World Map 1.47.3 or newer). JourneyMap and Cloth Config have no 26.4 builds yet, so on 26.4 the settings screen and JourneyMap support wait for them.
+- A jar for Minecraft 26.4 (Fabric Loader 0.20.0 or newer, Xaero's World Map 1.47.3 or newer, Cloth Config 26.4.162 or newer). JourneyMap has no 26.4 build yet, so on 26.4 JourneyMap support waits for it.
 - 26.4 no longer blurs biome borders: a block shows its 4-block cell's biome. Biome borders on JourneyMap stay in 4-block steps on 26.4, as the game's own now are.
 - 26.4's new **ice caves** lie underground, so the biome guide, which reads BlueMap's picture from above, needed nothing new for them.
 

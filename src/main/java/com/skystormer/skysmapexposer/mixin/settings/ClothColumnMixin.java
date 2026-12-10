@@ -31,8 +31,14 @@ public abstract class ClothColumnMixin {
     private int skysmapexposer$column = SettingsColumn.FULL;
 
     @Inject(method = "extractRenderState", at = @At("HEAD"), require = 0)
+    //? if >=26.4 {
+    /*// Cloth Config 26.4 leaves the mouse and partial tick to the graphics, as Minecraft does.
+    private void skysmapexposer$narrowStart(GuiGraphicsExtractor graphics, int index, int y, int x, int entryWidth, int entryHeight,
+                                            boolean hovered, CallbackInfo ci) {
+    *///?} else {
     private void skysmapexposer$narrowStart(GuiGraphicsExtractor graphics, int index, int y, int x, int entryWidth, int entryHeight,
                                             int mouseX, int mouseY, boolean hovered, float delta, CallbackInfo ci) {
+    //?}
         skysmapexposer$column = SettingsColumn.of((AbstractConfigEntry<?>) (Object) this, entryWidth);
     }
 
