@@ -5,7 +5,8 @@ One section per version, newest first, written from the commits when the version
 ## 1.11.0
 
 **Minecraft 26.4**
-- A jar for Minecraft 26.4 (Fabric Loader 0.20.0 or newer, Xaero's World Map 1.47.3 or newer, Cloth Config 26.4.162 or newer). JourneyMap has no 26.4 build yet, so on 26.4 JourneyMap support waits for it.
+- A jar for Minecraft 26.4 (Fabric Loader 0.20.0 or newer, Xaero's World Map 1.47.3 or newer, Cloth Config 26.4.162 or newer). JourneyMap support on 26.4 is built for JourneyMap 26.4-6.0.12.
+- JourneyMap for 26.4 keeps a biome per block in its chunk cache, as 26.4 itself does; the biome guide and highlight read that, and areas downloaded or shared into JourneyMap's cache get their biomes at every block. The far terrain fill's chunks for Bobby, Voxy and Distant Horizons get theirs the same way.
 - 26.4 no longer blurs biome borders: a block shows its 4-block cell's biome. Biome borders on JourneyMap stay in 4-block steps on 26.4, as the game's own now are.
 - 26.4's new **ice caves** lie underground, so the biome guide, which reads BlueMap's picture from above, needed nothing new for them.
 

@@ -337,7 +337,14 @@ internal object JourneyMapCacheWrites {
             // Each 4 × 4 cell of columns gets the biome of the first column of it known, at every height.
             for (cell in 0 until 16) {
                 val biome = cellBiome[cell] ?: continue
+                //? if >=26.4 {
+                /*// 26.4 keeps a biome per block: the cell's 4 × 4 columns, every height of each section.
+                val bx = (cell shr 2) * 4
+                val bz = (cell and 3) * 4
+                for (layer in biomeLayers) layer.fillUnchecked(bx, 0, bz, bx + 3, 15, bz + 3, biome)
+                *///?} else {
                 for (layer in biomeLayers) for (by in 0 until 4) layer.set(cell shr 2, by, cell and 3, biome)
+                //?}
             }
             val bottom = light[0] ?: DataLayer().also { light[0] = it }
             for (m in MARK_AT.indices) bottom.set(MARK_AT[m][0], 0, MARK_AT[m][1], mark[m])

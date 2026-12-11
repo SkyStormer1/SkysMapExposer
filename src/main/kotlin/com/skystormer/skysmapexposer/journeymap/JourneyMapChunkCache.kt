@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.journeymap
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.Log
+import com.mojang.serialization.Codec
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
@@ -43,6 +44,8 @@ import java.util.zip.InflaterInputStream
  * ("JMCS", format 1) holds its sections (blocks: a palette of block names and properties, then an
  * index per block, y by z by x; and biomes: a palette of names and the packed indices the game
  * itself uses, decoded with the game's own codec), then its height maps, then its block light.
+ * Format 1 keeps the game's 4-block biome grid; format 2 (JourneyMap for 26.4 on, read on 26.4 only)
+ * is otherwise the same but keeps a biome per block, as 26.4 itself does.
  * Blocks and light are only decoded when asked for, as the biome tint needs neither. A file or chunk
  * that starts with the right mark but another format or packing is refused as a whole ([knownFormat]
  * goes false until you leave the world), not guessed at; one without the mark at all (cut short,
@@ -89,13 +92,15 @@ internal object JourneyMapChunkCache {
         val surface: IntArray?,
         private val blocks: Array<SectionBlocks?>?,
         private val light: Array<DataLayer?>?,
+        /** 2 where [biomes] are the 4-block grid (format 1), 0 where they hold a biome per block (format 2). */
+        private val biomeShift: Int = 2,
     ) {
         /** The biome at column ([x], [z]) of the chunk: at its top block, or at height [y] when given. */
         fun biomeAt(x: Int, z: Int, y: Int?): ResourceKey<Biome>? {
             val at = y ?: ((surface ?: return null)[x + z * 16] - 1)
             if (at < minBuild || at >= maxBuild) return null
             val section = biomes.getOrNull((at shr 4) - minSectionY) ?: return null
-            return section.get(x shr 2, (at and 15) shr 2, z shr 2).unwrapKey().orElse(null)
+            return section.get(x shr biomeShift, (at and 15) shr biomeShift, z shr biomeShift).unwrapKey().orElse(null)
         }
 
         /** The block at ([x], [y], [z]) of the chunk; air where it has none. Only when read with blocks. */
@@ -187,7 +192,17 @@ internal object JourneyMapChunkCache {
 
     /** Decodes chunks with the game's own readers (biome codec, block states), made once per batch. */
     private class Decoder(registries: RegistryAccess, private val withBlocks: Boolean, private val withLight: Boolean) {
-        private val codec = PalettedContainerFactory.create(registries).biomeContainerCodec()
+        private val factory = PalettedContainerFactory.create(registries)
+
+        /** Format 1's biomes: the game's 4-block grid, which 26.4 calls its noise biomes. */
+        //? if >=26.4 {
+        /*private val gridCodec = factory.noiseBiomeContainerCodec()
+        *///?} else {
+        private val gridCodec = factory.biomeContainerCodec()
+        //?}
+
+        /** Format 2's: a biome per block, 26.4's own biome container (only ever used on 26.4, see [CHUNK_VERSIONS]). */
+        private val blockCodec = factory.biomeContainerCodec()
         private val blockLookup = registries.lookupOrThrow(Registries.BLOCK)
 
         fun chunk(input: DataInputStream): Chunk? {
@@ -195,10 +210,13 @@ internal object JourneyMapChunkCache {
                 unreadable("chunk")
                 return null
             }
-            if (input.readByte() != CHUNK_VERSION) {
+            val version = input.readByte()
+            if (version !in CHUNK_VERSIONS) {
                 knownFormat = false
                 return null
             }
+            val perBlock = version == PER_BLOCK_VERSION
+            val codec = if (perBlock) blockCodec else gridCodec
             val minSectionY = input.readInt()
             val minBuild = input.readInt()
             val maxBuild = input.readInt()
@@ -208,7 +226,7 @@ internal object JourneyMapChunkCache {
             repeat(input.readUnsignedByte()) {
                 val index = input.readUnsignedByte()
                 val sectionBlocks = blocks(input)
-                val sectionBiomes = biomes(input)
+                val sectionBiomes = biomes(input, codec)
                 if (index < sectionCount) {
                     biomes[index] = sectionBiomes
                     blocks?.set(index, sectionBlocks)
@@ -228,7 +246,7 @@ internal object JourneyMapChunkCache {
                     if (index < sectionCount) light[index] = DataLayer(bytes)
                 }
             }
-            return Chunk(minSectionY, minBuild, maxBuild, biomes, surface, blocks, light)
+            return Chunk(minSectionY, minBuild, maxBuild, biomes, surface, blocks, light, if (perBlock) 0 else 2)
         }
 
         /**
@@ -260,7 +278,7 @@ internal object JourneyMapChunkCache {
         }
 
         /** A section's biomes, as the game keeps them: a palette of names and the packed indices into it. */
-        private fun biomes(input: DataInputStream): PalettedContainerRO<Holder<Biome>>? {
+        private fun biomes(input: DataInputStream, codec: Codec<PalettedContainerRO<Holder<Biome>>>): PalettedContainerRO<Holder<Biome>>? {
             val palette = ListTag()
             repeat(count(input, MAX_PALETTE)) { palette.add(StringTag.valueOf(input.readUTF())) }
             val data = LongArray(count(input, MAX_LONGS)) { input.readLong() }
@@ -288,7 +306,16 @@ internal object JourneyMapChunkCache {
 
     /** "JMCS". */
     private const val CHUNK_MAGIC = 0x4A4D4353
-    private const val CHUNK_VERSION: Byte = 1
+
+    /** Format 2 keeps a biome per block; JourneyMap writes it for 26.4 on, where the game does the same. */
+    private const val PER_BLOCK_VERSION: Byte = 2
+
+    /** The chunk formats read here: format 1 everywhere, format 2 on 26.4 only (no earlier game has a codec for it). */
+    //? if >=26.4 {
+    /*private val CHUNK_VERSIONS = setOf<Byte>(1, PER_BLOCK_VERSION)
+    *///?} else {
+    private val CHUNK_VERSIONS = setOf<Byte>(1)
+    //?}
 
     private const val MAX_CHUNK = 4 shl 20
     private const val MAX_INFLATED = 16 shl 20

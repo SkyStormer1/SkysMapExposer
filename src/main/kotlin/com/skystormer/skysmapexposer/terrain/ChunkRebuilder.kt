@@ -217,9 +217,18 @@ class ChunkRebuilder(
                 val state = states[index(x, minY + s * 16 + y, z)] ?: continue
                 blockStates.getAndSetUnchecked(x, y, z, state)
             }
+            //? if >=26.4 {
+            /*// 26.4 keeps a biome per block: each 4 × 4 cell of columns, every height.
+            for (cell in 0 until 16) {
+                val x = (cell and 3) * 4
+                val z = (cell shr 2) * 4
+                biomeStates.fillUnchecked(x, 0, z, x + 3, 15, z + 3, cellBiomes[cell] ?: fallback)
+            }
+            *///?} else {
             for (y in 0 until 4) for (z in 0 until 4) for (x in 0 until 4) {
                 biomeStates.getAndSetUnchecked(x, y, z, cellBiomes[z * 4 + x] ?: fallback)
             }
+            //?}
             LevelChunkSection(blockStates, biomeStates).also { it.recalcBlockCounts() }
         }
 
