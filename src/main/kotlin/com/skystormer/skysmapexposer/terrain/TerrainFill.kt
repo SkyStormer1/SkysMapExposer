@@ -209,6 +209,13 @@ object TerrainFill {
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
 
+    /** A recently fetched model can also serve a map download, which normally wants current terrain. */
+    internal fun recentModel(session: Session, map: String, x: Int, z: Int): ByteArray? = runCatching {
+        val file = cacheOf(session, map).resolve("${x}_$z.prbm")
+        if (!recent(file, 10 * 60 * 1000L, System.currentTimeMillis())) return null
+        Files.newInputStream(file).use { input -> input.readNBytes(MAX_TILE_BYTES + 1).takeIf { it.size <= MAX_TILE_BYTES } }
+    }.getOrNull()
+
     /**
      * Why a fill cannot start now (none of the mods chosen is installed or active here, no BlueMap
      * map for this dimension…), or null when it can: asked before offering one, and by [start].

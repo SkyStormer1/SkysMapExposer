@@ -44,6 +44,7 @@ class ConfigFileTest {
           "minimapPlayers": "ALWAYS",
           "matchWaypointsToDimension": false,
           "guessBiomes": false,
+          "downloadQuality": "DETAILED",
           "otherDimensionCoords": false,
           "otherDimensionArrow": false,
           "barOpen": false,

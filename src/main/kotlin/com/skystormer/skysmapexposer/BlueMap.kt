@@ -30,9 +30,9 @@ import kotlin.math.roundToInt
 /**
  * Talking to a BlueMap web server.
  *
- * Only BlueMap's "lowres" tiles are used. They are plain PNGs, 1 pixel per block at the finest
- * level, which is the resolution Xaero's map is drawn at; the "hires" tiles are 3D models, which a
- * flat map has no use for. A lowres tile image is `(tileSize + 1)` pixels wide and twice as tall:
+ * The flat overlays use BlueMap's "lowres" tiles, plain PNGs with 1 pixel per block at the finest
+ * level. The "hires" tiles are 3D models used for detailed downloads, terrain fill and the sea
+ * floor. A lowres tile image is `(tileSize + 1)` pixels wide and twice as tall:
  * the top half is the colour of each column seen from above, the bottom half its terrain height
  * (low 16 bits of the RGB value, signed) and block light (the next 8). The extra row and column
  * overlap the neighbouring tile.

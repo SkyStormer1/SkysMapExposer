@@ -116,6 +116,18 @@ object Config {
      */
     var guessBiomes by bool(true)
 
+    /** Which BlueMap data is used for permanent downloads into a map mod's own files. */
+    var downloadQuality by setting(DownloadQuality.STANDARD,
+        { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+
+    enum class DownloadQuality(private val key: String) {
+        STANDARD("skysmapexposer.settings.download_quality_standard"),
+        DETAILED("skysmapexposer.settings.download_quality_detailed"),
+        ;
+
+        val label: String get() = Ui.text(key)
+    }
+
     /**
      * Whether the world map shows, under Xaero's readout of the block under the mouse, that
      * block's coordinates in the other dimension (Overworld from the Nether, Nether from the Overworld).

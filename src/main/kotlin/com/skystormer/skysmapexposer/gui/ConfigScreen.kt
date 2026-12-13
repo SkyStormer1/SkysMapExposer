@@ -141,7 +141,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Config::enabled, Config::showMarkers, Config::showOutlines, Config::showPlayers, Config::minimapPlayers,
             Config::minimapShrinkChunks, Config::worldMapMarkerScale, Config::playerHeadScale, Config::minimapHeadScale,
             Config::minimapMarkerScale, Config::otherDimensionCoords, Config::otherDimensionArrow, Config::minimapBiomes, Config::pings,
-            Config::matchWaypointsToDimension, Config::guessBiomes, Config::preferBlueMapTerrain,
+            Config::matchWaypointsToDimension, Config::guessBiomes, Config::downloadQuality, Config::preferBlueMapTerrain,
         )
         staleDays = ServerFields.formatDays(edits.default(Config::staleDays))
     }
@@ -532,6 +532,13 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
 
         addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.downloads_guess_biomes"), Config::guessBiomes,
             Ui.text("skysmapexposer.settings.when_downloading_guess_biome")))
+        y += ROW + GAP
+
+        val quality = CycleButton.builder<Config.DownloadQuality>({ Component.literal(it.label) }, edits[Config::downloadQuality])
+            .withValues(Config.DownloadQuality.entries.toList())
+            .create(left, y, WIDTH, ROW, Component.translatable("skysmapexposer.settings.download_quality")) { _, value -> edits[Config::downloadQuality] = value }
+        quality.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.download_quality_tip")))
+        addRenderableWidget(quality)
         y += ROW + GAP
 
         messageWidget = status(left, y, message, 2)

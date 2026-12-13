@@ -147,6 +147,7 @@ The settings are on four tabs. Hover over any setting in the game for an explana
 | **Overworld / Nether / End map** | Which BlueMap map to use for each dimension (BlueMap names them `world`, `nether` and `end` unless the server changed them). The **ON/OFF** button beside it switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
 | **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **Now** fills in the current time. Leave blank for never. |
 | **Downloads guess biomes** | When downloading, guesses the biome of places you have never been from BlueMap's colours, so grass, leaves and water come out the right shade. Overworld only. |
+| **Download quality** | **Standard** uses the flat tiles, and is the default. **Detailed** also reads BlueMap's 3D tiles where available. Applies to downloads into your own map. |
 | **Find maps** | Asks the BlueMap which maps it has, and fills each empty map box with the one named for that dimension. |
 | **Remove server** | Forgets the server shown. |
 | **Download…** | Downloads BlueMap into your own map; see below. While a download runs, this button stops it. |
@@ -174,7 +175,7 @@ The settings are on four tabs. Hover over any setting in the game for an explana
 
 | Button | What it does |
 |:--|:--|
-| **Reset to defaults** | Puts the Map tab's switches and sizes, **Replace after** and **Downloads guess biomes** back as the mod comes, leaving your servers alone. Click it twice. |
+| **Reset to defaults** | Puts the Map tab's switches and sizes, **Replace after**, **Downloads guess biomes** and **Download quality** back as the mod comes, leaving your servers alone. Click it twice. |
 | **Done** / **Cancel** | **Done** (or Escape) saves, once everything checks out: a server without a BlueMap address, a mistyped season date or a "Replace after" that is not a number is pointed out instead, and nothing is saved until it is fixed. **Cancel** leaves without saving, asking first if anything was changed. Only changing the server you are on starts the map over; everything else takes effect as it is. |
 
 **The nether:** many servers render their nether BlueMap from above the roof, which looks nothing
@@ -305,8 +306,9 @@ you are not, this mod:
 
 ## Downloading into your own map
 
-Everything above only draws BlueMap over Xaero's map. A download goes further and writes BlueMap's
-terrain into Xaero's own map files, so it becomes part of your map.
+Live updates and refresh commands update the BlueMap overlay and its tile cache. Use **Download**
+to write BlueMap's terrain into your own map files, so it becomes part of your map. Downloaded
+terrain stays in those files until you explore, edit or download that area again.
 
 **Starting one**, for the dimension the world map is showing:
 
@@ -319,9 +321,15 @@ terrain into Xaero's own map files, so it becomes part of your map.
   `/mapexposer download cancel`.
 
 You can close the map and keep playing while it runs; its progress shows at the top of the world
-map and in the action bar. A whole server takes a few minutes.
+map and in the action bar.
 
-**What gets written.** BlueMap publishes a finished picture, but Xaero stores a block, a height and
+**Download quality** on the settings' **Server** tab applies to both Xaero and JourneyMap.
+**Standard** uses BlueMap's flat pictures. **Detailed** also reads its 3D tiles for surface colours,
+lighting, and details such as water depth where the map format can show them. The 3D tiles use more
+bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
+be read, the download uses Standard and says so when it finishes.
+
+**What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws
 closest to BlueMap's colour, BlueMap's height, and water as deep as BlueMap's colour suggests. The
 biome is the one your map recorded, or else a guess from the colours around it (right about three
@@ -614,7 +622,7 @@ Written from scratch; no code was copied from any other project.
 
 - [MapLink](https://github.com/thebuildcraft/MapLink) (GPL-3.0) does similar things. It was looked
   at only to see what it does, not how.
-- BlueMap (MIT) is used only as a website. Its tile, marker and player files were checked against a live
+- BlueMap (MIT) is used as a website. Its tile, marker and player files were checked against a live
   server. Live terrain uses the same tile notifications as the BlueMap web viewer.
 - BlueMap's 3D tile files were read from their published format, checked against a live server.
 - Bobby (LGPL-3.0), Voxy (all rights reserved) and Distant Horizons (LGPL-3.0) are compiled against and called only

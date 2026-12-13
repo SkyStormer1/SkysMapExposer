@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.util.concurrent.LinkedBlockingQueue
@@ -50,6 +51,8 @@ open class RegionJob<T>(
     /** What BlueMap was asked ([findOnBlueMap]), and regions your map already had everywhere, for the log. */
     @Volatile var onBlueMap: Found? = null
     @Volatile var alreadyMapped = 0
+    @Volatile var downloadQualityNote = ""
+        private set
 
     /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
     fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
@@ -147,9 +150,9 @@ open class RegionJob<T>(
      * [gapsOf] tells a region's gaps ([BlueMapPicture.anyGapUnder]): one with none is skipped before
      * anything is fetched, and only BlueMap's tiles over the rest's are. The same for both maps. Finding thread.
      */
-    fun forEachBlueMapRegion(
+    internal fun forEachBlueMapRegion(
         found: Found, area: BlockArea?, guide: BiomeGuide?, gapsOf: ((Int, Int) -> java.util.BitSet?)?,
-        each: (BlueMapPicture.RegionPicture) -> Boolean,
+        detailed: DetailedBlueMap?, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
     ) {
         onBlueMap = found
         total = found.regions.size
@@ -176,8 +179,10 @@ open class RegionJob<T>(
             picture.guess = guide?.let {
                 runCatching { it.guess(source, rx, rz) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
-            if (!each(picture)) break
+            val detail = detailed?.region(picture, gaps)
+            if (cancelled || !each(picture, detail)) break
         }
+        if (!cancelled) downloadQualityNote = detailed?.note().orEmpty()
     }
 
     private var progressTicks = 0
