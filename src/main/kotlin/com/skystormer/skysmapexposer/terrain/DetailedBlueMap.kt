@@ -135,7 +135,7 @@ internal class DetailedBlueMap(
     }
 
     private fun missing(): HiresSurface.Columns? {
-        if (++emptyInARow >= EMPTY_LIMIT) stopped = true
+        if (!usedDetail && ++emptyInARow >= EMPTY_LIMIT) stopped = true
         return null
     }
 

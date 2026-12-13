@@ -26,9 +26,9 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val visits = VisitLog(folder, io)
     val regionAges = RegionAges(io)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
-    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires)
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)

@@ -228,8 +228,11 @@ class TileStore(
 
     fun visibleRefresh(fullscreen: Boolean, map: String, bounds: () -> Pair<IntRange, IntRange>): VisibleRefresh? {
         val view = if (fullscreen) 0 else 1
-        if (visibleViews[view] == null && visibleRefreshBefore != 0L &&
-            System.currentTimeMillis() - visibleRefreshBefore < MapRefresh.COOLDOWN_MS) {
+        if (visibleRefreshBefore == 0L || System.currentTimeMillis() - visibleRefreshBefore >= MapRefresh.COOLDOWN_MS) {
+            visibleViews.fill(null)
+            return null
+        }
+        if (visibleViews[view] == null) {
             val (x, z) = bounds()
             visibleViews[view] = VisibleRefresh(visibleRefreshBefore, map, x, z)
         }

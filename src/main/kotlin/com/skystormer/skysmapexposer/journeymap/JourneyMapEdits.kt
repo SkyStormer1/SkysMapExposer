@@ -331,14 +331,19 @@ internal object JourneyMapEdits {
      * Puts [picture]'s pixels into [pixels], over your map or only where it has nothing, and over
      * chunks from before the season ([old], index `z * 32 + x`); true if any changed.
      */
-    private fun merge(pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null, taken: java.util.BitSet? = null): Boolean {
+    internal fun merge(pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null, taken: java.util.BitSet? = null): Boolean {
         taken?.clear()
         var changed = false
         for (i in pixels.indices) {
             val colour = picture[i]
-            if (colour ushr 24 == 0 || pixels[i] == colour) continue
-            if (unexploredOnly && pixels[i] ushr 24 != 0 &&
-                old?.get((i / JourneyMapFiles.REGION shr 4) * 32 + (i % JourneyMapFiles.REGION shr 4)) != true) continue
+            if (colour ushr 24 == 0) continue
+            val wasUnexplored = unexploredOnly && pixels[i] ushr 24 != 0
+            val wasTaken = wasUnexplored && old?.get((i / JourneyMapFiles.REGION shr 4) * 32 + (i % JourneyMapFiles.REGION shr 4)) == true
+            if (pixels[i] == colour) {
+                if (!wasUnexplored || wasTaken) taken?.set(i)
+                continue
+            }
+            if (wasUnexplored && !wasTaken) continue
             pixels[i] = colour
             taken?.set(i)
             changed = true

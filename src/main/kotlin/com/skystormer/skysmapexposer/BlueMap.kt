@@ -275,13 +275,19 @@ class BlueMap(
         return JsonParser.parseString(response.body()).asJsonObject
     }
 
-    /** The root for live data, as published in the viewer's settings. Blocking. */
+    /** The root for live data, as published in the viewer's settings, or null if offline. Blocking. */
     internal fun liveDataRoot(): URI? {
         val viewer = runCatching { URI.create(base) }.getOrNull()
             ?.takeIf { it.host != null && (it.scheme == "http" || it.scheme == "https") } ?: return null
+        val reply = try {
+            getText("settings.json")
+        } catch (_: Exception) {
+            return null
+        }
+        val status = reply.statusCode()
+        if (status == 404 || status == 204) return viewer.resolve("maps/")
+        if (status != 200) return null
         val configured = runCatching {
-            val reply = getText("settings.json")
-            if (reply.statusCode() != 200) return@runCatching null
             JsonParser.parseString(reply.body()).asJsonObject.get("liveDataRoot")
                 ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
         }.getOrNull()

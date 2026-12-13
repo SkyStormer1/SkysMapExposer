@@ -18,10 +18,18 @@ internal class BlueMapLiveTiles(
     private val blueMap: BlueMap,
     private val workers: Executor,
     private val invalidate: (TileStore.Key) -> Unit,
+    private val invalidateHires: (String, Int, Int) -> Unit,
 ) : AutoCloseable {
+
+    constructor(
+        blueMap: BlueMap,
+        workers: Executor,
+        invalidate: (TileStore.Key) -> Unit,
+    ) : this(blueMap, workers, invalidate, { _, _, _ -> })
 
     private var map: String? = null
     private var root: CompletableFuture<URI?>? = null
+    private var rootFailed = false
     private var stream: TileEventStream? = null
     private var nextAddress: URI? = null
     private var redirects = 0
@@ -46,7 +54,19 @@ internal class BlueMapLiveTiles(
 
         val lookup = root ?: CompletableFuture.supplyAsync(blueMap::liveDataRoot, workers)
             .exceptionally { null }.also { root = it }
-        val base = lookup.getNow(null) ?: return
+        if (!lookup.isDone) return
+        val base = lookup.getNow(null)
+        if (base == null) {
+            root = null
+            rootFailed = true
+            retryAt = now + TimeUnit.SECONDS.toNanos(retrySeconds)
+            retrySeconds = (retrySeconds * 2).coerceAtMost(60)
+            return
+        }
+        if (rootFailed) {
+            rootFailed = false
+            retrySeconds = FIRST_RETRY_SECONDS
+        }
 
         val active = stream
         if (active != null) {
@@ -75,8 +95,12 @@ internal class BlueMapLiveTiles(
 
         val address = nextAddress ?: base.resolve("$map/live/sse")
         stream = blueMap.openTileEvents(address, lodCount) { event ->
-            // BlueMap reports the tile coordinates of every level after saving it, including indexes.
-            invalidate(TileStore.Key(map, event.lod, event.x, event.z))
+            if (event.lod == 0) {
+                invalidateHires(map, event.x, event.z)
+            } else {
+                // BlueMap reports the tile coordinates of every level after saving it, including indexes.
+                invalidate(TileStore.Key(map, event.lod, event.x, event.z))
+            }
         }
     }
 
@@ -118,7 +142,7 @@ internal class TileEventStream(val uri: URI, lodCount: Int, onTile: (TileEvent) 
     private var rateBytes = 0L
     private var rateEvents = 0
     private val parser = TileEventParser {
-        if (!closed && it.lod in 1..lodCount && ++rateEvents <= MAX_EVENTS_PER_SECOND) onTile(it)
+        if (!closed && it.lod in 0..lodCount && ++rateEvents <= MAX_EVENTS_PER_SECOND) onTile(it)
     }
 
     fun attach(request: CompletableFuture<*>) {
@@ -192,6 +216,7 @@ internal class TileEventParser(private val onTile: (TileEvent) -> Unit) {
     private var length = 0
     private var afterCR = false
     private var firstLine = true
+    private var lineTooLong = false
     private var discard = false
     private var event = ""
 
@@ -203,14 +228,16 @@ internal class TileEventParser(private val onTile: (TileEvent) -> Unit) {
                 afterCR = byte == '\r'.code.toByte()
             } else {
                 afterCR = false
-                if (length < line.size) line[length++] = byte else discard = true
+                if (length < line.size) line[length++] = byte else lineTooLong = true
             }
         }
     }
 
     private fun endLine() {
         val size = length
+        val overflow = lineTooLong
         length = 0
+        lineTooLong = false
         val stripBom = firstLine
         firstLine = false
         if (size == 0) {
@@ -220,7 +247,12 @@ internal class TileEventParser(private val onTile: (TileEvent) -> Unit) {
             discard = false
             return
         }
-        if (discard || line[0] == ':'.code.toByte()) return
+        if (line[0] == ':'.code.toByte()) return
+        if (overflow) {
+            discard = true
+            return
+        }
+        if (discard) return
         var text = String(line, 0, size, Charsets.UTF_8)
         if (stripBom) text = text.removePrefix("\uFEFF")
         val field = text.substringBefore(':')

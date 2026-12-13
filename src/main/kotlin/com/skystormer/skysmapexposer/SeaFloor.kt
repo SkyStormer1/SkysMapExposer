@@ -88,6 +88,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     /** BlueMap tiles whose picture changed under a build: started again when next drawn. */
     private val restart: MutableSet<TileStore.Key> = ConcurrentHashMap.newKeySet()
 
+    /** BlueMap 3D tiles changed via live events: promoted to [restart] for overlapping active builds. */
+    private val restartHires: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
+
     init {
         tiles.pictureChanged = { key, size, before, after -> if (!closed) worker.execute { changedUnder(key, size, before, after) } }
         repeat(DOWNLOADERS) { n ->
@@ -111,6 +114,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val now = System.currentTimeMillis()
         centreX = cameraX
         centreZ = cameraZ
+        drainHiresRestarts()
         var build = builds[tile.key]
         // Zoomed in on a tile only downloaded ahead: started again, finding its 3D tiles on disk.
         if (build == null || build.tile !== tile || build.ahead && closeUp || restart.remove(tile.key)) {
@@ -382,6 +386,48 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             if (changed.isNotEmpty()) restart.add(key)
         } catch (e: Exception) {
             if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
+        }
+    }
+
+    /** Marks a 3D tile stale when BlueMap reports an update directly for `lod 0`. */
+    fun invalidateHires(map: String, x: Int, z: Int) {
+        if (closed) return
+        worker.execute {
+            try {
+                if (sources[map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(map)))) return@execute
+                val hires = Hires(map, x, z)
+                if (Files.exists(fileOf(hires, DATA_SUFFIX)) || Files.exists(fileOf(hires, NONE_SUFFIX))) {
+                    SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
+                    restartHires.add(hires)
+                }
+            } catch (e: Exception) {
+                if (failures.getAndIncrement() < LOGGED_FAILURES) {
+                    Log.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
+                }
+            }
+        }
+    }
+
+    private fun drainHiresRestarts() {
+        if (restartHires.isEmpty()) return
+        val iterator = restartHires.iterator()
+        while (iterator.hasNext()) {
+            val hires = iterator.next()
+            val layout = sources[hires.map]?.layout
+            if (layout != null) {
+                val minX = hires.x * layout.tileSize + layout.offsetX
+                val minZ = hires.z * layout.tileSize + layout.offsetZ
+                val maxX = minX + layout.tileSize - 1
+                val maxZ = minZ + layout.tileSize - 1
+                for (build in builds.values) {
+                    if (build.map != hires.map) continue
+                    val size = build.tile.tileSize
+                    if (maxX >= build.originX && minX < build.originX + size && maxZ >= build.originZ && minZ < build.originZ + size) {
+                        restart.add(build.tile.key)
+                    }
+                }
+            }
+            iterator.remove()
         }
     }
 
