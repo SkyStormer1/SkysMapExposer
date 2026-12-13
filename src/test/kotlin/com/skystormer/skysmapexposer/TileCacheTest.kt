@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.journeymap.TerrainPicture
 import com.skystormer.skysmapexposer.xaero.Backfill
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
@@ -15,9 +16,12 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.ArrayDeque
+import java.util.BitSet
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 
 /** BlueMap tiles in memory and on disk: bad replies, empty tiles, and what is let go of when. */
@@ -43,6 +47,17 @@ class TileCacheTest {
         override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
     }
 
+    private class Deferred : AbstractExecutorService() {
+        private val waiting = ArrayDeque<Runnable>()
+        override fun execute(command: Runnable) { waiting.add(command) }
+        fun runNext() { waiting.remove().run() }
+        override fun shutdown() {}
+        override fun shutdownNow() = waiting.toMutableList()
+        override fun isShutdown() = false
+        override fun isTerminated() = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
     /** With an [etag], a request that sends it back is answered 304. */
     private class Reply(val status: Int, val body: ByteArray = ByteArray(0), val etag: String? = null)
 
@@ -52,6 +67,8 @@ class TileCacheTest {
     private var checkMinutes = 0
     private var hardHours = 0
     private val plainRequests = AtomicInteger()
+    private val revalidationRequests = AtomicInteger()
+    private val onNextTileRequest = AtomicReference<(() -> Unit)?>()
 
     private val key = TileStore.Key("world", 1, 0, 0)
     private val tilePath = "/" + BlueMap.tilePath("world", 1, 0, 0)
@@ -68,6 +85,8 @@ class TileCacheTest {
             if (path == tilePath) {
                 tileRequests.incrementAndGet()
                 if (asked == null) plainRequests.incrementAndGet()
+                if (exchange.requestHeaders.getFirst("Cache-Control") == "no-cache") revalidationRequests.incrementAndGet()
+                onNextTileRequest.getAndSet(null)?.invoke()
             }
             val reply = synchronized(replies) { replies[path] } ?: Reply(404)
             if (reply.etag != null && asked == reply.etag) {
@@ -225,9 +244,111 @@ class TileCacheTest {
         store.get(key, 1, 4)
         assertEquals(plain + 1, plainRequests.get())
         // The refresh button: whole downloads again, as they are drawn, for tiles already in memory.
-        store.refetchBefore = System.currentTimeMillis() + 1
-        store.get(key, 1, 4)
+        store.refreshVisible(System.currentTimeMillis() + 1)
+        val view = store.visibleRefresh(true, "world") { 0..0 to 0..0 }!!
+        store.get(key, 1, 4, mayCheck = false, refreshBefore = view.cutoff(key))
         assertEquals(plain + 2, plainRequests.get())
+        assertEquals(1, revalidationRequests.get())
+        val panned = store.visibleRefresh(true, "world") { 1..1 to 1..1 }!!
+        assertEquals(0L, panned.cutoff(key.copy(x = 1, z = 1)))
+    }
+
+    @Test
+    fun `live events are lazy, coalesce, and survive a request already under way`(@TempDir folder: Path) {
+        Config.tileCheckMinutes = 60
+        Config.fullDownloadHours = 0
+        val store = TileStore(blueMap(), folder, Direct())
+        serve(tilePath, Reply(200, png(), etag = "\"first\""))
+        val tile = store.get(key, 1, 4)
+        val version = tile.contentVersion
+        val beforeCount = store.invalidationCount
+        repeat(5) { store.invalidate(key) }
+        assertEquals(beforeCount + 5, store.invalidationCount)
+        assertTrue(store.isRevalidating(key, 0))
+        assertEquals(1, tileRequests.get(), "invalidations downloaded an unseen tile")
+
+        serve(tilePath, Reply(200, png(0xFF993366.toInt()), etag = "\"first\""))
+        onNextTileRequest.set { store.invalidate(key) }
+        store.get(key, 1, 4, mayCheck = false)
+        assertEquals(1, revalidationRequests.get())
+        assertTrue(tile.contentVersion > version, "the old validator hid the changed bytes")
+        val changedVersion = tile.contentVersion
+        assertTrue(store.checkDespiteIndex(key, 0), "the coarse index can still be catching up")
+        assertTrue(store.isRevalidating(key, 0), "the event arriving in flight should still be pending")
+
+        repeat(5) { store.get(key, 1, 4, mayCheck = false) }
+        assertEquals(2, revalidationRequests.get(), "the event arriving in flight was lost or replayed")
+        assertEquals(changedVersion, tile.contentVersion, "unchanged bytes should leave the drawing alone")
+        assertTrue(store.checkDespiteIndex(key, 0), "the fine tile disappeared before the index was updated")
+        assertFalse(store.isRevalidating(key, 0), "revalidation should be clear once completed")
+    }
+
+    @Test
+    fun `whole map refresh updates RAM and still knows empty tiles from disk`(@TempDir folder: Path) {
+        Config.tileCheckMinutes = 60
+        Config.fullDownloadHours = 0
+        val store = TileStore(blueMap(), folder, Direct())
+        serve(tilePath, Reply(200, png()))
+        val tile = store.get(key, 1, 4)
+        val before = tile.contentVersion
+        val empty = key.copy(x = -3, z = 6)
+        val emptyPath = "/" + BlueMap.tilePath(empty.map, empty.lod, empty.x, empty.z)
+        serve(emptyPath, Reply(204))
+        store.prepare(empty, 1, 4)
+        val coarse = key.copy(lod = 2)
+        val coarsePath = "/" + BlueMap.tilePath(coarse.map, coarse.lod, coarse.x, coarse.z)
+        serve(coarsePath, Reply(200, png()))
+        val index = store.get(coarse, 5, 4)
+
+        val indexBefore = index.contentVersion
+        assertEquals(setOf(key, coarse, empty), store.knownKeys("world", 3) { false })
+        serve(tilePath, Reply(200, png(0xFF993366.toInt())))
+        serve(coarsePath, Reply(200, png(0xFF993366.toInt())))
+        serve(emptyPath, Reply(200, png()))
+        assertNull(store.refreshForPreparation(key, 1, 4) { true }, "a cancelled job fetched again")
+        assertEquals(before, tile.contentVersion)
+        store.refreshForPreparation(key, 1, 4) { false }
+        val image = store.refreshForPreparation(coarse, 5, 4) { false }
+        store.refreshForPreparation(empty, 1, 4) { false }
+
+        assertTrue(tile.contentVersion > before)
+        assertTrue(index.contentVersion > indexBefore)
+        assertTrue(image!!.contentEquals(png(0xFF993366.toInt())), "the index scan can reuse the same response")
+        assertEquals(TileStore.State.READY, store.get(empty, 1, 4).state)
+
+        // Uncached empty coarse tiles scanned during discovery must not create empty .meta files,
+        // and stray filenames without coordinates must be ignored by knownKeys.
+        val uncachedEmpty = TileStore.Key("world", 3, 9, -9)
+        serve("/" + BlueMap.tilePath(uncachedEmpty.map, uncachedEmpty.lod, uncachedEmpty.x, uncachedEmpty.z), Reply(204))
+        assertNull(store.refreshForPreparation(uncachedEmpty, 25, 4, cacheEmpty = false) { false })
+        val stray = folder.resolve("world/1/12.meta")
+        Files.createDirectories(stray.parent)
+        Files.writeString(stray, "empty=true\n")
+        assertEquals(setOf(key, coarse, empty), store.knownKeys("world", 3) { false })
+    }
+
+    @Test
+    fun `changed bytes invalidate both prepared Xaero pixels and the JourneyMap picture`(@TempDir folder: Path) {
+        val workers = Deferred()
+        val store = TileStore(blueMap(), folder, workers)
+        serve(tilePath, Reply(200, png()))
+        val tile = store.get(key, 1, 4)
+        workers.runNext()
+        val wanted = BitSet().apply { set(0) }
+        val sources = TerrainPicture.Sources(0, 0, 1, 1, arrayOf(tile), booleanArrayOf(false))
+        val made = TerrainPicture.Made(wanted, 1, sources.versions)
+        store.requestFactor(tile, 1)
+
+        serve(tilePath, Reply(200, png(0xFF993366.toInt())))
+        store.refreshForPreparation(key, 1, 4) { false }
+        workers.runNext()
+        assertFalse(store.hasUploadWaiting(tile, 1), "an earlier texture task published after the picture changed")
+        assertFalse(sources.current())
+        val updated = TerrainPicture.Sources(0, 0, 1, 1, arrayOf(tile), booleanArrayOf(false))
+        assertFalse(made.matches(TerrainPicture.Made(wanted, 1, updated.versions)))
+        store.requestFactor(tile, 1)
+        workers.runNext()
+        assertTrue(store.hasUploadWaiting(tile, 1))
     }
 
     @Test

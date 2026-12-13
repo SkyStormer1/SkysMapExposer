@@ -37,6 +37,7 @@ class ConfigFileTest {
     private val everything = """
         {
           "enabled": false,
+          "preferBlueMapTerrain": true,
           "showMarkers": false,
           "showOutlines": false,
           "showPlayers": false,

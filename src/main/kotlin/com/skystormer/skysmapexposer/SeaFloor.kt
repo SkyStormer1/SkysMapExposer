@@ -149,10 +149,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     /** Leaves BlueMap's flat picture everywhere again: the setting was switched off. Client thread. */
     fun clear() {
         for (build in builds.values) {
-            if (build.tile.floor != null) {
-                build.tile.floor = null
-                build.tile.requested.clear()
-            }
+            build.tile.floor = null
         }
         builds.clear()
         queued.clear()
@@ -450,8 +447,6 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 }
             }
             build.tile.floor = draw(size, bedTop, bedColour, waterTop, waterColour)
-            // Its pictures are made again with the sea floor in, each as it is next drawn.
-            build.tile.requested.clear()
             if (build.waiting.isEmpty() && build.arrived.isEmpty()) {
                 build.bedTop = null
                 build.bedColour = null

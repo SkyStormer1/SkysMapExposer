@@ -141,7 +141,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Config::enabled, Config::showMarkers, Config::showOutlines, Config::showPlayers, Config::minimapPlayers,
             Config::minimapShrinkChunks, Config::worldMapMarkerScale, Config::playerHeadScale, Config::minimapHeadScale,
             Config::minimapMarkerScale, Config::otherDimensionCoords, Config::otherDimensionArrow, Config::minimapBiomes, Config::pings,
-            Config::matchWaypointsToDimension, Config::guessBiomes,
+            Config::matchWaypointsToDimension, Config::guessBiomes, Config::preferBlueMapTerrain,
         )
         staleDays = ServerFields.formatDays(edits.default(Config::staleDays))
     }
@@ -427,6 +427,9 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Ui.text("skysmapexposer.settings.which_players_minimap_shows")
         ))
         addRenderableWidget(minimapChoice)
+        y += ROW + GAP
+        addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.prefer_bluemap_terrain"), Config::preferBlueMapTerrain,
+            Ui.text("skysmapexposer.settings.prefer_bluemap_terrain_tip")))
         y += ROW + GAP * 3
 
         // How old your map may get, and how far minimap markers reach.
@@ -791,7 +794,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             // Switching background preparation on or off takes effect at once.
             val session = Session.current
             if (session != null && Config.prepareMap && !prepareWasOn && !MapPrep.running) MapPrep.start(session, MapMods.adapter?.shownDimension())
-            if (!Config.prepareMap && prepareWasOn) MapPrep.cancel()
+            if (!Config.prepareMap && prepareWasOn && MapPrep.preparing) MapPrep.cancel()
         }
         minecraft.setScreenAndShow(parent)
     }

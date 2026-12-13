@@ -166,12 +166,13 @@ class BlueMap(
      * [etag] or [lastModified] of the copy already held, only asks whether it changed. Blocking.
      */
     @Throws(IOException::class)
-    fun fetchTile(map: String, lod: Int, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null): TileReply {
-        val headers = ifChanged(etag, lastModified)
+    fun fetchTile(map: String, lod: Int, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null, revalidate: Boolean = false): TileReply {
+        val validators = ifChanged(etag, lastModified)
+        val headers = if (revalidate) validators + ("Cache-Control" to "no-cache") else validators
         val response = getBytes(tilePath(map, lod, tileX, tileZ), headers)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
-            304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
+            304 -> if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
             204 -> TileReply.Empty
             404 -> TileReply.NotFound
             else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_tile", response.statusCode(), map, lod, tileX, tileZ))

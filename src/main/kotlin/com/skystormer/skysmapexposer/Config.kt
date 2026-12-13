@@ -86,6 +86,9 @@ object Config {
     /** Whether BlueMap's terrain is drawn at all. Chunk visits are recorded either way. */
     var enabled by bool(true)
 
+    /** Draw the BlueMap overlay even where your own map was recently explored. */
+    var preferBlueMapTerrain by bool(false)
+
     /** Whether BlueMap's markers (shops, banners, spawn…) are shown on the world map and minimap. */
     var showMarkers by bool(true)
 
