@@ -275,6 +275,51 @@ class BlueMap(
         return JsonParser.parseString(response.body()).asJsonObject
     }
 
+    /** The root for live data, as published in the viewer's settings. Blocking. */
+    internal fun liveDataRoot(): URI? {
+        val viewer = runCatching { URI.create(base) }.getOrNull()
+            ?.takeIf { it.host != null && (it.scheme == "http" || it.scheme == "https") } ?: return null
+        val configured = runCatching {
+            val reply = getText("settings.json")
+            if (reply.statusCode() != 200) return@runCatching null
+            JsonParser.parseString(reply.body()).asJsonObject.get("liveDataRoot")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+        }.getOrNull()
+        val root = configured?.takeIf { it.length <= 2048 }
+            ?.let { runCatching { viewer.resolve(it.trimEnd('/') + "/").normalize() }.getOrNull() }
+            ?.takeIf { sameLiveServer(viewer, it) && it.query == null }
+        return root ?: viewer.resolve("maps/")
+    }
+
+    /** A stream is separate from the limit for short requests, so it leaves every download place free. */
+    internal fun openTileEvents(uri: URI, lodCount: Int, onTile: (TileEvent) -> Unit): TileEventStream {
+        val stream = TileEventStream(uri, lodCount, onTile)
+        if (closed) return stream.also { it.close() }
+        val reply = try {
+            val request = request(uri)
+                .header("Accept", "text/event-stream")
+                .header("Cache-Control", "no-cache")
+                .build()
+            CLIENT.sendAsync(request, stream::subscriber)
+        } catch (_: IllegalArgumentException) {
+            return stream.also { it.close() }
+        }
+        stream.attach(reply)
+        inFlight.add(reply)
+        reply.whenComplete { _, _ -> inFlight.remove(reply) }
+        if (closed) stream.close()
+        return stream
+    }
+
+    internal fun liveTileRedirect(uri: URI, reply: HttpResponse.ResponseInfo): URI? =
+        if (reply.statusCode() in REDIRECTS) {
+            val viewer = URI.create(base)
+            redirect(viewer, uri, reply.headers())?.takeIf { sameLiveServer(viewer, it) }
+        } else null
+
+    private fun sameLiveServer(from: URI, to: URI) = sameServer(from, to) && to.port in -1..65535 &&
+        to.port != 0 && to.userInfo == null && to.fragment == null
+
     /** Any other file the web app serves, such as a marker icon; null if missing. Blocking. */
     @Throws(IOException::class)
     fun file(path: String): ByteArray? {
@@ -376,14 +421,14 @@ class BlueMap(
         repeat(MAX_REDIRECTS) {
             val response = send(uri, headers)
             if (response.statusCode() !in REDIRECTS) return response
-            val next = response.headers().firstValue("Location").orElse(null)
-                ?.let { runCatching { uri.resolve(it) }.getOrNull() }
-                ?.takeIf { sameServer(start, it) }
-                ?: return response
-            uri = next
+            uri = redirect(start, uri, response.headers()) ?: return response
         }
         throw IOException(Ui.text("skysmapexposer.bluemap.too_many_redirects", path))
     }
+
+    private fun redirect(start: URI, from: URI, headers: HttpHeaders): URI? = headers.firstValue("Location").orElse(null)
+        ?.let { runCatching { from.resolve(it) }.getOrNull() }
+        ?.takeIf { sameServer(start, it) }
 
     private fun sameServer(from: URI, to: URI): Boolean {
         if (!from.host.equals(to.host, ignoreCase = true)) return false
@@ -395,11 +440,9 @@ class BlueMap(
      * stalls part way through a reply would otherwise hold one of the [REQUESTS] permits for good.
      */
     private fun send(uri: URI, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
-        val request = HttpRequest.newBuilder(uri)
+        val request = request(uri)
             .timeout(Duration.ofSeconds(20))
-            .header("User-Agent", "SkysMapExposer (Minecraft mod)")
             .apply { for ((name, value) in headers) header(name, value) }
-            .GET()
             .build()
         if (closed) throw IOException("closed")
         val reply = CLIENT.sendAsync(request) { CappedBody(MAX_BODY) }
@@ -422,6 +465,8 @@ class BlueMap(
             inFlight.remove(reply)
         }
     }
+
+    private fun request(uri: URI) = HttpRequest.newBuilder(uri).header("User-Agent", "SkysMapExposer (Minecraft mod)").GET()
 
     companion object {
         /**

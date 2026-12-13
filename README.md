@@ -53,9 +53,13 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
   distance and coordinates, a **Go to** that jumps the map to anyone, and **Lock**.
 - **Copies coordinates.** Right-click anywhere on the world map, or any marker or player, and
   choose **Copy coordinates**. The dimension comes with them.
-- **Keeps up live.** Terrain on screen is checked for changes every 15 minutes (and downloaded
-  whole every 3 days), markers every 30 seconds,
-  players every 2 seconds.
+- **Keeps up live.** The BlueMap terrain you see refreshes as BlueMap finishes rendering changes,
+  on Xaero's maps and JourneyMap. This uses BlueMap's web server on Folia and other platforms with
+  `sse-enabled: true` in `webserver.conf`, the default since BlueMap 5.23. Scheduled checks still
+  cover older versions, static sites and lost connections. By default, visible detail tiles up close
+  come due for a check every 15 minutes. Whole downloads are spread out from day three to day four
+  and a half. Markers are checked every 30 seconds and players every 2 seconds.
+  [BlueMap 5.23 introduced live tile notifications](https://github.com/BlueMap-Minecraft/BlueMap/releases/tag/v5.23).
 - **Downloads BlueMap into your own map, if you ask it to.** Write BlueMap's terrain into Xaero's
   map for good, so it stays after the mod is removed and shows everywhere Xaero's map does. See
   [Downloading into your own map](#downloading-into-your-own-map).
@@ -498,7 +502,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
 
 - **Terrain:** BlueMap's terrain fills the full-screen map and the minimap wherever JourneyMap has
   nothing or your map is old, by the same rules as on Xaero's map, on the day map and, where
-  BlueMap has it, the cave map. **Prefer BlueMap terrain** also shows it over recently explored areas.
+  BlueMap has it, the cave map. It updates as BlueMap renders changes. **Prefer BlueMap terrain**
+  also shows it over recently explored areas.
 - **The bar** ([as on Xaero's map](#the-bar-on-the-world-map)) sits on JourneyMap's full-screen
   map, with the same switches, Refresh, settings and biome finder.
 - **Markers, players and pings** on the full-screen map and the minimap, with the same right-click
@@ -609,8 +614,8 @@ Written from scratch; no code was copied from any other project.
 
 - [MapLink](https://github.com/thebuildcraft/MapLink) (GPL-3.0) does similar things. It was looked
   at only to see what it does, not how.
-- BlueMap (MIT) is used only as a website: its tile, marker and player files were checked against
-  a live server.
+- BlueMap (MIT) is used only as a website. Its tile, marker and player files were checked against a live
+  server. Live terrain uses the same tile notifications as the BlueMap web viewer.
 - BlueMap's 3D tile files were read from their published format, checked against a live server.
 - Bobby (LGPL-3.0), Voxy (all rights reserved) and Distant Horizons (LGPL-3.0) are compiled against and called only
   when installed, never bundled; Map Exposer hands them chunks through their own storage, ingest

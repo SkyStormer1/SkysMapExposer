@@ -155,6 +155,7 @@ object MapExposerClient : ClientModInitializer {
             MapPrep.tick(Session.current)
             CaveNotice.tick(client)
             val session = Session.current ?: return@register
+            session.tickLiveTiles(MapMods.adapter?.shownDimension())
             ticks++
             // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
             if (ticks % 400 == 0L) recordLoadedChunks(client, session)

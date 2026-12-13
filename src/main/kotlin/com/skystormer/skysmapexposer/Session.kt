@@ -26,6 +26,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val visits = VisitLog(folder, io)
     val regionAges = RegionAges(io)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
     val locks = Locks(folder.resolve("locks.json"), io)
@@ -96,6 +97,12 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAskedAt = HashMap<String, Long>()
+
+    /** Follows the part of BlueMap whose terrain the installed map is showing. Client thread. */
+    fun tickLiveTiles(dimension: String?) {
+        val map = if (Config.enabled) dimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        liveTiles.tick(map, map?.let(::layout)?.lodCount)
+    }
 
     /** How [map] lays out its tiles, or null while that is still being asked (retried each minute). */
     fun layout(map: String): BlueMap.MapLayout? {
@@ -185,6 +192,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     }
 
     private fun close(restarting: Boolean) {
+        liveTiles.close()
         MapPrep.forget(resume = restarting)
         visits.save()
         gaps.save()
