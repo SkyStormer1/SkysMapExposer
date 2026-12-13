@@ -5,6 +5,10 @@ One section per version, newest first, written from the commits when the version
 ## 1.10.0
 
 **New**
+- BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.
+- **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
+- **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
+- `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it.
 - Undo and redo for every change to your map, on both maps: `/mapexposer undo` and `/mapexposer redo`, with an **[Undo]** button after each download, clear, restore and shared map.
 - A cap for each server's tile cache on disk (`tileCacheMb` in the settings file, 2048 MB by default, 0 for none); past it, the tiles changed longest ago go when you join.
 - JourneyMap downloads and clears show how they are going on the action bar when the map is closed, as Xaero's do.
@@ -22,6 +26,8 @@ One section per version, newest first, written from the commits when the version
 - Fewer lists and lines made every frame (map bar biomes, map pins, status lines).
 
 **Fixed**
+- **Refresh** and `/mapexposer refresh` download the tiles in view at the current zoom, including when zoomed far out.
+- JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
 - Zoomed out, land BlueMap draws during your visit now shows without rejoining.
 - JourneyMap no longer leaves a thin strip without terrain at the left or top edge of the screen.
 - A BlueMap server that stalls part way through a reply no longer holds one of the six request places until you leave.
