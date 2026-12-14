@@ -64,6 +64,8 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     private val byMap = ConcurrentHashMap<String, Snapshot>()
     private val askedAt = HashMap<String, Long>()
     private val playersByMap = ConcurrentHashMap<String, List<Player>>()
+    /** When each map's players were last read ([System.currentTimeMillis]). */
+    private val playersReadAt = ConcurrentHashMap<String, Long>()
     private val playersAskedAt = HashMap<String, Long>()
     private val icons = ConcurrentHashMap<String, IconSlot>()
 
@@ -107,6 +109,13 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         return playersByMap[map] ?: emptyList()
     }
 
+    /** [players], or null if they were not read in the last [within] ms. Client thread. */
+    fun freshPlayers(map: String, within: Long): List<Player>? {
+        val players = players(map)
+        val at = playersReadAt[map] ?: return null
+        return players.takeIf { System.currentTimeMillis() - at <= within }
+    }
+
     private fun readPlayers(map: String) {
         try {
             val json = blueMap.players(map) ?: return
@@ -133,6 +142,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                 }
             } ?: emptyList()
             playersByMap[map] = players
+            playersReadAt[map] = System.currentTimeMillis()
         } catch (e: Exception) {
             // Asked every couple of seconds, so said once per map; the last players known stay. Not on
             // leaving, when the session's threads are stopped part way through a reply.

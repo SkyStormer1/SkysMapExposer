@@ -87,6 +87,7 @@ object MapExposerClient : ClientModInitializer {
     }
 
     override fun onInitializeClient() {
+        SharedPlayers.register()
         Config.load()
         KeyMappingHelper.registerKeyMapping(pingKey)
 
