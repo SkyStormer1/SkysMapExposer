@@ -244,7 +244,12 @@ object XaeroWriter {
         return gaps
     }
 
-    private fun writeTileChunk(
+    /**
+     * Writes tile chunk ([tileChunkX], [tileChunkZ]) of [pixels] into [region]. [dimension] is the
+     * region's dimension as Xaero names it; [AwayWriter] passes one Xaero is not showing, and no
+     * [highlights] (they are made afresh when the region is next loaded to be shown).
+     */
+    internal fun writeTileChunk(
         processor: MapProcessor,
         region: MapRegion,
         existing: MapTileChunk?,
@@ -254,6 +259,8 @@ object XaeroWriter {
         tally: Tally,
         unexploredOnly: Boolean,
         age: MapAge?,
+        dimension: String = processor.currentDimension,
+        highlights: Boolean = true,
     ) {
         var tileChunk = existing
         var created = false
@@ -288,7 +295,7 @@ object XaeroWriter {
                     region.setAllCachePrepared(false)
                     created = true
                 }
-                val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(processor.currentDimension, chunkX, chunkZ)
+                val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(dimension, chunkX, chunkZ)
                 var changed = false
                 for (x in 0 until 16) {
                     for (z in 0 until 16) {
@@ -314,7 +321,7 @@ object XaeroWriter {
         }
         val chunk = tileChunk ?: return
         if (chunk.includeInSave()) chunk.setHasHadTerrain()
-        if (created) processor.mapRegionHighlightsPreparer.prepare(region, tileChunkX, tileChunkZ, false)
+        if (created && highlights) processor.mapRegionHighlightsPreparer.prepare(region, tileChunkX, tileChunkZ, false)
     }
 
     /**

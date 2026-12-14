@@ -32,6 +32,8 @@ import java.util.function.Supplier
  * - `write`: `BiFunction<String, List<ByteArray>, CompletableFuture<String?>>`, given
  *   `"dimension|layer|regionX|regionZ"` and friends' packed chunks of that region, newest first:
  *   null once writing has started, or why it could not (busy, another dimension shown, unreadable).
+ * - `writeAway`: the same as `write`, for a dimension Xaero's map is not on ([AwayWriter]): null once
+ *   written, "here" if Xaero's map is on it after all (use `write`), "busy" to try again later.
  *
  * Calls may come from any thread; the work is done on the client thread, a little each tick.
  */
@@ -49,6 +51,7 @@ object GroupMapShare {
             "visits" to Function<String, Map<Long, LongArray>?> { dimension -> onClient { Session.current?.visits?.regions(dimension) } },
             "read" to BiFunction<String, LongArray, CompletableFuture<ByteArray?>> { at, keys -> read(at, keys) },
             "write" to BiFunction<String, List<ByteArray>, CompletableFuture<String?>> { at, batches -> write(at, batches) },
+            "writeAway" to BiFunction<String, List<ByteArray>, CompletableFuture<String?>> { at, batches -> write(at, batches, away = true) },
         ))
     }
 
@@ -100,7 +103,7 @@ object GroupMapShare {
         current.first.answer.complete(bytes)
     }
 
-    private fun write(at: String, batches: List<ByteArray>): CompletableFuture<String?> {
+    private fun write(at: String, batches: List<ByteArray>, away: Boolean = false): CompletableFuture<String?> {
         val answer = CompletableFuture<String?>()
         val parts = at.split('|')
         val layer = parts.getOrNull(1)?.toIntOrNull()
@@ -119,6 +122,18 @@ object GroupMapShare {
             for (i in read.chunks.indices) if (region.chunks[i] == null) region.chunks[i] = read.chunks[i]
         }
         if (region.chunks.all { it == null }) return answer.also { it.complete("nothing readable") }
+        if (away) {
+            Minecraft.getInstance().execute {
+                try {
+                    AwayWriter.start(parts[0], layer, rx, rz, TerrainFormat.SharedRegion(region)).whenComplete { why, e ->
+                        answer.complete(if (e != null) "failed: ${e.javaClass.simpleName}" else why)
+                    }
+                } catch (e: Exception) {
+                    answer.complete("failed: ${e.javaClass.simpleName}")
+                }
+            }
+            return answer
+        }
         Minecraft.getInstance().execute {
             try {
                 if (TerrainFiles.busy || BlueMapDownload.running) {
@@ -142,6 +157,7 @@ object GroupMapShare {
     }
 
     fun leave() {
+        AwayWriter.leave()
         reading?.let { finish(it, null) }
         while (true) (waiting.poll() ?: break).answer.complete(null)
     }
