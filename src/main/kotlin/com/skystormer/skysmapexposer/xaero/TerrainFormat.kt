@@ -37,6 +37,8 @@ object TerrainFormat {
         var oldChunks = 0
         /** Season dates, so a map left from an old season is not shared; null to share everything. */
         var age: MapAge? = null
+        /** Only the chunks this says yes to are read (the group map sends only the ones you loaded yourself); null for all. */
+        var keep: ((Int, Int) -> Boolean)? = null
         private val blocks = arrayOfNulls<MapBlock>(256)
 
         /**
@@ -55,6 +57,7 @@ object TerrainFormat {
                 val cx = left + i / high
                 val cz = top + i % high
                 if (age?.isOld(cx, cz) == true) oldChunks++
+                else if (keep?.invoke(cx, cz) == false) Unit
                 else if (readChunk(region, cx, cz, blocks)) {
                     chunk(cx, cz, blocks)
                     chunks++
@@ -131,6 +134,8 @@ object TerrainFormat {
         private val asked = HashMap<Pair<Int, Int>, MapRegion>()
         /** How long one [next] may spend reading your map ([System.nanoTime]), so the game keeps its frame rate. */
         var budget = 2_000_000L
+        /** Passed to each region's [Collector.keep]. */
+        var keep: ((Int, Int) -> Boolean)? = null
         override val progress get() = Ui.text("skysmapexposer.xaero.region", minOf(batch + 1, batches), batches)
 
         override fun next(): Step {
@@ -144,7 +149,7 @@ object TerrainFormat {
                 pending.clear()
                 pending.addAll(regions)
                 regionSince = System.currentTimeMillis()
-                TerrainBody(part).also { it.age = age; collector = it }
+                TerrainBody(part).also { it.age = age; it.keep = keep; collector = it }
             }
             val now = System.currentTimeMillis()
             val deadline = System.nanoTime() + budget
@@ -204,6 +209,21 @@ object TerrainFormat {
 
             private const val REGIONS_AT_ONCE = 3
             private const val LOAD_WAIT = 30_000L
+
+            /**
+             * A reader of whole regions [regions] of the dimension and layer the world map shows, one
+             * batch each, keeping only the chunks [keep] says yes to: what Sky's Group Sync sends a friend.
+             */
+            fun forRegions(from: String, regions: List<Pair<Int, Int>>, layer: Int? = null, keep: (Int, Int) -> Boolean): Pair<RegionReader?, String?> {
+                val (shown, why) = XaeroWriter.shown()
+                shown ?: return null to why
+                if (regions.isEmpty()) return null to null
+                val parts = regions.map { (rx, rz) -> Area(rx * 32, rz * 32, rx * 32 + 31, rz * 32 + 31) to listOf(rx to rz) }
+                val area = SharedTerrain.spanning(regions)!!
+                // Any cave layer of the dimension shown; the one on screen when not said.
+                val readLayer = layer ?: shown.layer
+                return RegionReader(from, shown.dimensionId, XaeroWriter.layerFolder(shown.base, readLayer), readLayer, area, parts).also { it.keep = keep } to null
+            }
 
             /**
              * A reader of the chunks of [wanted] (inclusive), or of every region Xaero has a file

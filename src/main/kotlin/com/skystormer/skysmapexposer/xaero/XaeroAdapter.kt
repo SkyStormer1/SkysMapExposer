@@ -223,6 +223,7 @@ object XaeroAdapter : MapAdapter {
         MapView.forget()
         MapBackup.leave()
         BiomeHighlight.forget()
+        GroupMapShare.leave()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
@@ -232,6 +233,7 @@ object XaeroAdapter : MapAdapter {
         BlueMapDownload.tick()
         MapBackup.tick()
         TerrainFiles.tick()
+        GroupMapShare.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 

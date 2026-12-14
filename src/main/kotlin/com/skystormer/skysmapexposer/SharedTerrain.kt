@@ -408,12 +408,20 @@ object SharedTerrain {
             input.seek(entry.offset)
             input.readFully(bytes)
         }
+        return regionOf(bytes, entry.regionX, entry.regionZ)
+    }
+
+    /**
+     * Region ([regionX], [regionZ]) of one packed batch, as a file's entry or a friend's region from
+     * the group's worker holds it; any chunk outside that region is left out. Throws if it cannot be read. Any thread.
+     */
+    fun regionOf(bytes: ByteArray, regionX: Int, regionZ: Int): Region {
         val regions = HashMap<Pair<Int, Int>, Region>()
         ShareFormat.open(bytes, MAX_UNPACKED, MAX_FILE_SIDE) { batch ->
             if (batch.format != ShareFormat.TERRAIN) error("not terrain")
             readBatch(batch.input, batch.count, regions)
         }
-        return regions[entry.regionX to entry.regionZ] ?: Region(entry.regionX, entry.regionZ)
+        return regions[regionX to regionZ] ?: Region(regionX, regionZ)
     }
 
     /** Reads an opened [ShareFormat.TERRAIN] batch into [into], by region. */

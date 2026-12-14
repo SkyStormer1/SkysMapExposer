@@ -30,6 +30,26 @@ class VisitLog(private val folder: Path, private val io: Executor) {
 
     fun count(dimension: String): Int = visitsIn(dimension).size
 
+    /**
+     * The chunks of [dimension] you loaded yourself, by region (`chunkKey(regionX, regionZ)`): 16
+     * longs of bits (chunk `z * 32 + x` within the region), then the newest minute in it. For Sky's
+     * Group Sync ([com.skystormer.skysmapexposer.xaero.GroupMapShare]).
+     */
+    fun regions(dimension: String): Map<Long, LongArray> {
+        val out = HashMap<Long, LongArray>()
+        val entries = visitsIn(dimension).long2IntEntrySet().fastIterator()
+        while (entries.hasNext()) {
+            val e = entries.next()
+            val cx = e.longKey.toInt()
+            val cz = (e.longKey shr 32).toInt()
+            val bits = out.getOrPut(chunkKey(cx shr 5, cz shr 5)) { LongArray(17) }
+            val i = (cz and 31) * 32 + (cx and 31)
+            bits[i shr 6] = bits[i shr 6] or (1L shl (i and 63))
+            if (e.intValue > bits[16]) bits[16] = e.intValue.toLong()
+        }
+        return out
+    }
+
     /** Writes every dimension that has changed, off the client thread. */
     fun save() {
         for (dimension in changed) {
