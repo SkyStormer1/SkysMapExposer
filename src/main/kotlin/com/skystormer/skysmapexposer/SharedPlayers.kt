@@ -11,15 +11,23 @@ import java.util.function.Function
  * dimension id (`minecraft:the_end`), the lower-case names of the players BlueMap reports there,
  * you included, or null when Map Exposer is not showing BlueMap's players there (no BlueMap map
  * for it, the Players switch off, or nothing read in the last few seconds). Client thread.
- * Keep the key and the shape the same in both mods.
+ *
+ * Also shared, under [MAPS_KEY], a `Function<String, Boolean>`: whether this server's BlueMap maps
+ * that dimension, as set in Map Exposer's settings, whether or not players are being read. There,
+ * BlueMap decides who is seen: a player it does not list is hidden on purpose, and Group Sync shows
+ * and sends nothing for them. Keep the keys and the shapes the same in both mods.
  */
 object SharedPlayers {
     const val KEY = "skysmapexposer:bluemap_players"
+    const val MAPS_KEY = "skysmapexposer:bluemap_maps"
     private const val FRESH_MS = 15_000L
 
     fun register() {
         FabricLoader.getInstance().objectShare.put(KEY, Function<String, List<String>?> { dimension -> shown(dimension) })
+        FabricLoader.getInstance().objectShare.put(MAPS_KEY, Function<String, Boolean> { dimension -> maps(dimension) })
     }
+
+    private fun maps(dimension: String): Boolean = Session.current?.server?.markersFor(dimension) != null
 
     private fun shown(dimension: String): List<String>? {
         if (!Config.showPlayers) return null
