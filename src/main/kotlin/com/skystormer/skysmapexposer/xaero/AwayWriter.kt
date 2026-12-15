@@ -193,7 +193,7 @@ object AwayWriter {
 
             // Xaero's reader: the region as your map has it.
             if (had) region.setHasHadTerrain()
-            saveLoad.loadRegion(region, blockLookup, blocks, fluids, biomes, debug, 10)
+            load(saveLoad, region, blockLookup, blocks, fluids, biomes, debug)
             if (region.loadState.toInt() != LOADED) return clear(saveLoad, processor, region, "could not be read")
             val yours = HashMap<Int, Kept>()
             for (tx in 0 until 8) for (tz in 0 until 8) {
@@ -228,7 +228,7 @@ object AwayWriter {
             // Xaero's reader again: every chunk of yours exactly as it was, and the new ones there.
             synchronized(region) { region.setBeingWritten(true) }
             region.setHasHadTerrain()
-            saveLoad.loadRegion(region, blockLookup, blocks, fluids, biomes, debug, 10)
+            load(saveLoad, region, blockLookup, blocks, fluids, biomes, debug)
             if (region.loadState.toInt() != LOADED) return undo(saveLoad, processor, region, job, had, before, "not readable after saving")
             var found = 0
             for (tx in 0 until 8) for (tz in 0 until 8) {
@@ -292,7 +292,7 @@ object AwayWriter {
             fun read(file: Path): Map<Int, Kept>? {
                 region.setRegionFile(file.toFile())
                 region.setHasHadTerrain()
-                saveLoad.loadRegion(region, blockLookup, blocks, fluids, biomes, debug, 10)
+                load(saveLoad, region, blockLookup, blocks, fluids, biomes, debug)
                 if (region.loadState.toInt() != LOADED) return null
                 val tiles = HashMap<Int, Kept>()
                 for (tx in 0 until 8) for (tz in 0 until 8) {
@@ -320,6 +320,30 @@ object AwayWriter {
         }
     }
 
+    /**
+     * Xaero's reader, and what Xaero's own loop does after it ([MapSaveLoad.run]): tile chunks with
+     * nothing to save dropped, and the region marked loaded. False if it could not be read.
+     */
+    private fun load(saveLoad: MapSaveLoad, region: MapRegion, blockLookup: HolderLookup<Block>, blocks: Registry<Block>, fluids: Registry<Fluid>, biomes: BiomeGetter, debug: Boolean): Boolean {
+        // Read afresh: nothing of an earlier load (cleared, but kept) to mistake for the file's.
+        synchronized(region) { for (tx in 0 until 8) for (tz in 0 until 8) if (region.getChunk(tx, tz) != null) region.setChunk(tx, tz, null) }
+        if (!saveLoad.loadRegion(region, blockLookup, blocks, fluids, biomes, debug, 10)) return false
+        synchronized(region) {
+            for (tx in 0 until 8) for (tz in 0 until 8) {
+                val chunk = region.getChunk(tx, tz) ?: continue
+                if (chunk.includeInSave()) continue
+                if (!chunk.hasHighlightsIfUndiscovered()) {
+                    region.setChunk(tx, tz, null)
+                    chunk.leafTexture.deleteTexturesAndBuffers()
+                } else {
+                    chunk.setLoadState(LOADED.toByte())
+                }
+            }
+            if (region.loadState.toInt() <= 1) region.setLoadState(LOADED.toByte())
+        }
+        return true
+    }
+
     /** Leaves [region] unloaded with its picture cache out of date, as Xaero leaves a dimension's regions after saving them. */
     private fun clear(saveLoad: MapSaveLoad, processor: xaero.map.MapProcessor, region: MapRegion, why: String?): String? {
         synchronized(region) { clearQuietly(saveLoad, processor, region) }
@@ -328,7 +352,7 @@ object AwayWriter {
 
     private fun clearQuietly(saveLoad: MapSaveLoad, processor: xaero.map.MapProcessor, region: MapRegion) {
         if (region.cacheFile == null) {
-            saveLoad.getCacheFile(region, region.caveLayer, true, true)?.takeIf { it.exists() }?.let { region.setCacheFile(it) }
+            runCatching { saveLoad.getCacheFile(region, region.caveLayer, true, true) }.getOrNull()?.takeIf { it.exists() }?.let { region.setCacheFile(it) }
         }
         if (region.cacheFile != null) region.convertCacheToOutdated(saveLoad, "written into by Sky's Map Exposer")
         region.setResaving(false)

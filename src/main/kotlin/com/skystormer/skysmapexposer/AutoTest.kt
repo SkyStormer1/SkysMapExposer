@@ -54,9 +54,11 @@ import java.nio.file.Path
  * - `editmenu` opens the right-click menu editor
  * - `clipboard` logs what is on the clipboard; `filehash <path>` the first bytes of a file's MD5, under the game folder
  * - `xaerolayer` logs the dimension and cave layer Xaero's world map is on, as the writers see it
- * - `awaytest <dimension> [check]` copies the chunks of up to 3 regions of the map shown into another
+ * - `awaytest <dimension> [check|skip]` copies the chunks of up to 3 regions of the map shown into another
  *   dimension's map files through [com.skystormer.skysmapexposer.xaero.AwayWriter], its surface and each cave layer
  *   it has, and checks each against its copy from before; with `check`, only checks
+ * - `awaystress <dimension> <n>` writes the chunks of the shown map's region 0,0 into n new regions far off
+ *   (30+i, 30) of another dimension, one after another, to switch dimensions during
  * - `sharescreen` opens the share screen for your first waypoint here, as a waypoint's Share… does
  * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
  * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
@@ -230,7 +232,8 @@ object AutoTest {
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
                 // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
-                "awaytest" -> awayTest(client, rest.substringBefore(' '), rest.endsWith(" check"))
+                "awaystress" -> awayStress(client, rest.substringBefore(' '), rest.substringAfter(' ').toInt())
+                "awaytest" -> awayTest(client, rest.substringBefore(' '), rest.endsWith(" check"), rest.split(' ').getOrNull(1)?.toIntOrNull() ?: 0)
                 "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
                 // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
                 "filehash" -> {
@@ -488,7 +491,7 @@ object AutoTest {
 
     /** `awaytest`: see the steps above. */
     @Suppress("UNCHECKED_CAST")
-    private fun awayTest(client: Minecraft, dimension: String, checkOnly: Boolean) {
+    private fun awayTest(client: Minecraft, dimension: String, checkOnly: Boolean, skip: Int = 0) {
         val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
         val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
         val writeAway = share["writeAway"] as java.util.function.BiFunction<String, List<ByteArray>, java.util.concurrent.CompletableFuture<String?>>
@@ -499,7 +502,7 @@ object AutoTest {
         val layers = listOf(MapLayers.SURFACE) + runCatching {
             Files.list(base.resolve("caves")).use { s -> s.toList().mapNotNull { it.fileName.toString().toIntOrNull() } }
         }.getOrDefault(emptyList())
-        val from = Backups.regionsIn(shown.folder).sortedBy { (x, z) -> x * x + z * z }.take(3)
+        val from = Backups.regionsIn(shown.folder).sortedBy { (x, z) -> x * x + z * z }.drop(skip).take(3)
         Log.info("AutoTest: away: {} layers {} from {} regions {}", dimension, layers, shown.dimensionId, from)
         val targets = ArrayDeque(layers.flatMap { layer -> from.map { (x, z) -> Triple(layer, x, z) } })
         fun next() {
@@ -525,5 +528,31 @@ object AutoTest {
             }
         }
         next()
+    }
+
+    /** `awaystress`: see the steps above. */
+    @Suppress("UNCHECKED_CAST")
+    private fun awayStress(client: Minecraft, dimension: String, count: Int) {
+        val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
+        val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
+        val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: stress: no map shown")
+        val keys = LongArray(1024) { chunkKey(it and 31, it shr 5) }
+        read.apply("${shown.dimensionId}|${shown.layer}", keys).whenComplete { bytes, _ ->
+            if (bytes == null || bytes.isEmpty()) return@whenComplete Log.warn("AutoTest: stress: nothing read")
+            val source = SharedTerrain.regionOf(bytes, 0, 0)
+            fun next(i: Int) {
+                if (i >= count) return Log.info("AutoTest: stress: done")
+                val region = SharedTerrain.Region(30 + i, 30)
+                source.chunks.copyInto(region.chunks)
+                client.execute {
+                    com.skystormer.skysmapexposer.xaero.AwayWriter.start(dimension, MapLayers.SURFACE, 30 + i, 30, com.skystormer.skysmapexposer.xaero.TerrainFormat.SharedRegion(region))
+                        .whenComplete { why, e ->
+                            Log.info("AutoTest: stress {} region {}_30: {}", dimension, 30 + i, e ?: why ?: "written")
+                            next(i + 1)
+                        }
+                }
+            }
+            next(0)
+        }
     }
 }
