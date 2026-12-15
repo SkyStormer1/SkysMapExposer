@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.terrain.TerrainFill
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
@@ -98,6 +99,8 @@ object MapExposerClient : ClientModInitializer {
         ChatShare.register()
         startAutoTest()
 
+        ClientLifecycleEvents.CLIENT_STARTED.register { UpdateChecker.start() }
+
         // On the client thread, like leaving, so a quick rejoin never starts before the last leave ends.
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
             client.execute {
@@ -141,6 +144,7 @@ object MapExposerClient : ClientModInitializer {
             }
             client.player?.let { player ->
                 Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
+                UpdateChecker.notifyPlayer(player)
                 if (!noMapSaid && !MapMods.any) {
                     noMapSaid = true
                     player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))

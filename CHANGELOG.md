@@ -2,6 +2,11 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.10.3
+
+**New**
+- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available.
+
 ## 1.10.2
 
 **New**

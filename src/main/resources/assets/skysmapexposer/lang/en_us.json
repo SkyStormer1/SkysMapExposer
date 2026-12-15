@@ -335,6 +335,8 @@
   "skysmapexposer.chat.no_map_mod_download": "No map mod to download into",
   "skysmapexposer.chat.stopping_after_region_on": "Stopping after the region it is on",
   "skysmapexposer.chat.nothing_being_written_into": "Nothing is being written into your map",
+  "skysmapexposer.chat.update_available": "§7[Map Exposer]§r Version %s is available. %s",
+  "skysmapexposer.chat.open_github_release": "[View on GitHub]",
   "skysmapexposer.chat.setup_prompt": "§7[Map Exposer]§r %s isn't set up. If it has a BlueMap, add its address and your map fills in from it.  ",
   "skysmapexposer.chat.bluemap_found": "§7[Map Exposer]§r BlueMap found at %s. Link it to this server?  ",
   "skysmapexposer.chat.link_bluemap": "[Connect]",

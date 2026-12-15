@@ -1,4 +1,6 @@
 {
+  "skysmapexposer.chat.update_available": "§7[Map Exposer]§r Version %s ist verfügbar. %s",
+  "skysmapexposer.chat.open_github_release": "[Auf GitHub ansehen]",
   "skysmapexposer.chat.setup_prompt": "§7[Map Exposer]§r Für %s wurde keine BlueMap erkannt. Falls der Server eine hat, kannst du ihre Adresse manuell eingeben.  ",
   "skysmapexposer.chat.bluemap_found": "§7[Map Exposer]§r BlueMap unter %s gefunden. Mit diesem Server verknüpfen?  ",
   "skysmapexposer.chat.link_bluemap": "[Verbinden]",
