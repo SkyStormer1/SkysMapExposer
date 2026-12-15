@@ -54,6 +54,8 @@ object AwayWriter {
         /** What to write; null to [check] instead. */
         val pixels: XaeroWriter.Pixels?,
         val answer: CompletableFuture<String?>,
+        /** Only reading ([startRead]): given the region as your map has it, under its lock, on Xaero's thread. */
+        val reader: ((MapRegion) -> Unit)? = null,
     )
 
     private val jobs = ConcurrentLinkedQueue<Job>()
@@ -69,7 +71,33 @@ object AwayWriter {
      * why not — "here" when Xaero's map is on that dimension (write it the usual way), "busy" to try
      * again later, anything else to give up on it.
      */
-    fun start(dimensionId: String, layer: Int, rx: Int, rz: Int, pixels: XaeroWriter.Pixels?): CompletableFuture<String?> {
+    fun start(dimensionId: String, layer: Int, rx: Int, rz: Int, pixels: XaeroWriter.Pixels?): CompletableFuture<String?> =
+        begin(dimensionId, layer, rx, rz, pixels, null)
+
+    /**
+     * Reads region ([rx], [rz]) of [dimensionId]'s [layer] while Xaero's map is on another
+     * dimension: Xaero's own reader loads the file on Xaero's thread, [reader] is given the region,
+     * and it is let go of again; nothing is written. Client thread. The answer: null once read,
+     * "nothing" if your map has no file for it, "here" if Xaero's map is on it, anything else if not.
+     */
+    fun startRead(dimensionId: String, layer: Int, rx: Int, rz: Int, reader: (MapRegion) -> Unit): CompletableFuture<String?> =
+        begin(dimensionId, layer, rx, rz, null, reader)
+
+    /** The folder (its multiworld's) Xaero keeps [dimensionId]'s map in, or null if not known yet. Client thread. */
+    fun folderOf(dimensionId: String): Path? {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
+        val world = processor.mapWorld ?: return null
+        val key = try { levelKey(dimensionId) } catch (e: Exception) { return null }
+        val dimension = world.getDimension(key) ?: return null
+        if (dimension.isUsingWorldSave) return null
+        val main = dimension.mainFolderPath ?: return null
+        val multiworld = dimension.currentMultiworld
+            ?: world.currentDimension?.currentMultiworld?.takeIf { Files.isDirectory(main.resolve(it)) }
+            ?: return null
+        return main.resolve(multiworld)
+    }
+
+    private fun begin(dimensionId: String, layer: Int, rx: Int, rz: Int, pixels: XaeroWriter.Pixels?, reader: ((MapRegion) -> Unit)?): CompletableFuture<String?> {
         val answer = CompletableFuture<String?>()
         fun no(why: String) = answer.also { it.complete(why) }
         if (!hooked) return no("not possible with this Xaero's World Map")
@@ -97,7 +125,7 @@ object AwayWriter {
         }
         val copies = Backups.backupRoot()?.resolve(COPIES)?.resolve(SafeFiles.name(Backups.label(dimensionId, layer)))
             ?: return no("no folder for copies")
-        jobs.add(Job(dimensionId, layer, region, file, copies, pixels, answer))
+        jobs.add(Job(dimensionId, layer, region, file, copies, pixels, answer, reader))
         return answer
     }
 
@@ -153,13 +181,49 @@ object AwayWriter {
     private fun onSaveThreadReady(saveLoad: MapSaveLoad, blockLookup: HolderLookup<Block>, blocks: Registry<Block>, fluids: Registry<Fluid>, biomes: BiomeGetter) {
         val job = jobs.peek() ?: return
         val answer = try {
-            if (job.pixels == null) compare(saveLoad, job, blockLookup, blocks, fluids, biomes) else write(saveLoad, job, blockLookup, blocks, fluids, biomes)
+            when {
+                job.reader != null -> read(saveLoad, job, blockLookup, blocks, fluids, biomes)
+                job.pixels == null -> compare(saveLoad, job, blockLookup, blocks, fluids, biomes)
+                else -> write(saveLoad, job, blockLookup, blocks, fluids, biomes)
+            }
         } catch (e: Throwable) {
             Log.error("Friends' chunks for ${job.dimensionId} region ${job.region.regionX}_${job.region.regionZ} not written", e)
             "failed: ${e.javaClass.simpleName}"
         }
         jobs.poll()
         job.answer.complete(answer)
+    }
+
+    /** [startRead]'s job: the region loaded by Xaero's reader, read, and let go of; its file and cache untouched. */
+    private fun read(saveLoad: MapSaveLoad, job: Job, blockLookup: HolderLookup<Block>, blocks: Registry<Block>, fluids: Registry<Fluid>, biomes: BiomeGetter): String? {
+        val processor = (saveLoad as MapSaveLoadAccess).`skysmapexposer$processor`()
+        val region = job.region
+        val world = processor.mapWorld ?: return "no map"
+        if (world.currentDimension === region.dim) return "here"
+        if (world.getDimension(region.dim.dimId) !== region.dim) return "busy"
+        if (!Files.exists(job.file)) return "nothing"
+        synchronized(region) {
+            val state = region.loadState.toInt()
+            // Still loaded (a dimension you have just left): read as it is.
+            if (state == LOADED && !region.isBeingWritten) {
+                job.reader!!(region)
+                return null
+            }
+            if ((state != UNLOADED && state != CLEARED) || region.isBeingWritten || region.isResaving) return "busy"
+            region.setBeingWritten(true)
+        }
+        try {
+            region.setHasHadTerrain()
+            load(saveLoad, region, blockLookup, blocks, fluids, biomes, processor.isDebugConfig)
+            if (region.loadState.toInt() != LOADED) return "could not be read"
+            synchronized(region) { job.reader!!(region) }
+            return null
+        } finally {
+            synchronized(region) {
+                region.setBeingWritten(false)
+                region.clearRegion(processor)
+            }
+        }
     }
 
     private fun write(saveLoad: MapSaveLoad, job: Job, blockLookup: HolderLookup<Block>, blocks: Registry<Block>, fluids: Registry<Fluid>, biomes: BiomeGetter): String? {

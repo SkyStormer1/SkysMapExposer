@@ -74,7 +74,8 @@ object GroupMapShare {
      * null when it is not on it.
      */
     private fun layerFiles(dimension: String): Map<Int, Map<Long, Long>>? {
-        val base = onClient { XaeroWriter.shown().first?.takeIf { it.dimensionId == dimension }?.base } ?: return null
+        // The dimension shown, or any other your map has (its files are listed all the same).
+        val base = onClient { XaeroWriter.shown().first?.takeIf { it.dimensionId == dimension }?.base ?: AwayWriter.folderOf(dimension) } ?: return null
         val layers = HashMap<Int, Map<Long, Long>>()
         regionFiles(XaeroWriter.layerFolder(base, XaeroWriter.SURFACE))?.let { layers[XaeroWriter.SURFACE] = it }
         try {
@@ -162,11 +163,18 @@ object GroupMapShare {
     fun tick() {
         if (reading == null) tickChecks()
         if (checking != null) return
+        // A region of another dimension is read on Xaero's thread ([readAway]), one at a time.
+        if (away?.isDone == false) return
+        away = null
         val current = reading ?: run {
             val next = waiting.poll() ?: return
             val shown = XaeroWriter.shown().first
-            if (shown == null || shown.dimensionId != next.dimension || BlueMapDownload.running || TerrainFiles.busy) {
+            if (shown == null || BlueMapDownload.running || TerrainFiles.busy) {
                 next.answer.complete(null)
+                return
+            }
+            if (shown.dimensionId != next.dimension) {
+                away = readAway(next)
                 return
             }
             val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
@@ -211,6 +219,37 @@ object GroupMapShare {
             for ((i, chunk) in group) writer.chunk(region.regionX * 32 + (i and 31), region.regionZ * 32 + (i shr 5), chunk!!)
             writer.pack(com.skystormer.skysmapexposer.ShareFormat.Header(me, "", 0, n, groups.size, area))
         }
+    }
+
+    private var away: CompletableFuture<*>? = null
+
+    /**
+     * [read] for a dimension Xaero's map is not on: Xaero's reader loads the region's file on its own
+     * thread ([AwayWriter.startRead]), it is read there, and packed off the client thread. Client thread.
+     */
+    private fun readAway(next: Asked): CompletableFuture<*> {
+        val base = AwayWriter.folderOf(next.dimension) ?: return CompletableFuture.completedFuture(null).also { next.answer.complete(null) }
+        val folder = XaeroWriter.layerFolder(base, next.layer)
+        val rx = next.regionX
+        val rz = next.regionZ
+        val area = com.skystormer.skysmapexposer.ShareFormat.Area(rx * 32, rz * 32, rx * 32 + 31, rz * 32 + 31)
+        val collector = TerrainFormat.TerrainBody(area).also {
+            it.keep = { cx, cz -> chunkKey(cx, cz) in next.keys }
+            it.age = MapBackup.age(next.dimension, folder)
+        }
+        val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
+        return AwayWriter.startRead(next.dimension, next.layer, rx, rz) { region -> collector.read(region, rx, rz) }
+            .thenApplyAsync({ why ->
+                when (why) {
+                    null -> if (collector.chunks == 0) ByteArray(0) else collector.pack(com.skystormer.skysmapexposer.ShareFormat.Header(me, next.dimension, 0, 0, 1, area))
+                    "nothing" -> ByteArray(0)
+                    else -> {
+                        Log.info("Group Sync map: {} region {}_{} not read: {}", next.dimension, rx, rz, why)
+                        null
+                    }
+                }
+            }, TerrainFormat.RegionReader.BACKGROUND)
+            .whenComplete { bytes, e -> next.answer.complete(if (e != null) null else bytes) }
     }
 
     private fun finish(current: Pair<Asked, TerrainFormat.RegionReader>, bytes: ByteArray?) {
