@@ -222,7 +222,7 @@ object TerrainFormat {
             }
             val now = System.currentTimeMillis()
             for ((rx, rz) in pending.toList()) {
-                val region = XaeroWriter.loaded(processor, folder, rx, rz, layer)
+                val region = XaeroWriter.forReading(processor, folder, rx, rz, layer)
                 if (region == null) {
                     processor.getLeafMapRegion(layer, rx, rz, false)?.let { asked[rx to rz] = it }
                     continue

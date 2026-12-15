@@ -129,7 +129,7 @@ object GroupMapShare {
         if (shown == null || processor == null || shown.dimensionId != check.dimension) return done(null)
         val folder = XaeroWriter.layerFolder(shown.base, check.layer)
         if (!java.nio.file.Files.exists(folder.resolve(MapBackup.regionFile(check.regionX, check.regionZ)))) return done(LongArray(16))
-        val region = XaeroWriter.loaded(processor, folder, check.regionX, check.regionZ, check.layer)
+        val region = XaeroWriter.forReading(processor, folder, check.regionX, check.regionZ, check.layer)
         if (region == null) {
             if (System.currentTimeMillis() - check.since > CHECK_WAIT) return done(null)
             return

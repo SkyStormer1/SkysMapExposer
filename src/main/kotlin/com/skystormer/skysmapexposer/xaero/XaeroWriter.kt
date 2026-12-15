@@ -141,6 +141,18 @@ object XaeroWriter {
         return null
     }
 
+    /**
+     * [loaded], for only reading a region: one Xaero has loaded and is busy with (near you, where it
+     * maps what you see) does as it is, under its lock, rather than waiting for it to rest, which it
+     * may not do while you are there.
+     */
+    fun forReading(processor: MapProcessor, folder: Path, x: Int, z: Int, layer: Int = SURFACE): MapRegion? {
+        processor.getLeafMapRegion(layer, x, z, false)?.let { region ->
+            if (synchronized(region) { region.loadState.toInt() == LOADED }) return region
+        }
+        return loaded(processor, folder, x, z, layer)
+    }
+
     /** Regions [loaded] marked as being written only to read them, for [release]. */
     private val markedByUs: MutableSet<MapRegion> = Collections.newSetFromMap(WeakHashMap())
 
