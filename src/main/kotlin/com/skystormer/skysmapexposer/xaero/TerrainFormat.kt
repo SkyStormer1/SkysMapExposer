@@ -276,6 +276,14 @@ object TerrainFormat {
     }
 
     /** Fills [into] with chunk ([cx], [cz]) of [region] if Xaero has all of it; the caller holds the region's lock. */
+    /** Whether [region] has chunk ([x], [z]) of its 32 by 32 mapped; the caller holds its lock. */
+    fun hasChunk(region: MapRegion, x: Int, z: Int): Boolean {
+        val tileChunk = region.getChunk(x shr 2, z shr 2) ?: return false
+        if (tileChunk.loadState != 2) return false
+        val tile = tileChunk.getTile(x and 3, z and 3) ?: return false
+        return tile.isLoaded
+    }
+
     private fun readChunk(region: MapRegion, cx: Int, cz: Int, into: Array<MapBlock?>): Boolean {
         val tileChunk = region.getChunk((cx and 31) shr 2, (cz and 31) shr 2) ?: return false
         if (tileChunk.loadState != 2) return false

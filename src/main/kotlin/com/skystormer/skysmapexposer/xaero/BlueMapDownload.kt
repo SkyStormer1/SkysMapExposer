@@ -107,6 +107,8 @@ object BlueMapDownload {
         val summary: ((XaeroWriter.Tally) -> String)? = null,
         /** Added to the end of what is said at the end, e.g. how many regions of a file could not be read. */
         val afterword: () -> String = { "" },
+        /** Says nothing in chat or the action bar when done (the log still has it): Sky's Map Sync sums its own up. */
+        val quiet: Boolean = false,
     ) : RegionJob<Pending>(title, dimensionId, capacity) {
         // Its own client: the session's is closed and replaced whenever the settings are saved.
         val blueMap = session?.let { BlueMap(it.server.url) }
@@ -194,7 +196,7 @@ object BlueMapDownload {
         afterword: () -> String = { "" },
     ): String =
         if (Minecraft.getInstance().hasSingleplayerServer()) SINGLE_PLAYER
-        else startLocal(regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), afterword, null)
+        else startLocal(regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), afterword, summary = null)
             ?.let { Ui.text("skysmapexposer.download.adding_players_map", from) }
             ?: lastRefusal
 
@@ -216,6 +218,7 @@ object BlueMapDownload {
         doing: String,
         source: String,
         afterword: () -> String = { "" },
+        quiet: Boolean = false,
         summary: ((XaeroWriter.Tally) -> String)?,
     ): String? {
         fun no(why: String): String? = null.also { lastRefusal = why }
@@ -227,7 +230,7 @@ object BlueMapDownload {
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             title = title, doing = doing, source = source, capacity = Int.MAX_VALUE,
-            layer = layer, summary = summary, afterword = afterword,
+            layer = layer, summary = summary, afterword = afterword, quiet = quiet,
         )
         for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
         started.total = regions.size
@@ -533,6 +536,7 @@ object BlueMapDownload {
             t.cleared, skipped, if (skipped > 0) ": " + job.skipped.all().joinToString("; ") else "",
             job.fetchNote(),
         )
+        if (job.quiet && job.error == null) return
         Ui.say(job.message)
         // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.
         val batch = Backups.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }

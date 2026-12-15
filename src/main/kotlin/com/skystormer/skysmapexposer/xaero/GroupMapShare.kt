@@ -50,10 +50,94 @@ object GroupMapShare {
             "shown" to Supplier<String?> { onClient { XaeroWriter.shown().first?.let { "${it.dimensionId}|${it.layer}" } } },
             "visits" to Function<String, Map<Long, LongArray>?> { dimension -> onClient { Session.current?.visits?.regions(dimension) } },
             "read" to BiFunction<String, LongArray, CompletableFuture<ByteArray?>> { at, keys -> read(at, keys) },
+            // The same, in parts of at most PART_BYTES each: one read of the region, however much is asked.
+            "readParts" to BiFunction<String, LongArray, CompletableFuture<List<ByteArray>?>> { at, keys -> read(at, keys).thenApply { it?.let(::split) } },
             "write" to BiFunction<String, List<ByteArray>, CompletableFuture<String?>> { at, batches -> write(at, batches) },
+            "files" to Function<String, Map<Int, Map<Long, Long>>?> { dimension -> layerFiles(dimension) },
+            "present" to BiFunction<String, Long, CompletableFuture<LongArray?>> { at, region -> present(at, region) },
             "writeAway" to BiFunction<String, List<ByteArray>, CompletableFuture<String?>> { at, batches -> write(at, batches, away = true) },
+            "quiet" to java.util.function.Consumer<Boolean> { quiet = it },
         ))
     }
+
+    /** Fills from friends say nothing in chat: Sky's Map Sync sums them up itself (its setting). */
+    @Volatile private var quiet = false
+
+    /**
+     * The regions your map has a file for in [dimension] (Xaero's map must be on it), by layer (the
+     * surface and each cave layer), keyed as [chunkKey] keys regions, to when each was last written;
+     * null when it is not on it.
+     */
+    private fun layerFiles(dimension: String): Map<Int, Map<Long, Long>>? {
+        val base = onClient { XaeroWriter.shown().first?.takeIf { it.dimensionId == dimension }?.base } ?: return null
+        val layers = HashMap<Int, Map<Long, Long>>()
+        regionFiles(XaeroWriter.layerFolder(base, XaeroWriter.SURFACE))?.let { layers[XaeroWriter.SURFACE] = it }
+        try {
+            val caves = base.resolve("caves")
+            if (java.nio.file.Files.isDirectory(caves)) java.nio.file.Files.list(caves).use { dirs ->
+                for (dir in dirs.toList().take(64)) {
+                    val layer = dir.fileName.toString().toIntOrNull() ?: continue
+                    regionFiles(dir)?.takeIf { it.isNotEmpty() }?.let { layers[layer] = it }
+                }
+            }
+        } catch (e: Exception) {
+            Log.warn("Group Sync map: could not list your cave layers: {}", e.toString())
+        }
+        return layers
+    }
+
+    private fun regionFiles(folder: java.nio.file.Path): Map<Long, Long>? = try {
+        java.nio.file.Files.list(folder).use { files ->
+            files.toList().mapNotNull { f ->
+                val (x, z) = REGION_FILE.matchEntire(f.fileName.toString())?.destructured ?: return@mapNotNull null
+                chunkKey(x.toInt(), z.toInt()) to java.nio.file.Files.getLastModifiedTime(f).toMillis()
+            }.toMap()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private class Check(val dimension: String, val layer: Int, val regionX: Int, val regionZ: Int, val answer: CompletableFuture<LongArray?>, var since: Long = 0L)
+
+    private val checks = java.util.concurrent.ConcurrentLinkedQueue<Check>()
+    private var checking: Check? = null
+
+    /** Which chunks your map has of region [region] at [at] (`dimension|layer`), as 16 longs of bits (`z * 32 + x`). */
+    private fun present(at: String, region: Long): CompletableFuture<LongArray?> {
+        val answer = CompletableFuture<LongArray?>()
+        val parts = at.split('|')
+        val layer = parts.getOrNull(1)?.toIntOrNull()
+        if (parts.size != 2 || layer == null || checks.size >= MOST_WAITING) return answer.also { it.complete(null) }
+        checks.add(Check(parts[0], layer, region.toInt(), (region shr 32).toInt(), answer))
+        return answer
+    }
+
+    /** Checks one region at a time: has Xaero load it, then looks which chunks it has. Client thread. */
+    private fun tickChecks() {
+        val check = checking ?: (checks.poll() ?: return).also { checking = it; it.since = System.currentTimeMillis() }
+        fun done(bits: LongArray?) {
+            checking = null
+            check.answer.complete(bits)
+        }
+        val shown = XaeroWriter.shown().first
+        val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor
+        if (shown == null || processor == null || shown.dimensionId != check.dimension) return done(null)
+        val folder = XaeroWriter.layerFolder(shown.base, check.layer)
+        if (!java.nio.file.Files.exists(folder.resolve(MapBackup.regionFile(check.regionX, check.regionZ)))) return done(LongArray(16))
+        val region = XaeroWriter.loaded(processor, folder, check.regionX, check.regionZ, check.layer)
+        if (region == null) {
+            if (System.currentTimeMillis() - check.since > CHECK_WAIT) return done(null)
+            return
+        }
+        val bits = java.util.BitSet(1024)
+        synchronized(region) {
+            for (i in 0 until 1024) if (TerrainFormat.hasChunk(region, i and 31, i shr 5)) bits.set(i)
+        }
+        XaeroWriter.release(region)
+        done(bits.toLongArray().copyOf(16))
+    }
+
+    private val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
 
     private fun read(at: String, keys: LongArray): CompletableFuture<ByteArray?> {
         val answer = CompletableFuture<ByteArray?>()
@@ -71,6 +155,8 @@ object GroupMapShare {
 
     /** Reads what was asked, one at a time, within a small budget a tick. Client thread. */
     fun tick() {
+        if (reading == null) tickChecks()
+        if (checking != null) return
         val current = reading ?: run {
             val next = waiting.poll() ?: return
             val shown = XaeroWriter.shown().first
@@ -95,6 +181,30 @@ object GroupMapShare {
             is Step.Ready -> finish(current, try { step.bytes } catch (e: Exception) { null })
         }
         if (asked.answer.isDone && reading === current) reading = null
+    }
+
+    /** [bytes] (one region's chunks) as parts of at most about [PART_BYTES] each, every part whole on its own. */
+    private fun split(bytes: ByteArray): List<ByteArray> {
+        if (bytes.size <= PART_BYTES) return listOf(bytes)
+        val region = try {
+            val sizes = HashMap<Pair<Int, Int>, SharedTerrain.Region>()
+            com.skystormer.skysmapexposer.ShareFormat.open(bytes, Int.MAX_VALUE, Int.MAX_VALUE) { batch -> SharedTerrain.readBatch(batch.input, batch.count, sizes) }
+            sizes.values.singleOrNull() ?: return emptyList()
+        } catch (e: Exception) {
+            Log.warn("Group Sync map: could not split what was read: {}", e.toString())
+            return emptyList()
+        }
+        val chunks = region.chunks.withIndex().filter { it.value != null }
+        val pieces = (bytes.size + PART_BYTES - 1) / PART_BYTES + 1
+        val each = (chunks.size + pieces - 1) / pieces
+        val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
+        val area = com.skystormer.skysmapexposer.ShareFormat.Area(region.regionX * 32, region.regionZ * 32, region.regionX * 32 + 31, region.regionZ * 32 + 31)
+        val groups = chunks.chunked(maxOf(1, each))
+        return groups.mapIndexed { n, group ->
+            val writer = SharedTerrain.Writer()
+            for ((i, chunk) in group) writer.chunk(region.regionX * 32 + (i and 31), region.regionZ * 32 + (i shr 5), chunk!!)
+            writer.pack(com.skystormer.skysmapexposer.ShareFormat.Header(me, "", 0, n, groups.size, area))
+        }
     }
 
     private fun finish(current: Pair<Asked, TerrainFormat.RegionReader>, bytes: ByteArray?) {
@@ -147,6 +257,7 @@ object GroupMapShare {
                     doing = Ui.text("skysmapexposer.group.filling_from_friends"),
                     source = Ui.text("skysmapexposer.group.friends_map"),
                     summary = null,
+                    quiet = quiet,
                 )
                 answer.complete(if (started == null) BlueMapDownload.lastRefusal.ifEmpty { "busy" } else null)
             } catch (e: Exception) {
@@ -160,6 +271,9 @@ object GroupMapShare {
         AwayWriter.leave()
         reading?.let { finish(it, null) }
         while (true) (waiting.poll() ?: break).answer.complete(null)
+        checking?.answer?.complete(null)
+        checking = null
+        while (true) (checks.poll() ?: break).answer.complete(null)
     }
 
     private fun <T> onClient(work: () -> T): T? {
@@ -172,6 +286,9 @@ object GroupMapShare {
         }
     }
 
-    private const val BUDGET = 1_000_000L
+    private const val BUDGET = 3_000_000L
+    private const val CHECK_WAIT = 30_000L
+    /** A part of an answer, packed: with sealing and text it stays well under a room message. */
+    private const val PART_BYTES = 100 * 1024
     private const val MOST_WAITING = 8
 }

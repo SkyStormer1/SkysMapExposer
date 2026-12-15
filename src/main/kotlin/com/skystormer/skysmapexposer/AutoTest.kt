@@ -232,6 +232,7 @@ object AutoTest {
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
                 // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
+                "groupread" -> groupRead(rest.split(' ').map { it.toInt() })
                 "awaystress" -> awayStress(client, rest.split(' ').drop(1), rest.substringBefore(' ').toInt())
                 "awaytest" -> awayTest(client, rest.substringBefore(' '), rest.endsWith(" check"), rest.split(' ').getOrNull(1)?.toIntOrNull() ?: 0)
                 "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
@@ -532,6 +533,24 @@ object AutoTest {
 
     /** `awaystress`: see the steps above. */
     @Suppress("UNCHECKED_CAST")
+    /** Reads regions rx rz [rx rz ...] whole through Group Sync's object share, map closed, and says what came back. */
+    private fun groupRead(at: List<Int>) {
+        val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
+        val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
+        @Suppress("UNCHECKED_CAST")
+        val files = share["files"] as java.util.function.Function<String, Map<Long, Long>?>
+        val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: groupread: no map shown")
+        Log.info("AutoTest: groupread: {} region files in {}", files.apply(shown.dimensionId)?.size, shown.dimensionId)
+        for ((rx, rz) in at.chunked(2).map { it[0] to it[1] }) {
+            val keys = LongArray(1024) { chunkKey(rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
+            val started = System.currentTimeMillis()
+            read.apply("${shown.dimensionId}|${shown.layer}", keys).whenComplete { bytes, e ->
+                val chunks = bytes?.takeIf { it.isNotEmpty() }?.let { SharedTerrain.regionOf(it, rx, rz).chunks.count { c -> c != null } }
+                Log.info("AutoTest: groupread {}_{}: {} bytes, {} chunks, {} ms{}", rx, rz, bytes?.size, chunks, System.currentTimeMillis() - started, e?.let { " ($it)" } ?: "")
+            }
+        }
+    }
+
     private fun awayStress(client: Minecraft, dimensions: List<String>, count: Int) {
         val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
         val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
