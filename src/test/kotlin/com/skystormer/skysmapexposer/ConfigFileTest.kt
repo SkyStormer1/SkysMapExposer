@@ -81,7 +81,7 @@ class ConfigFileTest {
           "seaFloorHires": true,
           "terrainFillSource": "DETAILED_3D",
           "voxyLiveSync": true,
-          "voxySyncRadius": 4000,
+          "voxySyncRadius": 0,
           "prepareTilesPerSecond": 8,
           "servers": [
             {
@@ -152,6 +152,9 @@ class ConfigFileTest {
         assertEquals(32, Config.textureBudgetMb)
         assertEquals(5, Config.markerRefreshSeconds)
         assertEquals(Config.MIN_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
+        Files.writeString(file, """{"voxySyncRadius": 0}""")
+        Config.load(file)
+        assertEquals(0, Config.voxySyncRadius)
         Files.writeString(file, """{"voxySyncRadius": 99999}""")
         Config.load(file)
         assertEquals(Config.MAX_VOXY_SYNC_RADIUS, Config.voxySyncRadius)

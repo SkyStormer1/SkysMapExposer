@@ -41,25 +41,51 @@ class VoxySyncTest {
         // Occupied sections only cover sections containing actual blocks.
         assertEquals(8..8, SurfaceColumnMath.occupiedSectionRange(minSectionY = -4, sectionCount = 24, minBlockY = 64, maxBlockY = 70))
         assertTrue(SurfaceColumnMath.occupiedSectionRange(-4, 24, 10, 5).isEmpty())
+        // Leaves stay capped as a thin canopy rather than turning into tall columns.
+        assertEquals(78, SurfaceColumnMath.leafBottom(80, minY = -64))
     }
 
     @Test
-    fun `VoxySyncIndex persists synced chunk hashes, tracks section bounds, and keeps external flags in memory only`(@TempDir folder: Path) {
+    fun `VoxySyncIndex persists synced chunk hashes, tracks 3D quality and section bounds, and keeps external flags in memory only`(@TempDir folder: Path) {
         val index = VoxySyncIndex(folder, Direct())
-        index.put(Config.OVERWORLD, 3, -5, hash24 = 0x123456, maxSectionOffset = 9)
+        index.put(Config.OVERWORLD, 3, -5, hash24 = 0x123456, maxSectionOffset = 9, hires3d = false)
+        index.put(Config.OVERWORLD, 3, -4, hash24 = 0x654321, maxSectionOffset = 12, hires3d = true)
         index.markExternal(Config.OVERWORLD, 4, -5)
-        assertEquals(1, index.count(Config.OVERWORLD))
+        assertEquals(2, index.count(Config.OVERWORLD))
+        assertEquals(1, index.countHires3d(Config.OVERWORLD))
         assertTrue(index.isExternal(Config.OVERWORLD, 4, -5))
 
-        val packed = index.get(Config.OVERWORLD, 3, -5)
-        assertEquals(0x123456, VoxySyncIndex.hashOf(packed))
-        assertEquals(9, VoxySyncIndex.maxSectionOffsetOf(packed))
+        val surfacePacked = index.get(Config.OVERWORLD, 3, -5)
+        val hiresPacked = index.get(Config.OVERWORLD, 3, -4)
+        assertEquals(0x123456, VoxySyncIndex.hashOf(surfacePacked))
+        assertEquals(9, VoxySyncIndex.maxSectionOffsetOf(surfacePacked))
+        assertFalse(VoxySyncIndex.isHires3d(surfacePacked))
+        assertEquals(0x654321, VoxySyncIndex.hashOf(hiresPacked))
+        assertEquals(12, VoxySyncIndex.maxSectionOffsetOf(hiresPacked))
+        assertTrue(VoxySyncIndex.isHires3d(hiresPacked))
         index.save()
 
         val reloaded = VoxySyncIndex(folder, Direct())
-        assertEquals(1, reloaded.count(Config.OVERWORLD))
-        assertEquals(packed, reloaded.get(Config.OVERWORLD, 3, -5))
+        assertEquals(2, reloaded.count(Config.OVERWORLD))
+        assertEquals(1, reloaded.countHires3d(Config.OVERWORLD))
+        assertEquals(surfacePacked, reloaded.get(Config.OVERWORLD, 3, -5))
+        assertEquals(hiresPacked, reloaded.get(Config.OVERWORLD, 3, -4))
         assertFalse(reloaded.isExternal(Config.OVERWORLD, 4, -5), "external markers are not persisted across sessions")
+    }
+
+    @Test
+    fun `ProgressBossBar chooses active forced jobs by priority and hides finished bars after timeout`() {
+        val terrainActive = ProgressBossBar.Snapshot("Fill 42%", 0.42f, active = true, done = false, failed = false, endedAt = 0L)
+        val prepActive = ProgressBossBar.Snapshot("Prep 10%", 0.1f, active = true, done = false, failed = false, endedAt = 0L)
+        val chosenActive = ProgressBossBar.choose(terrainActive, null, prepActive, nowMs = 10_000L)
+        assertEquals("Fill 42%", chosenActive?.title)
+        assertEquals(ProgressBossBar.Tone.ACTIVE, chosenActive?.tone)
+
+        val prepDone = ProgressBossBar.Snapshot("Map ready", 1f, active = false, done = true, failed = false, endedAt = 10_000L)
+        val shownRecently = ProgressBossBar.choose(null, null, prepDone, nowMs = 12_000L)
+        assertEquals(ProgressBossBar.Tone.DONE, shownRecently?.tone)
+        assertEquals(1f, shownRecently?.fraction)
+        assertNull(ProgressBossBar.choose(null, null, prepDone, nowMs = 15_000L))
     }
 
     @Test

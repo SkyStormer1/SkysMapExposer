@@ -119,6 +119,7 @@ object MapExposerClient : ClientModInitializer {
             client.execute {
                 SetupPrompt.left()
                 leaving("Voxy live sync") { VoxyLiveSync.forget() }
+                leaving("progress boss bar") { ProgressBossBar.forget() }
                 leaving("the BlueMap session") { Session.end() }
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
@@ -162,6 +163,7 @@ object MapExposerClient : ClientModInitializer {
             PictureUploads.tick()
             MapPrep.tick(Session.current)
             VoxyLiveSync.tick(Session.current)
+            ProgressBossBar.tick(client)
             CaveNotice.tick(client)
             val session = Session.current ?: return@register
             session.tickLiveTiles(MapMods.adapter?.shownDimension())

@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.CoarseScan
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.LowresSource
+import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.Ui
@@ -19,9 +20,11 @@ import net.minecraft.core.Holder
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.io.IOException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -30,26 +33,32 @@ import kotlin.math.max
 
 /**
  * Experimental: fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap, around
- * where you stand (or the whole rendered map when [radius] is 0), in the chunks they have nothing for.
+ * where you stand (or the whole BlueMap map when [radius] is 0), in the chunks they have nothing
+ * for (plus upgrading BlueMap-synced surface chunks to 3D when a 3D source is chosen).
  *
  * Uses [Config.terrainFillSource]:
- *  - [Config.TerrainFillSource.SURFACE] (default): rebuilds a compact surface shell from BlueMap's
- *    1:1 lowres tiles (~100–160 MB download for a 10,000-block diameter world).
- *  - [Config.TerrainFillSource.DETAILED_3D]: rebuilds full 3D geometry from BlueMap's 3D `.prbm`
- *    tiles (useful for smaller radii where caves/overhangs/builds matter). Uses gzip transfer and
- *    keeps only a tiny in-memory LRU instead of writing gigabytes of `.prbm` files to disk.
+ *  - [Config.TerrainFillSource.HYBRID] (default, VSS-like): full 3D `.prbm` geometry (with deep
+ *    cave filtering + surface shell) up to [HYBRID_3D_RADIUS] blocks / [HYBRID_3D_CHUNK_CAP]
+ *    chunks, and improved lowres surface horizon beyond that for gigantic worlds (~4–6 GB RocksDB).
+ *  - [Config.TerrainFillSource.DETAILED_3D]: full 3D `.prbm` everywhere in the chosen area.
+ *  - [Config.TerrainFillSource.SURFACE]: compact 1:1 lowres surface shell only.
  */
 object TerrainFill {
 
     /** Sizes offered, in blocks from you to the edge; `0` means the whole BlueMap map. */
     val RADII = listOf(500, 1000, 2000, 4000, 5000, 0)
-    var radius = 1000
+    var radius = 2000
+
+    /** Radius and chunk budget for the 3D core in [Config.TerrainFillSource.HYBRID] mode. */
+    const val HYBRID_3D_RADIUS = 5_000
+    const val HYBRID_3D_CHUNK_CAP = 400_000
 
     private const val BATCH = 4
     private const val MAX_TILE_BYTES = 32 * 1024 * 1024
     private const val CHECK_RINGS = 2
+    private const val MAX_CHECK_SAMPLES = 12
     private const val LOGGED_FAILURES = 5
-    private const val MAX_RECENT_HIRES = 16
+    private const val MAX_RECENT_HIRES = 24
     private const val MAX_DECODED_LOWRES = 16
 
     private class Job(
@@ -71,6 +80,8 @@ object TerrainFill {
     ) {
         @Volatile var cancelled = false
         @Volatile var finished = false
+        @Volatile var failed = false
+        @Volatile var progressValue = 0f
         @Volatile var message = Ui.text("skysmapexposer.fill.starting")
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
@@ -91,8 +102,28 @@ object TerrainFill {
         return current.message
     }
 
+    /** Progress snapshot for the top-of-screen Vanilla bossbar while a forced fill runs. */
+    fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+        val current = job ?: return null
+        val active = !current.finished && !current.cancelled
+        val dim = Ui.dimensionName(current.dimension) ?: current.dimension
+        val pct = (current.progressValue.coerceIn(0f, 1f) * 100).toInt()
+        val title = if (active) Ui.text("skysmapexposer.bossbar.fill", dim, pct) else current.message
+        return ProgressBossBar.Snapshot(
+            title = title,
+            fraction = current.progressValue,
+            active = active,
+            done = current.finished && !current.cancelled && !current.failed,
+            failed = current.failed,
+            endedAt = current.endedAt,
+        )
+    }
+
     fun cancel() {
-        job?.cancelled = true
+        val current = job ?: return
+        current.cancelled = true
+        current.failed = true
+        current.endedAt = System.currentTimeMillis()
     }
 
     /** Leaving the world: nothing more can be handed over. */
@@ -103,7 +134,7 @@ object TerrainFill {
         job = null
     }
 
-    private class Checked(val problem: String?, val averageBytes: Long)
+    private class Checked(val problem: String?, val averageBytes: Long, val gzipped: Boolean = true)
 
     private val checked = HashMap<String, Checked>()
     private var checkedFor: Session? = null
@@ -144,11 +175,12 @@ object TerrainFill {
         background("SkysMapExposer terrain check") {
             val answer = known[cacheKey] ?: when (source) {
                 Config.TerrainFillSource.SURFACE -> findSurfaceTiles(session, map, x, z)
-                Config.TerrainFillSource.DETAILED_3D -> findHiresTiles(session, map, x, z)
+                Config.TerrainFillSource.DETAILED_3D, Config.TerrainFillSource.HYBRID -> findHiresTiles(session, map, x, z, blocks)
             }
             val estimate = if (answer.problem != null) null else when (source) {
                 Config.TerrainFillSource.SURFACE -> estimateSurface(session, map, x, z, blocks, answer.averageBytes, chosen)
-                Config.TerrainFillSource.DETAILED_3D -> estimate3D(session, map, x, z, blocks, answer.averageBytes, chosen)
+                Config.TerrainFillSource.DETAILED_3D -> estimate3D(session, map, x, z, blocks, answer.averageBytes, answer.gzipped, chosen)
+                Config.TerrainFillSource.HYBRID -> estimateHybrid(session, map, x, z, blocks, answer.averageBytes, answer.gzipped, chosen)
             }
             minecraft.execute {
                 if (checkedFor === session) known[cacheKey] = answer
@@ -184,25 +216,51 @@ object TerrainFill {
         }
     }
 
-    private fun findHiresTiles(session: Session, map: String, x: Int, z: Int): Checked {
+    private fun findHiresTiles(session: Session, map: String, x: Int, z: Int, blocks: Int): Checked {
         val noTerrain = Checked(Ui.text("skysmapexposer.fill.bluemap_map_has_no", map), 0)
         return try {
             val layout = session.blueMap.hiresLayout(map)
-            val cx = layout.tileOf(x, layout.offsetX)
-            val cz = layout.tileOf(z, layout.offsetZ)
-            val sizes = ArrayList<Int>()
-            for (ring in 0..CHECK_RINGS) {
-                for ((dx, dz) in CoarseScan.ring(ring)) {
-                    fetchHiresCached(session, map, cx + dx, cz + dz)?.let { sizes.add(it.size) }
+            val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
+            val sampleRadius = if (blocks == 0) HYBRID_3D_RADIUS else blocks
+            val surfaceSample = lowres?.let { discoverSurfaceTiles(session.blueMap, map, it, x, z, sampleRadius) }
+            val candidates = ArrayList<Pair<Int, Int>>()
+            if (!surfaceSample.isNullOrEmpty()) {
+                val list = surfaceSample.sortedBy { (lx, lz) -> abs(lx * lowres.tileSize - x) + abs(lz * lowres.tileSize - z) }
+                val step = max(1, list.size / MAX_CHECK_SAMPLES)
+                var i = 0
+                while (i < list.size && candidates.size < MAX_CHECK_SAMPLES) {
+                    val (lx, lz) = list[i]
+                    val bx = lx * lowres.tileSize + lowres.tileSize / 2
+                    val bz = lz * lowres.tileSize + lowres.tileSize / 2
+                    candidates += layout.tileOf(bx, layout.offsetX) to layout.tileOf(bz, layout.offsetZ)
+                    i += step
                 }
-                if (sizes.isNotEmpty() && ring >= 1) break
             }
-            if (sizes.isEmpty()) noTerrain else Checked(null, sizes.average().toLong())
+            if (candidates.isEmpty()) {
+                val cx = layout.tileOf(x, layout.offsetX)
+                val cz = layout.tileOf(z, layout.offsetZ)
+                for (ring in 0..CHECK_RINGS) {
+                    for ((dx, dz) in CoarseScan.ring(ring)) candidates += (cx + dx) to (cz + dz)
+                }
+            }
+
+            val sizes = ArrayList<Int>()
+            var gzipCount = 0
+            for ((hx, hz) in candidates) {
+                val bytes = fetchHiresCached(session, map, hx, hz) ?: continue
+                sizes.add(bytes.size)
+                if (isGzip(bytes)) gzipCount++
+                if (sizes.size >= MAX_CHECK_SAMPLES) break
+            }
+            if (sizes.isEmpty()) noTerrain else Checked(null, sizes.average().toLong(), gzipped = gzipCount > 0)
         } catch (e: Exception) {
             Log.info("Terrain fill: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
             noTerrain
         }
     }
+
+    private fun isGzip(bytes: ByteArray): Boolean =
+        bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
 
     private fun estimateSurface(
         session: Session,
@@ -223,21 +281,15 @@ object TerrainFill {
         return Estimate(areaConfirmLine(blocks, download, warning))
     }
 
-    private fun estimate3D(
-        session: Session,
-        map: String,
+    private fun countHiresTiles(
+        hires: BlueMap.HiresLayout,
+        lowres: BlueMap.MapLayout?,
+        renderedTiles: Set<Pair<Int, Int>>?,
         x: Int,
         z: Int,
         blocks: Int,
-        averageBytes: Long,
-        chosen: List<String>,
-    ): Estimate {
-        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
-        val hires = runCatching { session.blueMap.hiresLayout(map) }.getOrNull()
-            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
-        val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
-        val renderedTiles = lowres?.let { discoverSurfaceTiles(session.blueMap, map, it, x, z, blocks) }
-        val count = if (renderedTiles != null) {
+    ): Int {
+        if (lowres != null && renderedTiles != null) {
             val coveredHires = HashSet<Pair<Int, Int>>()
             val minBx = if (blocks == 0) Int.MIN_VALUE else x - blocks
             val maxBx = if (blocks == 0) Int.MAX_VALUE else x + blocks
@@ -255,14 +307,65 @@ object TerrainFill {
                     }
                 }
             }
-            coveredHires.size
-        } else {
-            val span = if (blocks == 0) 5000 else blocks
-            val nx = hires.tileOf(x + span, hires.offsetX) - hires.tileOf(x - span, hires.offsetX) + 1
-            val nz = hires.tileOf(z + span, hires.offsetZ) - hires.tileOf(z - span, hires.offsetZ) + 1
-            nx * nz
+            return coveredHires.size
         }
-        val download = Ui.text("skysmapexposer.fill.about_tiles", count, SharedTerrain.size(count * averageBytes))
+        val span = if (blocks == 0) HYBRID_3D_RADIUS else blocks
+        val nx = hires.tileOf(x + span, hires.offsetX) - hires.tileOf(x - span, hires.offsetX) + 1
+        val nz = hires.tileOf(z + span, hires.offsetZ) - hires.tileOf(z - span, hires.offsetZ) + 1
+        return nx * nz
+    }
+
+    private fun estimate3D(
+        session: Session,
+        map: String,
+        x: Int,
+        z: Int,
+        blocks: Int,
+        averageBytes: Long,
+        gzipped: Boolean,
+        chosen: List<String>,
+    ): Estimate {
+        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
+        val hires = runCatching { session.blueMap.hiresLayout(map) }.getOrNull()
+            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
+        val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
+        val renderedTiles = lowres?.let { discoverSurfaceTiles(session.blueMap, map, it, x, z, blocks) }
+        val count = countHiresTiles(hires, lowres, renderedTiles, x, z, blocks)
+        val gzipNote = if (gzipped) "" else Ui.text("skysmapexposer.fill.uncompressed_note")
+        val download = Ui.text("skysmapexposer.fill.about_tiles", count, SharedTerrain.size(count * averageBytes)) + gzipNote
+        return Estimate(areaConfirmLine(blocks, download, warning))
+    }
+
+    private fun estimateHybrid(
+        session: Session,
+        map: String,
+        x: Int,
+        z: Int,
+        blocks: Int,
+        averageHiresBytes: Long,
+        gzipped: Boolean,
+        chosen: List<String>,
+    ): Estimate {
+        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
+        val hires = runCatching { session.blueMap.hiresLayout(map) }.getOrNull()
+            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
+        val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
+        val rendered = lowres?.let { discoverSurfaceTiles(session.blueMap, map, it, x, z, blocks) }
+        val radius3d = if (blocks == 0) HYBRID_3D_RADIUS else minOf(blocks, HYBRID_3D_RADIUS)
+        val raw3dCount = countHiresTiles(hires, lowres, rendered, x, z, radius3d)
+        val max3dTiles = HYBRID_3D_CHUNK_CAP / 4
+        val count3d = raw3dCount.coerceAtMost(max3dTiles)
+        val surfaceAvg = findSurfaceTiles(session, map, x, z).averageBytes.coerceAtLeast(32_000L)
+        val surfaceCount = if (rendered != null && (blocks == 0 || blocks > HYBRID_3D_RADIUS)) {
+            rendered.count { (lx, lz) ->
+                val cx = lx * lowres.tileSize + lowres.tileSize / 2
+                val cz = lz * lowres.tileSize + lowres.tileSize / 2
+                abs(cx - x) > HYBRID_3D_RADIUS || abs(cz - z) > HYBRID_3D_RADIUS
+            }
+        } else 0
+        val totalBytes = count3d * averageHiresBytes + surfaceCount * surfaceAvg
+        val gzipNote = if (gzipped) "" else Ui.text("skysmapexposer.fill.uncompressed_note")
+        val download = Ui.text("skysmapexposer.fill.about_hybrid_tiles", count3d, surfaceCount, SharedTerrain.size(totalBytes)) + gzipNote
         return Estimate(areaConfirmLine(blocks, download, warning))
     }
 
@@ -335,7 +438,7 @@ object TerrainFill {
         if (targets.isEmpty()) return Ui.text("skysmapexposer.fill.nothing_fill", notes.joinToString("; "))
 
         val source = Config.terrainFillSource
-        val textureBlocks = if (source == Config.TerrainFillSource.DETAILED_3D) TextureBlocks.build(minecraft) else null
+        val textureBlocks = if (source != Config.TerrainFillSource.SURFACE) TextureBlocks.build(minecraft) else null
         val vanillaColors = VanillaBlockColors.build(minecraft)
         val radiusChunks = if (radius == 0) 0 else max(1, radius / 16)
         val started = Job(
@@ -355,20 +458,24 @@ object TerrainFill {
         val blueMap = BlueMap(job.session.server.url)
         val downloads = Executors.newFixedThreadPool(2, daemonThreads("SkysMapExposer terrain tiles"))
         try {
-            if (job.source == Config.TerrainFillSource.SURFACE) {
-                workSurface(job, blueMap, downloads)
-            } else {
-                workDetailed3D(job, blueMap, downloads)
+            when (job.source) {
+                Config.TerrainFillSource.SURFACE -> workSurface(job, blueMap, downloads)
+                Config.TerrainFillSource.DETAILED_3D -> workDetailed3D(job, blueMap, downloads)
+                Config.TerrainFillSource.HYBRID -> workHybrid(job, blueMap, downloads)
             }
+            if (!job.cancelled) job.progressValue = 1f
         } catch (e: Exception) {
             if (job.cancelled) {
+                job.failed = true
                 job.message = Ui.text("skysmapexposer.fill.stopped_summary", summary(job))
                 Log.info("Terrain fill stopped on leaving: {}", summary(job))
             } else {
+                job.failed = true
                 job.message = Ui.text("skysmapexposer.fill.failed", e.message ?: e.javaClass.simpleName)
                 Log.error("Terrain fill failed", e)
             }
         } finally {
+            job.session.voxySyncIndex.save()
             job.progress.active.forEach { runCatching { it.afterBatch() } }
             downloads.shutdownNow()
             blueMap.close()
@@ -377,10 +484,113 @@ object TerrainFill {
         }
     }
 
-    private fun workSurface(job: Job, blueMap: BlueMap, downloads: java.util.concurrent.ExecutorService) {
+    private class Counts(var built: Int = 0, var empty: Int = 0, var asked: Int = 0, var found: Int = 0)
+
+    private fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
+
+    private fun collectPieceChunks(
+        piece: Pair<Int, Int>,
+        job: Job,
+        upgradeSurfaceTo3d: Boolean,
+        chunks: ArrayList<ChunkPos>,
+        wanted: HashMap<ChunkPos, List<FillTarget>>,
+        oldMax: HashMap<ChunkPos, Int>,
+    ) {
+        val r = job.radiusChunks
+        val c = job.centre
+        val minSectionY = Math.floorDiv(job.minY, 16)
+        val progress = job.progress
+        val index = job.session.voxySyncIndex
+        val visits = job.session.visits
+        val voxyOnly = progress.active.singleOrNull() as? VoxyTarget
+
+        if (voxyOnly != null) {
+            for (sz in piece.second * 2 until piece.second * 2 + 2) {
+                for (sx in piece.first * 2 until piece.first * 2 + 2) {
+                    val mask = progress.use(voxyOnly, nowIn()) { voxyOnly.wantsSectionColumn(sx, sz) } ?: continue
+                    for (dz in 0..1) for (dx in 0..1) {
+                        val cx = sx * 2 + dx
+                        val cz = sz * 2 + dz
+                        if (r > 0 && (abs(cx - c.x()) > r || abs(cz - c.z()) > r)) continue
+                        val pos = ChunkPos(cx, cz)
+                        val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
+                        if (emptyInVoxy) {
+                            chunks += pos
+                            wanted[pos] = listOf(voxyOnly)
+                        } else if (upgradeSurfaceTo3d && visits.lastSeen(job.dimension, cx, cz) == 0) {
+                            val synced = index.get(job.dimension, cx, cz)
+                            if (synced > 0 && !VoxySyncIndex.isHires3d(synced)) {
+                                oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
+                                chunks += pos
+                                wanted[pos] = listOf(voxyOnly)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
+            for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
+                if (r > 0 && (abs(x - c.x()) > r || abs(z - c.z()) > r)) continue
+                val pos = ChunkPos(x, z)
+                val wanting = ArrayList<FillTarget>(progress.active.size)
+                for (target in progress.active.toList()) {
+                    if (target is VoxyTarget && upgradeSurfaceTo3d && visits.lastSeen(job.dimension, x, z) == 0) {
+                        val synced = index.get(job.dimension, x, z)
+                        if (synced > 0 && !VoxySyncIndex.isHires3d(synced)) {
+                            oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
+                            wanting += target
+                            continue
+                        }
+                    }
+                    if (progress.use(target, nowIn()) { target.wants(pos) } == true) wanting += target
+                }
+                if (wanting.isNotEmpty()) {
+                    chunks += pos
+                    wanted[pos] = wanting
+                }
+            }
+        }
+    }
+
+    private fun deliverChunks(
+        job: Job,
+        done: List<BuiltChunk>,
+        wanted: Map<ChunkPos, List<FillTarget>>,
+        oldMax: Map<ChunkPos, Int>,
+        emptySection: LevelChunkSection,
+        is3d: Boolean,
+        hashForChunk: (ChunkPos) -> Int,
+    ) {
+        val progress = job.progress
+        for (chunk in done) {
+            val clearAbove = oldMax[chunk.pos]
+            for (target in wanted[chunk.pos].orEmpty()) {
+                val ok = if (target is VoxyTarget) {
+                    progress.use(target, nowIn()) {
+                        target.accept(chunk, clearAbove, emptySection)
+                        job.session.voxySyncIndex.put(
+                            job.dimension,
+                            chunk.pos.x(),
+                            chunk.pos.z(),
+                            hashForChunk(chunk.pos),
+                            chunk.maxOccupiedSection,
+                            hires3d = is3d,
+                        )
+                    }
+                } else {
+                    progress.use(target, nowIn()) { target.accept(chunk) }
+                }
+                if (ok != null) job.sent.merge(target.name, 1, Int::plus)
+            }
+        }
+    }
+
+    private fun workSurface(job: Job, blueMap: BlueMap, downloads: ExecutorService) {
         job.message = Ui.text("skysmapexposer.fill.asking_bluemap_about_its")
         val layout = blueMap.layout(job.map)
-        val tileSize = layout.tileSize
         val c = job.centre
         val r = job.radiusChunks
         val renderedTiles = discoverSurfaceTiles(blueMap, job.map, layout, c.minBlockX + 8, c.minBlockZ + 8, if (r == 0) 0 else r * 16)
@@ -388,11 +598,180 @@ object TerrainFill {
             job.message = Ui.text("skysmapexposer.fill.nothing_build_bluemap_surface", job.map, job.targets.joinToString(", ") { it.name })
             return
         }
+        val pieces = buildPiecesFromTiles(renderedTiles, layout.tileSize, c, r)
+        val counts = Counts()
+        runSurfacePieces(job, blueMap, downloads, layout, renderedTiles, pieces, 0, pieces.size, counts)
+        finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = false)
+    }
 
-        val pieces = buildPiecesFromTiles(renderedTiles, tileSize, c, r)
+    private fun workDetailed3D(job: Job, blueMap: BlueMap, downloads: ExecutorService) {
+        job.message = Ui.text("skysmapexposer.fill.asking_bluemap_about_its")
+        val hiresLayout = blueMap.hiresLayout(job.map)
+        val lowres = runCatching { blueMap.layout(job.map) }.getOrNull()
+        val c = job.centre
+        val r = job.radiusChunks
+        val pieces = if (lowres != null) {
+            val rendered = discoverSurfaceTiles(blueMap, job.map, lowres, c.minBlockX + 8, c.minBlockZ + 8, if (r == 0) 0 else r * 16)
+            buildPiecesFromTiles(rendered, lowres.tileSize, c, r)
+        } else {
+            val effectiveR = if (r == 0) HYBRID_3D_RADIUS / 16 else r
+            val list = ArrayList<Pair<Int, Int>>()
+            for (bx in Math.floorDiv(c.x() - effectiveR, BATCH)..Math.floorDiv(c.x() + effectiveR, BATCH)) {
+                for (bz in Math.floorDiv(c.z() - effectiveR, BATCH)..Math.floorDiv(c.z() + effectiveR, BATCH)) list += bx to bz
+            }
+            list.sortBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
+            list
+        }
+        val counts = Counts()
+        run3dPieces(job, blueMap, downloads, hiresLayout, pieces, 0, pieces.size, counts)
+        finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = true)
+    }
+
+    private fun workHybrid(job: Job, blueMap: BlueMap, downloads: ExecutorService) {
+        job.message = Ui.text("skysmapexposer.fill.asking_bluemap_about_its")
+        val hiresLayout = runCatching { blueMap.hiresLayout(job.map) }.getOrNull()
+        val lowresLayout = runCatching { blueMap.layout(job.map) }.getOrNull()
+        if (hiresLayout == null) {
+            if (lowresLayout != null) {
+                workSurface(job, blueMap, downloads)
+                return
+            }
+            throw IOException(Ui.text("skysmapexposer.fill.bluemap_map_has_no", job.map))
+        }
+        if (lowresLayout == null) {
+            workDetailed3D(job, blueMap, downloads)
+            return
+        }
+
+        val c = job.centre
+        val r = job.radiusChunks
+        val renderedTiles = discoverSurfaceTiles(blueMap, job.map, lowresLayout, c.minBlockX + 8, c.minBlockZ + 8, if (r == 0) 0 else r * 16)
+        if (renderedTiles.isEmpty()) {
+            job.message = Ui.text("skysmapexposer.fill.nothing_build_bluemap_surface", job.map, job.targets.joinToString(", ") { it.name })
+            return
+        }
+        val allPieces = buildPiecesFromTiles(renderedTiles, lowresLayout.tileSize, c, r)
+        val radius3dChunks = HYBRID_3D_RADIUS / 16
+        val max3dPieces = HYBRID_3D_CHUNK_CAP / (BATCH * BATCH)
+        val pieces3d = ArrayList<Pair<Int, Int>>()
+        val piecesSurface = ArrayList<Pair<Int, Int>>()
+        for (piece in allPieces) {
+            val midCx = piece.first * BATCH + BATCH / 2
+            val midCz = piece.second * BATCH + BATCH / 2
+            val in3dRadius = abs(midCx - c.x()) <= radius3dChunks && abs(midCz - c.z()) <= radius3dChunks
+            if (in3dRadius && pieces3d.size < max3dPieces) pieces3d += piece
+            else piecesSurface += piece
+        }
+
+        val counts = Counts()
+        val total = pieces3d.size + piecesSurface.size
+        if (pieces3d.isNotEmpty()) {
+            run3dPieces(job, blueMap, downloads, hiresLayout, pieces3d, 0, total, counts)
+        }
+        if (!job.cancelled && job.progress.active.isNotEmpty() && piecesSurface.isNotEmpty()) {
+            runSurfacePieces(job, blueMap, downloads, lowresLayout, renderedTiles, piecesSurface, pieces3d.size, total, counts)
+        }
+        finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = pieces3d.isNotEmpty())
+    }
+
+    private fun run3dPieces(
+        job: Job,
+        blueMap: BlueMap,
+        downloads: ExecutorService,
+        layout: BlueMap.HiresLayout,
+        pieces: List<Pair<Int, Int>>,
+        offset: Int,
+        totalPieces: Int,
+        counts: Counts,
+    ) {
+        val textures = blueMap.textures(job.map)
+        val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
+        val rebuilder = ChunkRebuilder(job.textureBlocks!!, biomes, job.factory, job.minY, job.height, filterDeepCaves = true)
+        val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+        val progress = job.progress
+
+        for ((idx, piece) in pieces.withIndex()) {
+            if (job.cancelled || progress.active.isEmpty()) break
+            val step = offset + idx
+            job.progressValue = step.toFloat() / max(1, totalPieces)
+            val chunks = ArrayList<ChunkPos>(BATCH * BATCH)
+            val wanted = HashMap<ChunkPos, List<FillTarget>>()
+            val oldMax = HashMap<ChunkPos, Int>()
+            collectPieceChunks(piece, job, upgradeSurfaceTo3d = true, chunks, wanted, oldMax)
+            job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", step * 100 / max(1, totalPieces), summary(job))
+            if (chunks.isEmpty()) continue
+
+            val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
+            val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
+            val tileHashes = HashMap<Pair<Int, Int>, Int>()
+            val fetches = ArrayList<Future<Pair<Pair<Int, Int>, Pair<ChunkRebuilder.Tile, Int>>?>>()
+            for (tx in layout.tileOf(minX, layout.offsetX)..layout.tileOf(maxX, layout.offsetX)) {
+                for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) {
+                    fetches += downloads.submit<Pair<Pair<Int, Int>, Pair<ChunkRebuilder.Tile, Int>>?> {
+                        val key = hiresCacheKey(job.map, tx, tz)
+                        val bytes = synchronized(recentHires) { recentHires[key] } ?: (blueMap.hiresTile(job.map, tx, tz) ?: return@submit null).also {
+                            synchronized(recentHires) { recentHires[key] = it }
+                        }
+                        val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
+                        val hash = VoxySyncIndex.bytesHash24(bytes)
+                        (tx to tz) to (ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ) to hash)
+                    }
+                }
+            }
+            val failed = ArrayList<String>()
+            val tiles = fetches.mapNotNull { fetch ->
+                if (job.cancelled) return@mapNotNull null
+                try {
+                    fetch.get(2, TimeUnit.MINUTES)?.let { (coord, pair) ->
+                        tileHashes[coord] = pair.second
+                        pair.first
+                    }
+                } catch (e: Exception) {
+                    fetch.cancel(true)
+                    val cause = (e as? ExecutionException)?.cause ?: e
+                    failed.add(cause.toString())
+                    if (progress.unreadable + failed.size <= LOGGED_FAILURES) Log.warn("Terrain fill: skipped a BlueMap 3D tile: {}", cause.toString())
+                    null
+                }
+            }
+            if (job.cancelled) break
+            counts.asked += fetches.size
+            counts.found += tiles.size
+            progress.batch(fetches.size, failed)
+            if (progress.hopeless) {
+                throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
+            }
+
+            val done = rebuilder.build(chunks, tiles, textures)
+            counts.empty += chunks.size - done.size
+            deliverChunks(job, done, wanted, oldMax, emptySection, is3d = true) { pos ->
+                val hx = layout.tileOf(pos.minBlockX + 8, layout.offsetX)
+                val hz = layout.tileOf(pos.minBlockZ + 8, layout.offsetZ)
+                tileHashes[hx to hz] ?: 1
+            }
+            counts.built += done.size
+            progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
+            while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+        }
+    }
+
+    private fun runSurfacePieces(
+        job: Job,
+        blueMap: BlueMap,
+        downloads: ExecutorService,
+        layout: BlueMap.MapLayout,
+        renderedTiles: Set<Pair<Int, Int>>,
+        pieces: List<Pair<Int, Int>>,
+        offset: Int,
+        totalPieces: Int,
+        counts: Counts,
+    ) {
+        val tileSize = layout.tileSize
         val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
         val guide = if (Config.guessBiomes) BiomeGuide.forDimension(job.dimension) else null
         val builder = SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
+        val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+        val progress = job.progress
 
         val tileCache = lruMap<Pair<Int, Int>, BlueMapPicture.Tile?>(MAX_DECODED_LOWRES)
         val lowresSource = LowresSource(tileSize, hasSea = job.dimension == Config.OVERWORLD) { tx, tz ->
@@ -406,45 +785,15 @@ object TerrainFill {
             decoded
         }
 
-        val progress = job.progress
-        fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
-
-        var built = 0
-        var empty = 0
-        var asked = 0
-        var found = 0
-        for ((index, piece) in pieces.withIndex()) {
+        for ((idx, piece) in pieces.withIndex()) {
             if (job.cancelled || progress.active.isEmpty()) break
+            val step = offset + idx
+            job.progressValue = step.toFloat() / max(1, totalPieces)
             val chunks = ArrayList<ChunkPos>(BATCH * BATCH)
             val wanted = HashMap<ChunkPos, List<FillTarget>>()
-            val voxyOnly = progress.active.singleOrNull() as? VoxyTarget
-            if (voxyOnly != null) {
-                for (sz in piece.second * 2 until piece.second * 2 + 2) {
-                    for (sx in piece.first * 2 until piece.first * 2 + 2) {
-                        val mask = progress.use(voxyOnly, nowIn()) { voxyOnly.wantsSectionColumn(sx, sz) } ?: continue
-                        if (mask == 0) continue
-                        for (dz in 0..1) for (dx in 0..1) {
-                            if ((mask and (1 shl ((dz shl 1) or dx))) == 0) continue
-                            val cx = sx * 2 + dx
-                            val cz = sz * 2 + dz
-                            if (r > 0 && (abs(cx - c.x()) > r || abs(cz - c.z()) > r)) continue
-                            val pos = ChunkPos(cx, cz)
-                            chunks += pos
-                            wanted[pos] = listOf(voxyOnly)
-                        }
-                    }
-                }
-            } else {
-                for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
-                    for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
-                        if (r > 0 && (abs(x - c.x()) > r || abs(z - c.z()) > r)) continue
-                        val pos = ChunkPos(x, z)
-                        val wanting = progress.active.toList().filter { target -> progress.use(target, nowIn()) { target.wants(pos) } == true }
-                        if (wanting.isNotEmpty()) { chunks += pos; wanted[pos] = wanting }
-                    }
-                }
-            }
-            job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", index * 100 / pieces.size, summary(job))
+            val oldMax = HashMap<ChunkPos, Int>()
+            collectPieceChunks(piece, job, upgradeSurfaceTo3d = false, chunks, wanted, oldMax)
+            job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", step * 100 / max(1, totalPieces), summary(job))
             if (chunks.isEmpty()) continue
 
             val minX = chunks.minOf { it.minBlockX } - 1
@@ -465,7 +814,7 @@ object TerrainFill {
                 try {
                     val decoded = fetch.get(2, TimeUnit.MINUTES)
                     synchronized(tileCache) { tileCache[key] = decoded }
-                    if (decoded != null) found++
+                    if (decoded != null) counts.found++
                 } catch (e: Exception) {
                     fetch.cancel(true)
                     val cause = (e as? ExecutionException)?.cause ?: e
@@ -474,124 +823,30 @@ object TerrainFill {
                 }
             }
             if (job.cancelled) break
-            asked += fetches.size
+            counts.asked += fetches.size
             progress.batch(fetches.size, failed)
             if (progress.hopeless) {
                 throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
             }
 
             val done = builder.build(chunks, lowresSource)
-            empty += chunks.size - done.size
-            for (chunk in done) {
-                for (target in wanted[chunk.pos].orEmpty()) {
-                    if (progress.use(target, nowIn()) { target.accept(chunk) } != null) job.sent.merge(target.name, 1, Int::plus)
-                }
+            counts.empty += chunks.size - done.size
+            deliverChunks(job, done, wanted, oldMax, emptySection, is3d = false) { pos ->
+                val tx = Math.floorDiv(pos.minBlockX + 8, tileSize)
+                val tz = Math.floorDiv(pos.minBlockZ + 8, tileSize)
+                val tile = synchronized(tileCache) { tileCache[tx to tz] }
+                if (tile != null) VoxySyncIndex.chunkHash24(tile, pos.x(), pos.z()) else 1
             }
-            built += done.size
+            counts.built += done.size
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
             while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
         }
-
-        finishMessage(job, built, empty, asked, found, is3d = false)
-    }
-
-    private fun workDetailed3D(job: Job, blueMap: BlueMap, downloads: java.util.concurrent.ExecutorService) {
-        job.message = Ui.text("skysmapexposer.fill.asking_bluemap_about_its")
-        val layout = blueMap.hiresLayout(job.map)
-        val textures = blueMap.textures(job.map)
-        val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
-        val rebuilder = ChunkRebuilder(job.textureBlocks!!, biomes, job.factory, job.minY, job.height)
-        val progress = job.progress
-        fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
-
-        val c = job.centre
-        val r = job.radiusChunks
-        val lowres = runCatching { blueMap.layout(job.map) }.getOrNull()
-        val pieces = if (lowres != null) {
-            val rendered = discoverSurfaceTiles(blueMap, job.map, lowres, c.minBlockX + 8, c.minBlockZ + 8, if (r == 0) 0 else r * 16)
-            buildPiecesFromTiles(rendered, lowres.tileSize, c, r)
-        } else {
-            val effectiveR = if (r == 0) 5000 / 16 else r
-            val list = ArrayList<Pair<Int, Int>>()
-            for (bx in Math.floorDiv(c.x() - effectiveR, BATCH)..Math.floorDiv(c.x() + effectiveR, BATCH)) {
-                for (bz in Math.floorDiv(c.z() - effectiveR, BATCH)..Math.floorDiv(c.z() + effectiveR, BATCH)) list += bx to bz
-            }
-            list.sortBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
-            list
-        }
-
-        var built = 0
-        var empty = 0
-        var asked = 0
-        var found = 0
-        for ((index, piece) in pieces.withIndex()) {
-            if (job.cancelled || progress.active.isEmpty()) break
-            val chunks = ArrayList<ChunkPos>()
-            val wanted = HashMap<ChunkPos, List<FillTarget>>()
-            for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
-                for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
-                    if (r > 0 && (abs(x - c.x()) > r || abs(z - c.z()) > r)) continue
-                    val pos = ChunkPos(x, z)
-                    val wanting = progress.active.toList().filter { target -> progress.use(target, nowIn()) { target.wants(pos) } == true }
-                    if (wanting.isNotEmpty()) { chunks += pos; wanted[pos] = wanting }
-                }
-            }
-            job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", index * 100 / max(1, pieces.size), summary(job))
-            if (chunks.isEmpty()) continue
-
-            val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
-            val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
-            val fetches = ArrayList<Future<ChunkRebuilder.Tile?>>()
-            for (tx in layout.tileOf(minX, layout.offsetX)..layout.tileOf(maxX, layout.offsetX)) {
-                for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) {
-                    fetches += downloads.submit<ChunkRebuilder.Tile?> {
-                        val key = hiresCacheKey(job.map, tx, tz)
-                        val bytes = synchronized(recentHires) { recentHires[key] } ?: (blueMap.hiresTile(job.map, tx, tz) ?: return@submit null).also {
-                            synchronized(recentHires) { recentHires[key] = it }
-                        }
-                        val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
-                        ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ)
-                    }
-                }
-            }
-            val failed = ArrayList<String>()
-            val tiles = fetches.mapNotNull { fetch ->
-                if (job.cancelled) return@mapNotNull null
-                try {
-                    fetch.get(2, TimeUnit.MINUTES)
-                } catch (e: Exception) {
-                    fetch.cancel(true)
-                    val cause = (e as? ExecutionException)?.cause ?: e
-                    failed.add(cause.toString())
-                    if (progress.unreadable + failed.size <= LOGGED_FAILURES) Log.warn("Terrain fill: skipped a BlueMap 3D tile: {}", cause.toString())
-                    null
-                }
-            }
-            if (job.cancelled) break
-            asked += fetches.size
-            found += tiles.size
-            progress.batch(fetches.size, failed)
-            if (progress.hopeless) {
-                throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
-            }
-
-            val done = rebuilder.build(chunks, tiles, textures)
-            empty += chunks.size - done.size
-            for (chunk in done) {
-                for (target in wanted[chunk.pos].orEmpty()) {
-                    if (progress.use(target, nowIn()) { target.accept(chunk) } != null) job.sent.merge(target.name, 1, Int::plus)
-                }
-            }
-            built += done.size
-            progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-            while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
-        }
-        finishMessage(job, built, empty, asked, found, is3d = true)
     }
 
     private fun finishMessage(job: Job, built: Int, empty: Int, asked: Int, found: Int, is3d: Boolean) {
         val progress = job.progress
         job.message = if (!job.cancelled && progress.active.isEmpty()) {
+            job.failed = true
             Ui.text("skysmapexposer.fill.stopped_no_mod_can", summary(job), progress.afterword())
         } else if (!job.cancelled && asked > 0 && found == 0 && progress.unreadable == 0) {
             val key = if (is3d) "skysmapexposer.fill.nothing_build_bluemap_map" else "skysmapexposer.fill.nothing_build_bluemap_surface"

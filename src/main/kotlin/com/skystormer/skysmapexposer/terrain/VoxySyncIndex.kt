@@ -9,12 +9,13 @@ import java.util.concurrent.Executor
 
 /**
  * Compact per-dimension index of chunks synced into Voxy from BlueMap, storing a 24-bit surface
- * content hash and the highest occupied section offset per chunk (4 bytes per chunk in memory).
+ * or 3D-tile content hash, quality flag (Surface vs 3D PRBM), and highest occupied section offset
+ * per chunk (4 bytes per chunk in memory).
  *
  * Entries in memory:
  *  - `0`: unknown / not synced yet;
  *  - `-1` ([EXTERNAL]): Voxy already holds real/external terrain here (kept in memory only, never saved);
- *  - `> 0`: synced from BlueMap (`bit 30` set, bits `24..29` = max occupied section offset, bits `0..23` = hash).
+ *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
  */
 class VoxySyncIndex(private val folder: Path, private val io: Executor) {
 
@@ -35,8 +36,8 @@ class VoxySyncIndex(private val folder: Path, private val io: Executor) {
     }
 
     @Synchronized
-    fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int) {
-        val packed = pack(hash24, maxSectionOffset)
+    fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false) {
+        val packed = pack(hash24, maxSectionOffset, hires3d)
         val map = entriesIn(dimension)
         if (map.put(chunkKey(chunkX, chunkZ), packed) != packed) changed.add(dimension)
     }
@@ -52,6 +53,14 @@ class VoxySyncIndex(private val folder: Path, private val io: Executor) {
         var total = 0
         val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
         while (iter.hasNext()) if (iter.next().intValue > 0) total++
+        return total
+    }
+
+    @Synchronized
+    fun countHires3d(dimension: String): Int {
+        var total = 0
+        val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
+        while (iter.hasNext()) if (isHires3d(iter.next().intValue)) total++
         return total
     }
 
@@ -132,13 +141,28 @@ class VoxySyncIndex(private val folder: Path, private val io: Executor) {
         private const val MAGIC = 0x56585331 // "VXS1"
         private const val EXTERNAL = -1
         private const val SYNCED_BIT = 1 shl 30
+        private const val HIRES_BIT = 1 shl 29
 
-        fun pack(hash24: Int, maxSectionOffset: Int): Int =
-            SYNCED_BIT or ((maxSectionOffset.coerceIn(0, 63)) shl 24) or (hash24 and 0xFFFFFF)
+        fun pack(hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false): Int =
+            SYNCED_BIT or
+                (if (hires3d) HIRES_BIT else 0) or
+                ((maxSectionOffset.coerceIn(0, 31)) shl 24) or
+                (hash24 and 0xFFFFFF)
 
         fun hashOf(packed: Int): Int = packed and 0xFFFFFF
 
-        fun maxSectionOffsetOf(packed: Int): Int = (packed ushr 24) and 0x3F
+        fun maxSectionOffsetOf(packed: Int): Int = (packed ushr 24) and 0x1F
+
+        fun isHires3d(packed: Int): Boolean = packed > 0 && (packed and HIRES_BIT) != 0
+
+        /** Fast 24-bit FNV-1a hash of a `.prbm` payload (or any raw tile byte array). */
+        fun bytesHash24(bytes: ByteArray): Int {
+            var hash = 0x811C9DC5.toInt()
+            for (b in bytes) {
+                hash = (hash xor (b.toInt() and 0xFF)) * 0x01000193
+            }
+            return (hash xor (hash ushr 24)) and 0xFFFFFF
+        }
 
         /** Fast 24-bit FNV-1a surface hash of chunk ([chunkX], [chunkZ]) inside [tile]. */
         fun chunkHash24(tile: BlueMapPicture.Tile, chunkX: Int, chunkZ: Int): Int {

@@ -226,6 +226,31 @@ open class RegionJob<T>(
         /** The last job started in either map, for `/mapexposer skipped`; null after leaving a server. */
         @Volatile
         var last: RegionJob<*>? = null
+
+        fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+            val current = last ?: return null
+            val active = !current.cancelled && current.endedAt == 0L
+            val fraction = when {
+                !active && !current.cancelled -> 1f
+                current.finding || current.total <= 0 -> 0f
+                else -> current.done.get().toFloat() / current.total
+            }
+            val pct = (fraction.coerceIn(0f, 1f) * 100).toInt()
+            val title = when {
+                current.cancelled -> Ui.text("skysmapexposer.bossbar.region_stopped", current.title, current.name)
+                !active -> Ui.text("skysmapexposer.bossbar.region_done", current.title, current.name)
+                current.finding -> Ui.text("skysmapexposer.bossbar.region_finding", current.title, current.name)
+                else -> Ui.text("skysmapexposer.bossbar.region_progress", current.title, current.name, current.done.get(), current.total, pct)
+            }
+            return ProgressBossBar.Snapshot(
+                title = title,
+                fraction = fraction,
+                active = active,
+                done = !active && !current.cancelled,
+                failed = current.cancelled,
+                endedAt = current.endedAt,
+            )
+        }
     }
 }
 

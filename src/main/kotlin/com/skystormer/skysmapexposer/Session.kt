@@ -35,7 +35,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     private val liveTiles = BlueMapLiveTiles(
         blueMap, workers,
         { key -> tiles.invalidate(key); VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z) },
-        seaFloor::invalidateHires,
+        { map, x, z -> seaFloor.invalidateHires(map, x, z); VoxyLiveSync.onLiveHiresTile(map, x, z) },
     )
     val locks = Locks(folder.resolve("locks.json"), io)
 

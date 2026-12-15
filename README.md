@@ -569,7 +569,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
 | `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
-| `voxy` · `voxy on` · `voxy off` · `voxy radius <blocks>` | Shows Voxy live sync status, switches it on or off, or sets its radius |
+| `voxy` · `voxy on` · `voxy off` · `voxy radius <blocks>` · `voxy radius full` | Shows Voxy live sync status, switches it on or off, or sets its radius (or the full BlueMap) |
 
 ## Limits
 

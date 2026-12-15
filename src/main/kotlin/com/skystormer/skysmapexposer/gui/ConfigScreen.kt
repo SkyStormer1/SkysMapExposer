@@ -241,7 +241,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         }
         val halves = Columns(left, 2)
         val size = CycleButton.builder<Int>({
-            if (it == 0) Component.translatable("skysmapexposer.settings.full_map")
+            if (it == 0) Component.translatable("skysmapexposer.settings.full_bluemap")
             else Component.translatable("skysmapexposer.settings.blocks", it)
         }, TerrainFill.radius)
             .withValues(TerrainFill.RADII)
@@ -264,7 +264,10 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         if ("Voxy" in installed) {
             addRenderableWidget(toggle(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.voxy_live_sync"), Config::voxyLiveSync,
                 Ui.text("skysmapexposer.settings.voxy_live_sync_tip")))
-            val syncRadiusBtn = CycleButton.builder<Int>({ Component.translatable("skysmapexposer.settings.blocks", it) }, edits[Config::voxySyncRadius])
+            val syncRadiusBtn = CycleButton.builder<Int>({
+                if (it == 0) Component.translatable("skysmapexposer.settings.full_bluemap")
+                else Component.translatable("skysmapexposer.settings.blocks", it)
+            }, edits[Config::voxySyncRadius])
                 .withValues(Config.VOXY_SYNC_RADII)
                 .create(halves.x(1), y, halves.width(1), ROW, Component.translatable("skysmapexposer.settings.voxy_sync_radius")) { _, value ->
                     edits[Config::voxySyncRadius] = value
@@ -277,8 +280,11 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     }
 
     private fun voxySyncLine(): String =
-        VoxyLiveSync.status() ?: if (edits[Config::voxyLiveSync]) Ui.text("skysmapexposer.voxy.sync_idle", edits[Config::voxySyncRadius])
-        else Ui.text("skysmapexposer.settings.voxy_sync_off")
+        VoxyLiveSync.status() ?: if (edits[Config::voxyLiveSync]) {
+            val r = edits[Config::voxySyncRadius]
+            if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full")
+            else Ui.text("skysmapexposer.voxy.sync_idle", r)
+        } else Ui.text("skysmapexposer.settings.voxy_sync_off")
 
     private var fillStatus = ""
     private var fillWidget: MultiLineTextWidget? = null
@@ -373,7 +379,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.stop_preparing")) { MapPrep.cancel(); prepareSaid = Ui.text("skysmapexposer.settings.stopped_what_done_stays"); rebuildWidgets() }
         } else {
             button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.prepare_now"), Ui.text("skysmapexposer.settings.go_over_whole_map")) {
-                prepareSaid = session?.let { MapPrep.start(it, MapMods.adapter?.shownDimension()) } ?: ""
+                prepareSaid = session?.let { MapPrep.start(it, MapMods.adapter?.shownDimension(), manual = true) } ?: ""
                 rebuildWidgets()
             }
         }

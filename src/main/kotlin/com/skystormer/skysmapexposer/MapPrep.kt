@@ -21,8 +21,9 @@ package com.skystormer.skysmapexposer
  */
 object MapPrep {
 
-    private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean) {
+    private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean, val manual: Boolean) {
         @Volatile var cancelled = false
+        @Volatile var failed = false
         @Volatile var map = ""
         @Volatile var finding = true
         @Volatile var done = 0
@@ -69,7 +70,7 @@ object MapPrep {
     }
 
     /** Starts (again) for [session], the map of [here] first. Returns what to tell the player. */
-    fun start(session: Session, here: String?, refresh: Boolean = false): String {
+    fun start(session: Session, here: String?, refresh: Boolean = false, manual: Boolean = false): String {
         statusAt = 0L
         if (running && job?.refresh == true) return Ui.text("skysmapexposer.prep.refresh_already_running")
         if (running && !refresh) return Ui.text("skysmapexposer.prep.already_preparing")
@@ -79,7 +80,7 @@ object MapPrep {
         if (maps.isEmpty()) return Ui.text("skysmapexposer.prep.no_terrain_used")
         if (running) cancel()
         if (refresh) startedFor = session
-        val started = Job(session, maps, refresh)
+        val started = Job(session, maps, refresh, manual || refresh)
         job = started
         started.thread = background("SkysMapExposer prepare") { work(started) }
         Log.info("{} BlueMap's maps in the background: {}", if (refresh) "Refreshing" else "Preparing", maps.joinToString { "'${it.second}'" })
@@ -127,6 +128,33 @@ object MapPrep {
         return statusLine
     }
 
+    fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+        val current = job ?: return null
+        if (!current.manual) return null
+        val active = current.ended == null && !current.cancelled
+        val fraction = when {
+            !active && !current.failed && !current.cancelled -> 1f
+            current.finding || current.total <= 0 -> 0f
+            else -> current.done.toFloat() / current.total
+        }
+        val title = current.ended ?: run {
+            val head = Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map)
+            if (current.finding) Ui.text("skysmapexposer.prep.finding_tiles", head)
+            else {
+                val pct = (fraction.coerceIn(0f, 1f) * 100).toInt()
+                Ui.text("skysmapexposer.prep.tiles_progress", head, current.done, current.total, pct)
+            }
+        }
+        return ProgressBossBar.Snapshot(
+            title = title,
+            fraction = fraction,
+            active = active,
+            done = current.ended != null && !current.cancelled && !current.failed,
+            failed = current.failed || current.cancelled,
+            endedAt = current.endedAt,
+        )
+    }
+
     private fun makeStatus(): String? {
         val current = job ?: return null
         current.ended?.let { ended ->
@@ -164,11 +192,13 @@ object MapPrep {
             end(job, message)
         } catch (e: Exception) {
             if (job.cancelled) return
+            job.failed = true
             Log.warn("Map preparation stopped: {}", e.toString())
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
             end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
         } finally {
             if (job.cancelled && job.ended == null) {
+                job.failed = true
                 end(job, Ui.text(if (job.refresh) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.stopped"))
             }
         }

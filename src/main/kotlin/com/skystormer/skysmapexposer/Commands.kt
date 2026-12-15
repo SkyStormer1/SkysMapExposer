@@ -147,10 +147,14 @@ object Commands {
                         .executes(::voxyStatus)
                         .then(ClientCommands.literal("on").executes { setVoxySync(it, true) })
                         .then(ClientCommands.literal("off").executes { setVoxySync(it, false) })
-                        .then(ClientCommands.literal("radius").then(
-                            ClientCommands.argument("blocks", IntegerArgumentType.integer(Config.MIN_VOXY_SYNC_RADIUS, Config.MAX_VOXY_SYNC_RADIUS))
-                                .executes(::setVoxyRadius)
-                        ))
+                        .then(
+                            ClientCommands.literal("radius")
+                                .then(ClientCommands.literal("full").executes { setVoxyRadius(it, 0) })
+                                .then(
+                                    ClientCommands.argument("blocks", IntegerArgumentType.integer(Config.MIN_VOXY_SYNC_RADIUS, Config.MAX_VOXY_SYNC_RADIUS))
+                                        .executes { setVoxyRadius(it, IntegerArgumentType.getInteger(it, "blocks")) },
+                                ),
+                        )
                 )
         if (MapMods.adapter?.canDownload == true) root.then(DownloadOffer.command())
         if (MapMods.adapter != null) {
@@ -328,19 +332,20 @@ object Commands {
 
     private fun refreshAll(context: CommandContext<FabricClientCommandSource>): Int {
         val session = sessionOrSay(context) ?: return 0
-        return Ui.reply(context, MapPrep.start(session, MapMods.adapter?.shownDimension(), refresh = true))
+        return Ui.reply(context, MapPrep.start(session, MapMods.adapter?.shownDimension(), refresh = true, manual = true))
     }
 
     private fun prepare(context: CommandContext<FabricClientCommandSource>): Int {
         val session = sessionOrSay(context) ?: return 0
-        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.running } ?: MapPrep.start(session, MapMods.adapter?.shownDimension()))
+        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.running } ?: MapPrep.start(session, MapMods.adapter?.shownDimension(), manual = true))
     }
 
     private fun voxyStatus(context: CommandContext<FabricClientCommandSource>): Int {
+        val r = Config.voxySyncRadius
         val text = when {
             !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.not_installed")
-            !Config.voxyLiveSync -> Ui.text("skysmapexposer.voxy.sync_disabled", Config.voxySyncRadius)
-            else -> VoxyLiveSync.status() ?: Ui.text("skysmapexposer.voxy.sync_idle", Config.voxySyncRadius)
+            !Config.voxyLiveSync -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
+            else -> VoxyLiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
@@ -349,16 +354,22 @@ object Commands {
         Config.voxyLiveSync = on
         Config.save()
         if (!on) VoxyLiveSync.forget()
+        val r = Config.voxySyncRadius
         return Ui.reply(
             context,
-            if (on) Ui.text("skysmapexposer.voxy.sync_turned_on", Config.voxySyncRadius)
-            else Ui.text("skysmapexposer.voxy.sync_turned_off"),
+            if (!on) Ui.text("skysmapexposer.voxy.sync_turned_off")
+            else if (r == 0) Ui.text("skysmapexposer.voxy.sync_turned_on_full")
+            else Ui.text("skysmapexposer.voxy.sync_turned_on", r),
         )
     }
 
-    private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>): Int {
-        Config.voxySyncRadius = IntegerArgumentType.getInteger(context, "blocks")
+    private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>, radiusBlocks: Int): Int {
+        Config.voxySyncRadius = radiusBlocks
         Config.save()
-        return Ui.reply(context, Ui.text("skysmapexposer.voxy.sync_radius_set", Config.voxySyncRadius))
+        return Ui.reply(
+            context,
+            if (radiusBlocks == 0) Ui.text("skysmapexposer.voxy.sync_radius_full")
+            else Ui.text("skysmapexposer.voxy.sync_radius_set", radiusBlocks),
+        )
     }
 }

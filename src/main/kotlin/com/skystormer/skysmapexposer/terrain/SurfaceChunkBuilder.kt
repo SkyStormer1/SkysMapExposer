@@ -33,6 +33,7 @@ object SurfaceColumnMath {
 
     const val DEFAULT_SHELL_THICKNESS = 3
     const val DEFAULT_BED_THICKNESS = 2
+    const val MAX_LEAF_THICKNESS = 3
 
     /**
      * Lowest Y to fill under a land surface block at [topY] so flat terrain stays a thin
@@ -55,6 +56,10 @@ object SurfaceColumnMath {
     /** Lowest Y to fill under a water bed block at [bedY]. */
     fun waterBottom(bedY: Int, minY: Int, bedThickness: Int = DEFAULT_BED_THICKNESS): Int =
         (bedY - bedThickness + 1).coerceAtLeast(minY)
+
+    /** Lowest Y to fill for a tree canopy so leaves don't turn into solid pillars down to the ground. */
+    fun leafBottom(topY: Int, minY: Int, maxThickness: Int = MAX_LEAF_THICKNESS): Int =
+        (topY - maxThickness + 1).coerceAtLeast(minY)
 
     /** Section indices (`0 until sectionCount`) covering [[minBlockY]..[maxBlockY]]. */
     fun occupiedSectionRange(minSectionY: Int, sectionCount: Int, minBlockY: Int, maxBlockY: Int): IntRange {
@@ -208,6 +213,23 @@ class SurfaceChunkBuilder(
                 for (y in bedY + 1..topY) states[index(x, y, z)] = waterState
                 if (bottomY < minPlacedY) minPlacedY = bottomY
                 if (topY > maxPlacedY) maxPlacedY = topY
+            } else if (pixel.state.`is`(BlockTags.LEAVES)) {
+                val nY = neighborHeight(wx, wz - 1, topY)
+                val sY = neighborHeight(wx, wz + 1, topY)
+                val eY = neighborHeight(wx + 1, wz, topY)
+                val wY = neighborHeight(wx - 1, wz, topY)
+                val minNeighbor = minOf(nY, sY, eY, wY)
+                val canopyBottom = SurfaceColumnMath.leafBottom(topY, minY)
+                for (y in canopyBottom..topY) states[index(x, y, z)] = pixel.state
+                if (canopyBottom < minPlacedY) minPlacedY = canopyBottom
+                if (topY > maxPlacedY) maxPlacedY = topY
+                if (minNeighbor < canopyBottom) {
+                    val groundTop = (minNeighbor).coerceIn(minY, canopyBottom - 1)
+                    val groundBottom = (groundTop - 1).coerceAtLeast(minY)
+                    states[index(x, groundTop, z)] = Blocks.GRASS_BLOCK.defaultBlockState()
+                    if (groundBottom < groundTop) states[index(x, groundBottom, z)] = Blocks.DIRT.defaultBlockState()
+                    if (groundBottom < minPlacedY) minPlacedY = groundBottom
+                }
             } else {
                 val nY = neighborHeight(wx, wz - 1, topY)
                 val sY = neighborHeight(wx, wz + 1, topY)

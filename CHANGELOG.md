@@ -2,6 +2,14 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.11.1
+
+**Voxy Quality & Storage Balance**
+- **Hybrid 3D + Horizon mode (new default, VSS-like):** Streams and fills full 3D `.prbm` geometry (real trees, walls, builds, logs/axes, deep cave filtering + surface shell) up to a 5,000-block radius / 400k-chunk budget (~4–6 GB Voxy RocksDB on large worlds) and fills any farther terrain with a cleaner Surface horizon (leaf canopies capped cleanly over grass instead of solid leaf towers).
+- **Automatic Surface → 3D upgrade:** Travelling toward areas previously filled at Surface quality automatically upgrades them to full 3D in `VoxyLiveSync` or `TerrainFill`, and live BlueMap SSE events now also push live 3D `.prbm` updates.
+- **Full BlueMap option:** Added `Full BlueMap` (`0` blocks / `/mapexposer voxy radius full`) to both **Voxy live sync** and **Fill from BlueMap**, plus distributed `.prbm` sampling and gzip detection in size estimates.
+- **Progress bossbar:** Forced updates started from Settings or commands (**Fill from BlueMap**, **Prepare now**, and map downloads) now show live progress in a native top-of-screen Vanilla bossbar.
+
 ## 1.11.0
 
 **Voxy & Far Terrain**
