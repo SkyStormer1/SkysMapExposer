@@ -105,7 +105,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
             .bounds(left + (quarter + GAP) * 2, y, quarter, ROW).build())
         unlockAll = addRenderableWidget(
             Button.builder(Component.translatable("skysmapexposer.screen.unlock_all")) {
-                Session.current?.locks?.clear()
+                LockedPlayers.locks.clear()
                 Ui.say(Ui.text("skysmapexposer.screen.unlocked_everyone"))
                 refreshRows(force = true)
             }.bounds(left + (quarter + GAP) * 3, y, listWidth - (quarter + GAP) * 3, ROW)
@@ -130,15 +130,17 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /** The players this list shows: matching the search, in the chosen dimensions, nearest first. */
     private fun players(): List<Row> {
-        val session = Session.current ?: return emptyList()
+        val session = Session.current
         val here = myDimension()
         val me = minecraft.player?.uuid
         val words = query.trim().lowercase()
-        val dimensions = if (allDimensions) session.server.maps.keys else setOfNotNull(here)
+        val dimensions = if (allDimensions) (session?.server?.maps?.keys.orEmpty() + setOfNotNull(here)) else setOfNotNull(here)
         val found = ArrayList<Row>()
         for (dimension in dimensions) {
-            val map = session.server.markersFor(dimension) ?: continue
-            for (player in session.markers.players(map)) {
+            // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
+            val map = session?.server?.markersFor(dimension)
+            val players = (if (map != null) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: com.skystormer.skysmapexposer.MapSyncPlayers.players(dimension)
+            for (player in players) {
                 if (player.uuid == me) continue
                 if (words.isNotEmpty() && !player.label.lowercase().contains(words)) continue
                 found.add(Row(dimension, player))

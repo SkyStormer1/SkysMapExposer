@@ -16,19 +16,17 @@ import java.util.UUID
  */
 object LockedPlayers {
 
-    fun isLocked(uuid: UUID): Boolean = Session.current?.locks?.isLocked(uuid) == true
+    /** This server's locks; Map Sync friends' where no BlueMap is set up. */
+    val locks: Locks get() = Session.current?.locks ?: MapSyncPlayers.locks
 
-    fun count(): Int = Session.current?.locks?.size ?: 0
+    fun isLocked(uuid: UUID): Boolean = locks.isLocked(uuid)
+
+    fun count(): Int = locks.size
 
     /** Locks or unlocks [player], and says which on the action bar. */
     fun toggle(player: Markers.Player): Boolean = set(player, !isLocked(player.uuid))
 
     fun set(player: Markers.Player, on: Boolean): Boolean {
-        val locks = Session.current?.locks
-        if (locks == null) {
-            Ui.say(Ui.text("skysmapexposer.chat.this_server_has_no"))
-            return false
-        }
         locks.set(player.uuid, on)
         Ui.say(
             if (on) Ui.text("skysmapexposer.chat.locked_on_their_head", player.label)

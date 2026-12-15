@@ -89,6 +89,7 @@ object MapExposerClient : ClientModInitializer {
     override fun onInitializeClient() {
         SharedPlayers.register()
         if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("xaeroworldmap")) com.skystormer.skysmapexposer.xaero.GroupMapShare.register()
+        MapSyncPlayers.register()
         Config.load()
         KeyMappingHelper.registerKeyMapping(pingKey)
 

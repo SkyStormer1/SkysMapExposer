@@ -1,0 +1,53 @@
+package com.skystormer.skysmapexposer
+
+import net.fabricmc.loader.api.FabricLoader
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.function.Supplier
+
+/**
+ * Friends' positions from Sky's Map Sync, for servers and dimensions where BlueMap shows no players:
+ * drawn, listed and locked on to like BlueMap's players. Map Sync puts them in Fabric's object share
+ * under [KEY] as a `Supplier<List<Map<String, Any>>>` (uuid, name, dimension, x, y, z), and reads
+ * [DRAWS_KEY] to leave its own markers off the maps while this draws them.
+ */
+object MapSyncPlayers {
+    const val KEY = "skysmapsync:friends"
+    const val DRAWS_KEY = "skysmapexposer:draws_map_sync_friends"
+
+    fun register() {
+        FabricLoader.getInstance().objectShare.put(DRAWS_KEY, Supplier { Config.showPlayers })
+    }
+
+    private var source: List<Map<String, Any>>? = null
+    private var built: Map<String, List<Markers.Player>> = emptyMap()
+
+    /** Map Sync's friends in [dimension], as players; empty without Map Sync. Client thread. */
+    fun players(dimension: String): List<Markers.Player> {
+        @Suppress("UNCHECKED_CAST")
+        val now = try {
+            (FabricLoader.getInstance().objectShare.get(KEY) as? Supplier<List<Map<String, Any>>>)?.get()
+        } catch (e: Exception) {
+            null
+        }
+        if (now !== source) {
+            source = now
+            built = now.orEmpty().mapNotNull { f ->
+                val uuid = runCatching { UUID.fromString(f["uuid"] as String) }.getOrNull() ?: return@mapNotNull null
+                val name = (f["name"] as? String)?.take(32) ?: return@mapNotNull null
+                val at = f["dimension"] as? String ?: return@mapNotNull null
+                val x = (f["x"] as? Number)?.toDouble() ?: return@mapNotNull null
+                val y = (f["y"] as? Number)?.toDouble() ?: return@mapNotNull null
+                val z = (f["z"] as? Number)?.toDouble() ?: return@mapNotNull null
+                at to Markers.Player(uuid, name, x, y, z)
+            }.groupBy({ it.first }, { it.second })
+        }
+        return built[dimension].orEmpty()
+    }
+
+    /** Locks on friends, kept for servers with no BlueMap set up (where there is no [Session]). */
+    val locks: Locks by lazy {
+        Locks(FabricLoader.getInstance().configDir.resolve("skysmapexposer").resolve("map-sync-locks.json"),
+            Executors.newSingleThreadExecutor { Thread(it, "Sky's Map Exposer locks").apply { isDaemon = true } })
+    }
+}

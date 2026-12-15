@@ -18,7 +18,9 @@ object MapPins {
         // Pings need no BlueMap, so a server without one still gets them.
         val map = session?.server?.markersFor(dimension)
         val snapshot = if (map != null && Config.showMarkers) session.markers.of(map) else null
-        val players = if (map != null && Config.showPlayers) session.markers.players(map) else null
+        // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
+        val players = if (!Config.showPlayers) null
+            else (if (map != null) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: MapSyncPlayers.players(dimension).takeIf { it.isNotEmpty() }
         val pings = PlayerPings.pinsIn(dimension)
         val me = Minecraft.getInstance().player?.uuid
         if (snapshot === pinsSnapshot && players === pinsPlayers && pings === pinsPings && me == pinsMe) return pins
