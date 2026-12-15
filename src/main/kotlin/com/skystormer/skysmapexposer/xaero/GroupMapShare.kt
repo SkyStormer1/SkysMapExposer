@@ -51,7 +51,9 @@ object GroupMapShare {
             "visits" to Function<String, Map<Long, LongArray>?> { dimension -> onClient { Session.current?.visits?.regions(dimension) } },
             "read" to BiFunction<String, LongArray, CompletableFuture<ByteArray?>> { at, keys -> read(at, keys) },
             // The same, in parts of at most PART_BYTES each: one read of the region, however much is asked.
-            "readParts" to BiFunction<String, LongArray, CompletableFuture<List<ByteArray>?>> { at, keys -> read(at, keys).thenApply { it?.let(::split) } },
+            "readParts" to BiFunction<String, LongArray, CompletableFuture<List<ByteArray>?>> { at, keys ->
+                read(at, keys).thenApplyAsync({ it?.let(::split) }, TerrainFormat.RegionReader.BACKGROUND)
+            },
             "write" to BiFunction<String, List<ByteArray>, CompletableFuture<String?>> { at, batches -> write(at, batches) },
             "files" to Function<String, Map<Int, Map<Long, Long>>?> { dimension -> layerFiles(dimension) },
             "present" to BiFunction<String, Long, CompletableFuture<LongArray?>> { at, region -> present(at, region) },
@@ -59,6 +61,9 @@ object GroupMapShare {
             "quiet" to java.util.function.Consumer<Boolean> { quiet = it },
         ))
     }
+
+    /** Read off the client thread ([TerrainFormat.RegionReader.background]); off only to compare, in tests. */
+    @Volatile var background = true
 
     /** Fills from friends say nothing in chat: Sky's Map Sync sums them up itself (its setting). */
     @Volatile private var quiet = false
@@ -174,6 +179,7 @@ object GroupMapShare {
         }
         val (asked, reader) = current
         reader.budget = BUDGET
+        reader.background = background
         when (val step = reader.next()) {
             is Step.Waiting -> {}
             is Step.Failed -> finish(current, null)
