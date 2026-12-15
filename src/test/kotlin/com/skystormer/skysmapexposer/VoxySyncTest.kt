@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -128,31 +129,150 @@ class VoxySyncTest {
     }
 
     @Test
-    fun `BlueMap fetchHires sends Accept-Encoding gzip and unpacks compressed payload`() {
+    fun `BlueMap fetchHires sends Accept-Encoding gzip, parses Last-Modified with clock skew, and handles 304`() {
         val acceptEncoding = AtomicReference<String?>()
+        val ifModifiedSince = AtomicReference<String?>()
         val payload = ByteArrayOutputStream().apply {
             GZIPOutputStream(this).use { it.write(byteArrayOf(1, 2, 3, 4)) }
         }.toByteArray()
+        val serverNow = System.currentTimeMillis()
+        val serverLastMod = serverNow - 120_000L
 
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/maps/world/tiles/0/x0/z0.prbm") { exchange ->
             acceptEncoding.set(exchange.requestHeaders.getFirst("Accept-Encoding"))
-            exchange.sendResponseHeaders(200, payload.size.toLong())
-            exchange.responseBody.use { it.write(payload) }
+            val ims = exchange.requestHeaders.getFirst("If-Modified-Since")
+            ifModifiedSince.set(ims)
+            exchange.responseHeaders.set("Date", BlueMap.formatHttpDate(serverNow))
+            exchange.responseHeaders.set("Last-Modified", BlueMap.formatHttpDate(serverLastMod))
+            if (ims != null) {
+                exchange.sendResponseHeaders(304, -1)
+            } else {
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
             exchange.close()
         }
         server.start()
         try {
             val blueMap = BlueMap("http://127.0.0.1:${server.address.port}/")
             try {
-                val reply = blueMap.hiresTile("world", 0, 0)!!
+                val before = System.currentTimeMillis()
+                val reply = blueMap.fetchHires("world", 0, 0) as BlueMap.TileReply.Image
+                val after = System.currentTimeMillis()
                 assertEquals("gzip", acceptEncoding.get())
-                assertEquals(listOf<Byte>(1, 2, 3, 4), BlueMap.gunzipIfNeeded(reply, 1024).toList())
+                assertEquals(listOf<Byte>(1, 2, 3, 4), BlueMap.gunzipIfNeeded(reply.bytes, 1024).toList())
+                assertTrue(reply.modifiedAtMs in (before - 125_000L)..(after - 115_000L))
+                assertTrue(blueMap.serverClockOffsetMs != null)
+
+                val conditional = blueMap.fetchHires("world", 0, 0, lastModified = BlueMap.formatHttpDate(serverLastMod))
+                assertTrue(conditional is BlueMap.TileReply.NotModified)
+                assertEquals(BlueMap.formatHttpDate(serverLastMod), ifModifiedSince.get())
             } finally {
                 blueMap.close()
             }
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `ProgressBossBar formats KB, MB, and GB transfers and calibrates estimates cleanly`() {
+        assertEquals("0 KB / 0 KB", ProgressBossBar.formatTransfer(0L, 0L))
+        assertEquals("512 KB / 900 KB", ProgressBossBar.formatTransfer(512L * 1024, 900L * 1024))
+        assertEquals("12.5 MB / 50.0 MB", ProgressBossBar.formatTransfer(12_800L * 1024, 50L shl 20))
+        assertEquals("0.50 GB / 1.50 GB", ProgressBossBar.formatTransfer(512L shl 20, 1536L shl 20))
+        // Clamps total upward if actual download exceeds initial estimate.
+        assertEquals("2.00 GB / 2.00 GB", ProgressBossBar.formatTransfer(2L shl 30, 1L shl 30))
+
+        // Initial seed estimate: 10 hires @ 200k + 20 surface @ 50k = 3,000,000.
+        assertEquals(
+            3_000_000L,
+            ProgressBossBar.estimateTotalBytes(0, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
+        )
+        // Skipped tiles shrink remaining estimate cleanly.
+        assertEquals(
+            2_000_000L,
+            ProgressBossBar.estimateTotalBytes(5, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
+        )
+        // Calibrates using actual fetched average once tiles download.
+        assertEquals(
+            2_750_000L,
+            ProgressBossBar.estimateTotalBytes(5, 10, 2, 500_000L, 200_000L, 0, 20, 0, 0L, 50_000L),
+        )
+        // Converges exactly to downloaded bytes when 100% done.
+        assertEquals(
+            620_000L,
+            ProgressBossBar.estimateTotalBytes(10, 10, 2, 500_000L, 200_000L, 20, 20, 3, 120_000L, 50_000L),
+        )
+    }
+
+    @Test
+    fun `BlueMap parseModifiedAtMs normalizes server clock skew and VisitLog retains sub-minute precision`(@TempDir folder: Path) {
+        val clientNow = 1_750_000_000_000L
+        val skewedServerDate = BlueMap.formatHttpDate(clientNow + 3_600_000L)
+        val skewedLastMod = BlueMap.formatHttpDate(clientNow + 3_540_000L) // 60s old on server
+        assertEquals(clientNow - 60_000L, BlueMap.parseModifiedAtMs(skewedLastMod, skewedServerDate, clientNow))
+        assertEquals(BlueMap.parseHttpDateMillis(skewedLastMod), BlueMap.parseModifiedAtMs(skewedLastMod, null, clientNow))
+        assertEquals(0L, BlueMap.parseModifiedAtMs(null, skewedServerDate, clientNow))
+
+        val visits = VisitLog(folder, Direct())
+        val exactMs = 1_750_000_035_000L // 35s past a minute boundary
+        visits.recordNow(Config.OVERWORLD, 7, -9, exactMs)
+        assertEquals(exactMs, visits.lastSeenMillis(Config.OVERWORLD, 7, -9))
+        visits.save()
+
+        val reloaded = VisitLog(folder, Direct())
+        assertEquals(Clock.minutesOf(exactMs).toLong() * 60_000L, reloaded.lastSeenMillis(Config.OVERWORLD, 7, -9))
+    }
+
+    @Test
+    fun `VoxySyncPolicy prioritizes recent self voxels, allows newer BlueMap tiles to replace old voxels, and handles upgrades and downgrades`() {
+        val now = 10_000_000L
+        val recentVisit = now - 30_000L // within 2-minute grace
+        val oldVisit = now - 600_000L // 10 minutes ago
+        val surfacePacked = VoxySyncIndex.pack(hash24 = 0x112233, maxSectionOffset = 8, hires3d = false)
+        val hiresPacked = VoxySyncIndex.pack(hash24 = 0x445566, maxSectionOffset = 10, hires3d = true)
+
+        // 1. Currently loaded chunks are always skipped.
+        assertEquals(
+            VoxySyncPolicy.ChunkAction.SKIP,
+            VoxySyncPolicy.planChunk(true, emptyInVoxy = true, syncedPacked = 0, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = true, nowMs = now),
+        )
+
+        // 2. Recent self-generated voxels are protected from older or delayed BlueMap tiles.
+        assertEquals(
+            VoxySyncPolicy.ChunkAction.SKIP,
+            VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = recentVisit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
+        )
+
+        // 3. Old self-generated voxels: older BlueMap tile does NOT overwrite, newer BlueMap tile DOES replace even at Surface quality.
+        val planOld = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = oldVisit, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, planOld)
+        assertFalse(
+            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 30_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+        )
+        assertTrue(
+            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + VoxySyncPolicy.SELF_VOXEL_GRACE_MS + 1_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+        )
+
+        // 4. Quality upgrade (Surface -> 3D) happens immediately.
+        val upgrade = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = surfacePacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE, upgrade)
+        assertTrue(VoxySyncPolicy.shouldApplyTile(upgrade, surfacePacked, targetHires3d = true, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x112233, isLiveSse = false, nowMs = now))
+
+        // 5. Quality downgrade (3D -> Surface) happens immediately when allowed, and is blocked when disallowed (Hybrid core SSE).
+        val downgrade = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE, downgrade)
+        assertTrue(VoxySyncPolicy.shouldApplyTile(downgrade, hiresPacked, targetHires3d = false, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x445566, isLiveSse = false, nowMs = now))
+
+        assertEquals(
+            VoxySyncPolicy.ChunkAction.SKIP,
+            VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
+        )
+
+        // 6. If-Modified-Since helper requires clock offset and builds RFC-1123 date.
+        assertNull(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, null))
+        assertTrue(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
     }
 }

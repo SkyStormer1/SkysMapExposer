@@ -2,6 +2,13 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.11.2
+
+**Progress Bossbar & Voxy Priority / Quality Sync**
+- **Detailed transfer progress in bossbar:** Forced updates (Terrain Fill, BlueMap downloads, and manual Prepare/Refresh) now show live tile and data transfer progress (`Tile XX/XX, XX GB / XX GB, XX%`), calibrated continuously from fetched tile sizes.
+- **Self-generated voxel priority vs BlueMap age:** Active and recently visited chunks (plus a 2-minute render-flush grace window) keep player-generated voxels protected from older BlueMap tiles, while genuinely newer BlueMap tiles can replace stale voxels even if their quality is lower.
+- **Immediate quality upgrade & downgrade:** Switching Voxy fill quality up (`Surface` → `Hybrid`/`3D`) or down (`3D` → `Surface`, or outside the 5,000-block Hybrid core) now immediately upgrades or downgrades all BlueMap-synced chunks with full vertical section clearing so no mixed-quality seams remain.
+
 ## 1.11.1
 
 **Voxy Quality & Storage Balance**

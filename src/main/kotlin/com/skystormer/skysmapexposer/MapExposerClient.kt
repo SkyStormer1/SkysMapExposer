@@ -136,7 +136,13 @@ object MapExposerClient : ClientModInitializer {
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
             val session = Session.current ?: return@register
             val dimension = dimensionOf(level)
-            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
+            session.visits.recordNow(dimension, chunk.pos.x(), chunk.pos.z())
+            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+        }
+        ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
+            val session = Session.current ?: return@register
+            val dimension = dimensionOf(level)
+            session.visits.recordNow(dimension, chunk.pos.x(), chunk.pos.z())
             VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
         }
 
@@ -162,6 +168,7 @@ object MapExposerClient : ClientModInitializer {
             FramePacer.game.tick()
             PictureUploads.tick()
             MapPrep.tick(Session.current)
+            TerrainFill.tick(client)
             VoxyLiveSync.tick(Session.current)
             ProgressBossBar.tick(client)
             CaveNotice.tick(client)
@@ -193,13 +200,16 @@ object MapExposerClient : ClientModInitializer {
         val level = client.level ?: return
         val player = client.player ?: return
         val dimension = dimensionOf(level)
-        val now = Clock.nowMinutes()
+        val nowMs = System.currentTimeMillis()
         val radius = client.options.effectiveRenderDistance
         val centreX = player.chunkPosition().x()
         val centreZ = player.chunkPosition().z()
         for (chunkX in centreX - radius..centreX + radius) {
             for (chunkZ in centreZ - radius..centreZ + radius) {
-                if (level.chunkSource.hasChunk(chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
+                if (level.chunkSource.hasChunk(chunkX, chunkZ)) {
+                    session.visits.recordNow(dimension, chunkX, chunkZ, nowMs)
+                    VoxyLiveSync.onRealChunkLoaded(session, dimension, chunkX, chunkZ)
+                }
             }
         }
     }

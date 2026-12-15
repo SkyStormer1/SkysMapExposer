@@ -216,14 +216,80 @@ class VoxyTarget private constructor(
     override fun accept(chunk: BuiltChunk) = accept(chunk, null, null)
 
     /**
-     * Ingests occupied sections of [chunk] into Voxy, optionally clearing sections up to
-     * [clearAboveMaxSectionY] using [emptySection] when a live update lowered the terrain surface.
+     * Checks which 16×16×16 sections of chunk ([cx], [cz]) currently contain any non-air voxels in
+     * Voxy's 32-block cubes, so [accept] can clear every obsolete section when replacing terrain.
      */
-    fun accept(chunk: BuiltChunk, clearAboveMaxSectionY: Int?, emptySection: LevelChunkSection?) {
+    private fun existingNonAirSections(cx: Int, cz: Int, minSectionY: Int, sectionCount: Int): BooleanArray {
+        val occupied = BooleanArray(sectionCount)
+        val engine = world.nullable ?: return occupied
+        val sectionX = cx shr 1
+        val sectionZ = cz shr 1
+        val ox = (cx and 1) * 16
+        val oz = (cz and 1) * 16
+        val minCubeY = Math.floorDiv(minSectionY, 2)
+        val maxCubeY = Math.floorDiv(minSectionY + sectionCount - 1, 2)
+        for (cubeY in minCubeY..maxCubeY) {
+            val cube = engine.acquireIfExists(0, sectionX, cubeY, sectionZ) ?: continue
+            try {
+                if (cube.nonEmptyBlockCount == 0) continue
+                val data = cube._unsafeGetRawDataArray()
+                for (dy in 0..1) {
+                    val sy = cubeY * 2 + dy
+                    val idx = sy - minSectionY
+                    if (idx !in 0 until sectionCount) continue
+                    val oy = dy * 16
+                    var found = false
+                    for (y in oy until oy + 16) {
+                        for (z in oz until oz + 16) for (x in ox until ox + 16) {
+                            if (!Mapper.isAir(data[WorldSection.getIndex(x, y, z)])) {
+                                found = true
+                                break
+                            }
+                        }
+                        if (found) break
+                    }
+                    if (found) occupied[idx] = true
+                }
+            } finally {
+                cube.release()
+            }
+        }
+        return occupied
+    }
+
+    /**
+     * Ingests occupied sections of [chunk] into Voxy, optionally clearing sections up to
+     * [clearAboveMaxSectionY] or clearing every previously occupied section when [replaceExisting]
+     * is true (used for quality upgrades, downgrades, and replacing stale voxels).
+     */
+    fun accept(
+        chunk: BuiltChunk,
+        clearAboveMaxSectionY: Int?,
+        emptySection: LevelChunkSection?,
+        replaceExisting: Boolean = false,
+    ) {
         synchronized(ingestLock) {
             if (closed) return
             val from = chunk.minOccupiedSection.coerceAtLeast(0)
             val to = chunk.maxOccupiedSection.coerceAtMost(chunk.sections.lastIndex)
+            if (replaceExisting && emptySection != null) {
+                val existingOccupied = existingNonAirSections(chunk.pos.x(), chunk.pos.z(), chunk.minSectionY, chunk.sections.size)
+                val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
+                for (i in chunk.sections.indices) {
+                    val section = chunk.sections[i]
+                    val hasNew = i in from..to && !(section.hasOnlyAir() && chunk.blockLight[i].isEmpty)
+                    val sy = chunk.minSectionY + i
+                    if (hasNew) {
+                        VoxelIngestService.rawIngest(
+                            world, section, chunk.pos.x(), sy, chunk.pos.z(),
+                            chunk.blockLight[i], chunk.skyLight[i],
+                        )
+                    } else if (existingOccupied[i] || (clearAboveMaxSectionY != null && sy in (newMaxSy + 1)..clearAboveMaxSectionY)) {
+                        VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)
+                    }
+                }
+                return
+            }
             for (i in from..to) {
                 val section = chunk.sections[i]
                 if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue

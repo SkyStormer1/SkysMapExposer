@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer
 
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
 /**
  * Background preparation of the whole map: after joining, every tile BlueMap has is downloaded and
  * made ready to draw ([TileStore.prepare]), so the map is ready before it is opened. On unless
@@ -28,6 +31,8 @@ object MapPrep {
         @Volatile var finding = true
         @Volatile var done = 0
         @Volatile var total = 0
+        val downloadedBytes = AtomicLong()
+        val fetchedTiles = AtomicInteger()
         @Volatile var ended: String? = null
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
@@ -142,7 +147,12 @@ object MapPrep {
             if (current.finding) Ui.text("skysmapexposer.prep.finding_tiles", head)
             else {
                 val pct = (fraction.coerceIn(0f, 1f) * 100).toInt()
-                Ui.text("skysmapexposer.prep.tiles_progress", head, current.done, current.total, pct)
+                val downloaded = current.downloadedBytes.get()
+                val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                    current.done, current.total, current.fetchedTiles.get(), downloaded, DEFAULT_SURFACE_BYTES,
+                )
+                val transfer = ProgressBossBar.formatTransfer(downloaded, estTotal)
+                Ui.text("skysmapexposer.bossbar.prep_progress", head, current.done, current.total, transfer, pct)
             }
         }
         return ProgressBossBar.Snapshot(
@@ -218,6 +228,8 @@ object MapPrep {
         job.map = map
         job.finding = true
         job.done = 0
+        job.downloadedBytes.set(0L)
+        job.fetchedTiles.set(0)
         val layout = blueMap.layout(map)
         val (startX, startZ) = runCatching { blueMap.startPosition(map) }.getOrNull() ?: (0 to 0)
         val store = job.session.tiles
@@ -255,7 +267,10 @@ object MapPrep {
             }
             if (job.cancelled) return true
             if (caveDimension == dimension) return false
-            val asked = store.prepare(key, 1, layout.tileSize)
+            val asked = store.prepare(key, 1, layout.tileSize) { bytes ->
+                job.downloadedBytes.addAndGet(bytes)
+                job.fetchedTiles.incrementAndGet()
+            }
             job.done++
             if (asked) {
                 val gap = 1000L / Config.prepareTilesPerSecond.coerceAtLeast(1)
@@ -280,6 +295,10 @@ object MapPrep {
         if (job.cancelled) return null
         return try {
             val bytes = job.session.tiles.refreshForPreparation(key, layout.blocksPerPixel(key.lod), layout.tileSize, cacheEmpty) { job.cancelled }
+            if (bytes != null) {
+                job.downloadedBytes.addAndGet(bytes.size.toLong())
+                job.fetchedTiles.incrementAndGet()
+            }
             job.consecutiveFailures = 0
             bytes
         } catch (e: Exception) {
@@ -301,4 +320,5 @@ object MapPrep {
     private const val SHOWN_AFTER = 10_000L
     private const val STATUS_EVERY_MS = 1_000L
     private const val MAX_CONSECUTIVE_FAILURES = 5
+    private const val DEFAULT_SURFACE_BYTES = 64_000L
 }

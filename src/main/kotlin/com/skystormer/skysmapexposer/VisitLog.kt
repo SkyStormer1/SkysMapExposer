@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import java.nio.file.Path
 import java.util.concurrent.Executor
 
@@ -18,6 +19,7 @@ import java.util.concurrent.Executor
 class VisitLog(private val folder: Path, private val io: Executor) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
+    private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
     private val changed = HashSet<String>()
 
     @Synchronized
@@ -26,10 +28,32 @@ class VisitLog(private val folder: Path, private val io: Executor) {
         if (visits.put(chunkKey(chunkX, chunkZ), minute) != minute) changed.add(dimension)
     }
 
+    /** Records both the persisted minute timestamp and exact in-memory millisecond timestamp for [chunkX], [chunkZ]. */
+    @Synchronized
+    fun recordNow(dimension: String, chunkX: Int, chunkZ: Int, nowMillis: Long = System.currentTimeMillis()) {
+        record(dimension, chunkX, chunkZ, Clock.minutesOf(nowMillis))
+        val millisMap = recentMillis.getOrPut(dimension) {
+            Long2LongOpenHashMap().apply { defaultReturnValue(0L) }
+        }
+        millisMap.put(chunkKey(chunkX, chunkZ), nowMillis)
+    }
+
     /** The minute the chunk was last loaded, or 0 if this mod has never seen it. */
     @Synchronized
     fun lastSeen(dimension: String, chunkX: Int, chunkZ: Int): Int =
         visitsIn(dimension).get(chunkKey(chunkX, chunkZ))
+
+    /**
+     * Exact millisecond timestamp when this chunk was last seen loaded in-session, falling back
+     * to the persisted minute timestamp (`minute * 60_000L`), or `0L` if never seen.
+     */
+    @Synchronized
+    fun lastSeenMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {
+        val exact = recentMillis[dimension]?.get(chunkKey(chunkX, chunkZ)) ?: 0L
+        if (exact > 0L) return exact
+        val minute = lastSeen(dimension, chunkX, chunkZ)
+        return if (minute > 0) minute.toLong() * 60_000L else 0L
+    }
 
     @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size

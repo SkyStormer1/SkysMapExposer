@@ -6,6 +6,7 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.game.ClientboundBossEventPacket
 import net.minecraft.world.BossEvent
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
@@ -139,4 +140,66 @@ object ProgressBossBar {
 
     const val HOLD_DONE_MS = 4_000L
     const val HOLD_FAILED_MS = 3_000L
+    private const val MIB = 1024.0 * 1024.0
+    private const val GIB = 1024.0 * 1024.0 * 1024.0
+    private const val HUNDRED_MIB = 100L shl 20
+    private const val ONE_MIB = 1L shl 20
+
+    /** Formats transferred / estimated total bytes using consistent units (`GB`, `MB`, or `KB`). */
+    fun formatTransfer(downloadedBytes: Long, estimatedTotalBytes: Long): String {
+        val done = downloadedBytes.coerceAtLeast(0L)
+        val total = maxOf(done, estimatedTotalBytes).coerceAtLeast(0L)
+        return when {
+            total >= HUNDRED_MIB -> String.format(Locale.ROOT, "%.2f GB / %.2f GB", done / GIB, total / GIB)
+            total >= ONE_MIB -> String.format(Locale.ROOT, "%.1f MB / %.1f MB", done / MIB, total / MIB)
+            else -> {
+                val doneKb = if (done == 0L) 0L else (done + 1023L) / 1024L
+                val totalKb = if (total == 0L) 0L else (total + 1023L) / 1024L
+                "$doneKb KB / $totalKb KB"
+            }
+        }
+    }
+
+    /**
+     * Dynamically calibrates expected total download bytes across 3D hires and surface tiles:
+     * starts from seed averages, subtracts skipped tiles, adapts as real tiles arrive, and
+     * converges exactly to [hiresBytes] + [surfaceBytes] when all tiles are processed.
+     */
+    fun estimateTotalBytes(
+        doneHires: Int,
+        totalHires: Int,
+        fetchedHires: Int,
+        hiresBytes: Long,
+        seedHiresAvg: Long,
+        doneSurface: Int,
+        totalSurface: Int,
+        fetchedSurface: Int,
+        surfaceBytes: Long,
+        seedSurfaceAvg: Long,
+    ): Long {
+        val remHires = (totalHires - doneHires).coerceAtLeast(0).toLong()
+        val avgHires = if (fetchedHires > 0) hiresBytes / fetchedHires else seedHiresAvg.coerceAtLeast(0L)
+        val remSurface = (totalSurface - doneSurface).coerceAtLeast(0).toLong()
+        val avgSurface = if (fetchedSurface > 0) surfaceBytes / fetchedSurface else seedSurfaceAvg.coerceAtLeast(0L)
+        return hiresBytes + remHires * avgHires + surfaceBytes + remSurface * avgSurface
+    }
+
+    fun estimateSingleTypeTotalBytes(
+        doneTiles: Int,
+        totalTiles: Int,
+        fetchedTiles: Int,
+        downloadedBytes: Long,
+        seedAvgBytes: Long,
+    ): Long = estimateTotalBytes(
+        doneHires = 0,
+        totalHires = 0,
+        fetchedHires = 0,
+        hiresBytes = 0L,
+        seedHiresAvg = 0L,
+        doneSurface = doneTiles,
+        totalSurface = totalTiles,
+        fetchedSurface = fetchedTiles,
+        surfaceBytes = downloadedBytes,
+        seedSurfaceAvg = seedAvgBytes,
+    )
 }

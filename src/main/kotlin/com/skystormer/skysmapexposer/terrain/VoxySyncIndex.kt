@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.chunkKey
@@ -187,5 +188,106 @@ class VoxySyncIndex(private val folder: Path, private val io: Executor) {
             }
             return (hash xor (hash ushr 24)) and 0xFFFFFF
         }
+    }
+}
+
+/**
+ * Pure decision rules for Voxy chunk priority (self-generated vs BlueMap voxels) and immediate
+ * quality upgrades/downgrades. Kept free of Minecraft classes so it can be unit-tested directly.
+ */
+object VoxySyncPolicy {
+
+    /**
+     * Grace window after a player visits a chunk so delayed BlueMap tile renders flushed after
+     * mining never overwrite freshly generated player voxels.
+     */
+    const val SELF_VOXEL_GRACE_MS = 2 * 60_000L
+    private const val IMS_SAFETY_MS = 60_000L
+
+    enum class ChunkAction {
+        SKIP,
+        FILL_EMPTY,
+        REPLACE,
+        REPLACE_IF_TILE_NEWER,
+    }
+
+    /**
+     * Stage 1 (pre-fetch) decision for a single chunk in Voxy:
+     * - Currently loaded chunks are never touched (`SKIP`).
+     * - BlueMap-owned chunks (`syncedPacked > 0`) immediately upgrade or downgrade when target
+     *   quality changes (downgrades only when [allowQualityDowngrade] is true).
+     * - Empty Voxy chunks are filled (`FILL_EMPTY`).
+     * - Self-generated / external chunks stay protected while recent (`visitSeenMs` within
+     *   [SELF_VOXEL_GRACE_MS]), and otherwise only get replaced if the BlueMap tile is proven newer
+     *   (`REPLACE_IF_TILE_NEWER`).
+     */
+    fun planChunk(
+        isLoadedNow: Boolean,
+        emptyInVoxy: Boolean,
+        syncedPacked: Int,
+        visitSeenMs: Long,
+        coverBeforeMs: Long,
+        targetHires3d: Boolean,
+        allowQualityDowngrade: Boolean,
+        isLiveSse: Boolean,
+        checkContentHash: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ChunkAction {
+        if (isLoadedNow) return ChunkAction.SKIP
+        if (emptyInVoxy) return ChunkAction.FILL_EMPTY
+        if (syncedPacked > 0) {
+            val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+            if (!existing3d && targetHires3d) return ChunkAction.REPLACE
+            if (existing3d && !targetHires3d) return if (allowQualityDowngrade) ChunkAction.REPLACE else ChunkAction.SKIP
+            return if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
+        }
+        if (coverBeforeMs > 0L && (visitSeenMs == 0L || visitSeenMs < coverBeforeMs)) return ChunkAction.REPLACE
+        if (visitSeenMs > 0L) {
+            if (nowMs - visitSeenMs <= SELF_VOXEL_GRACE_MS) return ChunkAction.SKIP
+            return ChunkAction.REPLACE_IF_TILE_NEWER
+        }
+        return if (isLiveSse) ChunkAction.REPLACE_IF_TILE_NEWER else ChunkAction.SKIP
+    }
+
+    /** Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known. */
+    fun shouldApplyTile(
+        action: ChunkAction,
+        syncedPacked: Int,
+        targetHires3d: Boolean,
+        visitSeenMs: Long,
+        tileModifiedMs: Long,
+        tileHash24: Int,
+        isLiveSse: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = when (action) {
+        ChunkAction.SKIP -> false
+        ChunkAction.FILL_EMPTY -> true
+        ChunkAction.REPLACE -> {
+            if (syncedPacked > 0) {
+                val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+                if (existing3d != targetHires3d) true
+                else VoxySyncIndex.hashOf(syncedPacked) != tileHash24
+            } else {
+                true
+            }
+        }
+        ChunkAction.REPLACE_IF_TILE_NEWER -> {
+            val effectiveTileMs = if (tileModifiedMs > 0L) tileModifiedMs else if (isLiveSse) nowMs else 0L
+            when {
+                effectiveTileMs <= 0L -> false
+                visitSeenMs <= 0L -> true
+                else -> effectiveTileMs > visitSeenMs + SELF_VOXEL_GRACE_MS
+            }
+        }
+    }
+
+    /**
+     * Conservative `If-Modified-Since` header when every wanted chunk under a tile is
+     * [ChunkAction.REPLACE_IF_TILE_NEWER] with a known visit timestamp.
+     */
+    fun ifModifiedSinceHeader(minVisitSeenMs: Long, serverClockOffsetMs: Long?): String? {
+        if (minVisitSeenMs <= 0L || serverClockOffsetMs == null) return null
+        val threshold = (minVisitSeenMs + SELF_VOXEL_GRACE_MS + serverClockOffsetMs - IMS_SAFETY_MS).coerceAtLeast(1_000L)
+        return BlueMap.formatHttpDate(threshold)
     }
 }

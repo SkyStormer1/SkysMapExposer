@@ -23,11 +23,14 @@ import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -60,6 +63,11 @@ object TerrainFill {
     private const val LOGGED_FAILURES = 5
     private const val MAX_RECENT_HIRES = 24
     private const val MAX_DECODED_LOWRES = 16
+    private const val DEFAULT_HIRES_BYTES = 200_000L
+    private const val DEFAULT_SURFACE_BYTES = 64_000L
+
+    private class CachedHires(val bytes: ByteArray, val modifiedAtMs: Long)
+    private class CachedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long)
 
     private class Job(
         val session: Session,
@@ -81,7 +89,12 @@ object TerrainFill {
         @Volatile var cancelled = false
         @Volatile var finished = false
         @Volatile var failed = false
+        @Volatile var finding = true
         @Volatile var progressValue = 0f
+        @Volatile var totalTiles = 0
+        val doneTiles = AtomicInteger()
+        val downloadedBytes = AtomicLong()
+        @Volatile var estimatedTotalBytes = 0L
         @Volatile var message = Ui.text("skysmapexposer.fill.starting")
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
@@ -91,10 +104,37 @@ object TerrainFill {
     @Volatile
     private var job: Job? = null
 
+    @Volatile private var liveDimension: String? = null
+    @Volatile private var livePlayerChunkX = 0
+    @Volatile private var livePlayerChunkZ = 0
+    @Volatile private var liveRenderDistance = 12
+
     val running: Boolean get() = job?.let { !it.finished } ?: false
 
     /** Small in-memory LRU of recently fetched 3D tiles so downloads don't re-fetch boundary tiles or bloat disk. */
-    private val recentHires = lruMap<String, ByteArray>(MAX_RECENT_HIRES)
+    private val recentHires = lruMap<String, CachedHires>(MAX_RECENT_HIRES)
+
+    /** Client thread, each tick. Keeps loaded-chunk awareness fresh so active player areas are never touched. */
+    fun tick(client: Minecraft) {
+        val level = client.level
+        val player = client.player
+        if (level == null || player == null) {
+            liveDimension = null
+            return
+        }
+        liveDimension = level.dimension().identifier().toString()
+        livePlayerChunkX = player.chunkPosition().x()
+        livePlayerChunkZ = player.chunkPosition().z()
+        liveRenderDistance = client.options.effectiveRenderDistance
+    }
+
+    private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
+        if (liveDimension != dimension) return false
+        if (abs(cx - livePlayerChunkX) <= liveRenderDistance && abs(cz - livePlayerChunkZ) <= liveRenderDistance) return true
+        return runCatching {
+            Minecraft.getInstance().level?.takeIf { it.dimension().identifier().toString() == dimension }?.chunkSource?.hasChunk(cx, cz) == true
+        }.getOrDefault(false)
+    }
 
     fun status(): String? {
         val current = job ?: return null
@@ -108,7 +148,14 @@ object TerrainFill {
         val active = !current.finished && !current.cancelled
         val dim = Ui.dimensionName(current.dimension) ?: current.dimension
         val pct = (current.progressValue.coerceIn(0f, 1f) * 100).toInt()
-        val title = if (active) Ui.text("skysmapexposer.bossbar.fill", dim, pct) else current.message
+        val title = when {
+            !active -> current.message
+            current.finding -> Ui.text("skysmapexposer.bossbar.fill_finding", dim)
+            else -> {
+                val transfer = ProgressBossBar.formatTransfer(current.downloadedBytes.get(), current.estimatedTotalBytes)
+                Ui.text("skysmapexposer.bossbar.fill", dim, current.doneTiles.get(), current.totalTiles, transfer, pct)
+            }
+        }
         return ProgressBossBar.Snapshot(
             title = title,
             fraction = current.progressValue,
@@ -136,10 +183,10 @@ object TerrainFill {
 
     private class Checked(val problem: String?, val averageBytes: Long, val gzipped: Boolean = true)
 
-    private val checked = HashMap<String, Checked>()
+    private val checked = ConcurrentHashMap<String, Checked>()
     private var checkedFor: Session? = null
 
-    private fun checkedHere(session: Session): HashMap<String, Checked> {
+    private fun checkedHere(session: Session): ConcurrentHashMap<String, Checked> {
         if (checkedFor !== session) {
             checked.clear()
             checkedFor = session
@@ -355,7 +402,9 @@ object TerrainFill {
         val raw3dCount = countHiresTiles(hires, lowres, rendered, x, z, radius3d)
         val max3dTiles = HYBRID_3D_CHUNK_CAP / 4
         val count3d = raw3dCount.coerceAtMost(max3dTiles)
-        val surfaceAvg = findSurfaceTiles(session, map, x, z).averageBytes.coerceAtLeast(32_000L)
+        val surfaceChecked = findSurfaceTiles(session, map, x, z)
+        checkedHere(session).putIfAbsent("$map:${Config.TerrainFillSource.SURFACE.name}", surfaceChecked)
+        val surfaceAvg = surfaceChecked.averageBytes.coerceAtLeast(32_000L)
         val surfaceCount = if (rendered != null && (blocks == 0 || blocks > HYBRID_3D_RADIUS)) {
             rendered.count { (lx, lz) ->
                 val cx = lx * lowres.tileSize + lowres.tileSize / 2
@@ -400,15 +449,15 @@ object TerrainFill {
     /** A recently fetched 3D model in memory (still used by [DetailedBlueMap] if cached during this session). */
     internal fun recentModel(session: Session, map: String, x: Int, z: Int): ByteArray? {
         if (checkedFor !== session) return null
-        return synchronized(recentHires) { recentHires[hiresCacheKey(map, x, z)] }
+        return synchronized(recentHires) { recentHires[hiresCacheKey(map, x, z)]?.bytes }
     }
 
     private fun fetchHiresCached(session: Session, map: String, x: Int, z: Int): ByteArray? {
         val key = hiresCacheKey(map, x, z)
-        synchronized(recentHires) { recentHires[key] }?.let { return it }
-        val bytes = session.blueMap.hiresTile(map, x, z) ?: return null
-        synchronized(recentHires) { recentHires[key] = bytes }
-        return bytes
+        synchronized(recentHires) { recentHires[key]?.bytes }?.let { return it }
+        val reply = session.blueMap.fetchHires(map, x, z) as? BlueMap.TileReply.Image ?: return null
+        synchronized(recentHires) { recentHires[key] = CachedHires(reply.bytes, reply.modifiedAtMs) }
+        return reply.bytes
     }
 
     private fun hiresCacheKey(map: String, x: Int, z: Int): String = "$map:$x:$z"
@@ -486,22 +535,166 @@ object TerrainFill {
 
     private class Counts(var built: Int = 0, var empty: Int = 0, var asked: Int = 0, var found: Int = 0)
 
+    private class TransferTracker(
+        private val job: Job,
+        private val plannedHires: Set<Pair<Int, Int>>,
+        private val plannedSurface: Set<Pair<Int, Int>>,
+        private val seedHiresAvg: Long,
+        private val seedSurfaceAvg: Long,
+    ) {
+        private val processedHires = HashSet<Pair<Int, Int>>()
+        private val processedSurface = HashSet<Pair<Int, Int>>()
+        private var fetchedHires = 0
+        private var hiresBytes = 0L
+        private var fetchedSurface = 0
+        private var surfaceBytes = 0L
+
+        init {
+            job.totalTiles = plannedHires.size + plannedSurface.size
+            job.doneTiles.set(0)
+            job.downloadedBytes.set(0L)
+            recomputeLocked()
+            job.finding = false
+        }
+
+        @Synchronized
+        fun recordHires(coord: Pair<Int, Int>, bytes: Long) {
+            if (bytes > 0L) {
+                fetchedHires++
+                hiresBytes += bytes
+            }
+            if (coord in plannedHires) processedHires.add(coord)
+            recomputeLocked()
+        }
+
+        @Synchronized
+        fun recordSurface(coord: Pair<Int, Int>, bytes: Long) {
+            if (bytes > 0L) {
+                fetchedSurface++
+                surfaceBytes += bytes
+            }
+            if (coord in plannedSurface) processedSurface.add(coord)
+            recomputeLocked()
+        }
+
+        @Synchronized
+        fun markHiresProcessed(coords: Iterable<Pair<Int, Int>>) {
+            var changed = false
+            for (c in coords) if (c in plannedHires && processedHires.add(c)) changed = true
+            if (changed) recomputeLocked()
+        }
+
+        @Synchronized
+        fun markSurfaceProcessed(coords: Iterable<Pair<Int, Int>>) {
+            var changed = false
+            for (c in coords) if (c in plannedSurface && processedSurface.add(c)) changed = true
+            if (changed) recomputeLocked()
+        }
+
+        private fun recomputeLocked() {
+            val doneH = processedHires.size
+            val doneS = processedSurface.size
+            val totalDone = doneH + doneS
+            val total = plannedHires.size + plannedSurface.size
+            job.doneTiles.set(totalDone)
+            job.downloadedBytes.set(hiresBytes + surfaceBytes)
+            job.estimatedTotalBytes = ProgressBossBar.estimateTotalBytes(
+                doneHires = doneH,
+                totalHires = plannedHires.size,
+                fetchedHires = fetchedHires,
+                hiresBytes = hiresBytes,
+                seedHiresAvg = seedHiresAvg,
+                doneSurface = doneS,
+                totalSurface = plannedSurface.size,
+                fetchedSurface = fetchedSurface,
+                surfaceBytes = surfaceBytes,
+                seedSurfaceAvg = seedSurfaceAvg,
+            )
+            if (total > 0) job.progressValue = totalDone.toFloat() / total
+        }
+    }
+
+    private class PiecePlan(
+        val chunks: ArrayList<ChunkPos> = ArrayList(BATCH * BATCH),
+        val wanted: HashMap<ChunkPos, MutableList<FillTarget>> = HashMap(),
+        val voxyActions: HashMap<ChunkPos, VoxySyncPolicy.ChunkAction> = HashMap(),
+        val voxySeenMs: HashMap<ChunkPos, Long> = HashMap(),
+        val voxySynced: HashMap<ChunkPos, Int> = HashMap(),
+        val oldMax: HashMap<ChunkPos, Int> = HashMap(),
+    )
+
+    private fun seedAverages(job: Job): Pair<Long, Long> {
+        val known = checkedHere(job.session)
+        val hiresAvg = known["${job.map}:${job.source.name}"]?.averageBytes?.takeIf { it > 0L } ?: DEFAULT_HIRES_BYTES
+        val surfaceAvg = known["${job.map}:${Config.TerrainFillSource.SURFACE.name}"]?.averageBytes?.takeIf { it > 0L } ?: DEFAULT_SURFACE_BYTES
+        return hiresAvg to surfaceAvg
+    }
+
+    private fun pieceHiresTiles(
+        piece: Pair<Int, Int>,
+        layout: BlueMap.HiresLayout,
+        centre: ChunkPos,
+        radiusChunks: Int,
+    ): List<Pair<Int, Int>> {
+        var minCx = piece.first * BATCH
+        var maxCx = minCx + BATCH - 1
+        var minCz = piece.second * BATCH
+        var maxCz = minCz + BATCH - 1
+        if (radiusChunks > 0) {
+            minCx = maxOf(minCx, centre.x() - radiusChunks)
+            maxCx = minOf(maxCx, centre.x() + radiusChunks)
+            minCz = maxOf(minCz, centre.z() - radiusChunks)
+            maxCz = minOf(maxCz, centre.z() + radiusChunks)
+        }
+        if (minCx > maxCx || minCz > maxCz) return emptyList()
+        val out = ArrayList<Pair<Int, Int>>(4)
+        for (tx in layout.tileOf(minCx * 16, layout.offsetX)..layout.tileOf(maxCx * 16 + 15, layout.offsetX)) {
+            for (tz in layout.tileOf(minCz * 16, layout.offsetZ)..layout.tileOf(maxCz * 16 + 15, layout.offsetZ)) {
+                out.add(tx to tz)
+            }
+        }
+        return out
+    }
+
+    private fun pieceSurfaceTiles(
+        piece: Pair<Int, Int>,
+        tileSize: Int,
+        renderedTiles: Set<Pair<Int, Int>>,
+        centre: ChunkPos,
+        radiusChunks: Int,
+    ): List<Pair<Int, Int>> {
+        var minCx = piece.first * BATCH
+        var maxCx = minCx + BATCH - 1
+        var minCz = piece.second * BATCH
+        var maxCz = minCz + BATCH - 1
+        if (radiusChunks > 0) {
+            minCx = maxOf(minCx, centre.x() - radiusChunks)
+            maxCx = minOf(maxCx, centre.x() + radiusChunks)
+            minCz = maxOf(minCz, centre.z() - radiusChunks)
+            maxCz = minOf(maxCz, centre.z() + radiusChunks)
+        }
+        if (minCx > maxCx || minCz > maxCz) return emptyList()
+        return BlueMapPicture.tilesOver(minCx * 16 - 1, minCz * 16 - 1, maxCx * 16 + 16, maxCz * 16 + 16, tileSize)
+            .filter { it in renderedTiles }
+    }
+
     private fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
 
     private fun collectPieceChunks(
         piece: Pair<Int, Int>,
         job: Job,
-        upgradeSurfaceTo3d: Boolean,
-        chunks: ArrayList<ChunkPos>,
-        wanted: HashMap<ChunkPos, List<FillTarget>>,
-        oldMax: HashMap<ChunkPos, Int>,
-    ) {
+        targetHires3d: Boolean,
+        allowQualityDowngrade: Boolean,
+        nowMs: Long,
+    ): PiecePlan {
+        val plan = PiecePlan()
         val r = job.radiusChunks
         val c = job.centre
         val minSectionY = Math.floorDiv(job.minY, 16)
         val progress = job.progress
         val index = job.session.voxySyncIndex
         val visits = job.session.visits
+        val coverBeforeMs = job.session.server.coverBefore[job.dimension] ?: 0L
         val voxyOnly = progress.active.singleOrNull() as? VoxyTarget
 
         if (voxyOnly != null) {
@@ -512,65 +705,96 @@ object TerrainFill {
                         val cx = sx * 2 + dx
                         val cz = sz * 2 + dz
                         if (r > 0 && (abs(cx - c.x()) > r || abs(cz - c.z()) > r)) continue
+                        if (isLoadedNow(job.dimension, cx, cz)) continue
                         val pos = ChunkPos(cx, cz)
                         val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
-                        if (emptyInVoxy) {
-                            chunks += pos
-                            wanted[pos] = listOf(voxyOnly)
-                        } else if (upgradeSurfaceTo3d && visits.lastSeen(job.dimension, cx, cz) == 0) {
-                            val synced = index.get(job.dimension, cx, cz)
-                            if (synced > 0 && !VoxySyncIndex.isHires3d(synced)) {
-                                oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
-                                chunks += pos
-                                wanted[pos] = listOf(voxyOnly)
-                            }
+                        val synced = index.get(job.dimension, cx, cz)
+                        val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                        val action = VoxySyncPolicy.planChunk(
+                            isLoadedNow = false,
+                            emptyInVoxy = emptyInVoxy,
+                            syncedPacked = synced,
+                            visitSeenMs = seenMs,
+                            coverBeforeMs = coverBeforeMs,
+                            targetHires3d = targetHires3d,
+                            allowQualityDowngrade = allowQualityDowngrade,
+                            isLiveSse = false,
+                            checkContentHash = false,
+                            nowMs = nowMs,
+                        )
+                        if (action != VoxySyncPolicy.ChunkAction.SKIP) {
+                            plan.chunks += pos
+                            plan.wanted[pos] = mutableListOf(voxyOnly)
+                            plan.voxyActions[pos] = action
+                            plan.voxySeenMs[pos] = seenMs
+                            plan.voxySynced[pos] = synced
+                            if (synced > 0) plan.oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
                         }
                     }
                 }
             }
-            return
+            return plan
         }
 
         for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
             for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
                 if (r > 0 && (abs(x - c.x()) > r || abs(z - c.z()) > r)) continue
+                if (isLoadedNow(job.dimension, x, z)) continue
                 val pos = ChunkPos(x, z)
                 val wanting = ArrayList<FillTarget>(progress.active.size)
                 for (target in progress.active.toList()) {
-                    if (target is VoxyTarget && upgradeSurfaceTo3d && visits.lastSeen(job.dimension, x, z) == 0) {
+                    if (target is VoxyTarget) {
+                        val emptyInVoxy = progress.use(target, nowIn()) { target.wants(pos) } ?: continue
                         val synced = index.get(job.dimension, x, z)
-                        if (synced > 0 && !VoxySyncIndex.isHires3d(synced)) {
-                            oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
+                        val seenMs = visits.lastSeenMillis(job.dimension, x, z)
+                        val action = VoxySyncPolicy.planChunk(
+                            isLoadedNow = false,
+                            emptyInVoxy = emptyInVoxy,
+                            syncedPacked = synced,
+                            visitSeenMs = seenMs,
+                            coverBeforeMs = coverBeforeMs,
+                            targetHires3d = targetHires3d,
+                            allowQualityDowngrade = allowQualityDowngrade,
+                            isLiveSse = false,
+                            checkContentHash = false,
+                            nowMs = nowMs,
+                        )
+                        if (action != VoxySyncPolicy.ChunkAction.SKIP) {
+                            plan.voxyActions[pos] = action
+                            plan.voxySeenMs[pos] = seenMs
+                            plan.voxySynced[pos] = synced
+                            if (synced > 0) plan.oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
                             wanting += target
-                            continue
                         }
+                    } else if (progress.use(target, nowIn()) { target.wants(pos) } == true) {
+                        wanting += target
                     }
-                    if (progress.use(target, nowIn()) { target.wants(pos) } == true) wanting += target
                 }
                 if (wanting.isNotEmpty()) {
-                    chunks += pos
-                    wanted[pos] = wanting
+                    plan.chunks += pos
+                    plan.wanted[pos] = wanting
                 }
             }
         }
+        return plan
     }
 
     private fun deliverChunks(
         job: Job,
         done: List<BuiltChunk>,
-        wanted: Map<ChunkPos, List<FillTarget>>,
-        oldMax: Map<ChunkPos, Int>,
+        plan: PiecePlan,
         emptySection: LevelChunkSection,
         is3d: Boolean,
         hashForChunk: (ChunkPos) -> Int,
     ) {
         val progress = job.progress
         for (chunk in done) {
-            val clearAbove = oldMax[chunk.pos]
-            for (target in wanted[chunk.pos].orEmpty()) {
+            val clearAbove = plan.oldMax[chunk.pos]
+            val replaceExisting = plan.voxyActions[chunk.pos] != VoxySyncPolicy.ChunkAction.FILL_EMPTY
+            for (target in plan.wanted[chunk.pos].orEmpty()) {
                 val ok = if (target is VoxyTarget) {
                     progress.use(target, nowIn()) {
-                        target.accept(chunk, clearAbove, emptySection)
+                        target.accept(chunk, clearAbove, emptySection, replaceExisting = replaceExisting)
                         job.session.voxySyncIndex.put(
                             job.dimension,
                             chunk.pos.x(),
@@ -588,6 +812,12 @@ object TerrainFill {
         }
     }
 
+    private fun updateFillMessage(job: Job) {
+        val pct = (job.progressValue.coerceIn(0f, 1f) * 100).toInt()
+        val transfer = ProgressBossBar.formatTransfer(job.downloadedBytes.get(), job.estimatedTotalBytes)
+        job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", job.doneTiles.get(), job.totalTiles, transfer, pct, summary(job))
+    }
+
     private fun workSurface(job: Job, blueMap: BlueMap, downloads: ExecutorService) {
         job.message = Ui.text("skysmapexposer.fill.asking_bluemap_about_its")
         val layout = blueMap.layout(job.map)
@@ -599,8 +829,12 @@ object TerrainFill {
             return
         }
         val pieces = buildPiecesFromTiles(renderedTiles, layout.tileSize, c, r)
+        val plannedSurface = HashSet<Pair<Int, Int>>()
+        for (piece in pieces) plannedSurface.addAll(pieceSurfaceTiles(piece, layout.tileSize, renderedTiles, c, r))
+        val (seedHiresAvg, seedSurfaceAvg) = seedAverages(job)
+        val tracker = TransferTracker(job, emptySet(), plannedSurface, seedHiresAvg, seedSurfaceAvg)
         val counts = Counts()
-        runSurfacePieces(job, blueMap, downloads, layout, renderedTiles, pieces, 0, pieces.size, counts)
+        runSurfacePieces(job, blueMap, downloads, layout, renderedTiles, pieces, counts, tracker)
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = false)
     }
 
@@ -622,8 +856,12 @@ object TerrainFill {
             list.sortBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
             list
         }
+        val plannedHires = HashSet<Pair<Int, Int>>()
+        for (piece in pieces) plannedHires.addAll(pieceHiresTiles(piece, hiresLayout, c, r))
+        val (seedHiresAvg, seedSurfaceAvg) = seedAverages(job)
+        val tracker = TransferTracker(job, plannedHires, emptySet(), seedHiresAvg, seedSurfaceAvg)
         val counts = Counts()
-        run3dPieces(job, blueMap, downloads, hiresLayout, pieces, 0, pieces.size, counts)
+        run3dPieces(job, blueMap, downloads, hiresLayout, pieces, counts, tracker)
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = true)
     }
 
@@ -663,15 +901,38 @@ object TerrainFill {
             else piecesSurface += piece
         }
 
+        val plannedHires = HashSet<Pair<Int, Int>>()
+        for (piece in pieces3d) plannedHires.addAll(pieceHiresTiles(piece, hiresLayout, c, r))
+        val plannedSurface = HashSet<Pair<Int, Int>>()
+        for (piece in piecesSurface) plannedSurface.addAll(pieceSurfaceTiles(piece, lowresLayout.tileSize, renderedTiles, c, r))
+        val (seedHiresAvg, seedSurfaceAvg) = seedAverages(job)
+        val tracker = TransferTracker(job, plannedHires, plannedSurface, seedHiresAvg, seedSurfaceAvg)
+
         val counts = Counts()
-        val total = pieces3d.size + piecesSurface.size
         if (pieces3d.isNotEmpty()) {
-            run3dPieces(job, blueMap, downloads, hiresLayout, pieces3d, 0, total, counts)
+            run3dPieces(job, blueMap, downloads, hiresLayout, pieces3d, counts, tracker)
         }
         if (!job.cancelled && job.progress.active.isNotEmpty() && piecesSurface.isNotEmpty()) {
-            runSurfacePieces(job, blueMap, downloads, lowresLayout, renderedTiles, piecesSurface, pieces3d.size, total, counts)
+            runSurfacePieces(job, blueMap, downloads, lowresLayout, renderedTiles, piecesSurface, counts, tracker)
         }
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = pieces3d.isNotEmpty())
+    }
+
+    private fun ifModifiedSinceForTile(
+        overlapping: List<ChunkPos>,
+        plan: PiecePlan,
+        serverClockOffsetMs: Long?,
+    ): String? {
+        if (overlapping.isEmpty()) return null
+        var minSeenMs = Long.MAX_VALUE
+        for (pos in overlapping) {
+            val voxyOnly = plan.wanted[pos]?.singleOrNull() is VoxyTarget
+            if (!voxyOnly || plan.voxyActions[pos] != VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER) return null
+            val seen = plan.voxySeenMs[pos] ?: 0L
+            if (seen <= 0L) return null
+            if (seen < minSeenMs) minSeenMs = seen
+        }
+        return VoxySyncPolicy.ifModifiedSinceHeader(minSeenMs, serverClockOffsetMs)
     }
 
     private fun run3dPieces(
@@ -680,9 +941,8 @@ object TerrainFill {
         downloads: ExecutorService,
         layout: BlueMap.HiresLayout,
         pieces: List<Pair<Int, Int>>,
-        offset: Int,
-        totalPieces: Int,
         counts: Counts,
+        tracker: TransferTracker,
     ) {
         val textures = blueMap.textures(job.map)
         val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
@@ -690,31 +950,55 @@ object TerrainFill {
         val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
         val progress = job.progress
 
-        for ((idx, piece) in pieces.withIndex()) {
+        for (piece in pieces) {
             if (job.cancelled || progress.active.isEmpty()) break
-            val step = offset + idx
-            job.progressValue = step.toFloat() / max(1, totalPieces)
-            val chunks = ArrayList<ChunkPos>(BATCH * BATCH)
-            val wanted = HashMap<ChunkPos, List<FillTarget>>()
-            val oldMax = HashMap<ChunkPos, Int>()
-            collectPieceChunks(piece, job, upgradeSurfaceTo3d = true, chunks, wanted, oldMax)
-            job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", step * 100 / max(1, totalPieces), summary(job))
-            if (chunks.isEmpty()) continue
+            val nowMs = System.currentTimeMillis()
+            val plan = collectPieceChunks(piece, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = nowMs)
+            val pieceTiles = pieceHiresTiles(piece, layout, job.centre, job.radiusChunks)
+            if (plan.chunks.isEmpty()) {
+                tracker.markHiresProcessed(pieceTiles)
+                updateFillMessage(job)
+                continue
+            }
 
-            val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
-            val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
+            val minX = plan.chunks.minOf { it.minBlockX }; val maxX = plan.chunks.maxOf { it.maxBlockX }
+            val minZ = plan.chunks.minOf { it.minBlockZ }; val maxZ = plan.chunks.maxOf { it.maxBlockZ }
             val tileHashes = HashMap<Pair<Int, Int>, Int>()
-            val fetches = ArrayList<Future<Pair<Pair<Int, Int>, Pair<ChunkRebuilder.Tile, Int>>?>>()
+            val tileModifiedMs = HashMap<Pair<Int, Int>, Long>()
+            val fetches = ArrayList<Future<Pair<Pair<Int, Int>, Triple<ChunkRebuilder.Tile, Int, Long>>?>>()
             for (tx in layout.tileOf(minX, layout.offsetX)..layout.tileOf(maxX, layout.offsetX)) {
                 for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) {
-                    fetches += downloads.submit<Pair<Pair<Int, Int>, Pair<ChunkRebuilder.Tile, Int>>?> {
+                    val overlapping = plan.chunks.filter { pos ->
+                        tx in layout.tileOf(pos.minBlockX, layout.offsetX)..layout.tileOf(pos.maxBlockX, layout.offsetX) &&
+                            tz in layout.tileOf(pos.minBlockZ, layout.offsetZ)..layout.tileOf(pos.maxBlockZ, layout.offsetZ)
+                    }
+                    val ims = ifModifiedSinceForTile(overlapping, plan, blueMap.serverClockOffsetMs)
+                    fetches += downloads.submit<Pair<Pair<Int, Int>, Triple<ChunkRebuilder.Tile, Int, Long>>?> {
                         val key = hiresCacheKey(job.map, tx, tz)
-                        val bytes = synchronized(recentHires) { recentHires[key] } ?: (blueMap.hiresTile(job.map, tx, tz) ?: return@submit null).also {
-                            synchronized(recentHires) { recentHires[key] = it }
+                        val cached = synchronized(recentHires) { recentHires[key] }
+                        val (bytes, modMs) = if (cached != null) {
+                            tracker.recordHires(tx to tz, 0L)
+                            cached.bytes to cached.modifiedAtMs
+                        } else {
+                            when (val reply = blueMap.fetchHires(job.map, tx, tz, lastModified = ims)) {
+                                is BlueMap.TileReply.Image -> {
+                                    tracker.recordHires(tx to tz, reply.bytes.size.toLong())
+                                    synchronized(recentHires) { recentHires[key] = CachedHires(reply.bytes, reply.modifiedAtMs) }
+                                    reply.bytes to reply.modifiedAtMs
+                                }
+                                else -> {
+                                    tracker.recordHires(tx to tz, 0L)
+                                    return@submit null
+                                }
+                            }
                         }
                         val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
                         val hash = VoxySyncIndex.bytesHash24(bytes)
-                        (tx to tz) to (ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ) to hash)
+                        (tx to tz) to Triple(
+                            ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ),
+                            hash,
+                            modMs,
+                        )
                     }
                 }
             }
@@ -722,9 +1006,10 @@ object TerrainFill {
             val tiles = fetches.mapNotNull { fetch ->
                 if (job.cancelled) return@mapNotNull null
                 try {
-                    fetch.get(2, TimeUnit.MINUTES)?.let { (coord, pair) ->
-                        tileHashes[coord] = pair.second
-                        pair.first
+                    fetch.get(2, TimeUnit.MINUTES)?.let { (coord, triple) ->
+                        tileHashes[coord] = triple.second
+                        tileModifiedMs[coord] = triple.third
+                        triple.first
                     }
                 } catch (e: Exception) {
                     fetch.cancel(true)
@@ -735,6 +1020,8 @@ object TerrainFill {
                 }
             }
             if (job.cancelled) break
+            tracker.markHiresProcessed(pieceTiles)
+            updateFillMessage(job)
             counts.asked += fetches.size
             counts.found += tiles.size
             progress.batch(fetches.size, failed)
@@ -742,14 +1029,47 @@ object TerrainFill {
                 throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
             }
 
-            val done = rebuilder.build(chunks, tiles, textures)
-            counts.empty += chunks.size - done.size
-            deliverChunks(job, done, wanted, oldMax, emptySection, is3d = true) { pos ->
+            val stage2Now = System.currentTimeMillis()
+            for (pos in plan.chunks) {
+                val action = plan.voxyActions[pos] ?: continue
+                val targets = plan.wanted[pos] ?: continue
+                if (targets.none { it is VoxyTarget }) continue
+                val minTx = layout.tileOf(pos.minBlockX, layout.offsetX)
+                val maxTx = layout.tileOf(pos.maxBlockX, layout.offsetX)
+                val minTz = layout.tileOf(pos.minBlockZ, layout.offsetZ)
+                val maxTz = layout.tileOf(pos.maxBlockZ, layout.offsetZ)
+                var maxModMs = 0L
+                for (tx in minTx..maxTx) for (tz in minTz..maxTz) {
+                    val m = tileModifiedMs[tx to tz] ?: 0L
+                    if (m > maxModMs) maxModMs = m
+                }
+                val hx = layout.tileOf(pos.minBlockX + 8, layout.offsetX)
+                val hz = layout.tileOf(pos.minBlockZ + 8, layout.offsetZ)
+                val hash = tileHashes[hx to hz] ?: 1
+                val apply = VoxySyncPolicy.shouldApplyTile(
+                    action = action,
+                    syncedPacked = plan.voxySynced[pos] ?: 0,
+                    targetHires3d = true,
+                    visitSeenMs = plan.voxySeenMs[pos] ?: 0L,
+                    tileModifiedMs = maxModMs,
+                    tileHash24 = hash,
+                    isLiveSse = false,
+                    nowMs = stage2Now,
+                )
+                if (!apply) targets.removeAll { it is VoxyTarget }
+            }
+            val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
+            if (buildChunks.isEmpty()) continue
+
+            val done = rebuilder.build(buildChunks, tiles, textures)
+            counts.empty += buildChunks.size - done.size
+            deliverChunks(job, done, plan, emptySection, is3d = true) { pos ->
                 val hx = layout.tileOf(pos.minBlockX + 8, layout.offsetX)
                 val hz = layout.tileOf(pos.minBlockZ + 8, layout.offsetZ)
                 tileHashes[hx to hz] ?: 1
             }
             counts.built += done.size
+            updateFillMessage(job)
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
             while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
         }
@@ -762,9 +1082,8 @@ object TerrainFill {
         layout: BlueMap.MapLayout,
         renderedTiles: Set<Pair<Int, Int>>,
         pieces: List<Pair<Int, Int>>,
-        offset: Int,
-        totalPieces: Int,
         counts: Counts,
+        tracker: TransferTracker,
     ) {
         val tileSize = layout.tileSize
         val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
@@ -773,47 +1092,68 @@ object TerrainFill {
         val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
         val progress = job.progress
 
-        val tileCache = lruMap<Pair<Int, Int>, BlueMapPicture.Tile?>(MAX_DECODED_LOWRES)
+        val tileCache = lruMap<Pair<Int, Int>, CachedSurface?>(MAX_DECODED_LOWRES)
         val lowresSource = LowresSource(tileSize, hasSea = job.dimension == Config.OVERWORLD) { tx, tz ->
             if (tx to tz !in renderedTiles) return@LowresSource null
             synchronized(tileCache) {
-                if (tileCache.containsKey(tx to tz)) return@LowresSource tileCache[tx to tz]
+                if (tileCache.containsKey(tx to tz)) return@LowresSource tileCache[tx to tz]?.tile
             }
-            val bytes = blueMap.tile(job.map, 1, tx, tz)
-            val decoded = bytes?.let { BlueMapPicture.decode(tx, tz, tileSize, it) }
-            synchronized(tileCache) { tileCache[tx to tz] = decoded }
-            decoded
+            val reply = blueMap.fetchTile(job.map, 1, tx, tz)
+            if (reply is BlueMap.TileReply.Image) {
+                tracker.recordSurface(tx to tz, reply.bytes.size.toLong())
+                val decoded = BlueMapPicture.decode(tx, tz, tileSize, reply.bytes)
+                synchronized(tileCache) { tileCache[tx to tz] = CachedSurface(decoded, reply.modifiedAtMs) }
+                decoded
+            } else {
+                tracker.recordSurface(tx to tz, 0L)
+                synchronized(tileCache) { tileCache[tx to tz] = null }
+                null
+            }
         }
 
-        for ((idx, piece) in pieces.withIndex()) {
+        for (piece in pieces) {
             if (job.cancelled || progress.active.isEmpty()) break
-            val step = offset + idx
-            job.progressValue = step.toFloat() / max(1, totalPieces)
-            val chunks = ArrayList<ChunkPos>(BATCH * BATCH)
-            val wanted = HashMap<ChunkPos, List<FillTarget>>()
-            val oldMax = HashMap<ChunkPos, Int>()
-            collectPieceChunks(piece, job, upgradeSurfaceTo3d = false, chunks, wanted, oldMax)
-            job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", step * 100 / max(1, totalPieces), summary(job))
-            if (chunks.isEmpty()) continue
+            val nowMs = System.currentTimeMillis()
+            val plan = collectPieceChunks(piece, job, targetHires3d = false, allowQualityDowngrade = true, nowMs = nowMs)
+            val pieceTiles = pieceSurfaceTiles(piece, tileSize, renderedTiles, job.centre, job.radiusChunks)
+            if (plan.chunks.isEmpty()) {
+                tracker.markSurfaceProcessed(pieceTiles)
+                updateFillMessage(job)
+                continue
+            }
 
-            val minX = chunks.minOf { it.minBlockX } - 1
-            val maxX = chunks.maxOf { it.maxBlockX } + 1
-            val minZ = chunks.minOf { it.minBlockZ } - 1
-            val maxZ = chunks.maxOf { it.maxBlockZ } + 1
+            val minX = plan.chunks.minOf { it.minBlockX } - 1
+            val maxX = plan.chunks.maxOf { it.maxBlockX } + 1
+            val minZ = plan.chunks.minOf { it.minBlockZ } - 1
+            val maxZ = plan.chunks.maxOf { it.maxBlockZ } + 1
             val neededTiles = BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, tileSize).filter { it in renderedTiles }
             val missingTiles = neededTiles.filter { key -> synchronized(tileCache) { !tileCache.containsKey(key) } }
             val fetches = missingTiles.map { (tx, tz) ->
-                (tx to tz) to downloads.submit<BlueMapPicture.Tile?> {
-                    val bytes = blueMap.tile(job.map, 1, tx, tz) ?: return@submit null
-                    BlueMapPicture.decode(tx, tz, tileSize, bytes)
+                val overlapping = plan.chunks.filter { pos ->
+                    Math.floorDiv(pos.minBlockX + 8, tileSize) == tx && Math.floorDiv(pos.minBlockZ + 8, tileSize) == tz
                 }
+                val ims = ifModifiedSinceForTile(overlapping, plan, blueMap.serverClockOffsetMs)
+                Triple(tx to tz, ims != null, downloads.submit<CachedSurface?> {
+                    when (val reply = blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ims)) {
+                        is BlueMap.TileReply.Image -> {
+                            tracker.recordSurface(tx to tz, reply.bytes.size.toLong())
+                            CachedSurface(BlueMapPicture.decode(tx, tz, tileSize, reply.bytes), reply.modifiedAtMs)
+                        }
+                        else -> {
+                            tracker.recordSurface(tx to tz, 0L)
+                            null
+                        }
+                    }
+                })
             }
             val failed = ArrayList<String>()
-            for ((key, fetch) in fetches) {
+            for ((key, usedIms, fetch) in fetches) {
                 if (job.cancelled) break
                 try {
                     val decoded = fetch.get(2, TimeUnit.MINUTES)
-                    synchronized(tileCache) { tileCache[key] = decoded }
+                    if (decoded != null || !usedIms) {
+                        synchronized(tileCache) { tileCache[key] = decoded }
+                    }
                     if (decoded != null) counts.found++
                 } catch (e: Exception) {
                     fetch.cancel(true)
@@ -823,21 +1163,52 @@ object TerrainFill {
                 }
             }
             if (job.cancelled) break
+            tracker.markSurfaceProcessed(pieceTiles)
+            updateFillMessage(job)
             counts.asked += fetches.size
             progress.batch(fetches.size, failed)
             if (progress.hopeless) {
                 throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
             }
 
-            val done = builder.build(chunks, lowresSource)
-            counts.empty += chunks.size - done.size
-            deliverChunks(job, done, wanted, oldMax, emptySection, is3d = false) { pos ->
+            val stage2Now = System.currentTimeMillis()
+            for (pos in plan.chunks) {
+                val action = plan.voxyActions[pos] ?: continue
+                val targets = plan.wanted[pos] ?: continue
+                if (targets.none { it is VoxyTarget }) continue
                 val tx = Math.floorDiv(pos.minBlockX + 8, tileSize)
                 val tz = Math.floorDiv(pos.minBlockZ + 8, tileSize)
-                val tile = synchronized(tileCache) { tileCache[tx to tz] }
+                val cached = synchronized(tileCache) { tileCache[tx to tz] }
+                val apply = if (cached == null) {
+                    false
+                } else {
+                    val hash = VoxySyncIndex.chunkHash24(cached.tile, pos.x(), pos.z())
+                    VoxySyncPolicy.shouldApplyTile(
+                        action = action,
+                        syncedPacked = plan.voxySynced[pos] ?: 0,
+                        targetHires3d = false,
+                        visitSeenMs = plan.voxySeenMs[pos] ?: 0L,
+                        tileModifiedMs = cached.modifiedAtMs,
+                        tileHash24 = hash,
+                        isLiveSse = false,
+                        nowMs = stage2Now,
+                    )
+                }
+                if (!apply) targets.removeAll { it is VoxyTarget }
+            }
+            val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
+            if (buildChunks.isEmpty()) continue
+
+            val done = builder.build(buildChunks, lowresSource)
+            counts.empty += buildChunks.size - done.size
+            deliverChunks(job, done, plan, emptySection, is3d = false) { pos ->
+                val tx = Math.floorDiv(pos.minBlockX + 8, tileSize)
+                val tz = Math.floorDiv(pos.minBlockZ + 8, tileSize)
+                val tile = synchronized(tileCache) { tileCache[tx to tz]?.tile }
                 if (tile != null) VoxySyncIndex.chunkHash24(tile, pos.x(), pos.z()) else 1
             }
             counts.built += done.size
+            updateFillMessage(job)
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
             while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
         }

@@ -17,6 +17,7 @@ import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import java.util.BitSet
+import java.util.concurrent.atomic.AtomicLong
 
 /** Additional 3D models for a permanent download. Each model is fetched and projected on the finding thread. */
 internal class DetailedBlueMap(
@@ -57,6 +58,7 @@ internal class DetailedBlueMap(
     private var stopped = false
     @Volatile private var usedDetail = false
     @Volatile private var usedStandard = false
+    val fetchedBytes = AtomicLong()
 
     class Region internal constructor(
         val columns: HiresSurface.Columns,
@@ -137,7 +139,10 @@ internal class DetailedBlueMap(
         if (cancelled() || stopped) return null
         val key = x to z
         return try {
-            val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also { if (it.size <= MAX_KEPT_BYTES) sent[key] = it }
+            val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also {
+                if (it.isNotEmpty()) fetchedBytes.addAndGet(it.size.toLong())
+                if (it.size <= MAX_KEPT_BYTES) sent[key] = it
+            }
             if (bytes.isEmpty()) return missing()
             val tile = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
             if (tile.triangles == 0) return missing()
