@@ -390,7 +390,6 @@
   "skysmapexposer.chat.switches_full_screen_maps": "Switches the full-screen map's cave mode off for the %s, so BlueMap's terrain shows. Your map's own cave button turns it back on.",
   "skysmapexposer.chat.dont_tell_me_again": "[Don't tell me again]",
   "skysmapexposer.chat.line_at_top_map": "The line at the top of the map still says why while it shows caves.",
-  "skysmapexposer.chat.this_server_has_no": "This server has no BlueMap set up, so there is nobody to lock on to",
   "skysmapexposer.chat.locked_on_their_head": "Locked on to %s. Their head follows them until you unlock them.",
   "skysmapexposer.chat.unlocked": "Unlocked %s",
   "skysmapexposer.chat.not_in_world": "Not in a world",
