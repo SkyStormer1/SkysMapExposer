@@ -37,12 +37,14 @@ class ConfigFileTest {
     private val everything = """
         {
           "enabled": false,
+          "preferBlueMapTerrain": true,
           "showMarkers": false,
           "showOutlines": false,
           "showPlayers": false,
           "minimapPlayers": "ALWAYS",
           "matchWaypointsToDimension": false,
           "guessBiomes": false,
+          "downloadQuality": "DETAILED",
           "otherDimensionCoords": false,
           "otherDimensionArrow": false,
           "barOpen": false,
@@ -97,6 +99,18 @@ class ConfigFileTest {
         Config.load(file)
         assertEquals(null, Config.takeLoadProblem())
         assertEquals(JsonParser.parseString(everything), Config.toJson())
+    }
+
+    @Test
+    fun `legacy range only minimap players migrate to BlueMap mirroring while off stays off`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        Files.writeString(file, """{"minimapPlayers":"FAR_ONLY"}""")
+        Config.load(file)
+        assertEquals(null, Config.takeLoadProblem())
+        assertEquals(Config.MinimapPlayers.ALWAYS, Config.minimapPlayers)
+        Files.writeString(file, """{"minimapPlayers":"OFF"}""")
+        Config.load(file)
+        assertEquals(Config.MinimapPlayers.OFF, Config.minimapPlayers)
     }
 
     @Test

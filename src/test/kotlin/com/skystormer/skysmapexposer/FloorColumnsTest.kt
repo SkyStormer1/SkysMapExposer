@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.terrain.FloorColumns
+import com.skystormer.skysmapexposer.terrain.HiresSurface
 import com.skystormer.skysmapexposer.terrain.HiresTile
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -8,18 +10,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.BitSet
 
 /** The sea floor from BlueMap's 3D tiles: reading it out of a tile, keeping it, and Xaero's water over it. */
 class FloorColumnsTest {
 
-    private class Face(val x: Int, val z: Int, val y: Float, val texture: Int, val tint: Int = 0xFFFFFF)
+    private class Face(
+        val x: Int, val z: Int, val y: Float, val texture: Int, val tint: Int = 0xFFFFFF,
+        val width: Float = 1f, val sky: Int = 15, val light: Int = 0, val ao: Int = 255,
+    )
 
     /** A 3D tile file of one up-facing block square (two triangles) per face. */
     private fun prbm(faces: List<Face>): ByteArray {
         val triangles = faces.size * 2
         val corners = triangles * 3
-        val buffer = ByteBuffer.allocate(64 + corners * 12 + triangles * 9 * 2 + 64 + faces.size * 24).order(ByteOrder.LITTLE_ENDIAN)
-        buffer.put(1).put(3)
+        val buffer = ByteBuffer.allocate(128 + corners * 21 + faces.size * 12).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.put(1).put(6)
         fun u24(v: Int) { buffer.put(v.toByte()).put((v shr 8).toByte()).put((v shr 16).toByte()) }
         u24(corners)
         u24(0)
@@ -30,12 +36,18 @@ class FloorColumnsTest {
         attribute("position", 0x21)
         for (f in faces) {
             val square = listOf(0 to 0, 1 to 0, 1 to 1, 0 to 0, 1 to 1, 0 to 1)
-            for ((dx, dz) in square) buffer.putFloat((f.x + dx).toFloat()).putFloat(f.y).putFloat((f.z + dz).toFloat())
+            for ((dx, dz) in square) buffer.putFloat(f.x + dx * f.width).putFloat(f.y).putFloat((f.z + dz).toFloat())
         }
         attribute("normal", 0x23)
         repeat(corners) { buffer.put(0).put(127).put(0) }
         attribute("color", 0x23)
         for (f in faces) repeat(6) { buffer.put((f.tint shr 16).toByte()).put((f.tint shr 8).toByte()).put(f.tint.toByte()) }
+        attribute("ao", 0x07)
+        for (f in faces) repeat(6) { buffer.put(f.ao.toByte()) }
+        attribute("sunlight", 0x03)
+        for (f in faces) repeat(6) { buffer.put(f.sky.toByte()) }
+        attribute("blocklight", 0x03)
+        for (f in faces) repeat(6) { buffer.put(f.light.toByte()) }
         while (buffer.position() % 4 != 0) buffer.put(0)
         faces.forEachIndexed { i, f -> buffer.putInt(f.texture).putInt(i * 6).putInt(6) }
         buffer.putInt(-1)
@@ -111,5 +123,70 @@ class FloorColumnsTest {
         assertEquals(0, floor[3])
         // Deeper water over a darker bed comes out darker.
         assertTrue((floor[2] and 0xFF) < (floor[0] and 0xFF))
+    }
+
+    private val surfaceTextures = listOf(
+        HiresSurface.Texture("minecraft:block/sand", 0xFFFF0000.toInt()),
+        HiresSurface.Texture("minecraft:block/oak_leaves", 0x8000FF00.toInt()),
+        HiresSurface.Texture("minecraft:block/blue_wool", 0xFF0000FF.toInt()),
+        HiresSurface.Texture("minecraft:block/water_still", 0x800080FF.toInt()),
+    )
+
+    @Test
+    fun `projection samples narrow faces and blends foliage over the visible ground`() {
+        val tile = HiresTile.read(prbm(listOf(
+            Face(0, 0, 60f, 0), Face(0, 0, 61f, 1, tint = 0xFF80FF),
+            Face(1, 0, 61f, 2, width = 0.5f),
+            Face(2, 0, 61f, 2, sky = 0, ao = 127),
+            Face(3, 0, 61f, 2, sky = 0, light = 15, ao = 127),
+        )))
+        val columns = HiresSurface.render(tile, surfaceTextures, 0, 0, 4, 1) { false }
+        assertEquals(0xFF7F4000.toInt(), columns.colour[0], "the transmitted tint is blended over the ground")
+        assertEquals(0x800000FF.toInt(), columns.colour[1], "two of four samples are on the model")
+        assertTrue((columns.colour[2] and 255) < (columns.colour[3] and 255))
+        assertTrue((columns.colour[3] and 255) < 255, "ambient occlusion remains with full block light")
+        assertEquals(15, columns.light[3].toInt())
+    }
+
+    @Test
+    fun `water retains measured depth and visible bed colour while opaque objects hide it`() {
+        val tile = HiresTile.read(prbm(listOf(
+            Face(0, 0, 62.875f, 3), Face(0, 0, 61f, 0),
+            Face(1, 0, 62.875f, 3), Face(1, 0, 55f, 0),
+            Face(2, 0, 62.875f, 3), Face(2, 0, 64f, 2),
+            Face(3, 0, 62.875f, 3),
+        )))
+        val columns = HiresSurface.render(tile, surfaceTextures, 0, 0, 4, 1) { false }
+        assertEquals(listOf(2, 8, 0, -1), columns.depth.map(Short::toInt))
+        assertEquals(listOf(62, 62, 63, 62), columns.height.map(Short::toInt))
+        assertEquals(0xFFFF0000.toInt(), columns.groundColour[0])
+        assertEquals(0xFF0000FF.toInt(), columns.colour[2])
+        assertTrue(((columns.colour[0] ushr 16) and 255) > ((columns.colour[1] ushr 16) and 255))
+    }
+
+    @Test
+    fun `models respect selection and unexplored chunks at a translated negative tile boundary`() {
+        val lowres = BlueMapPicture.RegionPicture(-1, -1)
+        val size = 32
+        val flat = 0xFF666666.toInt()
+        val lowresTile = BlueMapPicture.Tile(-16, -16, size, IntArray(size * size) { flat }, ShortArray(size * size) { 63 }, ByteArray(size * size))
+        lowres.fill(lowresTile, -510, -508, -492, -508)
+        val gaps = BitSet().apply { set(0) }
+        val requests = ArrayList<Pair<Int, Int>>()
+        val layout = BlueMap.HiresLayout(16, 1, 3)
+        val model = HiresTile.read(prbm(listOf(Face(0, 1, 64f, 2), Face(1, 1, 64f, 2))))
+        val columns = checkNotNull(DetailedBlueMap.project(lowres, gaps, layout, surfaceTextures, { false }) { x, z, render ->
+            requests += x to z
+            render(model)
+        })
+        assertEquals(listOf(-32 to -32), requests)
+        assertEquals(14, DetailedBlueMap.wantedColumns(lowres, gaps))
+        val region = DetailedBlueMap.Region(columns, emptyList())
+        val row = 4 * BlueMapPicture.REGION
+        assertEquals(0, region.picture(row + 1, lowres), "outside the selection despite the model")
+        assertEquals(0xFF0000FF.toInt(), region.picture(row + 2, lowres), "model-local x = 1, z = 1")
+        assertEquals(lowres.shaded(3, 4), region.picture(row + 3, lowres), "no face leaves the flat pixel")
+        assertFalse(region.hasColumn(row + 18), "outside the unexplored chunk")
+        assertEquals(null, DetailedBlueMap.project(lowres, gaps, layout, surfaceTextures, { false }) { _, _, _ -> null })
     }
 }

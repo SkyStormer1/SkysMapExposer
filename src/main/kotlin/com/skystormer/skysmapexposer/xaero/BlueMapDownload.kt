@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BackupCommands
@@ -107,6 +108,7 @@ object BlueMapDownload {
         val summary: ((XaeroWriter.Tally) -> String)? = null,
         /** Added to the end of what is said at the end, e.g. how many regions of a file could not be read. */
         val afterword: () -> String = { "" },
+        val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
     ) : RegionJob<Pending>(title, dimensionId, capacity) {
         // Its own client: the session's is closed and replaced whenever the settings are saved.
         val blueMap = session?.let { BlueMap(it.server.url) }
@@ -169,9 +171,10 @@ object BlueMapDownload {
         val multiworld = dimension.currentMultiworld ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
         val base = dimension.mainFolderPath?.resolve(multiworld) ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
         // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
-        val (into, note) = MapLayers.downloadLayer(processor.currentCaveLayer, XaeroWriter.hasCeiling(dimensionId), XaeroWriter.viewOf(mapId))
+        val ceiling = XaeroWriter.hasCeiling(dimensionId)
+        val (into, note) = MapLayers.downloadLayer(processor.currentCaveLayer, ceiling, if (ceiling) XaeroWriter.viewOf(mapId) else null)
         val layer = into ?: return note!!
-        val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(base, layer), area, unexploredOnly, layer = layer)
+        val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
         // Each download backs up into a folder of its own, so it can be put back in one go.
         MapBackup.forget()
         job = started
@@ -245,12 +248,14 @@ object BlueMapDownload {
         val current = job ?: return false
         if (!writing) return false
         current.cancelled = true
+        current.blueMap?.close()
         return true
     }
 
     /** Leaving the server: nothing more can be written, and Xaero saves what it holds itself. */
     fun forget() {
         job?.cancelled = true
+        job?.blueMap?.close()
         job = null
         RegionJob.last = null
     }
@@ -282,7 +287,10 @@ object BlueMapDownload {
         },
     ) {
         job.message = Ui.text("skysmapexposer.download.asking_bluemap_what_has")
-        val found = job.findOnBlueMap(job.blueMap!!, job.mapId!!, job.area) ?: return@findOff
+        val blueMap = job.blueMap!!
+        val map = job.mapId!!
+        val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
+        val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map) { job.cancelled } else null
         job.total = found.regions.size
         if (found.regions.isEmpty()) return@findOff fail(job, Ui.text("skysmapexposer.download.bluemap_has_nothing_there"))
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
@@ -297,8 +305,8 @@ object BlueMapDownload {
             }
             answer(job, asked.removeFirst())
         }
-        job.forEachBlueMapRegion(found, job.area, job.guide, gapsOf) { picture ->
-            job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette) })
+        job.forEachBlueMapRegion(found, job.area, job.guide, gapsOf, detailed) { picture, detail ->
+            job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette, detail) })
         }
     }
 
@@ -525,7 +533,7 @@ object BlueMapDownload {
             job.summary != null -> (if (job.cancelled) "$head: " else "") + job.summary.invoke(t) + skippedNote
             chunks == 0 && !job.cancelled -> Ui.text("skysmapexposer.download.had_nothing_new_there", job.source, skippedNote)
             else -> Ui.text("skysmapexposer.download.chunks_new_updated", head, chunks, t.newChunks, t.replacedChunks, skippedNote)
-        } + job.afterword()
+        } + job.afterword() + job.downloadQualityNote
         Log.info(
             "{} finished{} in {}: {} new chunks, {} updated, {} pixels written, {} of yours kept as they matched, " +
                 "{} unmapped chunks skipped for being only partly on BlueMap, {} cleared, {} regions skipped{}{}",

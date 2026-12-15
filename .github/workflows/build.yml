@@ -1,11 +1,13 @@
-# Builds both Minecraft versions and runs the unit tests on every push and pull request, so a
-# commit that does not build is caught at once. The jars are kept as a workflow artifact for a
-# while; nothing is released or published from here.
+# Builds and tests both Minecraft versions on every push and pull request.
+# Pushing a version tag such as v1.10.3 also attaches both jars to a draft release.
 name: Build
 
 on:
   push:
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -25,4 +27,52 @@ jobs:
           path: |
             versions/*/build/libs/*.jar
             !versions/*/build/libs/*-sources.jar
+          if-no-files-found: error
+          overwrite: true
           retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: jars
+          path: release-jars
+      - name: Attach both jars to a release draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          jars=(
+            "release-jars/26.2/build/libs/skysmapexposer-${version}+26.2.jar"
+            "release-jars/26.3/build/libs/skysmapexposer-${version}+26.3.jar"
+          )
+          for jar in "${jars[@]}"; do
+            if [[ ! -s "$jar" ]]; then
+              echo "Missing $jar. Check that the tag matches mod_version in gradle.properties." >&2
+              exit 1
+            fi
+          done
+
+          release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -sc --arg tag "$tag" 'first(.[][] | select(.tag_name == $tag)) // empty')
+          if [[ -z "$release" ]]; then
+            gh release create "$tag" "${jars[@]}" --verify-tag --draft \
+              --title "Sky's Map Exposer $version" --generate-notes
+          elif jq -e '.draft' <<< "$release" >/dev/null; then
+            for jar in "${jars[@]}"; do
+              if ! jq -e --arg name "${jar##*/}" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" >/dev/null; then
+                gh release upload "$tag" "$jar" --clobber
+              fi
+            done
+          else
+            echo "Release $tag is already published."
+          fi

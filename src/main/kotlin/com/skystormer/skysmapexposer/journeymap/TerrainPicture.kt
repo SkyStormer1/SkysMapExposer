@@ -10,14 +10,28 @@ import java.util.BitSet
  * [JourneyMapTerrain] decides which squares to build and when, and puts the pictures up.
  */
 internal object TerrainPicture {
-    /** What a picture shows: its cells showing BlueMap, and its scale. */
-    class Made(val wanted: BitSet, val scale: Int)
+    /** What a picture shows: its cells showing BlueMap, its scale, and the versions of its tiles. */
+    class Made(val wanted: BitSet, val scale: Int, val versions: LongArray) {
+        fun matches(other: Made): Boolean =
+            scale == other.scale && wanted == other.wanted && versions.contentEquals(other.versions)
+    }
 
     /**
      * The tiles under a square for its picture: a grid of the finest tiles from ([firstX], [firstZ]),
      * each READY, or the coarsest one standing in for it where [standIn], or null.
      */
     class Sources(val firstX: Int, val firstZ: Int, val across: Int, val down: Int, val tiles: Array<TileStore.Tile?>, val standIn: BooleanArray) {
+        val versions = LongArray(tiles.size) { i ->
+            val version = tiles[i]?.pictureVersion ?: 0L
+            if (standIn[i]) -version else version
+        }
+
+        fun current(): Boolean = tiles.indices.all { i ->
+            val tile = tiles[i]
+            tile == null || tile.state == TileStore.State.READY &&
+                tile.pictureVersion == if (standIn[i]) -versions[i] else versions[i]
+        }
+
         fun at(blockX: Int, blockZ: Int, tileSize: Int): Int {
             val x = Math.floorDiv(blockX, tileSize) - firstX
             val z = Math.floorDiv(blockZ, tileSize) - firstZ
@@ -32,7 +46,7 @@ internal object TerrainPicture {
         val regions: Array<BitSet>,
         /** When you last saw each chunk, for the regions JourneyMap shows anything of; null for the rest. */
         val seen: Array<IntArray?>,
-        val coverBefore: Int, val staleMinutes: Int, val nowMinute: Int,
+        val coverBefore: Int, val staleMinutes: Int, val nowMinute: Int, val preferBlueMap: Boolean,
         /** The square's picture now, if any: a picture the same as it is not built again. */
         val old: Made?,
         val generation: Int,
@@ -65,13 +79,15 @@ internal object TerrainPicture {
             val slot = sources.at(middleX, middleZ, size)
             if (slot < 0) continue
             val tile = sources.tiles[slot] ?: continue
+            val index = cz * cells + cx
+            // Painting still tests pixel coverage, including partial chunks at BlueMap's edge.
+            if (job.preferBlueMap && !sources.standIn[slot]) { wanted.set(index); continue }
             // BlueMap must have something at the middle of the chunk, or it would replace your map with nothing.
             if (!hasDataAt(tile, middleX, middleZ)) continue
             val regionX = Math.floorDiv(chunkX, 32) - square.x * group
             val regionZ = Math.floorDiv(chunkZ, 32) - square.z * group
             if (regionX !in 0 until group || regionZ !in 0 until group) continue
             val inRegion = Math.floorMod(chunkZ, 32) * 32 + Math.floorMod(chunkX, 32)
-            val index = cz * cells + cx
             if (!job.regions[regionZ * group + regionX][inRegion]) { wanted.set(index); continue }
             // A blurry stand-in only where JourneyMap shows nothing.
             if (sources.standIn[slot]) continue

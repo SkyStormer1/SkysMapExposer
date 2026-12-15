@@ -2,9 +2,37 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.10.3
+
+**New**
+- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available.
+
+## 1.10.2
+
+**New**
+- On joining an unconfigured server, Map Exposer checks the server address for BlueMap. The chat offer shows the host and port. **Connect** links the Overworld, Nether and End maps that BlueMap publishes. **Don't link** dismisses the offer for that server.
+
+**Fixed**
+- `/mapexposer setup` opens the settings after chat finishes closing.
+- Xaero and JourneyMap mirror player positions from BlueMap on both maps, including nearby sneaking players. Player heads use BlueMap's image when available.
+- JourneyMap's minimap keeps showing players in your dimension while the full-screen map shows a different dimension, and follows the separate minimap head size.
+- Player heads are cleared when BlueMap stops publishing the player list or the last update expires.
+
+## 1.10.1
+
+**Fixed**
+- BlueMap live event streams recover when `settings.json` fails transiently, ignore oversized keepalive comment lines without dropping the next tile update, and invalidate cached 3D sea-floor tiles on `lod 0` events.
+- Detailed downloads only stop requesting 3D tiles after consecutive misses when no 3D tiles have been used yet, avoiding false stops across unrendered or ocean gaps.
+- Xaero downloads outside ceiling dimensions skip scanning the map view, preventing spurious Nether-inside log messages in the Overworld.
+- JourneyMap merges preserve BlueMap pixel ownership flags on already-matching tiles, and `TileStore` visible-refresh bounds expire cleanly after the refresh cooldown.
+
 ## 1.10.0
 
 **New**
+- BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.
+- **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
+- **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
+- `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it.
 - Undo and redo for every change to your map, on both maps: `/mapexposer undo` and `/mapexposer redo`, with an **[Undo]** button after each download, clear, restore and shared map.
 - A cap for each server's tile cache on disk (`tileCacheMb` in the settings file, 2048 MB by default, 0 for none); past it, the tiles changed longest ago go when you join.
 - JourneyMap downloads and clears show how they are going on the action bar when the map is closed, as Xaero's do.
@@ -22,6 +50,8 @@ One section per version, newest first, written from the commits when the version
 - Fewer lists and lines made every frame (map bar biomes, map pins, status lines).
 
 **Fixed**
+- **Refresh** and `/mapexposer refresh` download the tiles in view at the current zoom, including when zoomed far out.
+- JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
 - Zoomed out, land BlueMap draws during your visit now shows without rejoining.
 - JourneyMap no longer leaves a thin strip without terrain at the left or top edge of the screen.
 - A BlueMap server that stalls part way through a reply no longer holds one of the six request places until you leave.

@@ -324,7 +324,7 @@ object MarkerElements {
         is Markers.Point -> Session.current?.markers?.icon(pin.icon)?.let { (view, width, height) ->
             PinDrawing.Icon(view, 0f, 0f, 1f, 1f, width, height)
         }
-        is Markers.Player -> PinDrawing.face(pin.uuid)
+        is Markers.Player -> Session.current?.markers?.playerIconDrawing(pin) ?: PinDrawing.face(pin.uuid)
         is Markers.Ping -> PinDrawing.face(pin.uuid)
     }
 

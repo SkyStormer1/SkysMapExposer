@@ -86,6 +86,9 @@ object Config {
     /** Whether BlueMap's terrain is drawn at all. Chunk visits are recorded either way. */
     var enabled by bool(true)
 
+    /** Draw the BlueMap overlay even where your own map was recently explored. */
+    var preferBlueMapTerrain by bool(false)
+
     /** Whether BlueMap's markers (shops, banners, spawn…) are shown on the world map and minimap. */
     var showMarkers by bool(true)
 
@@ -113,6 +116,18 @@ object Config {
      */
     var guessBiomes by bool(true)
 
+    /** Which BlueMap data is used for permanent downloads into a map mod's own files. */
+    var downloadQuality by setting(DownloadQuality.STANDARD,
+        { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+
+    enum class DownloadQuality(private val key: String) {
+        STANDARD("skysmapexposer.settings.download_quality_standard"),
+        DETAILED("skysmapexposer.settings.download_quality_detailed"),
+        ;
+
+        val label: String get() = Ui.text(key)
+    }
+
     /**
      * Whether the world map shows, under Xaero's readout of the block under the mouse, that
      * block's coordinates in the other dimension (Overworld from the Nether, Nether from the Overworld).
@@ -127,20 +142,14 @@ object Config {
     var otherDimensionArrow by bool(true)
 
     /** Which of those players the minimap shows. */
-    var minimapPlayers by setting(MinimapPlayers.FAR_ONLY, { element -> MinimapPlayers.entries.first { it.name == element.asString } }, { JsonPrimitive(it.name) })
+    var minimapPlayers by setting(MinimapPlayers.ALWAYS, { element ->
+        val saved = element.asString
+        if (saved == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(saved)
+    }, { JsonPrimitive(it.name) })
 
-    /**
-     * What the minimap does with BlueMap's players.
-     *
-     * The point of showing them there at all is that BlueMap knows where everyone is, so a zoomed
-     * out minimap can keep showing someone after they leave your render distance — which is when
-     * Xaero's own radar loses them. Near you the two would draw the same player twice, so
-     * [FAR_ONLY] leaves the ones your game has loaded to the radar. Turn that off with [ALWAYS] if
-     * you have Xaero's player radar switched off.
-     */
+    /** Whether the minimap mirrors BlueMap's players. */
     enum class MinimapPlayers(private val key: String) {
         OFF("skysmapexposer.settings.minimap_players_off"),
-        FAR_ONLY("skysmapexposer.settings.minimap_players_far"),
         ALWAYS("skysmapexposer.settings.minimap_players_all"),
         ;
 
@@ -269,7 +278,7 @@ object Config {
     /** Whether chat says, once a visit, why BlueMap's terrain is missing while the full-screen map shows caves ([CaveNotice]). */
     var caveNotice by bool(true)
 
-    /** None until you add one in the settings screen. */
+    /** Servers linked through discovery or the settings screen. */
     var servers: List<Server> = emptyList()
 
     /**
@@ -438,11 +447,17 @@ object Config {
     fun takeLoadProblem(): String? = loadProblem.also { loadProblem = null }
 
     fun save() {
-        if (saveBlocked) return
-        try {
+        trySave()
+    }
+
+    internal fun trySave(): Boolean {
+        if (saveBlocked) return false
+        return try {
             SafeFiles.writeString(file, GSON.toJson(toJson()))
+            true
         } catch (e: Exception) {
             Log.error("Could not write $file", e)
+            false
         }
     }
 

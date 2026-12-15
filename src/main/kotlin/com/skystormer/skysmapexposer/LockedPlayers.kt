@@ -37,11 +37,7 @@ object LockedPlayers {
         return on
     }
 
-    /**
-     * The entity for [uuid] if your game has it loaded, which is what "in render distance" means
-     * here: inside it Xaero's own radar already has them, and their position is exact rather than
-     * BlueMap's couple of seconds old.
-     */
+    /** The entity for [uuid] if your game has it loaded, used to place the in-world lock indicator. */
     fun loaded(uuid: UUID): net.minecraft.world.entity.player.Player? =
         Minecraft.getInstance().level?.getPlayerByUUID(uuid)
 

@@ -115,7 +115,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     private var messageWidget: MultiLineTextWidget? = null
 
     private fun newDraft(address: String) =
-        Draft(address, "", mutableMapOf(Config.OVERWORLD to "world"), mutableSetOf(Config.NETHER), "", emptyMap())
+        Draft(address, "", mutableMapOf(), mutableSetOf(Config.NETHER), "", emptyMap())
 
     /** The entry for the server you are on, or a new one for it, or the first. */
     private fun pickInitialServer(): Int {
@@ -141,7 +141,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Config::enabled, Config::showMarkers, Config::showOutlines, Config::showPlayers, Config::minimapPlayers,
             Config::minimapShrinkChunks, Config::worldMapMarkerScale, Config::playerHeadScale, Config::minimapHeadScale,
             Config::minimapMarkerScale, Config::otherDimensionCoords, Config::otherDimensionArrow, Config::minimapBiomes, Config::pings,
-            Config::matchWaypointsToDimension, Config::guessBiomes,
+            Config::matchWaypointsToDimension, Config::guessBiomes, Config::downloadQuality, Config::preferBlueMapTerrain,
         )
         staleDays = ServerFields.formatDays(edits.default(Config::staleDays))
     }
@@ -427,6 +427,9 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             Ui.text("skysmapexposer.settings.which_players_minimap_shows")
         ))
         addRenderableWidget(minimapChoice)
+        y += ROW + GAP
+        addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.prefer_bluemap_terrain"), Config::preferBlueMapTerrain,
+            Ui.text("skysmapexposer.settings.prefer_bluemap_terrain_tip")))
         y += ROW + GAP * 3
 
         // How old your map may get, and how far minimap markers reach.
@@ -529,6 +532,13 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
 
         addRenderableWidget(toggle(left, y, WIDTH, Ui.text("skysmapexposer.settings.downloads_guess_biomes"), Config::guessBiomes,
             Ui.text("skysmapexposer.settings.when_downloading_guess_biome")))
+        y += ROW + GAP
+
+        val quality = CycleButton.builder<Config.DownloadQuality>({ Component.literal(it.label) }, edits[Config::downloadQuality])
+            .withValues(Config.DownloadQuality.entries.toList())
+            .create(left, y, WIDTH, ROW, Component.translatable("skysmapexposer.settings.download_quality")) { _, value -> edits[Config::downloadQuality] = value }
+        quality.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.download_quality_tip")))
+        addRenderableWidget(quality)
         y += ROW + GAP
 
         messageWidget = status(left, y, message, 2)
@@ -672,10 +682,11 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         rebuildWidgets()
     }
 
-    /** Asks the BlueMap at the typed address which maps it has, and fills in the overworld if blank. */
+    /** Asks the BlueMap at the typed address to fill in any dimensions left blank. */
     private fun findMaps() {
         val box = urlBox ?: return
-        val address = cleanUrl(box.value, addressBox?.value ?: drafts[selected].addresses)
+        val draft = drafts[selected]
+        val address = cleanUrl(box.value, addressBox?.value ?: draft.addresses)
         val url = address.url
         if (url != box.value) box.value = url
         if (url.isEmpty()) {
@@ -694,9 +705,13 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
                 runCatching { BlueMap(root).use { it.maps() } }.getOrElse { throw first }.also { found = root }
             }
             minecraft.execute {
+                if (minecraft.gui.screen() !== this || drafts.getOrNull(selected) !== draft || urlBox !== box || box.value != url) {
+                    autoFound.remove(draft)
+                    return@execute
+                }
                 if (found != url) {
                     box.value = found
-                    drafts[selected].url = found
+                    draft.url = found
                 }
                 result.onSuccess { maps ->
                     // Each dimension's box, if empty, gets the map whose id or name says it is that dimension's.
@@ -791,7 +806,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             // Switching background preparation on or off takes effect at once.
             val session = Session.current
             if (session != null && Config.prepareMap && !prepareWasOn && !MapPrep.running) MapPrep.start(session, MapMods.adapter?.shownDimension())
-            if (!Config.prepareMap && prepareWasOn) MapPrep.cancel()
+            if (!Config.prepareMap && prepareWasOn && MapPrep.preparing) MapPrep.cancel()
         }
         minecraft.setScreenAndShow(parent)
     }
