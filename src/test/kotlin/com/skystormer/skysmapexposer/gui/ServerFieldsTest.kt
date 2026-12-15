@@ -18,6 +18,7 @@ class ServerFieldsTest {
     fun `a bare port goes on the server's first address, without its own port`() {
         assertEquals("http://play.example.com:8100/", ServerFields.withPort("8100", "play.example.com:25565, other.example.com"))
         assertEquals("http://play.example.com:8100/", ServerFields.withPort(" :8100 ", "play.example.com"))
+        assertEquals("http://[2001:db8::1]:8100/", ServerFields.withPort("8100", "[2001:db8::1]:25570"))
     }
 
     @Test
@@ -34,6 +35,13 @@ class ServerFieldsTest {
         assertEquals("world", ServerFields.guessMap(Config.OVERWORLD, maps))
         assertEquals("nether", ServerFields.guessMap(Config.NETHER, maps))
         assertEquals("the_end", ServerFields.guessMap(Config.END, maps))
+    }
+
+    @Test
+    fun `standard dimension ids take precedence over additional maps of the same dimension`() {
+        val maps = listOf("nether_roof" to "Nether roof", "world_nether" to "Nether", "end_city" to "End city", "world_DIM1" to "Outer Isles")
+        assertEquals("world_nether", ServerFields.guessMap(Config.NETHER, maps))
+        assertEquals("world_DIM1", ServerFields.guessMap(Config.END, maps))
     }
 
     @Test

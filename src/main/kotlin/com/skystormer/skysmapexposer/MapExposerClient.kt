@@ -113,6 +113,7 @@ object MapExposerClient : ClientModInitializer {
         // one that throws keeps the whole world you left in memory (the game swallows the error).
         ClientPlayConnectionEvents.DISCONNECT.register { _, client ->
             client.execute {
+                SetupPrompt.left()
                 leaving("the BlueMap session") { Session.end() }
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("chat sharing") { ChatShare.forget() }

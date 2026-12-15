@@ -2,6 +2,17 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.10.2
+
+**New**
+- On joining an unconfigured server, Map Exposer checks the server address for BlueMap. The chat offer shows the host and port. **Connect** links the Overworld, Nether and End maps that BlueMap publishes. **Don't link** dismisses the offer for that server.
+
+**Fixed**
+- `/mapexposer setup` opens the settings after chat finishes closing.
+- Xaero and JourneyMap mirror player positions from BlueMap on both maps, including nearby sneaking players. Player heads use BlueMap's image when available.
+- JourneyMap's minimap keeps showing players in your dimension while the full-screen map shows a different dimension, and follows the separate minimap head size.
+- Player heads are cleared when BlueMap stops publishing the player list or the last update expires.
+
 ## 1.10.1
 
 **Fixed**

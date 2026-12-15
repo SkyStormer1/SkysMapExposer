@@ -225,13 +225,16 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         /** This mod's folder for the server at [address], whether or not it has a BlueMap. */
         fun folderFor(address: String): Path {
             val name = Config.normalise(address).replace(UNSAFE, "_")
+                .takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
             return Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(name)
         }
 
         /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
         fun end(restarting: Boolean = false) {
-            current?.close(restarting)
+            val previous = current
             current = null
+            MapPins.forget()
+            previous?.close(restarting)
         }
     }
 }

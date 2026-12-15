@@ -23,6 +23,7 @@ import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.UUID
 import java.util.zip.GZIPInputStream
 import javax.imageio.ImageIO
 import kotlin.math.roundToInt
@@ -47,6 +48,8 @@ class BlueMap(
     baseUrl: String,
     /** How long one whole reply may take, headers and body, before it is given up on. */
     private val replyDeadlineMs: Long = REPLY_DEADLINE_MS,
+    private val bodyLimit: Int = MAX_BODY,
+    private val followRedirects: Boolean = true,
 ) : AutoCloseable {
 
     /** The web address cleaned as the settings screen cleans it ([SettingsCheck.blueMapAddress]), with exactly one trailing slash. */
@@ -88,8 +91,10 @@ class BlueMap(
 
     /** Reads the lowres part of `maps/<map>/settings.json`. Blocking; call it off the client thread. */
     @Throws(IOException::class)
-    fun layout(map: String): MapLayout {
-        val lowres = settings(map).getAsJsonObject("lowres")
+    fun layout(map: String): MapLayout = layout(map, settings(map))
+
+    private fun layout(map: String, settings: JsonObject): MapLayout {
+        val lowres = settings.getAsJsonObject("lowres")
             ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_lowres_tiles", map))
         val layout = MapLayout(
             tileSize = lowres.getAsJsonArray("tileSize")[0].asInt,
@@ -120,20 +125,37 @@ class BlueMap(
      */
     @Throws(IOException::class)
     fun maps(): List<Pair<String, String>> {
-        val response = getText("settings.json")
-        if (response.statusCode() != 200) throw IOException("HTTP ${response.statusCode()} for settings.json")
-        // Ids that could not be a folder name are left out rather than trusted.
-        val ids = JsonParser.parseString(response.body()).asJsonObject.getAsJsonArray("maps")
-            .map { it.asString }.filter(::isMapId).take(MAX_MAPS)
-        return ids.map { id ->
+        return mapIds().map { id ->
             val name = try {
-                val map = getText("maps/$id/settings.json")
-                JsonParser.parseString(map.body()).asJsonObject.get("name")?.asString ?: id
+                settings(id).get("name")?.asString ?: id
             } catch (e: Exception) {
                 id
             }
             id to name
         }
+    }
+
+    private fun mapIds(): List<String> {
+        val response = getText("settings.json")
+        if (response.statusCode() != 200) throw IOException("HTTP ${response.statusCode()} for settings.json")
+        return JsonParser.parseString(response.body()).asJsonObject.getAsJsonArray("maps").asSequence()
+            .filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+            .map { it.asString }.filter(::isMapId).distinct().take(MAX_MAPS).toList()
+    }
+
+    /** Confirms a discovery candidate by requiring at least one usable BlueMap tile layout. */
+    internal fun discoverMaps(): List<Pair<String, String>> {
+        val ids = mapIds()
+        val started = System.nanoTime()
+        return ids.asSequence().takeWhile { System.nanoTime() - started < DISCOVERY_METADATA_NS }.mapNotNull { id ->
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            runCatching {
+                val metadata = settings(id)
+                layout(id, metadata)
+                val name = metadata.get("name")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                id to (name ?: id)
+            }.getOrNull()
+        }.toList()
     }
 
     /**
@@ -270,13 +292,25 @@ class BlueMap(
     /** Who is where, `maps/<map>/live/players.json`, or null if BlueMap does not share it. Blocking. */
     @Throws(IOException::class)
     fun players(map: String): JsonObject? {
-        val response = getText("maps/${checkMapId(map)}/live/players.json")
-        if (response.statusCode() != 200) return null
-        return JsonParser.parseString(response.body()).asJsonObject
+        val path = "${checkMapId(map)}/live/players.json"
+        val root = cachedDataRoot("liveDataRoot") ?: URI.create(base).resolve("maps/")
+        val response = getBytes(root.resolve(path), listOf("Cache-Control" to "no-cache"))
+        return when (response.statusCode()) {
+            200 -> JsonParser.parseString(String(response.body(), Charsets.UTF_8)).asJsonObject
+            204, 404, 410 -> null
+            else -> throw IOException("HTTP ${response.statusCode()} for $path")
+        }
     }
 
     /** The root for live data, as published in the viewer's settings, or null if offline. Blocking. */
-    internal fun liveDataRoot(): URI? {
+    internal fun liveDataRoot(): URI? = dataRoot("liveDataRoot")
+
+    private val dataRoots = ConcurrentHashMap<String, URI>()
+
+    private fun cachedDataRoot(field: String): URI? =
+        dataRoots[field] ?: dataRoot(field)?.also { dataRoots[field] = it }
+
+    private fun dataRoot(field: String): URI? {
         val viewer = runCatching { URI.create(base) }.getOrNull()
             ?.takeIf { it.host != null && (it.scheme == "http" || it.scheme == "https") } ?: return null
         val reply = try {
@@ -288,7 +322,7 @@ class BlueMap(
         if (status == 404 || status == 204) return viewer.resolve("maps/")
         if (status != 200) return null
         val configured = runCatching {
-            JsonParser.parseString(reply.body()).asJsonObject.get("liveDataRoot")
+            JsonParser.parseString(reply.body()).asJsonObject.get(field)
                 ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
         }.getOrNull()
         val root = configured?.takeIf { it.length <= 2048 }
@@ -330,6 +364,13 @@ class BlueMap(
     @Throws(IOException::class)
     fun file(path: String): ByteArray? {
         val response = getBytes(path.trimStart('/'))
+        return if (response.statusCode() == 200) response.body() else null
+    }
+
+    /** A rendered player face from the same asset directory as the BlueMap viewer. */
+    internal fun playerHead(map: String, uuid: UUID): ByteArray? {
+        val root = cachedDataRoot("mapDataRoot") ?: URI.create(base).resolve("maps/")
+        val response = getBytes(root.resolve("${checkMapId(map)}/assets/playerheads/$uuid.png"))
         return if (response.statusCode() == 200) response.body() else null
     }
 
@@ -392,6 +433,15 @@ class BlueMap(
 
     /** One request, holding one of the [REQUESTS] permits until its reply is read. */
     private fun getBytes(path: String, headers: List<Pair<String, String>> = emptyList()): Reply<ByteArray> {
+        val uri = try {
+            URI.create(base + path)
+        } catch (e: IllegalArgumentException) {
+            throw IOException(Ui.text("skysmapexposer.bluemap.not_usable_address", path), e)
+        }
+        return getBytes(uri, headers)
+    }
+
+    private fun getBytes(uri: URI, headers: List<Pair<String, String>> = emptyList()): Reply<ByteArray> {
         try {
             REQUESTS.acquire()
         } catch (e: InterruptedException) {
@@ -399,7 +449,7 @@ class BlueMap(
             throw IOException("interrupted", e)
         }
         try {
-            val response = get(path, headers)
+            val response = get(uri, headers)
             return Reply(response.statusCode(), response.body(), response.headers())
         } finally {
             REQUESTS.release()
@@ -417,19 +467,14 @@ class BlueMap(
      * reply, which every caller treats as nothing there. So a server cannot send the game to other
      * addresses, such as ones on the player's home network.
      */
-    private fun get(path: String, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
-        val start = try {
-            URI.create(base + path)
-        } catch (e: IllegalArgumentException) {
-            throw IOException(Ui.text("skysmapexposer.bluemap.not_usable_address", path), e)
-        }
+    private fun get(start: URI, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
         var uri = start
         repeat(MAX_REDIRECTS) {
             val response = send(uri, headers)
-            if (response.statusCode() !in REDIRECTS) return response
+            if (!followRedirects || response.statusCode() !in REDIRECTS) return response
             uri = redirect(start, uri, response.headers()) ?: return response
         }
-        throw IOException(Ui.text("skysmapexposer.bluemap.too_many_redirects", path))
+        throw IOException(Ui.text("skysmapexposer.bluemap.too_many_redirects", start.rawPath))
     }
 
     private fun redirect(start: URI, from: URI, headers: HttpHeaders): URI? = headers.firstValue("Location").orElse(null)
@@ -451,7 +496,7 @@ class BlueMap(
             .apply { for ((name, value) in headers) header(name, value) }
             .build()
         if (closed) throw IOException("closed")
-        val reply = CLIENT.sendAsync(request) { CappedBody(MAX_BODY) }
+        val reply = CLIENT.sendAsync(request) { CappedBody(bodyLimit) }
         inFlight.add(reply)
         try {
             if (closed) reply.cancel(true)
@@ -511,6 +556,7 @@ class BlueMap(
         private const val MAX_LOD_FACTOR = 64
         private const val MAX_LOD_COUNT = 16
         private const val MAX_MAPS = 64
+        private const val DISCOVERY_METADATA_NS = 6_000_000_000L
         private val MAP_ID = Regex("[A-Za-z0-9_.-]{1,64}")
 
         /** Whether [id] is safe to use as a BlueMap map id, in a web address and as a folder name. */

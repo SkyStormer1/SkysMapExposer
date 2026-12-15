@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.LockedPlayers
+import com.skystormer.skysmapexposer.MapPins
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.PinDrawing
 import com.skystormer.skysmapexposer.PlayerPings
@@ -49,12 +50,14 @@ object MinimapMarkerElements {
             // draws under these pins, so following anything else would put them out of step.
             val all = MarkerElements.pinsForWorldMap()
             val now = System.currentTimeMillis()
+            val showPlayers = playersShown()
             // Which are in range changes as you move, so they are looked at again each second, and at
             // once when the pins change; not every frame.
-            if (all !== shownFrom || now - shownAt >= REFILTER_MS) {
+            if (all !== shownFrom || showPlayers != showedPlayers || now - shownAt >= REFILTER_MS) {
                 shown = all.filter(::shows)
                 shownFrom = all
                 shownAt = now
+                showedPlayers = showPlayers
             }
             context.pins = shown
             context.next = 0
@@ -63,6 +66,7 @@ object MinimapMarkerElements {
         private var shown: List<Markers.Pin> = emptyList()
         private var shownFrom: List<Markers.Pin>? = null
         private var shownAt = 0L
+        private var showedPlayers = false
 
         override fun hasNext(location: MinimapElementRenderLocation, context: Context): Boolean = context.next < context.pins.size
 
@@ -141,19 +145,20 @@ object MinimapMarkerElements {
     /** Whether the minimap is showing any players at all at the moment. */
     fun playersShown(): Boolean = Config.showPlayers && Config.minimapPlayers != Config.MinimapPlayers.OFF
 
-    /**
-     * Whether [pin] belongs on the minimap: a marker if it is close enough, a player if the settings
-     * want them — and, on [Config.MinimapPlayers.FAR_ONLY], only once your game has let go of them,
-     * so that near you Xaero's radar shows them and this does not put a second head on top of it.
-     * Someone you have locked on to is always shown.
-     */
+    @JvmStatic
+    fun mirrorsPlayerOn(location: MinimapElementRenderLocation): Boolean {
+        val minimap = when (location) {
+            MinimapElementRenderLocation.IN_MINIMAP, MinimapElementRenderLocation.OVER_MINIMAP -> true
+            MinimapElementRenderLocation.WORLD_MAP, MinimapElementRenderLocation.WORLD_MAP_MENU -> false
+            else -> return false
+        }
+        return MapPins.mirrorsPlayers(MarkerElements.worldMapDimension(), minimap)
+    }
+
+    /** Whether [pin] belongs on the minimap: a nearby marker, a mirrored player, or a ping. */
     fun shows(pin: Markers.Pin): Boolean = when (pin) {
         is Markers.Point -> Config.showMarkers && inRange(pin)
-        is Markers.Player -> playersShown() && (
-            LockedPlayers.isLocked(pin.uuid) ||
-                Config.minimapPlayers == Config.MinimapPlayers.ALWAYS ||
-                LockedPlayers.loaded(pin.uuid) == null
-            )
+        is Markers.Player -> playersShown()
         is Markers.Ping -> true
     }
 

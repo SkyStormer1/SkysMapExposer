@@ -102,6 +102,18 @@ class ConfigFileTest {
     }
 
     @Test
+    fun `legacy range only minimap players migrate to BlueMap mirroring while off stays off`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        Files.writeString(file, """{"minimapPlayers":"FAR_ONLY"}""")
+        Config.load(file)
+        assertEquals(null, Config.takeLoadProblem())
+        assertEquals(Config.MinimapPlayers.ALWAYS, Config.minimapPlayers)
+        Files.writeString(file, """{"minimapPlayers":"OFF"}""")
+        Config.load(file)
+        assertEquals(Config.MinimapPlayers.OFF, Config.minimapPlayers)
+    }
+
+    @Test
     fun `edits change nothing until applied, then only what they changed`() {
         Config.pings = true
         Config.barRows = 6

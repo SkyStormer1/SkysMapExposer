@@ -115,7 +115,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     private var messageWidget: MultiLineTextWidget? = null
 
     private fun newDraft(address: String) =
-        Draft(address, "", mutableMapOf(Config.OVERWORLD to "world"), mutableSetOf(Config.NETHER), "", emptyMap())
+        Draft(address, "", mutableMapOf(), mutableSetOf(Config.NETHER), "", emptyMap())
 
     /** The entry for the server you are on, or a new one for it, or the first. */
     private fun pickInitialServer(): Int {
@@ -682,10 +682,11 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         rebuildWidgets()
     }
 
-    /** Asks the BlueMap at the typed address which maps it has, and fills in the overworld if blank. */
+    /** Asks the BlueMap at the typed address to fill in any dimensions left blank. */
     private fun findMaps() {
         val box = urlBox ?: return
-        val address = cleanUrl(box.value, addressBox?.value ?: drafts[selected].addresses)
+        val draft = drafts[selected]
+        val address = cleanUrl(box.value, addressBox?.value ?: draft.addresses)
         val url = address.url
         if (url != box.value) box.value = url
         if (url.isEmpty()) {
@@ -704,9 +705,13 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
                 runCatching { BlueMap(root).use { it.maps() } }.getOrElse { throw first }.also { found = root }
             }
             minecraft.execute {
+                if (minecraft.gui.screen() !== this || drafts.getOrNull(selected) !== draft || urlBox !== box || box.value != url) {
+                    autoFound.remove(draft)
+                    return@execute
+                }
                 if (found != url) {
                     box.value = found
-                    drafts[selected].url = found
+                    draft.url = found
                 }
                 result.onSuccess { maps ->
                     // Each dimension's box, if empty, gets the map whose id or name says it is that dimension's.

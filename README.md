@@ -98,7 +98,12 @@ and put it in your `mods` folder with the others.
 
 ## Setting up a server
 
-The mod does nothing until you tell it where a server's BlueMap is. You do this once per server.
+When you join an unconfigured server, the mod checks its address for BlueMap on ports 8100, 25566,
+25567, 443 (HTTPS), 80, 8080 and 8123. If it finds one, chat shows the host and port.
+**Connect** links the available Overworld, Nether and End maps. **Don't link** dismisses the
+offer for that server.
+
+For a map hosted at a different address or path, use the manual setup.
 
 1. **Find the server's BlueMap.** It is a website, usually linked from the server's Discord or
    website, and often at the server's address on port 8100. Open it in your browser and copy the
@@ -117,6 +122,9 @@ The mod does nothing until you tell it where a server's BlueMap is. You do this 
 
 ### The settings
 
+Use `/mapexposer setup` in the in-game chat to open the full settings screen in singleplayer or
+multiplayer, including on servers without a linked BlueMap.
+
 The settings are on four tabs. Hover over any setting in the game for an explanation.
 
 **Map**
@@ -130,7 +138,7 @@ The settings are on four tabs. Hover over any setting in the game for an explana
 | **Minimap tint** | The biomes picked in the bar are tinted on the minimap as well as the world map. |
 | **Pings** | Shows the spots players you trust ping; see [Pinging a spot](#pinging-a-spot). |
 | **Waypoints follow map** | The world map shows the waypoints of the dimension it is showing, not the one you are in; see [Looking at another dimension](#looking-at-another-dimension). |
-| **Minimap players** | Which players the minimap shows: none, only the ones out of your render distance (so Xaero's radar handles the rest and nobody is drawn twice), or all of them. |
+| **Minimap players** | Mirrors all players reported by BlueMap on the minimap, or hands the display back to the minimap's own radar. |
 | **Replace after … days** | How old your own map must be before BlueMap's newer picture replaces it. |
 | **Markers within … chunks** | How far away BlueMap markers show on the minimap. |
 | **Map icons / Map heads / Minimap icons / Minimap heads** | How big markers and players' heads are drawn, each on its own. **Map heads** also sizes the head over a player you've locked on to, which stays the same size on screen at any GUI scale. |
@@ -247,13 +255,9 @@ Every change is saved at once and shows the next time the menu opens.
 
 ## Players
 
-Everyone BlueMap can see shows up as their face, on the world map and on the minimap of the
-dimension they are in. The minimap keeps them after they leave your render distance, which is the
-point: zoomed out, you can watch someone cross the map.
-
-By default the minimap only draws the players your game has *not* loaded, because Xaero's own radar
-already draws the near ones and you would otherwise see two heads for the same person. If you have
-that radar switched off, set **Minimap players** to **All players**.
+Xaero and JourneyMap show all other players BlueMap reports for the displayed dimension, including
+sneaking players and players beyond render distance. Both maps use BlueMap's positions and prefer
+the player head images it serves. **Minimap players** switches mirroring on the minimap.
 
 ### Locking on
 
@@ -555,7 +559,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `/mapexposer` | What is drawing and why not, which hooks applied, the server's BlueMap and texture memory |
 | `on` · `off` | Switches the mod on or off |
 | `reload` | Reads the settings file again |
-| `setup` · `setup off` | Sets this server's BlueMap up; `off` stops asking on this server |
+| `setup` · `setup off` | Opens the mod's settings or stops asking about BlueMap on this server. |
 | `players` | Opens the player list |
 | `ping <x> <z>` | Pings that spot for the players who trust you |
 | `trust <player>` · `untrust <player>` | Shows or stops showing that player's pings |

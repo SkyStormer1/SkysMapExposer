@@ -116,7 +116,11 @@ object Commands {
                 .then(
                     ClientCommands.literal("setup")
                         .executes { SetupPrompt.openSettings(); 1 }
-                        .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) })
+                        .then(ClientCommands.literal("link").then(ClientCommands.argument("offer", StringArgumentType.word())
+                            .executes { Ui.reply(it, SetupPrompt.link(StringArgumentType.getString(it, "offer"))) }))
+                        .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) }
+                            .then(ClientCommands.argument("offer", StringArgumentType.word())
+                                .executes { Ui.reply(it, SetupPrompt.decline(StringArgumentType.getString(it, "offer"))) }))
                 )
                 .then(
                     ClientCommands.literal("cavenotice")

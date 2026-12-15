@@ -10,6 +10,8 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.MapPins
 import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
@@ -150,18 +152,23 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun tick(client: Minecraft, session: Session?) {
         val api = api ?: return
-        if (client.level == null) return
+        val level = client.level ?: return
         if (tidyAfter != 0L && System.currentTimeMillis() >= tidyAfter) {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
         JourneyMapMenus.tick(client)
         JourneyMapEdits.tick()
-        JourneyMapPins.tick(api, shownDimension())
+        JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
         JourneyMapBiomes.tick(api)
         JourneyMapOtherMaps.tick(api)
     }
+
+    @JvmStatic
+    fun mirrorsPlayers(client: Minecraft, minimap: Boolean): Boolean =
+        api != null && MapMods.adapter === this &&
+            MapPins.mirrorsPlayers(client.level?.let(MapExposerClient::dimensionOf), minimap)
 
     override val regionExtension get() = ".png"
 
