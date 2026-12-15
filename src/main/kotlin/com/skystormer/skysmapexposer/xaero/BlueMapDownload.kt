@@ -264,6 +264,8 @@ object BlueMapDownload {
      */
     fun status(): String? {
         val current = job ?: return null
+        // Sky's Map Sync's fills, with its chat setting on a summary: it says it all itself.
+        if (current.quiet) return null
         val shownFor = if (current.phase == Phase.FAILED) 60_000L else 20_000L
         if (current.endedAt != 0L && System.currentTimeMillis() - current.endedAt > shownFor) return null
         return current.message
@@ -379,8 +381,8 @@ object BlueMapDownload {
         } else {
             job.message = Ui.text("skysmapexposer.download.region_chunks_so_far", job.doing, job.done.get() + 1, job.total, job.tally.newChunks + job.tally.replacedChunks)
         }
-        // Away from the map, the action bar says how it is going.
-        job.sayProgress(job.message)
+        // Away from the map, the action bar says how it is going (not for quiet fills from friends).
+        if (!job.quiet) job.sayProgress(job.message)
     }
 
     private fun begin(job: Job, pending: Pending): Active = Active(pending).also { job.active = it }

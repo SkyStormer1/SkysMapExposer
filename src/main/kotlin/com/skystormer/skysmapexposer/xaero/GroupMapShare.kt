@@ -87,7 +87,7 @@ object GroupMapShare {
                 }
             }
         } catch (e: Exception) {
-            Log.warn("Group Sync map: could not list your cave layers: {}", e.toString())
+            Log.warn("Map Sync map: could not list your cave layers: {}", e.toString())
         }
         return layers
     }
@@ -205,7 +205,7 @@ object GroupMapShare {
             com.skystormer.skysmapexposer.ShareFormat.open(bytes, Int.MAX_VALUE, Int.MAX_VALUE) { batch -> SharedTerrain.readBatch(batch.input, batch.count, sizes) }
             sizes.values.singleOrNull() ?: return emptyList()
         } catch (e: Exception) {
-            Log.warn("Group Sync map: could not split what was read: {}", e.toString())
+            Log.warn("Map Sync map: could not split what was read: {}", e.toString())
             return emptyList()
         }
         val chunks = region.chunks.withIndex().filter { it.value != null }
@@ -244,7 +244,7 @@ object GroupMapShare {
                     null -> if (collector.chunks == 0) ByteArray(0) else collector.pack(com.skystormer.skysmapexposer.ShareFormat.Header(me, next.dimension, 0, 0, 1, area))
                     "nothing" -> ByteArray(0)
                     else -> {
-                        Log.info("Group Sync map: {} region {}_{} not read: {}", next.dimension, rx, rz, why)
+                        Log.info("Map Sync map: {} region {}_{} not read: {}", next.dimension, rx, rz, why)
                         null
                     }
                 }
@@ -271,7 +271,7 @@ object GroupMapShare {
             val read = try {
                 SharedTerrain.regionOf(bytes, rx, rz)
             } catch (e: Exception) {
-                Log.warn("Group Sync map: a friend's chunks could not be read; left out: {}", e.toString())
+                Log.warn("Map Sync map: a friend's chunks could not be read; left out: {}", e.toString())
                 continue
             }
             for (i in read.chunks.indices) if (region.chunks[i] == null) region.chunks[i] = read.chunks[i]
@@ -301,7 +301,8 @@ object GroupMapShare {
                     title = Ui.text("skysmapexposer.group.filling_from_friends"),
                     doing = Ui.text("skysmapexposer.group.filling_from_friends"),
                     source = Ui.text("skysmapexposer.group.friends_map"),
-                    summary = null,
+                    // Only what was added: your own chunks are never replaced, so "updated" would always be 0.
+                    summary = { t -> Ui.text("skysmapexposer.group.filled_new", "%,d".format(t.newChunks)) },
                     quiet = quiet,
                 )
                 answer.complete(if (started == null) BlueMapDownload.lastRefusal.ifEmpty { "busy" } else null)
