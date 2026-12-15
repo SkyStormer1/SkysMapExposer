@@ -12,25 +12,30 @@ import java.util.concurrent.Executor
  * keep that date itself, so this does, from the moment the mod is installed; anything older falls
  * back to the date on Xaero's region file (see [RegionAges]).
  *
- * Only touched from the client thread, which is also the thread the map screen draws on.
+ * Synchronized so background workers (such as [com.skystormer.skysmapexposer.terrain.VoxyLiveSync])
+ * can safely query whether a chunk was explored by the player.
  */
 class VisitLog(private val folder: Path, private val io: Executor) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val changed = HashSet<String>()
 
+    @Synchronized
     fun record(dimension: String, chunkX: Int, chunkZ: Int, minute: Int) {
         val visits = visitsIn(dimension)
         if (visits.put(chunkKey(chunkX, chunkZ), minute) != minute) changed.add(dimension)
     }
 
     /** The minute the chunk was last loaded, or 0 if this mod has never seen it. */
+    @Synchronized
     fun lastSeen(dimension: String, chunkX: Int, chunkZ: Int): Int =
         visitsIn(dimension).get(chunkKey(chunkX, chunkZ))
 
+    @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size
 
     /** Writes every dimension that has changed, off the client thread. */
+    @Synchronized
     fun save() {
         for (dimension in changed) {
             val copy = Long2IntOpenHashMap(visitsIn(dimension))

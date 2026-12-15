@@ -21,11 +21,13 @@ object BlueMapPicture {
         val originZ: Int get() = tileZ * size
 
         /** The colour at ([x], [z]) lit as [TilePixels.decode] lights it, 0 where BlueMap has nothing. */
-        fun shaded(x: Int, z: Int): Int {
+        fun shaded(x: Int, z: Int, shading: TilePixels.Shading = TilePixels.Shading.XAERO): Int {
             val here = height[z * size + x].toInt()
             fun at(x: Int, z: Int) = if (x < 0 || z < 0 || colour[z * size + x] == 0) here else height[z * size + x].toInt()
             val c = colour[z * size + x]
-            return if (c == 0) 0 else TilePixels.shade(c, here, at(x, z - 1), at(x - 1, z - 1), 1)
+            if (c == 0) return 0
+            val diagonal = if (shading == TilePixels.Shading.JOURNEYMAP) at(x - 1, z) else at(x - 1, z - 1)
+            return TilePixels.shade(c, here, at(x, z - 1), diagonal, 1, shading)
         }
     }
 
@@ -107,12 +109,13 @@ object BlueMapPicture {
          * The colour at ([x], [z]) lit as [Tile.shaded] lights it, from its neighbours in this region
          * (so across tile edges too), 0 where BlueMap has nothing: what BlueMap's terrain shows.
          */
-        fun shaded(x: Int, z: Int): Int {
+        fun shaded(x: Int, z: Int, shading: TilePixels.Shading = TilePixels.Shading.XAERO): Int {
             val c = colour[z * REGION + x]
             if (c == 0) return 0
             val here = height[z * REGION + x].toInt()
             fun at(x: Int, z: Int) = if (x < 0 || z < 0 || colour[z * REGION + x] == 0) here else height[z * REGION + x].toInt()
-            return TilePixels.shade(c, here, at(x, z - 1), at(x - 1, z - 1), 1)
+            val diagonal = if (shading == TilePixels.Shading.JOURNEYMAP) at(x - 1, z) else at(x - 1, z - 1)
+            return TilePixels.shade(c, here, at(x, z - 1), diagonal, 1, shading)
         }
 
         /** How many of the 256 blocks of chunk ([chunkX], [chunkZ]) of this region BlueMap has, 0 to 256. */

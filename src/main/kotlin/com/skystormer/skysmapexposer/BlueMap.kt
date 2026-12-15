@@ -246,7 +246,7 @@ class BlueMap(
      */
     @Throws(IOException::class)
     fun fetchHires(map: String, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null): TileReply {
-        val headers = ifChanged(etag, lastModified)
+        val headers = ifChanged(etag, lastModified) + ("Accept-Encoding" to "gzip")
         val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", headers)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
@@ -269,7 +269,7 @@ class BlueMap(
      */
     @Throws(IOException::class)
     fun textureColours(map: String): List<Pair<String, Int>> {
-        val response = getBytes("maps/${checkMapId(map)}/textures.json")
+        val response = getBytes("maps/${checkMapId(map)}/textures.json", listOf("Accept-Encoding" to "gzip"))
         if (response.statusCode() != 200) throw IOException(Ui.text("skysmapexposer.bluemap.http_textures", response.statusCode(), map))
         val text = String(gunzipIfNeeded(response.body(), MAX_BODY), Charsets.UTF_8)
         return JsonParser.parseString(text).asJsonArray.map { entry ->

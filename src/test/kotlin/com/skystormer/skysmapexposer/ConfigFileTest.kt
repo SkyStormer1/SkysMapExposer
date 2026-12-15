@@ -79,6 +79,9 @@ class ConfigFileTest {
           "prepareMap": false,
           "caveNotice": false,
           "seaFloorHires": true,
+          "terrainFillSource": "DETAILED_3D",
+          "voxyLiveSync": true,
+          "voxySyncRadius": 4000,
           "prepareTilesPerSecond": 8,
           "servers": [
             {
@@ -138,7 +141,7 @@ class ConfigFileTest {
         val file = folder.resolve("skysmapexposer.json")
         Files.writeString(file, """
             { "barRows": 99, "playerHeadScale": 9.0, "minimapShrinkChunks": 1, "fullDownloadHours": 1,
-              "textureBudgetMb": 1, "markerRefreshSeconds": 0, "servers": [] }
+              "textureBudgetMb": 1, "markerRefreshSeconds": 0, "voxySyncRadius": 10, "servers": [] }
         """.trimIndent())
         Config.load(file)
         assertEquals(40, Config.barRows)
@@ -148,5 +151,9 @@ class ConfigFileTest {
         assertEquals(4, Config.fullDownloadHours)
         assertEquals(32, Config.textureBudgetMb)
         assertEquals(5, Config.markerRefreshSeconds)
+        assertEquals(Config.MIN_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
+        Files.writeString(file, """{"voxySyncRadius": 99999}""")
+        Config.load(file)
+        assertEquals(Config.MAX_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
     }
 }

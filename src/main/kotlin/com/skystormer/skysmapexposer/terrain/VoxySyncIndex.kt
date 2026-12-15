@@ -1,0 +1,167 @@
+package com.skystormer.skysmapexposer.terrain
+
+import com.skystormer.skysmapexposer.BlueMapPicture
+import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.chunkKey
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import java.nio.file.Path
+import java.util.concurrent.Executor
+
+/**
+ * Compact per-dimension index of chunks synced into Voxy from BlueMap, storing a 24-bit surface
+ * content hash and the highest occupied section offset per chunk (4 bytes per chunk in memory).
+ *
+ * Entries in memory:
+ *  - `0`: unknown / not synced yet;
+ *  - `-1` ([EXTERNAL]): Voxy already holds real/external terrain here (kept in memory only, never saved);
+ *  - `> 0`: synced from BlueMap (`bit 30` set, bits `24..29` = max occupied section offset, bits `0..23` = hash).
+ */
+class VoxySyncIndex(private val folder: Path, private val io: Executor) {
+
+    private val byDimension = HashMap<String, Long2IntOpenHashMap>()
+    private val changed = HashSet<String>()
+
+    @Synchronized
+    fun get(dimension: String, chunkX: Int, chunkZ: Int): Int =
+        entriesIn(dimension).get(chunkKey(chunkX, chunkZ))
+
+    @Synchronized
+    fun isExternal(dimension: String, chunkX: Int, chunkZ: Int): Boolean =
+        get(dimension, chunkX, chunkZ) == EXTERNAL
+
+    @Synchronized
+    fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
+        entriesIn(dimension).put(chunkKey(chunkX, chunkZ), EXTERNAL)
+    }
+
+    @Synchronized
+    fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int) {
+        val packed = pack(hash24, maxSectionOffset)
+        val map = entriesIn(dimension)
+        if (map.put(chunkKey(chunkX, chunkZ), packed) != packed) changed.add(dimension)
+    }
+
+    @Synchronized
+    fun remove(dimension: String, chunkX: Int, chunkZ: Int) {
+        val removed = entriesIn(dimension).remove(chunkKey(chunkX, chunkZ))
+        if (removed > 0) changed.add(dimension)
+    }
+
+    @Synchronized
+    fun count(dimension: String): Int {
+        var total = 0
+        val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
+        while (iter.hasNext()) if (iter.next().intValue > 0) total++
+        return total
+    }
+
+    @Synchronized
+    fun save() {
+        for (dimension in changed) {
+            val copy = Long2IntOpenHashMap(entriesIn(dimension))
+            val path = fileFor(dimension)
+            io.execute { write(path, copy) }
+        }
+        changed.clear()
+    }
+
+    private fun entriesIn(dimension: String): Long2IntOpenHashMap =
+        byDimension.getOrPut(dimension) { read(fileFor(dimension)) }
+
+    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "voxy-sync", dimension)
+
+    private fun read(path: Path): Long2IntOpenHashMap {
+        val map = Long2IntOpenHashMap()
+        map.defaultReturnValue(0)
+        SafeFiles.readRecord(path, MAGIC, "Voxy sync") { input ->
+            repeat(input.readInt()) { map.put(input.readLong(), input.readInt()) }
+        }
+        return map
+    }
+
+    private fun write(path: Path, map: Long2IntOpenHashMap) = SafeFiles.writeRecord(path, MAGIC) { output ->
+        var synced = 0
+        val countIter = map.long2IntEntrySet().fastIterator()
+        while (countIter.hasNext()) if (countIter.next().intValue > 0) synced++
+        output.writeInt(synced)
+        val iter = map.long2IntEntrySet().fastIterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.intValue > 0) {
+                output.writeLong(entry.longKey)
+                output.writeInt(entry.intValue)
+            }
+        }
+    }
+
+    /** Coalesces rapid live SSE tile notifications per tile with debounce + max-wait bounds. */
+    class DebounceQueue {
+        private class Pending(val firstSeenAt: Long, var lastSeenAt: Long)
+
+        private val entries = LinkedHashMap<Pair<Int, Int>, Pending>()
+
+        @Synchronized
+        fun mark(tileX: Int, tileZ: Int, nowMs: Long) {
+            val key = tileX to tileZ
+            val existing = entries[key]
+            if (existing == null) entries[key] = Pending(nowMs, nowMs)
+            else existing.lastSeenAt = nowMs
+        }
+
+        @Synchronized
+        fun pollReady(nowMs: Long, debounceMs: Long, maxWaitMs: Long): Pair<Int, Int>? {
+            val iter = entries.entries.iterator()
+            while (iter.hasNext()) {
+                val (key, pending) = iter.next()
+                if (nowMs - pending.lastSeenAt >= debounceMs || nowMs - pending.firstSeenAt >= maxWaitMs) {
+                    iter.remove()
+                    return key
+                }
+            }
+            return null
+        }
+
+        @Synchronized
+        fun size(): Int = entries.size
+
+        @Synchronized
+        fun clear() = entries.clear()
+    }
+
+    companion object {
+        private const val MAGIC = 0x56585331 // "VXS1"
+        private const val EXTERNAL = -1
+        private const val SYNCED_BIT = 1 shl 30
+
+        fun pack(hash24: Int, maxSectionOffset: Int): Int =
+            SYNCED_BIT or ((maxSectionOffset.coerceIn(0, 63)) shl 24) or (hash24 and 0xFFFFFF)
+
+        fun hashOf(packed: Int): Int = packed and 0xFFFFFF
+
+        fun maxSectionOffsetOf(packed: Int): Int = (packed ushr 24) and 0x3F
+
+        /** Fast 24-bit FNV-1a surface hash of chunk ([chunkX], [chunkZ]) inside [tile]. */
+        fun chunkHash24(tile: BlueMapPicture.Tile, chunkX: Int, chunkZ: Int): Int {
+            var hash = 0x811C9DC5.toInt()
+            val startX = chunkX * 16 - tile.originX
+            val startZ = chunkZ * 16 - tile.originZ
+            for (z in 0 until 16) {
+                val tz = startZ + z
+                if (tz !in 0 until tile.size) continue
+                val row = tz * tile.size
+                for (x in 0 until 16) {
+                    val tx = startX + x
+                    if (tx !in 0 until tile.size) continue
+                    val i = row + tx
+                    val c = tile.colour[i]
+                    val h = tile.height[i].toInt()
+                    val l = tile.light[i].toInt()
+                    hash = (hash xor c) * 0x01000193
+                    hash = (hash xor h) * 0x01000193
+                    hash = (hash xor l) * 0x01000193
+                }
+            }
+            return (hash xor (hash ushr 24)) and 0xFFFFFF
+        }
+    }
+}

@@ -2,6 +2,17 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.11.0
+
+**Voxy & Far Terrain**
+- **Surface-first far terrain fill (`Surface (fast)`):** Fills Voxy, Bobby and Distant Horizons using BlueMap's 1:1 lowres tiles as a compact surface shell with cliff skirts and water beds instead of downloading tens of gigabytes of 3D `.prbm` meshes (~100–160 MB download and ~1–2.5 GB Voxy RocksDB for a 10,000-block diameter world). Added a **Full map** radius option and a **Fill source** switch (`Surface (fast)` / `3D models (heavy)`).
+- **Voxy live sync (client-only):** Streams BlueMap surface terrain spirally around you into Voxy in the background and incrementally updates changed chunks from BlueMap's live SSE tile notifications (debounced and chunk-diffed, never overwriting loaded or explored chunks, with clean shutdown on disconnect). Controlled on the Experimental tab or via `/mapexposer voxy [on|off|radius <blocks>]`.
+- **3D download & disk cleanup:** BlueMap 3D `.prbm` and `textures.json` requests now advertise `Accept-Encoding: gzip`, `CoarseScan` skips unrendered void when estimating/filling 3D areas, `ChunkRebuilder` uses a surface shell, and the unbounded `hires/` disk cache was replaced with a small in-memory LRU (existing `hires/` folders are cleaned up automatically).
+
+**Colors on Xaero & JourneyMap**
+- **JourneyMap shading:** JourneyMap overlays and imports now use JourneyMap's own `1.0×` base brightness and north/west slope shading instead of Xaero's `+17%` `xaeroLight()`, fixing washed-out colours on JourneyMap.
+- **Overlap colour calibration & richer palette:** Downloads into Xaero and JourneyMap learn a bounded Oklab colour alignment from already-explored flat terrain overlap pixels. Expanded `BlockPalette` with missing natural blocks (birch/dark oak/acacia/mangrove/azalea/pale oak leaves & logs, tuff, calcite, dirt path, farmland, packed mud, planks, terracotta tones), made water depth biome-aware, and wired hires biome tints through `DetailedBlueMap`.
+
 ## 1.10.3
 
 **New**

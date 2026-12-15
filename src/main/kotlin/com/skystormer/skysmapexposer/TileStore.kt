@@ -60,6 +60,7 @@ class TileStore(
     private val blueMap: BlueMap,
     private val folder: Path,
     private val workers: ExecutorService,
+    private val shading: TilePixels.Shading = TilePixels.Shading.XAERO,
 ) {
 
     data class Key(val map: String, val lod: Int, val x: Int, val z: Int)
@@ -259,6 +260,13 @@ class TileStore(
      */
     @Volatile
     var pictureChanged: ((key: Key, tileSize: Int, before: IntArray, after: IntArray) -> Unit)? = null
+
+    /**
+     * Told when a finest lowres PNG arrives from BlueMap (already decoded cleanly), so [VoxyLiveSync]
+     * can reuse the bytes without fetching the same tile twice. Called on a worker thread.
+     */
+    @Volatile
+    var rawLowresLoaded: ((key: Key, tileSize: Int, bytes: ByteArray) -> Unit)? = null
 
     val size: Int get() = tiles.size
 
@@ -570,6 +578,7 @@ class TileStore(
             try {
                 val (header, present) = TileFile.presence(file)
                 val hash = meta.getProperty("hash")
+                if (header.shading != shading.id) throw IOException("tile file made for shading ${header.shading}")
                 if (header.tileSize != tile.tileSize) throw IOException(Ui.text("skysmapexposer.core.made_for_block_tiles", header.tileSize, tile.tileSize))
                 if (hash != null && header.hash != hash) throw IOException(Ui.text("skysmapexposer.core.made_from_another_picture"))
                 tile.imageSize = header.imageSize
@@ -605,11 +614,12 @@ class TileStore(
      * it is kept.
      */
     private fun build(tile: Tile, bytes: ByteArray, hash: String, contentMinute: Int) {
-        val colours = TilePixels.decode(bytes, tile.tileSize, tile.blocksPerPixel)
+        val colours = TilePixels.decode(bytes, tile.tileSize, tile.blocksPerPixel, shading)
         val imageSize = tile.tileSize + 1
-        SafeFiles.write(tileFile(tile.key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize)))
+        SafeFiles.write(tileFile(tile.key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), shading = shading))
         tile.imageSize = imageSize
         ready(tile, TilePixels.presence(colours), contentMinute)
+        if (tile.key.lod == 1) rawLowresLoaded?.invoke(tile.key, tile.tileSize, bytes)
     }
 
     /** A whole download, as for a tile not on disk. */

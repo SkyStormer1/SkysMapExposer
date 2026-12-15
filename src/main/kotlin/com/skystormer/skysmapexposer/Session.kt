@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.client.Minecraft
 import java.nio.file.Files
@@ -24,11 +26,17 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
 
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
+    val voxySyncIndex = VoxySyncIndex(folder, io)
     val regionAges = RegionAges(io)
-    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
+    private val shading = if (!MapMods.xaeroWorldMap && MapMods.journeyMap) TilePixels.Shading.JOURNEYMAP else TilePixels.Shading.XAERO
+    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers, shading)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
-    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires)
+    private val liveTiles = BlueMapLiveTiles(
+        blueMap, workers,
+        { key -> tiles.invalidate(key); VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z) },
+        seaFloor::invalidateHires,
+    )
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)
@@ -43,7 +51,9 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     }
 
     init {
+        tiles.rawLowresLoaded = VoxyLiveSync::onRawLowresTile
         io.execute {
+            runCatching { TileCache.clear(folder.resolve("hires")) }
             try {
                 val size = TileCache.tidy(folder.resolve("tiles"))
                 Log.info("Tile cache for {}: {}", server.addresses.first(), size)
@@ -195,6 +205,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         liveTiles.close()
         MapPrep.forget(resume = restarting)
         visits.save()
+        voxySyncIndex.save()
         gaps.save()
         unshowable.save()
         tiles.clear()

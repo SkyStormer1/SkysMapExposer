@@ -26,6 +26,8 @@ class BuiltChunk(
     val sections: Array<LevelChunkSection>,
     val skyLight: Array<DataLayer>,
     val blockLight: Array<DataLayer>,
+    val minOccupiedSection: Int = sections.indexOfFirst { !it.hasOnlyAir() }.let { if (it < 0) 0 else it },
+    val maxOccupiedSection: Int = sections.indexOfLast { !it.hasOnlyAir() },
 )
 
 /**
@@ -175,7 +177,16 @@ class ChunkRebuilder(
                     else -> null
                 }
             }
-            if (fill != null) for (fy in minY until last) states[index(x, fy, z)] = fill
+            if (fill != null) {
+                // Surface-shell optimization: fill down only far enough to cover cliff faces to neighbouring columns.
+                val bottom = if (fill.block == Blocks.WATER || fill.block == Blocks.LAVA) {
+                    (last - SurfaceColumnMath.DEFAULT_BED_THICKNESS).coerceAtLeast(minY)
+                } else {
+                    val minNeighbor = minNeighborBottom(voxels, wx, wz, last)
+                    minOf(last - SurfaceColumnMath.DEFAULT_SHELL_THICKNESS, minNeighbor - 1).coerceAtLeast(minY)
+                }
+                for (fy in bottom until last) states[index(x, fy, z)] = fill
+            }
         }
         if (!anything) return null
 
@@ -217,6 +228,21 @@ class ChunkRebuilder(
         return BuiltChunk(pos, minSectionY, sections, sky, blockLight)
     }
 
+    private fun minNeighborBottom(voxels: Long2ObjectOpenHashMap<Voxel>, wx: Int, wz: Int, defaultY: Int): Int {
+        var lowest = defaultY
+        for ((dx, dz) in CARDINAL) {
+            val nx = wx + dx
+            val nz = wz + dz
+            for (y in minY + height - 1 downTo minY) {
+                if (voxels.containsKey(pack(nx, y, nz))) {
+                    if (y < lowest) lowest = y
+                    break
+                }
+            }
+        }
+        return lowest
+    }
+
     private fun stateFor(block: Block, voxel: Voxel): BlockState {
         var state = block.defaultBlockState()
         if (state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
@@ -251,6 +277,7 @@ class ChunkRebuilder(
 
     companion object {
         private const val MAX_VOXELS = 400_000
+        private val CARDINAL = arrayOf(0 to -1, 0 to 1, -1 to 0, 1 to 0)
         private val GRASS = setOf("grass_block_top", "short_grass", "tall_grass_top", "tall_grass_bottom", "fern", "large_fern_top")
         private val FOLIAGE = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
         private val DIRT_TOPS = setOf(Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.MYCELIUM, Blocks.DIRT_PATH, Blocks.FARMLAND, Blocks.SNOW, Blocks.MOSS_CARPET, Blocks.ROOTED_DIRT)
