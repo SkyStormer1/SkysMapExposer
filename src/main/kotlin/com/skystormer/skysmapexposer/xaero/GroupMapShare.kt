@@ -127,7 +127,25 @@ object GroupMapShare {
         }
         val shown = XaeroWriter.shown().first
         val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor
-        if (shown == null || processor == null || shown.dimensionId != check.dimension) return done(null)
+        if (shown == null || processor == null) return done(null)
+        if (shown.dimensionId != check.dimension) {
+            // Another dimension: its file read on Xaero's thread ([AwayWriter.startRead]), nothing written.
+            val running = awayCheck ?: run {
+                val bits = java.util.BitSet(1024)
+                awayBits = bits
+                AwayWriter.startRead(check.dimension, check.layer, check.regionX, check.regionZ) { region ->
+                    for (i in 0 until 1024) if (TerrainFormat.hasChunk(region, i and 31, i shr 5)) bits.set(i)
+                }.also { awayCheck = it }
+            }
+            if (!running.isDone) return
+            awayCheck = null
+            val why = try { running.get() } catch (e: Exception) { "failed" }
+            return done(when (why) {
+                null -> awayBits.toLongArray().copyOf(16)
+                "nothing" -> LongArray(16)
+                else -> null
+            })
+        }
         val folder = XaeroWriter.layerFolder(shown.base, check.layer)
         if (!java.nio.file.Files.exists(folder.resolve(MapBackup.regionFile(check.regionX, check.regionZ)))) return done(LongArray(16))
         val region = XaeroWriter.forReading(processor, folder, check.regionX, check.regionZ, check.layer)
@@ -142,6 +160,9 @@ object GroupMapShare {
         XaeroWriter.release(region)
         done(bits.toLongArray().copyOf(16))
     }
+
+    private var awayCheck: CompletableFuture<String?>? = null
+    private var awayBits = java.util.BitSet(1024)
 
     private val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
 
@@ -319,6 +340,8 @@ object GroupMapShare {
         while (true) (waiting.poll() ?: break).answer.complete(null)
         checking?.answer?.complete(null)
         checking = null
+        awayCheck = null
+        away = null
         while (true) (checks.poll() ?: break).answer.complete(null)
     }
 

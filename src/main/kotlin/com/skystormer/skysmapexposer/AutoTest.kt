@@ -235,6 +235,16 @@ object AutoTest {
                 "groupread" -> groupRead(rest.split(' ').map { it.toInt() })
                 // The same in a dimension given first, whichever the map is on: groupreadin minecraft:the_end rx rz ...
                 "groupreadin" -> rest.trim().split(' ').let { groupRead(it.drop(1).map(String::toInt), it[0]) }
+                // Which chunks the map has of a region of any dimension: grouppresentin minecraft:the_end rx rz
+                "grouppresentin" -> rest.trim().split(' ').let { a ->
+                    @Suppress("UNCHECKED_CAST")
+                    val present = (net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>)["present"]
+                        as java.util.function.BiFunction<String, Long, java.util.concurrent.CompletableFuture<LongArray?>>
+                    val started = System.currentTimeMillis()
+                    present.apply("${a[0]}|${Int.MAX_VALUE}", chunkKey(a[1].toInt(), a[2].toInt())).whenComplete { bits, _ ->
+                        Log.info("AutoTest: grouppresentin {} {}_{}: {} chunks, {} ms", a[0], a[1], a[2], bits?.let { java.util.BitSet.valueOf(it).cardinality() }, System.currentTimeMillis() - started)
+                    }
+                }
                 // Group reads on the client thread (0, as before) or off it (1).
                 "groupbackground" -> com.skystormer.skysmapexposer.xaero.GroupMapShare.background = rest.trim() == "1"
                 "awaystress" -> awayStress(client, rest.split(' ').drop(1), rest.substringBefore(' ').toInt())
