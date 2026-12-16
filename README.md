@@ -33,8 +33,9 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
   left over from a previous season. While BlueMap's detailed pictures download, a blurry one
   from BlueMap's coarser tiles stands in, with a small spinner, so nothing waits on a blank map.
 - **Finds biomes.** Search for a biome in the bar on the world map and click it: every place your
-  map recorded it is tinted in its own colour, on the minimap too if you like. Pick several to
-  see them side by side.
+  map recorded it is tinted in its own colour, on the minimap too if you like, and in the overworld
+  places you have never been are tinted by a guess from BlueMap's colours. Pick several to see them
+  side by side.
 - **Shows the world border and zones.** BlueMap's outlines are drawn on both maps in their own
   colours, and update when the server changes them.
 - **Shows BlueMap's markers.** Shops, banners and the like appear as icons on the world map and
@@ -154,7 +155,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Overworld / Nether / End terrain** | Switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
 | **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **New season: Cover until now** fills in the current time. Leave blank for never. |
 | **Remove server** | Forgets the server when you save. |
-| **Downloads guess biomes** | When downloading, guesses the biome of places you have never been from BlueMap's colours, so grass, leaves and water come out the right shade. Overworld only. |
+| **Guess biomes** | Guesses the biome of places you have never been from BlueMap's colours: downloads use it so grass, leaves and water come out the right shade, and the biome finder and the line under the mouse use it where BlueMap's terrain shows. Overworld only. |
 | **Download into your map: Download…** | Downloads BlueMap into your own map; see [Downloading into your own map](#downloading-into-your-own-map). While a download runs, this button stops it. |
 
 **Tiles**: how BlueMap's pictures are fetched and kept.
@@ -212,8 +213,10 @@ A small see-through panel on the world map holds the mod's switches and the biom
   downloaded once you zoom in.
 - **The biome finder** lists the biomes of the dimension the map is showing. Type to search and
   click a biome to tint it; click again to stop, or **Clear** to stop them all. The tint shows
-  wherever Xaero recorded that biome, so it covers the parts of the map Xaero has, not BlueMap's
-  terrain.
+  wherever Xaero recorded that biome. In the overworld, where you have never been and BlueMap's
+  terrain shows, it shows the biome guessed from BlueMap's colours, as a download guesses it, and the
+  line under the mouse names it "(guessed)". Guesses are made in the background as you look, kept in
+  this mod's folder, and never written into Xaero's map or sent to anyone.
 - **Moving and folding:** drag the title to move the bar, click it to fold the bar down to its
   title.
 - **Sizing:** drag the bottom edge for more or fewer lines, the right edge to widen it, and the
@@ -541,7 +544,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
 - **Biome highlight:** pick biomes in the bar, right-click the map to highlight the biome under the
   click, or `/mapexposer biome <name>` / `/mapexposer biome clear`; on the full-screen map and, by
   the bar's Minimap switch, the minimap. Biomes are read from JourneyMap's own chunk cache, so they
-  show where JourneyMap has mapped, in whichever dimension the map shows.
+  show where JourneyMap has mapped, in whichever dimension the map shows; in the overworld, where it
+  has not, from a guess from BlueMap's colours, kept apart from JourneyMap's files.
 - **Shared terrain files:** drop a `.smemap` file onto the game and it goes into JourneyMap's day
   map, coloured with JourneyMap's own block colours and shading so it looks like the rest of your
   map, with the same backups and undo. Save one from JourneyMap with "Save terrain file" on

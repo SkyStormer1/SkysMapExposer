@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.ClearRules
@@ -224,6 +225,7 @@ object XaeroAdapter : MapAdapter {
         MapView.forget()
         MapBackup.leave()
         BiomeHighlight.forget()
+        OverlayBiomes.forget()
         GroupMapShare.leave()
     }
 

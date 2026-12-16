@@ -104,8 +104,9 @@ object Config {
     var matchWaypointsToDimension by bool(true)
 
     /**
-     * Whether a download guesses the biome of blocks you have never mapped from BlueMap's colours
-     * ([BiomeGuide]), rather than writing a placeholder. Overworld only for now.
+     * Whether the biome of blocks you have never mapped is guessed from BlueMap's colours
+     * ([BiomeGuide]): by a download, rather than writing a placeholder, and for the BlueMap overlay's
+     * biome highlight and line under the mouse ([OverlayBiomes]). Overworld only for now.
      */
     var guessBiomes by bool(true)
 

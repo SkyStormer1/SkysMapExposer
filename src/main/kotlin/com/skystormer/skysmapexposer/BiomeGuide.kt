@@ -258,9 +258,7 @@ class BiomeGuide private constructor(
 
         /** The guide that came with the mod for [dimensionId], or null if there is none for it. */
         fun forDimension(dimensionId: String): BiomeGuide? = loaded.computeIfAbsent(dimensionId) {
-            // Only the overworld so far; the nether and the end keep their placeholder biome.
-            val file = if (dimensionId == Config.OVERWORLD) "overworld" else null
-            val guide = file?.let { name ->
+            val guide = fileFor(dimensionId)?.let { name ->
                 try {
                     BiomeGuide::class.java.getResourceAsStream("/skysmapexposer/biomes/$name.bin")?.use(::read)
                 } catch (e: Exception) {
@@ -270,6 +268,12 @@ class BiomeGuide private constructor(
             }
             Optional.ofNullable(guide)
         }.orElse(null)
+
+        /** Whether [dimensionId] has a guide, without reading it (the first [forDimension] reads it: a few milliseconds). */
+        fun has(dimensionId: String): Boolean = fileFor(dimensionId) != null
+
+        /** Only the overworld so far; the nether and the end keep their placeholder biome. */
+        private fun fileFor(dimensionId: String): String? = if (dimensionId == Config.OVERWORLD) "overworld" else null
 
         fun read(input: InputStream): BiomeGuide =
             DataInputStream(BufferedInputStream(GZIPInputStream(input))).use { inp ->

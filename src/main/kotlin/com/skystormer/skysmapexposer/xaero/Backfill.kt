@@ -532,7 +532,8 @@ object Backfill {
         }
     }
 
-    private fun xaeroHasNothing(mapProcessor: MapProcessor, chunkX: Int, chunkZ: Int): Boolean? {
+    /** Whether Xaero has mapped nothing of the chunk: null when it cannot say just now (its region not loaded). */
+    internal fun xaeroHasNothing(mapProcessor: MapProcessor, chunkX: Int, chunkZ: Int): Boolean? {
         return try {
             val region = mapProcessor.getLeafMapRegion(mapProcessor.currentCaveLayer, chunkX shr 5, chunkZ shr 5, false) ?: return null
             if (!region.isLoaded) return null

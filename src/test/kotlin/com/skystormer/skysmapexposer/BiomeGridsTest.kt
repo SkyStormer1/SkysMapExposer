@@ -1,0 +1,52 @@
+package com.skystormer.skysmapexposer
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+/**
+ * The biome files kept beside the maps: shared map files' biomes for JourneyMap, and the overlay's
+ * guesses. A guess must never take the place of a biome already kept, and a file must read back as
+ * it was written.
+ */
+class BiomeGridsTest {
+
+    private val plains = BiomeGrids.keyOf("minecraft:plains")!!
+    private val forest = BiomeGrids.keyOf("minecraft:forest")!!
+
+    @Test
+    fun `a grid reads back as it was written`(@TempDir dir: Path) {
+        val grid = BiomeGrids.merged(null, overKept = true) { x, _ -> if (x < 256) plains else forest }!!
+        val path = dir.resolve("a/0,0.biomes")
+        BiomeGrids.write(path, grid)
+        val read = BiomeGrids.read(path)
+        assertEquals(plains, read.atBlock(10, 300))
+        assertEquals(forest, read.atBlock(300, 10))
+        assertTrue(read.cells.contentEquals(grid.cells))
+    }
+
+    @Test
+    fun `a guess fills only where nothing is kept`() {
+        val kept = BiomeGrids.merged(null, overKept = true) { x, z -> if (x < 4 && z < 4) forest else null }!!
+        val guessed = BiomeGrids.merged(kept, overKept = false) { _, _ -> plains }!!
+        assertEquals(forest, guessed.atBlock(1, 1))
+        assertEquals(plains, guessed.atBlock(100, 100))
+    }
+
+    @Test
+    fun `nothing to put in changes nothing`() {
+        assertNull(BiomeGrids.merged(null, overKept = true) { _, _ -> null })
+    }
+
+    @Test
+    fun `a missing or broken file reads as no biomes`(@TempDir dir: Path) {
+        assertSame(BiomeGrids.EMPTY, BiomeGrids.read(dir.resolve("none.biomes")))
+        val broken = dir.resolve("broken.biomes")
+        java.nio.file.Files.write(broken, byteArrayOf(1, 2, 3))
+        assertSame(BiomeGrids.EMPTY, BiomeGrids.read(broken))
+    }
+}

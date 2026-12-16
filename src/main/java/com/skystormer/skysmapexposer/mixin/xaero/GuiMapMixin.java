@@ -271,9 +271,13 @@ public abstract class GuiMapMixin implements MapCamera {
     /** Where the last of Xaero's lines at the top of the map went this frame, or -1 for none. */
     @Unique private int skysmapexposer$topLineY = -1;
 
+    /** Whether Xaero named the biome under the mouse this frame. */
+    @Unique private boolean skysmapexposer$biomeNamed;
+
     @Inject(method = "extractRenderState", at = @At("HEAD"), require = 0)
     private void skysmapexposer$resetTopLines(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
         skysmapexposer$topLineY = -1;
+        skysmapexposer$biomeNamed = false;
     }
 
     /**
@@ -300,6 +304,7 @@ public abstract class GuiMapMixin implements MapCamera {
     )
     private int skysmapexposer$biomeLine(int y) {
         skysmapexposer$topLineY = Math.max(skysmapexposer$topLineY, y);
+        skysmapexposer$biomeNamed = true;
         return y;
     }
 
@@ -316,6 +321,21 @@ public abstract class GuiMapMixin implements MapCamera {
             require = 0
     )
     private void skysmapexposer$beforeWidgets(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        // Where Xaero names no biome under the mouse (never explored): the overlay's guess, where its
+        // own line would be, marked as a guess.
+        if (skysmapexposer$topLineY >= 0 && !skysmapexposer$biomeNamed) {
+            try {
+                String guess = BiomeHighlight.hoverLine(mouseBlockPosX, mouseBlockPosZ);
+                if (guess != null) {
+                    Screen screen = (Screen) (Object) this;
+                    skysmapexposer$topLineY += 10;
+                    MapRenderHelper.drawCenteredStringWithBackground(graphics, Minecraft.getInstance().font, guess,
+                            screen.width / 2, skysmapexposer$topLineY, -1, 0f, 0f, 0f, 0.4f);
+                }
+            } catch (Throwable e) {
+                Log.INSTANCE.warn("Could not name the guessed biome on Xaero's map: {}", e.toString());
+            }
+        }
         if (skysmapexposer$topLineY >= 0 && !HookErrors.isOff(HookErrors.OTHER_DIMENSION)) {
             try {
                 Screen screen = (Screen) (Object) this;

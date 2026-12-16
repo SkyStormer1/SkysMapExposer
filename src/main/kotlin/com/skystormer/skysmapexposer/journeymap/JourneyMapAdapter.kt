@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.brigadier.arguments.StringArgumentType
@@ -144,6 +145,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapBiomes.forget()
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
+        OverlayBiomes.forget()
         JourneyMapMinimap.forget()
         JourneyMapMenus.forget()
     }
