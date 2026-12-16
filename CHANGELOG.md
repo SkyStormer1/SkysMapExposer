@@ -2,7 +2,7 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## Unreleased
+## 1.11.0 (unreleased)
 
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
@@ -14,6 +14,20 @@ One section per version, newest first, written from the commits when the version
 - New settings: **Ping volume**, **Ping length**, and switches for **Clickable positions** in chat, **Progress above the hotbar** and **Ask to set up servers**, with **Ask again** for the servers you turned down.
 - **Ping sound** and the ping key's double press moved from Experimental to the Pings group.
 - **Find maps** no longer runs on its own when a server is shown: press it after typing the BlueMap address. The Map tab's **Reset to defaults** gave way to each setting's own Reset.
+
+**Sky's Map Sync**
+- Map Exposer shares with Sky's Map Sync (Fabric object shares): who BlueMap shows, which dimensions this server's BlueMap maps, and your Xaero map for map sharing: which chunks you have, reading them, and writing friends' chunks only where you never mapped, each region backed up first and in the undo history. A dimension Xaero's map is not on is read and written through Xaero's own reader and saver on its thread.
+- Map Sync's friends are drawn, listed and can be locked on to like BlueMap's players, also on a server with no BlueMap.
+
+**Faster, smoother**
+- Far terrain from BlueMap (Bobby, Voxy, Distant Horizons) is several times faster and no longer drags the frame rate: the next pieces are downloaded and rebuilt on background threads while the mods take the one before, neighbouring pieces share their 3D tiles instead of reading them again, and rebuilding makes far less garbage. Measured on a 256-block fill (1,081 chunks): 33 s before, 5 s now, with the game at 120 fps throughout instead of dropping to 50.
+- Xaero downloads copy each region aside on a thread of their own, and a map file is opened off the game thread.
+
+**Fixed**
+- A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.
+- A failed read of your map is told to Map Sync as a failure, not as "no chunks there".
+- Fills from friends that Map Sync sums up itself are in the undo history again.
+- "Cover map before" dates are read safely while Map Sync reads your map off the game thread.
 
 ## 1.10.0
 
