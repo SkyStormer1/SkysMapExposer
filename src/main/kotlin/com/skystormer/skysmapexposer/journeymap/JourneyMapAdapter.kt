@@ -136,6 +136,7 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun leave() {
+        JourneyMapLiveSync.forget()
         JourneyMapEdits.forget()
         // A terrain file being saved stops, as Xaero's does: it reads this world's files.
         JourneyMapTerrainSave.cancel()
@@ -159,6 +160,7 @@ object JourneyMapAdapter : MapAdapter {
         }
         JourneyMapMenus.tick(client)
         JourneyMapEdits.tick()
+        JourneyMapLiveSync.tick()
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
         JourneyMapBiomes.tick(api)
@@ -280,6 +282,15 @@ object JourneyMapAdapter : MapAdapter {
     override fun cancelDownload(): Boolean = JourneyMapEdits.cancel()
 
     override val canDownload: Boolean get() = true
+
+    override val canLiveSync: Boolean get() = api != null
+
+    override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
+
+    override fun enqueueLiveSync(patch: com.skystormer.skysmapexposer.WorldMapLivePatch): Boolean =
+        JourneyMapLiveSync.enqueue(patch)
+
+    override fun forgetLiveSync() = JourneyMapLiveSync.forget()
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String = JourneyMapEdits.download(unexploredOnly, area)
 

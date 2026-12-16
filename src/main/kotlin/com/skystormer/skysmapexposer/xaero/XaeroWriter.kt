@@ -277,7 +277,10 @@ object XaeroWriter {
                 // A chunk mapped before the season began counts as never mapped: it is written
                 // afresh, and nothing of it (its biomes least of all) is kept or built on.
                 val mapped = loaded && age?.isOld(chunkX, chunkZ) != true
-                if (mapped && unexploredOnly) continue
+                if (mapped && !pixels.mayReplace(chunkInRegionX, chunkInRegionZ, unexploredOnly)) {
+                    pixels.onKeptExistingChunk(chunkInRegionX, chunkInRegionZ)
+                    continue
+                }
                 if (!mapped && have < 256) {
                     tally.partialSkipped++
                     continue
@@ -303,7 +306,10 @@ object XaeroWriter {
                         changed = true
                     }
                 }
-                if (!changed && mapped) continue
+                if (!changed && mapped) {
+                    pixels.onSyncedChunk(chunkInRegionX, chunkInRegionZ)
+                    continue
+                }
                 if (loaded) tally.replacedChunks++ else tally.newChunks++
                 tile.worldInterpretationVersion = 1
                 if (!mapped) tile.setWrittenCave(SURFACE, 0)
@@ -311,6 +317,7 @@ object XaeroWriter {
                 tile.setWrittenOnce(true)
                 tile.isLoaded = true
                 tileChunk.setChanged(true)
+                pixels.onSyncedChunk(chunkInRegionX, chunkInRegionZ)
             }
         }
         val chunk = tileChunk ?: return
@@ -336,6 +343,15 @@ object XaeroWriter {
 
         /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([MapClear]). */
         fun clears(chunkX: Int, chunkZ: Int): Boolean = false
+
+        /** Whether an already-mapped chunk ([chunkInRegionX], [chunkInRegionZ]) may be replaced by this write. */
+        fun mayReplace(chunkInRegionX: Int, chunkInRegionZ: Int, unexploredOnly: Boolean): Boolean = !unexploredOnly
+
+        /** Called when an already-mapped chunk ([chunkInRegionX], [chunkInRegionZ]) was kept as player-explored terrain. */
+        fun onKeptExistingChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {}
+
+        /** Called when chunk ([chunkInRegionX], [chunkInRegionZ]) was written or confirmed matching BlueMap. */
+        fun onSyncedChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {}
     }
 
     /** A region of BlueMap's picture, as blocks whose colours Xaero would draw closest to it. */

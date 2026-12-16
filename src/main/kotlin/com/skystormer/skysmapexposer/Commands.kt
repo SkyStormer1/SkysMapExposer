@@ -156,6 +156,12 @@ object Commands {
                                 ),
                         )
                 )
+                .then(
+                    ClientCommands.literal("worldmap")
+                        .executes(::worldMapStatus)
+                        .then(ClientCommands.literal("on").executes { setWorldMapSync(it, true) })
+                        .then(ClientCommands.literal("off").executes { setWorldMapSync(it, false) })
+                )
         if (MapMods.adapter?.canDownload == true) root.then(DownloadOffer.command())
         if (MapMods.adapter != null) {
             root.then(ClearRules.command())
@@ -199,6 +205,7 @@ object Commands {
             source.sendFeedback(Component.literal(MapExposerClient.textureMemory(session)))
             MapPrep.status()?.let { source.sendFeedback(Component.literal(it)) }
             VoxyLiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
+            VoxyLiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
         if (locked > 0) source.sendFeedback(Component.translatable("skysmapexposer.cmd.locked_on_player_mapexposer", locked))
@@ -353,7 +360,7 @@ object Commands {
     private fun setVoxySync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         Config.voxyLiveSync = on
         Config.save()
-        if (!on) VoxyLiveSync.forget()
+        if (!on && !Config.worldMapLiveSync) VoxyLiveSync.forget()
         val r = Config.voxySyncRadius
         return Ui.reply(
             context,
@@ -361,6 +368,34 @@ object Commands {
             else if (r == 0) Ui.text("skysmapexposer.voxy.sync_turned_on_full")
             else Ui.text("skysmapexposer.voxy.sync_turned_on", r),
         )
+    }
+
+    private fun worldMapStatus(context: CommandContext<FabricClientCommandSource>): Int {
+        val r = Config.voxySyncRadius
+        val text = when {
+            !MapMods.any -> Ui.text("skysmapexposer.worldmap.no_map_mod")
+            Config.worldMapLiveSync && MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.singleplayer_xaero")
+            !Config.worldMapLiveSync -> if (r == 0) Ui.text("skysmapexposer.worldmap.sync_disabled_full") else Ui.text("skysmapexposer.worldmap.sync_disabled", r)
+            else -> VoxyLiveSync.worldMapStatus() ?: if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full") else Ui.text("skysmapexposer.worldmap.sync_idle", r)
+        }
+        return Ui.reply(context, text)
+    }
+
+    private fun setWorldMapSync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
+        Config.worldMapLiveSync = on
+        Config.save()
+        if (!on) {
+            MapMods.adapter?.forgetLiveSync()
+            if (!Config.voxyLiveSync) VoxyLiveSync.forget()
+        }
+        val r = Config.voxySyncRadius
+        val text = when {
+            !on -> Ui.text("skysmapexposer.worldmap.sync_turned_off")
+            MapMods.any && MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.singleplayer_xaero")
+            r == 0 -> Ui.text("skysmapexposer.worldmap.sync_turned_on_full")
+            else -> Ui.text("skysmapexposer.worldmap.sync_turned_on", r)
+        }
+        return Ui.reply(context, text)
     }
 
     private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>, radiusBlocks: Int): Int {

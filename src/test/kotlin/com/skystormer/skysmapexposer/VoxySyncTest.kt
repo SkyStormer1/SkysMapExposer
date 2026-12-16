@@ -16,6 +16,7 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -386,5 +387,133 @@ class VoxySyncTest {
         index.put(Config.OVERWORLD, 1, 2, 0x123456, 10, hires3d = true)
         executor.shutdownNow()
         index.save()
+    }
+
+    @Test
+    fun `WorldMapSyncPolicy protects recent visits, deduplicates synced hashes, and gates external chunks`() {
+        val now = 10_000_000L
+        val recentVisit = now - 30_000L
+        val oldVisit = now - 600_000L
+        val syncedPacked = VoxySyncIndex.pack(hash24 = 0xABCDEF, maxSectionOffset = 0, hires3d = false)
+
+        assertEquals(
+            WorldMapSyncPolicy.ChunkAction.SKIP,
+            WorldMapSyncPolicy.planChunk(true, syncedPacked = 0, isExternal = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = true, checkContentHash = true, nowMs = now),
+        )
+        assertEquals(
+            WorldMapSyncPolicy.ChunkAction.SKIP,
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, visitSeenMs = recentVisit, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = true, checkContentHash = false, nowMs = now),
+        )
+
+        val staleAction = WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, visitSeenMs = oldVisit, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, staleAction)
+        assertNull(WorldMapSyncPolicy.resolveWrite(staleAction, 0, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 10_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now))
+        assertEquals(
+            WorldMapSyncPolicy.WriteMode.REPLACE,
+            WorldMapSyncPolicy.resolveWrite(staleAction, 0, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + VoxySyncPolicy.SELF_VOXEL_GRACE_MS + 1_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+        )
+
+        assertEquals(
+            WorldMapSyncPolicy.ChunkAction.REPLACE,
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, visitSeenMs = oldVisit, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = false, checkContentHash = false, nowMs = now),
+        )
+        assertEquals(
+            WorldMapSyncPolicy.ChunkAction.REPLACE,
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, visitSeenMs = 1_000L, coverBeforeMs = 2_000L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now),
+        )
+
+        val syncedAction = WorldMapSyncPolicy.planChunk(false, syncedPacked = syncedPacked, isExternal = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = true, checkContentHash = false, nowMs = now)
+        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE, syncedAction)
+        assertNull(WorldMapSyncPolicy.resolveWrite(syncedAction, syncedPacked, 0L, tileModifiedMs = now, tileHash24 = 0xABCDEF, isLiveSse = true, nowMs = now))
+        assertEquals(
+            WorldMapSyncPolicy.WriteMode.REPLACE,
+            WorldMapSyncPolicy.resolveWrite(syncedAction, syncedPacked, 0L, tileModifiedMs = now, tileHash24 = 0x111111, isLiveSse = true, nowMs = now),
+        )
+
+        assertEquals(
+            WorldMapSyncPolicy.ChunkAction.SKIP,
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now),
+        )
+        val extLive = WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = true, checkContentHash = false, nowMs = now)
+        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, extLive)
+        assertEquals(
+            WorldMapSyncPolicy.WriteMode.REPLACE,
+            WorldMapSyncPolicy.resolveWrite(extLive, 0, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x2, isLiveSse = true, nowMs = now),
+        )
+    }
+
+    @Test
+    fun `WorldMapPatchQueue coalesces same-region patches, preserves replace over fillEmpty, and copies 1px N-W border`() {
+        fun makePatch(cx: Int, cz: Int, colour: Int, height: Short, replaceChunk: Boolean, hash: Int): WorldMapLivePatch {
+            val picture = BlueMapPicture.RegionPicture(0, 0)
+            val x0 = cx * 16
+            val z0 = cz * 16
+            for (z in maxOf(0, z0 - 1) until z0 + 16) {
+                for (x in maxOf(0, x0 - 1) until x0 + 16) {
+                    val i = z * BlueMapPicture.REGION + x
+                    picture.colour[i] = colour
+                    picture.height[i] = height
+                }
+            }
+            val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+            val replace = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+            val hashes = IntArray(WorldMapLivePatch.CHUNKS_PER_REGION)
+            val idx = cz * 32 + cx
+            if (replaceChunk) replace.set(idx) else fillEmpty.set(idx)
+            hashes[idx] = hash
+            return WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, picture, fillEmpty, replace, hashes)
+        }
+
+        val queue = WorldMapPatchQueue(maxQueued = 2)
+        val first = makePatch(cx = 1, cz = 1, colour = 0xFF112233.toInt(), height = 64, replaceChunk = false, hash = 0x101010)
+        val second = makePatch(cx = 1, cz = 1, colour = 0xFF445566.toInt(), height = 70, replaceChunk = true, hash = 0x202020)
+        val third = makePatch(cx = 5, cz = 4, colour = 0xFF778899.toInt(), height = 80, replaceChunk = false, hash = 0x303030)
+
+        queue.enqueue(first)
+        queue.enqueue(second)
+        queue.enqueue(third)
+        assertEquals(1, queue.size())
+        assertFalse(queue.isFull())
+
+        val otherRegion = WorldMapLivePatch(
+            null, Config.OVERWORLD, 1, 0, BlueMapPicture.RegionPicture(1, 0),
+            BitSet(WorldMapLivePatch.CHUNKS_PER_REGION), BitSet(WorldMapLivePatch.CHUNKS_PER_REGION), IntArray(WorldMapLivePatch.CHUNKS_PER_REGION),
+        )
+        queue.enqueue(otherRegion)
+        assertTrue(queue.isFull())
+
+        val merged = queue.poll()!!
+        val idx1 = 1 * 32 + 1
+        val idx3 = 4 * 32 + 5
+        assertFalse(merged.fillEmpty.get(idx1))
+        assertTrue(merged.replace.get(idx1))
+        assertEquals(0x202020, merged.hashes[idx1])
+        assertTrue(merged.fillEmpty.get(idx3))
+        assertEquals(0x303030, merged.hashes[idx3])
+        // Chunk (1, 1) pixels updated to second's color/height; 1px N/W border preserved from first (absent check).
+        assertEquals(0xFF445566.toInt(), merged.picture.colour[16 * BlueMapPicture.REGION + 16])
+        assertEquals(70.toShort(), merged.picture.height[16 * BlueMapPicture.REGION + 16])
+        assertEquals(0xFF112233.toInt(), merged.picture.colour[15 * BlueMapPicture.REGION + 15])
+        // Chunk (5, 4) 1px N/W border copied from third because absent before.
+        assertEquals(0xFF778899.toInt(), merged.picture.colour[(4 * 16 - 1) * BlueMapPicture.REGION + 5 * 16])
+        assertEquals(0xFF778899.toInt(), merged.picture.colour[(4 * 16) * BlueMapPicture.REGION + (5 * 16 - 1)])
+        assertEquals(listOf(0 * 8 + 0, 1 * 8 + 1), merged.targetTileChunks().toList())
+    }
+
+    @Test
+    fun `VoxySyncIndex with worldmap-sync prefix persists separately from voxy-sync`(@TempDir folder: Path) {
+        val voxyIndex = VoxySyncIndex(folder, Direct(), prefix = "voxy-sync")
+        val wmIndex = VoxySyncIndex(folder, Direct(), prefix = "worldmap-sync")
+        voxyIndex.put(Config.OVERWORLD, 2, 3, hash24 = 0x111111, maxSectionOffset = 8, hires3d = true)
+        wmIndex.put(Config.OVERWORLD, 2, 3, hash24 = 0x222222, maxSectionOffset = 0, hires3d = false)
+        voxyIndex.save()
+        wmIndex.save()
+
+        val reloadedVoxy = VoxySyncIndex(folder, Direct(), prefix = "voxy-sync")
+        val reloadedWm = VoxySyncIndex(folder, Direct(), prefix = "worldmap-sync")
+        assertEquals(0x111111, VoxySyncIndex.hashOf(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
+        assertTrue(VoxySyncIndex.isHires3d(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
+        assertEquals(0x222222, VoxySyncIndex.hashOf(reloadedWm.get(Config.OVERWORLD, 2, 3)))
+        assertFalse(VoxySyncIndex.isHires3d(reloadedWm.get(Config.OVERWORLD, 2, 3)))
     }
 }

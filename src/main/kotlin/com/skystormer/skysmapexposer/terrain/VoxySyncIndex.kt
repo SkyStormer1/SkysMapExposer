@@ -19,7 +19,11 @@ import java.util.concurrent.RejectedExecutionException
  *  - `-1` ([EXTERNAL]): Voxy already holds real/external terrain here (kept in memory only, never saved);
  *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
  */
-class VoxySyncIndex(private val folder: Path, private val io: Executor) {
+class VoxySyncIndex(
+    private val folder: Path,
+    private val io: Executor,
+    private val prefix: String = "voxy-sync",
+) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val changed = HashSet<String>()
@@ -83,7 +87,7 @@ class VoxySyncIndex(private val folder: Path, private val io: Executor) {
     private fun entriesIn(dimension: String): Long2IntOpenHashMap =
         byDimension.getOrPut(dimension) { read(fileFor(dimension)) }
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "voxy-sync", dimension)
+    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
 
     private fun read(path: Path): Long2IntOpenHashMap {
         val map = Long2IntOpenHashMap()

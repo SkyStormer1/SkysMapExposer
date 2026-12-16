@@ -218,6 +218,7 @@ object XaeroAdapter : MapAdapter {
     override fun join() = WaypointScope.matchToMapDimension()
 
     override fun leave() {
+        XaeroLiveSync.forget()
         BlueMapDownload.forget()
         TerrainFiles.forget()
         MapView.forget()
@@ -230,6 +231,7 @@ object XaeroAdapter : MapAdapter {
         MapView.tick(client)
         XaeroMenus.tick(client)
         BlueMapDownload.tick()
+        XaeroLiveSync.tick()
         MapBackup.tick()
         TerrainFiles.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
@@ -318,6 +320,15 @@ object XaeroAdapter : MapAdapter {
     override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
     override val canDownload: Boolean get() = true
+
+    override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
+
+    override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
+
+    override fun enqueueLiveSync(patch: com.skystormer.skysmapexposer.WorldMapLivePatch): Boolean =
+        XaeroLiveSync.enqueue(patch)
+
+    override fun forgetLiveSync() = XaeroLiveSync.forget()
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String =
         BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly)

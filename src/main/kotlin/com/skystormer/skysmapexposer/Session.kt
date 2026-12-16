@@ -27,6 +27,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
     val voxySyncIndex = VoxySyncIndex(folder, io)
+    val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val regionAges = RegionAges(io)
     private val shading = if (!MapMods.xaeroWorldMap && MapMods.journeyMap) TilePixels.Shading.JOURNEYMAP else TilePixels.Shading.XAERO
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers, shading)
@@ -108,9 +109,12 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAskedAt = HashMap<String, Long>()
 
-    /** Follows the part of BlueMap whose terrain the installed map is showing. Client thread. */
+    /** Follows the part of BlueMap whose terrain the installed map is showing, or the current dimension when live sync is active. Client thread. */
     fun tickLiveTiles(dimension: String?) {
-        val map = if (Config.enabled) dimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        val activeDim = dimension ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString()
+        val map = if (Config.enabled || Config.voxyLiveSync || Config.worldMapLiveSync) {
+            activeDim?.let(server::mapFor)?.takeIf(BlueMap::isMapId)
+        } else null
         liveTiles.tick(map, map?.let(::layout)?.lodCount)
     }
 
@@ -206,6 +210,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         MapPrep.forget(resume = restarting)
         visits.save()
         voxySyncIndex.save()
+        worldMapSyncIndex.save()
         gaps.save()
         unshowable.save()
         tiles.clear()

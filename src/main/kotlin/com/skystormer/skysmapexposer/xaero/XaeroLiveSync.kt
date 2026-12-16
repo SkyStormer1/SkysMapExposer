@@ -1,0 +1,217 @@
+package com.skystormer.skysmapexposer.xaero
+
+import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAge
+import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.TickGuard
+import com.skystormer.skysmapexposer.WorldMapLivePatch
+import com.skystormer.skysmapexposer.WorldMapPatchQueue
+import net.minecraft.client.Minecraft
+import xaero.map.MapProcessor
+import xaero.map.WorldMapSession
+import xaero.map.region.MapBlock
+import xaero.map.region.MapRegion
+import java.nio.file.Path
+import java.util.BitSet
+
+/**
+ * Applies [WorldMapLivePatch]es from BlueMap live sync into Xaero's World Map on the client
+ * thread, throttled to a small per-tick time/chunk budget so frame rate stays smooth.
+ */
+internal object XaeroLiveSync {
+
+    private class Active(
+        val patch: WorldMapLivePatch,
+        val folder: Path,
+        val tileChunks: IntArray,
+        val age: MapAge?,
+    ) {
+        var region: MapRegion? = null
+        var tileChunkPos = 0
+        var calibrated = false
+        val since = System.currentTimeMillis()
+        val tally = XaeroWriter.Tally()
+        val synced = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+        val external = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+    }
+
+    private class LivePixels(
+        private val patch: WorldMapLivePatch,
+        private val delegate: XaeroWriter.BlueMapPixels,
+        private val synced: BitSet,
+        private val external: BitSet,
+    ) : XaeroWriter.Pixels {
+        override val regionX: Int get() = patch.regionX
+        override val regionZ: Int get() = patch.regionZ
+
+        override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int {
+            val idx = chunkInRegionZ * 32 + chunkInRegionX
+            if (!patch.fillEmpty.get(idx) && !patch.replace.get(idx)) return 0
+            return delegate.countInChunk(chunkInRegionX, chunkInRegionZ)
+        }
+
+        override fun block(processor: MapProcessor, px: Int, pz: Int, old: MapBlock?, tally: XaeroWriter.Tally): MapBlock? =
+            delegate.block(processor, px, pz, old, tally)
+
+        override fun calibrate(palette: XaeroPalette, region: MapRegion) =
+            delegate.calibrate(palette, region)
+
+        override fun mayReplace(chunkInRegionX: Int, chunkInRegionZ: Int, unexploredOnly: Boolean): Boolean =
+            patch.replace.get(chunkInRegionZ * 32 + chunkInRegionX)
+
+        override fun onKeptExistingChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {
+            external.set(chunkInRegionZ * 32 + chunkInRegionX)
+        }
+
+        override fun onSyncedChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {
+            synced.set(chunkInRegionZ * 32 + chunkInRegionX)
+        }
+    }
+
+    private val queue = WorldMapPatchQueue(MAX_QUEUE)
+    private var active: Active? = null
+    private val saving = ArrayList<Pair<MapRegion, Long>>()
+    private var palette: XaeroPalette? = null
+    private var paletteSession: Session? = null
+    private var paletteDimension: String? = null
+
+    fun queueFull(): Boolean = queue.isFull()
+
+    fun enqueue(patch: WorldMapLivePatch): Boolean {
+        if (Minecraft.getInstance().hasSingleplayerServer()) return false
+        queue.enqueue(patch)
+        return true
+    }
+
+    fun forget() {
+        releaseUntouched(active)
+        active = null
+        saving.clear()
+        queue.clear()
+        palette = null
+        paletteSession = null
+        paletteDimension = null
+    }
+
+    fun tick() {
+        TickGuard.run("Worldmap live sync", { forget() }) { tickInner() }
+    }
+
+    private fun tickInner() {
+        val now = System.currentTimeMillis()
+        saving.removeAll { (region, since) ->
+            val saved = XaeroWriter.saved(region)
+            if (!saved && now - since > SAVE_WAIT) {
+                Log.warn("Worldmap live sync: Xaero had not saved region {}_{} after {} s; continuing", region.regionX, region.regionZ, SAVE_WAIT / 1000)
+            }
+            saved || now - since > SAVE_WAIT
+        }
+
+        val minecraft = Minecraft.getInstance()
+        val session = Session.current
+        if (!Config.worldMapLiveSync || BlueMapDownload.running || minecraft.hasSingleplayerServer() || session == null) {
+            releaseUntouched(active)
+            active = null
+            return
+        }
+
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
+        val dimension = processor.mapWorld?.currentDimension ?: return
+        val currentDimId = dimension.dimId?.identifier()?.toString() ?: return
+        val multiworld = dimension.currentMultiworld ?: return
+        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return
+
+        if (active == null && saving.size < MAX_SAVING) {
+            val next = queue.poll()
+            if (next != null) {
+                if (next.session !== session) return
+                if (next.dimension != currentDimId) {
+                    queue.enqueue(next)
+                    return
+                }
+                val tileChunks = next.targetTileChunks()
+                if (tileChunks.isEmpty()) return
+                val folder = XaeroWriter.layerFolder(base, MapLayers.SURFACE)
+                active = Active(next, folder, tileChunks, MapBackup.age(next.dimension, folder))
+            }
+        }
+
+        val current = active ?: return
+        if (current.patch.session !== session) {
+            releaseUntouched(current)
+            active = null
+            return
+        }
+        if (current.patch.dimension != currentDimId) return
+
+        val region = current.region ?: XaeroWriter.loaded(processor, current.folder, current.patch.regionX, current.patch.regionZ, MapLayers.SURFACE)
+        if (region == null) {
+            if (now - current.since > LOAD_WAIT) {
+                Log.warn("Worldmap live sync: Xaero did not load region {}_{} within {} s; skipped", current.patch.regionX, current.patch.regionZ, LOAD_WAIT / 1000)
+                active = null
+            }
+            return
+        }
+        current.region = region
+
+        val level = minecraft.level ?: return
+        val activePalette = palette?.takeIf { paletteSession === session && paletteDimension == current.patch.dimension }
+            ?: XaeroPalette(level, current.patch.dimension).also {
+                palette = it
+                paletteSession = session
+                paletteDimension = current.patch.dimension
+            }
+        val pixels = LivePixels(
+            current.patch,
+            XaeroWriter.BlueMapPixels(current.patch.picture, activePalette),
+            current.synced,
+            current.external,
+        )
+        if (!current.calibrated) {
+            current.calibrated = true
+            pixels.calibrate(activePalette, region)
+        }
+
+        val deadline = System.nanoTime() + WRITE_BUDGET
+        var doneInTick = 0
+        while (current.tileChunkPos < current.tileChunks.size && doneInTick < TILE_CHUNKS_PER_TICK && System.nanoTime() <= deadline) {
+            val tc = current.tileChunks[current.tileChunkPos]
+            val next = XaeroWriter.write(processor, region, pixels, tc, tc + 1, current.tally, unexploredOnly = false, age = current.age)
+            if (next < 0) {
+                current.region = null
+                current.tileChunkPos = 0
+                return
+            }
+            if (next == tc) return
+            current.tileChunkPos++
+            doneInTick++
+        }
+
+        if (current.tileChunkPos >= current.tileChunks.size) {
+            if (current.tally.newChunks + current.tally.replacedChunks > 0) {
+                XaeroWriter.finish(processor, region)
+                saving.add(region to now)
+            } else {
+                XaeroWriter.release(region)
+            }
+            current.patch.recordOutcome(current.synced, current.external)
+            active = null
+        }
+    }
+
+    private fun releaseUntouched(current: Active?) {
+        val region = current?.region ?: return
+        if (current.tally.newChunks + current.tally.replacedChunks == 0) {
+            XaeroWriter.release(region)
+        }
+    }
+
+    private const val MAX_QUEUE = 8
+    private const val MAX_SAVING = 2
+    private const val TILE_CHUNKS_PER_TICK = 4
+    private const val WRITE_BUDGET = 2_000_000L
+    private const val LOAD_WAIT = 30_000L
+    private const val SAVE_WAIT = 120_000L
+}

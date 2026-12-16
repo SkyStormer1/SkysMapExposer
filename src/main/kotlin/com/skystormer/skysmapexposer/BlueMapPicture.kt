@@ -126,6 +126,34 @@ object BlueMapPicture {
             }
             return n
         }
+
+        /**
+         * Copies chunk ([chunkX], [chunkZ]) (`0..31` inside this region) from [other], plus a 1-pixel
+         * north/west border where absent here so JourneyMap slope shading across chunk edges stays seamless.
+         */
+        fun copyChunkFrom(other: RegionPicture, chunkX: Int, chunkZ: Int) {
+            val x0 = chunkX * 16
+            val z0 = chunkZ * 16
+            fun copyPixel(x: Int, z: Int, onlyIfAbsent: Boolean) {
+                val i = z * REGION + x
+                val c = other.colour[i]
+                if (c == 0) return
+                if (onlyIfAbsent && colour[i] != 0) return
+                if (colour[i] == 0) count++
+                colour[i] = c
+                height[i] = other.height[i]
+                light[i] = other.light[i]
+            }
+            if (z0 > 0) {
+                for (x in maxOf(0, x0 - 1) until x0 + 16) copyPixel(x, z0 - 1, onlyIfAbsent = true)
+            }
+            if (x0 > 0) {
+                for (z in z0 until z0 + 16) copyPixel(x0 - 1, z, onlyIfAbsent = true)
+            }
+            for (z in z0 until z0 + 16) {
+                for (x in x0 until x0 + 16) copyPixel(x, z, onlyIfAbsent = false)
+            }
+        }
     }
 
     /**

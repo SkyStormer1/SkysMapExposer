@@ -2,6 +2,11 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.12.0
+
+**New**
+- **Worldmap live sync:** Streams BlueMap surface terrain spirally around you and applies live BlueMap SSE / `TileStore` updates directly into Xaero's World Map (multiplayer) and JourneyMap, sharing BlueMap fetches and sync radius with Voxy live sync without overwriting recently explored chunks. Controlled on the Experimental settings tab or via `/mapexposer worldmap [on|off]`.
+
 ## 1.11.3
 
 **Fixed**

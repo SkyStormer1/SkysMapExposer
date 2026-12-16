@@ -102,6 +102,18 @@ interface MapAdapter {
     /** Whether BlueMap can be downloaded into this map ([download]). */
     val canDownload: Boolean get() = false
 
+    /** Whether live background syncing into this map is supported in the current world. */
+    val canLiveSync: Boolean get() = false
+
+    /** Whether this map's live sync queue is currently full and pulling should wait. */
+    fun liveSyncQueueFull(): Boolean = false
+
+    /** Queues a region surface patch from live sync; false if rejected. */
+    fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = false
+
+    /** Stops and clears any queued live sync work for this map. */
+    fun forgetLiveSync() {}
+
     /**
      * Downloads BlueMap into this map, the chunks of [area] or everywhere BlueMap has the map, all of
      * it or only where the map has nothing ([DownloadOffer]); what to tell you.

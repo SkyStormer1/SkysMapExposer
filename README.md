@@ -175,7 +175,7 @@ The settings are on four tabs. Hover over any setting in the game for an explana
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
 | **Ping sound** | Plays a bell when a ping from someone you trust arrives. Off, the beam still flashes and chat still says so. |
 | **Ping key: double-press up close** | While a block, a creature or a Litematica schematic block is within reach, the ping key pings only on a double press, so it can share the middle mouse button with pick block. |
-| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain using BlueMap's 1:1 surface tiles (compact surface shell, default) or 3D models; plus **Voxy live sync** (client-only spiral streaming + live SSE updates into Voxy); see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain using BlueMap's 1:1 surface tiles (compact surface shell, default) or 3D models; plus **Voxy live sync** and **Worldmap live sync** (shared BlueMap spiral + live SSE updates into Voxy, Xaero's World Map or JourneyMap); see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
 
 ![The Experimental tab: Sea floor, Ping sound, the ping key's double press, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -570,6 +570,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
 | `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
 | `voxy` · `voxy on` · `voxy off` · `voxy radius <blocks>` · `voxy radius full` | Shows Voxy live sync status, switches it on or off, or sets its radius (or the full BlueMap) |
+| `worldmap` · `worldmap on` · `worldmap off` | Shows Worldmap live sync status or switches continuous live updating into Xaero's World Map or JourneyMap on or off |
 
 ## Limits
 

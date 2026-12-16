@@ -282,7 +282,7 @@ internal object JourneyMapEdits {
      * Learns an Oklab colour alignment from up to 256 flat, non-water explored pixels in [existing]
      * against JourneyMap-shaded BlueMap pixels in [region].
      */
-    private fun calibrateJourneyMap(
+    internal fun calibrateJourneyMap(
         region: BlueMapPicture.RegionPicture,
         existing: IntArray,
         guesser: BlockGuesser,

@@ -149,7 +149,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     }
 
     override fun content(top: Int) {
-        staleBox = null; coverBox = null; addressBox = null; urlBox = null; messageWidget = null; fillWidget = null; voxySyncWidget = null; prepareWidget = null; cacheWidget = null
+        staleBox = null; coverBox = null; addressBox = null; urlBox = null; messageWidget = null; fillWidget = null; voxySyncWidget = null; worldMapSyncWidget = null; prepareWidget = null; cacheWidget = null
         mapBoxes.clear()
         val left = width / 2 - WIDTH / 2
         var y = top
@@ -261,21 +261,44 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         y += ROW + GAP
         fillWidget = status(left, y, TerrainFill.status() ?: fillStatus, 3)
         y += font.lineHeight * 3 + GAP * 2
-        if ("Voxy" in installed) {
-            addRenderableWidget(toggle(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.voxy_live_sync"), Config::voxyLiveSync,
-                Ui.text("skysmapexposer.settings.voxy_live_sync_tip")))
+        val hasVoxy = "Voxy" in installed
+        val hasWorldMap = MapMods.any
+        if (hasVoxy || hasWorldMap) {
+            when {
+                hasVoxy && hasWorldMap -> {
+                    addRenderableWidget(toggle(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.voxy_live_sync"), Config::voxyLiveSync,
+                        Ui.text("skysmapexposer.settings.voxy_live_sync_tip")))
+                    addRenderableWidget(toggle(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.worldmap_live_sync"), Config::worldMapLiveSync,
+                        Ui.text("skysmapexposer.settings.worldmap_live_sync_tip")))
+                    y += ROW + GAP
+                }
+                hasVoxy -> {
+                    addRenderableWidget(toggle(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.voxy_live_sync"), Config::voxyLiveSync,
+                        Ui.text("skysmapexposer.settings.voxy_live_sync_tip")))
+                }
+                else -> {
+                    addRenderableWidget(toggle(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.worldmap_live_sync"), Config::worldMapLiveSync,
+                        Ui.text("skysmapexposer.settings.worldmap_live_sync_tip")))
+                }
+            }
             val syncRadiusBtn = CycleButton.builder<Int>({
                 if (it == 0) Component.translatable("skysmapexposer.settings.full_bluemap")
                 else Component.translatable("skysmapexposer.settings.blocks", it)
             }, edits[Config::voxySyncRadius])
                 .withValues(Config.VOXY_SYNC_RADII)
-                .create(halves.x(1), y, halves.width(1), ROW, Component.translatable("skysmapexposer.settings.voxy_sync_radius")) { _, value ->
+                .create(if (hasVoxy && hasWorldMap) left else halves.x(1), y, if (hasVoxy && hasWorldMap) WIDTH else halves.width(1), ROW, Component.translatable("skysmapexposer.settings.voxy_sync_radius")) { _, value ->
                     edits[Config::voxySyncRadius] = value
                 }
             syncRadiusBtn.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.voxy_sync_radius_tip")))
             addRenderableWidget(syncRadiusBtn)
             y += ROW + GAP
-            voxySyncWidget = status(left, y, voxySyncLine(), 2)
+            if (hasVoxy) {
+                voxySyncWidget = status(left, y, voxySyncLine(), 2)
+                y += font.lineHeight * 2 + GAP
+            }
+            if (hasWorldMap) {
+                worldMapSyncWidget = status(left, y, worldMapSyncLine(), 2)
+            }
         }
     }
 
@@ -286,9 +309,20 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             else Ui.text("skysmapexposer.voxy.sync_idle", r)
         } else Ui.text("skysmapexposer.settings.voxy_sync_off")
 
+    private fun worldMapSyncLine(): String = when {
+        !MapMods.any -> Ui.text("skysmapexposer.worldmap.no_map_mod")
+        edits[Config::worldMapLiveSync] && MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.singleplayer_xaero")
+        else -> VoxyLiveSync.worldMapStatus() ?: if (edits[Config::worldMapLiveSync]) {
+            val r = edits[Config::voxySyncRadius]
+            if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full")
+            else Ui.text("skysmapexposer.worldmap.sync_idle", r)
+        } else Ui.text("skysmapexposer.settings.worldmap_sync_off")
+    }
+
     private var fillStatus = ""
     private var fillWidget: MultiLineTextWidget? = null
     private var voxySyncWidget: MultiLineTextWidget? = null
+    private var worldMapSyncWidget: MultiLineTextWidget? = null
     private var checkingFill = false
 
     /**
@@ -343,6 +377,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         super.tick()
         fillWidget?.setMessage(Component.literal(TerrainFill.status() ?: fillStatus))
         voxySyncWidget?.setMessage(Component.literal(voxySyncLine()))
+        worldMapSyncWidget?.setMessage(Component.literal(worldMapSyncLine()))
         prepareWidget?.setMessage(Component.literal(prepareLine()))
         cacheWidget?.setMessage(Component.literal(cacheLine))
         // The buttons turn back from Stop when the fill or the preparation ends.
@@ -830,7 +865,8 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         problemText = null
         if (Config.seaFloorHires && !edits[Config::seaFloorHires]) Session.current?.seaFloor?.clear()
         edits.apply()
-        if (!Config.voxyLiveSync) VoxyLiveSync.forget()
+        if (!Config.worldMapLiveSync) MapMods.adapter?.forgetLiveSync()
+        if (!Config.voxyLiveSync && !Config.worldMapLiveSync) VoxyLiveSync.forget()
         staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 }?.let { Config.staleDays = it }
         Config.servers = drafts
             .filter { ServerFields.splitAddresses(it.addresses).isNotEmpty() && it.url.isNotBlank() }

@@ -241,7 +241,10 @@ object Config {
     /** Experimental: stream BlueMap terrain and live SSE updates into Voxy in the background. */
     var voxyLiveSync by bool(false)
 
-    /** Radius in blocks around the player for [voxyLiveSync] (`0` = Full BlueMap). */
+    /** Experimental: stream BlueMap terrain and live SSE updates into Xaero's World Map or JourneyMap in the background. */
+    var worldMapLiveSync by bool(false)
+
+    /** Radius in blocks around the player for [voxyLiveSync] and [worldMapLiveSync] (`0` = Full BlueMap). */
     var voxySyncRadius by setting(
         4000,
         { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },

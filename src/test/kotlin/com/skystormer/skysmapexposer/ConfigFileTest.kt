@@ -81,6 +81,7 @@ class ConfigFileTest {
           "seaFloorHires": true,
           "terrainFillSource": "DETAILED_3D",
           "voxyLiveSync": true,
+          "worldMapLiveSync": true,
           "voxySyncRadius": 0,
           "prepareTilesPerSecond": 8,
           "servers": [

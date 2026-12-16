@@ -10,13 +10,17 @@ import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.LowresSource
 import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.MapPrep
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.TileStore
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.WorldMapLivePatch
+import com.skystormer.skysmapexposer.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.client.Minecraft
 import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
@@ -25,6 +29,7 @@ import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
+import java.util.BitSet
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
@@ -57,18 +62,21 @@ object VoxyLiveSync {
         val dimension: String,
         val map: String,
         val source: Config.TerrainFillSource,
-        val target: VoxyTarget,
-        val factory: PalettedContainerFactory,
+        val target: VoxyTarget?,
+        val factory: PalettedContainerFactory?,
         val registries: RegistryAccess,
-        val standingBiome: Holder<Biome>,
-        val vanillaColors: (BlockState) -> Int,
+        val standingBiome: Holder<Biome>?,
+        val vanillaColors: ((BlockState) -> Int)?,
         val textureBlocks: TextureBlocks?,
         val minY: Int,
         val height: Int,
+        val worldMapEnabled: Boolean,
     ) {
+        val voxyEnabled: Boolean get() = target != null
         val blueMap = BlueMap(session.server.url)
         val liveQueue = VoxySyncIndex.DebounceQueue()
         val liveHiresQueue = VoxySyncIndex.DebounceQueue()
+        val sharedUpdateQueue = ArrayDeque<Pair<Int, Int>>()
         val checkedNotNewerHires = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val checkedNotNewerSurface = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val syncedNow = AtomicInteger()
@@ -77,6 +85,9 @@ object VoxyLiveSync {
         @Volatile var totalTiles = 0
         @Volatile var doneTiles = 0
         @Volatile var caughtUp = false
+        @Volatile var totalSurfaceTiles = 0
+        @Volatile var doneSurfaceTiles = 0
+        @Volatile var worldMapCaughtUp = false
         @Volatile var error: String? = null
     }
 
@@ -94,7 +105,9 @@ object VoxyLiveSync {
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level
         val player = minecraft.player
-        if (!Config.voxyLiveSync || !FillTarget.isInstalled("voxy") || session == null || level == null || player == null || TerrainFill.running) {
+        val wantVoxy = Config.voxyLiveSync && FillTarget.isInstalled("voxy") && !TerrainFill.running
+        val wantWorldMap = Config.worldMapLiveSync && MapMods.adapter?.canLiveSync == true
+        if ((!wantVoxy && !wantWorldMap) || session == null || level == null || player == null) {
             if (job != null) forget()
             return
         }
@@ -115,22 +128,27 @@ object VoxyLiveSync {
         val source = Config.terrainFillSource
         val current = job
         if (current != null && current.session === session && current.dimension == dimension &&
-            current.map == map && current.source == source && !current.stopped
+            current.map == map && current.voxyEnabled == wantVoxy &&
+            (!wantVoxy || current.source == source) &&
+            current.worldMapEnabled == wantWorldMap && !current.stopped
         ) {
             return
         }
 
         forget()
-        val target = VoxyTarget.create(level).getOrNull() ?: return
-        val factory = PalettedContainerFactory.create(level.registryAccess())
-        val textureBlocks = if (source != Config.TerrainFillSource.SURFACE) TextureBlocks.build(minecraft) else null
+        val target = if (wantVoxy) VoxyTarget.create(level).getOrNull() else null
+        val effectiveVoxy = target != null
+        if (!effectiveVoxy && !wantWorldMap) return
+        val factory = if (effectiveVoxy) PalettedContainerFactory.create(level.registryAccess()) else null
+        val textureBlocks = if (effectiveVoxy && source != Config.TerrainFillSource.SURFACE) TextureBlocks.build(minecraft) else null
         val started = Job(
             session, dimension, map, source, target, factory, level.registryAccess(),
-            level.getBiome(player.blockPosition()), VanillaBlockColors.build(minecraft),
-            textureBlocks, level.minY, level.height,
+            if (effectiveVoxy) level.getBiome(player.blockPosition()) else null,
+            if (effectiveVoxy) VanillaBlockColors.build(minecraft) else null,
+            textureBlocks, level.minY, level.height, wantWorldMap,
         )
         job = started
-        started.thread = background("SkysMapExposer Voxy live sync") { work(started) }
+        started.thread = background("SkysMapExposer live sync") { work(started) }
     }
 
     /** Called when BlueMap reports a live SSE lowres tile update. */
@@ -145,20 +163,30 @@ object VoxyLiveSync {
     /** Called when BlueMap reports a live SSE 3D hires tile update. */
     fun onLiveHiresTile(map: String, tileX: Int, tileZ: Int) {
         val current = job ?: return
-        if (!current.stopped && current.map == map && current.source != Config.TerrainFillSource.SURFACE) {
+        if (!current.stopped && current.voxyEnabled && current.map == map && current.source != Config.TerrainFillSource.SURFACE) {
             current.liveHiresQueue.mark(tileX, tileZ, System.currentTimeMillis())
         }
     }
 
     /** Called by [TileStore] when a fresh LOD-1 PNG arrives so we avoid fetching the same tile twice. */
     fun onRawLowresTile(key: TileStore.Key, @Suppress("UNUSED_PARAMETER") tileSize: Int, bytes: ByteArray, modifiedAtMs: Long) {
-        if (key.lod != 1 || !Config.voxyLiveSync) return
+        if (key.lod != 1 || (!Config.voxyLiveSync && !Config.worldMapLiveSync)) return
         synchronized(sharedPngs) { sharedPngs[key] = RawSurface(bytes, modifiedAtMs) }
+        val current = job ?: return
+        if (!current.stopped && current.map == key.map) {
+            val coord = key.x to key.z
+            synchronized(current.sharedUpdateQueue) {
+                if (current.sharedUpdateQueue.size < MAX_SHARED_UPDATES && coord !in current.sharedUpdateQueue) {
+                    current.sharedUpdateQueue.addLast(coord)
+                }
+            }
+        }
     }
 
     /** Called when a real chunk is loaded or unloaded on the client so its BlueMap sync ownership is cleared. */
     fun onRealChunkLoaded(session: Session, dimension: String, chunkX: Int, chunkZ: Int) {
         session.voxySyncIndex.remove(dimension, chunkX, chunkZ)
+        session.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
     }
 
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
@@ -173,19 +201,22 @@ object VoxyLiveSync {
         val current = job ?: return
         job = null
         current.stopped = true
-        current.target.close()
+        current.target?.close()
+        MapMods.adapter?.forgetLiveSync()
         runCatching { current.blueMap.close() }
         current.thread?.let { worker ->
             worker.interrupt()
             if (Thread.currentThread() !== worker) runCatching { worker.join(500) }
         }
         current.session.voxySyncIndex.save()
+        current.session.worldMapSyncIndex.save()
         synchronized(sharedPngs) { sharedPngs.clear() }
     }
 
     /** One-line status for `/mapexposer`, `/mapexposer voxy` and the settings screen. */
     fun status(): String? {
         val current = job ?: return null
+        if (!current.voxyEnabled) return null
         current.error?.let { return Ui.text("skysmapexposer.voxy.sync_error", it) }
         val totalKnown = current.session.voxySyncIndex.count(current.dimension)
         val queued = current.liveHiresQueue.size() + current.liveQueue.size()
@@ -196,25 +227,44 @@ object VoxyLiveSync {
         }
     }
 
+    /** One-line status for `/mapexposer`, `/mapexposer worldmap` and the settings screen. */
+    fun worldMapStatus(): String? {
+        val current = job ?: return null
+        if (!current.worldMapEnabled) return null
+        current.error?.let { return Ui.text("skysmapexposer.worldmap.sync_error", it) }
+        val totalKnown = current.session.worldMapSyncIndex.count(current.dimension)
+        val queued = current.liveQueue.size()
+        return when {
+            current.worldMapCaughtUp -> Ui.text("skysmapexposer.worldmap.sync_watching", totalKnown, queued)
+            current.totalSurfaceTiles > 0 -> Ui.text("skysmapexposer.worldmap.sync_progress", current.doneSurfaceTiles, current.totalSurfaceTiles, totalKnown)
+            else -> Ui.text("skysmapexposer.worldmap.sync_starting")
+        }
+    }
+
     private fun work(job: Job) {
         try {
             val layout = job.blueMap.layout(job.map)
             val tileSize = layout.tileSize
-            val hiresLayout = if (job.source != Config.TerrainFillSource.SURFACE && job.textureBlocks != null) {
+            val hiresLayout = if (job.voxyEnabled && job.source != Config.TerrainFillSource.SURFACE && job.textureBlocks != null) {
                 runCatching { job.blueMap.hiresLayout(job.map) }.getOrNull()
             } else null
 
-            val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
             val guide = if (Config.guessBiomes) BiomeGuide.forDimension(job.dimension) else null
-            val surfaceBuilder = SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
+            val worldMapGuesses = lruMap<Long, BiomeGuide.Guess?>(8)
+            val surfaceBuilder = if (job.voxyEnabled && job.factory != null && job.vanillaColors != null && job.standingBiome != null) {
+                val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
+                SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
+            } else null
 
             val hiresTextures = hiresLayout?.let { job.blueMap.textures(job.map) }
-            val rebuilder = if (hiresLayout != null && job.textureBlocks != null) {
+            val rebuilder = if (job.voxyEnabled && hiresLayout != null && job.textureBlocks != null && job.factory != null && job.standingBiome != null) {
                 val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
                 ChunkRebuilder(job.textureBlocks, biomes, job.factory, job.minY, job.height, filterDeepCaves = true)
             } else null
 
-            val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+            val emptySection = if (job.voxyEnabled && job.factory != null) {
+                LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+            } else null
             val minSectionY = Math.floorDiv(job.minY, 16)
 
             val rendered = if (layout.lodCount > 1) {
@@ -308,14 +358,16 @@ object VoxyLiveSync {
             fun rebuildQueues(centreCx: Int, centreCz: Int, radiusBlocks: Int): Pair<List<Pair<Int, Int>>, List<Pair<Int, Int>>> {
                 val surface = buildSurfaceSpiral(rendered, tileSize, centreCx, centreCz, radiusBlocks)
                 val hl = hiresLayout
-                if (hl == null || rebuilder == null || hiresTextures == null || job.source == Config.TerrainFillSource.SURFACE) {
+                if (!job.voxyEnabled || hl == null || rebuilder == null || hiresTextures == null || job.source == Config.TerrainFillSource.SURFACE) {
                     return emptyList<Pair<Int, Int>>() to surface
                 }
                 val hiresRadius = if (job.source == Config.TerrainFillSource.HYBRID) {
                     if (radiusBlocks == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(radiusBlocks, TerrainFill.HYBRID_3D_RADIUS)
                 } else radiusBlocks
                 val hires = buildHiresSpiral(rendered, tileSize, hl, centreCx, centreCz, hiresRadius)
-                val outerSurface = if (job.source == Config.TerrainFillSource.HYBRID && (radiusBlocks == 0 || radiusBlocks > TerrainFill.HYBRID_3D_RADIUS)) {
+                val outerSurface = if (job.worldMapEnabled) {
+                    surface
+                } else if (job.source == Config.TerrainFillSource.HYBRID && (radiusBlocks == 0 || radiusBlocks > TerrainFill.HYBRID_3D_RADIUS)) {
                     surface.filter { (tx, tz) ->
                         val bx = centreCx * 16 + 8
                         val bz = centreCz * 16 + 8
@@ -335,16 +387,26 @@ object VoxyLiveSync {
             var surfaceIndex = 0
             job.totalTiles = hiresQueue.size + surfaceQueue.size
             job.doneTiles = 0
+            job.caughtUp = hiresQueue.isEmpty() && surfaceQueue.isEmpty()
+            job.totalSurfaceTiles = surfaceQueue.size
+            job.doneSurfaceTiles = 0
+            job.worldMapCaughtUp = surfaceQueue.isEmpty()
+            var spiralStep = 0
             var lastSavedAt = System.currentTimeMillis()
 
             while (!job.stopped) {
-                while (!job.stopped && (gameBusy || job.session.tiles.busy.get() > 0 || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) {
+                while (!job.stopped && (
+                    gameBusy ||
+                    job.session.tiles.busy.get() > 0 ||
+                    (job.voxyEnabled && VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE) ||
+                    (!job.voxyEnabled && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
+                )) {
                     Thread.sleep(200)
                 }
                 if (job.stopped) break
 
                 val now = System.currentTimeMillis()
-                val liveHires = if (hiresLayout != null && rebuilder != null && hiresTextures != null) {
+                val liveHires = if (job.voxyEnabled && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null) {
                     job.liveHiresQueue.pollReady(now, HIRES_DEBOUNCE_MS, HIRES_MAX_DEBOUNCE_MS)
                 } else null
                 if (liveHires != null) {
@@ -355,24 +417,45 @@ object VoxyLiveSync {
                     if (hiresTileInRadius(liveHires.first, liveHires.second, hl, playerChunkX, playerChunkZ, effectiveLimit)) {
                         syncHiresTile(
                             job, hl, hiresTextures!!, liveHires.first, liveHires.second, forceNetwork = true,
-                            minSectionY, rebuilder!!, emptySection, ::fetchHiresTile,
+                            minSectionY, rebuilder!!, emptySection!!, ::fetchHiresTile,
                         )
                     }
                     continue
                 }
 
-                val live = job.liveQueue.pollReady(now, DEBOUNCE_MS, MAX_DEBOUNCE_MS)
-                if (live != null) {
-                    if (tileInRadius(live.first, live.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
-                        if (syncSurfaceTile(
-                                job, live.first, live.second, tileSize, forceNetwork = true,
-                                minSectionY, surfaceBuilder, lowresSource, emptySection, ::fetchSurfaceTile,
-                            )
-                        ) {
-                            rendered?.add(live)
+                val worldMapQueueFull = job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true
+                if (!worldMapQueueFull) {
+                    val live = job.liveQueue.pollReady(now, DEBOUNCE_MS, MAX_DEBOUNCE_MS)
+                    if (live != null) {
+                        if (tileInRadius(live.first, live.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
+                            if (syncSurfaceTile(
+                                    job, live.first, live.second, tileSize, forceNetwork = true, checkContentHash = false,
+                                    minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
+                                )
+                            ) {
+                                rendered?.add(live)
+                            }
                         }
+                        continue
                     }
-                    continue
+
+                    val sharedCoord = synchronized(job.sharedUpdateQueue) { job.sharedUpdateQueue.removeFirstOrNull() }
+                    if (sharedCoord != null) {
+                        val (tx, tz) = sharedCoord
+                        val key = TileStore.Key(job.map, 1, tx, tz)
+                        val hasShared = synchronized(sharedPngs) { sharedPngs.containsKey(key) }
+                        if (hasShared && tileInRadius(tx, tz, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
+                            synchronized(tileCache) { tileCache.remove(sharedCoord) }
+                            if (syncSurfaceTile(
+                                    job, tx, tz, tileSize, forceNetwork = false, checkContentHash = true,
+                                    minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
+                                )
+                            ) {
+                                rendered?.add(sharedCoord)
+                            }
+                        }
+                        continue
+                    }
                 }
 
                 if (abs(playerChunkX - spiralCenterX) >= REORDER_CHUNKS || abs(playerChunkZ - spiralCenterZ) >= REORDER_CHUNKS || spiralRadius != syncRadius) {
@@ -386,10 +469,26 @@ object VoxyLiveSync {
                     surfaceIndex = 0
                     job.totalTiles = hiresQueue.size + surfaceQueue.size
                     job.doneTiles = 0
-                    job.caughtUp = false
+                    job.caughtUp = hiresQueue.isEmpty() && surfaceQueue.isEmpty()
+                    job.totalSurfaceTiles = surfaceQueue.size
+                    job.doneSurfaceTiles = 0
+                    job.worldMapCaughtUp = surfaceQueue.isEmpty()
                 }
 
-                if (hiresIndex < hiresQueue.size && hiresLayout != null && rebuilder != null && hiresTextures != null) {
+                val canHires = job.voxyEnabled && hiresIndex < hiresQueue.size && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null
+                val canSurface = surfaceIndex < surfaceQueue.size && !worldMapQueueFull
+                val pickSurface = canSurface && (!canHires || (++spiralStep % 3 == 0))
+                if (pickSurface) {
+                    val (tx, tz) = surfaceQueue[surfaceIndex++]
+                    syncSurfaceTile(
+                        job, tx, tz, tileSize, forceNetwork = false, checkContentHash = false,
+                        minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
+                    )
+                    job.doneTiles = hiresIndex + surfaceIndex
+                    job.doneSurfaceTiles = surfaceIndex
+                    if (surfaceIndex >= surfaceQueue.size) job.worldMapCaughtUp = true
+                    if (hiresIndex >= hiresQueue.size && surfaceIndex >= surfaceQueue.size) job.caughtUp = true
+                } else if (canHires) {
                     val (hx, hz) = hiresQueue[hiresIndex++]
                     syncHiresTile(
                         job, hiresLayout, hiresTextures, hx, hz, forceNetwork = false,
@@ -397,22 +496,18 @@ object VoxyLiveSync {
                     )
                     job.doneTiles = hiresIndex + surfaceIndex
                     if (hiresIndex >= hiresQueue.size && surfaceIndex >= surfaceQueue.size) job.caughtUp = true
-                } else if (surfaceIndex < surfaceQueue.size) {
-                    val (tx, tz) = surfaceQueue[surfaceIndex++]
-                    syncSurfaceTile(
-                        job, tx, tz, tileSize, forceNetwork = false,
-                        minSectionY, surfaceBuilder, lowresSource, emptySection, ::fetchSurfaceTile,
-                    )
-                    job.doneTiles = hiresIndex + surfaceIndex
-                    if (hiresIndex >= hiresQueue.size && surfaceIndex >= surfaceQueue.size) job.caughtUp = true
                 } else {
-                    job.caughtUp = true
-                    Thread.sleep(500)
+                    if (!canHires && surfaceIndex >= surfaceQueue.size) {
+                        job.caughtUp = true
+                        job.worldMapCaughtUp = true
+                    }
+                    Thread.sleep(if (worldMapQueueFull) 150 else 500)
                 }
 
                 if (now - lastSavedAt >= SAVE_EVERY_MS) {
                     lastSavedAt = now
                     job.session.voxySyncIndex.save()
+                    job.session.worldMapSyncIndex.save()
                 }
             }
         } catch (e: InterruptedException) {
@@ -420,16 +515,24 @@ object VoxyLiveSync {
         } catch (e: Exception) {
             if (!job.stopped) {
                 job.error = e.message ?: e.javaClass.simpleName
-                Log.warn("Voxy live sync stopped: {}", e.toString())
+                Log.warn("Live sync stopped: {}", e.toString())
             }
         } finally {
             job.session.voxySyncIndex.save()
+            job.session.worldMapSyncIndex.save()
         }
     }
 
     private class PlannedChunk(
         val pos: ChunkPos,
         val action: VoxySyncPolicy.ChunkAction,
+        val syncedPacked: Int,
+        val seenMs: Long,
+    )
+
+    private class PlannedWorldMapChunk(
+        val pos: ChunkPos,
+        val action: WorldMapSyncPolicy.ChunkAction,
         val syncedPacked: Int,
         val seenMs: Long,
     )
@@ -475,6 +578,7 @@ object VoxyLiveSync {
         }
         if (candidates.isEmpty()) return
 
+        val target = job.target ?: return
         val planned = ArrayList<PlannedChunk>(candidates.size)
         for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
             var mask = -1
@@ -485,7 +589,7 @@ object VoxyLiveSync {
                     synced > 0 -> false
                     index.isExternal(job.dimension, pos.x(), pos.z()) -> false
                     else -> {
-                        if (mask == -1) mask = job.target.wantsSectionColumn(section.first, section.second)
+                        if (mask == -1) mask = target.wantsSectionColumn(section.first, section.second)
                         val bit = ((pos.z() and 1) shl 1) or (pos.x() and 1)
                         val isAir = (mask and (1 shl bit)) != 0
                         if (!isAir) index.markExternal(job.dimension, pos.x(), pos.z())
@@ -593,10 +697,13 @@ object VoxyLiveSync {
         tz: Int,
         tileSize: Int,
         forceNetwork: Boolean,
+        checkContentHash: Boolean,
         minSectionY: Int,
-        builder: SurfaceChunkBuilder,
+        builder: SurfaceChunkBuilder?,
         source: LowresSource,
-        emptySection: LevelChunkSection,
+        emptySection: LevelChunkSection?,
+        guide: BiomeGuide?,
+        worldMapGuesses: MutableMap<Long, BiomeGuide.Guess?>,
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedSurface>,
     ): Boolean {
         val originX = tx * tileSize
@@ -607,6 +714,7 @@ object VoxyLiveSync {
         val maxCz = Math.floorDiv(originZ + tileSize - 1, 16)
 
         val index = job.session.voxySyncIndex
+        val wmIndex = job.session.worldMapSyncIndex
         val visits = job.session.visits
         val coverBeforeMs = job.session.server.coverBefore[job.dimension] ?: 0L
         val radiusChunks = if (syncRadius == 0) Int.MAX_VALUE else syncRadius / 16
@@ -626,58 +734,100 @@ object VoxyLiveSync {
         }
         if (candidates.isEmpty()) return false
 
-        val planned = ArrayList<PlannedChunk>(candidates.size)
-        for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
-            var mask = -1
-            for (pos in group) {
-                val cx = pos.x()
-                val cz = pos.z()
-                val synced = index.get(job.dimension, cx, cz)
-                val emptyInVoxy = when {
-                    synced > 0 -> false
-                    index.isExternal(job.dimension, cx, cz) -> false
-                    else -> {
-                        if (mask == -1) mask = job.target.wantsSectionColumn(section.first, section.second)
-                        val bit = ((cz and 1) shl 1) or (cx and 1)
-                        val isAir = (mask and (1 shl bit)) != 0
-                        if (!isAir) index.markExternal(job.dimension, cx, cz)
-                        isAir
+        val voxyTarget = job.target
+        val voxyWantsTile = job.voxyEnabled && voxyTarget != null && builder != null && emptySection != null && (
+            job.source == Config.TerrainFillSource.SURFACE ||
+            forceNetwork ||
+            checkContentHash ||
+            (job.source == Config.TerrainFillSource.HYBRID &&
+                (abs(originX + tileSize / 2 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
+                    abs(originZ + tileSize / 2 - centreBz) > TerrainFill.HYBRID_3D_RADIUS))
+        )
+        val planned = ArrayList<PlannedChunk>(if (voxyWantsTile) candidates.size else 0)
+        if (voxyWantsTile) {
+            for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
+                var mask = -1
+                for (pos in group) {
+                    val cx = pos.x()
+                    val cz = pos.z()
+                    val synced = index.get(job.dimension, cx, cz)
+                    val emptyInVoxy = when {
+                        synced > 0 -> false
+                        index.isExternal(job.dimension, cx, cz) -> false
+                        else -> {
+                            if (mask == -1) mask = voxyTarget.wantsSectionColumn(section.first, section.second)
+                            val bit = ((cz and 1) shl 1) or (cx and 1)
+                            val isAir = (mask and (1 shl bit)) != 0
+                            if (!isAir) index.markExternal(job.dimension, cx, cz)
+                            isAir
+                        }
                     }
-                }
-                val allowDowngrade = when (job.source) {
-                    Config.TerrainFillSource.SURFACE -> true
-                    Config.TerrainFillSource.DETAILED_3D -> false
-                    Config.TerrainFillSource.HYBRID ->
-                        abs(cx * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
-                            abs(cz * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
-                }
-                val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
-                val action = VoxySyncPolicy.planChunk(
-                    isLoadedNow = false,
-                    emptyInVoxy = emptyInVoxy,
-                    syncedPacked = synced,
-                    visitSeenMs = seenMs,
-                    coverBeforeMs = coverBeforeMs,
-                    targetHires3d = false,
-                    allowQualityDowngrade = allowDowngrade,
-                    isLiveSse = forceNetwork,
-                    checkContentHash = false,
-                    nowMs = nowMs,
-                )
-                if (action != VoxySyncPolicy.ChunkAction.SKIP) {
-                    planned += PlannedChunk(pos, action, synced, seenMs)
+                    val allowDowngrade = when (job.source) {
+                        Config.TerrainFillSource.SURFACE -> true
+                        Config.TerrainFillSource.DETAILED_3D -> false
+                        Config.TerrainFillSource.HYBRID ->
+                            abs(cx * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
+                                abs(cz * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
+                    }
+                    val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                    val action = VoxySyncPolicy.planChunk(
+                        isLoadedNow = false,
+                        emptyInVoxy = emptyInVoxy,
+                        syncedPacked = synced,
+                        visitSeenMs = seenMs,
+                        coverBeforeMs = coverBeforeMs,
+                        targetHires3d = false,
+                        allowQualityDowngrade = allowDowngrade,
+                        isLiveSse = forceNetwork,
+                        checkContentHash = checkContentHash,
+                        nowMs = nowMs,
+                    )
+                    if (action != VoxySyncPolicy.ChunkAction.SKIP) {
+                        planned += PlannedChunk(pos, action, synced, seenMs)
+                    }
                 }
             }
         }
-        if (planned.isEmpty()) return false
 
-        val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }
-        if (!forceNetwork && allTileNewer) {
+        val wmPlanned = ArrayList<PlannedWorldMapChunk>(if (job.worldMapEnabled) candidates.size else 0)
+        if (job.worldMapEnabled) {
+            val preferBlueMap = Config.preferBlueMapTerrain
+            for (pos in candidates) {
+                val cx = pos.x()
+                val cz = pos.z()
+                val synced = wmIndex.get(job.dimension, cx, cz)
+                val isExternal = wmIndex.isExternal(job.dimension, cx, cz)
+                val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                val action = WorldMapSyncPolicy.planChunk(
+                    isLoadedNow = false,
+                    syncedPacked = synced,
+                    isExternal = isExternal,
+                    visitSeenMs = seenMs,
+                    coverBeforeMs = coverBeforeMs,
+                    preferBlueMap = preferBlueMap,
+                    isLiveSse = forceNetwork,
+                    checkContentHash = checkContentHash,
+                    nowMs = nowMs,
+                )
+                if (action != WorldMapSyncPolicy.ChunkAction.SKIP) {
+                    wmPlanned += PlannedWorldMapChunk(pos, action, synced, seenMs)
+                }
+            }
+        }
+
+        if (planned.isEmpty() && wmPlanned.isEmpty()) return false
+
+        val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
+            wmPlanned.all { it.action == WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }
+        if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] }
             if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return false
         }
-        val ims = if (!forceNetwork && allTileNewer) {
-            val minSeenMs = planned.minOf { it.seenMs }
+        val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
+            val minSeenMs = buildList {
+                planned.forEach { add(it.seenMs) }
+                wmPlanned.forEach { add(it.seenMs) }
+            }.minOrNull() ?: 0L
             VoxySyncPolicy.ifModifiedSinceHeader(minSeenMs, job.blueMap.serverClockOffsetMs)
         } else null
 
@@ -692,46 +842,104 @@ object VoxyLiveSync {
 
         val stage2Now = System.currentTimeMillis()
         var anyApplied = false
-        for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
-            if (job.stopped) return true
-            while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
-            if (job.stopped) return true
+        val chunkHashes = HashMap<ChunkPos, Int>()
+        fun hashOf(pos: ChunkPos): Int =
+            chunkHashes.getOrPut(pos) { VoxySyncIndex.chunkHash24(fetched.tile, pos.x(), pos.z()) }
 
-            val hashes = HashMap<ChunkPos, Int>(group.size)
-            val oldMax = HashMap<ChunkPos, Int>(group.size)
-            val actions = HashMap<ChunkPos, VoxySyncPolicy.ChunkAction>(group.size)
-            val toBuild = ArrayList<ChunkPos>(group.size)
-            for (item in group) {
-                val hash24 = VoxySyncIndex.chunkHash24(fetched.tile, item.pos.x(), item.pos.z())
-                if (VoxySyncPolicy.shouldApplyTile(
-                        action = item.action,
-                        syncedPacked = item.syncedPacked,
-                        targetHires3d = false,
-                        visitSeenMs = item.seenMs,
-                        tileModifiedMs = fetched.modifiedAtMs,
-                        tileHash24 = hash24,
-                        isLiveSse = forceNetwork,
-                        nowMs = stage2Now,
-                    )
-                ) {
-                    hashes[item.pos] = hash24
-                    if (item.syncedPacked > 0) oldMax[item.pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(item.syncedPacked)
-                    actions[item.pos] = item.action
-                    toBuild += item.pos
+        if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
+            for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
+                if (job.stopped) return true
+                while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
+                if (job.stopped) return true
+
+                val hashes = HashMap<ChunkPos, Int>(group.size)
+                val oldMax = HashMap<ChunkPos, Int>(group.size)
+                val actions = HashMap<ChunkPos, VoxySyncPolicy.ChunkAction>(group.size)
+                val toBuild = ArrayList<ChunkPos>(group.size)
+                for (item in group) {
+                    val hash24 = hashOf(item.pos)
+                    if (VoxySyncPolicy.shouldApplyTile(
+                            action = item.action,
+                            syncedPacked = item.syncedPacked,
+                            targetHires3d = false,
+                            visitSeenMs = item.seenMs,
+                            tileModifiedMs = fetched.modifiedAtMs,
+                            tileHash24 = hash24,
+                            isLiveSse = forceNetwork,
+                            nowMs = stage2Now,
+                        )
+                    ) {
+                        hashes[item.pos] = hash24
+                        if (item.syncedPacked > 0) oldMax[item.pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(item.syncedPacked)
+                        actions[item.pos] = item.action
+                        toBuild += item.pos
+                    }
+                }
+                if (toBuild.isEmpty()) continue
+                anyApplied = true
+                val built = builder.build(toBuild, source)
+                for (chunk in built) {
+                    if (job.stopped) return true
+                    val replaceExisting = actions[chunk.pos] != VoxySyncPolicy.ChunkAction.FILL_EMPTY
+                    voxyTarget.accept(chunk, oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting)
+                    index.put(job.dimension, chunk.pos.x(), chunk.pos.z(), hashes.getValue(chunk.pos), chunk.maxOccupiedSection, hires3d = false)
+                    job.syncedNow.incrementAndGet()
                 }
             }
-            if (toBuild.isEmpty()) continue
-            anyApplied = true
-            val built = builder.build(toBuild, source)
-            for (chunk in built) {
+        }
+
+        if (wmPlanned.isNotEmpty()) {
+            val byRegion = HashMap<Pair<Int, Int>, ArrayList<Triple<ChunkPos, WorldMapSyncPolicy.WriteMode, Int>>>()
+            for (item in wmPlanned) {
+                val hash24 = hashOf(item.pos)
+                val mode = WorldMapSyncPolicy.resolveWrite(
+                    action = item.action,
+                    syncedPacked = item.syncedPacked,
+                    visitSeenMs = item.seenMs,
+                    tileModifiedMs = fetched.modifiedAtMs,
+                    tileHash24 = hash24,
+                    isLiveSse = forceNetwork,
+                    nowMs = stage2Now,
+                ) ?: continue
+                anyApplied = true
+                val regionKey = (item.pos.x() shr 5) to (item.pos.z() shr 5)
+                byRegion.getOrPut(regionKey) { ArrayList() }.add(Triple(item.pos, mode, hash24))
+            }
+            for ((regionCoord, items) in byRegion) {
                 if (job.stopped) return true
-                val replaceExisting = actions[chunk.pos] != VoxySyncPolicy.ChunkAction.FILL_EMPTY
-                job.target.accept(chunk, oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting)
-                index.put(job.dimension, chunk.pos.x(), chunk.pos.z(), hashes.getValue(chunk.pos), chunk.maxOccupiedSection, hires3d = false)
-                job.syncedNow.incrementAndGet()
+                val (rx, rz) = regionCoord
+                val picture = BlueMapPicture.RegionPicture(rx, rz)
+                val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+                val replace = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+                val hashes = IntArray(WorldMapLivePatch.CHUNKS_PER_REGION)
+                for ((pos, mode, hash24) in items) {
+                    val minX = maxOf(picture.originX, pos.minBlockX - 1)
+                    val maxX = minOf(picture.originX + BlueMapPicture.REGION - 1, pos.maxBlockX)
+                    val minZ = maxOf(picture.originZ, pos.minBlockZ - 1)
+                    val maxZ = minOf(picture.originZ + BlueMapPicture.REGION - 1, pos.maxBlockZ)
+                    for ((ntx, ntz) in BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, tileSize)) {
+                        val tile = if (ntx == tx && ntz == tz) fetched.tile else source.tile(ntx, ntz)?.tile
+                        if (tile != null) picture.fill(tile, minX, minZ, maxX, maxZ)
+                    }
+                    val idx = (pos.z() and 31) * 32 + (pos.x() and 31)
+                    if (mode == WorldMapSyncPolicy.WriteMode.REPLACE) replace.set(idx) else fillEmpty.set(idx)
+                    hashes[idx] = hash24
+                }
+                if (picture.count == 0) continue
+                if (guide != null) {
+                    val rKey = packXZ(rx, rz)
+                    picture.guess = synchronized(worldMapGuesses) {
+                        if (worldMapGuesses.containsKey(rKey)) worldMapGuesses[rKey]
+                        else runCatching { guide.guess(source, rx, rz) }.getOrNull().also { worldMapGuesses[rKey] = it }
+                    }
+                }
+                MapMods.adapter?.enqueueLiveSync(
+                    WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes),
+                )
             }
         }
-        if (!anyApplied && !forceNetwork && allTileNewer) {
+
+        if (!anyApplied && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] = stage2Now }
         }
         return true
@@ -845,6 +1053,7 @@ object VoxyLiveSync {
     private const val MAX_DECODED_TILES = 12
     private const val MAX_DECODED_HIRES = 16
     private const val MAX_SHARED_PNGS = 16
+    private const val MAX_SHARED_UPDATES = 64
     private const val MAX_CHECKED_TILES = 16_384
     private const val RECHECK_VISITED_MS = 15 * 60_000L
 }
