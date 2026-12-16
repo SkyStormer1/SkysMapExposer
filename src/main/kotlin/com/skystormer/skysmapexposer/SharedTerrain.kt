@@ -327,13 +327,25 @@ object SharedTerrain {
             Log.info("A map file was dropped outside a world: {}", path)
             return
         }
-        val file = try {
-            read(path)
-        } catch (e: Exception) {
-            Log.error("Could not open the map file $path", e)
-            player.sendSystemMessage(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
-            return
+        // The file's list of regions is read on a thread of its own (a big file on a slow disk
+        // would otherwise hold up a frame), then the offer is made back on the client thread.
+        background("SkysMapExposer map file") {
+            val file = try {
+                read(path)
+            } catch (e: Exception) {
+                Log.error("Could not open the map file $path", e)
+                Minecraft.getInstance().execute {
+                    Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
+                }
+                return@background
+            }
+            Minecraft.getInstance().execute { offer(path, file) }
         }
+    }
+
+    /** Keeps opened [file] and offers to add it in chat. Client thread. */
+    private fun offer(path: Path, file: Opened) {
+        val player = Minecraft.getInstance().player ?: return
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
         opened[id] = file
         while (opened.size > KEEP_OPENED) opened.remove(opened.keys.first())

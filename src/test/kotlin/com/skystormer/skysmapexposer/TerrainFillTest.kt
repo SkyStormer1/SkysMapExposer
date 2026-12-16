@@ -20,7 +20,7 @@ class TerrainFillTest {
             if (closed) throw IllegalStateException("storage closed")
             return true
         }
-        override fun accept(chunk: BuiltChunk) {
+        override fun accept(chunk: BuiltChunk, prepared: Any?) {
             if (closed) throw IllegalStateException("storage closed")
             taken++
         }

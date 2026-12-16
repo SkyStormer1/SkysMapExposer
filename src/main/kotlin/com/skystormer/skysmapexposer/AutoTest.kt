@@ -66,6 +66,8 @@ import java.nio.file.Path
  * - `boxset <start>|<text>` puts <text> in the open screen's first text box whose text starts with <start>
  * - `zoom in|out` zooms the open screen, as JourneyMap's full-screen map does
  * - `gotoplayer` centres the map on the first player BlueMap lists in your dimension
+ * - `openmap <file>` opens a file from the shared maps folder; `download minX minZ maxX maxZ` and `downloadwait`
+ *   download from BlueMap into Xaero's map
  * - `addshared blank|all` adds the map file opened last, as its chat button would
  * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
@@ -291,6 +293,18 @@ object AutoTest {
                     Log.info("AutoTest: go to {}: {}", player.label, MapMods.adapter?.goTo(dimension, player.x.toInt(), player.z.toInt(), client.gui.screen(), player.uuid))
                 }
                 // `addshared blank|all`: the map file opened last, added to the map in use, as its chat button would.
+                // `openmap <file>`: a file in the shared maps folder opened, as `/mapexposer terrain open` does.
+                "openmap" -> SharedTerrain.open(SharedTerrain.folder.resolve(rest.trim()))
+                // `download <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into Xaero's map; `downloadwait` waits for it.
+                "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.xaero.BlueMapDownload.start(BlockArea(a, b, c, d)))
+                }
+                "downloadwait" -> if (com.skystormer.skysmapexposer.xaero.BlueMapDownload.running) {
+                    queue.addFirst(step)
+                    waitUntil = now + 1_000L
+                } else {
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.xaero.BlueMapDownload.status())
+                }
                 "addshared" -> {
                     val id = SharedTerrain.lastOpened() ?: return Log.info("AutoTest: no map file open")
                     val file = SharedTerrain.opened(id) ?: return

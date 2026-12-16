@@ -68,10 +68,38 @@ class ChunkRebuilder(
     class Tile(val faces: HiresTile, val originX: Int, val originZ: Int)
 
     /**
+     * A map's texture list, looked at once per fill rather than for every face: which entries are
+     * block textures, and which tint (grass, foliage, water) each one carries. Immutable, so the
+     * rebuilders on several threads share one.
+     */
+    class Textures(names: List<String>) {
+        val size = names.size
+        /** The name of each block texture; null for any other (entities, items...). */
+        val block: Array<String?> = Array(names.size) { names[it].takeIf { name -> name.contains(":block/") } }
+        val kind = ByteArray(names.size) { i ->
+            val name = block[i] ?: return@ByteArray NONE
+            val short = TextureBlocks.short(name)
+            when {
+                short in GRASS -> KIND_GRASS
+                short in FOLIAGE -> KIND_FOLIAGE
+                name == TextureBlocks.WATER -> KIND_WATER
+                else -> NONE
+            }
+        }
+
+        private companion object {
+            const val NONE: Byte = 0
+        }
+    }
+
+    /** Every block of the chunk being built, reused from chunk to chunk: one rebuilder works on one thread. */
+    private val states = arrayOfNulls<BlockState>(16 * 16 * height)
+
+    /**
      * Rebuilds [chunks] (all within a small area) from [tiles], whose texture numbers index
      * [textureNames]. Chunks BlueMap drew nothing in are left out.
      */
-    fun build(chunks: List<ChunkPos>, tiles: List<Tile>, textureNames: List<String>): List<BuiltChunk> {
+    fun build(chunks: List<ChunkPos>, tiles: List<Tile>, textureNames: Textures): List<BuiltChunk> {
         if (chunks.isEmpty()) return emptyList()
         val minX = chunks.minOf { it.minBlockX }
         val maxX = chunks.maxOf { it.maxBlockX }
@@ -84,7 +112,7 @@ class ChunkRebuilder(
     }
 
     private fun read(
-        tile: Tile, names: List<String>, minX: Int, maxX: Int, minZ: Int, maxZ: Int,
+        tile: Tile, names: Textures, minX: Int, maxX: Int, minZ: Int, maxZ: Int,
         voxels: Long2ObjectOpenHashMap<Voxel>, light: Long2IntOpenHashMap,
     ) {
         val faces = tile.faces
@@ -92,9 +120,8 @@ class ChunkRebuilder(
         val centre = FloatArray(3)
         for (t in 0 until faces.triangles) {
             val textureNumber = faces.texture(t)
-            if (textureNumber !in names.indices) continue
-            val texture = names[textureNumber]
-            if (!texture.contains(":block/")) continue
+            if (textureNumber < 0 || textureNumber >= names.size) continue
+            val texture = names.block[textureNumber] ?: continue
             for (axis in 0..2) n[axis] = faces.normal(t, axis)
             centre[0] = (faces.x(t, 0) + faces.x(t, 1) + faces.x(t, 2)) / 3f + tile.originX
             centre[1] = (faces.y(t, 0) + faces.y(t, 1) + faces.y(t, 2)) / 3f
@@ -129,12 +156,10 @@ class ChunkRebuilder(
                 }
                 if (axis == 1 && n[1] < 0) voxel.down = true
             }
-            val tint = faces.color(t)
-            val short = TextureBlocks.short(texture)
-            when {
-                short in GRASS && voxel.grass == 0 -> voxel.grass = tint
-                short in FOLIAGE && voxel.foliage == 0 -> voxel.foliage = tint
-                texture == TextureBlocks.WATER && voxel.water == 0 -> voxel.water = tint
+            when (names.kind[textureNumber]) {
+                KIND_GRASS -> if (voxel.grass == 0) voxel.grass = faces.color(t)
+                KIND_FOLIAGE -> if (voxel.foliage == 0) voxel.foliage = faces.color(t)
+                KIND_WATER -> if (voxel.water == 0) voxel.water = faces.color(t)
             }
             // The space the face looks into: the next block for a face on the edge, the block's
             // own space for faces inside it (a water surface, a plant).
@@ -145,7 +170,8 @@ class ChunkRebuilder(
     }
 
     private fun chunk(pos: ChunkPos, voxels: Long2ObjectOpenHashMap<Voxel>, light: Long2IntOpenHashMap): BuiltChunk? {
-        val states = arrayOfNulls<BlockState>(16 * 16 * height)
+        val states = states
+        states.fill(null)
         fun index(x: Int, y: Int, z: Int) = ((y - minY) * 16 + z) * 16 + x
         val tints = arrayOfNulls<BiomePicker.Tints>(16)
         var anything = false
@@ -251,6 +277,9 @@ class ChunkRebuilder(
 
     companion object {
         private const val MAX_VOXELS = 400_000
+        private const val KIND_GRASS: Byte = 1
+        private const val KIND_FOLIAGE: Byte = 2
+        private const val KIND_WATER: Byte = 3
         private val GRASS = setOf("grass_block_top", "short_grass", "tall_grass_top", "tall_grass_bottom", "fern", "large_fern_top")
         private val FOLIAGE = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
         private val DIRT_TOPS = setOf(Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.MYCELIUM, Blocks.DIRT_PATH, Blocks.FARMLAND, Blocks.SNOW, Blocks.MOSS_CARPET, Blocks.ROOTED_DIRT)
