@@ -458,17 +458,27 @@ object BlueMapDownload {
             return
         }
         active.region = region
-        val palette = job.palette ?: Minecraft.getInstance().level?.let { XaeroPalette(it, job.dimensionId) }?.also { job.palette = it } ?: return
+        // Made in one tick; its blocks' colours, read from Xaero's textures, in the next few: not all in one frame.
+        val palette = job.palette ?: run {
+            Minecraft.getInstance().level?.let { job.palette = XaeroPalette(it, job.dimensionId) }
+            return
+        }
+        if (!palette.prepare(System.nanoTime() + WRITE_BUDGET)) return
         val pixels = active.pixels ?: pending.pixels(palette)?.also { active.pixels = it } ?: return
         val tally = XaeroWriter.Tally()
         // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
         val deadline = System.nanoTime() + WRITE_BUDGET
         val most = minOf(active.next + TILE_CHUNKS_PER_TICK, TILE_CHUNKS)
         var next = active.next
+        var started = System.nanoTime()
         while (true) {
             val until = next + 1
             next = XaeroWriter.write(processor, region, pixels, next, until, tally, job.unexploredOnly, job.age)
-            if (next != until || next >= most || System.nanoTime() > deadline) break
+            // Not one more if it would likely run past: the first few, before Java has compiled Xaero's
+            // and this mod's code for them, take a few milliseconds each.
+            val at = System.nanoTime()
+            if (next != until || next >= most || at + (at - started) > deadline) break
+            started = at
         }
         job.tally.add(tally)
         when {
