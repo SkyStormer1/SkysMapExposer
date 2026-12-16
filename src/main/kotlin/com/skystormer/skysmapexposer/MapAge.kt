@@ -23,8 +23,7 @@ import java.nio.file.Path
  * anything near it was mapped this season.
  *
  * Region dates are taken the first time a region is asked about and kept, so one made for a job
- * still knows a region's date after the job has written into it. Client thread only, as
- * [VisitLog] is.
+ * still knows a region's date after the job has written into it. Any thread, as [VisitLog].
  */
 class MapAge private constructor(
     private val visits: VisitLog,
@@ -34,7 +33,8 @@ class MapAge private constructor(
     /** The season start, in [Clock] minutes. */
     val seasonStart: Int,
 ) {
-    private val regionMinutes = HashMap<Long, Int>()
+    // Also asked from Map Sync's readers off the client thread.
+    private val regionMinutes = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
     /** Whether chunk ([chunkX], [chunkZ]) was last mapped before [seasonStart]. */
     fun isOld(chunkX: Int, chunkZ: Int): Boolean {

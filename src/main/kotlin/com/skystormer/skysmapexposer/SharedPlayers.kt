@@ -23,8 +23,9 @@ object SharedPlayers {
     private const val FRESH_MS = 15_000L
 
     fun register() {
-        FabricLoader.getInstance().objectShare.put(KEY, Function<String, List<String>?> { dimension -> shown(dimension) })
-        FabricLoader.getInstance().objectShare.put(MAPS_KEY, Function<String, Boolean> { dimension -> maps(dimension) })
+        // Never throws into the other mod: anything going wrong reads as "not showing" / "not mapped".
+        FabricLoader.getInstance().objectShare.put(KEY, Function<String, List<String>?> { dimension -> runCatching { shown(dimension) }.getOrNull() })
+        FabricLoader.getInstance().objectShare.put(MAPS_KEY, Function<String, Boolean> { dimension -> runCatching { maps(dimension) }.getOrDefault(false) })
     }
 
     private fun maps(dimension: String): Boolean = Session.current?.server?.markersFor(dimension) != null

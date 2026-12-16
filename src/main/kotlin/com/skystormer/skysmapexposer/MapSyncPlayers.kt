@@ -32,18 +32,22 @@ object MapSyncPlayers {
         }
         if (now !== source) {
             source = now
-            built = now.orEmpty().mapNotNull { f ->
-                val uuid = runCatching { UUID.fromString(f["uuid"] as String) }.getOrNull() ?: return@mapNotNull null
-                val name = (f["name"] as? String)?.take(32) ?: return@mapNotNull null
-                val at = f["dimension"] as? String ?: return@mapNotNull null
-                val x = (f["x"] as? Number)?.toDouble() ?: return@mapNotNull null
-                val y = (f["y"] as? Number)?.toDouble() ?: return@mapNotNull null
-                val z = (f["z"] as? Number)?.toDouble() ?: return@mapNotNull null
-                at to Markers.Player(uuid, name, x, y, z)
-            }.groupBy({ it.first }, { it.second })
+            // Map Sync's list, read as it stands: anything odd in it (or it changing under us) leaves no one shown, never a crash while drawing.
+            built = try { build(now) } catch (e: Exception) { emptyMap() }
         }
         return built[dimension].orEmpty()
     }
+
+    private fun build(now: List<Map<String, Any>>?): Map<String, List<Markers.Player>> =
+        now.orEmpty().mapNotNull { f ->
+            val uuid = runCatching { UUID.fromString(f["uuid"] as String) }.getOrNull() ?: return@mapNotNull null
+            val name = (f["name"] as? String)?.take(32) ?: return@mapNotNull null
+            val at = f["dimension"] as? String ?: return@mapNotNull null
+            val x = (f["x"] as? Number)?.toDouble() ?: return@mapNotNull null
+            val y = (f["y"] as? Number)?.toDouble() ?: return@mapNotNull null
+            val z = (f["z"] as? Number)?.toDouble() ?: return@mapNotNull null
+            at to Markers.Player(uuid, name, x, y, z)
+        }.groupBy({ it.first }, { it.second })
 
     /** Locks on friends, kept for servers with no BlueMap set up (where there is no [Session]). */
     val locks: Locks by lazy {

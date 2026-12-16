@@ -190,7 +190,9 @@ object AwayWriter {
             Log.error("Friends' chunks for ${job.dimensionId} region ${job.region.regionX}_${job.region.regionZ} not written", e)
             "failed: ${e.javaClass.simpleName}"
         }
-        jobs.poll()
+        // This job, not whatever is at the front now: leaving may have emptied the queue meanwhile
+        // and a new job been queued after a quick rejoin, which must not go unanswered.
+        jobs.remove(job)
         job.answer.complete(answer)
     }
 

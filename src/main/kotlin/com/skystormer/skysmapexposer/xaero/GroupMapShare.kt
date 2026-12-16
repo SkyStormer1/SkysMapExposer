@@ -137,7 +137,15 @@ object GroupMapShare {
                     for (i in 0 until 1024) if (TerrainFormat.hasChunk(region, i and 31, i shr 5)) bits.set(i)
                 }.also { awayCheck = it }
             }
-            if (!running.isDone) return
+            if (!running.isDone) {
+                // Xaero's thread may not take it for a while (a world starting); never hold up every
+                // other check and read for it.
+                if (System.currentTimeMillis() - check.since > CHECK_WAIT) {
+                    awayCheck = null
+                    done(null)
+                }
+                return
+            }
             awayCheck = null
             val why = try { running.get() } catch (e: Exception) { "failed" }
             return done(when (why) {
@@ -150,7 +158,11 @@ object GroupMapShare {
         if (!java.nio.file.Files.exists(folder.resolve(MapBackup.regionFile(check.regionX, check.regionZ)))) return done(LongArray(16))
         val region = XaeroWriter.forReading(processor, folder, check.regionX, check.regionZ, check.layer)
         if (region == null) {
-            if (System.currentTimeMillis() - check.since > CHECK_WAIT) return done(null)
+            if (System.currentTimeMillis() - check.since > CHECK_WAIT) {
+                // Asked to load as "being written"; take that back, or Xaero keeps its full data and saves it again.
+                processor.getLeafMapRegion(check.layer, check.regionX, check.regionZ, false)?.let(XaeroWriter::release)
+                return done(null)
+            }
             return
         }
         val bits = java.util.BitSet(1024)
@@ -185,8 +197,13 @@ object GroupMapShare {
         if (reading == null) tickChecks()
         if (checking != null) return
         // A region of another dimension is read on Xaero's thread ([readAway]), one at a time.
-        if (away?.isDone == false) return
+        if (away?.isDone == false) {
+            if (System.currentTimeMillis() - awaySince <= CHECK_WAIT) return
+            // Never answered by Xaero's thread: answered "cannot now" rather than holding up every read.
+            awayAsked?.answer?.complete(null)
+        }
         away = null
+        awayAsked = null
         val current = reading ?: run {
             val next = waiting.poll() ?: return
             val shown = XaeroWriter.shown().first
@@ -195,6 +212,8 @@ object GroupMapShare {
                 return
             }
             if (shown.dimensionId != next.dimension) {
+                awaySince = System.currentTimeMillis()
+                awayAsked = next
                 away = readAway(next)
                 return
             }
@@ -243,6 +262,8 @@ object GroupMapShare {
     }
 
     private var away: CompletableFuture<*>? = null
+    private var awaySince = 0L
+    private var awayAsked: Asked? = null
 
     /**
      * [read] for a dimension Xaero's map is not on: Xaero's reader loads the region's file on its own
@@ -342,12 +363,14 @@ object GroupMapShare {
         checking = null
         awayCheck = null
         away = null
+        awayAsked = null
         while (true) (checks.poll() ?: break).answer.complete(null)
     }
 
     private fun <T> onClient(work: () -> T): T? {
         val client = Minecraft.getInstance()
-        if (client.isSameThread) return work()
+        // Never throws into Map Sync, on whichever thread it asks.
+        if (client.isSameThread) return try { work() } catch (e: Exception) { null }
         return try {
             CompletableFuture.supplyAsync(work, client).get(10, java.util.concurrent.TimeUnit.SECONDS)
         } catch (e: Exception) {

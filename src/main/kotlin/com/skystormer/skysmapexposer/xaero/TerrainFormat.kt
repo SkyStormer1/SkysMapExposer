@@ -206,8 +206,10 @@ object TerrainFormat {
             job?.let { running ->
                 if (!running.isDone) return Step.Waiting
                 job = null
+                var failure: Exception? = null
                 val bytes = try { running.get() } catch (e: Exception) {
                     Log.warn("Sharing: reading your map failed: {}", e.toString())
+                    failure = e
                     null
                 }
                 ready.values.forEach(XaeroWriter::release)
@@ -216,6 +218,8 @@ object TerrainFormat {
                 this.collector = null
                 oldChunks += collector.oldChunks
                 val index = batch++
+                // A read that failed is not "nothing there": Map Sync would take it as chunks you lack.
+                if (failure != null) return Step.Failed((failure.cause ?: failure).toString())
                 if (bytes == null || collector.chunks == 0) return if (batch >= parts.size) Step.Done else Step.Waiting
                 count += collector.chunks
                 return Step.Ready({ bytes }, index, collector.chunks)
