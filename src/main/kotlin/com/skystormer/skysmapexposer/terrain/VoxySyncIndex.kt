@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.chunkKey
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import java.nio.file.Path
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Compact per-dimension index of chunks synced into Voxy from BlueMap, storing a 24-bit surface
@@ -70,7 +71,11 @@ class VoxySyncIndex(private val folder: Path, private val io: Executor) {
         for (dimension in changed) {
             val copy = Long2IntOpenHashMap(entriesIn(dimension))
             val path = fileFor(dimension)
-            io.execute { write(path, copy) }
+            try {
+                io.execute { write(path, copy) }
+            } catch (_: RejectedExecutionException) {
+                break
+            }
         }
         changed.clear()
     }

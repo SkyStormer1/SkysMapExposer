@@ -35,6 +35,155 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
+ * Pure piece-based tile and byte progress tracker for [TerrainFill], kept free of Minecraft
+ * classes so it can be unit-tested directly.
+ *
+ * A single BlueMap tile can cover dozens of 4×4-chunk pieces; tiles are marked completed only when
+ * every piece referencing them has finished rebuilding and delivering, while fetched tiles are
+ * tracked separately so byte estimates remain calibrated without premature 100% completion.
+ */
+internal class FillTransferTracker(
+    hiresPieceTiles: List<Set<Pair<Int, Int>>>,
+    surfacePieceTiles: List<Set<Pair<Int, Int>>>,
+    private val seedHiresAvg: Long,
+    private val seedSurfaceAvg: Long,
+) {
+    private val remainingHires = HashMap<Pair<Int, Int>, Int>()
+    private val remainingSurface = HashMap<Pair<Int, Int>, Int>()
+
+    init {
+        for (tiles in hiresPieceTiles) for (t in tiles) remainingHires.merge(t, 1, Int::plus)
+        for (tiles in surfacePieceTiles) for (t in tiles) remainingSurface.merge(t, 1, Int::plus)
+    }
+
+    val plannedHires: Set<Pair<Int, Int>> = remainingHires.keys.toSet()
+    val plannedSurface: Set<Pair<Int, Int>> = remainingSurface.keys.toSet()
+
+    private val completedHires = HashSet<Pair<Int, Int>>()
+    private val completedSurface = HashSet<Pair<Int, Int>>()
+    private val seenHires = HashSet<Pair<Int, Int>>()
+    private val seenSurface = HashSet<Pair<Int, Int>>()
+
+    val totalPieces: Int = hiresPieceTiles.size + surfacePieceTiles.size
+    var donePieces: Int = 0
+        private set
+
+    private var fetchedHires = 0
+    private var hiresBytes = 0L
+    private var fetchedSurface = 0
+    private var surfaceBytes = 0L
+
+    val totalTiles: Int = plannedHires.size + plannedSurface.size
+
+    val doneTiles: Int
+        @Synchronized get() = completedHires.size + completedSurface.size
+
+    val downloadedBytes: Long
+        @Synchronized get() = hiresBytes + surfaceBytes
+
+    val estimatedTotalBytes: Long
+        @Synchronized get() {
+            val accountedHires = (completedHires.size + seenHires.count { it !in completedHires })
+                .coerceAtMost(plannedHires.size)
+            val accountedSurface = (completedSurface.size + seenSurface.count { it !in completedSurface })
+                .coerceAtMost(plannedSurface.size)
+            return ProgressBossBar.estimateTotalBytes(
+                doneHires = accountedHires,
+                totalHires = plannedHires.size,
+                fetchedHires = fetchedHires,
+                hiresBytes = hiresBytes,
+                seedHiresAvg = seedHiresAvg,
+                doneSurface = accountedSurface,
+                totalSurface = plannedSurface.size,
+                fetchedSurface = fetchedSurface,
+                surfaceBytes = surfaceBytes,
+                seedSurfaceAvg = seedSurfaceAvg,
+            )
+        }
+
+    val progress: Float
+        @Synchronized get() = if (totalPieces > 0) (donePieces.toFloat() / totalPieces).coerceIn(0f, 1f) else 0f
+
+    @Synchronized
+    fun recordHires(coord: Pair<Int, Int>, bytes: Long) {
+        if (bytes > 0L) {
+            fetchedHires++
+            hiresBytes += bytes
+        }
+        if (coord in plannedHires) seenHires.add(coord)
+    }
+
+    @Synchronized
+    fun recordSurface(coord: Pair<Int, Int>, bytes: Long) {
+        if (bytes > 0L) {
+            fetchedSurface++
+            surfaceBytes += bytes
+        }
+        if (coord in plannedSurface) seenSurface.add(coord)
+    }
+
+    @Synchronized
+    fun finishHiresPiece(coords: Set<Pair<Int, Int>>) {
+        if (donePieces < totalPieces) donePieces++
+        for (c in coords) {
+            val rem = remainingHires[c] ?: continue
+            if (rem <= 1) {
+                remainingHires.remove(c)
+                completedHires.add(c)
+            } else {
+                remainingHires[c] = rem - 1
+            }
+        }
+    }
+
+    @Synchronized
+    fun finishSurfacePiece(coords: Set<Pair<Int, Int>>) {
+        if (donePieces < totalPieces) donePieces++
+        for (c in coords) {
+            val rem = remainingSurface[c] ?: continue
+            if (rem <= 1) {
+                remainingSurface.remove(c)
+                completedSurface.add(c)
+            } else {
+                remainingSurface[c] = rem - 1
+            }
+        }
+    }
+}
+
+/**
+ * Orders surface pieces by nearest BlueMap surface tile first, grouping all pieces belonging to
+ * the same tile contiguously so the decoded surface tile LRU cache does not thrash.
+ */
+internal fun orderSurfacePiecesByTile(
+    pieces: List<Pair<Int, Int>>,
+    tileSize: Int,
+    centreChunkX: Int,
+    centreChunkZ: Int,
+    batch: Int = 4,
+): List<Pair<Int, Int>> {
+    if (pieces.size <= 1 || tileSize <= 0) return pieces
+    val centreBx = centreChunkX * 16 + 8
+    val centreBz = centreChunkZ * 16 + 8
+    return pieces.sortedWith(
+        compareBy<Pair<Int, Int>>(
+            { (bx, bz) ->
+                val midX = bx * batch * 16 + batch * 8
+                val midZ = bz * batch * 16 + batch * 8
+                val tx = Math.floorDiv(midX, tileSize)
+                val tz = Math.floorDiv(midZ, tileSize)
+                val tileMidX = tx * tileSize + tileSize / 2
+                val tileMidZ = tz * tileSize + tileSize / 2
+                max(abs(tileMidX - centreBx), abs(tileMidZ - centreBz))
+            },
+            { (bx, _) -> Math.floorDiv(bx * batch * 16 + batch * 8, tileSize) },
+            { (_, bz) -> Math.floorDiv(bz * batch * 16 + batch * 8, tileSize) },
+            { (bx, bz) -> max(abs(bx * batch + batch / 2 - centreChunkX), abs(bz * batch + batch / 2 - centreChunkZ)) },
+        ),
+    )
+}
+
+/**
  * Experimental: fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap, around
  * where you stand (or the whole BlueMap map when [radius] is 0), in the chunks they have nothing
  * for (plus upgrading BlueMap-synced surface chunks to 3D when a 3D source is chosen).
@@ -65,6 +214,7 @@ object TerrainFill {
     private const val MAX_DECODED_LOWRES = 16
     private const val DEFAULT_HIRES_BYTES = 200_000L
     private const val DEFAULT_SURFACE_BYTES = 64_000L
+    private const val MAX_BUSY_WAIT_MS = 30_000L
 
     private class CachedHires(val bytes: ByteArray, val modifiedAtMs: Long)
     private class CachedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long)
@@ -98,7 +248,9 @@ object TerrainFill {
         @Volatile var message = Ui.text("skysmapexposer.fill.starting")
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
-        var endedAt = 0L
+        @Volatile var endedAt = 0L
+        @Volatile var thread: Thread? = null
+        @Volatile var blueMap: BlueMap? = null
     }
 
     @Volatile
@@ -109,7 +261,7 @@ object TerrainFill {
     @Volatile private var livePlayerChunkZ = 0
     @Volatile private var liveRenderDistance = 12
 
-    val running: Boolean get() = job?.let { !it.finished } ?: false
+    val running: Boolean get() = job?.let { !it.finished && !it.cancelled } ?: false
 
     /** Small in-memory LRU of recently fetched 3D tiles so downloads don't re-fetch boundary tiles or bloat disk. */
     private val recentHires = lruMap<String, CachedHires>(MAX_RECENT_HIRES)
@@ -168,17 +320,23 @@ object TerrainFill {
 
     fun cancel() {
         val current = job ?: return
+        if (current.finished || current.cancelled) return
         current.cancelled = true
         current.failed = true
         current.endedAt = System.currentTimeMillis()
+        current.message = Ui.text("skysmapexposer.fill.stopped_summary", summary(current))
+        runCatching { current.blueMap?.close() }
+        current.thread?.interrupt()
     }
 
     /** Leaving the world: nothing more can be handed over. */
     fun forget() {
         val current = job
-        current?.cancelled = true
-        current?.targets?.forEach { runCatching { it.close() } }
         job = null
+        current?.cancelled = true
+        runCatching { current?.blueMap?.close() }
+        current?.thread?.interrupt()
+        current?.targets?.forEach { runCatching { it.close() } }
     }
 
     private class Checked(val problem: String?, val averageBytes: Long, val gzipped: Boolean = true)
@@ -496,7 +654,7 @@ object TerrainFill {
             vanillaColors, textureBlocks, level.minY, level.height, targets,
         )
         job = started
-        background("SkysMapExposer terrain fill") { work(started) }
+        started.thread = background("SkysMapExposer terrain fill") { work(started) }
         val names = targets.joinToString(", ") { it.name }
         val areaLabel = if (radius == 0) Ui.text("skysmapexposer.fill.area_full") else Ui.text("skysmapexposer.fill.area_blocks", radius)
         return Ui.text("skysmapexposer.fill.filling_from_bluemap_area", names, areaLabel) +
@@ -505,6 +663,7 @@ object TerrainFill {
 
     private fun work(job: Job) {
         val blueMap = BlueMap(job.session.server.url)
+        job.blueMap = blueMap
         val downloads = Executors.newFixedThreadPool(2, daemonThreads("SkysMapExposer terrain tiles"))
         try {
             when (job.source) {
@@ -513,7 +672,7 @@ object TerrainFill {
                 Config.TerrainFillSource.HYBRID -> workHybrid(job, blueMap, downloads)
             }
             if (!job.cancelled) job.progressValue = 1f
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             if (job.cancelled) {
                 job.failed = true
                 job.message = Ui.text("skysmapexposer.fill.stopped_summary", summary(job))
@@ -524,12 +683,13 @@ object TerrainFill {
                 Log.error("Terrain fill failed", e)
             }
         } finally {
-            job.session.voxySyncIndex.save()
-            job.progress.active.forEach { runCatching { it.afterBatch() } }
-            downloads.shutdownNow()
-            blueMap.close()
+            runCatching { job.session.voxySyncIndex.save() }
+            job.progress.active.toList().forEach { runCatching { it.afterBatch() } }
+            runCatching { downloads.shutdownNow() }
+            runCatching { blueMap.close() }
+            job.blueMap = null
+            if (job.endedAt == 0L) job.endedAt = System.currentTimeMillis()
             job.finished = true
-            job.endedAt = System.currentTimeMillis()
         }
     }
 
@@ -537,80 +697,46 @@ object TerrainFill {
 
     private class TransferTracker(
         private val job: Job,
-        private val plannedHires: Set<Pair<Int, Int>>,
-        private val plannedSurface: Set<Pair<Int, Int>>,
-        private val seedHiresAvg: Long,
-        private val seedSurfaceAvg: Long,
+        hiresPieceTiles: List<Set<Pair<Int, Int>>>,
+        surfacePieceTiles: List<Set<Pair<Int, Int>>>,
+        seedHiresAvg: Long,
+        seedSurfaceAvg: Long,
     ) {
-        private val processedHires = HashSet<Pair<Int, Int>>()
-        private val processedSurface = HashSet<Pair<Int, Int>>()
-        private var fetchedHires = 0
-        private var hiresBytes = 0L
-        private var fetchedSurface = 0
-        private var surfaceBytes = 0L
+        private val delegate = FillTransferTracker(hiresPieceTiles, surfacePieceTiles, seedHiresAvg, seedSurfaceAvg)
 
         init {
-            job.totalTiles = plannedHires.size + plannedSurface.size
-            job.doneTiles.set(0)
-            job.downloadedBytes.set(0L)
-            recomputeLocked()
+            job.totalTiles = delegate.totalTiles
+            sync()
             job.finding = false
         }
 
-        @Synchronized
         fun recordHires(coord: Pair<Int, Int>, bytes: Long) {
-            if (bytes > 0L) {
-                fetchedHires++
-                hiresBytes += bytes
-            }
-            if (coord in plannedHires) processedHires.add(coord)
-            recomputeLocked()
+            delegate.recordHires(coord, bytes)
+            sync()
         }
 
-        @Synchronized
         fun recordSurface(coord: Pair<Int, Int>, bytes: Long) {
-            if (bytes > 0L) {
-                fetchedSurface++
-                surfaceBytes += bytes
+            delegate.recordSurface(coord, bytes)
+            sync()
+        }
+
+        fun finishHiresPiece(coords: Set<Pair<Int, Int>>) {
+            delegate.finishHiresPiece(coords)
+            sync()
+        }
+
+        fun finishSurfacePiece(coords: Set<Pair<Int, Int>>) {
+            delegate.finishSurfacePiece(coords)
+            sync()
+        }
+
+        private fun sync() {
+            synchronized(delegate) {
+                job.doneTiles.set(delegate.doneTiles)
+                job.downloadedBytes.set(delegate.downloadedBytes)
+                job.estimatedTotalBytes = delegate.estimatedTotalBytes
+                job.progressValue = delegate.progress
             }
-            if (coord in plannedSurface) processedSurface.add(coord)
-            recomputeLocked()
-        }
-
-        @Synchronized
-        fun markHiresProcessed(coords: Iterable<Pair<Int, Int>>) {
-            var changed = false
-            for (c in coords) if (c in plannedHires && processedHires.add(c)) changed = true
-            if (changed) recomputeLocked()
-        }
-
-        @Synchronized
-        fun markSurfaceProcessed(coords: Iterable<Pair<Int, Int>>) {
-            var changed = false
-            for (c in coords) if (c in plannedSurface && processedSurface.add(c)) changed = true
-            if (changed) recomputeLocked()
-        }
-
-        private fun recomputeLocked() {
-            val doneH = processedHires.size
-            val doneS = processedSurface.size
-            val totalDone = doneH + doneS
-            val total = plannedHires.size + plannedSurface.size
-            job.doneTiles.set(totalDone)
-            job.downloadedBytes.set(hiresBytes + surfaceBytes)
-            job.estimatedTotalBytes = ProgressBossBar.estimateTotalBytes(
-                doneHires = doneH,
-                totalHires = plannedHires.size,
-                fetchedHires = fetchedHires,
-                hiresBytes = hiresBytes,
-                seedHiresAvg = seedHiresAvg,
-                doneSurface = doneS,
-                totalSurface = plannedSurface.size,
-                fetchedSurface = fetchedSurface,
-                surfaceBytes = surfaceBytes,
-                seedSurfaceAvg = seedSurfaceAvg,
-            )
-            if (total > 0) job.progressValue = totalDone.toFloat() / total
         }
     }
 
@@ -807,7 +933,22 @@ object TerrainFill {
                 } else {
                     progress.use(target, nowIn()) { target.accept(chunk) }
                 }
-                if (ok != null) job.sent.merge(target.name, 1, Int::plus)
+                if (ok != null) synchronized(job.sent) { job.sent.merge(target.name, 1, Int::plus) }
+            }
+        }
+    }
+
+    private fun waitWhileBusy(job: Job, hasMoreWork: Boolean) {
+        if (!hasMoreWork) return
+        val startMs = System.currentTimeMillis()
+        while (!job.cancelled &&
+            System.currentTimeMillis() - startMs < MAX_BUSY_WAIT_MS &&
+            job.progress.active.toList().any { target -> job.progress.use(target, nowIn()) { target.busy() } == true }
+        ) {
+            try {
+                Thread.sleep(250)
+            } catch (_: InterruptedException) {
+                break
             }
         }
     }
@@ -828,13 +969,18 @@ object TerrainFill {
             job.message = Ui.text("skysmapexposer.fill.nothing_build_bluemap_surface", job.map, job.targets.joinToString(", ") { it.name })
             return
         }
-        val pieces = buildPiecesFromTiles(renderedTiles, layout.tileSize, c, r)
-        val plannedSurface = HashSet<Pair<Int, Int>>()
-        for (piece in pieces) plannedSurface.addAll(pieceSurfaceTiles(piece, layout.tileSize, renderedTiles, c, r))
+        val pieces = orderSurfacePiecesByTile(
+            buildPiecesFromTiles(renderedTiles, layout.tileSize, c, r),
+            layout.tileSize,
+            c.x(),
+            c.z(),
+            BATCH,
+        )
+        val surfacePieceTiles = pieces.map { pieceSurfaceTiles(it, layout.tileSize, renderedTiles, c, r).toSet() }
         val (seedHiresAvg, seedSurfaceAvg) = seedAverages(job)
-        val tracker = TransferTracker(job, emptySet(), plannedSurface, seedHiresAvg, seedSurfaceAvg)
+        val tracker = TransferTracker(job, emptyList(), surfacePieceTiles, seedHiresAvg, seedSurfaceAvg)
         val counts = Counts()
-        runSurfacePieces(job, blueMap, downloads, layout, renderedTiles, pieces, counts, tracker)
+        runSurfacePieces(job, blueMap, downloads, layout, renderedTiles, pieces, surfacePieceTiles, counts, tracker)
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = false)
     }
 
@@ -856,12 +1002,11 @@ object TerrainFill {
             list.sortBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
             list
         }
-        val plannedHires = HashSet<Pair<Int, Int>>()
-        for (piece in pieces) plannedHires.addAll(pieceHiresTiles(piece, hiresLayout, c, r))
+        val hiresPieceTiles = pieces.map { pieceHiresTiles(it, hiresLayout, c, r).toSet() }
         val (seedHiresAvg, seedSurfaceAvg) = seedAverages(job)
-        val tracker = TransferTracker(job, plannedHires, emptySet(), seedHiresAvg, seedSurfaceAvg)
+        val tracker = TransferTracker(job, hiresPieceTiles, emptyList(), seedHiresAvg, seedSurfaceAvg)
         val counts = Counts()
-        run3dPieces(job, blueMap, downloads, hiresLayout, pieces, counts, tracker)
+        run3dPieces(job, blueMap, downloads, hiresLayout, pieces, hiresPieceTiles, counts, tracker, hasMoreAfter = false)
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = true)
     }
 
@@ -901,19 +1046,18 @@ object TerrainFill {
             else piecesSurface += piece
         }
 
-        val plannedHires = HashSet<Pair<Int, Int>>()
-        for (piece in pieces3d) plannedHires.addAll(pieceHiresTiles(piece, hiresLayout, c, r))
-        val plannedSurface = HashSet<Pair<Int, Int>>()
-        for (piece in piecesSurface) plannedSurface.addAll(pieceSurfaceTiles(piece, lowresLayout.tileSize, renderedTiles, c, r))
+        val orderedSurface = orderSurfacePiecesByTile(piecesSurface, lowresLayout.tileSize, c.x(), c.z(), BATCH)
+        val hiresPieceTiles = pieces3d.map { pieceHiresTiles(it, hiresLayout, c, r).toSet() }
+        val surfacePieceTiles = orderedSurface.map { pieceSurfaceTiles(it, lowresLayout.tileSize, renderedTiles, c, r).toSet() }
         val (seedHiresAvg, seedSurfaceAvg) = seedAverages(job)
-        val tracker = TransferTracker(job, plannedHires, plannedSurface, seedHiresAvg, seedSurfaceAvg)
+        val tracker = TransferTracker(job, hiresPieceTiles, surfacePieceTiles, seedHiresAvg, seedSurfaceAvg)
 
         val counts = Counts()
         if (pieces3d.isNotEmpty()) {
-            run3dPieces(job, blueMap, downloads, hiresLayout, pieces3d, counts, tracker)
+            run3dPieces(job, blueMap, downloads, hiresLayout, pieces3d, hiresPieceTiles, counts, tracker, hasMoreAfter = orderedSurface.isNotEmpty())
         }
-        if (!job.cancelled && job.progress.active.isNotEmpty() && piecesSurface.isNotEmpty()) {
-            runSurfacePieces(job, blueMap, downloads, lowresLayout, renderedTiles, piecesSurface, counts, tracker)
+        if (!job.cancelled && job.progress.active.isNotEmpty() && orderedSurface.isNotEmpty()) {
+            runSurfacePieces(job, blueMap, downloads, lowresLayout, renderedTiles, orderedSurface, surfacePieceTiles, counts, tracker)
         }
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = pieces3d.isNotEmpty())
     }
@@ -941,8 +1085,10 @@ object TerrainFill {
         downloads: ExecutorService,
         layout: BlueMap.HiresLayout,
         pieces: List<Pair<Int, Int>>,
+        pieceTilesList: List<Set<Pair<Int, Int>>>,
         counts: Counts,
         tracker: TransferTracker,
+        hasMoreAfter: Boolean,
     ) {
         val textures = blueMap.textures(job.map)
         val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
@@ -950,13 +1096,13 @@ object TerrainFill {
         val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
         val progress = job.progress
 
-        for (piece in pieces) {
+        for ((index, piece) in pieces.withIndex()) {
             if (job.cancelled || progress.active.isEmpty()) break
             val nowMs = System.currentTimeMillis()
             val plan = collectPieceChunks(piece, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = nowMs)
-            val pieceTiles = pieceHiresTiles(piece, layout, job.centre, job.radiusChunks)
+            val pieceTiles = pieceTilesList[index]
             if (plan.chunks.isEmpty()) {
-                tracker.markHiresProcessed(pieceTiles)
+                tracker.finishHiresPiece(pieceTiles)
                 updateFillMessage(job)
                 continue
             }
@@ -1020,7 +1166,6 @@ object TerrainFill {
                 }
             }
             if (job.cancelled) break
-            tracker.markHiresProcessed(pieceTiles)
             updateFillMessage(job)
             counts.asked += fetches.size
             counts.found += tiles.size
@@ -1059,7 +1204,11 @@ object TerrainFill {
                 if (!apply) targets.removeAll { it is VoxyTarget }
             }
             val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
-            if (buildChunks.isEmpty()) continue
+            if (buildChunks.isEmpty()) {
+                tracker.finishHiresPiece(pieceTiles)
+                updateFillMessage(job)
+                continue
+            }
 
             val done = rebuilder.build(buildChunks, tiles, textures)
             counts.empty += buildChunks.size - done.size
@@ -1069,9 +1218,10 @@ object TerrainFill {
                 tileHashes[hx to hz] ?: 1
             }
             counts.built += done.size
-            updateFillMessage(job)
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-            while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+            waitWhileBusy(job, hasMoreWork = index < pieces.lastIndex || hasMoreAfter)
+            tracker.finishHiresPiece(pieceTiles)
+            updateFillMessage(job)
         }
     }
 
@@ -1082,6 +1232,7 @@ object TerrainFill {
         layout: BlueMap.MapLayout,
         renderedTiles: Set<Pair<Int, Int>>,
         pieces: List<Pair<Int, Int>>,
+        pieceTilesList: List<Set<Pair<Int, Int>>>,
         counts: Counts,
         tracker: TransferTracker,
     ) {
@@ -1111,13 +1262,13 @@ object TerrainFill {
             }
         }
 
-        for (piece in pieces) {
+        for ((index, piece) in pieces.withIndex()) {
             if (job.cancelled || progress.active.isEmpty()) break
             val nowMs = System.currentTimeMillis()
             val plan = collectPieceChunks(piece, job, targetHires3d = false, allowQualityDowngrade = true, nowMs = nowMs)
-            val pieceTiles = pieceSurfaceTiles(piece, tileSize, renderedTiles, job.centre, job.radiusChunks)
+            val pieceTiles = pieceTilesList[index]
             if (plan.chunks.isEmpty()) {
-                tracker.markSurfaceProcessed(pieceTiles)
+                tracker.finishSurfacePiece(pieceTiles)
                 updateFillMessage(job)
                 continue
             }
@@ -1163,7 +1314,6 @@ object TerrainFill {
                 }
             }
             if (job.cancelled) break
-            tracker.markSurfaceProcessed(pieceTiles)
             updateFillMessage(job)
             counts.asked += fetches.size
             progress.batch(fetches.size, failed)
@@ -1197,7 +1347,11 @@ object TerrainFill {
                 if (!apply) targets.removeAll { it is VoxyTarget }
             }
             val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
-            if (buildChunks.isEmpty()) continue
+            if (buildChunks.isEmpty()) {
+                tracker.finishSurfacePiece(pieceTiles)
+                updateFillMessage(job)
+                continue
+            }
 
             val done = builder.build(buildChunks, lowresSource)
             counts.empty += buildChunks.size - done.size
@@ -1208,9 +1362,10 @@ object TerrainFill {
                 if (tile != null) VoxySyncIndex.chunkHash24(tile, pos.x(), pos.z()) else 1
             }
             counts.built += done.size
-            updateFillMessage(job)
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-            while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+            waitWhileBusy(job, hasMoreWork = index < pieces.lastIndex)
+            tracker.finishSurfacePiece(pieceTiles)
+            updateFillMessage(job)
         }
     }
 
@@ -1258,6 +1413,7 @@ object TerrainFill {
         return out.sortedBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - centre.x()), abs(bz * BATCH + BATCH / 2 - centre.z())) }
     }
 
-    private fun summary(job: Job): String =
+    private fun summary(job: Job): String = synchronized(job.sent) {
         job.sent.entries.joinToString(", ") { Ui.text("skysmapexposer.fill.chunks", it.value, it.key) }
+    }
 }

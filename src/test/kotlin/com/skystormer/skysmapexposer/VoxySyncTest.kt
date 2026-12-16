@@ -1,8 +1,10 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.FillTransferTracker
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +17,7 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPOutputStream
@@ -274,5 +277,114 @@ class VoxySyncTest {
         // 6. If-Modified-Since helper requires clock offset and builds RFC-1123 date.
         assertNull(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, null))
         assertTrue(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
+    }
+
+    @Test
+    fun `FillTransferTracker waits for every piece before completing shared tiles and reaching 100 percent`() {
+        val tile = 0 to 0
+        val pieces = listOf(setOf(tile), setOf(tile), setOf(tile), setOf(tile))
+        val tracker = FillTransferTracker(
+            hiresPieceTiles = emptyList(),
+            surfacePieceTiles = pieces,
+            seedHiresAvg = 200_000L,
+            seedSurfaceAvg = 64_000L,
+        )
+        assertEquals(1, tracker.totalTiles)
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0f, tracker.progress)
+        assertEquals(64_000L, tracker.estimatedTotalBytes)
+
+        // Fetching the tile during the first piece updates downloaded bytes, not completion.
+        tracker.recordSurface(tile, 48_000L)
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(48_000L, tracker.downloadedBytes)
+        assertEquals(48_000L, tracker.estimatedTotalBytes)
+        assertEquals(0f, tracker.progress)
+
+        tracker.finishSurfacePiece(pieces[0])
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0.25f, tracker.progress, 0.0001f)
+
+        tracker.finishSurfacePiece(pieces[1])
+        tracker.finishSurfacePiece(pieces[2])
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0.75f, tracker.progress, 0.0001f)
+
+        tracker.finishSurfacePiece(pieces[3])
+        assertEquals(1, tracker.doneTiles)
+        assertEquals(1f, tracker.progress, 0.0001f)
+        assertEquals(48_000L, tracker.estimatedTotalBytes)
+    }
+
+    @Test
+    fun `FillTransferTracker tracks hybrid 3D and surface pieces monotonically without double-counting fetched tiles`() {
+        val h0 = 0 to 0
+        val h1 = 1 to 0
+        val s0 = 10 to 0
+        val tracker = FillTransferTracker(
+            hiresPieceTiles = listOf(setOf(h0), setOf(h0, h1)),
+            surfacePieceTiles = listOf(setOf(s0), setOf(s0)),
+            seedHiresAvg = 200_000L,
+            seedSurfaceAvg = 50_000L,
+        )
+        assertEquals(3, tracker.totalTiles)
+        assertEquals(450_000L, tracker.estimatedTotalBytes)
+
+        tracker.recordHires(h0, 150_000L)
+        assertEquals(350_000L, tracker.estimatedTotalBytes)
+        tracker.finishHiresPiece(setOf(h0))
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0.25f, tracker.progress, 0.0001f)
+        // h0 is already accounted for, so finishing it does not double-subtract from estimate.
+        assertEquals(350_000L, tracker.estimatedTotalBytes)
+
+        tracker.recordHires(h1, 250_000L)
+        tracker.finishHiresPiece(setOf(h0, h1))
+        assertEquals(2, tracker.doneTiles)
+        assertEquals(0.5f, tracker.progress, 0.0001f)
+        assertEquals(450_000L, tracker.estimatedTotalBytes)
+
+        tracker.recordSurface(s0, 30_000L)
+        tracker.finishSurfacePiece(setOf(s0))
+        assertEquals(2, tracker.doneTiles)
+        assertEquals(0.75f, tracker.progress, 0.0001f)
+
+        tracker.finishSurfacePiece(setOf(s0))
+        assertEquals(3, tracker.doneTiles)
+        assertEquals(1f, tracker.progress, 0.0001f)
+        assertEquals(430_000L, tracker.downloadedBytes)
+        assertEquals(430_000L, tracker.estimatedTotalBytes)
+    }
+
+    @Test
+    fun `orderSurfacePiecesByTile visits every piece once and keeps each surface tile contiguous`() {
+        val tileSize = 512 // 8 pieces of 4x4 chunks (=64 blocks) per tile side
+        val pieces = ArrayList<Pair<Int, Int>>()
+        for (bx in -8..7) for (bz in -8..7) pieces += bx to bz
+
+        val ordered = orderSurfacePiecesByTile(pieces, tileSize, centreChunkX = 0, centreChunkZ = 0)
+        assertEquals(pieces.size, ordered.size)
+        assertEquals(pieces.toSet(), ordered.toSet())
+
+        val seenTiles = HashSet<Pair<Int, Int>>()
+        var currentTile: Pair<Int, Int>? = null
+        for ((bx, bz) in ordered) {
+            val tx = Math.floorDiv(bx * 64 + 32, tileSize)
+            val tz = Math.floorDiv(bz * 64 + 32, tileSize)
+            val tile = tx to tz
+            if (tile != currentTile) {
+                assertTrue(seenTiles.add(tile), "Tile $tile appeared non-contiguously in surface piece order")
+                currentTile = tile
+            }
+        }
+    }
+
+    @Test
+    fun `VoxySyncIndex save ignores RejectedExecutionException when session IO executor is shut down`(@TempDir folder: Path) {
+        val executor = Executors.newSingleThreadExecutor()
+        val index = VoxySyncIndex(folder, executor)
+        index.put(Config.OVERWORLD, 1, 2, 0x123456, 10, hires3d = true)
+        executor.shutdownNow()
+        index.save()
     }
 }

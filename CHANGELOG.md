@@ -2,6 +2,12 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.11.3
+
+**Fixed**
+- **Terrain Fill progress & bossbar completion:** Fixed the Terrain Fill progress bar jumping to `100%` (and all tiles marked done) as soon as each BlueMap tile was first touched rather than after all pieces covering that tile finished rebuilding and delivering, and ordered surface/horizon pieces per tile to stop the 16-tile surface cache from thrashing on large fills.
+- **Stuck "Stop filling" / bossbar on shutdown or slow targets:** Fixed `TerrainFill.work` failing to mark a job finished when `VoxySyncIndex.save()` threw `RejectedExecutionException` after a session closed, bounded the inter-batch `target.busy()` wait (and skipped it after the final piece), ensured `endedAt` is visible before `finished`, and made `TerrainFill.cancel()` immediately close active BlueMap HTTP requests and interrupt the worker thread.
+
 ## 1.11.2
 
 **Progress Bossbar & Voxy Priority / Quality Sync**
