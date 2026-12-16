@@ -30,7 +30,7 @@ object MapBackup {
     /** What [keep] came to. */
     sealed interface Kept {
         object Yes : Kept
-        /** Xaero is saving the region first; ask again on a later tick. */
+        /** Xaero is saving the region first, or the copy is still being made; ask again on a later tick. */
         object Wait : Kept
         class No(val why: String) : Kept
     }
@@ -304,4 +304,7 @@ object MapBackup {
 
     /** `0_-2.zip` for region 0, -2 — the name Xaero uses. */
     fun regionFile(x: Int, z: Int): String = "${x}_$z.zip"
+
+    /** Matches a [regionFile] name; its groups are the region's x and z. */
+    val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
 }

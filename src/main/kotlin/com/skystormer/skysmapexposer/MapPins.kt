@@ -5,6 +5,14 @@ import net.minecraft.client.Minecraft
 /** What every map shows as pins: BlueMap's markers and players, and pings, by the settings. */
 object MapPins {
 
+    /** BlueMap's outlines for [dimension], if they are shown; null if none. */
+    fun outlinesFor(dimension: String?): List<Markers.Outline>? {
+        if (dimension == null || !Config.showOutlines) return null
+        val session = Session.current ?: return null
+        val map = session.server.markersFor(dimension) ?: return null
+        return session.markers.of(map)?.outlines
+    }
+
     /**
      * The markers and players BlueMap has for [dimension], in that dimension's own coordinates.
      *
@@ -20,7 +28,7 @@ object MapPins {
         val snapshot = if (map != null && Config.showMarkers) session.markers.of(map) else null
         // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
         val players = if (!Config.showPlayers) null
-            else (if (map != null) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: MapSyncPlayers.players(dimension).takeIf { it.isNotEmpty() }
+            else MapSyncPlayers.orBlueMap(session, dimension).takeIf { it.isNotEmpty() }
         val pings = PlayerPings.pinsIn(dimension)
         val me = Minecraft.getInstance().player?.uuid
         if (snapshot === pinsSnapshot && players === pinsPlayers && pings === pinsPings && me == pinsMe) return pins

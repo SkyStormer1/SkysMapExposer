@@ -14,12 +14,13 @@ import java.util.function.Function
 import java.util.function.Supplier
 
 /**
- * Your Xaero map for Sky's Group Sync, which swaps it with friends through its room: it reads the
+ * Your Xaero map for Sky's Map Sync, which swaps it with friends through its room: it reads the
  * chunks a friend asks for, and writes friends' chunks into yours, only where you have never mapped
  * anything, each region backed up first (as a shared map file is added, with an undo).
  *
- * Only the dimension the world map is on, any of its cave layers, through Xaero's own map in memory:
- * Xaero loads and saves its files itself, so its files are never written here.
+ * The dimension the world map is on, any of its cave layers, goes through Xaero's own map in memory;
+ * any other dimension through Xaero's own reader and saver on its thread ([AwayWriter]). Xaero loads
+ * and saves its files itself, so its files are never written here.
  *
  * Shared in Fabric's object share under [KEY] as a `Map<String, Any>`; keep the names and shapes the
  * same in both mods:
@@ -28,14 +29,22 @@ import java.util.function.Supplier
  *   by region ([com.skystormer.skysmapexposer.VisitLog.regions]); null when this server is not set up here.
  * - `read`: `BiFunction<String, LongArray, CompletableFuture<ByteArray?>>`, given `"dimension|layer"`
  *   and chunk keys ([chunkKey]) of one region, those of them your map has, packed as in a `.smemap`
- *   file (empty if none); null if it cannot now (another dimension shown, or busy).
+ *   file (empty if none); null if it cannot now (busy, or Xaero has no map of that dimension yet).
+ * - `readParts`: the same as `read`, in parts of at most [PART_BYTES] each.
  * - `write`: `BiFunction<String, List<ByteArray>, CompletableFuture<String?>>`, given
  *   `"dimension|layer|regionX|regionZ"` and friends' packed chunks of that region, newest first:
  *   null once writing has started, or why it could not (busy, another dimension shown, unreadable).
  * - `writeAway`: the same as `write`, for a dimension Xaero's map is not on ([AwayWriter]): null once
  *   written, "here" if Xaero's map is on it after all (use `write`), "busy" to try again later.
+ * - `files`: `Function<String, Map<Int, Map<Long, Long>>?>`, the regions your map has a file for in a
+ *   dimension, by layer, to when each was last written ([layerFiles]).
+ * - `present`: `BiFunction<String, Long, CompletableFuture<LongArray?>>`, given `"dimension|layer"` and
+ *   a region ([chunkKey]), which of its chunks your map has, as 16 longs of bits ([present]).
+ * - `quiet`: `Consumer<Boolean>`, whether fills from friends stay out of chat (Map Sync sums them up).
  *
- * Calls may come from any thread; the work is done on the client thread, a little each tick.
+ * Calls may come from any thread. Xaero's map is touched on the client thread, a little each tick;
+ * regions are read on [TerrainFormat.RegionReader.BACKGROUND] or Xaero's own thread, and checks
+ * and reads of another dimension give up after [CHECK_WAIT].
  */
 object GroupMapShare {
     const val KEY = "skysmapexposer:group_map"
@@ -95,7 +104,7 @@ object GroupMapShare {
     private fun regionFiles(folder: java.nio.file.Path): Map<Long, Long>? = try {
         java.nio.file.Files.list(folder).use { files ->
             files.toList().mapNotNull { f ->
-                val (x, z) = REGION_FILE.matchEntire(f.fileName.toString())?.destructured ?: return@mapNotNull null
+                val (x, z) = MapBackup.REGION_FILE.matchEntire(f.fileName.toString())?.destructured ?: return@mapNotNull null
                 chunkKey(x.toInt(), z.toInt()) to java.nio.file.Files.getLastModifiedTime(f).toMillis()
             }.toMap()
         }
@@ -134,7 +143,7 @@ object GroupMapShare {
                 val bits = java.util.BitSet(1024)
                 awayBits = bits
                 AwayWriter.startRead(check.dimension, check.layer, check.regionX, check.regionZ) { region ->
-                    for (i in 0 until 1024) if (TerrainFormat.hasChunk(region, i and 31, i shr 5)) bits.set(i)
+                    TerrainFormat.chunksIn(region, bits)
                 }.also { awayCheck = it }
             }
             if (!running.isDone) {
@@ -167,7 +176,7 @@ object GroupMapShare {
         }
         val bits = java.util.BitSet(1024)
         synchronized(region) {
-            for (i in 0 until 1024) if (TerrainFormat.hasChunk(region, i and 31, i shr 5)) bits.set(i)
+            TerrainFormat.chunksIn(region, bits)
         }
         XaeroWriter.release(region)
         done(bits.toLongArray().copyOf(16))
@@ -176,7 +185,8 @@ object GroupMapShare {
     private var awayCheck: CompletableFuture<String?>? = null
     private var awayBits = java.util.BitSet(1024)
 
-    private val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
+    /** Your name, for the undo history. */
+    private fun me(): String = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
 
     private fun read(at: String, keys: LongArray): CompletableFuture<ByteArray?> {
         val answer = CompletableFuture<ByteArray?>()
@@ -217,7 +227,7 @@ object GroupMapShare {
                 away = readAway(next)
                 return
             }
-            val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
+            val me = me()
             val (reader, _) = TerrainFormat.RegionReader.forRegions(me, listOf(next.regionX to next.regionZ), next.layer) { cx, cz -> chunkKey(cx, cz) in next.keys }
             if (reader == null) {
                 next.answer.complete(null)
@@ -251,7 +261,7 @@ object GroupMapShare {
         val chunks = region.chunks.withIndex().filter { it.value != null }
         val pieces = (bytes.size + PART_BYTES - 1) / PART_BYTES + 1
         val each = (chunks.size + pieces - 1) / pieces
-        val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
+        val me = me()
         val area = com.skystormer.skysmapexposer.ShareFormat.Area(region.regionX * 32, region.regionZ * 32, region.regionX * 32 + 31, region.regionZ * 32 + 31)
         val groups = chunks.chunked(maxOf(1, each))
         return groups.mapIndexed { n, group ->
@@ -279,7 +289,7 @@ object GroupMapShare {
             it.keep = { cx, cz -> chunkKey(cx, cz) in next.keys }
             it.age = MapBackup.age(next.dimension, folder)
         }
-        val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
+        val me = me()
         return AwayWriter.startRead(next.dimension, next.layer, rx, rz) { region -> collector.read(region, rx, rz) }
             .thenApplyAsync({ why ->
                 when (why) {

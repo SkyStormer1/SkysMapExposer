@@ -23,6 +23,12 @@ object MapSyncPlayers {
     private var built: Map<String, List<Markers.Player>> = emptyMap()
 
     /** Map Sync's friends in [dimension], as players; empty without Map Sync. Client thread. */
+    /** BlueMap's players in [dimension] where it lists any; elsewhere friends from Sky's Map Sync. */
+    fun orBlueMap(session: Session?, dimension: String): List<Markers.Player> {
+        val map = session?.server?.markersFor(dimension)
+        return (if (map != null) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: players(dimension)
+    }
+
     fun players(dimension: String): List<Markers.Player> {
         @Suppress("UNCHECKED_CAST")
         val now = try {
@@ -52,6 +58,6 @@ object MapSyncPlayers {
     /** Locks on friends, kept for servers with no BlueMap set up (where there is no [Session]). */
     val locks: Locks by lazy {
         Locks(FabricLoader.getInstance().configDir.resolve("skysmapexposer").resolve("map-sync-locks.json"),
-            Executors.newSingleThreadExecutor { Thread(it, "Sky's Map Exposer locks").apply { isDaemon = true } })
+            Executors.newSingleThreadExecutor(daemonThreads("Sky's Map Exposer locks", Thread.NORM_PRIORITY)))
     }
 }

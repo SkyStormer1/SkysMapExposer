@@ -1,10 +1,10 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.MapPins
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Markers
-import com.skystormer.skysmapexposer.Session
 import com.mojang.blaze3d.vertex.VertexConsumer
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
@@ -189,11 +189,7 @@ object Outlines {
         minX: Double, maxX: Double, minZ: Double, maxZ: Double,
     ) {
         // Not skipped in cave mode: Xaero shows the nether in cave mode all the time.
-        if (!Config.showOutlines) return
-        val session = Session.current ?: return
-        val dimension = mapProcessor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return
-        val map = session.server.markersFor(dimension) ?: return
-        val outlines = session.markers.of(map)?.outlines ?: return
+        val outlines = MapPins.outlinesFor(mapProcessor.mapWorld?.currentDimension?.dimId?.identifier()?.toString()) ?: return
         draw(buffer, matrix, outlines, originX, originZ, blocksPerUnit, minX, maxX, minZ, maxZ)
     }
 

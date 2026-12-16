@@ -4,7 +4,7 @@ import net.fabricmc.loader.api.FabricLoader
 import java.util.function.Function
 
 /**
- * Who Map Exposer is showing from BlueMap right now, for other mods (Sky's Group Sync) so they
+ * Who Map Exposer is showing from BlueMap right now, for other mods (Sky's Map Sync) so they
  * neither ask BlueMap again nor draw the same player twice.
  *
  * Shared under [KEY] in Fabric's object share as a `Function<String, List<String>?>`: given a
@@ -14,7 +14,7 @@ import java.util.function.Function
  *
  * Also shared, under [MAPS_KEY], a `Function<String, Boolean>`: whether this server's BlueMap maps
  * that dimension, as set in Map Exposer's settings, whether or not players are being read. There,
- * BlueMap decides who is seen: a player it does not list is hidden on purpose, and Group Sync shows
+ * BlueMap decides who is seen: a player it does not list is hidden on purpose, and Map Sync shows
  * and sends nothing for them. Keep the keys and the shapes the same in both mods.
  */
 object SharedPlayers {
@@ -33,7 +33,7 @@ object SharedPlayers {
     private fun shown(dimension: String): List<String>? {
         if (!Config.showPlayers) return null
         val session = Session.current ?: return null
-        val map = session.server?.markersFor(dimension) ?: return null
+        val map = session.server.markersFor(dimension) ?: return null
         return session.markers.freshPlayers(map, FRESH_MS)?.map { it.label.lowercase() }
     }
 }

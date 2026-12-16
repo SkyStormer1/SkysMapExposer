@@ -1,34 +1,20 @@
 package com.skystormer.skysmapexposer
 
 /**
- * What the settings screen checks before it saves, and how it tells whether the server you are on
- * changed. No Minecraft classes, so it can be tested.
+ * What the settings screen checks in each server box as it is typed in, and how it tells whether
+ * the server you are on changed. No Minecraft classes, so it can be tested.
  */
 object SettingsCheck {
 
     /** One server entry as typed: its addresses (already split), BlueMap address and season date. */
     class Entry(val addresses: List<String>, val url: String, val coverOverworld: String)
 
-    enum class Field { STALE, ADDRESS, URL, COVER }
-
-    /** What is wrong, which server entry it is in (for [Field.STALE], none: -1) and which box. */
-    class Problem(val message: String, val server: Int, val field: Field)
-
-    /**
-     * The first thing that stops saving, or null. An entry with neither an address nor a BlueMap
-     * address is a new one left empty: it is not saved, and is no problem.
-     */
-    fun check(staleDays: String, entries: List<Entry>, parseTime: (String) -> Long?): Problem? {
-        if (staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() } == null) {
-            return Problem(Ui.text("skysmapexposer.check.replace_after_days"), -1, Field.STALE)
-        }
-        entries.forEachIndexed { i, entry -> problemIn(entry, parseTime)?.let { (field, message) -> return Problem(message, i, field) } }
-        return null
-    }
+    enum class Field { ADDRESS, URL, COVER }
 
     /**
      * What stops one server entry being saved, and which box it is in, or null. The settings screen
-     * asks it for each box as it is typed in, so the box turns red at once.
+     * asks it for each box as it is typed in, so the box turns red at once. An entry with neither an
+     * address nor a BlueMap address is a new one left empty: it is not saved, and is no problem.
      */
     fun problemIn(entry: Entry, parseTime: (String) -> Long?): Pair<Field, String>? {
         val url = entry.url.trim()

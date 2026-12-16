@@ -14,7 +14,7 @@ import xaero.map.biome.BiomeGetter;
 import xaero.map.file.MapSaveLoad;
 
 /**
- * One region of a dimension Xaero is not showing, written on Xaero's own load-and-save thread
+ * One region of a dimension Xaero is not showing, written or read on Xaero's own load-and-save thread
  * ({@link AwayWriter}), where its reader and saver (and the buffers they share) belong.
  */
 @Mixin(value = MapSaveLoad.class, remap = false)

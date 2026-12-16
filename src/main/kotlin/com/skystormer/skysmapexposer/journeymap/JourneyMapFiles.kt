@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.levelKey
+import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.SafeFiles
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
@@ -18,7 +19,6 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import javax.imageio.ImageIO
 
 /**
@@ -46,6 +46,9 @@ internal object JourneyMapFiles {
     }
 
     fun regionFile(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.png")
+
+    /** Season dates for [dimension]'s day map, whose regions are in [folder] ([MapAge]). */
+    fun age(dimension: String, folder: Path): MapAge? = MapAge.of(dimension) { x, z -> regionFile(folder, x, z) }
 
     /** Whether JourneyMap holds region ([regionX], [regionZ]) of the dimension folder [dimensionFolder] in memory. Client thread. */
     fun held(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean = heldSet(dimensionFolder, regionX, regionZ) != null
@@ -121,28 +124,6 @@ internal object JourneyMapFiles {
         image.setRGB(0, 0, REGION, REGION, pixels, 0, REGION)
         val bytes = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
         SafeFiles.write(file, bytes)
-    }
-
-    /**
-     * Copies [file] into [backup] before it is changed, or notes there was none, so putting it back
-     * can remove what was written. Never copies over an earlier backup of the same file: the first
-     * one is the region as it was before any of this.
-     */
-    fun backUp(file: Path, backup: Path) {
-        val absent = absentMark(backup)
-        if (Files.exists(backup) || Files.exists(absent)) return
-        Files.createDirectories(backup.parent)
-        if (Files.exists(file)) Files.copy(file, backup, StandardCopyOption.COPY_ATTRIBUTES)
-        else Files.createFile(absent)
-    }
-
-    /** Puts [file] back from [backup]: the copy, or no file if there was none. False if there is no backup of it. */
-    fun restore(file: Path, backup: Path): Boolean {
-        return when {
-            Files.exists(backup) -> { SafeFiles.write(file, Files.readAllBytes(backup)); true }
-            Files.exists(absentMark(backup)) -> { Files.deleteIfExists(file); true }
-            else -> false
-        }
     }
 
     /**

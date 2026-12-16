@@ -58,7 +58,7 @@ internal object JourneyMapPins {
     /** Client thread, every tick: brings the overlays up to date with whatever changed. */
     fun tick(api: IClientAPI, dimension: String?) {
         val pins = MapPins.pinsFor(dimension)
-        val outlines = outlinesFor(dimension)
+        val outlines = MapPins.outlinesFor(dimension)
         if (dimension != lastDimension || pins !== lastPins || outlines !== lastOutlines) {
             update(api, dimension, pins, outlines)
             lastDimension = dimension
@@ -82,13 +82,6 @@ internal object JourneyMapPins {
         val counts = shown.keys.filter { dimensionOf(it) == lastDimension }.groupingBy { it.substringBefore('|') }.eachCount()
         return listOf("point" to "marker", "outline" to "outline", "player" to "player", "ping" to "ping")
             .joinToString { (kind, name) -> (counts[kind] ?: 0).let { "$it $name" + if (it == 1) "" else "s" } }
-    }
-
-    private fun outlinesFor(dimension: String?): List<Markers.Outline>? {
-        if (dimension == null || !Config.showOutlines) return null
-        val session = Session.current ?: return null
-        val map = session.server.markersFor(dimension) ?: return null
-        return session.markers.of(map)?.outlines
     }
 
     private fun update(api: IClientAPI, dimension: String?, pins: List<Markers.Pin>, outlines: List<Markers.Outline>?) {

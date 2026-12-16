@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.BiomePicks
 import com.skystormer.skysmapexposer.CaveNotice
@@ -9,7 +10,6 @@ import com.skystormer.skysmapexposer.MapPrep
 import com.skystormer.skysmapexposer.OtherDimensionCoords
 import com.skystormer.skysmapexposer.PlayerPings
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.WaypointRules
 import com.skystormer.skysmapexposer.gui.MapBar
@@ -27,9 +27,7 @@ import journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu
 import net.minecraft.core.BlockPos
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.screens.ConfirmScreen
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 
 /**
@@ -42,22 +40,6 @@ import net.minecraft.network.chat.Component
  * a world ([forget]).
  */
 internal object JourneyMapMenus {
-
-    /** Starts a save of [area] (null: the whole map) of [dimension]; a big one asks first, then comes back to the map ([parent]). */
-    private fun startSave(parent: Screen, dimension: String, area: ShareFormat.Area?) {
-        val answer = JourneyMapTerrainSave.save(dimension, area, confirmed = false)
-        if (!answer.confirm) return Ui.say(answer.text)
-        Ui.open(ConfirmScreen(
-            { yes ->
-                Ui.open(parent)
-                Ui.say(if (yes) JourneyMapTerrainSave.save(dimension, area, confirmed = true).text else Ui.text("skysmapexposer.menu.not_saved"))
-            },
-            Component.translatable("skysmapexposer.menu.save_this_much"),
-            Component.literal(answer.text),
-            Component.translatable("skysmapexposer.menu.save_item"),
-            CommonComponents.GUI_CANCEL,
-        ))
-    }
 
     /** The full-screen map, while it is open: JourneyMap hands it over with each event. */
     private var fullscreen: IFullscreen? = null
@@ -179,7 +161,7 @@ internal object JourneyMapMenus {
             if (dimension != null && JourneyMapTerrainSave.busy) {
                 item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.say(if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.menu.stopping_terrain_file_save") else Ui.text("skysmapexposer.menu.no_terrain_file_being")) }
             } else if (dimension != null) {
-                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { startSave(map.screen, dimension, picked) }
+                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { SharedTerrain.confirmSave(map.screen, Ui::say) { confirmed -> JourneyMapTerrainSave.save(dimension, picked, confirmed) } }
             }
             val other = dimension?.let(WaypointRules::counterpartName)
             if (other != null) {

@@ -59,6 +59,9 @@ import java.nio.file.Path
  *   it has, and checks each against its copy from before; with `check`, only checks
  * - `awaystress <n> <dimension>...` writes the chunks of the shown map's region 0,0 into n new regions far off
  *   (30+i, 30) of each dimension, in turn, again later when refused, to switch dimensions during
+ * - `groupread rx rz...` reads regions whole through Sky's Map Sync's object share and logs what came back;
+ *   `groupreadin <dimension> rx rz...` the same in a dimension given first; `grouppresentin <dimension> rx rz`
+ *   which chunks the map has of a region; `groupbackground 0|1` reads on the client thread or off it
  * - `sharescreen` opens the share screen for your first waypoint here, as a waypoint's Share… does
  * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
  * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
@@ -233,15 +236,12 @@ object AutoTest {
                 "editmenu" -> Ui.open(com.skystormer.skysmapexposer.gui.MenuEditScreen(client.gui.screen(), if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP))
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
-                // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
                 "groupread" -> groupRead(rest.split(' ').map { it.toInt() })
                 // The same in a dimension given first, whichever the map is on: groupreadin minecraft:the_end rx rz ...
                 "groupreadin" -> rest.trim().split(' ').let { groupRead(it.drop(1).map(String::toInt), it[0]) }
                 // Which chunks the map has of a region of any dimension: grouppresentin minecraft:the_end rx rz
                 "grouppresentin" -> rest.trim().split(' ').let { a ->
-                    @Suppress("UNCHECKED_CAST")
-                    val present = (net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>)["present"]
-                        as java.util.function.BiFunction<String, Long, java.util.concurrent.CompletableFuture<LongArray?>>
+                    val present = shared<java.util.function.BiFunction<String, Long, java.util.concurrent.CompletableFuture<LongArray?>>>("present")
                     val started = System.currentTimeMillis()
                     present.apply("${a[0]}|${Int.MAX_VALUE}", chunkKey(a[1].toInt(), a[2].toInt())).whenComplete { bits, _ ->
                         Log.info("AutoTest: grouppresentin {} {}_{}: {} chunks, {} ms", a[0], a[1], a[2], bits?.let { java.util.BitSet.valueOf(it).cardinality() }, System.currentTimeMillis() - started)
@@ -251,6 +251,7 @@ object AutoTest {
                 "groupbackground" -> com.skystormer.skysmapexposer.xaero.GroupMapShare.background = rest.trim() == "1"
                 "awaystress" -> awayStress(client, rest.split(' ').drop(1), rest.substringBefore(' ').toInt())
                 "awaytest" -> awayTest(client, rest.substringBefore(' '), rest.endsWith(" check"), rest.split(' ').getOrNull(1)?.toIntOrNull() ?: 0)
+                // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
                 "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
                 // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
                 "filehash" -> {
@@ -519,11 +520,9 @@ object AutoTest {
     private const val START_DELAY = 8_000L
 
     /** `awaytest`: see the steps above. */
-    @Suppress("UNCHECKED_CAST")
     private fun awayTest(client: Minecraft, dimension: String, checkOnly: Boolean, skip: Int = 0) {
-        val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
-        val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
-        val writeAway = share["writeAway"] as java.util.function.BiFunction<String, List<ByteArray>, java.util.concurrent.CompletableFuture<String?>>
+        val read = groupReader()
+        val writeAway = shared<java.util.function.BiFunction<String, List<ByteArray>, java.util.concurrent.CompletableFuture<String?>>>("writeAway")
         val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: away: no map shown")
         val target = shown.processor.mapWorld?.getDimension(levelKey(dimension)) ?: return Log.warn("AutoTest: away: Xaero has no {}", dimension)
         val multiworld = target.currentMultiworld ?: shown.processor.mapWorld?.currentDimension?.currentMultiworld
@@ -559,14 +558,17 @@ object AutoTest {
         next()
     }
 
-    /** `awaystress`: see the steps above. */
+    /** What Sky's Map Exposer shares with Sky's Map Sync under [name] ([com.skystormer.skysmapexposer.xaero.GroupMapShare]). */
     @Suppress("UNCHECKED_CAST")
-    /** Reads regions rx rz [rx rz ...] whole through Group Sync's object share, map closed, and says what came back. */
+    private fun <T> shared(name: String): T =
+        (net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>)[name] as T
+
+    private fun groupReader() = shared<java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>>("read")
+
+    /** Reads regions rx rz [rx rz ...] whole through Map Sync's object share, map closed, and says what came back. */
     private fun groupRead(at: List<Int>, dimension: String? = null) {
-        val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
-        val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
-        @Suppress("UNCHECKED_CAST")
-        val files = share["files"] as java.util.function.Function<String, Map<Int, Map<Long, Long>>?>
+        val read = groupReader()
+        val files = shared<java.util.function.Function<String, Map<Int, Map<Long, Long>>?>>("files")
         val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: groupread: no map shown")
         val dim = dimension ?: shown.dimensionId
         val layer = if (dimension == null) shown.layer else Int.MAX_VALUE
@@ -584,9 +586,9 @@ object AutoTest {
         }
     }
 
+    /** `awaystress`: see the steps above. */
     private fun awayStress(client: Minecraft, dimensions: List<String>, count: Int) {
-        val share = net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>
-        val read = share["read"] as java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>
+        val read = groupReader()
         val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: stress: no map shown")
         val keys = LongArray(1024) { chunkKey(it and 31, it shr 5) }
         read.apply("${shown.dimensionId}|${shown.layer}", keys).whenComplete { bytes, _ ->

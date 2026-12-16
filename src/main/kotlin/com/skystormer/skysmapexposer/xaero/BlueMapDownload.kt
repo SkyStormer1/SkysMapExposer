@@ -22,8 +22,6 @@ import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /**
  * Downloading BlueMap into Xaero's own map: for a rectangle picked on the world map, or for
@@ -147,11 +145,7 @@ object BlueMapDownload {
      * Why nothing may be written into the map when it is a restore or a whole-map copy that holds it,
      * not a download, so the player is told what is really going on; null otherwise.
      */
-    fun busyElsewhere(): String? = when {
-        Backups.restoring -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
-        Backups.copying || MapBackup.taking -> Ui.text("skysmapexposer.edit.copy_map_being_made")
-        else -> null
-    }
+    fun busyElsewhere(): String? = Backups.busyReason() ?: Ui.text("skysmapexposer.edit.copy_map_being_made").takeIf { MapBackup.taking }
 
     /**
      * Starts a download of [area], or of everything BlueMap has when [area] is null, into the
@@ -308,16 +302,7 @@ object BlueMapDownload {
     }
 
     /** What the client thread found of [probe]'s region; null if cancelled first. Download thread. */
-    private fun answer(job: Job, probe: Probe): BitSet? {
-        while (!job.cancelled) {
-            try {
-                return probe.answer.get(200, TimeUnit.MILLISECONDS)
-            } catch (e: TimeoutException) {
-                // still waiting
-            }
-        }
-        return null
-    }
+    private fun answer(job: Job, probe: Probe): BitSet? = job.await(probe.answer)
 
     private fun fail(job: Job, why: String) {
         job.phase = Phase.FAILED

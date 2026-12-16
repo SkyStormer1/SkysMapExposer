@@ -10,10 +10,13 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.screens.ConfirmScreen
+import net.minecraft.client.gui.screens.Screen
 import net.minecraft.commands.arguments.blocks.BlockStateParser
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.ClickEvent
+import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
 import net.minecraft.resources.Identifier
@@ -119,6 +122,22 @@ object SharedTerrain {
 
     /** What asking for a save came to, on either map: what to tell the player, or a warning to [confirm] first. */
     class Answer(val text: String, val confirm: Boolean = false)
+
+    /** Starts a save through [save] (given whether it was confirmed); a big one asks first, then comes back to [parent]. Each answer goes to [tell]. */
+    fun confirmSave(parent: Screen, tell: (String) -> Unit, save: (confirmed: Boolean) -> Answer) {
+        val answer = save(false)
+        if (!answer.confirm) return tell(answer.text)
+        Ui.open(ConfirmScreen(
+            { yes ->
+                Ui.open(parent)
+                tell(if (yes) save(true).text else Ui.text("skysmapexposer.menu.not_saved"))
+            },
+            Component.translatable("skysmapexposer.menu.save_this_much"),
+            Component.literal(answer.text),
+            Component.translatable("skysmapexposer.menu.save_item"),
+            CommonComponents.GUI_CANCEL,
+        ))
+    }
 
     /**
      * Answers a `terrain save` command with [answer]; a warning comes with a button that runs the

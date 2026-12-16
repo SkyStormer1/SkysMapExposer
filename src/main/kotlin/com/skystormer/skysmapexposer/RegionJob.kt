@@ -61,6 +61,18 @@ open class RegionJob<T>(
         dx * dx + dz * dz
     }
 
+    /** What [future] answers; null once the job is cancelled first. Finding thread. */
+    fun <V> await(future: java.util.concurrent.Future<V>): V? {
+        while (!cancelled) {
+            try {
+                return future.get(200, TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                // still waiting
+            }
+        }
+        return null
+    }
+
     /** Hands one region's work to the client thread, waiting while it is behind; false once cancelled. Finding thread. */
     fun hand(work: T): Boolean {
         while (!ready.offer(work, 200, TimeUnit.MILLISECONDS)) if (cancelled) return false

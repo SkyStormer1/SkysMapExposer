@@ -601,12 +601,17 @@ object SettingsScreen {
             tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.far_terrain"), list).setExpanded(true).build())
         }
 
+        /** The far-terrain mods switched on or off here, put into effect. */
+        private fun applyFillSwitches() {
+            fillSwitches.forEach { (mod, switch) -> if (switch.value) Config.fillOff.remove(mod) else Config.fillOff.add(mod) }
+        }
+
         /**
          * Fill from BlueMap: the mods switched on here and the distance are put into effect, then BlueMap
          * is checked for 3D tiles here, and how much it would download is shown, starting only on **Start**.
          */
         private fun askToFill() {
-            fillSwitches.forEach { (mod, switch) -> if (switch.value) Config.fillOff.remove(mod) else Config.fillOff.add(mod) }
+            applyFillSwitches()
             TerrainFill.radius = fillRadius.value
             // Nothing to fill here: say so, rather than estimate and ask about a fill that cannot start.
             TerrainFill.cannotStart()?.let {
@@ -643,7 +648,7 @@ object SettingsScreen {
         private fun save() {
             if (Config.seaFloorHires && !edits.get<Boolean>("seaFloorHires")) Session.current?.seaFloor?.clear()
             edits.apply()
-            fillSwitches.forEach { (mod, switch) -> if (switch.value) Config.fillOff.remove(mod) else Config.fillOff.add(mod) }
+            applyFillSwitches()
             if (!TerrainFill.running) TerrainFill.radius = fillRadius.value
             Config.servers = rows.mapNotNull { it.toServer() }
             Config.save()

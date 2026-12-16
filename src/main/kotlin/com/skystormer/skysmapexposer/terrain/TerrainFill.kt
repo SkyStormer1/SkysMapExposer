@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.CoarseScan
@@ -76,7 +77,7 @@ object TerrainFill {
 
     /**
      * The most one 3D tile may unpack to. Real ones are well under 10 MB; a server sending more is
-     * broken or hostile, and two of these at once must still fit in a small game's memory.
+     * broken or hostile, and [DOWNLOADERS] of these at once must still fit in a small game's memory.
      */
     private const val MAX_TILE_BYTES = 32 * 1024 * 1024
     private const val KEEP_TILES_MS = 7L * 24 * 60 * 60 * 1000
@@ -314,7 +315,7 @@ object TerrainFill {
 
             // Tiles being fetched and read, or lately read, so pieces side by side share them.
             val tiles = lruMap<Long, CompletableFuture<ChunkRebuilder.Tile?>>(KEPT_TILES)
-            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.getOrPut((tx.toLong() shl 32) or (tz.toLong() and 0xFFFFFFFFL)) {
+            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.getOrPut(packXZ(tx, tz)) {
                 CompletableFuture.supplyAsync({
                     val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
                     val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
@@ -328,6 +329,10 @@ object TerrainFill {
             var asked = 0
             var found = 0
             val pending = ArrayDeque<Pending>()
+            // None while a mod is still taking what it was given.
+            fun waitWhileBusy() {
+                while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+            }
 
             // Hands a rebuilt piece to the mods, in order, here on the fill's own thread.
             fun finish(piece: Pending) {
@@ -370,7 +375,7 @@ object TerrainFill {
                 if (job.cancelled || progress.active.isEmpty()) break
                 // Never more than a few pieces ahead of what the mods have taken; and none while one is behind.
                 while (pending.size >= AHEAD) finish(pending.removeFirst())
-                while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+                waitWhileBusy()
                 if (job.cancelled) break
 
                 val inPiece = ArrayList<ChunkPos>()
@@ -424,7 +429,7 @@ object TerrainFill {
                 pending.addLast(Pending(chunks, wanted, rebuild))
             }
             while (pending.isNotEmpty() && !job.cancelled) finish(pending.removeFirst())
-            while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+            waitWhileBusy()
             job.message = if (!job.cancelled && progress.active.isEmpty()) {
                 Ui.text("skysmapexposer.fill.stopped_no_mod_can", summary(job), progress.afterword())
             } else if (!job.cancelled && asked > 0 && found == 0 && progress.unreadable == 0) {

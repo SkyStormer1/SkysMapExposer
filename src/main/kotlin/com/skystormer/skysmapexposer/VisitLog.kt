@@ -37,7 +37,7 @@ class VisitLog(private val folder: Path, private val io: Executor) {
     /**
      * The chunks of [dimension] you loaded yourself, by region (`chunkKey(regionX, regionZ)`): 16
      * longs of bits (chunk `z * 32 + x` within the region), then the newest minute in it. For Sky's
-     * Group Sync ([com.skystormer.skysmapexposer.xaero.GroupMapShare]).
+     * Map Sync ([com.skystormer.skysmapexposer.xaero.GroupMapShare]).
      */
     @Synchronized
     fun regions(dimension: String): Map<Long, LongArray> {

@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.ShareFormat.Source
 import com.skystormer.skysmapexposer.ShareFormat.Step
 import com.skystormer.skysmapexposer.ShareFormat.pack
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.mixin.xaero.MapPixelAccess
 import java.nio.file.Path
 import java.util.concurrent.ThreadLocalRandom
@@ -277,19 +278,18 @@ object TerrainFormat {
         fun regionsOf(index: Int): List<Pair<Int, Int>> = parts[index].second
 
         companion object {
-            private val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
 
             private const val REGIONS_AT_ONCE = 3
 
             /** One thread, below the game's, for [background] reading: one region at a time. */
-            val BACKGROUND: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-                Thread(r, "Sky's Map Exposer map reader").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }
-            }
+            val BACKGROUND: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor(
+                daemonThreads("Sky's Map Exposer map reader", Thread.NORM_PRIORITY - 1),
+            )
             private const val LOAD_WAIT = 30_000L
 
             /**
              * A reader of whole regions [regions] of the dimension and layer the world map shows, one
-             * batch each, keeping only the chunks [keep] says yes to: what Sky's Group Sync sends a friend.
+             * batch each, keeping only the chunks [keep] says yes to: what Sky's Map Sync sends a friend.
              */
             fun forRegions(from: String, regions: List<Pair<Int, Int>>, layer: Int? = null, keep: (Int, Int) -> Boolean): Pair<RegionReader?, String?> {
                 val (shown, why) = XaeroWriter.shown()
@@ -312,7 +312,7 @@ object TerrainFormat {
                 val processor = shown.processor
                 val layer = shown.layer
                 val folder = shown.folder
-                val files = SharedTerrain.regionFiles(folder, REGION_FILE)
+                val files = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE)
                 val regions = SharedTerrain.regionsIn(wanted, files) { x, z -> (x to z) in files || processor.getLeafMapRegion(layer, x, z, false) != null }
                 val area = wanted ?: SharedTerrain.spanning(regions) ?: return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
                 val parts = regions.map { (rx, rz) ->
@@ -352,7 +352,11 @@ object TerrainFormat {
         }
     }
 
-    /** Fills [into] with chunk ([cx], [cz]) of [region] if Xaero has all of it; the caller holds the region's lock. */
+    /** Sets in [bits] each chunk (`z * 32 + x`) of [region] that [hasChunk]; the caller holds its lock. */
+    fun chunksIn(region: MapRegion, bits: java.util.BitSet) {
+        for (i in 0 until 1024) if (hasChunk(region, i and 31, i shr 5)) bits.set(i)
+    }
+
     /** Whether [region] has chunk ([x], [z]) of its 32 by 32 mapped; the caller holds its lock. */
     fun hasChunk(region: MapRegion, x: Int, z: Int): Boolean {
         val tileChunk = region.getChunk(x shr 2, z shr 2) ?: return false
@@ -361,6 +365,7 @@ object TerrainFormat {
         return tile.isLoaded
     }
 
+    /** Fills [into] with chunk ([cx], [cz]) of [region] if Xaero has all of it; the caller holds the region's lock. */
     private fun readChunk(region: MapRegion, cx: Int, cz: Int, into: Array<MapBlock?>): Boolean {
         val tileChunk = region.getChunk((cx and 31) shr 2, (cz and 31) shr 2) ?: return false
         if (tileChunk.loadState != 2) return false

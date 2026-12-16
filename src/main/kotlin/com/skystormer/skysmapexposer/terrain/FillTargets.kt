@@ -97,13 +97,12 @@ class BobbyTarget private constructor(
     override val name = "Bobby"
     private var lastReload = 0L
 
-    override fun wants(pos: ChunkPos): Boolean =
-        storage.loadTag(pos).get(30, TimeUnit.SECONDS).isEmpty
+    override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
     /** Every chunk's saved copy asked for at once: Bobby reads them on its own thread. */
     override fun wanted(positions: List<ChunkPos>): Set<ChunkPos> {
         val asked = positions.map { it to storage.loadTag(it) }
-        return asked.filterTo(ArrayList()) { (_, tag) -> tag.get(30, TimeUnit.SECONDS).isEmpty }.mapTo(HashSet()) { it.first }
+        return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).isEmpty }.mapTo(HashSet()) { it.first }
     }
 
     override fun prepare(chunk: BuiltChunk): Any = tag(chunk)

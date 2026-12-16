@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * Friends' chunks written into a dimension Xaero's map is not on, with the world map closed:
  * Xaero's own reader loads the region's file, the chunks go into Xaero's region in memory, and
  * Xaero's own saver writes the file, as when it saves a region of a dimension you have just left.
- * All of it on Xaero's load-and-save thread ([onSaveThread]), one region at a time, where nothing
+ * Sky's Map Sync's checks and reads of such a dimension ([startRead]) load the region the same way
+ * and write nothing. All of it on Xaero's load-and-save thread ([onSaveThread]), one region at a time, where nothing
  * else of Xaero's reads or writes that region meanwhile.
  *
  * Your own chunks are kept above all:
@@ -61,9 +62,6 @@ object AwayWriter {
     private val jobs = ConcurrentLinkedQueue<Job>()
 
     private val hooked by lazy { com.skystormer.skysmapexposer.MapExposerClient.injected("xaero.map.file.MapSaveLoad", "writeAway") }
-
-    /** Regions waiting or being written. */
-    val waiting: Int get() = jobs.size
 
     /**
      * Writes [pixels] (region [rx], [rz]) into [dimensionId]'s cave [layer] while Xaero's map is
@@ -264,7 +262,7 @@ object AwayWriter {
             val yours = HashMap<Int, Kept>()
             for (tx in 0 until 8) for (tz in 0 until 8) {
                 val chunk = region.getChunk(tx, tz) ?: continue
-                if (chunk.loadState.toInt() != LOADED) return clear(saveLoad, processor, region, "partly read")
+                if (chunk.loadState != LOADED) return clear(saveLoad, processor, region, "partly read")
                 for (x in 0 until 4) for (z in 0 until 4) {
                     val tile = chunk.getTile(x, z)?.takeIf { it.isLoaded } ?: continue
                     yours[(tz * 4 + z) * 32 + tx * 4 + x] = Kept.of(tile)
@@ -301,7 +299,7 @@ object AwayWriter {
                 val chunk = region.getChunk(tx, tz)
                 for (x in 0 until 4) for (z in 0 until 4) {
                     val index = (tz * 4 + z) * 32 + tx * 4 + x
-                    val tile = chunk?.takeIf { it.loadState.toInt() == LOADED }?.getTile(x, z)?.takeIf { it.isLoaded }
+                    val tile = chunk?.takeIf { it.loadState == LOADED }?.getTile(x, z)?.takeIf { it.isLoaded }
                     val kept = yours[index]
                     if (kept != null) {
                         if (tile == null || !kept.same(tile)) {
@@ -362,7 +360,7 @@ object AwayWriter {
                 if (region.loadState.toInt() != LOADED) return null
                 val tiles = HashMap<Int, Kept>()
                 for (tx in 0 until 8) for (tz in 0 until 8) {
-                    val chunk = region.getChunk(tx, tz)?.takeIf { it.loadState.toInt() == LOADED } ?: continue
+                    val chunk = region.getChunk(tx, tz)?.takeIf { it.loadState == LOADED } ?: continue
                     for (x in 0 until 4) for (z in 0 until 4) {
                         val tile = chunk.getTile(x, z)?.takeIf { it.isLoaded } ?: continue
                         tiles[(tz * 4 + z) * 32 + tx * 4 + x] = Kept.of(tile)
@@ -388,12 +386,13 @@ object AwayWriter {
 
     /**
      * Xaero's reader, and what Xaero's own loop does after it ([MapSaveLoad.run]): tile chunks with
-     * nothing to save dropped, and the region marked loaded. False if it could not be read.
+     * nothing to save dropped, and the region marked loaded. A region that could not be read is
+     * left not loaded, which the callers check.
      */
-    private fun load(saveLoad: MapSaveLoad, region: MapRegion, blockLookup: HolderLookup<Block>, blocks: Registry<Block>, fluids: Registry<Fluid>, biomes: BiomeGetter, debug: Boolean): Boolean {
+    private fun load(saveLoad: MapSaveLoad, region: MapRegion, blockLookup: HolderLookup<Block>, blocks: Registry<Block>, fluids: Registry<Fluid>, biomes: BiomeGetter, debug: Boolean) {
         // Read afresh: nothing of an earlier load (cleared, but kept) to mistake for the file's.
         synchronized(region) { for (tx in 0 until 8) for (tz in 0 until 8) if (region.getChunk(tx, tz) != null) region.setChunk(tx, tz, null) }
-        if (!saveLoad.loadRegion(region, blockLookup, blocks, fluids, biomes, debug, 10)) return false
+        if (!saveLoad.loadRegion(region, blockLookup, blocks, fluids, biomes, debug, 10)) return
         synchronized(region) {
             for (tx in 0 until 8) for (tz in 0 until 8) {
                 val chunk = region.getChunk(tx, tz) ?: continue
@@ -407,7 +406,6 @@ object AwayWriter {
             }
             if (region.loadState.toInt() <= 1) region.setLoadState(LOADED.toByte())
         }
-        return true
     }
 
     /** Leaves [region] unloaded with its picture cache out of date, as Xaero leaves a dimension's regions after saving them. */

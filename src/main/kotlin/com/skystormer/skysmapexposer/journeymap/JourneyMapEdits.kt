@@ -24,7 +24,6 @@ import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.daemonThreads
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
@@ -122,7 +121,7 @@ internal object JourneyMapEdits {
         val registries = Minecraft.getInstance().level!!.registryAccess()
         val blocks = area?.let(BlockArea::ofChunks)
         // Season dates, made here on the client thread, where they are read.
-        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(dimension)?.let { day -> MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(day, x, z) } } else null
+        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(dimension)?.let { JourneyMapFiles.age(dimension, it) } else null
         find(job, "SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
@@ -204,14 +203,7 @@ internal object JourneyMapEdits {
             if (!age.mayHoldOld(rx, rz)) java.util.BitSet()
             else java.util.BitSet(1024).also { old -> for (i in 0 until 1024) if (age.isOld(rx * 32 + (i and 31), rz * 32 + (i shr 5))) old.set(i) }
         })
-        while (!job.cancelled) {
-            try {
-                return asked.get(200, java.util.concurrent.TimeUnit.MILLISECONDS).takeUnless { it.isEmpty }
-            } catch (e: java.util.concurrent.TimeoutException) {
-                // still waiting for the client thread
-            }
-        }
-        return null
+        return job.await(asked)?.takeUnless { it.isEmpty }
     }
 
     /**
@@ -280,7 +272,7 @@ internal object JourneyMapEdits {
         }
         val job = begin(Ui.text("skysmapexposer.edit.title_adding", file.from), Session.current, file.dimensionId, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
-        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { day -> MapAge.of(file.dimensionId) { x, z -> JourneyMapFiles.regionFile(day, x, z) } } else null
+        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { JourneyMapFiles.age(file.dimensionId, it) } else null
         find(job, "SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
         Log.info("Adding {} ({} regions of the {}) to JourneyMap's map{}", file.path.fileName, file.entries.size, file.dimensionId, if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.edit.adding_map_journeymaps_map", file.from, name)
@@ -364,11 +356,9 @@ internal object JourneyMapEdits {
         val dimension = here() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val name = Ui.dimensionName(dimension) ?: dimension
-        val (rule, why) = ClearRules.of(kind, box, dimension, name) { MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(folder, x, z) } }
+        val (rule, why) = ClearRules.of(kind, box, dimension, name) { JourneyMapFiles.age(dimension, folder) }
         rule ?: return null to why
-        val regions = Files.list(folder).use { files ->
-            files.toList().mapNotNull { REGION_FILE.matchEntire(it.fileName.toString())?.destructured?.let { (x, z) -> x.toInt() to z.toInt() } }
-        }.filter { (x, z) -> rule.mayHold(x, z) }
+        val regions = Backups.regionsIn(folder).filter { (x, z) -> rule.mayHold(x, z) }
         return Triple(dimension, rule, regions) to null
     }
 
@@ -423,9 +413,7 @@ internal object JourneyMapEdits {
     private fun busyOrMissing(): String = when {
         job != null -> Ui.text("skysmapexposer.edit.something_already_being_written")
         withdrawing -> Ui.text("skysmapexposer.edit.restore_still_taking_its")
-        Backups.restoring -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
-        Backups.copying -> Ui.text("skysmapexposer.edit.copy_map_being_made")
-        else -> Ui.text("skysmapexposer.edit.journeymap_has_no_map")
+        else -> Backups.busyReason() ?: Ui.text("skysmapexposer.edit.journeymap_has_no_map")
     }
 
     private fun find(job: Job, thread: String, find: () -> Unit) =
@@ -531,7 +519,7 @@ internal object JourneyMapEdits {
                     val changed = edit.apply(pixels, file)
                     edit.cache?.invoke(pixels)
                     if (changed) {
-                        JourneyMapFiles.backUp(file, job.backups.resolve(file.fileName))
+                        Backups.copyAsideOnce(file.parent, job.backups, file.fileName.toString())
                         JourneyMapFiles.write(file, pixels)
                     }
                     Written(edit, pixels.takeIf { changed })
@@ -610,7 +598,6 @@ internal object JourneyMapEdits {
 
     internal fun here(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()
 
-    private val REGION_FILE = Regex("""(-?\d{1,7}),(-?\d{1,7})\.png""")
     private const val CHUNKS = JourneyMapFiles.REGION / 16
     private val UNREADABLE get() = Ui.text("skysmapexposer.edit.unreadable")
     private const val QUEUE = 4

@@ -21,7 +21,8 @@ import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * Everyone BlueMap can see on this server, like Xaero's waypoint list: search by name, your
+ * Everyone BlueMap can see on this server, and friends from Sky's Map Sync where BlueMap shows no
+ * one, like Xaero's waypoint list: search by name, your
  * dimension or all of them, jump the world map to someone, trust them for pings, and lock on to them.
  *
  * Opened from the Players button on the world map, its right-click menu, the settings screen, or
@@ -30,7 +31,7 @@ import kotlin.math.hypot
  */
 class PlayerListScreen(private val parent: Screen?) : Screen(Component.translatable("skysmapexposer.screen.players")) {
 
-    /** One player, and the dimension of the BlueMap map they were found on. */
+    /** One player, and the dimension they were found in. */
     private class Row(val dimension: String, val player: Markers.Player)
 
     private val pages = Pages()
@@ -137,9 +138,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         val dimensions = if (allDimensions) (session?.server?.maps?.keys.orEmpty() + setOfNotNull(here)) else setOfNotNull(here)
         val found = ArrayList<Row>()
         for (dimension in dimensions) {
-            // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
-            val map = session?.server?.markersFor(dimension)
-            val players = (if (map != null) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: com.skystormer.skysmapexposer.MapSyncPlayers.players(dimension)
+            val players = com.skystormer.skysmapexposer.MapSyncPlayers.orBlueMap(session, dimension)
             for (player in players) {
                 if (player.uuid == me) continue
                 if (words.isNotEmpty() && !player.label.lowercase().contains(words)) continue
