@@ -70,7 +70,9 @@ import java.nio.file.Path
  * - `zoom in|out` zooms the open screen, as JourneyMap's full-screen map does
  * - `gotoplayer` centres the map on the first player BlueMap lists in your dimension
  * - `openmap <file>` opens a file from the shared maps folder; `download minX minZ maxX maxZ` and `downloadwait`
- *   download from BlueMap into Xaero's map
+ *   download from BlueMap into Xaero's map; `mapdownload minX minZ maxX maxZ` into whichever map is installed, and
+ *   `mapwait` waits for it or an added map file
+
  * - `addshared blank|all` adds the map file opened last, as its chat button would
  * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
@@ -96,6 +98,7 @@ object AutoTest {
     // Loaded by name from MapExposerClient, only in jars built with the test driver.
     init {
         ClientTickEvents.END_CLIENT_TICK.register(::tick)
+        MapExposerClient.tickTimer = ::tookTick
     }
 
     fun tick(client: Minecraft) {
@@ -300,6 +303,15 @@ object AutoTest {
                 "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
                     Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.xaero.BlueMapDownload.start(BlockArea(a, b, c, d)))
                 }
+                // `mapdownload <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into whichever map is installed, by its own
+                // menu's path; `mapwait` waits for it, or for an added map file, to finish.
+                "mapdownload" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
+                    Log.info("AutoTest: map download: {}", MapMods.adapter?.download(false, ShareFormat.Area(a shr 4, b shr 4, c shr 4, d shr 4)))
+                }
+                "mapwait" -> MapMods.adapter?.downloadStatus()?.let {
+                    queue.addFirst(step)
+                    waitUntil = now + 1_000L
+                } ?: Log.info("AutoTest: map job done")
                 "downloadwait" -> if (com.skystormer.skysmapexposer.xaero.BlueMapDownload.running) {
                     queue.addFirst(step)
                     waitUntil = now + 1_000L
@@ -467,6 +479,15 @@ object AutoTest {
     private var fpsSecondStart = 0L
     private var fpsWorstNs = 0L
     private var fpsDips = 0
+    private var tickWorstNs = 0L
+    private var tickTotalNs = 0L
+
+    /** How long this mod's work took in one client tick, for `fpslog`. */
+    fun tookTick(ns: Long) {
+        if (!fpsLogging) return
+        tickWorstNs = maxOf(tickWorstNs, ns)
+        tickTotalNs += ns
+    }
 
     private fun fpsSample(client: Minecraft, now: Long) {
         if (!fpsLogging) return
@@ -484,13 +505,15 @@ object AutoTest {
             com.skystormer.skysmapexposer.terrain.TerrainFill.status().takeIf { com.skystormer.skysmapexposer.terrain.TerrainFill.running }?.let { "fill: $it" },
         ).joinToString("; ").ifEmpty { "-" }
         Log.info(
-            "AutoTest: fpslog {} fps, worst frame {} ms, {} (limit {}, {}), screen {}, jobs {}{}",
-            fps, "%.1f".format(worstMs), if (client.isWindowActive) "focused" else "NOT focused",
+            "AutoTest: fpslog {} fps, worst frame {} ms, mod tick worst {} ms, {} ms in all, {} (limit {}, {}), screen {}, jobs {}{}",
+            fps, "%.1f".format(worstMs), "%.2f".format(tickWorstNs / 1_000_000.0), "%.1f".format(tickTotalNs / 1_000_000.0), if (client.isWindowActive) "focused" else "NOT focused",
             client.framerateLimitTracker.framerateLimit, client.framerateLimitTracker.throttleReason,
             client.gui.screen()?.javaClass?.simpleName ?: "none", jobs, if (dip) "  << DIP ($fpsDips so far)" else "",
         )
         fpsSecondStart = now
         fpsWorstNs = 0L
+        tickWorstNs = 0L
+        tickTotalNs = 0L
     }
 
     /** Whether any chat line on record contains [text]. */

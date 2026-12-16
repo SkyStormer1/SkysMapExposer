@@ -136,39 +136,53 @@ object MapExposerClient : ClientModInitializer {
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
-            if (!hookChecked) {
-                hookChecked = true
-                MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
-                if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
-            }
-            client.player?.let { player ->
-                Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
-                if (!noMapSaid && !MapMods.any) {
-                    noMapSaid = true
-                    player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
-                }
-            }
-            MapMods.adapter?.tick(client, Session.current)
-            ChatShare.tick()
-            ChatCoords.tick()
-            PlayerPings.tick()
-            while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
-            FramePacer.game.tick()
-            PictureUploads.tick()
-            MapPrep.tick(Session.current)
-            CaveNotice.tick(client)
-            val session = Session.current ?: return@register
-            ticks++
-            // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
-            if (ticks % 400 == 0L) recordLoadedChunks(client, session)
-            if (ticks % 6000 == 0L) {
-                session.visits.save()
-                session.gaps.save()
-                session.unshowable.save()
+            val timer = tickTimer ?: return@register tick(client)
+            val started = System.nanoTime()
+            try {
+                tick(client)
+            } finally {
+                timer(System.nanoTime() - started)
             }
         }
 
         Commands.register()
+    }
+
+    /** Told how long each tick's work took, in nanoseconds: set by the test driver while it runs, null otherwise. */
+    @Volatile var tickTimer: ((Long) -> Unit)? = null
+
+    /** This mod's work each client tick. */
+    private fun tick(client: Minecraft) {
+        if (!hookChecked) {
+            hookChecked = true
+            MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
+            if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
+        }
+        client.player?.let { player ->
+            Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
+            if (!noMapSaid && !MapMods.any) {
+                noMapSaid = true
+                player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
+            }
+        }
+        MapMods.adapter?.tick(client, Session.current)
+        ChatShare.tick()
+        ChatCoords.tick()
+        PlayerPings.tick()
+        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
+        FramePacer.game.tick()
+        PictureUploads.tick()
+        MapPrep.tick(Session.current)
+        CaveNotice.tick(client)
+        val session = Session.current ?: return
+        ticks++
+        // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
+        if (ticks % 400 == 0L) recordLoadedChunks(client, session)
+        if (ticks % 6000 == 0L) {
+            session.visits.save()
+            session.gaps.save()
+            session.unshowable.save()
+        }
     }
 
     /**

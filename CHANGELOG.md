@@ -22,6 +22,7 @@ One section per version, newest first, written from the commits when the version
 **Faster, smoother**
 - Far terrain from BlueMap (Bobby, Voxy, Distant Horizons) is several times faster and no longer drags the frame rate: the next pieces are downloaded and rebuilt on background threads while the mods take the one before, neighbouring pieces share their 3D tiles instead of reading them again, and rebuilding makes far less garbage. Measured on a 256-block fill (1,081 chunks): 33 s before, 5 s now, with the game at 120 fps throughout instead of dropping to 50.
 - Xaero downloads copy each region aside on a thread of their own, and a map file is opened off the game thread.
+- JourneyMap downloads from BlueMap take about half the time (20 regions: 10–12 s before, 5–6 s now): guessing the biomes, which was most of the work, is shared among a few background threads, for Xaero's downloads too. A region JourneyMap has open (the one you stand in) is now changed and backed up off the game thread, which used to stall a frame for about 35 ms; the game thread only hands JourneyMap the finished picture, about 2 ms.
 
 **Fixed**
 - A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.

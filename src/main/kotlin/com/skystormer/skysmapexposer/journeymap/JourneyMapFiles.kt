@@ -71,20 +71,34 @@ internal object JourneyMapFiles {
     fun pixelsOf(holder: ImageHolder): IntArray? {
         val image = holder.image ?: return null
         if (image.width != REGION || image.height != REGION) return null
+        // All at once where it can be: a pixel at a time is some milliseconds of a frame.
+        if (image.format() == NativeImage.Format.RGBA) return image.pixels
         val pixels = IntArray(REGION * REGION)
         for (z in 0 until REGION) for (x in 0 until REGION) pixels[z * REGION + x] = image.getPixel(x, z)
         return pixels
     }
 
+    /** [pixels] (ARGB) in the order the game's pictures hold them in memory, ABGR: to make off the game thread. */
+    fun toNative(pixels: IntArray): IntArray = IntArray(pixels.size) { i ->
+        val p = pixels[i]
+        (p and 0xFF00FF00.toInt()) or ((p shr 16) and 0xFF) or ((p and 0xFF) shl 16)
+    }
+
+    /** Whether [replaceHeld] can hand [holder] a picture: false if this JourneyMap is not one the hook fits. */
+    fun canReplace(holder: ImageHolder): Boolean = (holder as Any) is ImageHolderAccessor
+
     /**
      * Hands [holder] [pixels] as its new picture, shown at once and saved by JourneyMap
-     * ([ImageHolderAccessor]); false if this JourneyMap does not take it. Client thread.
+     * ([ImageHolderAccessor]); false if this JourneyMap does not take it. [native], if given, is the
+     * same picture already as [toNative] makes it, copied in whole. Client thread.
      */
-    fun replaceHeld(holder: ImageHolder, pixels: IntArray): Boolean {
-        val accessor = (holder as Any) as? ImageHolderAccessor ?: return false
+    fun replaceHeld(holder: ImageHolder, pixels: IntArray, native: IntArray? = null): Boolean {
+        if (!canReplace(holder)) return false
+        val accessor = (holder as Any) as ImageHolderAccessor
         val image = NativeImage(REGION, REGION, false)
         return try {
-            for (z in 0 until REGION) for (x in 0 until REGION) image.setPixel(x, z, pixels[z * REGION + x])
+            // Straight into the picture's memory, as setPixel puts each.
+            org.lwjgl.system.MemoryUtil.memIntBuffer(image.pointer, REGION * REGION).put(0, native ?: toNative(pixels))
             accessor.`skysmapexposer$setImage`(image)
             true
         } catch (e: LinkageError) {

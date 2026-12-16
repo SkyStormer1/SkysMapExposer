@@ -64,8 +64,15 @@ internal object JourneyMapEdits {
         val apply: (IntArray, Path) -> Boolean,
     )
 
-    /** What the writer thread did with an [Edit]: the pixels written, or null if nothing changed or it failed. */
-    private class Written(val edit: Edit, val pixels: IntArray?, val unreadable: Boolean = false)
+    /**
+     * What the writer thread did with an [Edit]: the pixels written, or null if nothing changed or it
+     * failed. For a region JourneyMap held, [before] is its picture as it was taken and [native] the
+     * new one as the game holds pictures ([JourneyMapFiles.toNative]), and nothing is written: the
+     * game thread hands JourneyMap what changed.
+     */
+    private class Written(
+        val edit: Edit, val pixels: IntArray?, val unreadable: Boolean = false, val before: IntArray? = null, val native: IntArray? = null,
+    )
 
     /** [title] is the whole line, such as "Download of JourneyMap's map", so it reads well in any language. [label] names its batch of copies. */
     private class Job(title: String, val session: Session?, dimension: String, val folder: Path, val backups: Path, val label: String) : RegionJob<Edit>(
@@ -539,6 +546,7 @@ internal object JourneyMapEdits {
         val edit = done.edit
         if (done.unreadable) return run { job.skipped.add(edit.regionX, edit.regionZ, UNREADABLE) }
         val pixels = done.pixels ?: return
+        done.before?.let { before -> return afterHeld(job, edit, before, pixels, done.native) }
         // JourneyMap may have opened the region while it was being written, from the file as it was.
         JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)?.let { JourneyMapFiles.replaceHeld(it, pixels) }
         JourneyMapFiles.written(job.dimensionId, job.folder, edit.regionX, edit.regionZ, exists = true)
@@ -546,27 +554,56 @@ internal object JourneyMapEdits {
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
 
-    /** Changes a region JourneyMap holds, in its memory, after a backup of it as held; false if that cannot be done here. */
+    /**
+     * Changes a region JourneyMap holds, in its memory, after a backup of it as held; false if that
+     * cannot be done here. Its picture is read here; the change and the backup are made on the
+     * writer thread, and [afterHeld] hands JourneyMap the result.
+     */
     private fun writeHeld(job: Job, edit: Edit): Boolean {
         // Held, but not its day picture: nothing of JourneyMap's would be written over the file.
         val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
             ?: return true.also { write(job, edit) }
-        val pixels = JourneyMapFiles.pixelsOf(holder) ?: return false
-        val before = pixels.copyOf()
-        val file = JourneyMapFiles.regionFile(job.folder, edit.regionX, edit.regionZ)
-        return try {
-            val changed = edit.apply(pixels, file)
-            edit.cache?.invoke(pixels)
-            if (!changed) return true
-            JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName))
-            if (!JourneyMapFiles.replaceHeld(holder, pixels)) return false
-            job.changed++
-            JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
-            true
-        } catch (e: Exception) {
-            Log.warn("Could not change JourneyMap's region {}, {}: {}", edit.regionX, edit.regionZ, e.toString())
-            true
+        if (!JourneyMapFiles.canReplace(holder)) return false
+        val before = JourneyMapFiles.pixelsOf(holder) ?: return false
+        job.writing.incrementAndGet()
+        job.writer.execute {
+            val file = JourneyMapFiles.regionFile(job.folder, edit.regionX, edit.regionZ)
+            val result = try {
+                val pixels = before.copyOf()
+                val changed = edit.apply(pixels, file)
+                edit.cache?.invoke(pixels)
+                if (changed) JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName))
+                Written(edit, pixels.takeIf { changed }, before = before, native = if (changed) JourneyMapFiles.toNative(pixels) else null)
+            } catch (e: Exception) {
+                Log.warn("Could not change JourneyMap's region {}, {}: {}", edit.regionX, edit.regionZ, e.toString())
+                Written(edit, null)
+            }
+            job.written.add(result)
+            job.writing.decrementAndGet()
         }
+        return true
+    }
+
+    /**
+     * Client thread: a held region's change ([pixels], made from [before]; [native] the same as the game
+     * holds pictures) handed to JourneyMap, only where JourneyMap has drawn nothing since. If it let
+     * go of the region meanwhile, its file is changed instead.
+     */
+    private fun afterHeld(job: Job, edit: Edit, before: IntArray, pixels: IntArray, native: IntArray?) {
+        val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val now = holder?.let(JourneyMapFiles::pixelsOf)
+        // Its columns are in the chunk cache already.
+        if (holder == null || now == null) return write(job, Edit(edit.regionX, edit.regionZ, apply = edit.apply))
+        // Nearly always nothing was drawn meanwhile, and the new picture is copied in whole; else only what changed, merged here.
+        val replaced = if (native != null && now.contentEquals(before)) {
+            JourneyMapFiles.replaceHeld(holder, pixels, native)
+        } else {
+            for (i in now.indices) if (pixels[i] != before[i] && now[i] == before[i]) now[i] = pixels[i]
+            JourneyMapFiles.replaceHeld(holder, now)
+        }
+        if (!replaced) return
+        job.changed++
+        JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
 
     private fun finish(job: Job) {
