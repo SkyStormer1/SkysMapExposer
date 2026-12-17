@@ -129,8 +129,11 @@ internal object JourneyMapBiomes {
     @Volatile private var published: Map<Area, Grid> = emptyMap()
     private var publishDue = false
 
-    /** Where [biomeAt] looks past the grids, for one dimension: JourneyMap's chunk cache, shared files' biomes, the overlay's guesses. */
-    private data class Folders(val cache: Path?, val imported: Path?, val guesses: Path?)
+    /**
+     * Where [biomeAt] and [JourneyMapImportedBiomes.biomeFor] look past the grids, for one dimension:
+     * JourneyMap's chunk cache, shared files' biomes, the overlay's guesses.
+     */
+    internal data class Folders(val cache: Path?, val imported: Path?, val guesses: Path?)
 
     /**
      * [Folders] by dimension, worked out on the client thread, whose the session and JourneyMap's
@@ -138,18 +141,32 @@ internal object JourneyMapBiomes {
      */
     @Volatile private var folders: Map<String, Folders> = emptyMap()
 
-    /** Dimensions [biomeAt] asked about that [folders] has none for yet: worked out at the next tick. */
-    private val foldersWanted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Dimensions asked about ([foldersFor]) since [folders] was last worked out. */
+    private val foldersAsked: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var foldersAge = 0
 
-    /** Client thread, once a tick: [folders] for each dimension asked about, at once when new, else about once a second. */
-    private fun publishFolders() {
-        if (foldersWanted.isEmpty() && ++foldersAge < FOLDERS_TICKS) return
+    /** [dimension]'s [Folders] as the client thread last worked them out; null for one new to it, until the next tick. Any thread. */
+    fun foldersFor(dimension: String): Folders? {
+        foldersAsked.add(dimension)
+        return folders[dimension]
+    }
+
+    /**
+     * Client thread, once a tick: [folders] for the dimensions JourneyMap shows (the full-screen map's
+     * and the world you are in), so they are ready before the first hover, and for any other asked
+     * about; at once when one is new, else about once a second. One neither shown nor asked about
+     * since is dropped, so nothing is worked out again for dimensions long left.
+     */
+    private fun publishFolders(api: IClientAPI) {
+        val shown = listOfNotNull(api.getUIState(Context.UI.Fullscreen)?.dimension, Minecraft.getInstance().level?.dimension())
+            .mapTo(HashSet()) { it.identifier().toString() }
+        val known = folders
+        if (known.keys.containsAll(shown) && known.keys.containsAll(foldersAsked) && ++foldersAge < FOLDERS_TICKS) return
         foldersAge = 0
-        val dimensions = folders.keys + foldersWanted
-        foldersWanted.removeAll(dimensions)
+        val dimensions = shown + foldersAsked
+        foldersAsked.removeAll(dimensions)
         val now = dimensions.associateWith { Folders(JourneyMapFiles.chunkCacheFolder(it), JourneyMapImportedBiomes.folder(it), guessFolder(it)) }
-        if (now != folders) folders = now
+        if (now != known) folders = now
     }
 
     /** Client thread, once a tick: [published] made again if the grids changed. */
@@ -213,7 +230,7 @@ internal object JourneyMapBiomes {
 
     fun tick(api: IClientAPI) {
         publish()
-        publishFolders()
+        publishFolders(api)
         wantGuesses(api)
         tickFor(api, Context.UI.Fullscreen)
         tickFor(api, Context.UI.Minimap)
@@ -429,7 +446,7 @@ internal object JourneyMapBiomes {
             grid.biomes.at(Math.floorMod(x, REGION) / 4, Math.floorMod(z, REGION) / 4)?.let { return it }
         }
         // The folders as the client thread last worked them out; a dimension new to it, from the next tick.
-        val known = folders[dimension] ?: return null.also { foldersWanted.add(dimension) }
+        val known = foldersFor(dimension) ?: return null
         val folder = known.cache ?: return null
         val chunk = Math.floorMod(z shr 4, CHUNKS) * CHUNKS + Math.floorMod(x shr 4, CHUNKS)
         val own = try {
@@ -441,12 +458,6 @@ internal object JourneyMapBiomes {
         if (own != null || layer != null) return own
         return known.imported?.let { JourneyMapImportedBiomes.biomeIn(it, x, z) } ?: known.guesses?.let { OverlayBiomes.biomeAt(it, x, z) }
     }
-
-    /**
-     * For JourneyMap's line under the mouse where it knows no biome and no shared file gave one:
-     * the overlay's guess, or null. On the thread JourneyMap works the line out on: may read a file.
-     */
-    fun guessAt(dimension: String, x: Int, z: Int): ResourceKey<Biome>? = guessFolder(dimension)?.let { OverlayBiomes.named(it, x, z) }
 
     /**
      * When [area]'s files last changed: JourneyMap's cache file, and on the surface the shared map
@@ -705,7 +716,7 @@ internal object JourneyMapBiomes {
         published = emptyMap()
         publishDue = false
         folders = emptyMap()
-        foldersWanted.clear()
+        foldersAsked.clear()
         onScreen.clear()
         farOnScreen.clear()
         staleSquares.clear()

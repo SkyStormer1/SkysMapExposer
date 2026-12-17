@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGrids.Grid
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.Ui
@@ -83,9 +84,6 @@ internal object JourneyMapImportedBiomes {
         return grid.takeIf { it.palette.isNotEmpty() }
     }
 
-    /** The biome a shared file gave block ([x], [z]) of [dimension], or null. Client thread. */
-    fun biomeAt(dimension: String, x: Int, z: Int): ResourceKey<Biome>? = folder(dimension)?.let { biomeIn(it, x, z) }
-
     /** The biome a shared file in [folder] (a dimension's, [folder]) gave block ([x], [z]), or null. Any thread. */
     fun biomeIn(folder: Path, x: Int, z: Int): ResourceKey<Biome>? {
         val grid = read(folder, Math.floorDiv(x, REGION), Math.floorDiv(z, REGION)) ?: return null
@@ -100,9 +98,12 @@ internal object JourneyMapImportedBiomes {
     @JvmStatic
     fun biomeFor(dimension: ResourceKey<Level>, pos: BlockPos): Biome? {
         guessedAt.remove()
-        val id = dimension.identifier().toString()
+        // JourneyMap's own threads ask: the folders as the client thread published them ([JourneyMapBiomes.foldersFor]).
+        val known = JourneyMapBiomes.foldersFor(dimension.identifier().toString()) ?: return null
         // Else, where nothing was ever mapped, the overlay's guess ([OverlayBiomes]), marked so the line says so ([named]).
-        val key = biomeAt(id, pos.x, pos.z) ?: JourneyMapBiomes.guessAt(id, pos.x, pos.z)?.also { guessedAt.set(pos.immutable()) } ?: return null
+        val key = known.imported?.let { biomeIn(it, pos.x, pos.z) }
+            ?: known.guesses?.let { OverlayBiomes.named(it, pos.x, pos.z) }?.also { guessedAt.set(pos.immutable()) }
+            ?: return null
         return Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.getValue(key)
     }
 
