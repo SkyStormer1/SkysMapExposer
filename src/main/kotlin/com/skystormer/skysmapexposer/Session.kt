@@ -28,6 +28,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires)
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)
@@ -62,7 +63,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
      * when it has. Background preparation is stopped first and starts over afterwards.
      */
     fun clearTiles(done: (String) -> Unit) {
-        MapPrep.cancel()
+        MapPrep.cancelAll()
         tiles.clear()
         seaFloor.clear()
         io.execute {
@@ -96,6 +97,12 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAskedAt = HashMap<String, Long>()
+
+    /** Follows the part of BlueMap whose terrain the installed map is showing. Client thread. */
+    fun tickLiveTiles(dimension: String?) {
+        val map = if (Config.enabled) dimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        liveTiles.tick(map, map?.let(::layout)?.lodCount)
+    }
 
     /** How [map] lays out its tiles, or null while that is still being asked (retried each minute). */
     fun layout(map: String): BlueMap.MapLayout? {
@@ -185,6 +192,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     }
 
     private fun close(restarting: Boolean) {
+        liveTiles.close()
         MapPrep.forget(resume = restarting)
         visits.save()
         gaps.save()
@@ -217,13 +225,16 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         /** This mod's folder for the server at [address], whether or not it has a BlueMap. */
         fun folderFor(address: String): Path {
             val name = Config.normalise(address).replace(UNSAFE, "_")
+                .takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
             return Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(name)
         }
 
         /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
         fun end(restarting: Boolean = false) {
-            current?.close(restarting)
+            val previous = current
             current = null
+            MapPins.forget()
+            previous?.close(restarting)
         }
     }
 }

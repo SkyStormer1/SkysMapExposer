@@ -1,36 +1,29 @@
 package com.skystormer.skysmapexposer
 
 /**
- * What the settings screen checks before it saves, and how it tells whether the server you are on
- * changed. No Minecraft classes, so it can be tested.
+ * What the settings screen checks in each server box as it is typed in, and how it tells whether
+ * the server you are on changed. No Minecraft classes, so it can be tested.
  */
 object SettingsCheck {
 
     /** One server entry as typed: its addresses (already split), BlueMap address and season date. */
     class Entry(val addresses: List<String>, val url: String, val coverOverworld: String)
 
-    enum class Field { STALE, ADDRESS, URL, COVER }
-
-    /** What is wrong, which server entry it is in (for [Field.STALE], none: -1) and which box. */
-    class Problem(val message: String, val server: Int, val field: Field)
+    enum class Field { ADDRESS, URL, COVER }
 
     /**
-     * The first thing that stops saving, or null. An entry with neither an address nor a BlueMap
-     * address is a new one left empty: it is not saved, and is no problem.
+     * What stops one server entry being saved, and which box it is in, or null. The settings screen
+     * asks it for each box as it is typed in, so the box turns red at once. An entry with neither an
+     * address nor a BlueMap address is a new one left empty: it is not saved, and is no problem.
      */
-    fun check(staleDays: String, entries: List<Entry>, parseTime: (String) -> Long?): Problem? {
-        if (staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() } == null) {
-            return Problem(Ui.text("skysmapexposer.check.replace_after_days"), -1, Field.STALE)
-        }
-        entries.forEachIndexed { i, entry ->
-            val url = entry.url.trim()
-            if (entry.addresses.isEmpty() && url.isEmpty()) return@forEachIndexed
-            if (entry.addresses.isEmpty()) return Problem(Ui.text("skysmapexposer.check.no_server_address", url), i, Field.ADDRESS)
-            if (url.isEmpty()) return Problem(Ui.text("skysmapexposer.check.no_bluemap_address", entry.addresses.first()), i, Field.URL)
-            blueMapAddress(url).problem?.let { return Problem("${entry.addresses.first()}: $it", i, Field.URL) }
-            if (entry.coverOverworld.isNotBlank() && parseTime(entry.coverOverworld) == null) {
-                return Problem(Ui.text("skysmapexposer.check.season_date_format", entry.addresses.first()), i, Field.COVER)
-            }
+    fun problemIn(entry: Entry, parseTime: (String) -> Long?): Pair<Field, String>? {
+        val url = entry.url.trim()
+        if (entry.addresses.isEmpty() && url.isEmpty()) return null
+        if (entry.addresses.isEmpty()) return Field.ADDRESS to Ui.text("skysmapexposer.check.no_server_address", url)
+        if (url.isEmpty()) return Field.URL to Ui.text("skysmapexposer.check.no_bluemap_address", entry.addresses.first())
+        blueMapAddress(url).problem?.let { return Field.URL to "${entry.addresses.first()}: $it" }
+        if (entry.coverOverworld.isNotBlank() && parseTime(entry.coverOverworld) == null) {
+            return Field.COVER to Ui.text("skysmapexposer.check.season_date_format", entry.addresses.first())
         }
         return null
     }

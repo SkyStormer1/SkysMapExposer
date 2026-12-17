@@ -10,10 +10,13 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.screens.ConfirmScreen
+import net.minecraft.client.gui.screens.Screen
 import net.minecraft.commands.arguments.blocks.BlockStateParser
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.ClickEvent
+import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
 import net.minecraft.resources.Identifier
@@ -119,6 +122,22 @@ object SharedTerrain {
 
     /** What asking for a save came to, on either map: what to tell the player, or a warning to [confirm] first. */
     class Answer(val text: String, val confirm: Boolean = false)
+
+    /** Starts a save through [save] (given whether it was confirmed); a big one asks first, then comes back to [parent]. Each answer goes to [tell]. */
+    fun confirmSave(parent: Screen, tell: (String) -> Unit, save: (confirmed: Boolean) -> Answer) {
+        val answer = save(false)
+        if (!answer.confirm) return tell(answer.text)
+        Ui.open(ConfirmScreen(
+            { yes ->
+                Ui.open(parent)
+                tell(if (yes) save(true).text else Ui.text("skysmapexposer.menu.not_saved"))
+            },
+            Component.translatable("skysmapexposer.menu.save_this_much"),
+            Component.literal(answer.text),
+            Component.translatable("skysmapexposer.menu.save_item"),
+            CommonComponents.GUI_CANCEL,
+        ))
+    }
 
     /**
      * Answers a `terrain save` command with [answer]; a warning comes with a button that runs the
@@ -327,13 +346,25 @@ object SharedTerrain {
             Log.info("A map file was dropped outside a world: {}", path)
             return
         }
-        val file = try {
-            read(path)
-        } catch (e: Exception) {
-            Log.error("Could not open the map file $path", e)
-            player.sendSystemMessage(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
-            return
+        // The file's list of regions is read on a thread of its own (a big file on a slow disk
+        // would otherwise hold up a frame), then the offer is made back on the client thread.
+        background("SkysMapExposer map file") {
+            val file = try {
+                read(path)
+            } catch (e: Exception) {
+                Log.error("Could not open the map file $path", e)
+                Minecraft.getInstance().execute {
+                    Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
+                }
+                return@background
+            }
+            Minecraft.getInstance().execute { offer(path, file) }
         }
+    }
+
+    /** Keeps opened [file] and offers to add it in chat. Client thread. */
+    private fun offer(path: Path, file: Opened) {
+        val player = Minecraft.getInstance().player ?: return
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
         opened[id] = file
         while (opened.size > KEEP_OPENED) opened.remove(opened.keys.first())
@@ -408,12 +439,20 @@ object SharedTerrain {
             input.seek(entry.offset)
             input.readFully(bytes)
         }
+        return regionOf(bytes, entry.regionX, entry.regionZ)
+    }
+
+    /**
+     * Region ([regionX], [regionZ]) of one packed batch, as a file's entry or a friend's region from
+     * the group's worker holds it; any chunk outside that region is left out. Throws if it cannot be read. Any thread.
+     */
+    fun regionOf(bytes: ByteArray, regionX: Int, regionZ: Int): Region {
         val regions = HashMap<Pair<Int, Int>, Region>()
         ShareFormat.open(bytes, MAX_UNPACKED, MAX_FILE_SIDE) { batch ->
             if (batch.format != ShareFormat.TERRAIN) error("not terrain")
             readBatch(batch.input, batch.count, regions)
         }
-        return regions[entry.regionX to entry.regionZ] ?: Region(entry.regionX, entry.regionZ)
+        return regions[regionX to regionZ] ?: Region(regionX, regionZ)
     }
 
     /** Reads an opened [ShareFormat.TERRAIN] batch into [into], by region. */

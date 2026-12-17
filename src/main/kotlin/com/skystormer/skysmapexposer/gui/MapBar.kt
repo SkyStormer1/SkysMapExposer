@@ -476,7 +476,7 @@ object MapBar {
         override fun clickLocal(lx: Double, ly: Double): Click {
             when {
                 ly < ROW -> if (lx >= setLeft) {
-                    Minecraft.getInstance().gui.setScreen(ConfigScreen(screen))
+                    Minecraft.getInstance().gui.setScreen(SettingsScreen.create(screen))
                     return Click.DONE
                 } else if (lx >= refreshLeft) {
                     MapRefresh.press()

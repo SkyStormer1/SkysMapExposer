@@ -226,6 +226,19 @@ object Backups {
         }
     }
 
+    /** [copyAside], unless [into] already holds [region] or its absent note: the first copy is the region as it was before any of this. */
+    fun copyAsideOnce(from: Path, into: Path, region: String) {
+        if (Files.exists(into.resolve(region)) || Files.exists(into.resolve("$region$ABSENT"))) return
+        copyAside(from, into, region)
+    }
+
+    /** Why nothing may be written into a map while a restore or a whole-map copy holds it; null if neither does. */
+    fun busyReason(): String? = when {
+        restoring -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
+        copying -> Ui.text("skysmapexposer.edit.copy_map_being_made")
+        else -> null
+    }
+
     // ---- restoring ----
 
     /** The copies there are, newest first. */

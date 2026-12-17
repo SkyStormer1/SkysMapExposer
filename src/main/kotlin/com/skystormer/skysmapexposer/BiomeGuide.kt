@@ -50,17 +50,30 @@ class BiomeGuide private constructor(
     fun guess(ground: BiomeFeatures.Ground, regionX: Int, regionZ: Int): Guess {
         val originX = regionX * BlueMapPicture.REGION
         val originZ = regionZ * BlueMapPicture.REGION
-        val shares = arrayOfNulls<DoubleArray>(CELLS * CELLS)
-        val features = FloatArray(BiomeFeatures.SIZE)
+        // Each cell described here, where [ground] is read; then voted on by [VOTERS], a row each:
+        // the votes are nearly all the work, and read only what never changes.
+        val d = BiomeFeatures.SIZE
+        val features = FloatArray(CELLS * CELLS * d)
+        val described = java.util.BitSet(CELLS * CELLS)
+        val one = FloatArray(d)
         val scratch = FloatArray(5)
         for (cz in 0 until CELLS) {
             for (cx in 0 until CELLS) {
                 val x = originX + cx * CELL + CELL / 2
                 val z = originZ + cz * CELL + CELL / 2
-                val found = OFFSETS.any { (dx, dz) -> BiomeFeatures.describe(ground, x + dx, z + dz, features, scratch) }
-                if (found) shares[cz * CELLS + cx] = vote(features)
+                if (OFFSETS.none { (dx, dz) -> BiomeFeatures.describe(ground, x + dx, z + dz, one, scratch) }) continue
+                val cell = cz * CELLS + cx
+                one.copyInto(features, cell * d)
+                described.set(cell)
             }
         }
+        val shares = arrayOfNulls<DoubleArray>(CELLS * CELLS)
+        val rows = (0 until CELLS).map { cz ->
+            VOTERS.submit {
+                for (cell in cz * CELLS until (cz + 1) * CELLS) if (described.get(cell)) shares[cell] = vote(features, cell * d)
+            }
+        }
+        rows.forEach { it.get() }
 
         val smoothed = arrayOfNulls<FloatArray>(CELLS * CELLS)
         val top = IntArray(CELLS * CELLS) { -1 }
@@ -137,10 +150,10 @@ class BiomeGuide private constructor(
         return blocks
     }
 
-    /** The biomes of the [K] known blocks nearest [raw] numbers, weighted by nearness, as shares summing to 1. */
-    private fun vote(raw: FloatArray): DoubleArray {
+    /** The biomes of the [K] known blocks nearest the numbers in [raw] from [at], weighted by nearness, as shares summing to 1. */
+    private fun vote(raw: FloatArray, at: Int): DoubleArray {
         val d = BiomeFeatures.SIZE
-        val query = FloatArray(d) { (raw[it] - mean[it]) * scale[it] }
+        val query = FloatArray(d) { (raw[at + it] - mean[it]) * scale[it] }
         val best = IntArray(K)
         val bestDistance = FloatArray(K) { Float.MAX_VALUE }
         val n = labels.size
@@ -237,11 +250,15 @@ class BiomeGuide private constructor(
 
         private val loaded = ConcurrentHashMap<String, Optional<BiomeGuide>>()
 
+        /** Threads for a region's votes: a few, below the game's, so a download never takes the whole computer. */
+        private val VOTERS = java.util.concurrent.Executors.newFixedThreadPool(
+            (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4),
+            daemonThreads("SkysMapExposer biome guesses"),
+        )
+
         /** The guide that came with the mod for [dimensionId], or null if there is none for it. */
         fun forDimension(dimensionId: String): BiomeGuide? = loaded.computeIfAbsent(dimensionId) {
-            // Only the overworld so far; the nether and the end keep their placeholder biome.
-            val file = if (dimensionId == Config.OVERWORLD) "overworld" else null
-            val guide = file?.let { name ->
+            val guide = fileFor(dimensionId)?.let { name ->
                 try {
                     BiomeGuide::class.java.getResourceAsStream("/skysmapexposer/biomes/$name.bin")?.use(::read)
                 } catch (e: Exception) {
@@ -251,6 +268,12 @@ class BiomeGuide private constructor(
             }
             Optional.ofNullable(guide)
         }.orElse(null)
+
+        /** Whether [dimensionId] has a guide, without reading it (the first [forDimension] reads it: a few milliseconds). */
+        fun has(dimensionId: String): Boolean = fileFor(dimensionId) != null
+
+        /** Only the overworld so far; the nether and the end keep their placeholder biome. */
+        private fun fileFor(dimensionId: String): String? = if (dimensionId == Config.OVERWORLD) "overworld" else null
 
         fun read(input: InputStream): BiomeGuide =
             DataInputStream(BufferedInputStream(GZIPInputStream(input))).use { inp ->

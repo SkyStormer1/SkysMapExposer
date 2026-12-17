@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.ClearRules
@@ -206,6 +207,7 @@ object XaeroAdapter : MapAdapter {
         OptionalHook("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
         OptionalHook("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
         OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
+        OptionalHook("xaero.map.file.MapSaveLoad", "writeAway", "friends' chunks for another dimension will wait until you are there"),
     )
 
     private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")
@@ -223,6 +225,8 @@ object XaeroAdapter : MapAdapter {
         MapView.forget()
         MapBackup.leave()
         BiomeHighlight.forget()
+        OverlayBiomes.forget()
+        GroupMapShare.leave()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
@@ -232,6 +236,7 @@ object XaeroAdapter : MapAdapter {
         BlueMapDownload.tick()
         MapBackup.tick()
         TerrainFiles.tick()
+        GroupMapShare.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 

@@ -61,10 +61,35 @@ open class BlockGuesser(
     private val placeholder = placeholderFor(dimensionId, water = false)
     private val waterPlaceholder = placeholderFor(dimensionId, water = true)
 
-    private val candidates: List<Candidate> by lazy { BlockPalette.CANDIDATES.mapNotNull(::candidate) }
+    // The blocks a pixel may become, each coloured as the map draws it: some tens of milliseconds
+    // in all where the map has to work out each block's colour from its texture, so [prepare] can
+    // make them a few at a time; otherwise they are all made when first needed.
+    private val madeCandidates = ArrayList<Candidate>()
+    private val madeLocals = ArrayList<Pair<BlockPalette.Local, Candidate>>()
+    private var made = 0
 
-    private val locals: List<Pair<BlockPalette.Local, Candidate>> by lazy {
-        BlockPalette.LOCALS.mapNotNull { local -> candidate(local.id)?.let { local to it } }
+    private val candidates: List<Candidate> get() = madeCandidates.also { prepare(Long.MAX_VALUE) }
+    private val locals: List<Pair<BlockPalette.Local, Candidate>> get() = madeLocals.also { prepare(Long.MAX_VALUE) }
+
+    /**
+     * Colours the blocks a pixel may become, one at a time until [deadline] ([System.nanoTime]) has
+     * passed; true once all are, and [decide] then has nothing of that left to do. On the thread
+     * that uses this guesser.
+     */
+    fun prepare(deadline: Long): Boolean {
+        val ids = BlockPalette.CANDIDATES
+        val locals = BlockPalette.LOCALS
+        while (made < ids.size + locals.size) {
+            if (made < ids.size) {
+                candidate(ids[made])?.let(madeCandidates::add)
+            } else {
+                val local = locals[made - ids.size]
+                candidate(local.id)?.let { madeLocals.add(local to it) }
+            }
+            made++
+            if (System.nanoTime() > deadline) break
+        }
+        return made >= ids.size + locals.size
     }
 
     private val lookalikes: List<Pair<BlockPalette.Lookalike, BlockState>> by lazy {
@@ -90,8 +115,7 @@ open class BlockGuesser(
      * biome, and the block, or the bed and depth under water. [known] is the biome your map
      * recorded there or the guide's guess, if any.
      */
-    fun decide(colour: Int, height: Int, known: ResourceKey<Biome>?, into: Pixel) {
-        val water = isWater(colour, height)
+    fun decide(colour: Int, height: Int, known: ResourceKey<Biome>?, into: Pixel, water: Boolean = isWater(colour, height)) {
         // Dark greenish water is swamp water only where the biome is known to be a swamp: deep
         // ocean and warm oceans are that colour too, and they are not two blocks deep over mud.
         val murky = water && isMurky(colour, height) && isSwampy(known)

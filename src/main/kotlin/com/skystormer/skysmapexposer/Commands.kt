@@ -92,7 +92,11 @@ object Commands {
                             .suggests { _, builder -> SharedTerrain.list().forEach(builder::suggest); builder.buildFuture() }
                             .executes(::openTerrain)))
                 )
-                .then(ClientCommands.literal("refresh").executes(::refresh))
+                .then(ClientCommands.literal("refresh").executes(::refresh)
+                    .then(ClientCommands.literal("all").executes(::refreshAll))
+                    .then(ClientCommands.literal("cancel").executes {
+                        Ui.reply(it, Ui.text(if (MapPrep.cancelRefresh()) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.refresh_not_running"))
+                    }))
                 .then(
                     // What a clickable position in chat runs ([ChatCoords]).
                     ClientCommands.literal("chatpos").then(ClientCommands.argument("id", IntegerArgumentType.integer(0))
@@ -112,7 +116,13 @@ object Commands {
                 .then(
                     ClientCommands.literal("setup")
                         .executes { SetupPrompt.openSettings(); 1 }
-                        .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) })
+                        .then(ClientCommands.literal("find").then(ClientCommands.argument("offer", StringArgumentType.word())
+                            .executes { Ui.reply(it, SetupPrompt.find(StringArgumentType.getString(it, "offer"))) }))
+                        .then(ClientCommands.literal("link").then(ClientCommands.argument("offer", StringArgumentType.word())
+                            .executes { Ui.reply(it, SetupPrompt.link(StringArgumentType.getString(it, "offer"))) }))
+                        .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) }
+                            .then(ClientCommands.argument("offer", StringArgumentType.word())
+                                .executes { Ui.reply(it, SetupPrompt.decline(StringArgumentType.getString(it, "offer"))) }))
                 )
                 .then(
                     ClientCommands.literal("cavenotice")
@@ -305,8 +315,13 @@ object Commands {
         return Ui.reply(context, if (MapRefresh.press()) Ui.text("skysmapexposer.cmd.downloading_bluemaps_tiles_again") else MapRefresh.tip())
     }
 
+    private fun refreshAll(context: CommandContext<FabricClientCommandSource>): Int {
+        val session = sessionOrSay(context) ?: return 0
+        return Ui.reply(context, MapPrep.start(session, MapMods.adapter?.shownDimension(), refresh = true))
+    }
+
     private fun prepare(context: CommandContext<FabricClientCommandSource>): Int {
         val session = sessionOrSay(context) ?: return 0
-        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.running } ?: MapPrep.start(session, MapMods.adapter?.shownDimension()))
+        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.preparing } ?: MapPrep.start(session, MapMods.adapter?.shownDimension()))
     }
 }

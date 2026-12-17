@@ -84,11 +84,10 @@ object PlayerBeacon : HudElement {
         }
 
         if (!Config.showPlayers) return
-        val session = Session.current ?: return
-        if (session.locks.size == 0) return
-        val map = session.server.markersFor(dimension) ?: return
-        for (player in session.markers.players(map)) {
-            if (!session.locks.isLocked(player.uuid)) continue
+        if (LockedPlayers.count() == 0) return
+        val players = MapSyncPlayers.orBlueMap(Session.current, dimension)
+        for (player in players) {
+            if (!LockedPlayers.isLocked(player.uuid)) continue
             // Their own client's position while the game has them, BlueMap's when it does not.
             val entity = LockedPlayers.loaded(player.uuid)
             if (entity != null && LockedPlayers.inSight(entity)) continue

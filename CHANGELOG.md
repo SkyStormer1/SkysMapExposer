@@ -2,6 +2,59 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.11.0 (unreleased)
+
+**Settings screen**
+- The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
+- Six tabs instead of four: **Map**, **Players & pings**, **Servers**, **Tiles**, **Chat** and **Experimental**, with groups that fold away (Marker sizes, Map bar, Pings, one per server, Far terrain from BlueMap) and a search box.
+- Every setting has its own **Reset**. A box with something wrong in it turns red and holds **Save & Quit** back until it is fixed; **Cancel** asks first if anything was changed.
+- On a small screen or a big GUI scale, the switches, sliders and boxes narrow so they no longer cover the names of their settings.
+- Every server is listed at once, each in its own group, rather than clicked through one at a time.
+- On the screen now, where before they were only in the settings file: the map bar's rows, size and biggest panel size; how far markers show on the minimap; preparing speed; how often tiles on screen are checked and markers read again; video memory for tiles; and the tile cache limit.
+- New settings: **Ping volume**, **Ping length**, and switches for **Clickable positions** in chat, **Progress above the hotbar** and **Ask to set up servers**, with **Ask again** for the servers you turned down.
+- **Ping sound** and the ping key's double press moved from Experimental to the Pings group.
+- **Find maps** no longer runs on its own when a server is shown: press it after typing the BlueMap address. The Map tab's **Reset to defaults** gave way to each setting's own Reset.
+
+**Sky's Map Sync**
+- Map Exposer shares with Sky's Map Sync (Fabric object shares): who BlueMap shows, which dimensions this server's BlueMap maps, and your Xaero map for map sharing: which chunks you have, reading them, and writing friends' chunks only where you never mapped, each region backed up first and in the undo history. A dimension Xaero's map is not on is read and written through Xaero's own reader and saver on its thread.
+- Map Sync's friends are drawn, listed and can be locked on to like BlueMap's players, also on a server with no BlueMap.
+
+**Biomes where you have never been**
+- In the overworld, the biome highlight and the biome under the mouse now work over BlueMap's terrain where you have never been, on Xaero's and JourneyMap's maps: the biomes are guessed from BlueMap's colours, by the same guide as a download, a region at a time in the background as you look (a fraction of a second each), nearest the middle of the map first. Xaero's line under the mouse names such a biome "(guessed)".
+- Guesses fill in only where your map has no biome, explored or guessed by a download. They are kept in this mod's folder for the server, never written into Xaero's or JourneyMap's map, and so never sent by Map Sync or put in a shared map file. The Guess biomes setting (formerly Downloads guess biomes) switches them off along with a download's guesses.
+
+**Faster, smoother**
+- Far terrain from BlueMap (Bobby, Voxy, Distant Horizons) is several times faster and no longer drags the frame rate: the next pieces are downloaded and rebuilt on background threads while the mods take the one before, neighbouring pieces share their 3D tiles instead of reading them again, and rebuilding makes far less garbage. Measured on a 256-block fill (1,081 chunks): 33 s before, 5 s now, with the game at 120 fps throughout instead of dropping to 50.
+- Xaero downloads copy each region aside on a thread of their own, and a map file is opened off the game thread. Their start no longer stalls a frame: the block colours read from Xaero's textures are worked out a few each tick rather than all at once (the first tick of a download: 17–25 ms before, under 9 ms now).
+- JourneyMap downloads from BlueMap take about half the time (20 regions: 10–12 s before, 5–6 s now): guessing the biomes, which was most of the work, is shared among a few background threads, for Xaero's downloads too. A region JourneyMap has open (the one you stand in) is now changed and backed up off the game thread, which used to stall a frame for about 35 ms; the game thread only hands JourneyMap the finished picture, about 2 ms.
+
+**From SkyExit's pull request (live BlueMap updates and more)**
+Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5), which brought everything in this group, reworked here and there to fit this release.
+- BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.
+- **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
+- **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
+- `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it. Preparing the map waits while it runs and carries on afterwards; each has its own Stop.
+- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
+- On joining a server that isn't set up, one line in chat (once a game): **[Find it]** looks for the server's BlueMap, **[Set up]** opens the settings, **[Not this server]** stops the line. Find it tries the links the server sends for the pause menu, ports next to the game port, `map.` and `bluemap.` web addresses and `/map/` paths, then ports 8100 and 8123, and never an address on your own computer or home network unless the server is there too. **[Connect]** saves what it found, maps and all.
+- `/mapexposer setup` opens the settings after chat finishes closing.
+- Players' heads on both maps, Xaero and JourneyMap: BlueMap's image when it has one. Near you a head moves with the game's own position for that player, as fast as the radar, and takes the radar's place, so nobody is drawn twice; further away heads glide between BlueMap's or Map Sync's updates instead of jumping. Players BlueMap and Map Sync don't list keep the radar's icon. **Minimap players** is now on or off (Out of range became All).
+- JourneyMap's minimap keeps showing players in your dimension while the full-screen map shows a different dimension, and follows the separate minimap head size.
+- Player heads are cleared when BlueMap stops publishing the player list or the last update expires.
+- BlueMap live event streams recover when `settings.json` fails transiently, ignore oversized keepalive comment lines without dropping the next tile update, and invalidate cached 3D sea-floor tiles on `lod 0` events.
+- Detailed downloads only stop requesting 3D tiles after consecutive misses when no 3D tiles have been used yet, avoiding false stops across unrendered or ocean gaps.
+- Xaero downloads outside ceiling dimensions skip scanning the map view, preventing spurious Nether-inside log messages in the Overworld.
+- JourneyMap merges preserve BlueMap pixel ownership flags on already-matching tiles, and `TileStore` visible-refresh bounds expire cleanly after the refresh cooldown.
+- **Refresh** and `/mapexposer refresh` download the tiles in view at the current zoom, including when zoomed far out.
+- JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
+- A German translation of the setup line, the update notice and the minimap players setting.
+- GitHub builds pin each action to an exact version, and tagged releases are drafted for review.
+
+**Fixed**
+- A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.
+- A failed read of your map is told to Map Sync as a failure, not as "no chunks there".
+- Fills from friends that Map Sync sums up itself are in the undo history again.
+- "Cover map before" dates are read safely while Map Sync reads your map off the game thread.
+
 ## 1.10.0
 
 **New**

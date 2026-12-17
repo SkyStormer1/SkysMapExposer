@@ -18,6 +18,7 @@ class ServerFieldsTest {
     fun `a bare port goes on the server's first address, without its own port`() {
         assertEquals("http://play.example.com:8100/", ServerFields.withPort("8100", "play.example.com:25565, other.example.com"))
         assertEquals("http://play.example.com:8100/", ServerFields.withPort(" :8100 ", "play.example.com"))
+        assertEquals("http://[2001:db8::1]:8100/", ServerFields.withPort("8100", "[2001:db8::1]:25570"))
     }
 
     @Test
@@ -37,16 +38,17 @@ class ServerFieldsTest {
     }
 
     @Test
+    fun `standard dimension ids take precedence over additional maps of the same dimension`() {
+        val maps = listOf("nether_roof" to "Nether roof", "world_nether" to "Nether", "end_city" to "End city", "world_DIM1" to "Outer Isles")
+        assertEquals("world_nether", ServerFields.guessMap(Config.NETHER, maps))
+        assertEquals("world_DIM1", ServerFields.guessMap(Config.END, maps))
+    }
+
+    @Test
     fun `the overworld falls back to the first map that is neither of the others, and a missing one is null`() {
         val maps = listOf("nether-roof" to "Nether", "survival" to "Survival", "end" to "End")
         assertEquals("survival", ServerFields.guessMap(Config.OVERWORLD, maps))
         // "Endless" is not the End: only "end" as a word counts.
         assertNull(ServerFields.guessMap(Config.END, listOf("endless" to "Endless plains")))
-    }
-
-    @Test
-    fun `whole days show without a decimal point`() {
-        assertEquals("7", ServerFields.formatDays(7.0))
-        assertEquals("0.5", ServerFields.formatDays(0.5))
     }
 }

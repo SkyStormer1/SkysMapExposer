@@ -21,7 +21,8 @@ import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * Everyone BlueMap can see on this server, like Xaero's waypoint list: search by name, your
+ * Everyone BlueMap can see on this server, and friends from Sky's Map Sync where BlueMap shows no
+ * one, like Xaero's waypoint list: search by name, your
  * dimension or all of them, jump the world map to someone, trust them for pings, and lock on to them.
  *
  * Opened from the Players button on the world map, its right-click menu, the settings screen, or
@@ -30,7 +31,7 @@ import kotlin.math.hypot
  */
 class PlayerListScreen(private val parent: Screen?) : Screen(Component.translatable("skysmapexposer.screen.players")) {
 
-    /** One player, and the dimension of the BlueMap map they were found on. */
+    /** One player, and the dimension they were found in. */
     private class Row(val dimension: String, val player: Markers.Player)
 
     private val pages = Pages()
@@ -105,7 +106,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
             .bounds(left + (quarter + GAP) * 2, y, quarter, ROW).build())
         unlockAll = addRenderableWidget(
             Button.builder(Component.translatable("skysmapexposer.screen.unlock_all")) {
-                Session.current?.locks?.clear()
+                LockedPlayers.locks.clear()
                 Ui.say(Ui.text("skysmapexposer.screen.unlocked_everyone"))
                 refreshRows(force = true)
             }.bounds(left + (quarter + GAP) * 3, y, listWidth - (quarter + GAP) * 3, ROW)
@@ -130,15 +131,15 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /** The players this list shows: matching the search, in the chosen dimensions, nearest first. */
     private fun players(): List<Row> {
-        val session = Session.current ?: return emptyList()
+        val session = Session.current
         val here = myDimension()
         val me = minecraft.player?.uuid
         val words = query.trim().lowercase()
-        val dimensions = if (allDimensions) session.server.maps.keys else setOfNotNull(here)
+        val dimensions = if (allDimensions) (session?.server?.maps?.keys.orEmpty() + setOfNotNull(here)) else setOfNotNull(here)
         val found = ArrayList<Row>()
         for (dimension in dimensions) {
-            val map = session.server.markersFor(dimension) ?: continue
-            for (player in session.markers.players(map)) {
+            val players = com.skystormer.skysmapexposer.MapSyncPlayers.orBlueMap(session, dimension)
+            for (player in players) {
                 if (player.uuid == me) continue
                 if (words.isNotEmpty() && !player.label.lowercase().contains(words)) continue
                 found.add(Row(dimension, player))

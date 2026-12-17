@@ -1,0 +1,28 @@
+# Single player with no server set up for it: one setting changed (Clickable positions, on the Chat
+# tab) must leave Save pressable, not held back by a "singleplayer" server entry with no BlueMap.
+# 1280 x 800 at GUI scale 2, as settings-save.txt. Run with SME_AUTOTEST set to this file's full path.
+wait 2
+window 1280 800
+guiscale 2
+join clothtest
+waitworld
+wait 3
+settings
+wait 1
+press Chat
+wait 1
+moveto 1017 235
+button left down
+button left up
+wait 1
+widgets
+press Servers
+wait 1
+screenshot
+press Cancel
+wait 1
+close
+wait 1
+leave
+waittitle
+quit

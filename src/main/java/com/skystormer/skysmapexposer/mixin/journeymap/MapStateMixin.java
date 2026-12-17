@@ -3,8 +3,11 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension;
+import journeymap.client.model.entity.EntityDTO;
 import journeymap.client.properties.InGameMapProperties;
+import journeymap.client.render.draw.DrawStep;
 import journeymap.client.render.draw.RadarDrawStepFactory;
 import journeymap.client.render.draw.WaypointDrawStepFactory;
 import journeymap.client.render.map.Renderer;
@@ -12,6 +15,7 @@ import journeymap.client.ui.fullscreen.Fullscreen;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
@@ -59,13 +63,26 @@ public abstract class MapStateMixin {
         }
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     @WrapOperation(
         method = "generateDrawSteps",
         at = @At(value = "INVOKE", target = "Ljourneymap/client/render/draw/RadarDrawStepFactory;prepareSteps(Ljava/util/List;Ljourneymap/client/render/map/Renderer;Ljourneymap/client/properties/InGameMapProperties;)Ljava/util/List;")
     )
-    private List skysmapexposer$radarOnlyAtHome(RadarDrawStepFactory factory, List entities, Renderer renderer, InGameMapProperties properties, Operation<List> original) {
-        if ((Object) this == Fullscreen.state() && JourneyMapDimension.showingOther()) return new ArrayList();
-        return original.call(factory, entities, renderer, properties);
+    private List<DrawStep> skysmapexposer$radarOnlyAtHome(
+        RadarDrawStepFactory factory, List<EntityDTO> entities, Renderer renderer,
+        InGameMapProperties properties, Operation<List<DrawStep>> original
+    ) {
+        boolean fullscreen = (Object) this == Fullscreen.state();
+        if (fullscreen && JourneyMapDimension.showingOther()) return new ArrayList<>();
+        Minecraft client = Minecraft.getInstance();
+        // One icon per player: those this mod draws a head for are left off JourneyMap's radar.
+        List<EntityDTO> remaining = null;
+        for (int i = 0; i < entities.size(); i++) {
+            var entity = entities.get(i).getEntityRef().get();
+            boolean drawn = entity instanceof Player && entity != client.player
+                && JourneyMapAdapter.drawsPlayer(client, !fullscreen, entity.getUUID());
+            if (drawn && remaining == null) remaining = new ArrayList<>(entities.subList(0, i));
+            else if (!drawn && remaining != null) remaining.add(entities.get(i));
+        }
+        return original.call(factory, remaining != null ? remaining : entities, renderer, properties);
     }
 }

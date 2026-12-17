@@ -30,7 +30,7 @@ object MapBackup {
     /** What [keep] came to. */
     sealed interface Kept {
         object Yes : Kept
-        /** Xaero is saving the region first; ask again on a later tick. */
+        /** Xaero is saving the region first, or the copy is still being made; ask again on a later tick. */
         object Wait : Kept
         class No(val why: String) : Kept
     }
@@ -46,18 +46,38 @@ object MapBackup {
         val file = regionFile(x, z)
         val id = "${origin.folder}|$file"
         if (id in kept) return Kept.Yes
+        // The copy itself is made on a thread of its own (a disk that is slow or busy must not
+        // hold up a frame); until it is done the region waits, so nothing is written before it.
+        copying[id]?.let { copy ->
+            if (!copy.isDone) return Kept.Wait
+            copying.remove(id)
+            val result = try { copy.get() } catch (e: Exception) { Kept.No(com.skystormer.skysmapexposer.SkippedRegions.whyNotCopied(e)) }
+            if (result === Kept.Yes) kept.add(id)
+            return result
+        }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         return try {
             val into = Backups.batchFolder(label, origin) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
             if (!current) Backups.noteUnsaved(origin, label, file)
-            Backups.copyAside(origin.folder, into, file)
-            kept.add(id)
-            Kept.Yes
+            copying[id] = COPIER.submit<Kept> {
+                try {
+                    Backups.copyAside(origin.folder, into, file)
+                    Kept.Yes
+                } catch (e: Throwable) {
+                    Log.error("Could not copy region ${x}_$z before writing to it", e)
+                    Kept.No(com.skystormer.skysmapexposer.SkippedRegions.whyNotCopied(e))
+                }
+            }
+            Kept.Wait
         } catch (e: Throwable) {
             Log.error("Could not copy region ${x}_$z before writing to it", e)
             Kept.No(com.skystormer.skysmapexposer.SkippedRegions.whyNotCopied(e))
         }
     }
+
+    /** Copies under way, by region; client thread only. */
+    private val copying = HashMap<String, java.util.concurrent.Future<Kept>>()
+    private val COPIER = java.util.concurrent.Executors.newSingleThreadExecutor(com.skystormer.skysmapexposer.daemonThreads("SkysMapExposer region copies"))
 
     /** Regions copied in this batch, as [keep] has seen them; cleared with the batch ([forget]). */
     private val kept = HashSet<String>()
@@ -269,6 +289,7 @@ object MapBackup {
     fun forget() {
         Backups.forget()
         kept.clear()
+        copying.clear()
         saveAsked.clear()
     }
 
@@ -283,4 +304,7 @@ object MapBackup {
 
     /** `0_-2.zip` for region 0, -2 — the name Xaero uses. */
     fun regionFile(x: Int, z: Int): String = "${x}_$z.zip"
+
+    /** Matches a [regionFile] name; its groups are the region's x and z. */
+    val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
 }

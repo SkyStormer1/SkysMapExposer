@@ -10,7 +10,6 @@ import net.fabricmc.loader.api.FabricLoader
 import kotlin.properties.PropertyDelegateProvider
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
-import kotlin.reflect.KProperty0
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -20,10 +19,10 @@ import java.util.UUID
 
 /**
  * `config/skysmapexposer.json`: which servers have a BlueMap, where, and when your own map counts as
- * out of date. Edited in game through the settings screen.
+ * out of date. Edited in game through the settings screen ([gui.SettingsScreen]).
  *
- * Read and written by hand with Gson, which Minecraft already ships, rather than through a config
- * library the mod would then depend on.
+ * The screen is built with Cloth Config, but the file is read and written here by hand with Gson,
+ * one setting at a time, so a typo in it costs only that setting rather than the whole file.
  */
 object Config {
 
@@ -59,11 +58,11 @@ object Config {
     private fun double(default: Double, max: Double = Double.MAX_VALUE) = setting(default, { it.asDouble.coerceAtMost(max) }, ::JsonPrimitive)
     private fun string(default: String) = setting(default, { it.asString }, ::JsonPrimitive)
 
-    private fun settingOf(property: KProperty<*>): Setting<*> = settings.first { it.key == property.name }
+    private fun settingOf(name: String): Setting<*> = settings.firstOrNull { it.key == name } ?: error("No setting called $name")
 
     /**
-     * A copy of the settings to change at leisure, as the settings screen does, by property
-     * (`edits[Config::pings] = false`). [apply] puts into effect only what was changed here, so a
+     * A copy of the settings to change at leisure, as the settings screen does, by name
+     * (`edits["pings"] = false`). [apply] puts into effect only what was changed here, so a
      * setting changed elsewhere meanwhile is not put back.
      */
     class Edits internal constructor() {
@@ -71,20 +70,20 @@ object Config {
         private val values = HashMap(before)
 
         @Suppress("UNCHECKED_CAST")
-        operator fun <T> get(property: KProperty0<T>): T = values[settingOf(property)] as T
-        operator fun <T> set(property: KProperty0<T>, value: T) { values[settingOf(property)] = value }
+        operator fun <T> get(name: String): T = values[settingOf(name)] as T
+        operator fun <T> set(name: String, value: T) { values[settingOf(name)] = value }
         @Suppress("UNCHECKED_CAST")
-        fun <T> default(property: KProperty0<T>): T = settingOf(property).default as T
-        fun reset(vararg properties: KProperty0<*>) = properties.forEach { values[settingOf(it)] = settingOf(it).default }
+        fun <T> default(name: String): T = settingOf(name).default as T
         fun apply() = values.forEach { (setting, value) -> if (value != before[setting]) setting.take(value) }
-        /** Equal for two copies holding the same values. */
-        override fun toString() = values.entries.associate { it.key.key to it.value }.toSortedMap().toString()
     }
 
     fun edits() = Edits()
 
     /** Whether BlueMap's terrain is drawn at all. Chunk visits are recorded either way. */
     var enabled by bool(true)
+
+    /** Draw the BlueMap overlay even where your own map was recently explored. */
+    var preferBlueMapTerrain by bool(false)
 
     /** Whether BlueMap's markers (shops, banners, spawn…) are shown on the world map and minimap. */
     var showMarkers by bool(true)
@@ -108,10 +107,23 @@ object Config {
     var matchWaypointsToDimension by bool(true)
 
     /**
-     * Whether a download guesses the biome of blocks you have never mapped from BlueMap's colours
-     * ([BiomeGuide]), rather than writing a placeholder. Overworld only for now.
+     * Whether the biome of blocks you have never mapped is guessed from BlueMap's colours
+     * ([BiomeGuide]): by a download, rather than writing a placeholder, and for the BlueMap overlay's
+     * biome highlight and line under the mouse ([OverlayBiomes]). Overworld only for now.
      */
     var guessBiomes by bool(true)
+
+    /** Which BlueMap data is used for permanent downloads into a map mod's own files. */
+    var downloadQuality by setting(DownloadQuality.STANDARD,
+        { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+
+    enum class DownloadQuality(private val key: String) {
+        STANDARD("skysmapexposer.settings.download_quality_standard"),
+        DETAILED("skysmapexposer.settings.download_quality_detailed"),
+        ;
+
+        val label: String get() = Ui.text(key)
+    }
 
     /**
      * Whether the world map shows, under Xaero's readout of the block under the mouse, that
@@ -127,20 +139,14 @@ object Config {
     var otherDimensionArrow by bool(true)
 
     /** Which of those players the minimap shows. */
-    var minimapPlayers by setting(MinimapPlayers.FAR_ONLY, { element -> MinimapPlayers.entries.first { it.name == element.asString } }, { JsonPrimitive(it.name) })
+    var minimapPlayers by setting(MinimapPlayers.ALWAYS, { element ->
+        val saved = element.asString
+        if (saved == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(saved)
+    }, { JsonPrimitive(it.name) })
 
-    /**
-     * What the minimap does with BlueMap's players.
-     *
-     * The point of showing them there at all is that BlueMap knows where everyone is, so a zoomed
-     * out minimap can keep showing someone after they leave your render distance — which is when
-     * Xaero's own radar loses them. Near you the two would draw the same player twice, so
-     * [FAR_ONLY] leaves the ones your game has loaded to the radar. Turn that off with [ALWAYS] if
-     * you have Xaero's player radar switched off.
-     */
+    /** Whether the minimap mirrors BlueMap's players. */
     enum class MinimapPlayers(private val key: String) {
         OFF("skysmapexposer.settings.minimap_players_off"),
-        FAR_ONLY("skysmapexposer.settings.minimap_players_far"),
         ALWAYS("skysmapexposer.settings.minimap_players_all"),
         ;
 
@@ -230,6 +236,12 @@ object Config {
      */
     var pingDoublePressNear by bool(true)
 
+    /** How many times a ping's beam flashes before it goes, each flash [PlayerPings.FLASH_MILLIS] long. */
+    var pingFlashes by int(5, 1, 20)
+
+    /** How loud a ping's bell is, in percent. */
+    var pingVolume by int(100, 0, 100)
+
     /** The players whose pings you take and who get yours, by server address as [normalise] writes it. */
     val trusted: MutableMap<String, MutableSet<UUID>> = HashMap()
 
@@ -268,6 +280,18 @@ object Config {
 
     /** Whether chat says, once a visit, why BlueMap's terrain is missing while the full-screen map shows caves ([CaveNotice]). */
     var caveNotice by bool(true)
+
+    /** Whether positions written in chat can be clicked to see them on Xaero's map, or saved ([ChatCoords]). */
+    var chatPositions by bool(true)
+
+    /** Whether joining a server not set up yet says so in chat, with a button to set it up ([SetupPrompt]). */
+    var setupPrompt by bool(true)
+
+    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.sayProgress]). */
+    var progressLines by bool(true)
+
+    /** Whether Map Exposer asks GitHub, once a game launch, if there is a newer release ([UpdateChecker]). */
+    var updateCheck by bool(true)
 
     /** None until you add one in the settings screen. */
     var servers: List<Server> = emptyList()
@@ -358,7 +382,7 @@ object Config {
             }
             for (setting in settings) read(setting.key, setting::load)
             // Before it had its own setting, the minimap used the world map's.
-            if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf(::minimapHeadScale)::load)
+            if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf("minimapHeadScale")::load)
             read("trusted") { readPlayers(it, trusted) }
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }
@@ -438,11 +462,17 @@ object Config {
     fun takeLoadProblem(): String? = loadProblem.also { loadProblem = null }
 
     fun save() {
-        if (saveBlocked) return
-        try {
+        trySave()
+    }
+
+    internal fun trySave(): Boolean {
+        if (saveBlocked) return false
+        return try {
             SafeFiles.writeString(file, GSON.toJson(toJson()))
+            true
         } catch (e: Exception) {
             Log.error("Could not write $file", e)
+            false
         }
     }
 

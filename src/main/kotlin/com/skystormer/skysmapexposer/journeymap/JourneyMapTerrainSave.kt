@@ -87,7 +87,7 @@ internal object JourneyMapTerrainSave {
      */
     private fun oldChunks(dimension: String, regions: List<Pair<Int, Int>>): LongOpenHashSet? {
         val day = JourneyMapFiles.dayFolder(dimension) ?: return null
-        val age = MapAge.of(dimension) { x, z -> JourneyMapFiles.regionFile(day, x, z) } ?: return null
+        val age = JourneyMapFiles.age(dimension, day) ?: return null
         val old = LongOpenHashSet()
         for ((rx, rz) in regions) {
             if (!age.mayHoldOld(rx, rz)) continue

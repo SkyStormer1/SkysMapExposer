@@ -27,45 +27,37 @@ class SettingsAndScheduleTest {
     private fun entry(addresses: String, url: String, cover: String = "") =
         SettingsCheck.Entry(addresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }, url, cover)
 
-    @Test
-    fun `settings with nothing wrong save`() {
-        assertNull(SettingsCheck.check("7", listOf(entry("play.example.net", "https://map.example.net/", "2026-10-20 14:00")), ::parse))
-        assertNull(SettingsCheck.check("0.5", emptyList(), ::parse))
-        assertNull(SettingsCheck.check(" 0 ", listOf(entry("a.net, b.net", "https://map/")), ::parse))
-    }
+    private fun problem(entry: SettingsCheck.Entry) = SettingsCheck.problemIn(entry, ::parse)
 
     @Test
-    fun `a mistyped or negative Replace after stops saving`() {
-        for (bad in listOf("", "seven", "-1", "NaN", "Infinity")) {
-            val problem = SettingsCheck.check(bad, emptyList(), ::parse)
-            assertEquals(SettingsCheck.Field.STALE, problem?.field, "'$bad' was accepted")
-        }
+    fun `server entries with nothing wrong save`() {
+        assertNull(problem(entry("play.example.net", "https://map.example.net/", "2026-10-20 14:00")))
+        assertNull(problem(entry("a.net, b.net", "https://map/")))
     }
 
     @Test
     fun `a server missing its BlueMap address or its own address stops saving and says which`() {
-        val noUrl = SettingsCheck.check("7", listOf(entry("ok.net", "https://map/"), entry("play.example.net", "  ")), ::parse)!!
-        assertEquals(SettingsCheck.Field.URL, noUrl.field)
-        assertEquals(1, noUrl.server)
-        assertEquals("play.example.net has no BlueMap address", noUrl.message)
+        val (field, message) = problem(entry("play.example.net", "  "))!!
+        assertEquals(SettingsCheck.Field.URL, field)
+        assertEquals("play.example.net has no BlueMap address", message)
 
-        val noAddress = SettingsCheck.check("7", listOf(entry("", "https://map.example.net/")), ::parse)!!
-        assertEquals(SettingsCheck.Field.ADDRESS, noAddress.field)
-        assertTrue("https://map.example.net/" in noAddress.message)
+        val (addressField, addressMessage) = problem(entry("", "https://map.example.net/"))!!
+        assertEquals(SettingsCheck.Field.ADDRESS, addressField)
+        assertTrue("https://map.example.net/" in addressMessage)
     }
 
     @Test
     fun `an empty new server entry is simply left out`() {
-        assertNull(SettingsCheck.check("7", listOf(entry("ok.net", "https://map/"), entry("", "   ")), ::parse))
+        assertNull(problem(entry("", "   ")))
     }
 
     @Test
     fun `a mistyped season date stops saving`() {
-        val problem = SettingsCheck.check("7", listOf(entry("play.example.net", "https://map/", "20/10/2026")), ::parse)!!
-        assertEquals(SettingsCheck.Field.COVER, problem.field)
-        assertEquals("play.example.net: the season date must look like 2026-10-20 14:00", problem.message)
+        val (field, message) = problem(entry("play.example.net", "https://map/", "20/10/2026"))!!
+        assertEquals(SettingsCheck.Field.COVER, field)
+        assertEquals("play.example.net: the season date must look like 2026-10-20 14:00", message)
         // Blank means never: fine.
-        assertNull(SettingsCheck.check("7", listOf(entry("play.example.net", "https://map/", "  ")), ::parse))
+        assertNull(problem(entry("play.example.net", "https://map/", "  ")))
     }
 
     @Test
@@ -314,6 +306,6 @@ class SettingsAndScheduleTest {
         assertTrue(clean("http:// spaced name/").problem != null)
         assertTrue(clean("http://").problem != null)
         val entry = SettingsCheck.Entry(listOf("play.example.com"), "ftp://x/", "")
-        assertEquals(SettingsCheck.Field.URL, SettingsCheck.check("7", listOf(entry), ::parse)?.field)
+        assertEquals(SettingsCheck.Field.URL, problem(entry)?.first)
     }
 }

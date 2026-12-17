@@ -37,8 +37,17 @@ interface FillTarget {
     /** Whether this chunk should be built for this mod: never over real data. Called off the client thread. */
     fun wants(pos: ChunkPos): Boolean
 
-    /** Hands one chunk over. Called off the client thread. */
-    fun accept(chunk: BuiltChunk)
+    /** Of [positions], the ones [wants] says yes to; a mod may ask about them all at once. Called off the client thread. */
+    fun wanted(positions: List<ChunkPos>): Set<ChunkPos> = positions.filterTo(HashSet()) { wants(it) }
+
+    /**
+     * The work on a chunk that needs nothing of the mod's (turning it into the mod's own form), done
+     * on a rebuilding thread, several at once, before [accept]. Must not touch the mod itself.
+     */
+    fun prepare(chunk: BuiltChunk): Any? = null
+
+    /** Hands one chunk over, with what [prepare] made of it. Called off the client thread, one chunk at a time. */
+    fun accept(chunk: BuiltChunk, prepared: Any?)
 
     /** Whether the mod is still working through what it was given, so the fill should wait. */
     fun busy(): Boolean = false
@@ -88,10 +97,17 @@ class BobbyTarget private constructor(
     override val name = "Bobby"
     private var lastReload = 0L
 
-    override fun wants(pos: ChunkPos): Boolean =
-        storage.loadTag(pos).get(30, TimeUnit.SECONDS).isEmpty
+    override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
-    override fun accept(chunk: BuiltChunk) = storage.save(chunk.pos, tag(chunk))
+    /** Every chunk's saved copy asked for at once: Bobby reads them on its own thread. */
+    override fun wanted(positions: List<ChunkPos>): Set<ChunkPos> {
+        val asked = positions.map { it to storage.loadTag(it) }
+        return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).isEmpty }.mapTo(HashSet()) { it.first }
+    }
+
+    override fun prepare(chunk: BuiltChunk): Any = tag(chunk)
+
+    override fun accept(chunk: BuiltChunk, prepared: Any?) = storage.save(chunk.pos, prepared as CompoundTag)
 
     override fun afterBatch() {
         // Shows what was just written, near you, without waiting for you to move.
@@ -177,7 +193,7 @@ class VoxyTarget private constructor(
         return true
     }
 
-    override fun accept(chunk: BuiltChunk) {
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
         for (i in chunk.sections.indices) {
             val section = chunk.sections[i]
             if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue
@@ -225,10 +241,14 @@ class DhTarget private constructor(
         return true
     }
 
-    override fun accept(chunk: BuiltChunk) {
+    /** DH keeps the chunk it is given, so it gets its own copy of the sections, made on a rebuilding thread. */
+    override fun prepare(chunk: BuiltChunk): Any {
         val sections = Array(chunk.sections.size) { chunk.sections[it].copy() }
-        val levelChunk = LevelChunk(level, chunk.pos, UpgradeData.EMPTY, LevelChunkTicks(), LevelChunkTicks(), 0L, sections, null, null)
-        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(levelChunk, level))
+        return LevelChunk(level, chunk.pos, UpgradeData.EMPTY, LevelChunkTicks(), LevelChunkTicks(), 0L, sections, null, null)
+    }
+
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
+        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(prepared as LevelChunk, level))
         if (!result.success) throw IllegalStateException(result.message)
     }
 

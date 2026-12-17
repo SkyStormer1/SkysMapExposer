@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.brigadier.arguments.StringArgumentType
@@ -10,6 +11,8 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapBorder
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.MapPins
 import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
@@ -144,24 +147,31 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapBiomes.forget()
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
+        OverlayBiomes.forget()
         JourneyMapMinimap.forget()
         JourneyMapMenus.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
         val api = api ?: return
-        if (client.level == null) return
+        val level = client.level ?: return
         if (tidyAfter != 0L && System.currentTimeMillis() >= tidyAfter) {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
         JourneyMapMenus.tick(client)
         JourneyMapEdits.tick()
-        JourneyMapPins.tick(api, shownDimension())
+        JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
         JourneyMapBiomes.tick(api)
         JourneyMapOtherMaps.tick(api)
     }
+
+    /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
+    @JvmStatic
+    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: java.util.UUID): Boolean =
+        api != null && MapMods.adapter === this &&
+            MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
 
     override val regionExtension get() = ".png"
 

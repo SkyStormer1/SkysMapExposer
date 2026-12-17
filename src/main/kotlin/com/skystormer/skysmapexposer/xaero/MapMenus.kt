@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.ClearRules
 import com.skystormer.skysmapexposer.WaypointRules
 import com.skystormer.skysmapexposer.Ui
@@ -15,9 +16,7 @@ import com.skystormer.skysmapexposer.gui.ShareScreen
 import com.skystormer.skysmapexposer.mixin.menu.RightClickOptionAccess
 import com.skystormer.skysmapexposer.gui.WaypointShareScreen
 import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.screens.ConfirmScreen
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
@@ -154,24 +153,9 @@ object MapMenus {
             Component.translatable("skysmapexposer.menu.save_terrain_tip", what),
         )
         return MenuTooltips.Option(Ui.text("skysmapexposer.menu.save_terrain_file_item"), target, tooltip) { parent ->
-            startSave(parent, if (dragged) ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom) else null)
+            val area = if (dragged) ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom) else null
+            SharedTerrain.confirmSave(parent, TerrainFiles::tell) { confirmed -> TerrainFiles.save(area, confirmed) }
         }
-    }
-
-    /** Starts a save of [area] (null: the whole map); a big one asks first, then comes back to the map ([parent]). */
-    private fun startSave(parent: Screen, area: ShareFormat.Area?) {
-        val answer = TerrainFiles.save(area, confirmed = false)
-        if (!answer.confirm) return TerrainFiles.tell(answer.text)
-        Ui.open(ConfirmScreen(
-            { yes ->
-                Ui.open(parent)
-                TerrainFiles.tell(if (yes) TerrainFiles.save(area, confirmed = true).text else Ui.text("skysmapexposer.menu.not_saved"))
-            },
-            Component.translatable("skysmapexposer.menu.save_this_much"),
-            Component.literal(answer.text),
-            Component.translatable("skysmapexposer.menu.save_item"),
-            CommonComponents.GUI_CANCEL,
-        ))
     }
 
     /** "Share waypoints…": pick some of the waypoints of the dimension you are in, then who gets them. */

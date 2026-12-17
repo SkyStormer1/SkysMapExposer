@@ -60,7 +60,7 @@ object ChatCoords {
      */
     @JvmStatic
     fun decorate(message: Component): Component {
-        if (MapMods.journeyMap || !MapMods.xaeroWorldMap) return message
+        if (!Config.chatPositions || MapMods.journeyMap || !MapMods.xaeroWorldMap) return message
         return try {
             decorated(message) ?: message
         } catch (e: Throwable) {

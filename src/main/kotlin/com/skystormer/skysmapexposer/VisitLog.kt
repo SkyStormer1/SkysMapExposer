@@ -12,25 +12,51 @@ import java.util.concurrent.Executor
  * keep that date itself, so this does, from the moment the mod is installed; anything older falls
  * back to the date on Xaero's region file (see [RegionAges]).
  *
- * Only touched from the client thread, which is also the thread the map screen draws on.
+ * Written on the client thread; also read off it (Map Sync's readers, through [MapAge]), so every
+ * use is under this object's lock, which the client thread almost always has to itself.
  */
 class VisitLog(private val folder: Path, private val io: Executor) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val changed = HashSet<String>()
 
+    @Synchronized
     fun record(dimension: String, chunkX: Int, chunkZ: Int, minute: Int) {
         val visits = visitsIn(dimension)
         if (visits.put(chunkKey(chunkX, chunkZ), minute) != minute) changed.add(dimension)
     }
 
     /** The minute the chunk was last loaded, or 0 if this mod has never seen it. */
+    @Synchronized
     fun lastSeen(dimension: String, chunkX: Int, chunkZ: Int): Int =
         visitsIn(dimension).get(chunkKey(chunkX, chunkZ))
 
+    @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size
 
+    /**
+     * The chunks of [dimension] you loaded yourself, by region (`chunkKey(regionX, regionZ)`): 16
+     * longs of bits (chunk `z * 32 + x` within the region), then the newest minute in it. For Sky's
+     * Map Sync ([com.skystormer.skysmapexposer.xaero.GroupMapShare]).
+     */
+    @Synchronized
+    fun regions(dimension: String): Map<Long, LongArray> {
+        val out = HashMap<Long, LongArray>()
+        val entries = visitsIn(dimension).long2IntEntrySet().fastIterator()
+        while (entries.hasNext()) {
+            val e = entries.next()
+            val cx = e.longKey.toInt()
+            val cz = (e.longKey shr 32).toInt()
+            val bits = out.getOrPut(chunkKey(cx shr 5, cz shr 5)) { LongArray(17) }
+            val i = (cz and 31) * 32 + (cx and 31)
+            bits[i shr 6] = bits[i shr 6] or (1L shl (i and 63))
+            if (e.intValue > bits[16]) bits[16] = e.intValue.toLong()
+        }
+        return out
+    }
+
     /** Writes every dimension that has changed, off the client thread. */
+    @Synchronized
     fun save() {
         for (dimension in changed) {
             val copy = Long2IntOpenHashMap(visitsIn(dimension))

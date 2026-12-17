@@ -44,7 +44,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     ) : Pin(label, x, y, z)
 
     /** A player BlueMap reports in this map's dimension. */
-    class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double) : Pin(label, x, y, z)
+    class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val map: String? = null) : Pin(label, x, y, z)
 
     /** A spot a trusted player pinged ([PlayerPings]): their face under a flashing beam. */
     class Ping(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val startedAt: Long) : Pin(label, x, y, z) {
@@ -63,9 +63,12 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     private val byMap = ConcurrentHashMap<String, Snapshot>()
     private val askedAt = HashMap<String, Long>()
-    private val playersByMap = ConcurrentHashMap<String, List<Player>>()
+    private class PlayerSnapshot(val players: List<Player>, val readAt: Long = System.nanoTime())
+    private val playersByMap = ConcurrentHashMap<String, PlayerSnapshot>()
     private val playersAskedAt = HashMap<String, Long>()
+    private val playerRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val icons = ConcurrentHashMap<String, IconSlot>()
+    private val playerIcons = ConcurrentHashMap<Pair<String, UUID>, IconSlot>()
 
     @Volatile
     private var closed = false
@@ -77,7 +80,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         /** Where the texture is registered, so other maps (JourneyMap) can draw the same one. */
         var location: Identifier? = null
         @Volatile
-        var failed = false
+        var retryAt = Long.MAX_VALUE
         var width = 0
         var height = 0
     }
@@ -100,17 +103,30 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     fun players(map: String): List<Player> {
         val now = System.currentTimeMillis()
         val asked = playersAskedAt[map]
-        if (asked == null || now - asked > PLAYER_REFRESH_MS) {
+        if ((asked == null || now - asked > PLAYER_REFRESH_MS) && playerRequests.add(map)) {
             playersAskedAt[map] = now
-            workers.execute { readPlayers(map) }
+            workers.execute {
+                try {
+                    readPlayers(map)
+                } finally {
+                    playerRequests.remove(map)
+                }
+            }
         }
-        return playersByMap[map] ?: emptyList()
+        return playersByMap[map]?.takeIf { System.nanoTime() - it.readAt < PLAYER_EXPIRY_NS }?.players.orEmpty()
+    }
+
+    /** [players], or null if they were not read in the last [within] ms. Client thread. */
+    fun freshPlayers(map: String, within: Long): List<Player>? {
+        players(map) // asks BlueMap again when it is due
+        val snapshot = playersByMap[map] ?: return null
+        return snapshot.players.takeIf { (System.nanoTime() - snapshot.readAt) / 1_000_000 <= within }
     }
 
     private fun readPlayers(map: String) {
         try {
-            val json = blueMap.players(map) ?: return
-            val players = json.getAsJsonArray("players")?.take(MAX_POINTS)?.mapNotNull { element ->
+            val json = blueMap.players(map)
+            val players = json?.getAsJsonArray("players")?.asSequence()?.take(MAX_POINTS)?.mapNotNull { element ->
                 // One entry the server got wrong costs only that player.
                 try {
                     val player = element.asJsonObject
@@ -127,12 +143,13 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                         x = x,
                         y = y,
                         z = z,
+                        map = map,
                     )
                 } catch (e: RuntimeException) {
                     null
                 }
-            } ?: emptyList()
-            playersByMap[map] = players
+            }?.distinctBy(Player::uuid)?.toList().orEmpty()
+            playersByMap[map] = PlayerSnapshot(players)
         } catch (e: Exception) {
             // Asked every couple of seconds, so said once per map; the last players known stay. Not on
             // leaving, when the session's threads are stopped part way through a reply.
@@ -150,7 +167,11 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         val slot = icons.getOrPut(path) {
             IconSlot().also { slot -> workers.execute { loadIcon(path, slot) } }
         }
-        slot.texture?.let { return Triple(it.textureView, slot.width, slot.height) }
+        return upload(slot, path)?.let { Triple(it.textureView, slot.width, slot.height) }
+    }
+
+    private fun upload(slot: IconSlot, path: String): DynamicTexture? {
+        slot.texture?.let { return it }
         val image = synchronized(slot) { slot.image.also { slot.image = null } } ?: return null
         slot.width = image.width
         slot.height = image.height
@@ -159,7 +180,38 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         Minecraft.getInstance().textureManager.register(location, texture)
         slot.texture = texture
         slot.location = location
-        return Triple(texture.textureView, slot.width, slot.height)
+        return texture
+    }
+
+    private fun playerIcon(player: Player): IconSlot? {
+        val map = player.map ?: return null
+        val key = map to player.uuid
+        if (!playerIcons.containsKey(key) && playerIcons.size >= MAX_ICONS) return null
+        val slot = playerIcons.getOrPut(key) { IconSlot().apply { retryAt = 0 } }
+        if (System.currentTimeMillis() >= slot.retryAt) {
+            slot.retryAt = Long.MAX_VALUE
+            workers.execute {
+                try {
+                    val bytes = blueMap.playerHead(map, player.uuid) ?: throw IllegalStateException("no player head")
+                    loadIcon(bytes, slot)
+                } catch (_: Exception) {
+                    slot.retryAt = System.currentTimeMillis() + HEAD_RETRY_MS
+                }
+            }
+        }
+        return upload(slot, player.uuid.toString())?.let { slot }
+    }
+
+    fun playerIconDrawing(player: Player): PinDrawing.Icon? {
+        val (view, width, height) = playerIcon(player)?.let { slot ->
+            slot.texture?.let { Triple(it.textureView, slot.width, slot.height) }
+        } ?: icon(STEVE) ?: return null
+        return PinDrawing.Icon(view, 0f, 0f, 1f, 1f, width, height)
+    }
+
+    fun playerIconLocation(player: Player): Triple<Identifier, Int, Int>? {
+        return playerIcon(player)?.let { slot -> slot.location?.let { Triple(it, slot.width, slot.height) } }
+            ?: iconLocation(STEVE)
     }
 
     /** Where icon [path] is registered as a texture, with its size, once it is loaded. Client thread. */
@@ -175,7 +227,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     /** Frees every icon: uploaded textures, and pictures downloaded but not yet uploaded. */
     fun close() {
         closed = true
-        icons.values.forEach { slot ->
+        (icons.values.asSequence() + playerIcons.values.asSequence()).forEach { slot ->
             // Releasing the registered name closes the texture too.
             slot.location?.let { Minecraft.getInstance().textureManager.release(it) } ?: slot.texture?.close()
             synchronized(slot) {
@@ -184,22 +236,24 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
             }
         }
         icons.clear()
+        playerIcons.clear()
     }
 
     private fun loadIcon(path: String, slot: IconSlot) {
         try {
-            val bytes = blueMap.file(path) ?: throw IllegalStateException("not found")
-            val decoded = shrinkIcon(BlueMap.readImage(bytes, BlueMap.MAX_ICON))
-            val image = NativeImage(decoded.width, decoded.height, false)
-            for (y in 0 until decoded.height) {
-                for (x in 0 until decoded.width) image.setPixel(x, y, decoded.getRGB(x, y))
-            }
-            // Left the server while this was downloading: nothing will ever upload it. Checked
-            // under the same lock as close(), so no image is left behind after it.
-            synchronized(slot) { if (closed) image.close() else slot.image = image }
-        } catch (e: Exception) {
-            slot.failed = true
+            blueMap.file(path)?.let { loadIcon(it, slot) }
+        } catch (_: Exception) {
+            // The marker keeps its placeholder when its icon is unavailable.
         }
+    }
+
+    private fun loadIcon(bytes: ByteArray, slot: IconSlot) {
+        val decoded = shrinkIcon(BlueMap.readImage(bytes, BlueMap.MAX_ICON))
+        val image = NativeImage(decoded.width, decoded.height, false)
+        for (y in 0 until decoded.height) {
+            for (x in 0 until decoded.width) image.setPixel(x, y, decoded.getRGB(x, y))
+        }
+        synchronized(slot) { if (closed) image.close() else slot.image = image }
     }
 
     private fun read(map: String) {
@@ -276,6 +330,9 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     private companion object {
         const val PLAYER_REFRESH_MS = 2_000L
+        const val PLAYER_EXPIRY_NS = 10_000_000_000L
+        const val HEAD_RETRY_MS = 60_000L
+        const val STEVE = "assets/steve.png"
 
         // Far more than any real server has; a reply beyond them is cut short, not trusted.
         const val MAX_POINTS = 20_000

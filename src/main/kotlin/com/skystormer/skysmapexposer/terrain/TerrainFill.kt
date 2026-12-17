@@ -2,6 +2,8 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.CoarseScan
@@ -15,11 +17,14 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 
 /**
@@ -31,7 +36,9 @@ import kotlin.math.max
  * however big the area, and it waits whenever one of the mods falls behind. Downloaded tiles are
  * kept on disk for a week, so filling the same place again costs no downloading.
  *
- * Only a couple of tiles are downloaded at a time: BlueMap usually runs on the game server itself.
+ * None of it runs on the client thread. The next few pieces ([AHEAD]) are downloaded ([DOWNLOADERS]
+ * tiles at a time: BlueMap usually runs on the game server itself) and rebuilt ([BUILDERS] threads,
+ * at low priority) while the mods take the one before, in order, on the fill's own thread.
  *
  * Before it starts ([check]): BlueMap must have 3D tiles around you (a map drawn flat only has
  * none, and that is said at once), and you are shown how much it would download and that it cannot
@@ -48,8 +55,29 @@ object TerrainFill {
     private const val BATCH = 4
 
     /**
+     * Tiles downloaded at once. BlueMap usually runs on the game server itself, so only a few; they
+     * are fetched ahead while earlier pieces are rebuilt, so the downloading never stands idle.
+     */
+    private const val DOWNLOADERS = 3
+
+    /**
+     * Threads rebuilding chunks (at low priority): a quarter of the cores, at least one and at most
+     * three, so the game always keeps most of the machine.
+     */
+    private val BUILDERS = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 3)
+
+    /** Pieces downloaded and rebuilt ahead of the one the mods are taking: enough to keep every thread busy, few enough to hold little memory. */
+    private val AHEAD = BUILDERS + 3
+
+    /** Read tiles kept for the pieces beside the next ones (a tile is a few hundred KB read). */
+    private const val KEPT_TILES = 48
+
+    /** The longest one piece may take to download and rebuild before the fill gives up. */
+    private const val PIECE_WAIT_MINUTES = 10L
+
+    /**
      * The most one 3D tile may unpack to. Real ones are well under 10 MB; a server sending more is
-     * broken or hostile, and two of these at once must still fit in a small game's memory.
+     * broken or hostile, and [DOWNLOADERS] of these at once must still fit in a small game's memory.
      */
     private const val MAX_TILE_BYTES = 32 * 1024 * 1024
     private const val KEEP_TILES_MS = 7L * 24 * 60 * 60 * 1000
@@ -209,6 +237,13 @@ object TerrainFill {
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
 
+    /** A recently fetched model can also serve a map download, which normally wants current terrain. */
+    internal fun recentModel(session: Session, map: String, x: Int, z: Int): ByteArray? = runCatching {
+        val file = cacheOf(session, map).resolve("${x}_$z.prbm")
+        if (!recent(file, 10 * 60 * 1000L, System.currentTimeMillis())) return null
+        Files.newInputStream(file).use { input -> input.readNBytes(MAX_TILE_BYTES + 1).takeIf { it.size <= MAX_TILE_BYTES } }
+    }.getOrNull()
+
     /**
      * Why a fill cannot start now (none of the mods chosen is installed or active here, no BlueMap
      * map for this dimension…), or null when it can: asked before offering one, and by [start].
@@ -250,14 +285,23 @@ object TerrainFill {
         return Ui.text("skysmapexposer.fill.filling_from_bluemap_blocks", names, radius) + if (notes.isEmpty()) "" else Ui.text("skysmapexposer.fill.skipped", notes.joinToString("; "))
     }
 
+    /** A piece of the area on its way: its chunks, which mods want each, and the rebuild under way. */
+    private class Pending(val chunks: List<ChunkPos>, val wanted: Map<ChunkPos, List<FillTarget>>, val built: Future<Built>)
+
+    /** A rebuilt piece: its chunks with what each mod made of them, and its tiles' fate. */
+    private class Built(val chunks: List<Pair<BuiltChunk, Map<FillTarget, Any?>>>, val asked: Int, val found: Int, val failed: List<String>)
+
     private fun work(job: Job) {
         val blueMap = BlueMap(job.session.server.url)
-        val downloads = Executors.newFixedThreadPool(2, daemonThreads("SkysMapExposer terrain tiles"))
+        val downloads = Executors.newFixedThreadPool(DOWNLOADERS, daemonThreads("SkysMapExposer terrain tiles"))
+        val builders = Executors.newFixedThreadPool(BUILDERS, daemonThreads("SkysMapExposer terrain build"))
+        val startedAt = System.nanoTime()
         try {
             job.message = Ui.text("skysmapexposer.fill.asking_bluemap_about_its")
             val layout = blueMap.hiresLayout(job.map)
-            val textures = blueMap.textures(job.map)
-            val rebuilder = job.rebuilderOf(job.minY, job.height)
+            val textures = ChunkRebuilder.Textures(blueMap.textures(job.map))
+            // One rebuilder for each rebuilding thread: each keeps its own working space.
+            val rebuilders = ThreadLocal.withInitial { job.rebuilderOf(job.minY, job.height) }
             val cache = cacheOf(job.session, job.map)
             prune(cache)
             val progress = job.progress
@@ -265,80 +309,134 @@ object TerrainFill {
             // longer take its chunks drop out ([FillProgress.use]).
             fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
 
-            // Small square pieces, nearest first.
+            // Small square pieces, nearest first, going round each ring in turn so that one piece
+            // follows the next beside it: neighbours share tiles, which are then read only once.
             val c = job.centre
             val r = job.radiusChunks
             val pieces = ArrayList<Pair<Int, Int>>()
             for (bx in Math.floorDiv(c.x() - r, BATCH)..Math.floorDiv(c.x() + r, BATCH)) {
                 for (bz in Math.floorDiv(c.z() - r, BATCH)..Math.floorDiv(c.z() + r, BATCH)) pieces += bx to bz
             }
-            pieces.sortBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
+            pieces.sortWith(compareBy<Pair<Int, Int>> { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
+                .thenBy { (bx, bz) -> atan2((bz * BATCH + BATCH / 2 - c.z()).toDouble(), (bx * BATCH + BATCH / 2 - c.x()).toDouble()) })
+
+            // Tiles being fetched and read, or lately read, so pieces side by side share them.
+            val tiles = lruMap<Long, CompletableFuture<ChunkRebuilder.Tile?>>(KEPT_TILES)
+            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.getOrPut(packXZ(tx, tz)) {
+                CompletableFuture.supplyAsync({
+                    val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
+                    val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
+                    ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ)
+                }, downloads)
+            }
 
             var built = 0
             var empty = 0
             // Tiles asked for, and how many BlueMap had: a map drawn flat only (no 3D tiles) has none.
             var asked = 0
             var found = 0
+            val pending = ArrayDeque<Pending>()
+            // None while a mod is still taking what it was given.
+            fun waitWhileBusy() {
+                while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+            }
+
+            // Hands a rebuilt piece to the mods, in order, here on the fill's own thread.
+            fun finish(piece: Pending) {
+                // Waited for a little at a time, so a stop is heard at once.
+                val giveUp = System.nanoTime() + TimeUnit.MINUTES.toNanos(PIECE_WAIT_MINUTES)
+                var got: Built? = null
+                while (got == null) {
+                    if (job.cancelled) return
+                    got = try {
+                        piece.built.get(250, TimeUnit.MILLISECONDS)
+                    } catch (e: TimeoutException) {
+                        if (System.nanoTime() > giveUp) throw IOException("a piece of the fill took over $PIECE_WAIT_MINUTES minutes")
+                        null
+                    } catch (e: ExecutionException) {
+                        throw e.cause ?: e
+                    }
+                }
+                val result = got
+                asked += result.asked
+                found += result.found
+                progress.batch(result.asked, result.failed)
+                if (progress.hopeless) {
+                    throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
+                }
+                empty += piece.chunks.size - result.chunks.size
+                for ((chunk, prepared) in result.chunks) {
+                    for (target in piece.wanted[chunk.pos].orEmpty()) {
+                        if (!prepared.containsKey(target)) continue
+                        val made = prepared[target]
+                        if (progress.use(target, nowIn()) { if (made is Throwable) throw made; target.accept(chunk, made) } != null) {
+                            job.sent.merge(target.name, 1, Int::plus)
+                        }
+                    }
+                }
+                built += result.chunks.size
+                progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
+            }
+
             for ((index, piece) in pieces.withIndex()) {
                 if (job.cancelled || progress.active.isEmpty()) break
-                val chunks = ArrayList<ChunkPos>()
-                val wanted = HashMap<ChunkPos, List<FillTarget>>()
+                // Never more than a few pieces ahead of what the mods have taken; and none while one is behind.
+                while (pending.size >= AHEAD) finish(pending.removeFirst())
+                waitWhileBusy()
+                if (job.cancelled) break
+
+                val inPiece = ArrayList<ChunkPos>()
                 for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
                     for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
                         if (abs(x - c.x()) > r || abs(z - c.z()) > r) continue
-                        val pos = ChunkPos(x, z)
-                        val wanting = progress.active.toList().filter { target -> progress.use(target, nowIn()) { target.wants(pos) } == true }
-                        if (wanting.isNotEmpty()) { chunks += pos; wanted[pos] = wanting }
+                        inPiece += ChunkPos(x, z)
                     }
                 }
+                val wanted = HashMap<ChunkPos, ArrayList<FillTarget>>()
+                for (target in progress.active.toList()) {
+                    val yes = progress.use(target, nowIn()) { target.wanted(inPiece) } ?: continue
+                    for (pos in yes) wanted.getOrPut(pos) { ArrayList() } += target
+                }
                 job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", index * 100 / pieces.size, summary(job))
+                val chunks = inPiece.filter { it in wanted }
                 if (chunks.isEmpty()) continue
 
                 val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
                 val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
-                val fetches = ArrayList<Future<ChunkRebuilder.Tile?>>()
+                val fetches = ArrayList<CompletableFuture<ChunkRebuilder.Tile?>>()
                 for (tx in layout.tileOf(minX, layout.offsetX)..layout.tileOf(maxX, layout.offsetX)) {
-                    for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) {
-                        fetches += downloads.submit<ChunkRebuilder.Tile?> {
-                            val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@submit null
-                            val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
-                            ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ)
+                    for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) fetches += tile(tx, tz)
+                }
+                val targetsHere = wanted.values.flatten().distinct()
+                // Rebuilt on a rebuilding thread once its tiles are in; the mods' own forms made there too.
+                val rebuild = CompletableFuture.supplyAsync({
+                    // One tile that times out, fails to download or cannot be read is skipped, not the fill.
+                    val failed = ArrayList<String>()
+                    val ready = fetches.mapNotNull { fetch ->
+                        if (job.cancelled) return@mapNotNull null
+                        try {
+                            fetch.get(2, TimeUnit.MINUTES)
+                        } catch (e: Exception) {
+                            val cause = (e as? ExecutionException)?.cause ?: e
+                            synchronized(progress) {
+                                if (progress.unreadable + failed.size <= LOGGED_FAILURES) Log.warn("Terrain fill: skipped a BlueMap 3D tile: {}", cause.toString())
+                            }
+                            failed.add(cause.toString())
+                            null
                         }
                     }
-                }
-                // One tile that times out, fails to download or cannot be read is skipped, not the fill.
-                val failed = ArrayList<String>()
-                val tiles = fetches.mapNotNull { fetch ->
-                    if (job.cancelled) return@mapNotNull null
-                    try {
-                        fetch.get(2, TimeUnit.MINUTES)
-                    } catch (e: Exception) {
-                        fetch.cancel(true)
-                        val cause = (e as? ExecutionException)?.cause ?: e
-                        failed.add(cause.toString())
-                        if (progress.unreadable + failed.size <= LOGGED_FAILURES) Log.warn("Terrain fill: skipped a BlueMap 3D tile: {}", cause.toString())
-                        null
+                    if (job.cancelled) return@supplyAsync Built(emptyList(), 0, 0, emptyList())
+                    val done = rebuilders.get().build(chunks, ready, textures).map { chunk ->
+                        chunk to targetsHere.filter { it in wanted[chunk.pos].orEmpty() }.associateWith { target ->
+                            try { target.prepare(chunk) } catch (e: Exception) { e }
+                        }
                     }
-                }
-                if (job.cancelled) break
-                asked += fetches.size
-                found += tiles.size
-                progress.batch(fetches.size, failed)
-                if (progress.hopeless) {
-                    throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
-                }
-
-                val done = rebuilder.build(chunks, tiles, textures)
-                empty += chunks.size - done.size
-                for (chunk in done) {
-                    for (target in wanted[chunk.pos].orEmpty()) {
-                        if (progress.use(target, nowIn()) { target.accept(chunk) } != null) job.sent.merge(target.name, 1, Int::plus)
-                    }
-                }
-                built += done.size
-                progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-                while (!job.cancelled && progress.active.toList().any { target -> progress.use(target, nowIn()) { target.busy() } == true }) Thread.sleep(250)
+                    Built(done, fetches.size, ready.size, failed)
+                }, builders)
+                pending.addLast(Pending(chunks, wanted, rebuild))
             }
+            while (pending.isNotEmpty() && !job.cancelled) finish(pending.removeFirst())
+            waitWhileBusy()
             job.message = if (!job.cancelled && progress.active.isEmpty()) {
                 Ui.text("skysmapexposer.fill.stopped_no_mod_can", summary(job), progress.afterword())
             } else if (!job.cancelled && asked > 0 && found == 0 && progress.unreadable == 0) {
@@ -348,7 +446,8 @@ object TerrainFill {
                 (if (job.cancelled) Ui.text("skysmapexposer.fill.stopped") else Ui.text("skysmapexposer.fill.done")) + summary(job) +
                     (if (empty > 0) Ui.text("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
             }
-            Log.info("Terrain fill: {} chunks built; {}; {} of {} BlueMap 3D tiles found for map '{}'", built, summary(job), found, asked, job.map)
+            Log.info("Terrain fill: {} chunks built in {} s; {}; {} of {} BlueMap 3D tiles found for map '{}'",
+                built, (System.nanoTime() - startedAt) / 1_000_000_000L, summary(job), found, asked, job.map)
         } catch (e: Exception) {
             if (job.cancelled) {
                 // Leaving the world closes the mods' storage under us; that is a stop, not a fault.
@@ -361,6 +460,7 @@ object TerrainFill {
         } finally {
             job.progress.active.forEach { runCatching { it.afterBatch() } }
             downloads.shutdownNow()
+            builders.shutdownNow()
             blueMap.close()
             job.finished = true
             job.endedAt = System.currentTimeMillis()

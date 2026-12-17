@@ -36,6 +36,7 @@ import kotlin.math.floor
  *    a previous season;
  *  - what you mapped there is older than [Config.staleDays], and BlueMap's picture is newer than
  *    your visit.
+ * With [Config.preferBlueMapTerrain], the fine tile covers any blocks it has.
  *
  * The decision is always per chunk, at every zoom, so the backfilled area keeps its shape; only
  * the picture's resolution changes, the same way Xaero's own does.
@@ -123,6 +124,8 @@ object Backfill {
         budget: FrameBudget,
         /** The world map, not the minimap: it asks for the sea floor ([SeaFloor]) if that is switched on, drawn close up and downloaded ahead further out. */
         seaFloor: Boolean = false,
+        /** The world map's actual view, inside the area drawn around it. */
+        onScreen: (() -> MapViewport)? = null,
     ): Plan? {
         val session = target.session
         val layout = target.layout
@@ -133,6 +136,13 @@ object Backfill {
         val tilesZ = floor(minZ / tileSize).toInt()..floor(maxZ / tileSize).toInt()
         val inView = tilesX.count().toLong() * tilesZ.count()
         if (inView > MAX_TILES_SCANNED) return null
+        val refresh = session.tiles.visibleRefresh(seaFloor, target.mapId) {
+            val view = onScreen?.invoke()
+            if (view == null) tilesX to tilesZ else {
+                (floor(view.minX / tileSize).toInt()..floor(view.maxX / tileSize).toInt()) to
+                    (floor(view.minZ / tileSize).toInt()..floor(view.maxZ / tileSize).toInt())
+            }
+        }
 
         // Zoomed out, ask BlueMap's coarsest tiles where there is anything before asking for the
         // fine ones: most of a zoomed-out screen is usually beyond the world border.
@@ -141,7 +151,7 @@ object Backfill {
         for (tileZ in tilesZ) {
             for (tileX in tilesX) {
                 if (inView > TileIndex.ABOVE && layout.lodCount > 1) {
-                    when (TileIndex.says(session, layout, target.mapId, tileX, tileZ)) {
+                    when (TileIndex.says(session, layout, target.mapId, tileX, tileZ, refresh)) {
                         null -> { waitingForIndex++; continue }
                         false -> continue
                         true -> {}
@@ -157,8 +167,10 @@ object Backfill {
 
         // Under a roof there is no sea to see the floor of.
         val wantsFloor = seaFloor && Config.seaFloorHires && !XaeroWriter.hasCeiling(target.dimensionId)
+        val preferBlueMap = Config.preferBlueMapTerrain
         val now = Clock.nowMinutes()
         val pieces = ArrayList<Piece>()
+        val coarseTextures = HashMap<TileStore.Tile, Pair<Long, GpuTextureView?>>()
         val loading = ArrayList<Int>()
         var standIns = 0
         var ready = 0
@@ -167,11 +179,12 @@ object Backfill {
         var failed = 0
         var gaps = 0
         for (candidate in candidates) {
-            val tile = session.tiles.get(TileStore.Key(target.mapId, 1, candidate.x, candidate.z), 1, tileSize, mayCheck = factor <= CHECK_UP_TO_FACTOR)
+            val key = TileStore.Key(target.mapId, 1, candidate.x, candidate.z)
+            val tile = session.tiles.get(key, 1, tileSize, mayCheck = factor <= CHECK_UP_TO_FACTOR, refreshBefore = refresh?.cutoff(key) ?: 0)
             val originX = candidate.x * tileSize
             val originZ = candidate.z * tileSize
             fun standInFor() {
-                if (standIn(tile, originX, originZ, target, mapProcessor, budget, pieces, loading)) standIns++
+                if (standIn(tile, originX, originZ, target, mapProcessor, budget, pieces, loading, refresh, coarseTextures)) standIns++
             }
             when (tile.state) {
                 TileStore.State.LOADING -> { waiting++; standInFor(); continue }
@@ -183,10 +196,10 @@ object Backfill {
             if (wantsFloor) session.seaFloor.want(tile, target.mapId, centreX, centreZ, minX, maxX, minZ, maxZ, closeUp = factor <= SeaFloor.CLOSE_UP)
 
             var mask = tile.mask
-            val maskStale = mask == null || mask.contentMinute != tile.contentMinute ||
+            val maskStale = mask == null || mask.contentVersion != tile.contentVersion || mask.preferBlueMap != preferBlueMap ||
                 System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
             if (maskStale && budget.mask()) {
-                mask = buildMask(tile, originX, originZ, target, mapProcessor, now)
+                mask = buildMask(tile, originX, originZ, target, mapProcessor, now, preferBlueMap)
                 tile.mask = mask
             }
             if (mask == null) { standInFor(); continue }
@@ -194,7 +207,7 @@ object Backfill {
             if (mask.count == 0) continue
 
             val mayUpload = session.tiles.hasUploadWaiting(tile, factor) && budget.upload()
-            val texture = session.tiles.textureOf(tile, factor, mayUpload)
+            val texture = session.tiles.textureOf(tile, factor, mayUpload, mask.contentVersion)
             if (texture == null) { standInFor(); continue }
             tile.standIn = null
             pieces.add(Piece(texture, mask, originX, originZ, tileSize))
@@ -218,6 +231,8 @@ object Backfill {
     private fun standIn(
         fine: TileStore.Tile, originX: Int, originZ: Int, target: Target, mapProcessor: MapProcessor,
         budget: FrameBudget, pieces: MutableList<Piece>, loading: MutableList<Int>,
+        refresh: TileStore.VisibleRefresh?,
+        coarseTextures: MutableMap<TileStore.Tile, Pair<Long, GpuTextureView?>>,
     ): Boolean {
         val session = target.session
         val layout = target.layout
@@ -225,7 +240,8 @@ object Backfill {
             val span = layout.tileBlocks(lod)
             val coarseX = Math.floorDiv(originX, span)
             val coarseZ = Math.floorDiv(originZ, span)
-            val coarse = session.tiles.get(TileStore.Key(target.mapId, lod, coarseX, coarseZ), layout.blocksPerPixel(lod), layout.tileSize)
+            val key = TileStore.Key(target.mapId, lod, coarseX, coarseZ)
+            val coarse = session.tiles.get(key, layout.blocksPerPixel(lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, span / layout.tileSize) ?: 0)
             when (coarse.state) {
                 TileStore.State.LOADING, TileStore.State.FAILED -> continue
                 TileStore.State.EMPTY -> return false // BlueMap has nothing here at all
@@ -233,7 +249,8 @@ object Backfill {
             }
             session.tiles.requestFactor(coarse, 1)
             var mask = fine.standIn
-            val stale = mask == null || fine.standInLod != lod || System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
+            val stale = mask == null || fine.standInLod != lod || mask.contentVersion != coarse.contentVersion ||
+                System.currentTimeMillis() - mask.builtAt > MASK_LIFETIME_MS
             if (stale && budget.mask()) {
                 mask = buildStandInMask(coarse, coarseX * span, coarseZ * span, layout.blocksPerPixel(lod), originX, originZ, layout.tileSize, target, mapProcessor)
                 fine.standIn = mask
@@ -247,8 +264,13 @@ object Backfill {
             if (mask.count == 0) return false // Xaero has all of it: nothing to wait for
             loading.add(originX)
             loading.add(originZ)
-            val mayUpload = session.tiles.hasUploadWaiting(coarse, 1) && budget.upload()
-            val texture = session.tiles.textureOf(coarse, 1, mayUpload) ?: return false
+            // Later pieces of this plan can use the same texture without replacing it while the
+            // earlier pieces still need to draw.
+            val (version, texture) = coarseTextures.getOrPut(coarse) {
+                val mayUpload = session.tiles.hasUploadWaiting(coarse, 1) && budget.upload()
+                mask.contentVersion to session.tiles.textureOf(coarse, 1, mayUpload, mask.contentVersion)
+            }
+            if (texture == null || version != mask.contentVersion) return false
             pieces.add(Piece(texture, mask, coarseX * span, coarseZ * span, span))
             return true
         }
@@ -277,7 +299,7 @@ object Backfill {
             if (isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown)) return true
             return regionsKnown && session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) == 0
         }
-        return rectanglesOf(originX, originZ, tileSize, coarse.contentMinute, 0, ::wanted) { x, z ->
+        return rectanglesOf(originX, originZ, tileSize, coarse.contentVersion, 0, ::wanted) { x, z ->
             coarse.hasDataAt(Math.floorDiv(x - coarseX, blocksPerPixel), Math.floorDiv(z - coarseZ, blocksPerPixel))
         }
     }
@@ -301,6 +323,7 @@ object Backfill {
         target: Target,
         mapProcessor: MapProcessor,
         now: Int,
+        preferBlueMap: Boolean,
     ): Mask {
         val session = target.session
         val dimensionId = target.dimensionId
@@ -312,6 +335,7 @@ object Backfill {
         var gapCount = 0
 
         fun chunkWanted(chunkX: Int, chunkZ: Int): Boolean {
+            if (preferBlueMap) return true
             // BlueMap must have something to show at the middle of the chunk, or drawing it would
             // replace your map with nothing.
             val pixelX = ((chunkX shl 4) + 8 - originX).coerceIn(0, tileSize - 1)
@@ -341,8 +365,8 @@ object Backfill {
             return tile.contentMinute > seen
         }
 
-        val mask = rectanglesOf(originX, originZ, tileSize, tile.contentMinute, 0, ::chunkWanted) { x, z -> tile.hasDataAt(x - originX, z - originZ) }
-        return Mask(mask.builtAt, mask.contentMinute, mask.rectangles, mask.count, gapCount)
+        val mask = rectanglesOf(originX, originZ, tileSize, tile.contentVersion, 0, ::chunkWanted) { x, z -> tile.hasDataAt(x - originX, z - originZ) }
+        return Mask(mask.builtAt, mask.contentVersion, mask.rectangles, mask.count, gapCount, preferBlueMap)
     }
 
     /**
@@ -353,7 +377,7 @@ object Backfill {
      * whatever it has drawn, as its 3D tiles sit two blocks off the chunks.
      */
     internal fun rectanglesOf(
-        originX: Int, originZ: Int, tileSize: Int, contentMinute: Int, gapCount: Int,
+        originX: Int, originZ: Int, tileSize: Int, contentVersion: Long, gapCount: Int,
         wanted: (Int, Int) -> Boolean, present: (Int, Int) -> Boolean,
     ): Mask {
         val firstChunkX = Math.floorDiv(originX, 16)
@@ -410,7 +434,7 @@ object Backfill {
                 }
             }
         }
-        return Mask(System.currentTimeMillis(), contentMinute, rectangles, count, gapCount)
+        return Mask(System.currentTimeMillis(), contentVersion, rectangles, count, gapCount)
     }
 
     private inline fun allPresent(minX: Int, minZ: Int, maxX: Int, maxZ: Int, present: (Int, Int) -> Boolean): Boolean {
@@ -532,7 +556,8 @@ object Backfill {
         }
     }
 
-    private fun xaeroHasNothing(mapProcessor: MapProcessor, chunkX: Int, chunkZ: Int): Boolean? {
+    /** Whether Xaero has mapped nothing of the chunk: null when it cannot say just now (its region not loaded). */
+    internal fun xaeroHasNothing(mapProcessor: MapProcessor, chunkX: Int, chunkZ: Int): Boolean? {
         return try {
             val region = mapProcessor.getLeafMapRegion(mapProcessor.currentCaveLayer, chunkX shr 5, chunkZ shr 5, false) ?: return null
             if (!region.isLoaded) return null

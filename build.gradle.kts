@@ -28,6 +28,10 @@ repositories {
         name = "Modrinth"
         content { includeGroup("maven.modrinth") }
     }
+    maven("https://maven.shedaniel.me/") {
+        name = "Shedaniel"
+        content { includeGroupAndSubgroups("me.shedaniel") }
+    }
 }
 
 dependencies {
@@ -57,6 +61,12 @@ dependencies {
     }
 
     modCompileOnly("com.terraformersmc:modmenu:${property("modmenu_version")}")
+
+    // The settings screen is built with Cloth Config, which players install beside the mod (it is
+    // required in fabric.mod.json) rather than carried inside the jar.
+    modImplementation("me.shedaniel.cloth:cloth-config-fabric:${property("cloth_config_version")}") {
+        exclude(group = "net.fabricmc.fabric-api")
+    }
 
     // Experimental terrain fill hands chunks to whichever of these is installed. Compiled against
     // only, and only touched when the mod is loaded; never bundled.
@@ -140,6 +150,7 @@ val resourceProperties = mapOf(
     "loader_min" to property("loader_min"),
     "xaero_worldmap_min" to property("xaero_worldmap_min"),
     "kotlin_min" to property("kotlin_min"),
+    "cloth_config_version" to property("cloth_config_version"),
     "java_version" to javaVersion.majorVersion,
 )
 

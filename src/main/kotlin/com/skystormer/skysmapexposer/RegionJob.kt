@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.util.concurrent.LinkedBlockingQueue
@@ -50,6 +51,8 @@ open class RegionJob<T>(
     /** What BlueMap was asked ([findOnBlueMap]), and regions your map already had everywhere, for the log. */
     @Volatile var onBlueMap: Found? = null
     @Volatile var alreadyMapped = 0
+    @Volatile var downloadQualityNote = ""
+        private set
 
     /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
     fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
@@ -59,6 +62,18 @@ open class RegionJob<T>(
         val dx = rx * BlueMapPicture.REGION + 256L - centreX
         val dz = rz * BlueMapPicture.REGION + 256L - centreZ
         dx * dx + dz * dz
+    }
+
+    /** What [future] answers; null once the job is cancelled first. Finding thread. */
+    fun <V> await(future: java.util.concurrent.Future<V>): V? {
+        while (!cancelled) {
+            try {
+                return future.get(200, TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                // still waiting
+            }
+        }
+        return null
     }
 
     /** Hands one region's work to the client thread, waiting while it is behind; false once cancelled. Finding thread. */
@@ -147,9 +162,9 @@ open class RegionJob<T>(
      * [gapsOf] tells a region's gaps ([BlueMapPicture.anyGapUnder]): one with none is skipped before
      * anything is fetched, and only BlueMap's tiles over the rest's are. The same for both maps. Finding thread.
      */
-    fun forEachBlueMapRegion(
+    internal fun forEachBlueMapRegion(
         found: Found, area: BlockArea?, guide: BiomeGuide?, gapsOf: ((Int, Int) -> java.util.BitSet?)?,
-        each: (BlueMapPicture.RegionPicture) -> Boolean,
+        detailed: DetailedBlueMap?, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
     ) {
         onBlueMap = found
         total = found.regions.size
@@ -176,15 +191,17 @@ open class RegionJob<T>(
             picture.guess = guide?.let {
                 runCatching { it.guess(source, rx, rz) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
-            if (!each(picture)) break
+            val detail = detailed?.region(picture, gaps)
+            if (cancelled || !each(picture, detail)) break
         }
+        if (!cancelled) downloadQualityNote = detailed?.note().orEmpty()
     }
 
     private var progressTicks = 0
 
     /** Client thread, each tick the job works: away from the map (no screen open), the action bar says [line] every 2 s. */
     fun sayProgress(line: String) {
-        if (++progressTicks % 40 == 0 && Minecraft.getInstance().gui.screen() == null) Ui.say(line)
+        if (++progressTicks % 40 == 0 && Config.progressLines && Minecraft.getInstance().gui.screen() == null) Ui.say(line)
     }
 
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */
