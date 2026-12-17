@@ -229,9 +229,10 @@ object SettingsScreen {
                         // Downloads write into the map's own files: Xaero's World Map or JourneyMap.
                         active = { MapMods.adapter?.downloadStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
                     ) {
-                        if (MapMods.adapter?.downloadStatus() != null) {
-                            MapMods.adapter?.cancelDownload()
-                            serversNote = Ui.text("skysmapexposer.settings.stopping_download_after_region")
+                        val status = MapMods.adapter?.downloadStatus()
+                        if (status != null) {
+                            // A restore or a whole-map copy is not stopped from here: say what holds the map instead.
+                            serversNote = if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status
                         } else {
                             saveAndOfferDownload()
                         }
@@ -314,6 +315,13 @@ object SettingsScreen {
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
                 if (removed || empty) return Optional.empty()
+                // An address an entry above has too: the first entry is the one used, so this one never would be.
+                if (field == SettingsCheck.Field.ADDRESS) {
+                    val mine = typedAddresses.map(Config::normalise).toSet()
+                    val shared = rows.takeWhile { it !== this }.filter { !it.removed && !it.empty }
+                        .flatMap { it.typedAddresses }.firstOrNull { Config.normalise(it) in mine }
+                    if (shared != null) return Optional.of(Component.literal(Ui.text("skysmapexposer.check.address_twice", shared)))
+                }
                 val entry = SettingsCheck.Entry(typedAddresses, ServerFields.withPort(url.value, addresses.value), cover.value)
                 val (where, said) = SettingsCheck.problemIn(entry) { Seasons.parse(it) } ?: return Optional.empty()
                 return if (where == field) Optional.of(Component.literal(said)) else Optional.empty()

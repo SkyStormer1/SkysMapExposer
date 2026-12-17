@@ -848,6 +848,7 @@
   "skysmapexposer.check.replace_after_days": "\"Replace after\" must be a number of days, 0 or more",
   "skysmapexposer.check.no_server_address": "The server with BlueMap %s has no server address",
   "skysmapexposer.check.no_bluemap_address": "%s has no BlueMap address",
+  "skysmapexposer.check.address_twice": "\"%s\" is already the address of a server above; only that one would be used",
   "skysmapexposer.check.season_date_format": "%s: the season date must look like 2026-10-20 14:00",
   "skysmapexposer.check.added_http": "added http://",
   "skysmapexposer.check.not_web_address": "\"%s\" is not a web address",

@@ -419,7 +419,8 @@ class TileStore(
             if (tile.state != State.READY || !tile.requested.add(factor)) return
             tile.pictureVersion
         }
-        workers.execute {
+        // Closing: refused, and not left marked as asked for, or that size would never be asked for again.
+        if (!submit(tile, factor) {
             try {
                 val pixels = drawnPicture(tile, factor) ?: throw IOException(Ui.text("skysmapexposer.core.tile_file_has_no", factor))
                 synchronized(tile) {
@@ -435,7 +436,16 @@ class TileStore(
                     if (tile.pictureVersion == version) tile.requested.remove(factor)
                 }
             }
-        }
+        }) return
+    }
+
+    /** Runs [work] on the workers; false, with [factor] no longer marked asked for, if they refuse it (closing). Client thread. */
+    private fun submit(tile: Tile, factor: Int, work: () -> Unit): Boolean = try {
+        workers.execute(work)
+        true
+    } catch (e: java.util.concurrent.RejectedExecutionException) {
+        synchronized(tile) { tile.requested.remove(factor) }
+        false
     }
 
     /**
