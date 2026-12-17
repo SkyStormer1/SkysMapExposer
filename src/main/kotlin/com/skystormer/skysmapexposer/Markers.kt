@@ -116,13 +116,6 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         return playersByMap[map]?.takeIf { System.nanoTime() - it.readAt < PLAYER_EXPIRY_NS }?.players.orEmpty()
     }
 
-    /** [players], or null if they were not read in the last [within] ms. Client thread. */
-    fun freshPlayers(map: String, within: Long): List<Player>? {
-        players(map) // asks BlueMap again when it is due
-        val snapshot = playersByMap[map] ?: return null
-        return snapshot.players.takeIf { (System.nanoTime() - snapshot.readAt) / 1_000_000 <= within }
-    }
-
     private fun readPlayers(map: String) {
         try {
             val json = blueMap.players(map)

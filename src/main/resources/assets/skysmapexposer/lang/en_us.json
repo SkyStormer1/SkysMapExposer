@@ -1098,8 +1098,5 @@
   "skysmapexposer.layers.inside_not_roof": "BlueMap's map here shows the inside, not the roof Xaero's world map is showing; switch it to the cave view and try again",
   "skysmapexposer.edit.unreadable": "JourneyMap's file of it couldn't be read; the log says why",
   "skysmapexposer.edit.kept_open": "JourneyMap kept it open; move away from it and download it again",
-  "skysmapexposer.jm.shows_next_overworld_nether": "Shows the next of the Overworld, the Nether and the End; back to yours when you leave the map",
-  "skysmapexposer.group.filling_from_friends": "Filling in your map from friends (Sky's Map Sync)",
-  "skysmapexposer.group.filled_new": "Filled in %s chunks of your map from friends (Sky's Map Sync)",
-  "skysmapexposer.group.friends_map": "friends' map"
+  "skysmapexposer.jm.shows_next_overworld_nether": "Shows the next of the Overworld, the Nether and the End; back to yours when you leave the map"
 }

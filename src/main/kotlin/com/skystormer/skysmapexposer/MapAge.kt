@@ -33,7 +33,7 @@ class MapAge private constructor(
     /** The season start, in [Clock] minutes. */
     val seasonStart: Int,
 ) {
-    // Also asked from Map Sync's readers off the client thread.
+    // Also asked from map readers and writers off the client thread.
     private val regionMinutes = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
     /** Whether chunk ([chunkX], [chunkZ]) was last mapped before [seasonStart]. */

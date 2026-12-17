@@ -107,8 +107,6 @@ object BlueMapDownload {
         val summary: ((XaeroWriter.Tally) -> String)? = null,
         /** Added to the end of what is said at the end, e.g. how many regions of a file could not be read. */
         val afterword: () -> String = { "" },
-        /** Says nothing in chat or the action bar when done (the log still has it): Sky's Map Sync sums its own up. */
-        val quiet: Boolean = false,
         val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
     ) : RegionJob<Pending>(title, dimensionId, capacity) {
         // Its own client: the session's is closed and replaced whenever the settings are saved.
@@ -216,7 +214,6 @@ object BlueMapDownload {
         doing: String,
         source: String,
         afterword: () -> String = { "" },
-        quiet: Boolean = false,
         summary: ((XaeroWriter.Tally) -> String)?,
     ): String? {
         fun no(why: String): String? = null.also { lastRefusal = why }
@@ -228,7 +225,7 @@ object BlueMapDownload {
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             title = title, doing = doing, source = source, capacity = Int.MAX_VALUE,
-            layer = layer, summary = summary, afterword = afterword, quiet = quiet,
+            layer = layer, summary = summary, afterword = afterword,
         )
         for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
         started.total = regions.size
@@ -264,8 +261,6 @@ object BlueMapDownload {
      */
     fun status(): String? {
         val current = job ?: return null
-        // Sky's Map Sync's fills, with its chat setting on a summary: it says it all itself.
-        if (current.quiet) return null
         val shownFor = if (current.phase == Phase.FAILED) 60_000L else 20_000L
         if (current.endedAt != 0L && System.currentTimeMillis() - current.endedAt > shownFor) return null
         return current.question ?: current.message
@@ -380,8 +375,8 @@ object BlueMapDownload {
         } else {
             job.message = Ui.text("skysmapexposer.download.region_chunks_so_far", job.doing, job.done.get() + 1, job.total, job.tally.newChunks + job.tally.replacedChunks)
         }
-        // Away from the map, the action bar says how it is going (not for quiet fills from friends).
-        if (!job.quiet) job.sayProgress(job.message)
+        // Away from the map, the action bar says how it is going.
+        job.sayProgress(job.message)
     }
 
     private fun begin(job: Job, pending: Pending): Active = Active(pending).also { job.active = it }
@@ -548,10 +543,8 @@ object BlueMapDownload {
             t.cleared, skipped, if (skipped > 0) ": " + job.skipped.all().joinToString("; ") else "",
             job.fetchNote(),
         )
-        // Quiet (fills from friends that Map Sync sums up itself): nothing said, but still in the undo history.
         val batch = Backups.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }
         batch?.let { BackupCommands.changed(".zip", job.title.replaceFirstChar(Char::lowercase), it) }
-        if (job.quiet && job.error == null) return
         Ui.say(job.message)
         // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.
         // A clear offers its own [Undo] in its summary.

@@ -16,7 +16,7 @@ One section per version, newest first, written from the commits when the version
 - **Find maps** no longer runs on its own when a server is shown: press it after typing the BlueMap address. The Map tab's **Reset to defaults** gave way to each setting's own Reset.
 
 **Sky's Map Sync**
-- Map Exposer shares with Sky's Map Sync (Fabric object shares): who BlueMap shows, which dimensions this server's BlueMap maps, and your Xaero map for map sharing: which chunks you have, reading them, and writing friends' chunks only where you never mapped, each region backed up first and in the undo history. A dimension Xaero's map is not on is read and written through Xaero's own reader and saver on its thread.
+- Map Exposer tells Sky's Map Sync (Fabric object share) which dimensions this server's BlueMap maps, so Map Sync shows nobody BlueMap hides there.
 - Map Sync's friends are drawn, listed and can be locked on to like BlueMap's players, also on a server with no BlueMap.
 
 **Biomes where you have never been**
@@ -49,7 +49,6 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Preparing the map waits when BlueMap stops answering (after 5 failures in a row, 30 seconds, then longer each time, up to 5 minutes) instead of failing through every tile left, and carries on when it answers again.
 - The sea floor no longer loses a change BlueMap reports while that 3D tile is being downloaded.
 - Zoomed far out, a BlueMap with a tile size that is not a multiple of its zoom steps no longer leaves out tiles that have something in them.
-- Map Sync: friends' chunks are not written into a region whose copy from an earlier failed write is still there, so that copy is never overwritten. The copies are kept per multiworld. Which chunks you have visited is read off the game's thread, so a long visit log no longer makes a hitch.
 - BlueMap live event streams recover when `settings.json` fails transiently, ignore oversized keepalive comment lines without dropping the next tile update, and invalidate cached 3D sea-floor tiles on `lod 0` events.
 - Detailed downloads only stop requesting 3D tiles after consecutive misses when no 3D tiles have been used yet, avoiding false stops across unrendered or ocean gaps.
 - Xaero downloads outside ceiling dimensions skip scanning the map view, preventing spurious Nether-inside log messages in the Overworld.
@@ -71,7 +70,6 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - The sea floor no longer downloads the same 3D tile twice at once, which made Windows refuse one of the two writes (an AccessDeniedException in the log); a file someone is reading just then is tried again a few times. A tile whose water turned to land no longer keeps its old sea floor drawn over the land.
 - Saving the settings kept only the Overworld's, Nether's and End's maps and terrain switches, dropping other mods' dimensions, and restarted the session when a season start set with `now` was left as shown.
 - Setting a server up from the chat starts with Nether terrain off, as the settings screen does. **Ask again** asks about servers turned down on the next join in the same game, not only after a restart.
-- Map Sync: asking which chunks you have in another dimension could get the answer for another region after a check ended early, and friends' chunks could be written into another dimension while a restore or whole-map copy was putting files back.
 - Biome guesses: a restarting BlueMap, which answers "not found" for every tile, no longer passes for an empty map and wipes good guesses for good; a guess made again after BlueMap's picture changed is made from the new picture, not the one still held.
 - Biome guesses are no longer made again and again while this mod's copy of a BlueMap tile is behind the server's, and zoomed far out they are no longer asked of BlueMap where it has nothing, which left empty files behind. Xaero's biome tint zoomed far out with many biomes picked no longer leaves the far side of the map bare.
 - Biomes are guessed only where BlueMap has something and your map has nothing. The background guessing after joining skips regions your map has a file for, and those past the world border (BlueMap's drawn border, else the game's); zoomed out, Xaero's regions are guessed only if its own map of them has gaps. A guess is made once, and again only where BlueMap had nothing when it was made: building changes BlueMap's picture, not the biomes.
@@ -84,12 +82,6 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Detailed downloads count only water as water again: a modded block with "water" in its name (such as a water wheel) is land.
 - Find it only looks for `map.` and `bluemap.` beside the server's own name when that name looks like a server on its owner's domain (`mc.`, `play.`, `smp.` and the like). A server on a host's address (`myserver.somehost.net`) no longer has the host's own website asked.
 - The update notice isn't shown if Tell me about updates was turned off after the game started, or if the new version has no jar for your Minecraft version.
-
-**Fixed**
-- A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.
-- A failed read of your map is told to Map Sync as a failure, not as "no chunks there".
-- Fills from friends that Map Sync sums up itself are in the undo history again.
-- "Cover map before" dates are read safely while Map Sync reads your map off the game thread.
 
 ## 1.10.0
 

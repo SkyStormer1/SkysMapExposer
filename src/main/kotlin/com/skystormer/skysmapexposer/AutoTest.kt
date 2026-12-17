@@ -54,14 +54,6 @@ import java.nio.file.Path
  * - `editmenu` opens the right-click menu editor
  * - `clipboard` logs what is on the clipboard; `filehash <path>` the first bytes of a file's MD5, under the game folder
  * - `xaerolayer` logs the dimension and cave layer Xaero's world map is on, as the writers see it
- * - `awaytest <dimension> [check|skip]` copies the chunks of up to 3 regions of the map shown into another
- *   dimension's map files through [com.skystormer.skysmapexposer.xaero.AwayWriter], its surface and each cave layer
- *   it has, and checks each against its copy from before; with `check`, only checks
- * - `awaystress <n> <dimension>...` writes the chunks of the shown map's region 0,0 into n new regions far off
- *   (30+i, 30) of each dimension, in turn, again later when refused, to switch dimensions during
- * - `groupread rx rz...` reads regions whole through Sky's Map Sync's object share and logs what came back;
- *   `groupreadin <dimension> rx rz...` the same in a dimension given first; `grouppresentin <dimension> rx rz`
- *   which chunks the map has of a region; `groupbackground 0|1` reads on the client thread or off it
  * - `sharescreen` opens the share screen for your first waypoint here, as a waypoint's Share… does
  * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
  * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
@@ -239,21 +231,6 @@ object AutoTest {
                 "editmenu" -> Ui.open(com.skystormer.skysmapexposer.gui.MenuEditScreen(client.gui.screen(), if (MapMods.xaeroWorldMap) MenuLayout.XAERO else MenuLayout.JOURNEYMAP))
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
-                "groupread" -> groupRead(rest.split(' ').map { it.toInt() })
-                // The same in a dimension given first, whichever the map is on: groupreadin minecraft:the_end rx rz ...
-                "groupreadin" -> rest.trim().split(' ').let { groupRead(it.drop(1).map(String::toInt), it[0]) }
-                // Which chunks the map has of a region of any dimension: grouppresentin minecraft:the_end rx rz
-                "grouppresentin" -> rest.trim().split(' ').let { a ->
-                    val present = shared<java.util.function.BiFunction<String, Long, java.util.concurrent.CompletableFuture<LongArray?>>>("present")
-                    val started = System.currentTimeMillis()
-                    present.apply("${a[0]}|${Int.MAX_VALUE}", chunkKey(a[1].toInt(), a[2].toInt())).whenComplete { bits, _ ->
-                        Log.info("AutoTest: grouppresentin {} {}_{}: {} chunks, {} ms", a[0], a[1], a[2], bits?.let { java.util.BitSet.valueOf(it).cardinality() }, System.currentTimeMillis() - started)
-                    }
-                }
-                // Group reads on the client thread (0, as before) or off it (1).
-                "groupbackground" -> com.skystormer.skysmapexposer.xaero.GroupMapShare.background = rest.trim() == "1"
-                "awaystress" -> awayStress(client, rest.split(' ').drop(1), rest.substringBefore(' ').toInt())
-                "awaytest" -> awayTest(client, rest.substringBefore(' '), rest.endsWith(" check"), rest.split(' ').getOrNull(1)?.toIntOrNull() ?: 0)
                 // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
                 "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
                 // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
@@ -561,106 +538,4 @@ object AutoTest {
     }
 
     private const val START_DELAY = 8_000L
-
-    /** `awaytest`: see the steps above. */
-    private fun awayTest(client: Minecraft, dimension: String, checkOnly: Boolean, skip: Int = 0) {
-        val read = groupReader()
-        val writeAway = shared<java.util.function.BiFunction<String, List<ByteArray>, java.util.concurrent.CompletableFuture<String?>>>("writeAway")
-        val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: away: no map shown")
-        val target = shown.processor.mapWorld?.getDimension(levelKey(dimension)) ?: return Log.warn("AutoTest: away: Xaero has no {}", dimension)
-        val multiworld = target.currentMultiworld ?: shown.processor.mapWorld?.currentDimension?.currentMultiworld
-        val base = multiworld?.let { target.mainFolderPath?.resolve(it) } ?: return Log.warn("AutoTest: away: no folder for {}", dimension)
-        val layers = listOf(MapLayers.SURFACE) + runCatching {
-            Files.list(base.resolve("caves")).use { s -> s.toList().mapNotNull { it.fileName.toString().toIntOrNull() } }
-        }.getOrDefault(emptyList())
-        val from = Backups.regionsIn(shown.folder).sortedBy { (x, z) -> x * x + z * z }.drop(skip).take(3)
-        Log.info("AutoTest: away: {} layers {} from {} regions {}", dimension, layers, shown.dimensionId, from)
-        val targets = ArrayDeque(layers.flatMap { layer -> from.map { (x, z) -> Triple(layer, x, z) } })
-        fun next() {
-            val (layer, rx, rz) = targets.removeFirstOrNull() ?: return Log.info("AutoTest: away: done")
-            val at = "$dimension layer $layer region ${rx}_$rz"
-            fun check() = client.execute {
-                com.skystormer.skysmapexposer.xaero.AwayWriter.check(dimension, layer, rx, rz).whenComplete { r, e ->
-                    Log.info("AutoTest: away check {}: {}", at, e ?: r)
-                    client.execute { next() }
-                }
-            }
-            if (checkOnly) return check()
-            val keys = LongArray(1024) { chunkKey(rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
-            read.apply("${shown.dimensionId}|${shown.layer}", keys).whenComplete { bytes, e ->
-                if (bytes == null || bytes.isEmpty()) {
-                    Log.info("AutoTest: away {}: nothing read ({})", at, e)
-                    return@whenComplete client.execute { next() }
-                }
-                writeAway.apply("$dimension|$layer|$rx|$rz", listOf(bytes)).whenComplete { why, e2 ->
-                    Log.info("AutoTest: away write {} ({} bytes): {}", at, bytes.size, e2 ?: why ?: "written")
-                    check()
-                }
-            }
-        }
-        next()
-    }
-
-    /** What Sky's Map Exposer shares with Sky's Map Sync under [name] ([com.skystormer.skysmapexposer.xaero.GroupMapShare]). */
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> shared(name: String): T =
-        (net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get(com.skystormer.skysmapexposer.xaero.GroupMapShare.KEY) as Map<String, Any>)[name] as T
-
-    private fun groupReader() = shared<java.util.function.BiFunction<String, LongArray, java.util.concurrent.CompletableFuture<ByteArray?>>>("read")
-
-    /** Reads regions rx rz [rx rz ...] whole through Map Sync's object share, map closed, and says what came back. */
-    private fun groupRead(at: List<Int>, dimension: String? = null) {
-        val read = groupReader()
-        val files = shared<java.util.function.Function<String, Map<Int, Map<Long, Long>>?>>("files")
-        val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: groupread: no map shown")
-        val dim = dimension ?: shown.dimensionId
-        val layer = if (dimension == null) shown.layer else Int.MAX_VALUE
-        Log.info("AutoTest: groupread: {} region files in {} (map on {})", files.apply(dim)?.get(layer)?.size, dim, shown.dimensionId)
-        for ((rx, rz) in at.chunked(2).map { it[0] to it[1] }) {
-            val keys = LongArray(1024) { chunkKey(rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
-            val started = System.currentTimeMillis()
-            read.apply("$dim|$layer", keys).whenComplete { bytes, e ->
-                val region = bytes?.takeIf { it.isNotEmpty() }?.let { SharedTerrain.regionOf(it, rx, rz) }
-                val chunks = region?.chunks?.count { c -> c != null }
-                // What was read, not how it was packed (the header has a random id): to compare reads.
-                val hash = region?.chunks?.fold(1) { h, c -> if (c == null) h * 31 else h * 31 + c.state.contentHashCode() * 7 + c.height.contentHashCode() * 3 + c.biome.contentHashCode() + c.light.contentHashCode() }
-                Log.info("AutoTest: groupread {}_{}: {} bytes, {} chunks, {} ms, hash {}{}", rx, rz, bytes?.size, chunks, System.currentTimeMillis() - started, hash, e?.let { " ($it)" } ?: "")
-            }
-        }
-    }
-
-    /** `awaystress`: see the steps above. */
-    private fun awayStress(client: Minecraft, dimensions: List<String>, count: Int) {
-        val read = groupReader()
-        val shown = com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().first ?: return Log.warn("AutoTest: stress: no map shown")
-        val keys = LongArray(1024) { chunkKey(it and 31, it shr 5) }
-        read.apply("${shown.dimensionId}|${shown.layer}", keys).whenComplete { bytes, _ ->
-            if (bytes == null || bytes.isEmpty()) return@whenComplete Log.warn("AutoTest: stress: nothing read")
-            val source = SharedTerrain.regionOf(bytes, 0, 0)
-            // Each dimension in turn; one refused ("here", "busy") goes to the back and is tried again.
-            val todo = ArrayDeque((0 until count).flatMap { i -> dimensions.map { it to 30 + i } })
-            val until = System.currentTimeMillis() + 120_000L
-            var written = 0
-            var refused = 0
-            fun next() {
-                val (dimension, rx) = todo.removeFirstOrNull() ?: return Log.info("AutoTest: stress: done, {} written, {} refusals", written, refused)
-                if (System.currentTimeMillis() > until) return Log.info("AutoTest: stress: out of time, {} written, {} refusals, {} left", written, refused, todo.size + 1)
-                val region = SharedTerrain.Region(rx, 30)
-                source.chunks.copyInto(region.chunks)
-                client.execute {
-                    com.skystormer.skysmapexposer.xaero.AwayWriter.start(dimension, MapLayers.SURFACE, rx, 30, com.skystormer.skysmapexposer.xaero.TerrainFormat.SharedRegion(region))
-                        .whenComplete { why, e ->
-                            when {
-                                e == null && why == null -> written++
-                                e == null && (why == "here" || why == "busy") -> { refused++; todo.addLast(dimension to rx) }
-                                else -> Log.warn("AutoTest: stress {} region {}_30: {}", dimension, rx, e ?: why)
-                            }
-                            // A moment between, so the dimension switches land among the writes.
-                            java.util.concurrent.CompletableFuture.delayedExecutor(150, java.util.concurrent.TimeUnit.MILLISECONDS).execute { next() }
-                        }
-                }
-            }
-            next()
-        }
-    }
 }
