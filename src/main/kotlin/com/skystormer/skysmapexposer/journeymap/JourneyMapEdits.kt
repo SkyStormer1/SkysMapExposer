@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.DownloadCheck
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BackupCommands
 import com.skystormer.skysmapexposer.BiomeGuide
@@ -95,6 +96,8 @@ internal object JourneyMapEdits {
         var leftOpen = 0
         /** Why finding its regions stopped part way, said in its end message. */
         @Volatile var error: String? = null
+        /** Whether it stopped for [error] before writing anything: then that is all its end message says. */
+        @Volatile var notStarted = false
 
         /**
          * Region files are read, changed and written here, one at a time, so a 512 × 512 picture's
@@ -149,6 +152,16 @@ internal object JourneyMapEdits {
     ) {
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
+        // The chunk cache beside the day pictures, when it is written to too.
+        val cacheFolder = if (job.cache != null) job.folder.parent?.resolve("chunk_cache") else null
+        val full = if (cacheFolder != null) DownloadCheck.JOURNEYMAP_REGION else DownloadCheck.JOURNEYMAP_PICTURE
+        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), full)?.let { why ->
+            if (!job.cancelled) {
+                job.error = why
+                job.notStarted = true
+            }
+            return
+        }
         val detailed = if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, mapId) { job.cancelled } else null
         // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
@@ -468,6 +481,7 @@ internal object JourneyMapEdits {
     fun status(): String? {
         val running = job ?: return null
         val waitingNote = if (running.waiting.isNotEmpty()) Ui.text("skysmapexposer.edit.waiting_for_journeymap_let", running.waiting.size) else ""
+        running.question?.let { return it }
         return if (running.finding) Ui.text("skysmapexposer.edit.finding_regions", running.title)
         else Ui.text("skysmapexposer.edit.regions_changed", running.title, running.done.get(), running.total, running.changed, waitingNote)
     }
@@ -648,7 +662,8 @@ internal object JourneyMapEdits {
             dropIfEmpty()
         }
         val leftNote = if (job.leftOpen > 0) Ui.text("skysmapexposer.edit.open_in_journeymap_left", job.leftOpen) else ""
-        val head = job.error?.let { Ui.text("skysmapexposer.edit.region_changed_before_stopped", it, job.changed, leftNote) }
+        val head = job.error?.takeIf { job.notStarted }
+            ?: job.error?.let { Ui.text("skysmapexposer.edit.region_changed_before_stopped", it, job.changed, leftNote) }
             ?: Ui.text("skysmapexposer.edit.region_changed", job.title, if (job.cancelled) Ui.text("skysmapexposer.edit.word_stopped") else Ui.text("skysmapexposer.edit.word_done"), job.changed, leftNote)
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.fetchNote())

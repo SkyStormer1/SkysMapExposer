@@ -28,6 +28,8 @@ object MapBorder {
         val nothing: String,
         val beyond: (Double, Double, Double, Double) -> Boolean,
         val inside: (Double, Double, Double, Double) -> Boolean,
+        /** False for the game's own border when it is the vanilla one, 30 million blocks out: no border at all, in effect. */
+        val bounded: Boolean = true,
     )
 
     /**
@@ -72,13 +74,17 @@ object MapBorder {
         }
         val across = maxOf(border.maxX - border.minX, border.maxZ - border.minZ)
         val described = Ui.text("skysmapexposer.border.game_border", size(across, (border.minX + border.maxX) / 2, (border.minZ + border.maxZ) / 2))
-        return square(described, Ui.text("skysmapexposer.border.map_beyond_game_border", name), nothing, border.minX, border.minZ, border.maxX, border.maxZ) to null
+        return square(
+            described, Ui.text("skysmapexposer.border.map_beyond_game_border", name), nothing, border.minX, border.minZ, border.maxX, border.maxZ,
+            bounded = border.size < 29_000_000.0,
+        ) to null
     }
 
-    private fun square(from: String, what: String, nothing: String, minX: Double, minZ: Double, maxX: Double, maxZ: Double) = Shape(
+    private fun square(from: String, what: String, nothing: String, minX: Double, minZ: Double, maxX: Double, maxZ: Double, bounded: Boolean = true) = Shape(
         from, what, nothing,
         beyond = { x0, z0, x1, z1 -> x1 <= minX || x0 >= maxX || z1 <= minZ || z0 >= maxZ },
         inside = { x0, z0, x1, z1 -> x0 >= minX && x1 <= maxX && z0 >= minZ && z1 <= maxZ },
+        bounded = bounded,
     )
 
     /**

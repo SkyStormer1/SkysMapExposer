@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
+import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,6 +54,14 @@ open class RegionJob<T>(
     @Volatile var alreadyMapped = 0
     @Volatile var downloadQualityNote = ""
         private set
+    /** What it is waiting for you to answer in chat ([checkBeforeWriting]), for its progress line; null when it is not. */
+    @Volatile var question: String? = null
+    /** Set by `/mapexposer download go`: you said to go ahead. */
+    @Volatile var goAhead = false
+    /** Names this job's question in its chat buttons, so an old button answers nothing but the question it came with. */
+    val questionId: Int = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
+    /** The folder written into, whose drive is watched as it writes ([forEachBlueMapRegion]); set by [checkBeforeWriting]. */
+    @Volatile private var writesTo: Path? = null
 
     /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
     fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
@@ -104,7 +113,11 @@ open class RegionJob<T>(
     }
 
     /** What [findOnBlueMap] found: BlueMap's finest tiles worth reading, and the regions over them, nearest first. */
-    class Found(private val blueMap: BlueMap, private val mapId: String, val tileSize: Int, val finest: Set<Pair<Int, Int>>, val regions: List<Pair<Int, Int>>) {
+    class Found(
+        private val blueMap: BlueMap, private val mapId: String, val tileSize: Int, val finest: Set<Pair<Int, Int>>, val regions: List<Pair<Int, Int>>,
+        /** Whether BlueMap's map went on past what was looked at ([CoarseScan]): there is more than [regions]. */
+        val limited: Boolean = false,
+    ) {
         /** How many tiles [tile] has fetched from BlueMap, for the log. */
         val fetched = AtomicInteger()
 
@@ -139,6 +152,7 @@ open class RegionJob<T>(
         val size = layout.tileSize
         val finest: Set<Pair<Int, Int>>
         val regions: Collection<Pair<Int, Int>>
+        var limited = false
         if (area != null) {
             finest = BlueMapPicture.tilesOver(area.minX, area.minZ, area.maxX, area.maxZ, size).toSet()
             regions = BlueMapPicture.regionsOver(area.minX, area.minZ, area.maxX, area.maxZ)
@@ -148,11 +162,83 @@ open class RegionJob<T>(
             val scan = CoarseScan.scan(layout, centreX, centreZ, { cancelled }) { tx, tz -> blueMap.tile(mapId, layout.lodCount, tx, tz) } ?: return null
             Log.info("{}: BlueMap map '{}': {}", title, mapId, scan)
             finest = scan.finest
+            limited = scan.limited
             val found = HashSet<Pair<Int, Int>>()
             for ((tx, tz) in finest) found.addAll(BlueMapPicture.regionsOver(tx * size, tz * size, tx * size + size - 1, tz * size + size - 1))
             regions = found
         }
-        return Found(blueMap, mapId, size, finest, nearestFirst(regions))
+        return Found(blueMap, mapId, size, finest, nearestFirst(regions), limited)
+    }
+
+    /**
+     * Before anything of [found] is written into [folders] (your map's region files; the first is
+     * where they go): how much it may take ([DownloadCheck]), each region reckoned at least
+     * [fullRegion] bytes. Goes on without asking when that is little, the map's size is bounded and
+     * the drive has room; stops when the drive has too little; otherwise asks in chat, with the
+     * size, the room left and why it asks — no world border for a whole map ([area] null), or more
+     * map than was looked at — and waits for `/mapexposer download go` or `cancel`. Null to go on,
+     * else what to say as it stops ([cancelled] when you said no). Finding thread.
+     */
+    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, fullRegion: Long): String? {
+        writesTo = folders.firstOrNull()
+        // Nothing to write: nothing to ask about either; said as the job ends.
+        if (found.regions.isEmpty()) return null
+        val (free, total) = DownloadCheck.room(writesTo)
+        val estimate = DownloadCheck.estimate(found.regions, DownloadCheck.sizesIn(folders), fullRegion, free, total)
+        // A whole map: bounded by a world border, BlueMap's drawn one or the game's (if not the vanilla 30 million).
+        val border = if (area != null) null else onClient { MapBorder.border(null, dimensionId, name).first }
+        val noBorder = area == null && border?.bounded != true
+        val verdict = DownloadCheck.verdict(estimate, noBorder, found.limited)
+        val sizeText = Ui.text(
+            "skysmapexposer.download.size_estimate", estimate.regions, estimate.newRegions, SharedTerrain.size(estimate.bytes),
+            free?.let { Ui.text("skysmapexposer.download.free_on_drive", SharedTerrain.size(it)) } ?: "",
+        )
+        Log.info(
+            "{}: {} regions ({} new), up to {} at {} a region; {} free; border: {}; more than looked at: {}; {}",
+            title, estimate.regions, estimate.newRegions, SharedTerrain.size(estimate.bytes), SharedTerrain.size(estimate.perRegion),
+            free?.let(SharedTerrain::size) ?: "unknown", if (area != null) "an area" else border?.from ?: "none", found.limited, verdict,
+        )
+        when (verdict) {
+            DownloadCheck.Verdict.GO -> return null
+            DownloadCheck.Verdict.NO_ROOM -> return Ui.text("skysmapexposer.download.no_room", sizeText)
+            DownloadCheck.Verdict.ASK -> {}
+        }
+        val why = buildList {
+            if (noBorder) add(Ui.text("skysmapexposer.download.no_border", name))
+            if (found.limited) add(Ui.text("skysmapexposer.download.more_than_looked_at", estimate.regions))
+            if (free != null && DownloadCheck.leavesLittle(estimate.bytes, free)) add(Ui.text("skysmapexposer.download.leaves_little", SharedTerrain.size(free - estimate.bytes)))
+        }
+        val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
+        for (line in why) message.append("\n" + line)
+        message.append("\n")
+            .append(ChatButton.of(Ui.text("skysmapexposer.download.go_button"), "/mapexposer download go $questionId", Ui.text("skysmapexposer.download.go_tip")))
+            .append("  ")
+            .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", Ui.text("skysmapexposer.download.cancel_tip")))
+        Minecraft.getInstance().execute { Minecraft.getInstance().player?.sendSystemMessage(message) }
+        question = Ui.text("skysmapexposer.download.waiting_for_answer", title)
+        asking = this
+        try {
+            val until = System.currentTimeMillis() + ANSWER_MS
+            while (!goAhead && !cancelled) {
+                if (System.currentTimeMillis() > until) return Ui.text("skysmapexposer.download.no_answer", title)
+                Thread.sleep(200)
+            }
+        } finally {
+            question = null
+            if (asking === this) asking = null
+        }
+        return if (cancelled) Ui.text("skysmapexposer.download.download_from_bluemap_cancelled") else null
+    }
+
+    /** What [get] gives on the client thread; null if that cannot be had in time. */
+    private fun <V : Any> onClient(get: () -> V?): V? = try {
+        // Wrapped: the game's submit takes no null.
+        Minecraft.getInstance().submit(java.util.function.Supplier { listOf(get()) }).get(10, TimeUnit.SECONDS).first()
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        null
+    } catch (e: Exception) {
+        null
     }
 
     /**
@@ -172,8 +258,15 @@ open class RegionJob<T>(
         val size = found.tileSize
         // Decoded tiles, kept while neighbouring regions still need them; and their colours for the biomes.
         val source = LowresSource(size, hasSea = dimensionId == Config.OVERWORLD, found::tile)
+        var sinceRoomChecked = 0
         for ((rx, rz) in found.regions) {
             if (cancelled) break
+            // The drive filling up as it writes (with something else writing too): stopped before it is full.
+            if (++sinceRoomChecked >= ROOM_EVERY) {
+                sinceRoomChecked = 0
+                val free = DownloadCheck.room(writesTo).first
+                if (free != null && free < DownloadCheck.ROOM_SPARE) throw IllegalStateException(Ui.text("skysmapexposer.download.drive_nearly_full", SharedTerrain.size(free)))
+            }
             val gaps = gapsOf?.invoke(rx, rz)
             if (cancelled) break
             if (gaps != null && gaps.isEmpty) {
@@ -235,9 +328,18 @@ open class RegionJob<T>(
         private const val KEEP_SENT = 96
         private val NOTHING = ByteArray(0)
 
+        /** How long a question in chat waits for an answer before the download is let go. */
+        private const val ANSWER_MS = 5 * 60_000L
+        /** Every so many regions, the drive's free room is looked at again. */
+        private const val ROOM_EVERY = 16
+
         /** The last job started in either map, for `/mapexposer skipped`; null after leaving a server. */
         @Volatile
         var last: RegionJob<*>? = null
+
+        /** The job waiting for your answer in chat ([checkBeforeWriting]), if any. */
+        @Volatile
+        var asking: RegionJob<*>? = null
     }
 }
 

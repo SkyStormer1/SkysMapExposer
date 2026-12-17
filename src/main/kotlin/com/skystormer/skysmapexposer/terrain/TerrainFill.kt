@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.DownloadCheck
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.lruMap
@@ -161,7 +162,7 @@ object TerrainFill {
     }
 
     /** What a fill around you would download, and that it cannot be undone, for the confirm screen. */
-    class Estimate(val text: String)
+    class Estimate(val text: String, val problem: String? = null)
 
     /**
      * Before a fill: off the client thread, checks that BlueMap has 3D tiles around you, then works
@@ -186,7 +187,7 @@ object TerrainFill {
             val estimate = if (answer.problem != null) null else estimate(session, map, x, z, blocks, answer.averageBytes, chosen)
             minecraft.execute {
                 if (checkedFor === session) known[map] = answer
-                done(answer.problem, estimate)
+                done(answer.problem ?: estimate?.problem, estimate?.takeIf { it.problem == null })
             }
         }
     }
@@ -233,7 +234,13 @@ object TerrainFill {
         val size = missing * averageBytes
         val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
         else Ui.text("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
-        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning))
+        // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
+        val free = DownloadCheck.room(cache).first
+        if (free != null && size + DownloadCheck.ROOM_SPARE > free) {
+            return Estimate("", Ui.text("skysmapexposer.fill.no_room", SharedTerrain.size(size), SharedTerrain.size(free)))
+        }
+        val little = if (free != null && DownloadCheck.leavesLittle(size, free)) "\n\n" + Ui.text("skysmapexposer.fill.leaves_little", SharedTerrain.size(free - size)) else ""
+        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning) + little)
     }
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))

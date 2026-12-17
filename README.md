@@ -353,6 +353,7 @@ terrain stays in those files until you explore, edit or download that area again
   updates what you mapped wherever BlueMap shows something different).
 - Or type `/mapexposer download all`, `/mapexposer download unexplored`, or
   `/mapexposer download cancel`.
+- Before writing, a download works out how much room it may take on your drive. It asks in chat first when the map has no world border, goes further than it looked, is over 1 GB, or would leave the drive close to full; it does not start when the drive has too little room.
 
 You can close the map and keep playing while it runs; its progress shows at the top of the world
 map and in the action bar.
@@ -600,6 +601,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `share <player> waypoints` · `share cancel` | Sends your waypoints to a player in chat, or stops a share |
 | `shared <id> waypoints` · `shared <id> blank` · `shared <id> all` | Takes what was shared with you: its waypoints, or a map file into the unexplored parts or over everything |
 | `download unexplored` · `download all` · `download cancel` | Downloads BlueMap into your map where you have nothing, or everywhere, or stops |
+| `download go <n>` · `download no <n>` | Answers a download's question in chat (its buttons type these) |
 | `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
 | `backup` · `backups` | Copies the map on screen, or lists the copies |
 | `undo` · `redo` · `restore [<name>]` | Takes back the last change, puts it back, or puts back a named copy |

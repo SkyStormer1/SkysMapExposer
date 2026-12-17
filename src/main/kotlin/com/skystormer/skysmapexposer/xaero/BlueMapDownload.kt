@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
+import com.skystormer.skysmapexposer.DownloadCheck
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Backups
 import com.skystormer.skysmapexposer.BackupCommands
@@ -267,7 +268,7 @@ object BlueMapDownload {
         if (current.quiet) return null
         val shownFor = if (current.phase == Phase.FAILED) 60_000L else 20_000L
         if (current.endedAt != 0L && System.currentTimeMillis() - current.endedAt > shownFor) return null
-        return current.message
+        return current.question ?: current.message
     }
 
     // ---- the download thread ----
@@ -292,6 +293,11 @@ object BlueMapDownload {
         val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map) { job.cancelled } else null
         job.total = found.regions.size
         if (found.regions.isEmpty()) return@findOff fail(job, Ui.text("skysmapexposer.download.bluemap_has_nothing_there"))
+        job.checkBeforeWriting(found, job.area, listOf(job.folder), DownloadCheck.XAERO_REGION)?.let { why ->
+            // Cancelled: said as it ends ([find]'s after).
+            if (!job.cancelled) fail(job, why)
+            return@findOff
+        }
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
         job.phase = Phase.WRITING
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
