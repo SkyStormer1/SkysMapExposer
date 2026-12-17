@@ -144,4 +144,18 @@ class HeadTrackTest {
         const val FRAME = 1.0 / 60
         fun ns(seconds: Double) = (seconds * 1e9).toLong() + 1_000_000_000_000L
     }
+
+    @Test
+    fun `a map opened again after a player walked off is not drawn at the old spot`() {
+        // Near you and standing still, then the map is closed for 30 s while they walk 60 blocks off.
+        val track = HeadTrack(0.0, 64.0, 0.0, ns(-1.0), HeadTrack.Lag(1.0))
+        var t = 0.0
+        while (t <= 2.0) { track.live(0.0, 64.0, 0.0, ns(t)); t += 0.05 }
+        // Opened again: out of range now, so the track hears so first (as PlayerMotion tells it), then the report.
+        val now = ns(32.0)
+        track.outOfRange(now)
+        track.reported(Any(), 60.0, 64.0, 0.0, now)
+        val drawn = track.at(now, loaded = false)
+        assertTrue(drawn[0] > 55.0, "drawn at x ${drawn[0]}, not where they were reported")
+    }
 }

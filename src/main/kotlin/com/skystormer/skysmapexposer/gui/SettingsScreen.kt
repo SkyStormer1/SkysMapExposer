@@ -224,15 +224,17 @@ object SettingsScreen {
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.download_into_map"),
                     RowButton(
-                        text = { Ui.text(if (MapMods.adapter?.downloadStatus() != null) "skysmapexposer.settings.stop_download" else "skysmapexposer.settings.download") },
+                        text = { Ui.text(if (MapMods.adapter?.downloading == true) "skysmapexposer.settings.stop_download" else "skysmapexposer.settings.download") },
                         tip = { MapMods.adapter?.downloadStatus() ?: Ui.text("skysmapexposer.settings.saves_your_changes_asks") },
                         // Downloads write into the map's own files: Xaero's World Map or JourneyMap.
                         active = { MapMods.adapter?.downloadStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
                     ) {
                         val status = MapMods.adapter?.downloadStatus()
-                        if (status != null) {
-                            // A restore or a whole-map copy is not stopped from here: say what holds the map instead.
-                            serversNote = if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status
+                        if (MapMods.adapter?.downloading == true) {
+                            serversNote = if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status.orEmpty()
+                        } else if (status != null) {
+                            // A clear, an import, a restore or a whole-map copy is not stopped from here: say what holds the map.
+                            serversNote = status
                         } else {
                             saveAndOfferDownload()
                         }

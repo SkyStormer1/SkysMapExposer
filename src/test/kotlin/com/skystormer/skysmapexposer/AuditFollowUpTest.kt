@@ -200,6 +200,15 @@ class AuditFollowUpTest {
         assertEquals("example.co.uk", BlueMapDiscovery.parentOf("play2.example.co.uk"))
         assertNull(BlueMapDiscovery.parentOf("coolserver.somehost.net"), "a host's name for a customer's server")
         assertNull(BlueMapDiscovery.parentOf("node-12.somehost.net"))
+        // Hosts' machine names: never a server's own.
+        for (machine in listOf("server.somehost.net", "srv1.somehost.net", "game.somehost.net", "mcserver.somehost.net")) {
+            assertNull(BlueMapDiscovery.parentOf(machine), machine)
+        }
+        assertEquals("example.net", BlueMapDiscovery.parentOf("lobby.example.net"))
+        // A number on the end: fine when typed, not when found from an IP address.
+        assertEquals("example.net", BlueMapDiscovery.parentOf("mc2.example.net"))
+        assertNull(BlueMapDiscovery.parentOf("mc3.somehost.net", numbered = false))
+        assertEquals("example.net", BlueMapDiscovery.parentOf("play.example.net", numbered = false))
         assertNull(BlueMapDiscovery.parentOf("play.co.uk"), "a public suffix is nobody's own")
         assertNull(BlueMapDiscovery.parentOf("example.com"))
 

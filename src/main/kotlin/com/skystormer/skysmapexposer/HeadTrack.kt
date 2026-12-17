@@ -129,12 +129,19 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
 
     /** Where to draw the head [now]. Hands over from live to reported when the game no longer has the player. */
     fun at(now: Long, loaded: Boolean): DoubleArray {
-        if (live && !loaded) {
-            live = false
-            // Keeps going as the game last saw them until a report newer than that comes.
-            follow(now) { horizon = reportedHorizon() }
-        }
+        if (!loaded) outOfRange(now)
         return drawn(now)
+    }
+
+    /**
+     * The game no longer has the player: from here the head keeps going as the game last saw them
+     * until a report newer than that comes. Draws nothing, so a head last drawn long ago (the map
+     * was closed) is not eased from there.
+     */
+    fun outOfRange(now: Long) {
+        if (!live) return
+        live = false
+        follow(now) { horizon = reportedHorizon() }
     }
 
     private fun reportedHorizon() = (lag.seconds + reportGap * HORIZON_GAPS).coerceIn(MIN_HORIZON_S, MAX_HORIZON_S)

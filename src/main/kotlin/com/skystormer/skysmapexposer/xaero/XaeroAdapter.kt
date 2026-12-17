@@ -317,6 +317,8 @@ object XaeroAdapter : MapAdapter {
     override fun downloadStatus(): String? =
         BlueMapDownload.busyElsewhere() ?: if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
 
+    override val downloading: Boolean get() = BlueMapDownload.downloading
+
     override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
     override val canDownload: Boolean get() = true

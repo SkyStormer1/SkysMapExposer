@@ -226,10 +226,9 @@ object Backups {
         Files.createDirectories(into)
         val source = from.resolve(region)
         if (Files.exists(source)) {
-            val copy = into.resolve(region)
-            Files.copy(source, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
-            // A copy that is not the whole file is no backup.
-            if (Files.size(copy) != Files.size(source)) throw IOException(Ui.text("skysmapexposer.backup.copy_came_out_different", region))
+            // Written beside it and moved in whole: a copy cut short is no backup, and would
+            // otherwise be kept as the first copy for good ([hasFirstCopy]).
+            SafeFiles.copyWhole(source, into.resolve(region)) { IOException(Ui.text("skysmapexposer.backup.copy_came_out_different", region)) }
         } else {
             Files.writeString(into.resolve("$region$ABSENT"), "")
         }

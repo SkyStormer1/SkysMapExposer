@@ -163,11 +163,15 @@ internal object BlueMapDiscovery {
      * names a server on their own domain. A host's name for a customer's server
      * (`someserver.host.net`, `node-12.host.net`) gets none, as what is above it is the host's own
      * site. Nor does a parent that the public suffix list counts as shared between owners (`co.uk`,
-     * and many hosts' own domains, which the list also names).
+     * and many hosts' own domains, which the list also names). With [numbered] false, a first label
+     * with a number on the end (`mc3`) gets none either: for names found from an IP address, where
+     * that is how hosts number their machines; an owner typing `mc2.example.com` meant it.
      */
-    fun parentOf(host: String): String? {
+    fun parentOf(host: String, numbered: Boolean = true): String? {
         val labels = host.lowercase().split('.')
-        if (labels.size < 3 || !SERVER_LABEL.matches(labels[0])) return null
+        if (labels.size < 3) return null
+        val first = SERVER_LABEL.matchEntire(labels[0]) ?: return null
+        if (!numbered && first.groupValues[2].isNotEmpty()) return null
         val parent = labels.drop(1).joinToString(".")
         val domain = runCatching { InternetDomainName.from(parent) }.getOrNull() ?: return null
         // At or below the domain one owner has: not a public suffix itself.
@@ -187,14 +191,14 @@ internal object BlueMapDiscovery {
      * The name the owner of [address] gave it, for a server joined by its IP address: looked up
      * backwards from the address, and kept only if that name leads to the same address again
      * (forward-confirmed reverse DNS) and looks like an owner's name for a game server ([parentOf]).
-     * A hosting company's name for its machine (`ns1234.ip-1-2-3.host.net`) is not, so the
-     * host's own site is never asked. Null if there is none. Blocking.
+     * A hosting company's name for its machine (`ns1234.ip-1-2-3.host.net`, `mc3.host.net`) is not,
+     * so the host's own site is never asked. Null if there is none. Blocking.
      */
     fun ownName(address: InetAddress): String? {
         val name = runCatching { InetAddress.getByAddress(address.address).hostName.trimEnd('.').lowercase() }.getOrNull()
         if (name.isNullOrBlank() || isIpLiteral(name)) return null
         val ascii = runCatching { IDN.toASCII(name, IDN.USE_STD3_ASCII_RULES) }.getOrNull() ?: return null
-        if (parentOf(ascii) == null) return null
+        if (parentOf(ascii, numbered = false) == null) return null
         val back = runCatching { InetAddress.getAllByName(ascii) }.getOrNull() ?: return null
         return ascii.takeIf { back.any { it == address } }
     }
@@ -207,7 +211,10 @@ internal object BlueMapDiscovery {
     private const val PARALLEL = 8
     private const val DEADLINE_MS = 15_000L
     private val MAP_NAMES = listOf("map", "bluemap")
-    /** First labels owners give a game server on their own domain: `mc`, `play2`, `smp`. */
-    private val SERVER_LABEL = Regex("(mc|play|minecraft|server|srv|game|smp|survival|join|hub|java|mcserver)[0-9]?")
+    /**
+     * First labels owners give a game server on their own domain: `play`, `mc2`, `smp`. Not
+     * `server`, `srv` or `game`, which hosts use for their machines too.
+     */
+    private val SERVER_LABEL = Regex("(play|mc|minecraft|join|smp|java|hub|lobby|survival)([0-9]?)")
     private val DEFAULT_PORTS = listOf(8100, 8123)
 }

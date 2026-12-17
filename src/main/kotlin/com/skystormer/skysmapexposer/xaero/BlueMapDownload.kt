@@ -138,6 +138,10 @@ object BlueMapDownload {
     private val writing: Boolean
         get() = job?.phase?.let { it != Phase.DONE && it != Phase.FAILED && it != Phase.CANCELLED } ?: false
 
+    /** Whether the job under way is a download from BlueMap, not a clear or a shared map's import. */
+    val downloading: Boolean
+        get() = writing && job?.mapId != null
+
     /** Whether a download is under way, or a restore or a whole-map copy is running: nothing else may write into the map. */
     val running: Boolean
         get() = writing || busyElsewhere() != null

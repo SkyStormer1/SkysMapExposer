@@ -41,11 +41,20 @@ internal class BlueMapLiveTiles(
      * Called (client thread) when events may have been missed: the connection dropped and is made
      * again, or BlueMap sent more at once than are taken. What is on screen is then checked again
      * ([TileStore.refreshVisible]); the rest waits for its routine check, as before live updates.
+     * At most once per [MapRefresh.COOLDOWN_MS], as a Refresh click: BlueMap re-rendering fast, or a
+     * proxy cutting the connection often, must not have the screen downloaded again and again.
      */
     var missed: () -> Unit = {}
+    private var missedAt = 0L
 
-    /** Whether a connection to this map has been open, so a new one follows a gap. */
+    /** Whether a connection to this map was really open (BlueMap answered with its event stream), so a new one follows a gap. */
     private var wasConnected = false
+
+    private fun catchUp(now: Long) {
+        if (missedAt != 0L && now - missedAt < TimeUnit.MILLISECONDS.toNanos(MapRefresh.COOLDOWN_MS)) return
+        missedAt = now
+        missed()
+    }
 
     /** Client thread. Waiting here never holds a fetch thread or the game's thread. */
     fun tick(map: String?, lodCount: Int?) {
@@ -83,13 +92,14 @@ internal class BlueMapLiveTiles(
         if (active != null) {
             if (active.overflowed) {
                 active.overflowed = false
-                missed()
+                catchUp(now)
             }
             val response = active.rejected
             if (response == null && !active.finished && now - active.lastActivity < IDLE_NANOS) return
             active.close()
             stream = null
-            if (response == null) wasConnected = true
+            // Only a connection BlueMap answered: a retry against a server that is down missed nothing new.
+            if (active.opened) wasConnected = true
             val redirect = response?.let { blueMap.liveTileRedirect(active.uri, it) }
             if (redirect != null && redirects < MAX_REDIRECTS) {
                 redirects++
@@ -113,7 +123,7 @@ internal class BlueMapLiveTiles(
         // Whatever changed while there was no connection was never heard of.
         if (wasConnected) {
             wasConnected = false
-            missed()
+            catchUp(now)
         }
         stream = blueMap.openTileEvents(address, lodCount) { event ->
             if (event.lod == 0) {
@@ -166,6 +176,10 @@ internal class TileEventStream(val uri: URI, lodCount: Int, onTile: (TileEvent) 
     /** More events came in a second than are taken ([MAX_EVENTS_PER_SECOND]): some were left out. */
     @Volatile var overflowed = false
 
+    /** BlueMap answered with its event stream: events may have flowed, so a drop afterwards is a gap. */
+    @Volatile var opened = false
+        private set
+
     private val parser = TileEventParser {
         if (closed || it.lod !in 0..lodCount) return@TileEventParser
         if (++rateEvents <= MAX_EVENTS_PER_SECOND) onTile(it) else overflowed = true
@@ -178,6 +192,7 @@ internal class TileEventStream(val uri: URI, lodCount: Int, onTile: (TileEvent) 
     fun subscriber(response: HttpResponse.ResponseInfo): HttpResponse.BodySubscriber<Unit> {
         val type = response.headers().firstValue("Content-Type").orElse("").substringBefore(';').trim()
         if (response.statusCode() != 200 || !type.equals("text/event-stream", ignoreCase = true)) rejected = response
+        else opened = true
         lastActivity = System.nanoTime()
         return this
     }

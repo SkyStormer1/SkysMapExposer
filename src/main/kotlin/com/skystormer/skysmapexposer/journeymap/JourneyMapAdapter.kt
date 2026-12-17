@@ -283,6 +283,8 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun downloadStatus(): String? = JourneyMapEdits.status()?.takeIf { JourneyMapEdits.running }
 
+    override val downloading: Boolean get() = JourneyMapEdits.downloading
+
     override fun cancelDownload(): Boolean = JourneyMapEdits.cancel()
 
     override val canDownload: Boolean get() = true

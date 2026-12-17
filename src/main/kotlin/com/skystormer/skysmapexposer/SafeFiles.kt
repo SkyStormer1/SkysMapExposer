@@ -4,6 +4,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.io.StringWriter
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -37,6 +38,15 @@ object SafeFiles {
 
     /** Copies [from] to [to] the same way: [to] is either the old or the whole new one. */
     fun copy(from: Path, to: Path) = replace(to) { Files.copy(from, it, StandardCopyOption.REPLACE_EXISTING) }
+
+    /**
+     * [copy], keeping [from]'s date, and checked to be the whole file before it takes [to]'s place:
+     * a copy cut short (the game killed, the drive full) is never left looking like the real one.
+     */
+    fun copyWhole(from: Path, to: Path, cutShort: () -> IOException) = replace(to) {
+        Files.copy(from, it, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+        if (Files.size(it) != Files.size(from)) throw cutShort()
+    }
 
     /** [path] made anew by [fill] writing a file beside it, then moved over it; never left behind. */
     private fun replace(path: Path, fill: (Path) -> Unit) {
