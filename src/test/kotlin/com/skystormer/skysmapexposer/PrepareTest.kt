@@ -62,12 +62,18 @@ class PrepareTest {
 
     private lateinit var server: HttpServer
     private val tileRequests = AtomicInteger()
+    @Volatile private var down = false
 
     @BeforeEach
     fun start() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val path = exchange.requestURI.path
+            if (down && path.contains("/tiles/")) {
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+                return@createContext
+            }
             val body = when {
                 path.endsWith("settings.json") -> """{"lowres":{"tileSize":[4,4],"lodFactor":5,"lodCount":3}}""".toByteArray()
                 path.contains("/tiles/1/") -> png().also { tileRequests.incrementAndGet() }
@@ -89,17 +95,32 @@ class PrepareTest {
     private fun blueMap() = BlueMap("http://127.0.0.1:${server.address.port}/")
 
     @Test
+    fun `preparing says when BlueMap is not answering, so it can wait`(@TempDir folder: Path) {
+        val workers = Executors.newSingleThreadExecutor()
+        try {
+            val store = TileStore(blueMap(), folder, workers)
+            down = true
+            assertEquals(TileStore.Prepared.FAILED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+            down = false
+            assertEquals(TileStore.Prepared.ASKED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+            assertEquals(TileStore.Prepared.NOT_ASKED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+        } finally {
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
     fun `preparing skips what is on disk, and carries on after a restart`(@TempDir folder: Path) {
         val workers = Executors.newSingleThreadExecutor()
         try {
             val keys = (0 until 6).map { TileStore.Key("world", 1, it, 0) }
             val first = TileStore(blueMap(), folder, workers)
-            keys.take(3).forEach { assertTrue(first.prepare(it, 1, 4)) }
+            keys.take(3).forEach { assertEquals(TileStore.Prepared.ASKED, first.prepare(it, 1, 4)) }
             assertEquals(3, tileRequests.get())
 
             // Joined again: the first three are on disk and up to date.
             val again = TileStore(blueMap(), folder, workers)
-            assertEquals(listOf(false, false, false, true, true, true), keys.map { again.prepare(it, 1, 4) })
+            assertEquals(listOf(false, false, false, true, true, true), keys.map { again.prepare(it, 1, 4) == TileStore.Prepared.ASKED })
             assertEquals(6, tileRequests.get())
             assertTrue(Files.exists(folder.resolve("world/1/5_0.smet")))
         } finally {

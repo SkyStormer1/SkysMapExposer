@@ -44,6 +44,12 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Far-away heads keep moving between BlueMap's or Map Sync's updates, the way the player was going, instead of trailing a few seconds behind in bursts. How late BlueMap's updates are is measured while the player is near you, so a head carries on from where the game last had them when they leave your range and never slides back. A player who stops or turns is shown overshooting a little, then easing back.
 - A head eases over when the player leaves or comes back into your range instead of jumping, so chasing someone at the edge of your range no longer makes it jump forward and back. Changing dimension or teleporting still jumps.
 - JourneyMap draws heads at their exact position rather than a whole block at a time, so someone running diagonally no longer moves in a staircase.
+- Live updates: after the connection to BlueMap drops and comes back, or when BlueMap sends more changes at once than are taken, what is on screen is checked again, so changes made meanwhile are not missed until the next routine check.
+- A tile with a live update waiting is checked at once when its saved copy is shown, rather than 10 seconds later.
+- Preparing the map waits when BlueMap stops answering (after 5 failures in a row, 30 seconds, then longer each time, up to 5 minutes) instead of failing through every tile left, and carries on when it answers again.
+- The sea floor no longer loses a change BlueMap reports while that 3D tile is being downloaded.
+- Zoomed far out, a BlueMap with a tile size that is not a multiple of its zoom steps no longer leaves out tiles that have something in them.
+- Map Sync: friends' chunks are not written into a region whose copy from an earlier failed write is still there, so that copy is never overwritten. The copies are kept per multiworld. Which chunks you have visited is read off the game's thread, so a long visit log no longer makes a hitch.
 - BlueMap live event streams recover when `settings.json` fails transiently, ignore oversized keepalive comment lines without dropping the next tile update, and invalidate cached 3D sea-floor tiles on `lod 0` events.
 - Detailed downloads only stop requesting 3D tiles after consecutive misses when no 3D tiles have been used yet, avoiding false stops across unrendered or ocean gaps.
 - Xaero downloads outside ceiling dimensions skip scanning the map view, preventing spurious Nether-inside log messages in the Overworld.

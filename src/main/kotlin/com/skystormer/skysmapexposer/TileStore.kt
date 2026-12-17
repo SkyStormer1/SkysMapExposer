@@ -607,7 +607,6 @@ class TileStore(
     private fun load(tile: Tile, refreshBefore: Long) {
         val key = tile.key
         val event = pendingInvalidation(key, System.currentTimeMillis())
-        if (event != null) tile.liveAt = System.currentTimeMillis()
         try {
             val meta = readMeta(metaOf(key))
             val fetchedAt = meta.getProperty("fetched")?.toLongOrNull() ?: 0L
@@ -623,6 +622,9 @@ class TileStore(
             if (meta.getProperty("empty") == "true") {
                 tile.state = State.EMPTY
             } else if (!fromDisk(tile, meta, contentMinute)) {
+                // Downloaded now, so this is the live download the next one keeps its spacing from.
+                // Shown from disk instead, the event is still pending: [get] checks it at once.
+                if (event != null) tile.liveAt = System.currentTimeMillis()
                 if (refreshBefore != 0L) tile.visibleAttempt = refreshBefore
                 val revalidate = refreshBefore != 0L || event != null
                 download(tile, meta, System.currentTimeMillis(), revalidate)
@@ -790,14 +792,18 @@ class TileStore(
         return true
     }
 
+    /** What [prepare] did. */
+    enum class Prepared { NOT_ASKED, ASKED, FAILED }
+
     /**
      * For background preparation ([MapPrep]): makes sure [key] is on disk, ready to draw and within
      * its schedule, without keeping it in memory. A tile on disk is only asked about when a whole
-     * download is due, or a check is and the server can answer it without one. True if the server
-     * was asked. Blocking.
+     * download is due, or a check is and the server can answer it without one. [Prepared.FAILED]
+     * when the server could not be asked or answered wrongly, so preparation can wait for it.
+     * Blocking.
      */
-    fun prepare(key: Key, blocksPerPixel: Int, tileSize: Int): Boolean = fileLock(key).withLock {
-        if (tiles.containsKey(key)) return false
+    fun prepare(key: Key, blocksPerPixel: Int, tileSize: Int): Prepared = fileLock(key).withLock {
+        if (tiles.containsKey(key)) return Prepared.NOT_ASKED
         val tile = Tile(key, blocksPerPixel, tileSize)
         return try {
             val meta = readMeta(metaOf(key))
@@ -808,23 +814,24 @@ class TileStore(
             val now = System.currentTimeMillis()
             if (!onDisk) {
                 download(tile, meta, now)
-                return true
+                return Prepared.ASKED
             }
             val cheap = meta.getProperty("etag") != null || meta.getProperty("modified") != null
             val due = Schedule.due(fetchedAt, hardAt, 0, now, Schedule.spread(key))
             when (due) {
-                Schedule.Due.NO -> return false
-                Schedule.Due.CHECK -> if (!cheap) return false
+                Schedule.Due.NO -> return Prepared.NOT_ASKED
+                Schedule.Due.CHECK -> if (!cheap) return Prepared.NOT_ASKED
                 Schedule.Due.DOWNLOAD -> {}
             }
             if (empty) tile.state = State.EMPTY
             tile.checkedAt = fetchedAt
             tile.hardAt = hardAt
-            refresh(tile, due == Schedule.Due.DOWNLOAD)
-            true
+            refresh(tile, due == Schedule.Due.DOWNLOAD, reportFailure = true)
+            Prepared.ASKED
         } catch (e: Exception) {
+            if (Thread.currentThread().isInterrupted) throw e
             warnOnce(key, "Could not prepare BlueMap tile", e)
-            true
+            Prepared.FAILED
         }
     }
 

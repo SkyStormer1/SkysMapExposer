@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.FailurePause
+
 /**
  * Background preparation of the whole map: after joining, every tile BlueMap has is downloaded and
  * made ready to draw ([TileStore.prepare]), so the map is ready before it is opened. On unless
@@ -259,6 +261,10 @@ object MapPrep {
         job.total = todo.size
         job.finding = false
         var askedAt = 0L
+        // BlueMap down or restarting: after a few failures in a row, wait, then one try, waiting
+        // longer each time it still fails, rather than failing through every tile left.
+        val failing = FailurePause(FAILURES_BEFORE_PAUSE, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, System::nanoTime)
+        var saidPaused = false
         for (key in todo) {
             if (job.refresh) {
                 if (job.cancelled) return true
@@ -266,16 +272,27 @@ object MapPrep {
                 job.done++
                 continue
             }
-            // Tiles you are looking at come first, and a busy game is left alone.
-            while (job.paused || gameBusy || job.session.tiles.busy.get() > 0) {
+            // Tiles you are looking at come first, a busy game is left alone, and so is a BlueMap that is not answering.
+            while (job.paused || gameBusy || job.session.tiles.busy.get() > 0 || !failing.mayTry()) {
                 if (job.cancelled) return true
+                if (!failing.mayTry() && !saidPaused) {
+                    saidPaused = true
+                    Log.warn("BlueMap is not answering; preparing the map waits and tries again")
+                }
                 Thread.sleep(200)
             }
             if (job.cancelled) return true
             if (caveDimension == dimension) return false
-            val asked = store.prepare(key, 1, layout.tileSize)
+            val prepared = store.prepare(key, 1, layout.tileSize)
             job.done++
-            if (asked) {
+            if (prepared == TileStore.Prepared.FAILED) {
+                failing.failed()
+                continue
+            }
+            if (saidPaused) Log.info("BlueMap is answering again; preparing the map goes on")
+            saidPaused = false
+            failing.succeeded()
+            if (prepared == TileStore.Prepared.ASKED) {
                 val gap = 1000L / Config.prepareTilesPerSecond.coerceAtLeast(1)
                 val wait = askedAt + gap - System.currentTimeMillis()
                 if (wait > 0) Thread.sleep(wait)
@@ -324,4 +341,7 @@ object MapPrep {
     private const val SHOWN_AFTER = 10_000L
     private const val STATUS_EVERY_MS = 1_000L
     private const val MAX_CONSECUTIVE_FAILURES = 5
+    private const val FAILURES_BEFORE_PAUSE = 5
+    private val FIRST_PAUSE_NS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
+    private val LONGEST_PAUSE_NS = java.util.concurrent.TimeUnit.MINUTES.toNanos(5)
 }

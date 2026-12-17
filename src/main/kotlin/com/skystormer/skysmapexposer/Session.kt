@@ -32,7 +32,9 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     init {
         tiles.lowresChanged = { key, tileSize -> OverlayBiomes.tileChanged(this, key, tileSize) }
     }
-    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires)
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires).apply {
+        missed = { tiles.refreshVisible(System.currentTimeMillis()) }
+    }
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)

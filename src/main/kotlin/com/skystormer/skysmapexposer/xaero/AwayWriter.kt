@@ -125,7 +125,9 @@ object AwayWriter {
             Log.warn("Friends' chunks for {} region {}_{} not written: Xaero would save it to {}, not {}", dimensionId, rx, rz, file, meant)
             return no("map folder unclear")
         }
+        // Each multiworld's own: a proxy network's worlds share a dimension's name, never their copies.
         val copies = Backups.backupRoot()?.resolve(COPIES)?.resolve(SafeFiles.name(Backups.label(dimensionId, layer)))
+            ?.resolve(SafeFiles.name(multiworld))
             ?: return no("no folder for copies")
         jobs.add(Job(dimensionId, layer, region, file, copies, pixels, answer, reader))
         return answer
@@ -248,6 +250,13 @@ object AwayWriter {
         val debug = processor.isDebugConfig
         val name = MapBackup.regionFile(region.regionX, region.regionZ)
         val before = job.copies.resolve("$name.before")
+        // Left by a write that could not be put back (or a game that stopped mid-write): the only
+        // copy of the region as it was. Nothing more is written there, so it is never copied over.
+        if (Files.exists(before)) {
+            synchronized(region) { region.setBeingWritten(false) }
+            if (stuck.add(before)) Log.warn("Friends' chunks are not written into {} region {}_{}: an earlier write could not be put back, and the copy from before it is at {}", job.dimensionId, region.regionX, region.regionZ, before)
+            return "copy from an earlier failed write at $before"
+        }
         var saving = false
         region.pushWriterPause()
         try {
@@ -435,6 +444,7 @@ object AwayWriter {
         clear(saveLoad, processor, region, null)
         try {
             if (had) SafeFiles.copy(before, job.file) else Files.deleteIfExists(job.file)
+            Files.deleteIfExists(before)
             Log.warn("Friends' chunks for {} region {}_{} not written ({}); the region's file is back as it was", job.dimensionId, region.regionX, region.regionZ, why)
         } catch (e: Throwable) {
             Log.error("Could not put back ${job.file} after a failed write; a copy from before it is at $before", e)
@@ -490,6 +500,9 @@ object AwayWriter {
     private const val LOADED = 2
     private const val CLEARED = 4
     private const val MOST_WAITING = 4
+    /** Regions already said to be left alone for a copy left by a failed write ([write]). */
+    private val stuck: MutableSet<Path> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     private const val COPIES = "friends-chunks-copies"
     private const val ABSENT = ".absent"
 }
