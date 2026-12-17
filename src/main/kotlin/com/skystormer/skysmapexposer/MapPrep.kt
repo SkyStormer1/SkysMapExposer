@@ -64,6 +64,9 @@ object MapPrep {
 
     // Set on the client thread each tick, read by the preparing thread.
     @Volatile private var gameBusy = false
+
+    /** Whether the game is busy just now, so background work waits ([OverlayBiomes]). Any thread. */
+    val gameBusyNow: Boolean get() = gameBusy
     @Volatile private var caveDimension: String? = null
 
     /** Preparing or refreshing. */
@@ -245,6 +248,7 @@ object MapPrep {
             }
         } ?: return true
         Log.info("Preparing BlueMap map '{}': {}", map, scan)
+        if (!job.refresh) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
         val middleX = Math.floorDiv(startX, layout.tileSize)
         val middleZ = Math.floorDiv(startZ, layout.tileSize)
         val known = if (job.refresh) store.knownKeys(map, layout.lodCount) { job.cancelled } else emptySet()

@@ -114,10 +114,12 @@ object BiomeHighlight {
         for (rx in Math.floorDiv(view.minX.toInt(), REGION)..Math.floorDiv(view.maxX.toInt(), REGION)) {
             for (rz in Math.floorDiv(view.minZ.toInt(), REGION)..Math.floorDiv(view.maxZ.toInt(), REGION)) regions.add(rx to rz)
         }
-        if (regions.size > MAX_WANTED_REGIONS) return
+        if (regions.size > MAX_LOOKED_REGIONS) return
         val cx = cameraX / REGION - 0.5
         val cz = cameraZ / REGION - 0.5
         regions.sortBy { (x, z) -> (x - cx) * (x - cx) + (z - cz) * (z - cz) }
+        // At any zoom: guesses made before are read from disk, so they show zoomed out too.
+        if (regions.size > OverlayBiomes.MAX_ON_SCREEN) regions.subList(OverlayBiomes.MAX_ON_SCREEN, regions.size).clear()
         // Looking for gaps takes a while in a region Xaero has whole: a millisecond's worth a time, the rest in a later round.
         val until = System.nanoTime() + GAPS_BUDGET_NS
         val wanted = regions.filter { (rx, rz) -> guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, until) }
@@ -423,8 +425,8 @@ object BiomeHighlight {
     private const val GAPS_BUDGET_NS = 1_000_000L
     private const val MAX_GAPS_KNOWN = 4096
 
-    /** Zoomed out over more regions than this, none are asked to be guessed: too far out to read a biome. */
-    private const val MAX_WANTED_REGIONS = 100
+    /** Zoomed out over more regions than this, none are asked for: only the nearest [OverlayBiomes.MAX_ON_SCREEN] would be. */
+    private const val MAX_LOOKED_REGIONS = 16_384
 }
 
 /**

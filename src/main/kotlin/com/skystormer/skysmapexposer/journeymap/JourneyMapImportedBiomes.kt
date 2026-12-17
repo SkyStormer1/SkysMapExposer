@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.BiomeGrids.Grid
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.SharedTerrain
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
@@ -95,10 +96,25 @@ internal object JourneyMapImportedBiomes {
      */
     @JvmStatic
     fun biomeFor(dimension: ResourceKey<Level>, pos: BlockPos): Biome? {
+        guessedAt.remove()
         val id = dimension.identifier().toString()
-        // Else, where nothing was ever mapped, the overlay's guess ([OverlayBiomes]).
-        val key = biomeAt(id, pos.x, pos.z) ?: JourneyMapBiomes.guessAt(id, pos.x, pos.z) ?: return null
+        // Else, where nothing was ever mapped, the overlay's guess ([OverlayBiomes]), marked so the line says so ([named]).
+        val key = biomeAt(id, pos.x, pos.z) ?: JourneyMapBiomes.guessAt(id, pos.x, pos.z)?.also { guessedAt.set(pos.immutable()) } ?: return null
         return Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.getValue(key)
+    }
+
+    /** The block whose biome [biomeFor] last answered with a guess, on the thread JourneyMap works out its line on. */
+    private val guessedAt = ThreadLocal<BlockPos?>()
+
+    /**
+     * For `BlockInfoBiomeMixin`: [name], the biome JourneyMap is about to name at [pos], marked
+     * "(guessed)" where [biomeFor] just gave it from the overlay's guesses, as on Xaero's map.
+     */
+    @JvmStatic
+    fun named(pos: BlockPos, name: String): String {
+        val guessed = guessedAt.get() == pos
+        guessedAt.remove()
+        return if (guessed && name.isNotEmpty()) Ui.text("skysmapexposer.xaero.guessed_biome", name) else name
     }
 
     /** Leaving a world: another server's biomes are in another folder. */

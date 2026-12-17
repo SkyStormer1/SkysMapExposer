@@ -28,6 +28,10 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
+
+    init {
+        tiles.lowresChanged = { key, tileSize -> OverlayBiomes.tileChanged(this, key, tileSize) }
+    }
     private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires)
     val locks = Locks(folder.resolve("locks.json"), io)
 

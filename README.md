@@ -231,8 +231,10 @@ A small see-through panel on the world map holds the mod's switches and the biom
   click a biome to tint it; click again to stop, or **Clear** to stop them all. The tint shows
   wherever Xaero recorded that biome. In the overworld, where you have never been and BlueMap's
   terrain shows, it shows the biome guessed from BlueMap's colours, as a download guesses it, and the
-  line under the mouse names it "(guessed)". Guesses are made in the background as you look, kept in
-  this mod's folder, and never written into Xaero's map or sent to anyone.
+  line under the mouse names it "(guessed)". Guesses are made in the background: first where you
+  look, then over the whole of BlueMap's map after you join (while it is being prepared). They are
+  kept in this mod's folder until BlueMap's picture there changes, show at any zoom, and are never
+  written into Xaero's map or sent to anyone.
 - **Moving and folding:** drag the title to move the bar, click it to fold the bar down to its
   title.
 - **Sizing:** drag the bottom edge for more or fewer lines, the right edge to widen it, and the
