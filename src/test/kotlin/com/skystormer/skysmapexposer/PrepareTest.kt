@@ -71,6 +71,8 @@ class PrepareTest {
         assertEquals(4 * 7 * 25 * 25, east.finest.size)
         // A small box is read tile by tile, as before.
         assertEquals(25 * 25, CoarseScan.over(layout, 0, 0, 99, 99, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.size)
+        // A huge box given corners backwards: nothing in it, and no error.
+        assertTrue(CoarseScan.over(layout, 10_000_000, 10_000_000, -10_000_000, -10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.isEmpty())
     }
 
     @Test

@@ -83,7 +83,8 @@ object CoarseScan {
         val size = layout.tileSize
         val tiles = Squares(minX, minZ, maxX, maxZ, span)
         if (tiles.count > MAX_TILES) {
-            val found = scan(layout, 0.coerceIn(minX, maxX), 0.coerceIn(minZ, maxZ), cancelled, fetch) ?: return null
+            // Corners either way round: a box given backwards must not throw here.
+            val found = scan(layout, 0.coerceIn(minOf(minX, maxX), maxOf(minX, maxX)), 0.coerceIn(minOf(minZ, maxZ), maxOf(minZ, maxZ)), cancelled, fetch) ?: return null
             return Result(within(found.finest, size, minX, minZ, maxX, maxZ), found.rings, found.reach, found.limited)
         }
         val finest = HashSet<Pair<Int, Int>>()
