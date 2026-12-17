@@ -96,8 +96,12 @@ object BiomeHighlight {
 
     private var wantedAt = 0L
 
-    /** When this frame's tracing ([rectsOf]) stops for the next frame to go on with. */
-    private var traceUntil = 0L
+    /**
+     * The time this frame has spent tracing ([rectsOf]), which stops at [TRACE_BUDGET_NS] for the
+     * next frame to go on with. Only tracing counts: drawing what was traced before takes a while
+     * too with many biomes picked, and counted, it left nothing for the squares furthest along.
+     */
+    private var tracedNs = 0L
 
     /**
      * Every half second, asks for the guesses of the regions on screen Xaero has gaps in, nearest
@@ -267,7 +271,7 @@ object BiomeHighlight {
         val step = Integer.highestOneBit((blocksPerUnit / pixel).toInt().coerceIn(1, MAX_STEP))
         val layer = processor.currentCaveLayer
         val guesses = guessesFor(processor)
-        traceUntil = System.nanoTime() + TRACE_BUDGET_NS
+        tracedNs = 0L
         for (rx in Math.floorDiv(minX.toInt(), region)..Math.floorDiv(maxX.toInt(), region)) {
             for (rz in Math.floorDiv(minZ.toInt(), region)..Math.floorDiv(maxZ.toInt(), region)) {
                 val leveled = processor.getLeveledRegion(layer, rx, rz, level)?.takeIf { it.hasTextures() }
@@ -349,12 +353,15 @@ object BiomeHighlight {
         if (known != null && known.texture?.get() === texture && known.textureVersion == textureVersion &&
             known.version == BiomePicks.version && known.guessed === guessed && known.step == step
         ) return known.rects
-        // A few milliseconds of tracing a frame; the rest in the next, the old rectangles (if any) until then.
-        if (System.nanoTime() > traceUntil) return known?.rects ?: NONE
+        // A few milliseconds of tracing a frame; the rest in the next, the old rectangles (if any) until
+        // then. Squares drawn before have only the first half, so ones never drawn always get their turn.
+        if (tracedNs > TRACE_BUDGET_NS || (known != null && tracedNs > TRACE_BUDGET_NS / 2)) return known?.rects ?: NONE
+        val started = System.nanoTime()
         // Xaero's own biome where it has one; else the guess, over the blocks the pixel stands for.
         val rects = trace(step) { px, pz ->
             texture?.getBiome(px, pz) ?: guesses?.at(left + (px shl level), top + (pz shl level))
         }
+        tracedNs += System.nanoTime() - started
         squares[slot][key] = Square(texture?.let(::WeakReference), textureVersion, BiomePicks.version, guessed, step, rects)
         return rects
     }
