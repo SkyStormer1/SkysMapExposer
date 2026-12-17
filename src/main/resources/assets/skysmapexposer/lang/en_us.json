@@ -397,6 +397,7 @@
   "skysmapexposer.chat.already_looking": "Still looking for this server's BlueMap.",
   "skysmapexposer.chat.no_bluemap_found": "§7[Map Exposer]§r No BlueMap found for %s. If it has one, add its address in the settings.  ",
   "skysmapexposer.chat.bluemap_found": "§7[Map Exposer]§r BlueMap found at %s. Link it to this server?  ",
+  "skysmapexposer.chat.bluemap_found_unconfirmed": "§7[Map Exposer]§r A BlueMap answered at %s, but it does not list you among its players, so it may be another server's (on shared hosting, a neighbour's). Check it in your browser first. Link it to this server anyway?  ",
   "skysmapexposer.chat.link_bluemap": "[Connect]",
   "skysmapexposer.chat.link_bluemap_tip": "Save this BlueMap and link its available dimensions.",
   "skysmapexposer.chat.bluemap_linked": "BlueMap at %1$s connected (%2$s of 3 dimensions linked).",

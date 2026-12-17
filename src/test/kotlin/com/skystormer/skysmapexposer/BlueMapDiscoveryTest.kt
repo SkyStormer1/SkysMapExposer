@@ -127,6 +127,24 @@ class BlueMapDiscoveryTest {
         }
     }
 
+    @Test
+    fun `a found BlueMap is checked against its own player list before it is offered as yours`() = serve { server, base ->
+        val me = UUID.fromString("93ec2d75-eeb7-4a55-bbcc-15d7e3dd801e")
+        val someoneElse = UUID.fromString("0f0c2d75-eeb7-4a55-bbcc-15d7e3dd8000")
+        // Yours: lists you, here only on the second map (marked foreign on others does not matter).
+        server.serve("/mine/maps/world/live/players.json", """{"players":[{"uuid":"$someoneElse","name":"A"}]}""")
+        server.serve("/mine/maps/world_nether/live/players.json", """{"players":[{"uuid":"$me","name":"Me","foreign":true}]}""")
+        // A neighbour's on shared hosting: lists players, not you.
+        server.serve("/next/maps/world/live/players.json", """{"players":[{"uuid":"$someoneElse","name":"A"},{"uuid":"not a uuid"}]}""")
+        // One with no live data at all: nothing can be told.
+        val mine = BlueMapDiscovery.Found(base.resolve("mine/"), mapOf(Config.OVERWORLD to "world", Config.NETHER to "world_nether"))
+        val next = BlueMapDiscovery.Found(base.resolve("next/"), mapOf(Config.OVERWORLD to "world"))
+        val silent = BlueMapDiscovery.Found(base.resolve("silent/"), mapOf(Config.OVERWORLD to "world"))
+        assertEquals(true, BlueMapDiscovery.listsPlayer(mine, me))
+        assertEquals(false, BlueMapDiscovery.listsPlayer(next, me))
+        assertNull(BlueMapDiscovery.listsPlayer(silent, me))
+    }
+
     private fun serve(test: (HttpServer, URI) -> Unit) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.start()

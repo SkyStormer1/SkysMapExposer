@@ -144,6 +144,30 @@ internal object BlueMapDiscovery {
         return null
     }
 
+    /**
+     * Whether [found] lists player [uuid] online, as its live player lists show them: true if one of
+     * its maps does; false if it shares a list and none does (on shared hosting, the BlueMap next
+     * door may be another customer's); null if it shares none, so nothing can be told. Blocking.
+     */
+    fun listsPlayer(found: Found, uuid: java.util.UUID): Boolean? {
+        var shared = false
+        BlueMap(found.url.toString(), replyDeadlineMs = 1_500, bodyLimit = 256 * 1024, followRedirects = false).use { blueMap ->
+            for (map in found.maps.values.distinct()) {
+                if (Thread.currentThread().isInterrupted) return null
+                val players = runCatching { blueMap.players(map) }.getOrNull() ?: continue
+                shared = true
+                if (listsUuid(players, uuid)) return true
+            }
+        }
+        return if (shared) false else null
+    }
+
+    /** Whether BlueMap's `players.json` [players] has [uuid] in it, in this world or, marked foreign, another. */
+    internal fun listsUuid(players: com.google.gson.JsonObject, uuid: java.util.UUID): Boolean =
+        players.getAsJsonArray("players")?.any { entry ->
+            runCatching { java.util.UUID.fromString(entry.asJsonObject.get("uuid").asString) == uuid }.getOrDefault(false)
+        } == true
+
     /** Whether [host] is (or resolves to) this computer or a private network. True if it cannot be looked up. Blocking. */
     fun isPrivate(host: String?): Boolean {
         if (host.isNullOrBlank()) return true

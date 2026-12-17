@@ -28,6 +28,8 @@ object SetupPrompt {
         val token: String = UUID.randomUUID().toString()
         var worker: Thread? = null
         var found: BlueMapDiscovery.Found? = null
+        /** Whether [found]'s live player list has you: false says it could not be confirmed as this server's. */
+        var listsYou: Boolean? = null
     }
 
     private var visit: Visit? = null
@@ -75,6 +77,7 @@ object SetupPrompt {
         val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
         val where = BlueMapDiscovery.Where(host, port, links)
         val connected = remote?.address
+        val me = client.player?.uuid
         thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
             // Name lookups, so off the client thread: the address the game is on, where the typed
             // name does not lead there (SRV), and for an IP address its owner's name, if it has one.
@@ -83,10 +86,13 @@ object SetupPrompt {
                 ownName = if (BlueMapDiscovery.isIpLiteral(host) && !BlueMapDiscovery.isPrivate(connected)) BlueMapDiscovery.ownName(connected) else null,
             )
             val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(full), allowPrivate = serverIsPrivate)
+            // The first BlueMap to answer may be a neighbour's on shared hosting: yours lists you, if it lists anyone.
+            val listsYou = if (found != null && me != null) BlueMapDiscovery.listsPlayer(found, me) else null
             client.execute {
                 if (visit !== thisVisit || !canOffer(address)) return@execute
                 thisVisit.worker = null
                 thisVisit.found = found
+                thisVisit.listsYou = listsYou
                 if (found != null) offer(thisVisit, found) else notFound(thisVisit)
             }
         }
@@ -104,7 +110,10 @@ object SetupPrompt {
 
     private fun offer(visit: Visit, found: BlueMapDiscovery.Found) {
         Minecraft.getInstance().player?.sendSystemMessage(
-            Component.translatable("skysmapexposer.chat.bluemap_found", found.url.toString())
+            Component.translatable(
+                if (visit.listsYou == false) "skysmapexposer.chat.bluemap_found_unconfirmed" else "skysmapexposer.chat.bluemap_found",
+                found.url.toString(),
+            )
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.link_bluemap"), "/mapexposer setup link ${visit.token}", Ui.text("skysmapexposer.chat.link_bluemap_tip")))
                 .append(Component.literal(" "))
                 .append(declineButton(visit)),
