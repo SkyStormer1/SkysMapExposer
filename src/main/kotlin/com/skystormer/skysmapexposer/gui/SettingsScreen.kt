@@ -667,7 +667,7 @@ object SettingsScreen {
             } else {
                 // Switching background preparation on or off takes effect at once.
                 val session = Session.current
-                if (session != null && Config.prepareMap && !prepareWasOn && !MapPrep.running) MapPrep.start(session, MapMods.adapter?.shownDimension())
+                if (session != null && Config.prepareMap && !prepareWasOn && !MapPrep.preparing) MapPrep.start(session, MapMods.adapter?.shownDimension())
                 if (!Config.prepareMap && prepareWasOn && MapPrep.preparing) MapPrep.cancel()
             }
         }

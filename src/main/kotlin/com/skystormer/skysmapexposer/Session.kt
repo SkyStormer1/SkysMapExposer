@@ -63,7 +63,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
      * when it has. Background preparation is stopped first and starts over afterwards.
      */
     fun clearTiles(done: (String) -> Unit) {
-        MapPrep.cancel()
+        MapPrep.cancelAll()
         tiles.clear()
         seaFloor.clear()
         io.execute {

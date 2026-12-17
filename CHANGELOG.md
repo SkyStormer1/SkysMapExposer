@@ -32,7 +32,7 @@ One section per version, newest first, written from the commits when the version
 - BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.
 - **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
 - **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
-- `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it.
+- `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it. Preparing the map waits while it runs and carries on afterwards; each has its own Stop.
 - Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available.
 - On joining an unconfigured server, Map Exposer checks the server address for BlueMap. The chat offer shows the host and port. **Connect** links the Overworld, Nether and End maps that BlueMap publishes. **Don't link** dismisses the offer for that server.
 - `/mapexposer setup` opens the settings after chat finishes closing.

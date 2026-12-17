@@ -16,13 +16,17 @@ package com.skystormer.skysmapexposer
  * - Gentle: at most [Config.prepareTilesPerSecond] downloads a second, and none while tiles you are
  *   looking at are loading or the game is busy ([FramePacer.paused]).
  *
- * The same job can re-fetch an entire map on demand, including previously cached and empty tiles.
- * Progress appears at the top of the world map and in the settings ([status]).
+ * Refreshing (`/mapexposer refresh all`) is a job of its own that fetches every tile again, cached
+ * and empty ones too. Preparing waits while it runs, rather than both asking BlueMap at once, and
+ * carries on where it was when it ends. Each is stopped on its own ([cancel], [cancelRefresh]).
+ * Progress appears at the top of the world map and in the settings ([status]), refreshing's first.
  */
 object MapPrep {
 
     private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean) {
         @Volatile var cancelled = false
+        /** Preparing only: waiting for a refresh to end. */
+        @Volatile var paused = false
         @Volatile var map = ""
         @Volatile var finding = true
         @Volatile var done = 0
@@ -36,8 +40,24 @@ object MapPrep {
         var consecutiveFailures = 0
     }
 
-    @Volatile
-    private var job: Job? = null
+    @Volatile private var prep: Job? = null
+    @Volatile private var refreshJob: Job? = null
+
+    private fun Job?.active(): Boolean = this != null && ended == null && !cancelled
+
+    /** The job [status] is about: a running refresh, else running preparation, else the one that ended last. */
+    private val job: Job?
+        get() {
+            val prep = prep
+            val refresh = refreshJob
+            return when {
+                refresh.active() -> refresh
+                prep.active() -> prep
+                prep == null -> refresh
+                refresh == null -> prep
+                else -> if (refresh.endedAt >= prep.endedAt) refresh else prep
+            }
+        }
 
     /** The session it last started for, so it starts once per join. */
     private var startedFor: Session? = null
@@ -46,15 +66,18 @@ object MapPrep {
     @Volatile private var gameBusy = false
     @Volatile private var caveDimension: String? = null
 
-    val running: Boolean get() = job?.let { it.ended == null && !it.cancelled } ?: false
-    val preparing: Boolean get() = running && job?.refresh != true
+    /** Preparing or refreshing. */
+    val running: Boolean get() = preparing || refreshing
+    /** Preparing, even while it waits for a refresh. */
+    val preparing: Boolean get() = prep.active()
+    val refreshing: Boolean get() = refreshJob.active()
 
     /** Each client tick: what the preparing thread needs to know, and starting it after joining. */
     fun tick(session: Session?) {
         val map = MapMods.adapter
         // Nothing to prepare without a map to draw it on.
         if (session == null || map == null) {
-            if (job != null) forget()
+            if (prep != null || refreshJob != null) forget()
             startedFor = null
             return
         }
@@ -71,26 +94,41 @@ object MapPrep {
     /** Starts (again) for [session], the map of [here] first. Returns what to tell the player. */
     fun start(session: Session, here: String?, refresh: Boolean = false): String {
         statusAt = 0L
-        if (running && job?.refresh == true) return Ui.text("skysmapexposer.prep.refresh_already_running")
-        if (running && !refresh) return Ui.text("skysmapexposer.prep.already_preparing")
+        if (refresh && refreshing) return Ui.text("skysmapexposer.prep.refresh_already_running")
+        if (!refresh && preparing) return Ui.text("skysmapexposer.prep.already_preparing")
         if (MapMods.adapter == null) return Ui.text("skysmapexposer.prep.needs_map_mod")
         val dimensions = listOfNotNull(here) + session.server.maps.keys.filter { it != here }
         val maps = dimensions.mapNotNull { dimension -> session.server.mapFor(dimension)?.let { dimension to it } }.distinctBy { it.second }
         if (maps.isEmpty()) return Ui.text("skysmapexposer.prep.no_terrain_used")
-        if (running) cancel()
         if (refresh) startedFor = session
         val started = Job(session, maps, refresh)
-        job = started
+        if (refresh) {
+            refreshJob = started
+            prep?.paused = true
+        } else {
+            started.paused = refreshing
+            prep = started
+        }
         started.thread = background("SkysMapExposer prepare") { work(started) }
         Log.info("{} BlueMap's maps in the background: {}", if (refresh) "Refreshing" else "Preparing", maps.joinToString { "'${it.second}'" })
         return Ui.text(if (refresh) "skysmapexposer.prep.refresh_in_background" else "skysmapexposer.prep.in_background")
     }
 
-    /** Stops it; the tiles done so far stay on disk. */
-    fun cancel(refreshOnly: Boolean = false): Boolean {
+    /** Stops preparing; the tiles done so far stay on disk. A refresh carries on. */
+    fun cancel(): Boolean = stop(prep)
+
+    /** Stops refreshing; preparing, if it was waiting, carries on. */
+    fun cancelRefresh(): Boolean = stop(refreshJob)
+
+    /** Stops both, as when the tile cache is emptied. */
+    fun cancelAll() {
+        cancelRefresh()
+        cancel()
+    }
+
+    private fun stop(current: Job?): Boolean {
         statusAt = 0L
-        val current = job ?: return false
-        if (current.ended != null || current.cancelled || refreshOnly && !current.refresh) return false
+        if (current == null || !current.active()) return false
         current.cancelled = true
         current.thread?.interrupt()
         return true
@@ -103,9 +141,10 @@ object MapPrep {
      */
     fun forget(resume: Boolean = false) {
         statusAt = 0L
-        this.resume = resume && running && job?.refresh != true
-        cancel()
-        job = null
+        this.resume = resume && preparing
+        cancelAll()
+        prep = null
+        refreshJob = null
     }
 
     /** Whether to start again with the next session, having been running when the last one was replaced. */
@@ -168,6 +207,8 @@ object MapPrep {
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
             end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
         } finally {
+            // Preparing waited for this refresh: it carries on.
+            if (job.refresh) prep?.paused = false
             if (job.cancelled && job.ended == null) {
                 end(job, Ui.text(if (job.refresh) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.stopped"))
             }
@@ -193,8 +234,10 @@ object MapPrep {
         val store = job.session.tiles
         val scanned = HashSet<TileStore.Key>()
         val scan = CoarseScan.scan(layout, startX, startZ, { job.cancelled }) { x, z ->
-            if (!job.refresh) blueMap.tile(map, layout.lodCount, x, z)
-            else {
+            if (!job.refresh) {
+                waitWhilePaused(job)
+                blueMap.tile(map, layout.lodCount, x, z)
+            } else {
                 val key = TileStore.Key(map, layout.lodCount, x, z)
                 scanned.add(key)
                 refetch(job, key, layout, cacheEmpty = false)
@@ -219,7 +262,7 @@ object MapPrep {
                 continue
             }
             // Tiles you are looking at come first, and a busy game is left alone.
-            while (gameBusy || job.session.tiles.busy.get() > 0) {
+            while (job.paused || gameBusy || job.session.tiles.busy.get() > 0) {
                 if (job.cancelled) return true
                 Thread.sleep(200)
             }
@@ -235,6 +278,11 @@ object MapPrep {
             }
         }
         return true
+    }
+
+    /** Preparing: waits while a refresh runs. */
+    private fun waitWhilePaused(job: Job) {
+        while (job.paused && !job.cancelled) Thread.sleep(200)
     }
 
     /** Rate-limit both the discovery scan and re-fetches, and yield to what the player is viewing. */

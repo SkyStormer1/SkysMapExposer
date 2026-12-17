@@ -95,7 +95,7 @@ object Commands {
                 .then(ClientCommands.literal("refresh").executes(::refresh)
                     .then(ClientCommands.literal("all").executes(::refreshAll))
                     .then(ClientCommands.literal("cancel").executes {
-                        Ui.reply(it, Ui.text(if (MapPrep.cancel(refreshOnly = true)) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.refresh_not_running"))
+                        Ui.reply(it, Ui.text(if (MapPrep.cancelRefresh()) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.refresh_not_running"))
                     }))
                 .then(
                     // What a clickable position in chat runs ([ChatCoords]).
@@ -320,6 +320,6 @@ object Commands {
 
     private fun prepare(context: CommandContext<FabricClientCommandSource>): Int {
         val session = sessionOrSay(context) ?: return 0
-        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.running } ?: MapPrep.start(session, MapMods.adapter?.shownDimension()))
+        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.preparing } ?: MapPrep.start(session, MapMods.adapter?.shownDimension()))
     }
 }
