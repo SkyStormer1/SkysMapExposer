@@ -414,13 +414,13 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         }
     }
 
+    /** Whether anything of [map]'s sea floor is kept or being made; if not, the setting was never on here and there is nothing to follow, nor to ask BlueMap about. */
+    private fun keeps(map: String): Boolean = sources[map] != null || Files.isDirectory(folder.resolve(BlueMap.folderName(map)))
+
     /**
      * BlueMap's picture of [key] changed from [before] to [after] (both [size] square): the 3D
      * tiles under the pixels that changed are to be downloaded again, and a build of it starts over.
      */
-    /** Whether anything of [map]'s sea floor is kept or being made; if not, the setting was never on here and there is nothing to follow, nor to ask BlueMap about. */
-    private fun keeps(map: String): Boolean = sources[map] != null || Files.isDirectory(folder.resolve(BlueMap.folderName(map)))
-
     private fun changedUnder(key: TileStore.Key, size: Int, before: IntArray, after: IntArray) {
         try {
             if (!keeps(key.map)) return

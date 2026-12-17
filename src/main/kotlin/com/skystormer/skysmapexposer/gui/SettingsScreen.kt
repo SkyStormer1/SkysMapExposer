@@ -39,20 +39,6 @@ import java.util.Optional
 import kotlin.math.roundToInt
 
 /**
- * The settings screen: everything in `config/skysmapexposer.json`, built with Cloth Config, on six
- * tabs. **Map**: what the maps show, how big, and the map bar. **Players & pings**: BlueMap's
- * players, their heads, and pings. **Servers**: where each server's BlueMap is, which of its maps
- * shows each dimension, and downloading from it. **Tiles**: preparing the map in the background,
- * how often tiles are checked, and the memory and disk they may use. **Chat**: the lines the mod
- * adds to chat. **Experimental**: settings that may get you in trouble on some servers.
- *
- * A change waits for **Save**, which puts into effect only what was changed here, so a setting
- * changed elsewhere meanwhile is not put back; a box with something wrong in it turns red and holds
- * Save back until it is fixed. The buttons (Find maps, Prepare now, Clear tile cache, Fill from
- * BlueMap) act at once. It opens on Servers when you are on a server not set up yet, with a new
- * entry for it.
- */
-/**
  * What the settings' Download button does when pressed: it stops only a download from BlueMap
  * ([STOP]); a clear, an import, a restore or a whole-map copy holding the map is not stopped from
  * there, but said ([SAY_WHAT_HOLDS_THE_MAP]); with nothing running, a download is offered ([OFFER]).
@@ -73,6 +59,20 @@ internal enum class DownloadPress {
     }
 }
 
+/**
+ * The settings screen: everything in `config/skysmapexposer.json`, built with Cloth Config, on six
+ * tabs. **Map**: what the maps show, how big, and the map bar. **Players & pings**: BlueMap's
+ * players, their heads, and pings. **Servers**: where each server's BlueMap is, which of its maps
+ * shows each dimension, and downloading from it. **Tiles**: preparing the map in the background,
+ * how often tiles are checked, and the memory and disk they may use. **Chat**: the lines the mod
+ * adds to chat. **Experimental**: settings that may get you in trouble on some servers.
+ *
+ * A change waits for **Save**, which puts into effect only what was changed here, so a setting
+ * changed elsewhere meanwhile is not put back; a box with something wrong in it turns red and holds
+ * Save back until it is fixed. The buttons (Find maps, Prepare now, Clear tile cache, Fill from
+ * BlueMap) act at once. It opens on Servers when you are on a server not set up yet, with a new
+ * entry for it.
+ */
 object SettingsScreen {
 
     fun create(parent: Screen?): Screen = Builder(parent).build().also { shown = WeakReference(it) }

@@ -29,6 +29,18 @@ import kotlin.math.atan2
 import kotlin.math.max
 
 /**
+ * Tiles being fetched and read, or lately read (the last [keep]), so pieces side by side share
+ * them. A tile that failed is asked for again by the next piece, not shared as a hole. One thread.
+ */
+internal class SharedTiles<T>(keep: Int) {
+    private val tiles = lruMap<Long, CompletableFuture<T>>(keep)
+
+    /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
+    fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
+        tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also { tiles[key] = it }
+}
+
+/**
  * Experimental: fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap's 3D
  * tiles ([ChunkRebuilder]), around where you stand, in the chunks they have nothing for.
  *
@@ -47,18 +59,6 @@ import kotlin.math.max
  * mod that can no longer take chunks (Bobby and Distant Horizons close a dimension's storage when
  * you leave it) drops out while the others carry on in the dimension the fill started in.
  */
-/**
- * Tiles being fetched and read, or lately read (the last [keep]), so pieces side by side share
- * them. A tile that failed is asked for again by the next piece, not shared as a hole. One thread.
- */
-internal class SharedTiles<T>(keep: Int) {
-    private val tiles = lruMap<Long, CompletableFuture<T>>(keep)
-
-    /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
-    fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
-        tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also { tiles[key] = it }
-}
-
 object TerrainFill {
 
     /** Sizes offered, in blocks from you to the edge. */
