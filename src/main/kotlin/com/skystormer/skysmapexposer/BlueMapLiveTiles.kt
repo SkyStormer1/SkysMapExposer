@@ -50,8 +50,15 @@ internal class BlueMapLiveTiles(
     /** Whether a connection to this map was really open (BlueMap answered with its event stream), so a new one follows a gap. */
     private var wasConnected = false
 
+    /** A catch-up asked for within [MapRefresh.COOLDOWN_MS] of the last: made once that has passed, not dropped. */
+    private var catchUpDue = false
+
     private fun catchUp(now: Long) {
-        if (missedAt != 0L && now - missedAt < TimeUnit.MILLISECONDS.toNanos(MapRefresh.COOLDOWN_MS)) return
+        if (missedAt != 0L && now - missedAt < TimeUnit.MILLISECONDS.toNanos(MapRefresh.COOLDOWN_MS)) {
+            catchUpDue = true
+            return
+        }
+        catchUpDue = false
         missedAt = now
         missed()
     }
@@ -68,7 +75,11 @@ internal class BlueMapLiveTiles(
             retrySeconds = FIRST_RETRY_SECONDS
             retryAt = now + TimeUnit.MILLISECONDS.toNanos(500)
             wasConnected = false
+            // Another map's catch-up says nothing about this one's.
+            missedAt = 0L
+            catchUpDue = false
         }
+        if (catchUpDue) catchUp(now)
         if (map == null || lodCount == null || !BlueMap.isMapId(map)) return
         if (now - retryAt < 0 || unsupportedUntil[map]?.let { now - it < 0 } == true) return
 

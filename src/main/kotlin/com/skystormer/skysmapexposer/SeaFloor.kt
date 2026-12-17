@@ -101,8 +101,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     init {
         tiles.pictureChanged = { key, size, before, after -> if (!closed) worker.execute { changedUnder(key, size, before, after) } }
-        // With the sea floor off nothing is downloaded under a change: no old picture decoded for it.
-        tiles.picturesWatched = { Config.seaFloorHires }
+        // A map with no sea floor kept, nor being made: no old picture decoded for it. One that has
+        // some kept is followed with the setting off too, so turning it on again draws no old floor.
+        tiles.picturesWatched = ::keeps
         repeat(DOWNLOADERS) { n ->
             background("SkysMapExposer sea floor download ${n + 1}") { download() }
         }
@@ -408,10 +409,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      * BlueMap's picture of [key] changed from [before] to [after] (both [size] square): the 3D
      * tiles under the pixels that changed are to be downloaded again, and a build of it starts over.
      */
+    /** Whether anything of [map]'s sea floor is kept or being made; if not, the setting was never on here and there is nothing to follow, nor to ask BlueMap about. */
+    private fun keeps(map: String): Boolean = sources[map] != null || Files.isDirectory(folder.resolve(BlueMap.folderName(map)))
+
     private fun changedUnder(key: TileStore.Key, size: Int, before: IntArray, after: IntArray) {
         try {
-            // Nothing kept for this map yet (the setting never on here): nothing to follow, nor to ask BlueMap about.
-            if (sources[key.map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(key.map)))) return
+            if (!keeps(key.map)) return
             val layout = (sources[key.map] ?: source(key.map))?.layout ?: return
             val changed = changedHires(layout, key.x * size, key.z * size, size, before, after)
             for ((hx, hz) in changed) {

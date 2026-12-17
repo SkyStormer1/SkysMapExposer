@@ -142,18 +142,6 @@ object XaeroWriter {
         return null
     }
 
-    /**
-     * [loaded], for only reading a region: one Xaero has loaded and is busy with (near you, where it
-     * maps what you see) does as it is, under its lock, rather than waiting for it to rest, which it
-     * may not do while you are there.
-     */
-    fun forReading(processor: MapProcessor, folder: Path, x: Int, z: Int, layer: Int = SURFACE): MapRegion? {
-        processor.getLeafMapRegion(layer, x, z, false)?.let { region ->
-            if (synchronized(region) { region.loadState.toInt() == LOADED }) return region
-        }
-        return loaded(processor, folder, x, z, layer)
-    }
-
     /** Regions [loaded] marked as being written only to read them, for [release]. */
     private val markedByUs: MutableSet<MapRegion> = Collections.newSetFromMap(WeakHashMap())
 
@@ -257,11 +245,7 @@ object XaeroWriter {
         return gaps
     }
 
-    /**
-     * Writes tile chunk ([tileChunkX], [tileChunkZ]) of [pixels] into [region]. [dimension] is the
-     * region's dimension as Xaero names it; [AwayWriter] passes one Xaero is not showing, and no
-     * [highlights] (they are made afresh when the region is next loaded to be shown).
-     */
+    /** Writes tile chunk ([tileChunkX], [tileChunkZ]) of [pixels] into [region], of the dimension Xaero shows. */
     internal fun writeTileChunk(
         processor: MapProcessor,
         region: MapRegion,
@@ -272,8 +256,6 @@ object XaeroWriter {
         tally: Tally,
         unexploredOnly: Boolean,
         age: MapAge?,
-        dimension: String = processor.currentDimension,
-        highlights: Boolean = true,
     ) {
         var tileChunk = existing
         var created = false
@@ -308,7 +290,7 @@ object XaeroWriter {
                     region.setAllCachePrepared(false)
                     created = true
                 }
-                val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(dimension, chunkX, chunkZ)
+                val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(processor.currentDimension, chunkX, chunkZ)
                 var changed = false
                 for (x in 0 until 16) {
                     for (z in 0 until 16) {
@@ -334,7 +316,7 @@ object XaeroWriter {
         }
         val chunk = tileChunk ?: return
         if (chunk.includeInSave()) chunk.setHasHadTerrain()
-        if (created && highlights) processor.mapRegionHighlightsPreparer.prepare(region, tileChunkX, tileChunkZ, false)
+        if (created) processor.mapRegionHighlightsPreparer.prepare(region, tileChunkX, tileChunkZ, false)
     }
 
     /**

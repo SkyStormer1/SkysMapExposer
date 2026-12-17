@@ -9,11 +9,9 @@ import com.skystormer.skysmapexposer.ShareFormat.Source
 import com.skystormer.skysmapexposer.ShareFormat.Step
 import com.skystormer.skysmapexposer.ShareFormat.pack
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.mixin.xaero.MapPixelAccess
 import java.nio.file.Path
 import java.util.concurrent.ThreadLocalRandom
-import net.minecraft.client.Minecraft
 import net.minecraft.world.level.block.Blocks
 import xaero.map.MapProcessor
 import xaero.map.WorldMapSession
@@ -133,14 +131,6 @@ object TerrainFormat {
         private val asked = HashMap<Pair<Int, Int>, MapRegion>()
         /** How long one [next] may spend reading your map ([System.nanoTime]), so the game keeps its frame rate. */
         var budget = 2_000_000L
-        /**
-         * Read and packed off the client thread ([BACKGROUND]): the client thread only has Xaero
-         * load the batch's regions (on Xaero's own thread) and lets go of them after. Fast, and the
-         * frame rate is not touched however much is read.
-         */
-        var background = false
-        private var job: java.util.concurrent.CompletableFuture<ByteArray?>? = null
-        private val ready = HashMap<Pair<Int, Int>, MapRegion>()
         override val progress get() = Ui.text("skysmapexposer.xaero.region", minOf(batch + 1, batches), batches)
 
         override fun next(): Step {
@@ -156,7 +146,6 @@ object TerrainFormat {
                 regionSince = System.currentTimeMillis()
                 TerrainBody(part).also { it.age = age; collector = it }
             }
-            if (background) return nextInBackground(processor, collector)
             val now = System.currentTimeMillis()
             val deadline = System.nanoTime() + budget
             for ((rx, rz) in pending.take(REGIONS_AT_ONCE)) {
@@ -197,76 +186,15 @@ object TerrainFormat {
             return Step.Ready({ collector.pack(header) }, index, collector.chunks)
         }
 
-        /** [next] with [background]: the batch's regions loaded here, then read and packed at once off this thread. */
-        private fun nextInBackground(processor: MapProcessor, collector: Collector): Step {
-            job?.let { running ->
-                if (!running.isDone) return Step.Waiting
-                job = null
-                var failure: Exception? = null
-                val bytes = try { running.get() } catch (e: Exception) {
-                    Log.warn("Sharing: reading your map failed: {}", e.toString())
-                    failure = e
-                    null
-                }
-                ready.values.forEach(XaeroWriter::release)
-                ready.clear()
-                asked.clear()
-                this.collector = null
-                oldChunks += collector.oldChunks
-                val index = batch++
-                // A read that failed is not "nothing there": Map Sync would take it as chunks you lack.
-                if (failure != null) return Step.Failed((failure.cause ?: failure).toString())
-                if (bytes == null || collector.chunks == 0) return if (batch >= parts.size) Step.Done else Step.Waiting
-                count += collector.chunks
-                return Step.Ready({ bytes }, index, collector.chunks)
-            }
-            val now = System.currentTimeMillis()
-            for ((rx, rz) in pending.toList()) {
-                val region = XaeroWriter.forReading(processor, folder, rx, rz, layer)
-                if (region == null) {
-                    processor.getLeafMapRegion(layer, rx, rz, false)?.let { asked[rx to rz] = it }
-                    continue
-                }
-                asked[rx to rz] = region
-                ready[rx to rz] = region
-                pending.remove(rx to rz)
-                regionSince = now
-            }
-            if (pending.isNotEmpty()) {
-                if (now - regionSince > LOAD_WAIT) {
-                    val (rx, rz) = pending.removeFirst()
-                    asked.remove(rx to rz)?.let(XaeroWriter::release)
-                    skippedRegions++
-                    regionSince = now
-                    Log.warn("Sharing: Xaero did not load region {}_{} within {} s; left it out", rx, rz, LOAD_WAIT / 1000)
-                }
-                return Step.Waiting
-            }
-            val header = Header(from, dimensionId, shareId, batch, parts.size, area)
-            val regions = ready.toList()
-            job = java.util.concurrent.CompletableFuture.supplyAsync({
-                // Each region under its lock, as Xaero itself takes it; a chunk Xaero changes meanwhile
-                // is read as it was or as it is, never half (each block is one object).
-                for ((at, region) in regions) synchronized(region) { collector.read(region, at.first, at.second) }
-                if (collector.chunks == 0) null else collector.pack(header)
-            }, BACKGROUND)
-            return Step.Waiting
-        }
-
         /**
          * Lets go of every region it asked Xaero to load and has not read yet, when it stops early
          * (cancelled, failed, the map switched dimension): otherwise Xaero keeps their full data in
          * memory and saves them again for nothing. Client thread.
          */
         fun close() {
-            // Still being read off the thread: let go of them once it is done.
-            val running = job
-            val held = asked.values.toList() + ready.values
+            val held = asked.values.toSet()
             asked.clear()
-            ready.clear()
-            job = null
-            if (running == null || running.isDone) held.toSet().forEach(XaeroWriter::release)
-            else running.whenComplete { _, _ -> Minecraft.getInstance().execute { held.toSet().forEach(XaeroWriter::release) } }
+            held.forEach(XaeroWriter::release)
         }
 
         /** The regions of batch [index]: one. */
@@ -276,10 +204,6 @@ object TerrainFormat {
 
             private const val REGIONS_AT_ONCE = 3
 
-            /** One thread, below the game's, for [background] reading: one region at a time. */
-            val BACKGROUND: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor(
-                daemonThreads("Sky's Map Exposer map reader", Thread.NORM_PRIORITY - 1),
-            )
             private const val LOAD_WAIT = 30_000L
 
             /**
@@ -330,19 +254,6 @@ object TerrainFormat {
             }
             return block
         }
-    }
-
-    /** Sets in [bits] each chunk (`z * 32 + x`) of [region] that [hasChunk]; the caller holds its lock. */
-    fun chunksIn(region: MapRegion, bits: java.util.BitSet) {
-        for (i in 0 until 1024) if (hasChunk(region, i and 31, i shr 5)) bits.set(i)
-    }
-
-    /** Whether [region] has chunk ([x], [z]) of its 32 by 32 mapped; the caller holds its lock. */
-    fun hasChunk(region: MapRegion, x: Int, z: Int): Boolean {
-        val tileChunk = region.getChunk(x shr 2, z shr 2) ?: return false
-        if (tileChunk.loadState != 2) return false
-        val tile = tileChunk.getTile(x and 3, z and 3) ?: return false
-        return tile.isLoaded
     }
 
     /** Fills [into] with chunk ([cx], [cz]) of [region] if Xaero has all of it; the caller holds the region's lock. */

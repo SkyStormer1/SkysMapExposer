@@ -284,9 +284,9 @@ class TileStore(
     @Volatile
     var pictureChanged: ((key: Key, tileSize: Int, before: IntArray, after: IntArray) -> Unit)? = null
 
-    /** Whether [pictureChanged] wants telling just now; when not, the old picture is not decoded for it. */
+    /** Whether [pictureChanged] wants telling about a tile of this map; when not, the old picture is not decoded for it. */
     @Volatile
-    var picturesWatched: () -> Boolean = { true }
+    var picturesWatched: (map: String) -> Boolean = { true }
 
     /**
      * Told when a finest tile already on disk turns out to have changed: a different picture, or
@@ -723,7 +723,7 @@ class TileStore(
         val wasOnDisk = meta.getProperty("hash") != null || meta.getProperty("empty") == "true"
         if (!same) {
             if (hash != meta.getProperty("hash") || minute == 0) minute = Clock.nowMinutes()
-            val listener = pictureChanged?.takeIf { tile.key.lod == 1 && tile.state == State.READY && picturesWatched() }
+            val listener = pictureChanged?.takeIf { tile.key.lod == 1 && tile.state == State.READY && picturesWatched(tile.key.map) }
             val before = listener?.let { picture(tile) }
             build(tile, reply.bytes, hash, minute)
             if (listener != null && before != null) picture(tile)?.let { after -> listener(tile.key, tile.tileSize, before, after) }

@@ -536,7 +536,11 @@ object OverlayBiomes {
             // BlueMap serves broken would be tried every minute all session).
             val failures = renderFailures.merge(ready.key, 1, Int::plus)!!
             if (failures < MAX_RENDER_FAILURES) settling.putIfAbsent(ready.key, System.currentTimeMillis() + RETRY_MS - SETTLE_MS)
-            else Log.warn("Gave up guessing the biomes under tile {}, {} of BlueMap map '{}' after {} tries", tileX, tileZ, source.mapId, failures)
+            else {
+                // Counted afresh if BlueMap renders the tile again later.
+                renderFailures.remove(ready.key)
+                Log.warn("Gave up guessing the biomes under tile {}, {} of BlueMap map '{}' after {} tries", tileX, tileZ, source.mapId, failures)
+            }
             return true
         }
         renderFailures.remove(ready.key)

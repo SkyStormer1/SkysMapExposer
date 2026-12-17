@@ -15,9 +15,9 @@ class SafeFilesTest {
         val from = dir.resolve("a.zip")
         val to = dir.resolve("copies/a.zip.before")
         Files.write(from, byteArrayOf(1, 2, 3))
-        SafeFiles.copy(from, to)
+        SafeFiles.copyWhole(from, to) { java.io.IOException("cut short") }
         Files.write(from, byteArrayOf(4, 5))
-        SafeFiles.copy(from, to)
+        SafeFiles.copyWhole(from, to) { java.io.IOException("cut short") }
         assertArrayEquals(byteArrayOf(4, 5), Files.readAllBytes(to))
         Files.list(to.parent).use { assertEquals(listOf("a.zip.before"), it.map { f -> f.fileName.toString() }.toList()) }
     }
@@ -25,7 +25,7 @@ class SafeFilesTest {
     @Test
     fun `a failed copy leaves no temporary file`(@TempDir dir: Path) {
         val to = dir.resolve("b.zip")
-        runCatching { SafeFiles.copy(dir.resolve("missing.zip"), to) }
+        runCatching { SafeFiles.copyWhole(dir.resolve("missing.zip"), to) { java.io.IOException("cut short") } }
         Files.list(dir).use { assertEquals(0L, it.count()) }
     }
 }

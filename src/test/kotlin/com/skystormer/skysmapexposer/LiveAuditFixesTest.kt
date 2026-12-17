@@ -116,6 +116,59 @@ class LiveAuditFixesTest {
     }
 
     @Test
+    fun `a BlueMap that is down is not taken for a dropped connection, a real drop catches up once`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val up = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sseHits = AtomicInteger()
+        server.createContext("/settings.json") { exchange ->
+            val body = """{"liveDataRoot":"/live"}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/live/world/live/sse") { exchange ->
+            sseHits.incrementAndGet()
+            if (!up.get()) {
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+                return@createContext
+            }
+            // Opened, then ended at once: a dropped connection.
+            val body = ": hello\n\n".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val blueMap = BlueMap("http://127.0.0.1:${server.address.port}/")
+        val live = BlueMapLiveTiles(blueMap, DirectExecutor(), {}, { _, _, _ -> })
+        val missed = AtomicInteger()
+        live.missed = { missed.incrementAndGet() }
+        fun tickUntil(hits: Int) {
+            val deadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < deadline && sseHits.get() < hits) {
+                live.tick("world", 3)
+                Thread.sleep(50)
+            }
+            // The stream it opened has ended: noticed on the next ticks.
+            repeat(5) { live.tick("world", 3); Thread.sleep(50) }
+        }
+        try {
+            // Down: refused, and nothing taken for missed.
+            tickUntil(1)
+            assertEquals(0, missed.get(), "a server that never answered missed nothing new")
+            // Up: opened and dropped, then opened again: one catch-up.
+            up.set(true)
+            tickUntil(sseHits.get() + 2)
+            assertEquals(1, missed.get())
+            assertTrue(sseHits.get() >= 3)
+        } finally {
+            live.close()
+            blueMap.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `SeaFloor invalidateHires marks cached hires tile changed and skips uncached ones`(@TempDir folder: Path) {
         val blueMap = BlueMap("http://127.0.0.1:1/")
         val store = TileStore(blueMap, folder.resolve("tiles"), DirectExecutor())

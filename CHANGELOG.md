@@ -83,7 +83,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Far terrain fill: a 3D tile BlueMap failed to give is asked for again by the next piece, rather than leaving the same hole in every piece that uses it.
 - JourneyMap: a region it holds open and will not take BlueMap's picture for is listed as kept open, rather than left out without a word.
 - Biome guesses of land BlueMap renders while you play fetch each tile once, not once per region under it, and stop after 5 failed tries rather than trying every minute all session.
-- The sea floor no longer downloads a 3D tile a second time when asked for just as the first download ends.
+- The sea floor no longer downloads a 3D tile a second time when asked for just as the first download ends. A sea floor turned off and on again draws no old floor where BlueMap changed meanwhile.
 
 ## 1.10.0
 

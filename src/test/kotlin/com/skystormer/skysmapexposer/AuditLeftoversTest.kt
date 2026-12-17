@@ -78,6 +78,20 @@ class AuditLeftoversTest {
     }
 
     @Test
+    fun `a region's copy keeps its date and leaves nothing half done behind`(@TempDir folder: Path) {
+        val map = Files.createDirectories(folder.resolve("map"))
+        val copies = folder.resolve("copies")
+        val file = map.resolve("2_3.zip")
+        Files.write(file, ByteArray(5000) { it.toByte() })
+        val date = java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L)
+        Files.setLastModifiedTime(file, date)
+        Backups.copyAside(map, copies, "2_3.zip")
+        assertEquals(date, Files.getLastModifiedTime(copies.resolve("2_3.zip")))
+        assertEquals(5000L, Files.size(copies.resolve("2_3.zip")))
+        Files.list(copies).use { files -> assertTrue(files.noneMatch { it.fileName.toString().endsWith(".tmp") }) }
+    }
+
+    @Test
     fun `region files are read alike everywhere, skipping names too long to be one`(@TempDir folder: Path) {
         for (name in listOf("0_-2.zip", "3,4.png", "99999999999_0.zip", "c.1.2.jmc", "notes.txt")) Files.writeString(folder.resolve(name), "")
         assertEquals(setOf(0 to -2, 3 to 4), Backups.regionFilesIn(folder).map { it.first }.toSet())

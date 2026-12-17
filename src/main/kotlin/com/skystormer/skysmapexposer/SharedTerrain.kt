@@ -440,8 +440,8 @@ object SharedTerrain {
     }
 
     /**
-     * Region ([regionX], [regionZ]) of one packed batch, as a file's entry or a friend's region from
-     * the group's worker holds it; any chunk outside that region is left out. Throws if it cannot be read. Any thread.
+     * Region ([regionX], [regionZ]) of one packed batch, as a shared map file's entry holds it; any
+     * chunk outside that region is left out. Throws if it cannot be read. Any thread.
      */
     fun regionOf(bytes: ByteArray, regionX: Int, regionZ: Int): Region {
         val regions = HashMap<Pair<Int, Int>, Region>()

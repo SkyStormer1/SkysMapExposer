@@ -36,11 +36,9 @@ object SafeFiles {
 
     fun write(path: Path, bytes: ByteArray) = replace(path) { Files.write(it, bytes) }
 
-    /** Copies [from] to [to] the same way: [to] is either the old or the whole new one. */
-    fun copy(from: Path, to: Path) = replace(to) { Files.copy(from, it, StandardCopyOption.REPLACE_EXISTING) }
-
     /**
-     * [copy], keeping [from]'s date, and checked to be the whole file before it takes [to]'s place:
+     * Copies [from] to [to] the same way, so [to] is either the old or the whole new one, keeping
+     * [from]'s date, and checked to be the whole file before it takes [to]'s place:
      * a copy cut short (the game killed, the drive full) is never left looking like the real one.
      */
     fun copyWhole(from: Path, to: Path, cutShort: () -> IOException) = replace(to) {
