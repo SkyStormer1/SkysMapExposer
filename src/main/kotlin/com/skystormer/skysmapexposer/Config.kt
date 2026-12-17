@@ -314,6 +314,12 @@ object Config {
         val off: Set<String> = emptySet(),
         val coverBefore: Map<String, Long> = emptyMap(),
     ) {
+        /** Whether [address] is one of this server's ([normalise]d, so the port and case may differ). */
+        fun answers(address: String?): Boolean {
+            val wanted = address?.let(::normalise) ?: return false
+            return addresses.any { normalise(it) == wanted }
+        }
+
         companion object {
             /**
              * A new server's dimensions whose terrain starts off, however it is set up: the Nether,
@@ -338,8 +344,7 @@ object Config {
 
     fun serverFor(address: String?): Server? {
         if (address == null) return null
-        val wanted = normalise(address)
-        return servers.firstOrNull { server -> server.addresses.any { normalise(it) == wanted } }
+        return servers.firstOrNull { it.answers(address) }
     }
 
     /** `Play.Example.com:25565` and `play.example.com` are the same server. */

@@ -51,6 +51,16 @@ class EdgeCaseTest {
     }
 
     @Test
+    fun `a server answers to its addresses however they are written`() {
+        val server = Config.Server(listOf("Play.Example.com", "10.0.0.5:25566"), "http://example.com", emptyMap())
+        assertTrue(server.answers("play.example.com:25565"))
+        assertTrue(server.answers(" play.example.com. "))
+        assertTrue(server.answers("10.0.0.5:25566"))
+        assertEquals(false, server.answers("10.0.0.5"))
+        assertEquals(false, server.answers(null))
+    }
+
+    @Test
     fun `a redirect is followed on the same server but never to another`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port

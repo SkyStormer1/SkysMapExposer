@@ -208,9 +208,9 @@ object SettingsScreen {
 
         private fun serversTab(): ConfigCategory {
             val tab = category("skysmapexposer.settings.servers")
-            val here = connectedAddress?.let(Config::normalise)
+            val here = connectedAddress
             for (server in Config.servers) {
-                val connected = here != null && server.addresses.any { Config.normalise(it) == here }
+                val connected = server.answers(here)
                 // Open: the server you are on, or your only server when you are on none.
                 rows += ServerRows(server, "", connected, connected || (here == null && Config.servers.size == 1))
             }
