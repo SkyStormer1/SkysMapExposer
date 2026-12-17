@@ -22,8 +22,8 @@ import kotlin.math.roundToInt
  * - The head of every player you have locked on to, following them. It shows only while you are
  *   looking their way and cannot already see them: once the player is loaded, lit and unobscured
  *   in front of you ([LockedPlayers.inSight]), the head goes, because you are looking at the real
- *   thing. Behind a hill, through a wall, or far past your render distance, the head stays, from
- *   BlueMap's position when your game has none.
+ *   thing. Behind a hill, through a wall, or far past your render distance, the head stays, where
+ *   the maps draw it ([PlayerMotion]): moving smoothly between reports when your game has none.
  * - A flashing beam and the sender's head over each ping ([PlayerPings]).
  *
  * Drawn as a HUD element rather than in the world, so a head is always the same size on screen, a
@@ -91,10 +91,13 @@ object PlayerBeacon : HudElement {
         val players = MapSyncPlayers.orBlueMap(Session.current, dimension)
         for (player in players) {
             if (!LockedPlayers.isLocked(player.uuid)) continue
-            // Their own client's position while the game has them, BlueMap's when it does not.
             val entity = LockedPlayers.loaded(player.uuid)
             if (entity != null && LockedPlayers.inSight(entity)) continue
-            head(graphics, player.uuid, player.label, entity?.getPosition(partialTick) ?: Vec3(player.x, player.y, player.z))
+            // Where the maps draw their head ([PlayerMotion]): the game's position while it has them,
+            // else kept moving between BlueMap's or Map Sync's reports, eased as they come into or
+            // leave range, rather than jumping with each report.
+            val at = PlayerMotion.position(player, dimension, partialTick)
+            head(graphics, player.uuid, player.label, Vec3(at[0], at[1], at[2]))
         }
     }
 

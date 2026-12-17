@@ -5,7 +5,8 @@ import net.minecraft.client.Minecraft
 import java.util.UUID
 
 /**
- * Where a player's head is drawn on the maps ([Markers.Player], from BlueMap or Sky's Map Sync).
+ * Where a player's head is drawn on the maps, and over a locked player in the world
+ * ([PlayerBeacon]) ([Markers.Player], from BlueMap or Sky's Map Sync).
  *
  * - **Near you**, while the game has the player loaded in the dimension shown, from the game's own
  *   position for them, smoothed between ticks: the same place, as fast, as the minimap's radar.
