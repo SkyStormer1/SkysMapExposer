@@ -12,6 +12,7 @@
     "FullscreenShownMixin",
     "FullscreenToolbarMixin",
     "GridPassMixin",
+    "HeadPointMixin",
     "ImageHolderAccessor",
     "MapStateMixin",
     "OutlinePassMixin",

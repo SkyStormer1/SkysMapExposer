@@ -31,6 +31,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import java.awt.geom.Point2D
+import kotlin.math.abs
 import kotlin.math.floor
 
 /**
@@ -73,7 +74,7 @@ internal object JourneyMapPins {
             update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
             if (minimap !== world) update(api, wanted, minimap, MINIMAP)
             for (old in shown.keys - wanted) {
-                shown.remove(old)?.let { api.remove(it.overlay) }
+                shown.remove(old)?.let { api.remove(it.overlay); heads.remove(it.overlay) }
                 awaitingIcon.remove(old)
             }
             lastWorld = world
@@ -84,23 +85,38 @@ internal object JourneyMapPins {
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
     }
 
-    /** Heads move every tick ([PlayerMotion]): near you with the game's own position, further away gliding between BlueMap's. */
+    /**
+     * Heads move every tick ([PlayerMotion]): near you with the game's own position, further away
+     * carried on between BlueMap's. JourneyMap is given the block, and [exactPoint] the exact
+     * position within it, so a head does not step a block at a time.
+     */
     private fun movePlayers() {
         for ((key, entry) in shown) {
             val player = entry.player ?: continue
             val overlay = entry.overlay as? MarkerOverlay ?: continue
             val at = PlayerMotion.position(player, dimensionOf(key), 1f)
+            val before = heads.put(overlay, at)
             val block = BlockPos(floor(at[0]).toInt(), floor(at[1]).toInt(), floor(at[2]).toInt())
-            if (block != overlay.point) {
-                overlay.setPoint(block)
-                overlay.flagForRerender()
-            }
+            val newBlock = block != overlay.point
+            if (newBlock) overlay.setPoint(block)
+            if (newBlock || before == null || moved(before, at)) overlay.flagForRerender()
         }
     }
+
+    private fun moved(a: DoubleArray, b: DoubleArray) =
+        abs(a[0] - b[0]) > HEAD_STILL_BLOCKS || abs(a[2] - b[2]) > HEAD_STILL_BLOCKS
+
+    /** Players' heads' exact positions (x, y, z), for JourneyMap to draw them at (`HeadPointMixin`). */
+    private val heads = java.util.IdentityHashMap<Overlay, DoubleArray>()
+
+    /** The exact position to draw [overlay] at, if it is a player's head; else null (its block). Render thread. */
+    @JvmStatic
+    fun exactPoint(overlay: Any?): DoubleArray? = heads[overlay]
 
     /** Leaving a world: JourneyMap is told to drop ours ([JourneyMapAdapter.leave]); this lets go of them. */
     fun forget() {
         shown.clear()
+        heads.clear()
         awaitingIcon.clear()
         lastWorld = null
         lastMinimap = null
@@ -334,6 +350,8 @@ internal object JourneyMapPins {
     private const val DOT = 8
     private const val MARKER_SIZE = 16.0
     private const val HEAD_SIZE = 16.0
+    /** Moved less than this since the last tick (blocks): not drawn again. */
+    private const val HEAD_STILL_BLOCKS = 0.02
     /** Between the top of a player's head and the middle of their name above it. */
     private const val LABEL_GAP = 7
     private const val MAX_STROKE = 8f
