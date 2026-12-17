@@ -70,6 +70,9 @@ object OverlayBiomes {
     /** The tiles of the map last guessed from, kept for the next region; worker thread only. */
     private var source: Pair<Path, LowresSource>? = null
 
+    /** Set when a tile changes: [source] is let go of before the next guess. */
+    @Volatile private var tilesChanged = false
+
     /** The SHA-1 of each tile [source] loaded, "" where BlueMap had nothing; worker thread only. */
     private val loadedHashes = HashMap<Long, String>()
 
@@ -130,7 +133,9 @@ object OverlayBiomes {
         val regionX = Math.floorDiv(x, BlueMapPicture.REGION)
         val regionZ = Math.floorDiv(z, BlueMapPicture.REGION)
         val path = file(folder, regionX, regionZ)
-        val grid = lastNamed?.takeIf { it.first == path }?.second ?: read(folder, regionX, regionZ).first.also { lastNamed = path to it }
+        // Remembered with no guesses too, or a region with none would be read again at every move of the mouse.
+        val last = lastNamed
+        val grid = if (last != null && last.first == path) last.second else read(folder, regionX, regionZ).first.also { lastNamed = path to it }
         return grid?.atBlock(Math.floorMod(x, BlueMapPicture.REGION), Math.floorMod(z, BlueMapPicture.REGION))
     }
 
@@ -300,6 +305,8 @@ object OverlayBiomes {
      * it on screen are made again (those off screen are found on the next join). Any thread.
      */
     fun tileChanged(session: Session, key: TileStore.Key, tileSize: Int) {
+        // The tiles held for guessing may be the old picture: read again for the next guess.
+        tilesChanged = true
         val folder = folder(session, key.map)
         for ((x, z) in regionsUnder(key.x, key.z, tileSize)) {
             kept.computeIfPresent(file(folder, x, z)) { _, known -> if (known.madeAt == 0L) known else Kept(known.grid, known.madeAt, stale = true) }
@@ -320,6 +327,9 @@ object OverlayBiomes {
             while (onScreen() || sweepOne()) Unit
         } finally {
             announce()
+            // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
+            source = null
+            loadedHashes.clear()
             running.set(false)
         }
         if (madeOnScreen > 0) Log.info("Guessed the biomes of {} regions on screen for the overlay in {} ms", madeOnScreen, (System.nanoTime() - started) / 1_000_000)
@@ -407,9 +417,13 @@ object OverlayBiomes {
         val path = file(job.folder, regionX, regionZ)
         return try {
             val guide = BiomeGuide.forDimension(job.dimensionId) ?: return false
+            if (tilesChanged) {
+                tilesChanged = false
+                source = null
+            }
             val tiles = source?.takeIf { it.first == job.folder }?.second
                 ?: LowresSource(job.tileSize, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz ->
-                    val bytes = job.blueMap.tile(job.mapId, 1, tx, tz)
+                    val bytes = job.tiles.finestPicture(job.mapId, tx, tz)
                     loadedHashes[packXZ(tx, tz)] = bytes?.let(::sha1) ?: ""
                     bytes?.let { BlueMapPicture.decode(tx, tz, job.tileSize, it) }
                 }.also {
@@ -420,10 +434,15 @@ object OverlayBiomes {
             val keys = HashMap<String, ResourceKey<Biome>?>()
             val grid = BiomeGrids.merged(null, overKept = true) { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } } }
                 ?: BiomeGrids.EMPTY
-            // Each tile as the tile cache has it, as a change is seen there; as loaded here where it has none.
+            // Each tile as it was guessed from, so a different picture in the tile cache later (seen
+            // changing or on the next join) has it guessed again; as the tile cache has it where none was loaded.
             val from = Properties()
+            var changedMeanwhile = false
             for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) {
-                val hash = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz)) ?: loadedHashes[packXZ(tx, tz)] ?: continue
+                val stored = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz))
+                val hash = loadedHashes[packXZ(tx, tz)] ?: stored ?: continue
+                // The tile cache holds another picture already: guessed again the next time round.
+                if (stored != null && stored != hash) changedMeanwhile = true
                 from.setProperty("${tx}_$tz", hash)
             }
             BiomeGrids.write(path, grid)
@@ -432,7 +451,7 @@ object OverlayBiomes {
             if (far.computeIfPresent(path) { _, _ -> grid.coarse() } != null) arrived()
             if (keep || kept.containsKey(path)) {
                 if (kept.size >= MAX_KEPT) letGo()
-                kept[path] = Kept(grid, System.currentTimeMillis())
+                kept[path] = Kept(grid, BiomeGrids.fileTime(path).takeIf { it != 0L } ?: System.currentTimeMillis(), stale = changedMeanwhile)
                 version++
             }
             failedAt.remove(path)

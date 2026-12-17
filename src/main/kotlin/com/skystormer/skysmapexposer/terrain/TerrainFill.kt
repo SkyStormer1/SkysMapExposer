@@ -140,10 +140,11 @@ object TerrainFill {
     private class Checked(val problem: String?, val averageBytes: Long)
 
     /** Answers of [check] per map, for the session they were found in; asked again next session. */
-    private val checked = HashMap<String, Checked>()
+    /** Read on the check's own thread too: one that any thread may read. */
+    private val checked = java.util.concurrent.ConcurrentHashMap<String, Checked>()
     private var checkedFor: Session? = null
 
-    private fun checkedHere(session: Session): HashMap<String, Checked> {
+    private fun checkedHere(session: Session): MutableMap<String, Checked> {
         if (checkedFor !== session) {
             checked.clear()
             checkedFor = session

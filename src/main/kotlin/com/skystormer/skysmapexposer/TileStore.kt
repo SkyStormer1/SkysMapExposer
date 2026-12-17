@@ -586,6 +586,14 @@ class TileStore(
         return BlueMap.TileReply.Empty
     }
 
+    /**
+     * The finest picture of tile ([x], [z]) of [map] as BlueMap has it now, or null where it has
+     * nothing: for guessing biomes ([OverlayBiomes]), with a 404 believed only as here ([fetch]), so a
+     * restarting BlueMap never passes for an empty map. Blocking; off the client thread.
+     */
+    @Throws(IOException::class)
+    fun finestPicture(map: String, x: Int, z: Int): ByteArray? = (fetch(Key(map, 1, x, z)) as? BlueMap.TileReply.Image)?.bytes
+
     private fun load(tile: Tile, refreshBefore: Long) {
         val key = tile.key
         val event = pendingInvalidation(key, System.currentTimeMillis())

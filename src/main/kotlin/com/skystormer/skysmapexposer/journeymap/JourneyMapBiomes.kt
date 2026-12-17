@@ -461,6 +461,9 @@ internal object JourneyMapBiomes {
                     coarseGrids.remove(area)
                     changedFor.values.forEach { it.add(area) }
                 } else if (grid != null) {
+                    // An older fine grid would be drawn ([gridAt]) in place of this newer one, and the
+                    // region read again and again: let go of unless a map has the region near.
+                    if (onScreen.values.none { area in it }) grids.remove(area)
                     coarseGrids.remove(area)
                     coarseGrids[area] = grid
                     coarseGrids.trimTo(MAX_COARSE, farOnScreen.values)

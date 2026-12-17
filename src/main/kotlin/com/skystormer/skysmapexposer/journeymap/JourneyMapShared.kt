@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.multiplyColour
+import com.skystormer.skysmapexposer.overColour
 import com.skystormer.skysmapexposer.shadeColour
 import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
@@ -11,6 +12,7 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.state.BlockState
+import kotlin.math.roundToInt
 
 /**
  * A shared map file's region ([SharedTerrain]) as JourneyMap's day map would show it, so it sits in
@@ -69,7 +71,7 @@ internal object JourneyMapShared {
                             plantBelow -> WATER_MAX
                             else -> (WATER_ALPHA + depth * WATER_DEPTH).coerceAtMost(WATER_MAX)
                         }
-                        colour = blend(colour, over, alpha)
+                        colour = overColour(colour, over, (alpha * 255).roundToInt())
                     }
                 }
                 out[pz * REGION + px] = colour or OPAQUE
@@ -100,11 +102,6 @@ internal object JourneyMapShared {
             else -> return texture
         }
         return multiplyColour(texture, tint and 0xFFFFFF)
-    }
-
-    private fun blend(under: Int, over: Int, alpha: Float): Int {
-        fun channel(shift: Int) = (((under shr shift) and 0xFF) * (1 - alpha) + ((over shr shift) and 0xFF) * alpha).toInt().coerceIn(0, 255)
-        return (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
     private const val OPAQUE = 0xFF000000.toInt()
