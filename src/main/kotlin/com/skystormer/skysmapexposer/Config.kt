@@ -290,6 +290,9 @@ object Config {
     /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.sayProgress]). */
     var progressLines by bool(true)
 
+    /** Whether Map Exposer asks GitHub, once a game launch, if there is a newer release ([UpdateChecker]). */
+    var updateCheck by bool(true)
+
     /** None until you add one in the settings screen. */
     var servers: List<Server> = emptyList()
 

@@ -517,6 +517,7 @@ object SettingsScreen {
             tab.addEntry(toggle("skysmapexposer.settings.chat_positions", "skysmapexposer.settings.chat_positions_tip", "chatPositions"))
             tab.addEntry(toggle("skysmapexposer.settings.cave_notice", "skysmapexposer.settings.cave_notice_tip", "caveNotice"))
             tab.addEntry(toggle("skysmapexposer.settings.progress_lines", "skysmapexposer.settings.progress_lines_tip", "progressLines"))
+            tab.addEntry(toggle("skysmapexposer.settings.update_check", "skysmapexposer.settings.update_check_tip", "updateCheck"))
             val prompt = toggle("skysmapexposer.settings.setup_prompt", "skysmapexposer.settings.setup_prompt_tip", "setupPrompt")
             tab.addEntry(prompt)
             tab.addEntry(

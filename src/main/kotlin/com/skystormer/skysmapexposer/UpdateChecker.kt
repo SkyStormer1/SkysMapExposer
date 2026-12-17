@@ -29,6 +29,7 @@ internal object UpdateChecker {
     private var check: CompletableFuture<String?>? = null
 
     fun start() {
+        if (!Config.updateCheck) return
         val installed = FabricLoader.getInstance().getModContainer("skysmapexposer").orElse(null)
             ?.metadata?.version as? SemanticVersion ?: return
         val request = HttpRequest.newBuilder(URI.create("https://api.github.com/repos/$REPOSITORY/releases/latest"))

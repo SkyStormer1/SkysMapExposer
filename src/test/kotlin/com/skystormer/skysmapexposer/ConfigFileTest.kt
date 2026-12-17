@@ -83,6 +83,7 @@ class ConfigFileTest {
           "chatPositions": false,
           "setupPrompt": false,
           "progressLines": false,
+          "updateCheck": false,
           "seaFloorHires": true,
           "prepareTilesPerSecond": 8,
           "servers": [
