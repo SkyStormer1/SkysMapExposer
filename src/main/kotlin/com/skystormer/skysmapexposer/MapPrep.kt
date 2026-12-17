@@ -200,14 +200,7 @@ object MapPrep {
             }
             val leftOut = if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_cave_mode", job.left.joinToString())
             if (job.cancelled) return
-            val message = when {
-                // Tiles BlueMap did not give while it was down are not ready: said, not passed off as ready.
-                !job.refresh && job.failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.text("skysmapexposer.prep.tiles_not_ready", job.failures)
-                !job.refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
-                job.failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", job.failures)
-                else -> Ui.text("skysmapexposer.prep.refresh_ready")
-            }
-            end(job, message)
+            end(job, finished(job.refresh, job.failures, leftOut))
         } catch (e: Exception) {
             if (job.cancelled) return
             Log.warn("Map preparation stopped: {}", e.toString())
@@ -303,6 +296,18 @@ object MapPrep {
             }
         }
         return true
+    }
+
+    /**
+     * What is said when preparing ([refresh] false) or refreshing is done, with [failures] tiles
+     * BlueMap did not give and [leftOut] naming dimensions left out. Tiles missed while BlueMap was
+     * down are not ready: said, not passed off as ready.
+     */
+    internal fun finished(refresh: Boolean, failures: Int, leftOut: String): String = when {
+        !refresh && failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.text("skysmapexposer.prep.tiles_not_ready", failures)
+        !refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
+        failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", failures)
+        else -> Ui.text("skysmapexposer.prep.refresh_ready")
     }
 
     /** Preparing: waits while a refresh runs. */
