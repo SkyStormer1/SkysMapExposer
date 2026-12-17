@@ -79,4 +79,23 @@ class OverlayGuessesTest {
         // Not guessed yet: it will be anyway.
         assertFalse(OverlayBiomes.fillsHole(0L, holes, packXZ(1, 0)))
     }
+
+    @Test
+    fun `a tile whose biomes keep failing is given up on, and counted afresh`() {
+        val tries = OverlayBiomes.Tries<String>(5)
+        // Four failures in a row are tried again; the fifth is given up on.
+        repeat(4) { assertTrue(tries.failed("a")) }
+        assertFalse(tries.failed("a"))
+        // Rendered again later: five tries again, not given up at once.
+        repeat(4) { assertTrue(tries.failed("a")) }
+        assertFalse(tries.failed("a"))
+        // A success in between starts the count over; each tile counts on its own.
+        repeat(4) { assertTrue(tries.failed("b")) }
+        tries.succeeded("b")
+        repeat(4) { assertTrue(tries.failed("b")) }
+        assertTrue(tries.failed("c"))
+        // Leaving the world forgets them all.
+        tries.clear()
+        repeat(4) { assertTrue(tries.failed("b")) }
+    }
 }

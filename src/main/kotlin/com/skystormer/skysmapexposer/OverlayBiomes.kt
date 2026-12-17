@@ -413,7 +413,25 @@ object OverlayBiomes {
     private val settling = ConcurrentHashMap<Pair<Path, Long>, Long>()
 
     /** Tries that failed in a row for each settled tile: given up on at [MAX_RENDER_FAILURES]. */
-    private val renderFailures = ConcurrentHashMap<Pair<Path, Long>, Int>()
+    private val renderFailures = Tries<Pair<Path, Long>>(MAX_RENDER_FAILURES)
+
+    /** Tries that failed in a row, by key: given up on at [max] in a row, and counted afresh if it comes up again. Any thread. */
+    internal class Tries<K : Any>(private val max: Int) {
+        private val failures = ConcurrentHashMap<K, Int>()
+
+        /** Notes a failed try of [key]: true to try again, false when it is given up on. */
+        fun failed(key: K): Boolean {
+            if (failures.merge(key, 1, Int::plus)!! < max) return true
+            failures.remove(key)
+            return false
+        }
+
+        fun succeeded(key: K) {
+            failures.remove(key)
+        }
+
+        fun clear() = failures.clear()
+    }
 
     /**
      * Tiles whose regions still had cells with nothing under them when last guessed, by folder: the
@@ -548,16 +566,12 @@ object OverlayBiomes {
         if (!ok) {
             // BlueMap out of reach most likely: tried again a while later, but not for ever (a tile
             // BlueMap serves broken would be tried every minute all session).
-            val failures = renderFailures.merge(ready.key, 1, Int::plus)!!
-            if (failures < MAX_RENDER_FAILURES) settling.putIfAbsent(ready.key, System.currentTimeMillis() + RETRY_MS - SETTLE_MS)
-            else {
-                // Counted afresh if BlueMap renders the tile again later.
-                renderFailures.remove(ready.key)
-                Log.warn("Gave up guessing the biomes under tile {}, {} of BlueMap map '{}' after {} tries", tileX, tileZ, source.mapId, failures)
-            }
+            // Counted afresh if BlueMap renders the tile again later.
+            if (renderFailures.failed(ready.key)) settling.putIfAbsent(ready.key, System.currentTimeMillis() + RETRY_MS - SETTLE_MS)
+            else Log.warn("Gave up guessing the biomes under tile {}, {} of BlueMap map '{}' after {} tries", tileX, tileZ, source.mapId, MAX_RENDER_FAILURES)
             return true
         }
-        renderFailures.remove(ready.key)
+        renderFailures.succeeded(ready.key)
         discovered[folder]?.let { synchronized(it) { it.add(tile) } }
         val edges = partial.computeIfAbsent(folder) { LongOpenHashSet() }
         synchronized(edges) { if (edge) edges.add(tile) else edges.remove(tile) }
