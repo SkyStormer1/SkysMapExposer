@@ -519,6 +519,8 @@ class BlueMap(
             .apply { for ((name, value) in headers) header(name, value) }
             .build()
         if (closed) throw IOException("closed")
+        // Out of time already ([doneByNanos]): not sent at all.
+        if (doneByNanos != null && System.nanoTime() - doneByNanos >= 0) throw IOException(Ui.text("skysmapexposer.bluemap.stopped_answering"))
         val reply = CLIENT.sendAsync(request) { CappedBody(bodyLimit) }
         inFlight.add(reply)
         try {

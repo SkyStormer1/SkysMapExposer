@@ -165,6 +165,21 @@ class BlueMapDiscoveryTest {
         }
     }
 
+    @Test
+    fun `a player list still on its way when Find it's time is up is given up on then`() = serve { server, base ->
+        // Answers after 1.2 s: within each reply's own 1.5 s, but past the 0.3 s given in all.
+        server.createContext("/slow/maps/world/live/players.json") { exchange ->
+            Thread.sleep(1_200)
+            val bytes = """{"players":[]}""".toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val slow = BlueMapDiscovery.Found(base.resolve("slow/"), mapOf(Config.OVERWORLD to "world"))
+        val started = System.nanoTime()
+        assertNull(BlueMapDiscovery.listsPlayer(slow, UUID.randomUUID(), deadlineMs = 300))
+        assertTrue(System.nanoTime() - started < 1_000_000_000L, "given up on at the deadline, not when the reply came")
+    }
+
     private fun serve(test: (HttpServer, URI) -> Unit) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.start()
