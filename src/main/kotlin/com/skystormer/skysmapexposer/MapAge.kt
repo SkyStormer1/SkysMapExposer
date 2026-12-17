@@ -30,14 +30,23 @@ class MapAge private constructor(
     private val dimensionId: String,
     /** The map's file for a region, Xaero's or JourneyMap's. */
     private val regionFile: (Int, Int) -> Path,
-    /** The season start, in [Clock] minutes. */
+    /** The season start, in [Clock] minutes; [NO_SEASON] for none. */
     val seasonStart: Int,
+    /**
+     * Chunks a download's Standard pass just wrote ([alsoOld]), which its Detailed pass writes over
+     * like old ones; a chunk you mapped yourself is never among them.
+     */
+    private val fresh: Set<Long> = emptySet(),
 ) {
+    private val freshRegions: Set<Long> = fresh.mapTo(HashSet()) { packXZ((it shr 32).toInt() shr 5, it.toInt() shr 5) }
+
     // Also asked from Map Sync's readers off the client thread.
     private val regionMinutes = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
     /** Whether chunk ([chunkX], [chunkZ]) was last mapped before [seasonStart]. */
     fun isOld(chunkX: Int, chunkZ: Int): Boolean {
+        if (fresh.isNotEmpty() && packXZ(chunkX, chunkZ) in fresh) return true
+        if (seasonStart == NO_SEASON) return false
         val seen = visits.lastSeen(dimensionId, chunkX, chunkZ)
         if (seen != 0) return seen < seasonStart
         val region = regionMinute(chunkX shr 5, chunkZ shr 5)
@@ -49,6 +58,8 @@ class MapAge private constructor(
      * is older, or a chunk in it was last seen before then.
      */
     fun mayHoldOld(regionX: Int, regionZ: Int): Boolean {
+        if (freshRegions.isNotEmpty() && packXZ(regionX, regionZ) in freshRegions) return true
+        if (seasonStart == NO_SEASON) return false
         val region = regionMinute(regionX, regionZ)
         if (region == 0) return false
         if (region < seasonStart) return true
@@ -70,7 +81,16 @@ class MapAge private constructor(
             }
         }
 
+    /** These dates, with [chunks] (packed chunk x, z) counting as old too. */
+    fun alsoOld(chunks: Set<Long>): MapAge = MapAge(visits, dimensionId, regionFile, seasonStart, fresh + chunks)
+
     companion object {
+        private const val NO_SEASON = Int.MIN_VALUE
+
+        /** No season dates for [dimensionId], for [alsoOld] to add to; null when this server is not set up. */
+        fun none(dimensionId: String): MapAge? =
+            Session.current?.let { MapAge(it.visits, dimensionId, { _, _ -> Path.of("") }, NO_SEASON) }
+
         /**
          * Season dates for [dimensionId], whose map keeps region (x, z) in [regionFile]; null when no
          * "Cover map before" date is set for it, or this server is not set up.

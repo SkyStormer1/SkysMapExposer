@@ -24,6 +24,7 @@ import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -95,6 +96,10 @@ internal object JourneyMapEdits {
         var leftOpen = 0
         /** Why finding its regions stopped part way, said in its end message. */
         @Volatile var error: String? = null
+        /** For "Standard, then Detailed" over unexplored chunks: what each region had written, by chunk. Writer thread. */
+        var wrote: java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, java.util.BitSet>? = null
+        /** Started once this is done, cancelled or not: the Detailed pass of "Standard, then Detailed". */
+        var then: (() -> String)? = null
 
         /**
          * Region files are read, changed and written here, one at a time, so a 512 × 512 picture's
@@ -115,9 +120,13 @@ internal object JourneyMapEdits {
     // ---- download ----
 
     /** Downloads BlueMap into the dimension you are in; [area] (chunks, inclusive) for those chunks only. What to tell you. */
-    fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String {
+    fun download(
+        unexploredOnly: Boolean, area: ShareFormat.Area? = null, quality: Config.DownloadQuality = Config.downloadQuality,
+        fresh: Set<Long>? = null, wantedDimension: String? = null,
+    ): String {
         val session = Session.current ?: return Ui.text("skysmapexposer.edit.no_bluemap_set_up")
         val dimension = here() ?: return Ui.text("skysmapexposer.edit.not_in_world")
+        if (wantedDimension != null && dimension != wantedDimension) return Ui.text("skysmapexposer.edit.detail_pass_elsewhere")
         val mapId = session.server.markersFor(dimension)
             ?: return Ui.text("skysmapexposer.edit.no_bluemap_map_set", Ui.dimensionName(dimension))
         // The day map is the surface; in the Nether only a map of the roof belongs in it.
@@ -129,12 +138,22 @@ internal object JourneyMapEdits {
         val registries = Minecraft.getInstance().level!!.registryAccess()
         val blocks = area?.let(BlockArea::ofChunks)
         // Season dates, made here on the client thread, where they are read.
-        val age = if (unexploredOnly) JourneyMapFiles.dayFolder(dimension)?.let { JourneyMapFiles.age(dimension, it) } else null
-        val quality = Config.downloadQuality
+        val age = if (!unexploredOnly) null else JourneyMapFiles.dayFolder(dimension)?.let { JourneyMapFiles.age(dimension, it) }.let { dates ->
+            if (fresh == null) dates else (dates ?: MapAge.none(dimension))?.alsoOld(fresh)
+        }
+        if (quality == Config.DownloadQuality.STANDARD_THEN_DETAILED) {
+            if (unexploredOnly) job.wrote = java.util.concurrent.ConcurrentHashMap()
+            job.then = {
+                val wrote = job.wrote?.flatMapTo(HashSet()) { (at, chunks) ->
+                    (0 until CHUNKS * CHUNKS).filter { chunks[it] }.map { i -> packXZ(at.first * 32 + (i and 31), at.second * 32 + (i shr 5)) }
+                }
+                download(unexploredOnly, area, Config.DownloadQuality.DETAILED, wrote, dimension)
+            }
+        }
         find(job, "SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, quality) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
-        return Ui.text("skysmapexposer.edit.downloading_from_bluemap_into")
+        return Ui.text(if (wantedDimension != null) "skysmapexposer.download.filling_in_detail" else "skysmapexposer.edit.downloading_from_bluemap_into")
     }
 
     /**
@@ -177,7 +196,10 @@ internal object JourneyMapEdits {
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
-            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }) { pixels, _ -> merge(pixels, picture, unexploredOnly, old, taken) })
+            val wrote = job.wrote
+            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }) { pixels, _ ->
+                merge(pixels, picture, unexploredOnly, old, taken, wrote?.computeIfAbsent(rx to rz) { java.util.BitSet(CHUNKS * CHUNKS) })
+            })
         }
     }
 
@@ -330,7 +352,11 @@ internal object JourneyMapEdits {
      * Puts [picture]'s pixels into [pixels], over your map or only where it has nothing, and over
      * chunks from before the season ([old], index `z * 32 + x`); true if any changed.
      */
-    internal fun merge(pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null, taken: java.util.BitSet? = null): Boolean {
+    internal fun merge(
+        pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null, taken: java.util.BitSet? = null,
+        /** Where given, each chunk (z * 32 + x) a pixel was written in. */
+        wrote: java.util.BitSet? = null,
+    ): Boolean {
         taken?.clear()
         var changed = false
         for (i in pixels.indices) {
@@ -345,6 +371,7 @@ internal object JourneyMapEdits {
             if (wasUnexplored && !wasTaken) continue
             pixels[i] = colour
             taken?.set(i)
+            wrote?.set((i / JourneyMapFiles.REGION shr 4) * 32 + (i % JourneyMapFiles.REGION shr 4))
             changed = true
         }
         return changed
@@ -656,6 +683,14 @@ internal object JourneyMapEdits {
         batch?.let { BackupCommands.changed(".png", job.title.replaceFirstChar(Char::lowercase), it) }
         val restore = batch?.let { BackupCommands.undoButton() }
         Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head + job.downloadQualityNote, restore))
+        val then = job.then
+        if (then != null && !job.cancelled && job.error == null && job.changed > 0) {
+            Minecraft.getInstance().schedule {
+                if (this.job != null) return@schedule
+                Log.info("{}: filling in detail from BlueMap's 3D models", job.title)
+                Ui.say(then())
+            }
+        }
     }
 
     /** This mod's folder for the server you are on, whether or not it has a BlueMap, where backups go. */

@@ -179,4 +179,19 @@ class LiveAuditFixesTest {
         assertTrue(taken.get(0), "previously BlueMap-owned matching pixel should retain ownership")
         assertFalse(taken.get(16), "player-explored matching pixel should not be claimed")
     }
+
+    @Test
+    fun `JourneyMapEdits merge records the chunks it wrote, for the Detailed pass`() {
+        val size = JourneyMapFiles.REGION
+        val pixels = IntArray(size * size)
+        val picture = IntArray(size * size)
+        val colour = 0xFF445566.toInt()
+        picture[0] = colour // chunk (0, 0), unexplored: written
+        picture[16] = colour // chunk (1, 0), explored by you: left alone
+        pixels[16] = 0xFF000001.toInt()
+        picture[17 * size + 40] = colour // chunk (2, 1), unexplored: written
+        val wrote = BitSet(32 * 32)
+        assertTrue(JourneyMapEdits.merge(pixels, picture, unexploredOnly = true, wrote = wrote))
+        assertEquals(setOf(0, 1 * 32 + 2), wrote.stream().toArray().toSet())
+    }
 }

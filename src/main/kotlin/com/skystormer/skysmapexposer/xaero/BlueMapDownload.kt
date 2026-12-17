@@ -109,6 +109,8 @@ object BlueMapDownload {
         /** Says nothing in chat or the action bar when done (the log still has it): Sky's Map Sync sums its own up. */
         val quiet: Boolean = false,
         val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
+        /** For a Detailed pass after a Standard one: the chunks that one wrote, written over even when only filling unexplored ones. */
+        fresh: Set<Long>? = null,
     ) : RegionJob<Pending>(title, dimensionId, capacity) {
         // Its own client: the session's is closed and replaced whenever the settings are saved.
         val blueMap = session?.let { BlueMap(it.server.url) }
@@ -123,7 +125,11 @@ object BlueMapDownload {
         var palette: XaeroPalette? = null
         val guide: BiomeGuide? by lazy { if (Config.guessBiomes) BiomeGuide.forDimension(dimensionId) else null }
         /** Season dates: a chunk mapped before the season began is written over like one never mapped. */
-        val age: MapAge? = MapBackup.age(dimensionId, folder)
+        val age: MapAge? = MapBackup.age(dimensionId, folder).let { dates ->
+            if (fresh == null) dates else (dates ?: MapAge.none(dimensionId))?.alsoOld(fresh)
+        }
+        /** Chunks written, kept for the Detailed pass of "Standard, then Detailed" when only unexplored ones are written. */
+        val wrote: MutableSet<Long>? = if (quality == Config.DownloadQuality.STANDARD_THEN_DETAILED && unexploredOnly) HashSet() else null
         /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
         val probes = ConcurrentLinkedQueue<Probe>()
         val probing = ArrayList<Probe>()
@@ -473,7 +479,7 @@ object BlueMapDownload {
         }
         if (!palette.prepare(System.nanoTime() + WRITE_BUDGET)) return
         val pixels = active.pixels ?: pending.pixels(palette)?.also { active.pixels = it } ?: return
-        val tally = XaeroWriter.Tally()
+        val tally = XaeroWriter.Tally().also { it.wrote = job.wrote }
         // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
         val deadline = System.nanoTime() + WRITE_BUDGET
         val most = minOf(active.next + TILE_CHUNKS_PER_TICK, TILE_CHUNKS)
@@ -553,6 +559,27 @@ object BlueMapDownload {
             val button = restore?.let { BackupCommands.undoButton() }
             Minecraft.getInstance().player?.sendSystemMessage(job.endLine(if (job.error != null) job.message else head, button))
         }
+        if (job.quality == Config.DownloadQuality.STANDARD_THEN_DETAILED && !job.cancelled && job.error == null && chunks > 0) {
+            Minecraft.getInstance().schedule { detailPass(job) }
+        }
+    }
+
+    /**
+     * "Standard, then Detailed": once [standard] is done, the same download again with BlueMap's 3D
+     * models, over the same area. Where it only filled unexplored chunks, this writes over just those
+     * it filled ([Job.wrote]); your own map is left alone as before. Its copies are a batch of their own.
+     */
+    private fun detailPass(standard: Job) {
+        if (job !== standard || standard.session == null || standard.mapId == null) return
+        val detailed = Job(
+            standard.session, standard.dimensionId, standard.mapId, standard.folder, standard.area, standard.unexploredOnly,
+            layer = standard.layer, quality = Config.DownloadQuality.DETAILED, fresh = standard.wrote?.toSet(),
+        )
+        MapBackup.forget()
+        job = detailed
+        find(detailed)
+        Log.info("Download from BlueMap map '{}': filling in detail from the 3D models", standard.mapId)
+        Ui.say(Ui.text("skysmapexposer.download.filling_in_detail"))
     }
 
     private const val TILE_CHUNKS = 64

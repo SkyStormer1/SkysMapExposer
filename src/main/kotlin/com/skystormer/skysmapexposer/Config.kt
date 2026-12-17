@@ -120,6 +120,8 @@ object Config {
     enum class DownloadQuality(private val key: String) {
         STANDARD("skysmapexposer.settings.download_quality_standard"),
         DETAILED("skysmapexposer.settings.download_quality_detailed"),
+        /** Standard everywhere first, so the map is there quickly, then a Detailed pass over what it wrote. */
+        STANDARD_THEN_DETAILED("skysmapexposer.settings.download_quality_standard_then_detailed"),
         ;
 
         val label: String get() = Ui.text(key)
