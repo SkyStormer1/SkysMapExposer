@@ -47,18 +47,8 @@ object PlayerMotion {
         if (player === entry.askedWith && partialTicks == entry.askedPartial && now - entry.askedAt < SAME_FRAME_NS) return entry.answer
         entry.usedAt = now
         val track = entry.track
-        val loaded = loaded(player.uuid, dimension)
-        // Out of range now: the track hears so before the report, or a report that came while the
-        // map was closed would be taken as one of a live player (only teaching the lag), and the head
-        // would carry on from where they left range, then slide when the next report came.
-        if (loaded == null) track.outOfRange(now)
-        track.reported(player, player.x, player.y, player.z, now)
-        val answer = if (loaded != null) {
-            val at = loaded.getPosition(partialTicks)
-            track.live(at.x, at.y, at.z, now)
-        } else {
-            track.at(now, loaded = false)
-        }
+        val loadedAt = loaded(player.uuid, dimension)?.getPosition(partialTicks)?.let { doubleArrayOf(it.x, it.y, it.z) }
+        val answer = track.update(player, player.x, player.y, player.z, loadedAt, now)
         entry.askedWith = player
         entry.askedPartial = partialTicks
         entry.askedAt = now

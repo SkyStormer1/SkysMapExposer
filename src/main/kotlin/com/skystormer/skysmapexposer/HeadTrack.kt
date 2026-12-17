@@ -127,6 +127,20 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
         }
     }
 
+    /**
+     * One frame's news, in the order that matters, and where to draw the head [now]: the latest
+     * report ([report] at [x], [y], [z], as for [reported]) and where the game has the player
+     * ([loadedAt], x, y, z; null if out of range). Out of range is heard before the report, or a
+     * report that came while the map was closed would be taken as one of a live player (only
+     * teaching the lag), and the head would carry on from where they left range, then slide when
+     * the next report came.
+     */
+    fun update(report: Any, x: Double, y: Double, z: Double, loadedAt: DoubleArray?, now: Long): DoubleArray {
+        if (loadedAt == null) outOfRange(now)
+        reported(report, x, y, z, now)
+        return if (loadedAt != null) live(loadedAt[0], loadedAt[1], loadedAt[2], now) else at(now, loaded = false)
+    }
+
     /** Where to draw the head [now]. Hands over from live to reported when the game no longer has the player. */
     fun at(now: Long, loaded: Boolean): DoubleArray {
         if (!loaded) outOfRange(now)

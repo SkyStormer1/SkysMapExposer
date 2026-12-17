@@ -158,4 +158,28 @@ class HeadTrackTest {
         val drawn = track.at(now, loaded = false)
         assertTrue(drawn[0] > 55.0, "drawn at x ${drawn[0]}, not where they were reported")
     }
+
+    @Test
+    fun aReportThatCameWhileTheMapWasClosedIsTakenAsOneOfAPlayerOutOfRange() {
+        // Running east until 3 s, when they leave range and stop; the map is closed from then on.
+        val lag = HeadTrack.Lag(1.0)
+        val track = HeadTrack(0.0, 64.0, 0.0, ns(-1.0), lag)
+        var report = Any()
+        var reported = 0.0
+        var t = 0.0
+        while (t < 3.0) {
+            if (t - reported >= 2.0) { report = Any(); reported = t }
+            track.update(report, 5.6 * (reported - 1.0).coerceAtLeast(0.0), 64.0, 0.0, doubleArrayOf(5.6 * t, 64.0, 0.0), ns(t))
+            t += FRAME
+        }
+        // Opened again at 20 s with a report of them standing where they stopped: drawn there, not
+        // carried on east as the game last saw them.
+        val stopped = Any()
+        t = 20.0
+        while (t < 22.0) {
+            val at = track.update(stopped, 16.8, 64.0, 0.0, null, ns(t))
+            assertTrue(abs(at[0] - 16.8) < 1.0, "drawn at ${at[0]} at ${"%.2f".format(t)} s, not where reported")
+            t += FRAME
+        }
+    }
 }
