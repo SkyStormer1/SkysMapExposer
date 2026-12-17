@@ -154,8 +154,8 @@ internal object JourneyMapEdits {
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         // The chunk cache beside the day pictures, when it is written to too.
         val cacheFolder = if (job.cache != null) job.folder.parent?.resolve("chunk_cache") else null
-        val full = if (cacheFolder != null) DownloadCheck.JOURNEYMAP_REGION else DownloadCheck.JOURNEYMAP_PICTURE
-        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), full)?.let { why ->
+        val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
+        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why ->
             if (!job.cancelled) {
                 job.error = why
                 job.notStarted = true
@@ -651,6 +651,7 @@ internal object JourneyMapEdits {
 
     private fun finish(job: Job) {
         job.endedAt = System.currentTimeMillis()
+        job.measureWrites()
         this.job = null
         job.writer.shutdown()
         // A copy with no regions in it would only be in the way of the next restore: gone once the cache is done with it.

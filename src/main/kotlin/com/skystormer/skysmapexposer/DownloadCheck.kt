@@ -49,20 +49,76 @@ object DownloadCheck {
         Backups.regionOf(name) ?: CACHE.matchEntire(name)?.let { m -> m.groupValues[1].toIntOrNull()?.let { x -> m.groupValues[2].toIntOrNull()?.let { z -> x to z } } }
 
     /**
-     * What writing [regions] may take, with [sizes] the files your map has now by region
-     * ([sizesIn]), on a drive with [free] and [total] bytes. Each region comes out a full one: one
-     * your map has is backed up first (a copy of its files) and then rewritten, which comes to the
-     * same. A full region is reckoned as the larger of [fullRegion] (what a downloaded region took,
-     * measured) and the average of the larger half of your own regions (the rest are partly explored).
-     * An upper bound: regions BlueMap has little of, and with only unexplored chunks those your map
-     * has everywhere, take less.
+     * What writing [regions] may take, [perRegion] bytes each ([typical]): what a downloaded region
+     * takes, edges and all, so the total comes out about right for a whole download. Each region
+     * your map has ([sizes], by region, [sizesIn]) is backed up first and then rewritten, which comes
+     * to about the same. With only unexplored chunks, regions your map has everywhere take nothing.
      */
-    fun estimate(regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, fullRegion: Long, free: Long?, total: Long?): Estimate {
-        val ownFull = sizes.values.sorted().let { all -> if (all.size < MIN_MEASURED) 0L else all.subList(all.size / 2, all.size).average().toLong() }
-        val perRegion = maxOf(fullRegion, ownFull)
+    fun estimate(regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?): Estimate {
         val newRegions = regions.count { (x, z) -> packXZ(x, z) !in sizes }
         return Estimate(regions.size, newRegions, regions.size * perRegion, perRegion, free, total)
     }
+
+    /**
+     * What a downloaded region of [kind] takes: as measured on this computer after earlier
+     * downloads ([learn]), else [fallback]. Only what a download writes counts, never land you
+     * explored, which holds more (JourneyMap's chunk cache keeps whole chunks of it).
+     */
+    fun typical(kind: String, fallback: Long): Long =
+        // A first download over sparse land (sea, edges) is not trusted below half, nor anything near overflowing above.
+        learned()[kind]?.first?.coerceIn(fallback / 2, fallback * 64) ?: fallback
+
+    /**
+     * After a download of [kind] wrote [count] regions taking [bytes] in all: kept, averaged with
+     * what was measured before, so the next estimate is this computer's own. Any thread.
+     */
+    @Synchronized
+    fun learn(kind: String, count: Int, bytes: Long) {
+        if (count < MIN_LEARNED || bytes <= 0) return
+        val known = learned()
+        val (mean, n) = known[kind] ?: (0L to 0)
+        val weight = minOf(n, MAX_WEIGHT).toLong()
+        val all = weight + count
+        val next = (mean * weight + bytes) / all
+        val properties = java.util.Properties()
+        for ((k, v) in known + (kind to (next to all.toInt()))) properties[k] = "${v.first} ${v.second}"
+        try {
+            Files.createDirectories(LEARNED.parent)
+            // Written aside and moved into place, so it is never read half written, nor lost to a crash part way.
+            val aside = LEARNED.resolveSibling("download-sizes.properties.new")
+            Files.newOutputStream(aside).use { properties.store(it, "Bytes a downloaded region took, and how many regions that was measured from") }
+            Files.move(aside, LEARNED, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            Log.info("Downloads into {}: {} regions measured at {} each, now reckoned at {}", kind, count, SharedTerrain.size(bytes / count), SharedTerrain.size(next))
+        } catch (e: Exception) {
+            Log.warn("Could not keep the size of downloaded regions in {}: {}", LEARNED, e.toString())
+        }
+    }
+
+    /** What [learn] kept: by kind, the mean bytes a region and how many regions it came from. */
+    @Synchronized
+    private fun learned(): Map<String, Pair<Long, Int>> {
+        if (!Files.isRegularFile(LEARNED)) return emptyMap()
+        return try {
+            val properties = java.util.Properties()
+            Files.newInputStream(LEARNED).use(properties::load)
+            properties.stringPropertyNames().mapNotNull { k ->
+                val parts = properties.getProperty(k).trim().split(" ")
+                val mean = parts.getOrNull(0)?.toLongOrNull()
+                val n = parts.getOrNull(1)?.toIntOrNull()
+                if (mean == null || n == null || mean <= 0 || n <= 0) null else k to (mean to n)
+            }.toMap()
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    private val LEARNED: Path get() = net.fabricmc.loader.api.FabricLoader.getInstance().configDir.resolve("skysmapexposer").resolve("download-sizes.properties")
+
+    /** Fewer regions written than this say little about a typical one. */
+    private const val MIN_LEARNED = 8
+
+    /** Past this many regions measured, a new download still moves the mean: maps and servers change. */
+    private const val MAX_WEIGHT = 2000
 
     /**
      * Whether to go ahead with [estimate]: not when it would leave less than [ROOM_SPARE] free; ask
@@ -99,9 +155,6 @@ object DownloadCheck {
     /** JourneyMap's chunk cache files, `c.x.z.jmc`. */
     private val CACHE = Regex("""c\.(-?\d{1,8})\.(-?\d{1,8})\.jmc""")
 
-    /** Fewer of your own regions than this, and their sizes say little: the measured full region stands. */
-    private const val MIN_MEASURED = 16
-
     /** Kept free on the drive: a download that would leave less does not start. */
     const val ROOM_SPARE = 256L shl 20
 
@@ -111,12 +164,16 @@ object DownloadCheck {
     /** A download that would leave less than this free asks first. */
     const val LOW_FREE = 2L shl 30
 
-    /** A full region downloaded into Xaero's map, its `.zip` (measured: 190 to 260 KB). */
-    const val XAERO_REGION = 256L shl 10
+    /** A region downloaded into Xaero's map, its `.zip`: 192 KB on average over 478 downloaded regions on SiteB (edges and all; 90% under 292 KB). */
+    const val XAERO_REGION = 200L shl 10
 
-    /** A full region downloaded into JourneyMap: its day picture and its chunk cache (measured: about 3 MB). */
-    const val JOURNEYMAP_REGION = 3L shl 20
+    /**
+     * A region downloaded into JourneyMap, its day picture and chunk cache: not yet measured from
+     * downloads alone (the cache holds only the top of each column, far less than an explored chunk),
+     * so a cautious guess until this computer's first downloads are measured ([learn]).
+     */
+    const val JOURNEYMAP_REGION = 1L shl 20
 
-    /** A full region's day picture alone, for JourneyMap with its chunk cache not written (measured: 170 to 460 KB). */
-    const val JOURNEYMAP_PICTURE = 512L shl 10
+    /** A region's day picture alone, for JourneyMap with its chunk cache not written: 160 to 170 KB typical on SiteB. */
+    const val JOURNEYMAP_PICTURE = 192L shl 10
 }

@@ -63,6 +63,37 @@ object CoarseScan {
         }
     }
 
+    /**
+     * The finest tiles BlueMap has anything in under the blocks [minX]..[maxX], [minZ]..[maxZ]: every
+     * coarsest tile over them is read, however far from you and whatever lies between, up to
+     * [MAX_TILES] of them ([Result.limited] past that, with what was read). Null if [cancelled].
+     */
+    fun over(
+        layout: BlueMap.MapLayout, minX: Int, minZ: Int, maxX: Int, maxZ: Int, cancelled: () -> Boolean,
+        fetch: (tileX: Int, tileZ: Int) -> ByteArray?,
+    ): Result? {
+        val lod = layout.lodCount
+        val span = layout.tileBlocks(lod)
+        val blocksPerPixel = layout.blocksPerPixel(lod)
+        val size = layout.tileSize
+        val finest = HashSet<Pair<Int, Int>>()
+        var read = 0
+        for (tx in Math.floorDiv(minX, span)..Math.floorDiv(maxX, span)) {
+            for (tz in Math.floorDiv(minZ, span)..Math.floorDiv(maxZ, span)) {
+                if (cancelled()) return null
+                if (read >= MAX_TILES) return Result(within(finest, size, minX, minZ, maxX, maxZ), 0, 0, limited = true)
+                read++
+                val bytes = fetch(tx, tz) ?: continue
+                BlueMapPicture.finestTilesIn(BlueMapPicture.decode(tx, tz, size, bytes), blocksPerPixel, size, finest)
+            }
+        }
+        return Result(within(finest, size, minX, minZ, maxX, maxZ), 0, 0, limited = false)
+    }
+
+    /** Those of finest tiles [tiles], [size] blocks a side, that overlap the blocks given. */
+    private fun within(tiles: Set<Pair<Int, Int>>, size: Int, minX: Int, minZ: Int, maxX: Int, maxZ: Int): Set<Pair<Int, Int>> =
+        tiles.filterTo(HashSet()) { (tx, tz) -> tx.toLong() * size + size - 1 >= minX && tx.toLong() * size <= maxX && tz.toLong() * size + size - 1 >= minZ && tz.toLong() * size <= maxZ }
+
     /** The tiles [r] steps out from the middle one, all the way round; the middle one alone for 0. */
     fun ring(r: Int): List<Pair<Int, Int>> {
         if (r == 0) return listOf(0 to 0)

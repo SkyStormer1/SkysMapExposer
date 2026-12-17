@@ -293,7 +293,7 @@ object BlueMapDownload {
         val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map) { job.cancelled } else null
         job.total = found.regions.size
         if (found.regions.isEmpty()) return@findOff fail(job, Ui.text("skysmapexposer.download.bluemap_has_nothing_there"))
-        job.checkBeforeWriting(found, job.area, listOf(job.folder), DownloadCheck.XAERO_REGION)?.let { why ->
+        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why ->
             // Cancelled: said as it ends ([find]'s after).
             if (!job.cancelled) fail(job, why)
             return@findOff
@@ -514,6 +514,7 @@ object BlueMapDownload {
 
     private fun end(job: Job) {
         val t = job.tally
+        job.measureWrites()
         job.phase = when {
             job.error != null -> Phase.FAILED
             job.cancelled -> Phase.CANCELLED

@@ -14,14 +14,13 @@ class DownloadCheckTest {
     private fun regions(n: Int) = (0 until n).map { it to 0 }
 
     @Test
-    fun `every region is reckoned a full one, measured or from your own map`() {
-        val few = DownloadCheck.estimate(regions(10), mapOf(packXZ(0, 0) to 50_000L), 256 * 1024L, null, null)
+    fun `every region is reckoned a typical downloaded one, your own explored ones not counting`() {
+        // A big explored region of your own says nothing about what a download writes.
+        val few = DownloadCheck.estimate(regions(10), mapOf(packXZ(0, 0) to 5_000_000L), 200 * 1024L, null, null)
         assertEquals(10, few.regions)
         assertEquals(9, few.newRegions)
-        assertEquals(10 * 256 * 1024L, few.bytes)
-        // Your own full regions are bigger than measured: they are what counts.
-        val own = (0 until 32).associate { packXZ(it, 5) to if (it < 16) 10_000L else 600_000L }
-        assertEquals(600_000L, DownloadCheck.estimate(regions(4), own, 256 * 1024L, null, null).perRegion)
+        assertEquals(10 * 200 * 1024L, few.bytes)
+        assertEquals(200 * 1024L, few.perRegion)
     }
 
     @Test

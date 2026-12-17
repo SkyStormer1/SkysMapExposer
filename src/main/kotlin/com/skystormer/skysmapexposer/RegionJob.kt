@@ -62,6 +62,10 @@ open class RegionJob<T>(
     val questionId: Int = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
     /** The folder written into, whose drive is watched as it writes ([forEachBlueMapRegion]); set by [checkBeforeWriting]. */
     @Volatile private var writesTo: Path? = null
+    /** What [checkBeforeWriting] saw, for measuring what was written at the end ([measureWrites]). */
+    @Volatile private var measuring: Measuring? = null
+
+    private class Measuring(val kind: String, val folders: List<Path>, val regions: List<Pair<Int, Int>>, val before: Map<Long, Long>)
 
     /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
     fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
@@ -153,7 +157,23 @@ open class RegionJob<T>(
         val finest: Set<Pair<Int, Int>>
         val regions: Collection<Pair<Int, Int>>
         var limited = false
-        if (area != null) {
+        val areaRegions = area?.let { (Math.floorDiv(it.maxX, BlueMapPicture.REGION) - Math.floorDiv(it.minX, BlueMapPicture.REGION) + 1L) * (Math.floorDiv(it.maxZ, BlueMapPicture.REGION) - Math.floorDiv(it.minZ, BlueMapPicture.REGION) + 1L) }
+        // A big area: only where BlueMap's coarsest level shows anything, so what is counted, sized
+        // and walked is BlueMap's map, not the whole box (a box typed in can be the whole world).
+        val scan = if (area != null && areaRegions!! > SMALL_AREA) {
+            CoarseScan.over(layout, area.minX, area.minZ, area.maxX, area.maxZ, { cancelled }) { tx, tz -> blueMap.tile(mapId, layout.lodCount, tx, tz) } ?: return null
+        } else null
+        if (area != null && scan != null) {
+            // Wider than it reads (a box near the whole world): what it read, said to be more.
+            limited = scan.limited
+            finest = scan.finest
+            val found = HashSet<Pair<Int, Int>>()
+            for ((tx, tz) in finest) {
+                found.addAll(BlueMapPicture.regionsOver(maxOf(tx * size, area.minX), maxOf(tz * size, area.minZ), minOf(tx * size + size - 1, area.maxX), minOf(tz * size + size - 1, area.maxZ)))
+            }
+            regions = found
+            Log.info("{}: BlueMap map '{}' has {} of the area's {} regions", title, mapId, found.size, areaRegions)
+        } else if (area != null) {
             finest = BlueMapPicture.tilesOver(area.minX, area.minZ, area.maxX, area.maxZ, size).toSet()
             regions = BlueMapPicture.regionsOver(area.minX, area.minZ, area.maxX, area.maxZ)
         } else {
@@ -179,12 +199,16 @@ open class RegionJob<T>(
      * map than was looked at — and waits for `/mapexposer download go` or `cancel`. Null to go on,
      * else what to say as it stops ([cancelled] when you said no). Finding thread.
      */
-    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, fullRegion: Long): String? {
+    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality): String? {
+        // Detailed quality writes more a region than standard: measured apart.
+        val kind = if (quality == Config.DownloadQuality.DETAILED) "$mapKind-detailed" else mapKind
         writesTo = folders.firstOrNull()
         // Nothing to write: nothing to ask about either; said as the job ends.
         if (found.regions.isEmpty()) return null
         val (free, total) = DownloadCheck.room(writesTo)
-        val estimate = DownloadCheck.estimate(found.regions, DownloadCheck.sizesIn(folders), fullRegion, free, total)
+        val sizes = DownloadCheck.sizesIn(folders)
+        measuring = Measuring(kind, folders, found.regions, sizes)
+        val estimate = DownloadCheck.estimate(found.regions, sizes, DownloadCheck.typical(kind, perRegion), free, total)
         // A whole map: bounded by a world border, BlueMap's drawn one or the game's (if not the vanilla 30 million).
         val border = if (area != null) null else onClient { MapBorder.border(null, dimensionId, name).first }
         val noBorder = area == null && border?.bounded != true
@@ -206,6 +230,7 @@ open class RegionJob<T>(
         val why = buildList {
             if (noBorder) add(Ui.text("skysmapexposer.download.no_border", name))
             if (found.limited) add(Ui.text("skysmapexposer.download.more_than_looked_at", estimate.regions))
+            if (estimate.bytes >= DownloadCheck.ASK_BYTES) add(Ui.text("skysmapexposer.download.big", SharedTerrain.size(DownloadCheck.ASK_BYTES)))
             if (free != null && DownloadCheck.leavesLittle(estimate.bytes, free)) add(Ui.text("skysmapexposer.download.leaves_little", SharedTerrain.size(free - estimate.bytes)))
         }
         val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
@@ -228,6 +253,32 @@ open class RegionJob<T>(
             if (asking === this) asking = null
         }
         return if (cancelled) Ui.text("skysmapexposer.download.download_from_bluemap_cancelled") else null
+    }
+
+    /**
+     * At the end: what the regions written take now, measured off the client thread a little later
+     * (Xaero saves its regions on its own time) and kept for the next estimate ([DownloadCheck.learn]).
+     * Only regions your map had nothing of: one it had keeps what you explored besides (JourneyMap's
+     * cache holds whole chunks of it), which says nothing about what a download writes.
+     */
+    fun measureWrites() {
+        val seen = measuring ?: return
+        measuring = null
+        if (done.get() == 0) return
+        background("SkysMapExposer download sizes") {
+            Thread.sleep(MEASURE_AFTER_MS)
+            val after = DownloadCheck.sizesIn(seen.folders)
+            var count = 0
+            var bytes = 0L
+            for ((x, z) in seen.regions) {
+                val key = packXZ(x, z)
+                if (key in seen.before) continue
+                val now = after[key] ?: continue
+                count++
+                bytes += now
+            }
+            DownloadCheck.learn(seen.kind, count, bytes)
+        }
     }
 
     /** What [get] gives on the client thread; null if that cannot be had in time. */
@@ -327,6 +378,11 @@ open class RegionJob<T>(
         /** BlueMap tiles kept as sent, per job: some tens of MB at most. */
         private const val KEEP_SENT = 96
         private val NOTHING = ByteArray(0)
+
+        /** Areas of more regions than this are trimmed to where BlueMap has anything ([findOnBlueMap]). */
+        private const val SMALL_AREA = 64L
+        /** How long after a download ends what it wrote is measured: Xaero saves its regions a little later. */
+        private const val MEASURE_AFTER_MS = 30_000L
 
         /** How long a question in chat waits for an answer before the download is let go. */
         private const val ANSWER_MS = 5 * 60_000L
