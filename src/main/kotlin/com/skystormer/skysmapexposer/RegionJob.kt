@@ -206,9 +206,10 @@ open class RegionJob<T>(
         // Nothing to write: nothing to ask about either; said as the job ends.
         if (found.regions.isEmpty()) return null
         val (free, total) = DownloadCheck.room(writesTo)
-        val sizes = DownloadCheck.sizesIn(folders)
+        val copied = HashMap<Long, Long>()
+        val sizes = DownloadCheck.sizesIn(folders, copied)
         measuring = Measuring(kind, folders, found.regions, sizes)
-        val estimate = DownloadCheck.estimate(found.regions, sizes, DownloadCheck.typical(kind, perRegion), free, total)
+        val estimate = DownloadCheck.estimate(found.regions, sizes, DownloadCheck.typical(kind, perRegion), free, total, copied)
         // A whole map: bounded by a world border, BlueMap's drawn one or the game's (if not the vanilla 30 million).
         val border = if (area != null) null else onClient { MapBorder.border(null, dimensionId, name).first }
         val noBorder = area == null && border?.bounded != true

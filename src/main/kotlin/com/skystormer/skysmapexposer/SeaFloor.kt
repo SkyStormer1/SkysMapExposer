@@ -101,6 +101,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     init {
         tiles.pictureChanged = { key, size, before, after -> if (!closed) worker.execute { changedUnder(key, size, before, after) } }
+        // With the sea floor off nothing is downloaded under a change: no old picture decoded for it.
+        tiles.picturesWatched = { Config.seaFloorHires }
         repeat(DOWNLOADERS) { n ->
             background("SkysMapExposer sea floor download ${n + 1}") { download() }
         }
@@ -274,13 +276,16 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
                 if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 null
-            } finally {
-                fetching.remove(hires)
             }
-            for (build in waiting) {
-                // In before it is no longer waited for, so a build never looks finished with it still to come.
-                if (columns != null && !build.ahead) build.arrived.add(hires to columns)
-                build.waiting.remove(hires)
+            try {
+                for (build in waiting) {
+                    // In before it is no longer waited for, so a build never looks finished with it still to come.
+                    if (columns != null && !build.ahead) build.arrived.add(hires to columns)
+                    build.waiting.remove(hires)
+                }
+            } finally {
+                // Only once no build waits for it: a request coming in between would queue it again.
+                fetching.remove(hires)
             }
         }
     }

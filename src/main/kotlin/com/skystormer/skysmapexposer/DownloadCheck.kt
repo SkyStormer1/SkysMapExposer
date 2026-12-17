@@ -20,8 +20,12 @@ object DownloadCheck {
     /** What a check comes to: go ahead (saying how much), ask first, or not enough room. */
     enum class Verdict { GO, ASK, NO_ROOM }
 
-    /** Each region's files' bytes in [folders] (your map's region files: Xaero's `x_z.zip`, JourneyMap's `x,z.png` and `c.x.z.jmc`), by region, packed. */
-    fun sizesIn(folders: List<Path>): Map<Long, Long> {
+    /**
+     * Each region's files' bytes in [folders] (your map's region files: Xaero's `x_z.zip`, JourneyMap's
+     * `x,z.png` and `c.x.z.jmc`), by region, packed. Into [copied], if given, the same for only the
+     * files a download copies aside before writing (not JourneyMap's chunk cache), in the same pass.
+     */
+    fun sizesIn(folders: List<Path>, copied: MutableMap<Long, Long>? = null): Map<Long, Long> {
         val sizes = HashMap<Long, Long>()
         for (folder in folders) {
             if (!Files.isDirectory(folder)) continue
@@ -35,6 +39,7 @@ object DownloadCheck {
                             continue
                         }
                         sizes.merge(packXZ(x, z), bytes, Long::plus)
+                        if (copied != null && Backups.regionOf(file.fileName.toString()) != null) copied.merge(packXZ(x, z), bytes, Long::plus)
                     }
                 }
             } catch (e: Exception) {
@@ -51,12 +56,13 @@ object DownloadCheck {
     /**
      * What writing [regions] may take, [perRegion] bytes each ([typical]): what a downloaded region
      * takes, edges and all, so the total comes out about right for a whole download. Each region
-     * your map has ([sizes], by region, [sizesIn]) is backed up first and then rewritten, which comes
-     * to about the same. With only unexplored chunks, regions your map has everywhere take nothing.
+     * your map has ([sizes], by region, [sizesIn]) is also copied aside first: its [copied] bytes
+     * are added, since a well explored region can be far bigger than a downloaded one.
      */
-    fun estimate(regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?): Estimate {
+    fun estimate(regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?, copied: Map<Long, Long> = emptyMap()): Estimate {
         val newRegions = regions.count { (x, z) -> packXZ(x, z) !in sizes }
-        return Estimate(regions.size, newRegions, regions.size * perRegion, perRegion, free, total)
+        val copies = regions.sumOf { (x, z) -> copied[packXZ(x, z)] ?: 0L }
+        return Estimate(regions.size, newRegions, regions.size * perRegion + copies, perRegion, free, total)
     }
 
     /**

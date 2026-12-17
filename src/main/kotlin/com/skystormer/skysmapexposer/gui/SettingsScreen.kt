@@ -677,7 +677,8 @@ object SettingsScreen {
             applyFillSwitches()
             if (!TerrainFill.running) TerrainFill.radius = fillRadius.value
             Config.servers = rows.mapNotNull { it.toServer() }
-            Config.save()
+            // A failed save would otherwise be lost at the next restart without a word.
+            if (!Config.trySave()) Ui.say(Ui.text("skysmapexposer.chat.settings_save_failed"))
             // Start again, as if just joined, only if this server's own settings changed: that drops
             // every tile, marker and icon in memory. Everything else is read as it is drawn.
             val serverAfter = connectedAddress?.let(Config::serverFor)?.let(SettingsCheck::serverKey)

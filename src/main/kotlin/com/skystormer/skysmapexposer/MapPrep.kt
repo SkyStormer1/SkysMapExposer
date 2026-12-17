@@ -201,6 +201,8 @@ object MapPrep {
             val leftOut = if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_cave_mode", job.left.joinToString())
             if (job.cancelled) return
             val message = when {
+                // Tiles BlueMap did not give while it was down are not ready: said, not passed off as ready.
+                !job.refresh && job.failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.text("skysmapexposer.prep.tiles_not_ready", job.failures)
                 !job.refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
                 job.failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", job.failures)
                 else -> Ui.text("skysmapexposer.prep.refresh_ready")
@@ -287,6 +289,7 @@ object MapPrep {
             job.done++
             if (prepared == TileStore.Prepared.FAILED) {
                 failing.failed()
+                job.failures++
                 continue
             }
             if (saidPaused) Log.info("BlueMap is answering again; preparing the map goes on")

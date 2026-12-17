@@ -21,6 +21,10 @@ class DownloadCheckTest {
         assertEquals(9, few.newRegions)
         assertEquals(10 * 200 * 1024L, few.bytes)
         assertEquals(200 * 1024L, few.perRegion)
+        // But its copy aside, made before it is written, takes room too.
+        val copied = DownloadCheck.estimate(regions(10), mapOf(packXZ(0, 0) to 5_000_000L), 200 * 1024L, null, null, copied = mapOf(packXZ(0, 0) to 4_000_000L))
+        assertEquals(10 * 200 * 1024L + 4_000_000L, copied.bytes)
+        assertEquals(200 * 1024L, copied.perRegion)
     }
 
     @Test
