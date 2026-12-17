@@ -177,6 +177,8 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapBackups.backupTarget()
 
+    override fun mappedFolder(dimensionId: String): java.nio.file.Path? = JourneyMapFiles.dayFolder(dimensionId)
+
     override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapBackups.backUpWholeMap(done)
 
     override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview, done: (com.skystormer.skysmapexposer.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)

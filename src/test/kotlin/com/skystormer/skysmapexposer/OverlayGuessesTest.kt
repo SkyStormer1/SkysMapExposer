@@ -5,35 +5,34 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Biome guesses kept until BlueMap changes under them, and found for a whole map from its tiles ([OverlayBiomes]). */
+/** Biome guesses made once, again only to fill in where BlueMap had nothing, and found for a whole map from its tiles ([OverlayBiomes]). */
 class OverlayGuessesTest {
 
-    private val day = 24L * 60 * 60 * 1000
-    private val now = 100 * day
+    private val made = 1_000_000L
 
     @Test
-    fun `a guess stays however old while its tiles are unchanged`() {
+    fun `a guess stays however its tiles' pictures change`() {
         val from = mapOf("0_0" to "aaa", "1_0" to "")
-        assertFalse(OverlayBiomes.isStale(from, now - 60 * day, now) { x, _ -> if (x == 0) "aaa" else "" })
+        assertFalse(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 0) "aaa" else "" })
+        // Building changes BlueMap's picture, not the biomes under it.
+        assertFalse(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 0) "bbb" else "" })
     }
 
     @Test
-    fun `a guess is made again once a tile under it changed, or gained a picture`() {
+    fun `a guess is made again once BlueMap has a picture where it had nothing`() {
         val from = mapOf("0_0" to "aaa", "1_0" to "")
-        assertTrue(OverlayBiomes.isStale(from, now - 60_000, now) { x, _ -> if (x == 0) "bbb" else "" })
-        assertTrue(OverlayBiomes.isStale(from, now - 60_000, now) { x, _ -> if (x == 0) "aaa" else "ccc" })
+        assertTrue(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 0) "aaa" else "ccc" })
     }
 
     @Test
     fun `a tile the cache does not hold says nothing`() {
-        assertFalse(OverlayBiomes.isStale(mapOf("0_0" to "aaa"), now - 60 * day, now) { _, _ -> null })
+        assertFalse(OverlayBiomes.isStale(mapOf("0_0" to "aaa", "1_0" to ""), made) { _, _ -> null })
     }
 
     @Test
-    fun `no guess yet is always wanted, and old guesses with no note of their tiles after a week`() {
-        assertTrue(OverlayBiomes.isStale(null, 0L, now) { _, _ -> null })
-        assertFalse(OverlayBiomes.isStale(null, now - 6 * day, now) { _, _ -> null })
-        assertTrue(OverlayBiomes.isStale(null, now - 8 * day, now) { _, _ -> null })
+    fun `no guess yet is always wanted, and one with no note of its tiles is kept`() {
+        assertTrue(OverlayBiomes.isStale(null, 0L) { _, _ -> null })
+        assertFalse(OverlayBiomes.isStale(null, made) { _, _ -> "aaa" })
     }
 
     @Test

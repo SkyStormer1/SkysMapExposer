@@ -129,32 +129,79 @@ object BiomeHighlight {
         val far = regions.drop(OverlayBiomes.MAX_ON_SCREEN)
         // Looking for gaps takes a while in a region Xaero has whole: a millisecond's worth a time, the rest in a later round.
         val until = System.nanoTime() + GAPS_BUDGET_NS
-        val layer = processor.currentCaveLayer
-        val wanted = near.filter { (rx, rz) ->
-            guesses.noXaeroFile(rx, rz) || processor.getLeafMapRegion(layer, rx, rz, false)?.isLoaded != true || hasGaps(processor, rx, rz, until)
-        }
+        val level = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
+        // Only where Xaero has nothing: no file at all, or chunks it never mapped.
+        val wanted = near.filter { (rx, rz) -> guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until) }
         OverlayBiomes.want(target.session, target.dimensionId, target.mapId, wanted, far)
     }
 
     /** [hasGaps]' answers, each asked again after [GAPS_MILLIS]: (when, whether). */
     private val gapsKnown = HashMap<Long, Pair<Long, Boolean>>()
 
-    /** Whether Xaero has region ([regionX], [regionZ]) loaded with chunks it never mapped. */
-    private fun hasGaps(processor: MapProcessor, regionX: Int, regionZ: Int, until: Long): Boolean {
+    /**
+     * Whether Xaero has region ([regionX], [regionZ]) with chunks it never mapped: from the region
+     * itself where it is loaded, else from the coarser copy Xaero draws zoomed out ([level]), which
+     * keeps biomes too. False while neither is in memory, and asked again then.
+     */
+    private fun hasGaps(processor: MapProcessor, regionX: Int, regionZ: Int, level: Int, until: Long): Boolean {
         val key = packXZ(regionX, regionZ)
         val now = System.currentTimeMillis()
         gapsKnown[key]?.let { (at, gaps) -> if (now - at < GAPS_MILLIS) return gaps }
         if (System.nanoTime() > until) return false
+        val layer = processor.currentCaveLayer
         var gaps = false
-        search@ for (cz in 0 until 32) for (cx in 0 until 32) {
-            if (Backfill.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true) {
-                gaps = true
-                break@search
+        if (processor.getLeafMapRegion(layer, regionX, regionZ, false)?.isLoaded == true) {
+            search@ for (cz in 0 until 32) for (cx in 0 until 32) {
+                if (Backfill.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true) {
+                    gaps = true
+                    break@search
+                }
             }
+        } else {
+            gaps = leveledGaps(processor, layer, regionX, regionZ, level) ?: return false
         }
         if (gapsKnown.size > MAX_GAPS_KNOWN) gapsKnown.clear()
         gapsKnown[key] = now to gaps
         return gaps
+    }
+
+    /**
+     * Whether Xaero's coarser copy at [level] (1 to 3) of region ([regionX], [regionZ]) has chunks
+     * with no biome, looking once in each chunk; null if that copy is not in memory.
+     */
+    private fun leveledGaps(processor: MapProcessor, layer: Int, regionX: Int, regionZ: Int, level: Int): Boolean? = try {
+        if (level <= 0) {
+            null
+        } else {
+            val leveled = processor.getLeveledRegion(layer, regionX shr level, regionZ shr level, level)?.takeIf { it.hasTextures() }
+            if (leveled == null) {
+                null
+            } else {
+                // The region is (8 >> level) of the leveled region's squares a side, each pixel (1 << level) blocks.
+                val per = 8 shr level
+                val offX = (regionX and ((1 shl level) - 1)) * per
+                val offZ = (regionZ and ((1 shl level) - 1)) * per
+                val stride = 16 shr level
+                var gaps = false
+                search@ for (cx in 0 until per) for (cz in 0 until per) {
+                    val texture = leveled.getTexture(offX + cx, offZ + cz)
+                    if (texture == null) {
+                        gaps = true
+                        break@search
+                    }
+                    for (px in stride / 2 until SIDE step stride) for (pz in stride / 2 until SIDE step stride) {
+                        if (texture.getBiome(px, pz) == null) {
+                            gaps = true
+                            break@search
+                        }
+                    }
+                }
+                gaps
+            }
+        }
+    } catch (e: RuntimeException) {
+        // Xaero's threads may be rebuilding it; asked again next time.
+        null
     }
 
     /**

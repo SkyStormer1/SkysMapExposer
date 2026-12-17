@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import net.minecraft.client.Minecraft
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 import java.nio.file.Files
@@ -9,21 +10,29 @@ import java.util.HexFormat
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.Supplier
 
 /**
  * Biomes guessed for the BlueMap overlay where your map knows none, so that the biome highlight
  * and the biome under the mouse work there too: guessed as a download guesses them ([BiomeGuide],
- * from BlueMap's finest tiles), a region at a time, on a thread of its own.
+ * from BlueMap's finest tiles), a region at a time, on a thread of its own. Only where BlueMap has
+ * something and your map has nothing: Xaero and JourneyMap show their own biomes at every zoom.
  *
  * - The regions on screen come first, nearest the middle first, at any zoom ([want]): those guessed
- *   before are read from disk at once, the rest guessed.
- * - Then every region BlueMap has anything in ([sweep], after joining, as [MapPrep] finds them), so
- *   the whole map is guessed once, nearest BlueMap's start first, while the game is not busy.
- * - A guess is kept until BlueMap's picture under it changes: each guess notes the finest tiles it
- *   was made from ([FROM]), and is made again once the tile cache holds a different picture for any
- *   of them, whether seen changing ([tileChanged]) or found changed on the next join.
+ *   before are read from disk at once, the rest guessed. The maps ask only for regions they have
+ *   gaps in.
+ * - Then every region BlueMap has anything in that your map has no file for, inside the world
+ *   border ([sweep], after joining, as [MapPrep] finds them), so it is all guessed once, nearest
+ *   BlueMap's start first, while the game is not busy. A region you have mapped part of is guessed
+ *   when it comes on screen, where its gaps can be seen.
+ * - A guess is made once. It is made again only to fill in what BlueMap had nothing for when it
+ *   was made: each guess notes the finest tiles it was made from ([FROM]), "" for those BlueMap had
+ *   nothing in, and is made again once the tile cache holds a picture for one of those, whether
+ *   seen arriving ([tileChanged]) or found on the next join. A changed picture of land already
+ *   guessed changes nothing: building does not change biomes.
  *
  * Kept apart from your map: in this mod's folder for the server, one small file per region of a
  * BlueMap map ([BiomeGrids]), never in Xaero's or JourneyMap's files. Nothing that reads your map
@@ -47,7 +56,7 @@ object OverlayBiomes {
      * A region's guesses read or made, or [MISSING] where there are none yet, with when they were
      * made, and whether BlueMap's picture under them has changed since ([stale]): shown until made again.
      */
-    private class Kept(val grid: BiomeGrids.Grid?, val madeAt: Long, val stale: Boolean = false)
+    private class Kept(val grid: BiomeGrids.Grid?, val madeAt: Long, val stale: Boolean = false, val holes: Set<Long> = emptySet())
 
     private val kept = ConcurrentHashMap<Path, Kept>()
 
@@ -168,21 +177,29 @@ object OverlayBiomes {
         Math.floorDiv(index * from, into)..Math.floorDiv(index * from + from - 1, into)
 
     /**
-     * Whether guesses made at [madeAt] from tiles [from] (`x_z` to SHA-1, null for guesses made
-     * before those were noted) should be made again: none made yet, or [stored], the tile cache's
-     * SHA-1 for a tile (null if it holds none), says one of them has changed since. Guesses with no
-     * note of their tiles are made again after [OLD_AGE_MS], as they were before.
+     * Whether guesses made at [madeAt] from tiles [from] (`x_z` to SHA-1, "" where BlueMap had
+     * nothing; null for guesses made before those were noted) should be made again: none made yet,
+     * or [stored], the tile cache's SHA-1 for a tile ("" for nothing, null if it holds none), has a
+     * picture where BlueMap had nothing, so there is more to guess. A tile whose picture changed
+     * is no reason: the land under it was guessed already.
      */
-    fun isStale(from: Map<String, String>?, madeAt: Long, now: Long, stored: (Int, Int) -> String?): Boolean {
+    fun isStale(from: Map<String, String>?, madeAt: Long, stored: (Int, Int) -> String?): Boolean {
         if (madeAt == 0L) return true
-        if (from == null) return now - madeAt > OLD_AGE_MS
+        for (tile in holesIn(from)) if (!stored((tile shr 32).toInt(), tile.toInt()).isNullOrEmpty()) return true
+        return false
+    }
+
+    /** The tiles of [from] BlueMap had nothing in when the guesses were made, packed. */
+    private fun holesIn(from: Map<String, String>?): Set<Long> {
+        if (from == null) return emptySet()
+        val holes = HashSet<Long>()
         for ((name, hash) in from) {
+            if (hash.isNotEmpty()) continue
             val x = name.substringBefore('_').toIntOrNull() ?: continue
             val z = name.substringAfter('_').toIntOrNull() ?: continue
-            val held = stored(x, z) ?: continue
-            if (held != hash) return true
+            holes.add(packXZ(x, z))
         }
-        return false
+        return holes
     }
 
     private fun readFrom(path: Path): Map<String, String>? {
@@ -197,13 +214,16 @@ object OverlayBiomes {
         }
     }
 
-    private fun stale(source: Source, path: Path, madeAt: Long, now: Long): Boolean =
-        isStale(if (madeAt == 0L) null else readFrom(path), madeAt, now) { x, z -> source.tiles.storedHash(TileStore.Key(source.mapId, 1, x, z)) }
+    private fun stale(source: Source, from: Map<String, String>?, madeAt: Long): Boolean =
+        isStale(from, madeAt) { x, z -> source.tiles.storedHash(TileStore.Key(source.mapId, 1, x, z)) }
+
+    private fun stale(source: Source, path: Path, madeAt: Long): Boolean = stale(source, if (madeAt == 0L) null else readFrom(path), madeAt)
 
     /** What is kept for [path], read from the file the first time. This object's thread only. */
     private fun keptOf(source: Source, path: Path): Kept = kept[path] ?: run {
         val time = BiomeGrids.fileTime(path)
-        val read = if (time == 0L) MISSING else Kept(BiomeGrids.read(path), time, stale(source, path, time, System.currentTimeMillis()))
+        val from = if (time == 0L) null else readFrom(path)
+        val read = if (time == 0L) MISSING else Kept(BiomeGrids.read(path), time, stale(source, from, time), holesIn(from))
         if (kept.size >= MAX_KEPT) letGo()
         kept[path] = read
         if (read.grid != null) arrived()
@@ -305,28 +325,101 @@ object OverlayBiomes {
         for ((x, z) in finest) for ((rx, rz) in regionsUnder(x, z, tileSize)) regions.add(packXZ(rx, rz))
         val cx = centreX.toDouble() / BlueMapPicture.REGION - 0.5
         val cz = centreZ.toDouble() / BlueMapPicture.REGION - 0.5
-        val ordered = regions.sortedBy { val x = (it shr 32).toInt() - cx; val z = it.toInt() - cz; x * x + z * z }
+        val limits = limitsFor(dimensionId) ?: return
+        if (limits.mapped == null) {
+            // Every region would be guessed, those your map has too: left to the regions on screen.
+            Log.info("Not guessing the biomes of BlueMap map '{}' in the background: which regions your map has could not be told (it shows another dimension)", mapId)
+            return
+        }
+        val inside = regions.filterTo(HashSet(), limits::inside)
+        val unmapped = inside.filter { it !in limits.mapped }
+        val ordered = unmapped.sortedBy { val x = (it shr 32).toInt() - cx; val z = it.toInt() - cz; x * x + z * z }
         // Left already: not swept for a server no longer on.
         if (Session.current !== session) return
         val source = sourceOf(session, dimensionId, mapId, tileSize)
-        withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(regions) }
+        borders[source.folder] = limits
+        withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(inside) }
         sweeping = Wanted(source, ordered)
-        Log.info("Looking over the biome guesses of the {} regions of BlueMap map '{}' in the background", ordered.size, mapId)
+        Log.info(
+            "Looking over the biome guesses of {} regions of BlueMap map '{}' in the background: of its {}, {} past the world border ({}), {} that your map has",
+            ordered.size, mapId, regions.size, regions.size - inside.size, limits.border?.from ?: "none known", inside.size - unmapped.size,
+        )
         start()
     }
 
     /**
-     * BlueMap's finest tile [key] of [session], [tileSize] blocks a side, changed: the guesses over
-     * it on screen are made again (those off screen are found on the next join). Any thread.
+     * BlueMap's finest tile [key] of [session], [tileSize] blocks a side, changed: guesses on screen
+     * made where it had nothing are made again (those off screen are found on the next join). Any thread.
      */
     fun tileChanged(session: Session, key: TileStore.Key, tileSize: Int) {
         // The tiles held for guessing may be the old picture: read again for the next guess.
         tilesChanged = true
         val folder = folder(session, key.map)
+        val tile = packXZ(key.x, key.z)
         for ((x, z) in regionsUnder(key.x, key.z, tileSize)) {
-            kept.computeIfPresent(file(folder, x, z)) { _, known -> if (known.madeAt == 0L) known else Kept(known.grid, known.madeAt, stale = true) }
+            kept.computeIfPresent(file(folder, x, z)) { _, known ->
+                if (known.madeAt == 0L || tile !in known.holes) known else Kept(known.grid, known.madeAt, true, known.holes)
+            }
         }
     }
+
+    /**
+     * What the background [sweep] of [dimensionId] leaves alone: the regions your map has a file
+     * for ([mapped], packed; null if it could not be told), guessed when they come on screen where
+     * their gaps can be seen, and those past the world [border] ([MapBorder]: BlueMap's drawn
+     * border, else the game's; null if none is known).
+     */
+    class Limits(val mapped: Set<Long>?, val border: MapBorder.Shape?) {
+        /** Whether region (packed) lies at least partly inside the border. */
+        fun inside(region: Long): Boolean {
+            val x = (region shr 32).toDouble() * BlueMapPicture.REGION
+            val z = region.toInt().toDouble() * BlueMapPicture.REGION
+            return border?.beyond?.invoke(x, z, x + BlueMapPicture.REGION, z + BlueMapPicture.REGION) != true
+        }
+    }
+
+    /**
+     * [Limits] for [dimensionId] as your map and the game have them now; null if stopped while
+     * asking. Not on the game's thread: asks it, and lists your map's folder.
+     */
+    fun limitsFor(dimensionId: String): Limits? {
+        val (folder, border) = try {
+            Minecraft.getInstance().submit(Supplier { MapMods.adapter?.mappedFolder(dimensionId) to MapBorder.border(null, dimensionId, dimensionId).first })
+                .get(10, TimeUnit.SECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        } catch (e: Exception) {
+            null to null
+        }
+        val mapped = folder?.let { found ->
+            try {
+                if (!Files.isDirectory(found)) {
+                    emptySet()
+                } else {
+                    Files.list(found).use { files ->
+                        files.iterator().asSequence().mapNotNull { Backups.regionOf(it.fileName.toString()) }.mapTo(HashSet()) { (x, z) -> packXZ(x, z) }
+                    }
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return Limits(mapped, border)
+    }
+
+    /**
+     * The [Limits] of each map folder, as its [sweep] found them: nothing past the border is guessed
+     * on screen either, and [mapHasNoFile] answers from them.
+     */
+    private val borders = ConcurrentHashMap<Path, Limits>()
+
+    /**
+     * Whether your map had no file for region ([regionX], [regionZ]) of [session]'s map [mapId] when
+     * it was last swept: false if it had, or it is not known. Any thread; never reads a file.
+     */
+    fun mapHasNoFile(session: Session, mapId: String, regionX: Int, regionZ: Int): Boolean =
+        borders[folder(session, mapId)]?.mapped?.contains(packXZ(regionX, regionZ)) == false
 
     private fun start() {
         if (running.compareAndSet(false, true)) worker.execute(::work)
@@ -391,14 +484,15 @@ object OverlayBiomes {
         val held = tilesOver((region shr 32).toInt(), region.toInt(), source.tileSize).any { (tx, tz) ->
             !source.tiles.storedHash(TileStore.Key(source.mapId, 1, tx, tz)).isNullOrEmpty()
         }
-        if (held) {
+        val allowed = held && borders[source.folder]?.inside(region) != false
+        if (allowed) {
             tiled.add(region)
         } else {
-            // Grows as the map is panned: the expired let go of now and then.
+            // Nothing to guess from, or past the world border. Grows as the map is panned: the expired let go of now and then.
             if (emptyAt.size >= MAX_EMPTY) emptyAt.values.removeIf { now - it >= RETRY_MS }
             emptyAt[path] = now
         }
-        return held
+        return allowed
     }
 
     /** Where [sweep] has got to, in its regions. Worker thread only. */
@@ -424,7 +518,7 @@ object OverlayBiomes {
             val z = region.toInt()
             val path = file(job.source.folder, x, z)
             val known = kept[path]
-            val needed = if (known != null) needsGuess(known, path, now) else stale(job.source, path, BiomeGrids.fileTime(path), now)
+            val needed = if (known != null) needsGuess(known, path, now) else stale(job.source, path, BiomeGrids.fileTime(path))
             if (!needed) {
                 swept++
                 continue
@@ -478,18 +572,23 @@ object OverlayBiomes {
             val keys = HashMap<String, ResourceKey<Biome>?>()
             val grid = BiomeGrids.merged(null, overKept = true) { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } } }
                 ?: BiomeGrids.EMPTY
-            // Each tile as the tile cache has it, which is what a change is seen against (as it happens
-            // and on the next join); as loaded here where the cache has none. A tile the cache changed
-            // while this was guessed has it guessed again; one the cache is merely behind on does not,
-            // or it would be guessed again and again until the cache caught up.
+            // Each tile as the tile cache has it, which is what a picture arriving where BlueMap had
+            // nothing is seen against (as it happens and on the next join); as loaded here where the
+            // cache has none. A tile with nothing in it when guessed that the cache got a picture for
+            // meanwhile has the region guessed once more; a tile the cache is merely behind on does
+            // not, or it would be guessed again and again until the cache caught up.
             val from = Properties()
-            var changedMeanwhile = false
+            val noted = HashMap<String, String>()
+            var arrivedMeanwhile = false
             for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) {
                 val key = packXZ(tx, tz)
                 val stored = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz))
-                if (storedBefore.containsKey(key) && storedBefore[key] != stored) changedMeanwhile = true
-                val hash = stored ?: loadedHashes[key] ?: continue
+                val guessedFrom = loadedHashes[key] ?: storedBefore[key]
+                if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty() && !stored.isNullOrEmpty()) arrivedMeanwhile = true
+                // Nothing in it as guessed, and nothing in the cache then: noted so, whatever arrived since, so a picture arriving has it guessed again.
+                val hash = if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty()) "" else stored ?: loadedHashes[key] ?: continue
                 from.setProperty("${tx}_$tz", hash)
+                noted["${tx}_$tz"] = hash
             }
             BiomeGrids.write(path, grid)
             SafeFiles.writeProperties(fromFile(path), from)
@@ -497,7 +596,7 @@ object OverlayBiomes {
             if (far.computeIfPresent(path) { _, _ -> grid.coarse() } != null) arrived()
             if (keep || kept.containsKey(path)) {
                 if (kept.size >= MAX_KEPT) letGo()
-                kept[path] = Kept(grid, BiomeGrids.fileTime(path).takeIf { it != 0L } ?: System.currentTimeMillis(), stale = changedMeanwhile)
+                kept[path] = Kept(grid, BiomeGrids.fileTime(path).takeIf { it != 0L } ?: System.currentTimeMillis(), arrivedMeanwhile, holesIn(noted))
                 version++
             }
             failedAt.remove(path)
@@ -519,6 +618,7 @@ object OverlayBiomes {
         wanted.set(null)
         sweeping = null
         withTiles.clear()
+        borders.clear()
         emptyAt.clear()
         kept.clear()
         far.clear()
@@ -541,6 +641,4 @@ object OverlayBiomes {
     /** Past this many regions found empty ([emptyAt]), those expired are let go of. */
     private const val MAX_EMPTY = 8192
     private const val MAX_SWEEP_FAILURES = 5
-    /** Guesses made before their tiles were noted (1.11.0) are made again after a week, as they were then. */
-    private const val OLD_AGE_MS = 7L * 24 * 60 * 60 * 1000
 }

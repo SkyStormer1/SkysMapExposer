@@ -117,6 +117,14 @@ interface MapAdapter {
     /** The map on screen, where a copy that does not say where it came from goes ([Backups]); null if none. */
     fun backupTarget(): Backups.Target? = null
 
+    /**
+     * The folder of your map's region files for the surface of [dimensionId], one file per region
+     * you have mapped anything in; null if it cannot be told (by default, it is told only for the
+     * dimension the map shows). Client thread.
+     */
+    fun mappedFolder(dimensionId: String): java.nio.file.Path? =
+        backupTarget()?.takeIf { it.dimensionId == dimensionId && it.layer == MapLayers.SURFACE }?.folder
+
     /** Copies the whole map on screen ([Backups]); [done] is told the outcome. What to say now. */
     fun backUpWholeMap(done: (String) -> Unit): String = Ui.text("skysmapexposer.chat.map_cant_copy")
 

@@ -196,8 +196,13 @@ internal object JourneyMapBiomes {
         if (!OverlayBiomes.guesses(dimension)) return
         val bounds = ScreenSquares.areaOf(Context.UI.Fullscreen, state) ?: return
         val onScreen = ScreenSquares(bounds, REGION)
-        // At any zoom: guesses made before are read from disk, so they show zoomed out too.
-        val regions = onScreen.nearestFirst().take(OverlayBiomes.MAX_ON_SCREEN).filter { (x, z) -> grids[Area(dimension, x, z, null)]?.complete != true }
+        // At any zoom: guesses made before are read from disk, so they show zoomed out too. Only
+        // regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
+        // or, not read (nothing picked to draw), with no file of JourneyMap's when last swept.
+        val regions = onScreen.nearestFirst().take(OverlayBiomes.MAX_ON_SCREEN).filter { (x, z) ->
+            val grid = grids[Area(dimension, x, z, null)]
+            if (grid != null) !grid.complete else OverlayBiomes.mapHasNoFile(session, mapId, x, z)
+        }
         OverlayBiomes.want(session, dimension, mapId, regions)
     }
 
