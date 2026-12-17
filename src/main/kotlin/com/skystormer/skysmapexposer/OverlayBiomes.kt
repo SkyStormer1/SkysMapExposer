@@ -69,10 +69,25 @@ object OverlayBiomes {
     private fun keptOf(path: Path): Kept = kept[path] ?: run {
         val time = BiomeGrids.fileTime(path)
         val read = if (time == 0L) MISSING else Kept(BiomeGrids.read(path), time)
-        if (kept.size >= MAX_KEPT) kept.clear()
+        if (kept.size >= MAX_KEPT) letGo()
         kept[path] = read
         if (read.grid != null) version++
         read
+    }
+
+    /** The regions last asked about ([want]), on screen just then: kept when room is made. */
+    @Volatile private var asked: Set<Path> = emptySet()
+
+    /**
+     * Makes room: lets go of regions with no guesses first, then of any not last asked about, down
+     * to three quarters full. Letting go of all of them at once took the guessed tint off every
+     * region on screen until it was zoomed in on again, and had JourneyMap's tint read every region again.
+     */
+    private fun letGo() {
+        val keep = asked
+        kept.entries.removeIf { it.value === MISSING && it.key !in keep }
+        val paths = kept.keys.iterator()
+        while (kept.size > MAX_KEPT * 3 / 4 && paths.hasNext()) if (paths.next() !in keep) paths.remove()
     }
 
     /**
@@ -84,6 +99,7 @@ object OverlayBiomes {
         val layout = session.layout(mapId) ?: return
         val folder = folder(session, mapId)
         val now = System.currentTimeMillis()
+        asked = regions.asSequence().take(MAX_WANTED).mapTo(HashSet()) { (x, z) -> file(folder, x, z) }
         // Those not read yet go too: their files are read on this object's thread, not the game's.
         val left = regions.asSequence().take(MAX_WANTED).filter { (x, z) ->
             val known = kept[file(folder, x, z)]
@@ -137,6 +153,7 @@ object OverlayBiomes {
             val grid = BiomeGrids.merged(null, overKept = true) { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } } }
                 ?: BiomeGrids.EMPTY
             BiomeGrids.write(path, grid)
+            if (kept.size >= MAX_KEPT) letGo()
             kept[path] = Kept(grid, System.currentTimeMillis())
             version++
             true

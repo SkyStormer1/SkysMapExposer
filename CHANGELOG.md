@@ -49,6 +49,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - A German translation of the setup line, the update notice and the minimap players setting.
 - GitHub builds pin each action to an exact version, and tagged releases are drafted for review.
 - The mod's icon shows in Mod Menu again: it was 254 by 256 pixels, and Mod Menu only takes a square icon.
+- JourneyMap's biome highlight no longer flickers zoomed out over a big world: the regions on screen are kept, where before reading the ones around them pushed them out to be read again.
+- Guessed biomes no longer all vanish once more than 512 regions were looked at: the ones not on screen are let go of instead, those with no guesses first.
 - A tile that BlueMap updates live no longer blinks on Xaero's maps: the old picture stays until the new one is ready to draw.
 - Live updates download a tile again at most once in 10 seconds, and start at most 8 downloads a second, so a busy area doesn't send a stream of requests to the server.
 - Detailed downloads that hit 3 failures in a row use Standard for 30 seconds, then try again (waiting longer each time, up to 5 minutes), rather than staying on Standard for the rest of the download.

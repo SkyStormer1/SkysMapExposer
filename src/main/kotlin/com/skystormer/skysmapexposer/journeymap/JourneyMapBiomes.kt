@@ -6,7 +6,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
-import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.BiomePicks
@@ -72,8 +72,17 @@ internal object JourneyMapBiomes {
      */
     private class Grid(val palette: List<ResourceKey<Biome>>, val cells: ShortArray, val heights: ShortArray?, val fileTime: Long)
 
-    /** Lately read grids, least lately used first. Client thread only. */
-    private val grids = lruMap<Area, Grid>(MAX_GRIDS)
+    /**
+     * Grids read: at most [MAX_GRIDS] besides those on screen ([onScreen]), the longest read let go
+     * of first. Not least lately used, as before: looking up each square's regions and the ring
+     * around them kept regions off screen fresh, so zoomed out the ones on screen were let go, read
+     * again and their square's picture made again, over and over, and the tint flickered.
+     * Client thread only.
+     */
+    private val grids = LinkedHashMap<Area, Grid>()
+
+    /** The regions each map has on screen just now, never let go of to make room. */
+    private val onScreen = HashMap<Context.UI, Set<Area>>()
 
     /** [group] by [group] regions of a dimension from region (`x * group`, `z * group`): one picture's worth, [side] pixels across. */
     private data class Square(val dimension: String, val x: Int, val z: Int, val layer: Int?, val group: Int, val side: Int) {
@@ -173,6 +182,7 @@ internal object JourneyMapBiomes {
         val onScreen = ScreenSquares(bounds, REGION)
         // Regions on screen, nearest first: every one is read, however far out.
         val regions = onScreen.nearestFirst().take(MAX_GRIDS).map { (x, z) -> Area(dimension, x, z, layer) }
+        this.onScreen[ui] = regions.toHashSet()
         if (fullscreen) note = if (onScreen.count > MAX_GRIDS) Ui.text("skysmapexposer.jm.zoomed_too_far_out") else ""
         // Pictures: a region each close up, more regions each the further out, so there are never more than MAX_SHOWN.
         var group = 1
@@ -336,7 +346,11 @@ internal object JourneyMapBiomes {
             Minecraft.getInstance().execute {
                 if (generation != this.generation) return@execute
                 reading.remove(area)
-                if (grid != null) grids[area] = grid
+                if (grid != null) {
+                    grids.remove(area)
+                    grids[area] = grid
+                    grids.trimTo(MAX_GRIDS, onScreen.values)
+                }
             }
         }
     }
@@ -521,6 +535,7 @@ internal object JourneyMapBiomes {
 
     private fun clear(ui: Context.UI) {
         shown.keys.filter { it.second == ui }.forEach(::remove)
+        onScreen.remove(ui)
     }
 
     /** [ui]'s tint of [dimension], for [JourneyMapMinimap] to draw. */
@@ -533,6 +548,7 @@ internal object JourneyMapBiomes {
         shown.values.forEach { it.picture?.release() }
         shown.clear()
         grids.clear()
+        onScreen.clear()
         reading.clear()
         building.clear()
     }
