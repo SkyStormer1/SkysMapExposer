@@ -385,11 +385,11 @@ internal object JourneyMapBiomes {
             val old = shown[key]
             val picksSame = old != null && old.version == BiomePicks.version
             if (picksSame && key !in staleSquares) continue
-            if (picksSame && old!!.picture != null && now - old.madeAt < REBUILD_MS) continue
+            if (picksSame && old.picture != null && now - old.madeAt < REBUILD_MS) continue
             val stamp = gridsStamp(square)
             staleSquares.remove(key)
             if (stamp == 0L) continue
-            if (picksSame && old!!.stamp == stamp) continue
+            if (picksSame && old.stamp == stamp) continue
             build(square, ui, stamp)
             built++
         }

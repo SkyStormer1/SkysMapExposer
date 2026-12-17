@@ -702,7 +702,8 @@ object OverlayBiomes {
         madeOnScreen = 0
         val started = System.nanoTime()
         try {
-            while (onScreen() || renderedOne() || sweepOne()) Unit
+            // Each does one piece of work and says whether it found any.
+            while (onScreen() || renderedOne() || sweepOne()) continue
         } finally {
             announce()
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.

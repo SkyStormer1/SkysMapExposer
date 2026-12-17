@@ -205,7 +205,7 @@ open class RegionJob<T>(
     /**
      * Before anything of [found] is written into [folders] (your map's region files; the first is
      * where they go): how much it may take ([DownloadCheck]), each region reckoned at least
-     * [fullRegion] bytes. Goes on without asking when that is little, the map's size is bounded and
+     * [perRegion] bytes. Goes on without asking when that is little, the map's size is bounded and
      * the drive has room; stops when the drive has too little; otherwise asks in chat, with the
      * size, the room left and why it asks — no world border for a whole map ([area] null), or more
      * map than was looked at — and waits for `/mapexposer download go` or `cancel`. Null to go on,

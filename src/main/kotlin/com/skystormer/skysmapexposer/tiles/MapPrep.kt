@@ -80,8 +80,6 @@ object MapPrep {
     val gameBusyNow: Boolean get() = gameBusy
     @Volatile private var caveDimension: String? = null
 
-    /** Preparing or refreshing. */
-    val running: Boolean get() = preparing || refreshing
     /** Preparing, even while it waits for a refresh. */
     val preparing: Boolean get() = prep.active()
     val refreshing: Boolean get() = refreshJob.active()
