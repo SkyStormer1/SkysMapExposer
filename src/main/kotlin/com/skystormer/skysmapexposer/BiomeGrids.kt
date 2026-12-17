@@ -29,9 +29,14 @@ object BiomeGrids {
     class Grid(val palette: List<ResourceKey<Biome>>, val cells: ShortArray, val shift: Int = 0) {
         private val across = CELLS shr shift
 
+        /** Cell ([cellX], [cellZ]) as kept: 0 for none, else 1 + its biome's place in [palette]. Each 0 until [CELLS] as for a fine grid. */
+        fun index(cellX: Int, cellZ: Int): Int = cells[(cellZ shr shift) * across + (cellX shr shift)].toInt()
+
         /** The biome of cell ([cellX], [cellZ]), each 0 until [CELLS] as for a fine grid. */
-        fun at(cellX: Int, cellZ: Int): ResourceKey<Biome>? =
-            cells[(cellZ shr shift) * across + (cellX shr shift)].toInt().takeIf { it > 0 }?.let { palette[it - 1] }
+        fun at(cellX: Int, cellZ: Int): ResourceKey<Biome>? = index(cellX, cellZ).takeIf { it > 0 }?.let { palette[it - 1] }
+
+        /** Whether every cell has a biome. */
+        val complete: Boolean get() = cells.isNotEmpty() && cells.none { it.toInt() == 0 }
 
         /** The biome of block ([x], [z]) of the region, counted from its north-west corner. */
         fun atBlock(x: Int, z: Int): ResourceKey<Biome>? = at(x shr 2, z shr 2)
@@ -60,6 +65,9 @@ object BiomeGrids {
 
     /** No biomes at all: no file, or one that does not read. */
     val EMPTY = Grid(emptyList(), ShortArray(0))
+
+    /** A fine grid with no biome in any cell yet, to look cells up in. */
+    fun blank() = Grid(emptyList(), ShortArray(CELLS * CELLS))
 
     /**
      * [old]'s cells with [biomeAt] (block x, z in the region, read at each cell's middle) put in:
@@ -92,14 +100,28 @@ object BiomeGrids {
         DataOutputStream(bytes).use { out ->
             out.writeInt(MAGIC)
             out.writeInt(FORMAT)
-            DataOutputStream(DeflaterOutputStream(out)).use { body ->
-                body.writeShort(grid.palette.size)
-                for (key in grid.palette) body.writeUTF(key.identifier().toString())
-                if (grid.cells.isEmpty()) repeat(CELLS * CELLS) { body.writeShort(0) } else for (cell in grid.cells) body.writeShort(cell.toInt())
-            }
+            DataOutputStream(DeflaterOutputStream(out)).use { body -> writeBody(body, grid) }
         }
         path.parent?.let { Files.createDirectories(it) }
         SafeFiles.write(path, bytes.toByteArray())
+    }
+
+    /** [grid]'s biomes used, then each cell: this file's body, and part of JourneyMap's kept grids'. */
+    fun writeBody(body: DataOutputStream, grid: Grid) {
+        require(grid.shift == 0) { "Writing a coarse grid" }
+        body.writeShort(grid.palette.size)
+        for (key in grid.palette) body.writeUTF(key.identifier().toString())
+        if (grid.cells.isEmpty()) repeat(CELLS * CELLS) { body.writeShort(0) } else for (cell in grid.cells) body.writeShort(cell.toInt())
+    }
+
+    /** A grid as [writeBody] wrote it; null if it does not read as one. */
+    fun readBody(body: DataInputStream): Grid? {
+        val count = body.readUnsignedShort()
+        if (count > MAX_BIOMES) return null
+        val palette = List(count) { ResourceKey.create(Registries.BIOME, Identifier.parse(body.readUTF())) }
+        val cells = ShortArray(CELLS * CELLS) { body.readShort() }
+        if (cells.any { it < 0 || it > count }) return null
+        return Grid(palette, cells)
     }
 
     /** The grid in [path]: [EMPTY] if there is no file or it does not read. */
@@ -108,14 +130,7 @@ object BiomeGrids {
         return try {
             DataInputStream(Files.newInputStream(path).buffered()).use { input ->
                 if (input.readInt() != MAGIC || input.readInt() != FORMAT) return EMPTY
-                DataInputStream(InflaterInputStream(input)).use { body ->
-                    val count = body.readUnsignedShort()
-                    if (count > MAX_BIOMES) return EMPTY
-                    val palette = List(count) { ResourceKey.create(Registries.BIOME, Identifier.parse(body.readUTF())) }
-                    val cells = ShortArray(CELLS * CELLS) { body.readShort() }
-                    if (cells.any { it < 0 || it > count }) return EMPTY
-                    Grid(palette, cells)
-                }
+                DataInputStream(InflaterInputStream(input)).use { body -> readBody(body) ?: EMPTY }
             }
         } catch (e: Exception) {
             Log.warn("Could not read the biomes in {}: {}", path.fileName, e.toString())

@@ -65,4 +65,32 @@ class BiomeGridsTest {
         assertSame(coarse, coarse.coarse())
         assertSame(BiomeGrids.EMPTY, BiomeGrids.EMPTY.coarse())
     }
+
+    @Test
+    fun `JourneyMap's kept grids share the body, the lookups and the merge with the biome files`() {
+        // The body alone, inside another file's own header and fields, as JourneyMap's kept grids carry it.
+        val grid = BiomeGrids.merged(null, overKept = false) { x, z -> if (z < 4) null else if (x < 256) plains else forest }!!
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { out ->
+            out.writeLong(42L)
+            BiomeGrids.writeBody(out, grid)
+            out.writeBoolean(true)
+        }
+        val back = java.io.DataInputStream(bytes.toByteArray().inputStream()).use { input ->
+            assertEquals(42L, input.readLong())
+            BiomeGrids.readBody(input)!!.also { assertTrue(input.readBoolean()) }
+        }
+        assertTrue(back.cells.contentEquals(grid.cells))
+        // 0 is no biome, else 1 + its place in the list: what the tint's colour lists are built on.
+        assertEquals(0, back.index(0, 0))
+        assertEquals(plains, back.palette[back.index(0, 1) - 1])
+        assertEquals(false, back.complete)
+        // A shared file's biomes fill the row JourneyMap had none in, and nothing else.
+        val filled = BiomeGrids.merged(back, overKept = false) { _, _ -> forest }!!
+        assertEquals(forest, filled.at(0, 0))
+        assertEquals(plains, filled.at(0, 1))
+        assertTrue(filled.complete)
+        assertEquals(false, BiomeGrids.blank().complete)
+        assertNull(BiomeGrids.blank().at(5, 5))
+    }
 }
