@@ -129,6 +129,29 @@ internal object JourneyMapBiomes {
     @Volatile private var published: Map<Area, Grid> = emptyMap()
     private var publishDue = false
 
+    /** Where [biomeAt] looks past the grids, for one dimension: JourneyMap's chunk cache, shared files' biomes, the overlay's guesses. */
+    private data class Folders(val cache: Path?, val imported: Path?, val guesses: Path?)
+
+    /**
+     * [Folders] by dimension, worked out on the client thread, whose the session and JourneyMap's
+     * world folder are: [biomeAt] runs on JourneyMap's. Only swapped whole.
+     */
+    @Volatile private var folders: Map<String, Folders> = emptyMap()
+
+    /** Dimensions [biomeAt] asked about that [folders] has none for yet: worked out at the next tick. */
+    private val foldersWanted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private var foldersAge = 0
+
+    /** Client thread, once a tick: [folders] for each dimension asked about, at once when new, else about once a second. */
+    private fun publishFolders() {
+        if (foldersWanted.isEmpty() && ++foldersAge < FOLDERS_TICKS) return
+        foldersAge = 0
+        val dimensions = folders.keys + foldersWanted
+        foldersWanted.removeAll(dimensions)
+        val now = dimensions.associateWith { Folders(JourneyMapFiles.chunkCacheFolder(it), JourneyMapImportedBiomes.folder(it), guessFolder(it)) }
+        if (now != folders) folders = now
+    }
+
     /** Client thread, once a tick: [published] made again if the grids changed. */
     private fun publish() {
         if (!publishDue) return
@@ -190,6 +213,7 @@ internal object JourneyMapBiomes {
 
     fun tick(api: IClientAPI) {
         publish()
+        publishFolders()
         wantGuesses(api)
         tickFor(api, Context.UI.Fullscreen)
         tickFor(api, Context.UI.Minimap)
@@ -381,8 +405,8 @@ internal object JourneyMapBiomes {
 
     /**
      * The biome at block ([x], [z]) on JourneyMap's full-screen map, by the same rule as the tint,
-     * or null where it knows none. Any thread: reads the grids as last [published]; may read one
-     * chunk from JourneyMap's cache.
+     * or null where it knows none. Any thread: reads the grids as last [published], and past them
+     * the [folders] the client thread worked out; may read one chunk from JourneyMap's cache.
      */
     fun biomeAt(state: UIState?, x: Int, z: Int): ResourceKey<Biome>? {
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return null
@@ -404,7 +428,9 @@ internal object JourneyMapBiomes {
             }
             grid.biomes.at(Math.floorMod(x, REGION) / 4, Math.floorMod(z, REGION) / 4)?.let { return it }
         }
-        val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return null
+        // The folders as the client thread last worked them out; a dimension new to it, from the next tick.
+        val known = folders[dimension] ?: return null.also { foldersWanted.add(dimension) }
+        val folder = known.cache ?: return null
         val chunk = Math.floorMod(z shr 4, CHUNKS) * CHUNKS + Math.floorMod(x shr 4, CHUNKS)
         val own = try {
             JourneyMapChunkCache.readChunk(cacheFile(folder, area), chunk, registries)?.biomeAt(x and 15, z and 15, sliceY(layer))
@@ -413,7 +439,7 @@ internal object JourneyMapBiomes {
         }
         // Where JourneyMap knows none: a shared map file's, on the surface; else the overlay's guess.
         if (own != null || layer != null) return own
-        return JourneyMapImportedBiomes.biomeAt(dimension, x, z) ?: guessFolder(dimension)?.let { OverlayBiomes.biomeAt(it, x, z) }
+        return known.imported?.let { JourneyMapImportedBiomes.biomeIn(it, x, z) } ?: known.guesses?.let { OverlayBiomes.biomeAt(it, x, z) }
     }
 
     /**
@@ -678,6 +704,8 @@ internal object JourneyMapBiomes {
         coarseGrids.clear()
         published = emptyMap()
         publishDue = false
+        folders = emptyMap()
+        foldersWanted.clear()
         onScreen.clear()
         farOnScreen.clear()
         staleSquares.clear()
@@ -725,6 +753,8 @@ internal object JourneyMapBiomes {
     private const val SEA_LEVEL = 63
     private const val SAVED_MAGIC = 0x534D4547
     private const val SAVED_FORMAT = 2
+    /** How often, in ticks, [biomeAt]'s folders are worked out again: a setting or the world may have changed. */
+    private const val FOLDERS_TICKS = 20
 
     /** How often the cache files of the regions on screen are looked at for changes. */
     private const val RECHECK_MS = 5_000L

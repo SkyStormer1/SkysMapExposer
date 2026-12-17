@@ -84,8 +84,10 @@ internal object JourneyMapImportedBiomes {
     }
 
     /** The biome a shared file gave block ([x], [z]) of [dimension], or null. Client thread. */
-    fun biomeAt(dimension: String, x: Int, z: Int): ResourceKey<Biome>? {
-        val folder = folder(dimension) ?: return null
+    fun biomeAt(dimension: String, x: Int, z: Int): ResourceKey<Biome>? = folder(dimension)?.let { biomeIn(it, x, z) }
+
+    /** The biome a shared file in [folder] (a dimension's, [folder]) gave block ([x], [z]), or null. Any thread. */
+    fun biomeIn(folder: Path, x: Int, z: Int): ResourceKey<Biome>? {
         val grid = read(folder, Math.floorDiv(x, REGION), Math.floorDiv(z, REGION)) ?: return null
         return grid.at(Math.floorMod(x, REGION) / 4, Math.floorMod(z, REGION) / 4)
     }
