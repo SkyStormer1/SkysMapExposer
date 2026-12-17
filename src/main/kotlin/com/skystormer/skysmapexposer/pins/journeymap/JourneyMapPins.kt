@@ -95,9 +95,9 @@ internal object JourneyMapPins {
         for ((key, entry) in shown) {
             val player = entry.player ?: continue
             val overlay = entry.overlay as? MarkerOverlay ?: continue
-            // The partial tick this frame is drawn with, as the head over a locked player asks
-            // ([PlayerBeacon]): the same answer for both, not two that the track flips between.
-            val at = PlayerMotion.position(player, dimensionOf(key), Minecraft.getInstance().deltaTracker.getGameTimeDeltaPartialTick(true))
+            // Once a tick, so the tick's newest position (1). The frame's partial tick is, here, the
+            // small and uneven fraction just past the tick: heads would trail a tick and step unevenly.
+            val at = PlayerMotion.position(player, dimensionOf(key), 1f)
             val before = heads.put(overlay, at)
             val block = BlockPos.containing(at[0], at[1], at[2])
             val newBlock = block != overlay.point
