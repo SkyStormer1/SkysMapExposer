@@ -162,6 +162,14 @@ internal object BlueMapDiscovery {
         return if (shared) false else null
     }
 
+    /**
+     * Whether BlueMap may leave you off its player list for what you are doing now, as the game shows
+     * it: [invisible] (hidden by default), a [spectator] or [sneaking] (as the server sets it). Then
+     * [listsPlayer] is not asked: not being listed would say nothing. Hidden with `/bluemap toggle`
+     * or by a vanish plugin cannot be seen from here; the warning names those instead.
+     */
+    fun hiddenFromList(invisible: Boolean, spectator: Boolean, sneaking: Boolean): Boolean = invisible || spectator || sneaking
+
     /** Whether BlueMap's `players.json` [players] has [uuid] in it, in this world or, marked foreign, another. */
     internal fun listsUuid(players: com.google.gson.JsonObject, uuid: java.util.UUID): Boolean =
         players.getAsJsonArray("players")?.any { entry ->

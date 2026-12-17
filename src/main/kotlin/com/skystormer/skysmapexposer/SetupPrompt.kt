@@ -77,7 +77,8 @@ object SetupPrompt {
         val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
         val where = BlueMapDiscovery.Where(host, port, links)
         val connected = remote?.address
-        val me = client.player?.uuid
+        // Not being on the list says nothing while BlueMap may be hiding you, so it is not asked then.
+        val me = client.player?.takeUnless { BlueMapDiscovery.hiddenFromList(it.isInvisible, it.isSpectator, it.isCrouching) }?.uuid
         thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
             // Name lookups, so off the client thread: the address the game is on, where the typed
             // name does not lead there (SRV), and for an IP address its owner's name, if it has one.

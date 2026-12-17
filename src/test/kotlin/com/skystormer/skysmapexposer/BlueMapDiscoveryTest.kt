@@ -145,6 +145,22 @@ class BlueMapDiscoveryTest {
         assertNull(BlueMapDiscovery.listsPlayer(silent, me))
     }
 
+    @Test
+    fun `the player list is not asked while BlueMap may be hiding you, and the warning names what cannot be seen`() {
+        // Invisible, spectating or sneaking: BlueMap may leave you off, so not being listed says nothing.
+        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = true, spectator = false, sneaking = false))
+        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = false, spectator = true, sneaking = false))
+        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = false, spectator = false, sneaking = true))
+        assertEquals(false, BlueMapDiscovery.hiddenFromList(invisible = false, spectator = false, sneaking = false))
+        // Hidden with /bluemap toggle or vanished cannot be seen from the game: the warning says so, in every language.
+        for (lang in listOf("en_us", "de_de")) {
+            val text = javaClass.getResourceAsStream("/assets/skysmapexposer/lang/$lang.json")!!.use { String(it.readBytes(), Charsets.UTF_8) }
+            val line = com.google.gson.JsonParser.parseString(text).asJsonObject.get("skysmapexposer.chat.bluemap_found_unconfirmed").asString
+            assertTrue("/bluemap toggle" in line, lang)
+            assertTrue("anish" in line, lang)
+        }
+    }
+
     private fun serve(test: (HttpServer, URI) -> Unit) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.start()

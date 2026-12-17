@@ -8,7 +8,7 @@
   "skysmapexposer.chat.already_looking": "Die BlueMap dieses Servers wird noch gesucht.",
   "skysmapexposer.chat.no_bluemap_found": "§7[Map Exposer]§r Für %s wurde keine BlueMap gefunden. Falls er eine hat, trage ihre Adresse in den Einstellungen ein.  ",
   "skysmapexposer.chat.bluemap_found": "§7[Map Exposer]§r BlueMap unter %s gefunden. Mit diesem Server verknüpfen?  ",
-  "skysmapexposer.chat.bluemap_found_unconfirmed": "§7[Map Exposer]§r Unter %s hat eine BlueMap geantwortet, aber sie führt dich nicht unter ihren Spielern, also gehört sie vielleicht zu einem anderen Server (bei geteiltem Hosting zu einem Nachbarn). Prüfe sie zuerst im Browser. Trotzdem mit diesem Server verknüpfen?  ",
+  "skysmapexposer.chat.bluemap_found_unconfirmed": "§7[Map Exposer]§r Unter %s hat eine BlueMap geantwortet, aber sie führt dich nicht unter ihren Spielern, also gehört sie vielleicht zu einem anderen Server (bei geteiltem Hosting zu einem Nachbarn), es sei denn, BlueMap versteckt dich (`/bluemap toggle` oder ein Vanish-Plugin). Prüfe sie zuerst im Browser. Trotzdem mit diesem Server verknüpfen?  ",
   "skysmapexposer.chat.link_bluemap": "[Verbinden]",
   "skysmapexposer.chat.link_bluemap_tip": "Speichert diese BlueMap und verknüpft die verfügbaren Dimensionen.",
   "skysmapexposer.chat.bluemap_linked": "BlueMap unter %1$s verbunden (%2$s von 3 Dimensionen verknüpft).",
