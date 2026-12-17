@@ -466,6 +466,16 @@ object AutoTest {
                     Log.info("AutoTest: placed {} at {}, {}, {}", name, x, y, z)
                 }
                 "fps" -> Log.info("AutoTest: fps {}", client.fps)
+                // overlaycounts <map> <tileX> <tileZ>: the Xaero overlay's kept and blank tile frames since last asked, and that finest tile.
+                "overlaycounts" -> {
+                    val (map, x, z) = rest.trim().split(' ').let { Triple(it[0], it[1].toInt(), it[2].toInt()) }
+                    val tile = Session.current?.let { session -> session.layout(map)?.let { session.tiles.get(TileStore.Key(map, 1, x, z), 1, it.tileSize) } }
+                    Log.info("AutoTest: overlay counts: kept {} blank {}; tile {} state {} contentVersion {} liveAt {} revalidatedAt {}",
+                        com.skystormer.skysmapexposer.xaero.Backfill.keptFrames, com.skystormer.skysmapexposer.xaero.Backfill.blankFrames,
+                        "$x,$z", tile?.state, tile?.contentVersion, tile?.liveAt, tile?.revalidatedAt)
+                    com.skystormer.skysmapexposer.xaero.Backfill.keptFrames = 0
+                    com.skystormer.skysmapexposer.xaero.Backfill.blankFrames = 0
+                }
                 "fpslog" -> {
                     fpsLogging = rest != "off"
                     fpsSecondStart = now

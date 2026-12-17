@@ -51,6 +51,14 @@ import kotlin.math.floor
  */
 object Backfill {
 
+    /**
+     * Tile frames, over all plans: drawn from their last picture while a changed one's texture was
+     * not up ([withLastDrawn]); and once drawn, now with something to draw but no texture at all
+     * (the blurry stand-in or nothing: a blink). Render thread; read and reset by the test driver.
+     */
+    internal var keptFrames = 0
+    internal var blankFrames = 0
+
     /** One tile's worth of drawing: its texture, the rectangles to draw, and where the tile starts. */
     class Piece(val texture: GpuTextureView, val mask: Mask, val originX: Int, val originZ: Int, val tileSize: Int)
 
@@ -211,8 +219,13 @@ object Backfill {
             val chosen = withLastDrawn(mask, session.tiles.textureOf(tile, factor, mayUpload, mask.contentVersion), tile.drawn) {
                 session.tiles.textureOf(tile, factor, false, it)
             }
-            if (chosen == null) { standInFor(); continue }
+            if (chosen == null) {
+                if (tile.drawn != null) blankFrames++
+                standInFor()
+                continue
+            }
             val (texture, drawn) = chosen
+            if (drawn !== mask) keptFrames++
             tile.drawn = drawn
             tile.standIn = null
             pieces.add(Piece(texture, drawn, originX, originZ, tileSize))
