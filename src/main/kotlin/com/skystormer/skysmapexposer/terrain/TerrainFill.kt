@@ -47,6 +47,18 @@ import kotlin.math.max
  * mod that can no longer take chunks (Bobby and Distant Horizons close a dimension's storage when
  * you leave it) drops out while the others carry on in the dimension the fill started in.
  */
+/**
+ * Tiles being fetched and read, or lately read (the last [keep]), so pieces side by side share
+ * them. A tile that failed is asked for again by the next piece, not shared as a hole. One thread.
+ */
+internal class SharedTiles<T>(keep: Int) {
+    private val tiles = lruMap<Long, CompletableFuture<T>>(keep)
+
+    /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
+    fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
+        tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also { tiles[key] = it }
+}
+
 object TerrainFill {
 
     /** Sizes offered, in blocks from you to the edge. */
@@ -328,17 +340,13 @@ object TerrainFill {
             pieces.sortWith(compareBy<Pair<Int, Int>> { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
                 .thenBy { (bx, bz) -> atan2((bz * BATCH + BATCH / 2 - c.z()).toDouble(), (bx * BATCH + BATCH / 2 - c.x()).toDouble()) })
 
-            // Tiles being fetched and read, or lately read, so pieces side by side share them. A tile
-            // that failed is asked for again by the next piece, not shared as a hole.
-            val tiles = lruMap<Long, CompletableFuture<ChunkRebuilder.Tile?>>(KEPT_TILES)
-            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> {
-                val key = packXZ(tx, tz)
-                tiles[key]?.takeUnless { it.isCompletedExceptionally }?.let { return it }
-                return CompletableFuture.supplyAsync({
+            val tiles = SharedTiles<ChunkRebuilder.Tile?>(KEPT_TILES)
+            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.get(packXZ(tx, tz)) {
+                CompletableFuture.supplyAsync({
                     val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
                     val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
                     ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
-                }, downloads).also { tiles[key] = it }
+                }, downloads)
             }
 
             var built = 0
