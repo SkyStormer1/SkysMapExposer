@@ -306,5 +306,5 @@ object MapBackup {
     fun regionFile(x: Int, z: Int): String = "${x}_$z.zip"
 
     /** Matches a [regionFile] name; its groups are the region's x and z. */
-    val REGION_FILE = Regex("""(-?\d+)_(-?\d+)\.zip""")
+    val REGION_FILE = Regex("""(-?\d{1,8})_(-?\d{1,8})\.zip""")
 }

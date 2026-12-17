@@ -104,14 +104,8 @@ object GroupMapShare {
     }
 
     private fun regionFiles(folder: java.nio.file.Path): Map<Long, Long>? = try {
-        java.nio.file.Files.list(folder).use { files ->
-            files.toList().mapNotNull { f ->
-                // Parsed as backups parse them: a name with a number too long for one is skipped, not the whole folder.
-                val name = f.fileName.toString().takeIf { MapBackup.REGION_FILE.matches(it) } ?: return@mapNotNull null
-                val (x, z) = com.skystormer.skysmapexposer.Backups.regionOf(name) ?: return@mapNotNull null
-                chunkKey(x, z) to java.nio.file.Files.getLastModifiedTime(f).toMillis()
-            }.toMap()
-        }
+        com.skystormer.skysmapexposer.Backups.regionFilesIn(folder, MapBackup.REGION_FILE)
+            .associate { (region, f) -> chunkKey(region.first, region.second) to java.nio.file.Files.getLastModifiedTime(f).toMillis() }
     } catch (e: Exception) {
         null
     }

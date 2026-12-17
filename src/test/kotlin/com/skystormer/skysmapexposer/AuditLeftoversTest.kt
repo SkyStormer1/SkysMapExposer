@@ -4,10 +4,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.net.URI
 import java.nio.ByteBuffer
 
-/** The 1.11 audit's leftovers: tile index rounding, live events beyond the cap. */
+/** The 1.11 audit's leftovers: tile index rounding, live events beyond the cap, and code both maps now share. */
 class AuditLeftoversTest {
 
     @Test
@@ -43,5 +46,52 @@ class AuditLeftoversTest {
         // Told to the client thread, which then checks again what is on screen ([BlueMapLiveTiles.missed]).
         assertTrue(stream.overflowed)
         stream.close()
+    }
+
+    @Test
+    fun `when BlueMap covers your map is one rule for both maps`() {
+        val dates = CoverDates(coverBefore = 1000, staleMinutes = 60, now = 5000)
+        assertTrue(dates.covers(seen = 999, blueMapMinute = 0), "before the cover date")
+        assertTrue(dates.covers(seen = 0, blueMapMinute = 0), "never seen, with a cover date")
+        assertTrue(dates.covers(seen = 2000, blueMapMinute = 2001), "out of date and BlueMap newer")
+        assertFalse(dates.covers(seen = 2000, blueMapMinute = 2000), "BlueMap no newer")
+        assertFalse(dates.covers(seen = 4950, blueMapMinute = 4999), "seen within the hour")
+        val noDate = CoverDates(coverBefore = 0, staleMinutes = 60, now = 5000)
+        assertFalse(noDate.covers(seen = 0, blueMapMinute = 4999), "never seen and no cover date counts as current")
+    }
+
+    @Test
+    fun `a region's first copy is made once, by whichever map writes first`(@TempDir folder: Path) {
+        val map = Files.createDirectories(folder.resolve("map"))
+        val copies = folder.resolve("copies")
+        Files.writeString(map.resolve("0_0.zip"), "before")
+        Backups.copyAsideOnce(map, copies, "0_0.zip")
+        Files.writeString(map.resolve("0_0.zip"), "after")
+        Backups.copyAsideOnce(map, copies, "0_0.zip")
+        assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
+        // No file yet: noted as absent, and that note counts as the first copy.
+        Backups.copyAsideOnce(map, copies, "1_0.zip")
+        assertTrue(Backups.hasFirstCopy(copies, "1_0.zip"))
+        Files.writeString(map.resolve("1_0.zip"), "new")
+        Backups.copyAsideOnce(map, copies, "1_0.zip")
+        assertFalse(Files.exists(copies.resolve("1_0.zip")))
+    }
+
+    @Test
+    fun `region files are read alike everywhere, skipping names too long to be one`(@TempDir folder: Path) {
+        for (name in listOf("0_-2.zip", "3,4.png", "99999999999_0.zip", "c.1.2.jmc", "notes.txt")) Files.writeString(folder.resolve(name), "")
+        assertEquals(setOf(0 to -2, 3 to 4), Backups.regionFilesIn(folder).map { it.first }.toSet())
+        assertEquals(setOf(0 to -2), Backups.regionFilesIn(folder, com.skystormer.skysmapexposer.xaero.MapBackup.REGION_FILE).map { it.first }.toSet())
+        assertEquals(setOf(1 to 2), SharedTerrain.regionFiles(folder, Regex("""c\.(-?\d+)\.(-?\d+)\.jmc""")))
+        assertTrue(Backups.regionFilesIn(folder.resolve("missing")).isEmpty())
+    }
+
+    @Test
+    fun `tile sums`() {
+        val layout = BlueMap.MapLayout(tileSize = 500, lodFactor = 5, lodCount = 3)
+        assertEquals(25, layout.coarsestRatio)
+        assertEquals(-1..1, layout.tilesUnder(-0.5, 999.9))
+        assertEquals(TileStore.Key("world", 3, -1, 0), TileIndex.coarsestKey(layout, "world", -1, 24))
+        assertEquals(TileStore.Key("world", 3, 1, -1), TileIndex.coarsestKey(layout, "world", 25, -25))
     }
 }

@@ -263,11 +263,7 @@ object AwayWriter {
             // Copies: the first ever, kept; and this write's, put back if anything goes wrong.
             Files.createDirectories(job.copies)
             val had = Files.exists(job.file)
-            val first = job.copies.resolve(name)
-            val absent = job.copies.resolve("$name$ABSENT")
-            if (!Files.exists(first) && !Files.exists(absent)) {
-                if (had) SafeFiles.copy(job.file, first) else Files.write(absent, ByteArray(0))
-            }
+            Backups.copyAsideOnce(job.file.parent, job.copies, name)
             if (had) SafeFiles.copy(job.file, before) else Files.deleteIfExists(before)
 
             // Xaero's reader: the region as your map has it.
@@ -358,7 +354,7 @@ object AwayWriter {
         val world = processor.mapWorld ?: return "no map"
         if (world.currentDimension === region.dim) return "here"
         val copy = job.copies.resolve(MapBackup.regionFile(region.regionX, region.regionZ))
-        if (!Files.exists(copy)) return if (Files.exists(job.copies.resolve(copy.fileName.toString() + ABSENT))) "no copy: the region had no file" else "no copy"
+        if (!Files.exists(copy)) return if (Files.exists(job.copies.resolve(copy.fileName.toString() + Backups.ABSENT))) "no copy: the region had no file" else "no copy"
         synchronized(region) {
             val state = region.loadState.toInt()
             if ((state != UNLOADED && state != CLEARED) || region.isBeingWritten || region.isResaving) return "busy"
@@ -504,5 +500,4 @@ object AwayWriter {
     private val stuck: MutableSet<Path> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private const val COPIES = "friends-chunks-copies"
-    private const val ABSENT = ".absent"
 }

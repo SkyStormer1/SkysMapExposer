@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.CoverDates
 import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
@@ -7,7 +8,6 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.FramePacer
 import com.skystormer.skysmapexposer.Log
@@ -28,7 +28,6 @@ import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Sources
 import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Job
 import java.util.BitSet
 import java.util.concurrent.Executors
-import kotlin.math.floor
 
 /**
  * BlueMap's terrain on JourneyMap's full-screen map and minimap: pictures over squares of the
@@ -220,8 +219,7 @@ internal object JourneyMapTerrain {
 
         val seaFloor = Config.seaFloorHires && !SeaFloor.hasCeiling(dimension)
         val refresh = session.tiles.visibleRefresh(fullscreen, map) {
-            (floor(minX / layout.tileSize).toInt()..floor(maxX / layout.tileSize).toInt()) to
-                (floor(minZ / layout.tileSize).toInt()..floor(maxZ / layout.tileSize).toInt())
+            layout.tilesUnder(minX, maxX) to layout.tilesUnder(minZ, maxZ)
         }
         val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), seaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
             centreX, centreZ, refresh, Config.preferBlueMapTerrain)
@@ -303,9 +301,8 @@ internal object JourneyMapTerrain {
                 when (pass.index.says(tileX, tileZ)) {
                     null -> { complete = false; continue }
                     false -> {
-                        val ratio = layout.tileBlocks(layout.lodCount) / size
-                        val coarseKey = TileStore.Key(pass.map, layout.lodCount, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
-                        if (session.tiles.isRevalidating(coarseKey, pass.refresh?.cutoff(coarseKey, ratio) ?: 0)) complete = false
+                        val coarseKey = TileIndex.coarsestKey(layout, pass.map, tileX, tileZ)
+                        if (session.tiles.isRevalidating(coarseKey, pass.refresh?.cutoff(coarseKey, layout.coarsestRatio) ?: 0)) complete = false
                         continue
                     }
                     true -> {}
@@ -364,8 +361,7 @@ internal object JourneyMapTerrain {
         held.decidedAt = now
 
         val job = Job(
-            square, sources, size, scale, regions, seens,
-            session.server.coverBefore[square.dimension]?.let(Clock::minutesOf) ?: 0, Config.staleMinutes, Clock.nowMinutes(),
+            square, sources, size, scale, regions, seens, CoverDates.of(session, square.dimension),
             pass.preferBlueMap, held.made.takeIf { held.picture != null }, generation,
         )
         building[square] = job

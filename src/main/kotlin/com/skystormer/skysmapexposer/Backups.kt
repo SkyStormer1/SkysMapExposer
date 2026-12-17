@@ -108,8 +108,8 @@ object Backups {
         ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor))?.resolve("backups")
 
     /** The region a map's file name is for — Xaero's `0_-2.zip` or JourneyMap's `0,-2.png` — or null if it is not one. */
-    fun regionOf(fileName: String): Pair<Int, Int>? {
-        val match = REGION.matchEntire(fileName) ?: return null
+    fun regionOf(fileName: String, pattern: Regex = REGION): Pair<Int, Int>? {
+        val match = pattern.matchEntire(fileName) ?: return null
         val x = match.groupValues[1].toIntOrNull() ?: return null
         val z = match.groupValues[2].toIntOrNull() ?: return null
         return x to z
@@ -117,10 +117,19 @@ object Backups {
 
     private val REGION = Regex("""(-?\d{1,8})[_,](-?\d{1,8})\.(?:zip|png)""")
 
+    /**
+     * The files in [folder] whose names [pattern] reads as a region (x and z its first two groups),
+     * each with its region: for both maps' regions, shared map files and JourneyMap's chunk cache.
+     * A name with a number too long to be one is skipped, never the whole folder. Throws if the
+     * folder cannot be listed.
+     */
+    fun regionFilesIn(folder: Path, pattern: Regex = REGION): List<Pair<Pair<Int, Int>, Path>> =
+        if (Files.notExists(folder)) emptyList()
+        else Files.list(folder).use { files -> files.toList().mapNotNull { f -> regionOf(f.fileName.toString(), pattern)?.let { it to f } } }
+
     /** The map's regions with a file in [folder]. */
     fun regionsIn(folder: Path): List<Pair<Int, Int>> = try {
-        if (Files.notExists(folder)) emptyList()
-        else Files.list(folder).use { files -> files.toList().filter(Files::isRegularFile).mapNotNull { regionOf(it.fileName.toString()) } }
+        regionFilesIn(folder).filter { Files.isRegularFile(it.second) }.map { it.first }
     } catch (e: Exception) {
         Log.error("Could not list the map's regions in $folder", e)
         emptyList()
@@ -228,9 +237,12 @@ object Backups {
 
     /** [copyAside], unless [into] already holds [region] or its absent note: the first copy is the region as it was before any of this. */
     fun copyAsideOnce(from: Path, into: Path, region: String) {
-        if (Files.exists(into.resolve(region)) || Files.exists(into.resolve("$region$ABSENT"))) return
-        copyAside(from, into, region)
+        if (!hasFirstCopy(into, region)) copyAside(from, into, region)
     }
+
+    /** Whether [into] already holds the first copy of [region], or its note that there was no file: never made again. */
+    fun hasFirstCopy(into: Path, region: String): Boolean =
+        Files.exists(into.resolve(region)) || Files.exists(into.resolve("$region$ABSENT"))
 
     /** Why nothing may be written into a map while a restore or a whole-map copy holds it; null if neither does. */
     fun busyReason(): String? = when {

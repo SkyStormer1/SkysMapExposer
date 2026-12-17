@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.CoverDates
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.TileStore
 import java.util.BitSet
@@ -46,7 +47,7 @@ internal object TerrainPicture {
         val regions: Array<BitSet>,
         /** When you last saw each chunk, for the regions JourneyMap shows anything of; null for the rest. */
         val seen: Array<IntArray?>,
-        val coverBefore: Int, val staleMinutes: Int, val nowMinute: Int, val preferBlueMap: Boolean,
+        val dates: CoverDates, val preferBlueMap: Boolean,
         /** The square's picture now, if any: a picture the same as it is not built again. */
         val old: Made?,
         val generation: Int,
@@ -92,9 +93,8 @@ internal object TerrainPicture {
             // A blurry stand-in only where JourneyMap shows nothing.
             if (sources.standIn[slot]) continue
             val seen = job.seen[regionZ * group + regionX]?.get(inRegion) ?: 0
-            if (job.coverBefore != 0 && seen < job.coverBefore) { wanted.set(index); continue }
             // JourneyMap keeps no dates of its own, so ground never seen since the mod was installed counts as current.
-            if (seen != 0 && job.nowMinute - seen >= job.staleMinutes && tile.contentMinute > seen) wanted.set(index)
+            if (job.dates.covers(seen, tile.contentMinute)) wanted.set(index)
         }
         return wanted
     }

@@ -18,10 +18,14 @@ object TileIndex {
     private fun over(
         tiles: TileStore, layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int, refresh: TileStore.VisibleRefresh?,
     ): TileStore.Tile {
-        val lod = layout.lodCount
-        val ratio = layout.tileBlocks(lod) / layout.tileSize
-        val key = TileStore.Key(mapId, lod, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
-        return tiles.get(key, layout.blocksPerPixel(lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, ratio) ?: 0)
+        val key = coarsestKey(layout, mapId, tileX, tileZ)
+        return tiles.get(key, layout.blocksPerPixel(key.lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, layout.coarsestRatio) ?: 0)
+    }
+
+    /** The key of the coarsest tile over the finest tile ([tileX], [tileZ]). */
+    fun coarsestKey(layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int): TileStore.Key {
+        val ratio = layout.coarsestRatio
+        return TileStore.Key(mapId, layout.lodCount, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
     }
 
     /**
@@ -33,7 +37,7 @@ object TileIndex {
         private val tiles: TileStore, private val layout: BlueMap.MapLayout, private val mapId: String,
         private val refresh: TileStore.VisibleRefresh?,
     ) {
-        private val ratio = layout.tileBlocks(layout.lodCount) / layout.tileSize
+        private val ratio = layout.coarsestRatio
         private val looked = HashMap<Long, TileStore.Tile>()
 
         private fun pixelsUnder(local: Int) = pixelsUnder(local, layout.tileSize, ratio)
