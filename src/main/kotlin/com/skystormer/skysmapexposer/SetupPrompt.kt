@@ -4,15 +4,26 @@ import com.skystormer.skysmapexposer.gui.SettingsScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
 import net.minecraft.network.chat.Component
+import java.net.InetSocketAddress
 import java.util.UUID
 
 /**
- * Offers to link a detected BlueMap after joining an unconfigured server. Both chat buttons
- * refer to this visit's offer, so an old chat line cannot change the current server's settings.
+ * On joining a server that is not set up, one line in chat, once a game for each server: Map
+ * Exposer has nothing to show there until its BlueMap is added, with three buttons.
+ *
+ * - **[Find it]** looks for the server's BlueMap ([BlueMapDiscovery]); nothing is asked of any
+ *   address before it is pressed. If one is found, **[Connect]** saves it, maps and all.
+ * - **[Set up]** opens the settings on a new entry for the server.
+ * - **[Not this server]** stops the line for that server for good ([Config.setupDeclined]).
+ *
+ * Not in single player, which rarely has a BlueMap, nor once the server is linked or declined, nor
+ * with the setting off ([Config.setupPrompt]). The buttons belong to this visit, so an old chat
+ * line cannot change another server's settings.
  */
 object SetupPrompt {
 
     private val told = HashSet<String>()
+
     private class Visit(val address: String) {
         val token: String = UUID.randomUUID().toString()
         var worker: Thread? = null
@@ -24,24 +35,47 @@ object SetupPrompt {
     fun joined(address: String?) {
         left()
         if (!Config.setupPrompt || address == null || address == "singleplayer" || Config.serverFor(address) != null) return
-        if (Config.normalise(address) in Config.setupDeclined) return
-        val client = Minecraft.getInstance()
+        val key = Config.normalise(address)
+        if (key in Config.setupDeclined || !told.add(key)) return
         val thisVisit = Visit(address)
         visit = thisVisit
-        thisVisit.worker = background("SkysMapExposer discover BlueMap") {
-            val found = BlueMapDiscovery.find(address)
-            client.execute {
-                if (visit !== thisVisit || !canOffer(address)) return@execute
-                thisVisit.worker = null
-                thisVisit.found = found
-                if (found != null) offer(thisVisit, found) else offerManualSetup(thisVisit)
-            }
-        }
+        Minecraft.getInstance().player?.sendSystemMessage(
+            Component.translatable("skysmapexposer.chat.setup_prompt", address)
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.find_bluemap"), "/mapexposer setup find ${thisVisit.token}", Ui.text("skysmapexposer.chat.find_bluemap_tip", address)))
+                .append(Component.literal(" "))
+                .append(setUpButton(address))
+                .append(Component.literal(" "))
+                .append(declineButton(thisVisit)),
+        )
     }
 
     fun left() {
         visit?.worker?.interrupt()
         visit = null
+    }
+
+    /** `/mapexposer setup find`: looks for this server's BlueMap off the client thread, then says what it found. */
+    fun find(token: String): String {
+        val thisVisit = visit?.takeIf { it.token == token && canOffer(it.address) } ?: return Ui.text("skysmapexposer.chat.setup_expired")
+        if (thisVisit.worker != null) return Ui.text("skysmapexposer.chat.already_looking")
+        val client = Minecraft.getInstance()
+        val address = thisVisit.address
+        val host = BlueMapDiscovery.hostOf(address) ?: return Ui.text("skysmapexposer.chat.no_bluemap_found", address)
+        // The port the game is really on: an SRV record can point somewhere other than the address typed.
+        val port = (client.connection?.connection?.remoteAddress as? InetSocketAddress)?.port ?: BlueMapDiscovery.portOf(address)
+        val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
+        val where = BlueMapDiscovery.Where(host, port, links)
+        thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
+            // A server on this computer or a home network may have its BlueMap there too; any other may not point there.
+            val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(where), allowPrivate = BlueMapDiscovery.isPrivate(host))
+            client.execute {
+                if (visit !== thisVisit || !canOffer(address)) return@execute
+                thisVisit.worker = null
+                thisVisit.found = found
+                if (found != null) offer(thisVisit, found) else notFound(thisVisit)
+            }
+        }
+        return Ui.text("skysmapexposer.chat.looking_for_bluemap", address)
     }
 
     private fun canOffer(address: String): Boolean {
@@ -52,26 +86,27 @@ object SetupPrompt {
 
     private fun offer(visit: Visit, found: BlueMapDiscovery.Found) {
         Minecraft.getInstance().player?.sendSystemMessage(
-            Component.translatable("skysmapexposer.chat.bluemap_found", found.url.rawAuthority)
+            Component.translatable("skysmapexposer.chat.bluemap_found", found.url.toString())
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.link_bluemap"), "/mapexposer setup link ${visit.token}", Ui.text("skysmapexposer.chat.link_bluemap_tip")))
                 .append(Component.literal(" "))
-                .append(declineButton(visit))
+                .append(declineButton(visit)),
         )
     }
+
+    private fun notFound(visit: Visit) {
+        Minecraft.getInstance().player?.sendSystemMessage(
+            Component.translatable("skysmapexposer.chat.no_bluemap_found", visit.address)
+                .append(setUpButton(visit.address))
+                .append(Component.literal(" "))
+                .append(declineButton(visit)),
+        )
+    }
+
+    private fun setUpButton(address: String): Component =
+        ChatButton.of(Ui.text("skysmapexposer.chat.set_up"), "/mapexposer setup", Ui.text("skysmapexposer.chat.opens_settings_on_new", address))
 
     private fun declineButton(visit: Visit): Component =
         ChatButton.of(Ui.text("skysmapexposer.chat.not_this_server"), "/mapexposer setup off ${visit.token}", Ui.text("skysmapexposer.chat.stops_this_line_for", visit.address))
-
-    private fun offerManualSetup(visit: Visit) {
-        val address = visit.address
-        if (!told.add(Config.normalise(address))) return
-        Minecraft.getInstance().player?.sendSystemMessage(
-            Component.translatable("skysmapexposer.chat.setup_prompt", address)
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.set_up"), "/mapexposer setup", Ui.text("skysmapexposer.chat.opens_settings_on_new", address)))
-                .append(Component.literal(" "))
-                .append(declineButton(visit))
-        )
-    }
 
     fun link(token: String): String {
         val offer = visit?.takeIf { it.token == token && canOffer(it.address) }
@@ -84,7 +119,7 @@ object SetupPrompt {
         }
         left()
         Session.start(offer.address)
-        return Ui.text("skysmapexposer.chat.bluemap_linked", found.url.rawAuthority, found.maps.size)
+        return Ui.text("skysmapexposer.chat.bluemap_linked", found.url.toString(), found.maps.size)
     }
 
     /** `/mapexposer setup`: the settings, which open on a new entry for a server not yet in them. */

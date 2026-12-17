@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.net.URI
@@ -13,13 +14,41 @@ import java.util.concurrent.atomic.AtomicInteger
 class BlueMapDiscoveryTest {
 
     @Test
-    fun `only the configured web ports on the Minecraft host are checked`() {
-        val addresses = BlueMapDiscovery.candidates(" [2001:db8::1]:25595 ")
-        assertEquals(listOf(8100, 25566, 25567, 443, 80, 8080, 8123), addresses.map(URI::getPort))
-        assertEquals(listOf("[2001:db8::1]"), addresses.map(URI::getHost).distinct())
-        assertEquals("https", addresses.single { it.port == 443 }.scheme)
-        assertEquals("play.example.com", BlueMapDiscovery.candidates("play.example.com:25595").first().host)
-        assertEquals(emptyList<URI>(), BlueMapDiscovery.candidates("http://play.example.com/path"))
+    fun `server links first, then ports next to the game port, then map names, then the usual ports`() {
+        val where = BlueMapDiscovery.Where(
+            "mc.example.com", 25464,
+            listOf(URI("https://maps.example.net/world"), URI("ftp://nope.example.com/"), URI("https://user@sneaky.example.com/")),
+        )
+        val urls = BlueMapDiscovery.candidates(where).map(URI::toString)
+        assertEquals("https://maps.example.net/world/", urls[0])
+        assertEquals("https://maps.example.net/", urls[1])
+        assertEquals((1..5).flatMap { listOf("http://mc.example.com:${25464 + it}/", "http://mc.example.com:${25464 - it}/") }, urls.subList(2, 12))
+        assertEquals("https://map.example.com/", urls[12])
+        assertTrue("https://bluemap.mc.example.com/" in urls)
+        assertTrue("https://example.com/map/" in urls)
+        assertEquals(listOf("http://mc.example.com:8100/", "http://mc.example.com:8123/"), urls.takeLast(2))
+        assertTrue(urls.none { "nope" in it || "sneaky" in it })
+        assertEquals(urls.distinct(), urls)
+    }
+
+    @Test
+    fun `an address with no name gets no map names, and an IPv6 one stays bracketed`() {
+        val urls = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("[2001:db8::1]", 25565)).map(URI::toString)
+        assertEquals(12, urls.size)
+        assertTrue(urls.all { it.startsWith("http://[2001:db8::1]:") })
+        assertEquals(25595, BlueMapDiscovery.portOf("play.example.com:25595"))
+        assertEquals(25565, BlueMapDiscovery.portOf("play.example.com"))
+    }
+
+    @Test
+    fun `addresses on this computer are only asked when the game server is there too`() = serve { server, base ->
+        for ((id, title) in listOf("world" to "World")) {
+            server.serve("/maps/$id/settings.json", """{"name":"$title","lowres":{"tileSize":[32,32],"lodFactor":4,"lodCount":3}}""")
+        }
+        server.serve("/settings.json", """{"maps":["world"]}""")
+        assertTrue(BlueMapDiscovery.isPrivate("127.0.0.1"))
+        assertNull(BlueMapDiscovery.find(listOf(base), allowPrivate = false))
+        assertEquals(base, BlueMapDiscovery.find(listOf(base), allowPrivate = true)?.url)
     }
 
     @Test
