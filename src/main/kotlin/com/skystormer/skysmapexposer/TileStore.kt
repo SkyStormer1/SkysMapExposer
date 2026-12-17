@@ -188,15 +188,12 @@ class TileStore(
     val busy = AtomicInteger()
 
     private val forced = AtomicInteger()
-    private val invalidationCounter = AtomicLong()
-    val invalidationCount: Long get() = invalidationCounter.get()
     private val invalidated = lruMap<Key, Invalidation>(MAX_INVALIDATED)
     private data class Invalidation(val retryAt: Long = 0)
 
     /** An event is remembered until this tile is next needed; repeated events replace the one mark. */
     fun invalidate(key: Key) {
         synchronized(invalidated) { invalidated[key] = Invalidation() }
-        invalidationCounter.incrementAndGet()
     }
 
     private fun invalidation(key: Key): Invalidation? = synchronized(invalidated) { invalidated[key] }

@@ -61,13 +61,16 @@ object SetupPrompt {
         val client = Minecraft.getInstance()
         val address = thisVisit.address
         val host = BlueMapDiscovery.hostOf(address) ?: return Ui.text("skysmapexposer.chat.no_bluemap_found", address)
-        // The port the game is really on: an SRV record can point somewhere other than the address typed.
-        val port = (client.connection?.connection?.remoteAddress as? InetSocketAddress)?.port ?: BlueMapDiscovery.portOf(address)
+        // Where the game is really connected: an SRV record can point somewhere other than the address typed.
+        val remote = client.connection?.connection?.remoteAddress as? InetSocketAddress
+        val port = remote?.port ?: BlueMapDiscovery.portOf(address)
+        // Only a server on this computer or a home network may have its BlueMap there too, judged by
+        // the address the game is on: a name that cannot be looked up (SRV only) is not let through.
+        val serverIsPrivate = remote?.address?.let(BlueMapDiscovery::isPrivate) == true
         val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
         val where = BlueMapDiscovery.Where(host, port, links)
         thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
-            // A server on this computer or a home network may have its BlueMap there too; any other may not point there.
-            val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(where), allowPrivate = BlueMapDiscovery.isPrivate(host))
+            val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(where), allowPrivate = serverIsPrivate)
             client.execute {
                 if (visit !== thisVisit || !canOffer(address)) return@execute
                 thisVisit.worker = null

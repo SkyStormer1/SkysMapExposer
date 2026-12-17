@@ -86,7 +86,6 @@ internal object JourneyMapTerrain {
         var checkedAt = 0L
         var decidedAt = 0L
         var refreshBefore = 0L
-        var invalidations = 0L
         var preferBlueMap = false
         var complete = false
         /** Built or kept off the map: a square of the next zoom out made ahead, or one zoomed away from. */
@@ -225,7 +224,7 @@ internal object JourneyMapTerrain {
                 (floor(minZ / layout.tileSize).toInt()..floor(maxZ / layout.tileSize).toInt())
         }
         val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), seaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
-            centreX, centreZ, refresh, session.tiles.invalidationCount, Config.preferBlueMapTerrain)
+            centreX, centreZ, refresh, Config.preferBlueMapTerrain)
 
         // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames.
         val started = System.nanoTime()
@@ -237,7 +236,7 @@ internal object JourneyMapTerrain {
                 (square.z * group until (square.z + 1) * group).any { rz -> isNear(rx, rz) }
             }
             val due = held == null || held.scale != scale || held.refreshBefore != (refresh?.before ?: 0L) ||
-                held.invalidations != pass.invalidations || held.preferBlueMap != pass.preferBlueMap ||
+                held.preferBlueMap != pass.preferBlueMap ||
                 (!held.complete && now - held.checkedAt > INCOMPLETE_MS) ||
                 now - held.checkedAt > (if (nearYou) RECHECK_MS else HELD_RECHECK_MS) ||
                 now - held.decidedAt > (if (nearYou) RECHECK_MS else FAR_RECHECK_MS)
@@ -265,7 +264,7 @@ internal object JourneyMapTerrain {
         val holding: Map<Long, RegionImageSet>, val mapType: MapType?, val seaFloor: Boolean, val now: Long,
         val isNear: (Int, Int) -> Boolean,
         val minX: Double, val maxX: Double, val minZ: Double, val maxZ: Double, val centreX: Double, val centreZ: Double,
-        val refresh: TileStore.VisibleRefresh?, val invalidations: Long, val preferBlueMap: Boolean,
+        val refresh: TileStore.VisibleRefresh?, val preferBlueMap: Boolean,
     ) {
         /** Over many tiles, BlueMap's index says which have anything before any is asked for ([TileIndex]). */
         val useIndex = layout.lodCount > 1 && ((maxX - minX) / layout.tileSize + 1) * ((maxZ - minZ) / layout.tileSize + 1) > TileIndex.ABOVE
@@ -283,7 +282,6 @@ internal object JourneyMapTerrain {
         val now = pass.now
         held.checkedAt = now
         held.refreshBefore = pass.refresh?.before ?: 0L
-        held.invalidations = pass.invalidations
         held.preferBlueMap = pass.preferBlueMap
         var complete = true
         var fingerprint = scale.toLong()

@@ -178,7 +178,7 @@
   "skysmapexposer.settings.cave_notice": "Cave mode notice",
   "skysmapexposer.settings.cave_notice_tip": "Once a visit, after you close the full-screen map, chat says why BlueMap's terrain was missing while the map showed caves, with a button to show the surface.",
   "skysmapexposer.settings.progress_lines": "Progress above the hotbar",
-  "skysmapexposer.settings.progress_lines_tip": "Downloads and clears say how they are going above the hotbar while the map is closed.",
+  "skysmapexposer.settings.progress_lines_tip": "Downloads and clears say how they are going above the hotbar while the map is closed.",
   "skysmapexposer.settings.update_check": "Tell me about updates",
   "skysmapexposer.settings.update_check_tip": "Once each time the game starts, asks GitHub whether a newer Map Exposer is out, and says so in chat with a link. Nothing is downloaded. Applies from the next start.",
   "skysmapexposer.settings.setup_prompt": "Ask to set up servers",

@@ -133,12 +133,14 @@ internal object BlueMapDiscovery {
     fun isPrivate(host: String?): Boolean {
         if (host.isNullOrBlank()) return true
         val addresses = runCatching { InetAddress.getAllByName(host.removePrefix("[").removeSuffix("]")) }.getOrNull() ?: return true
-        return addresses.any { address ->
-            address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress || address.isAnyLocalAddress ||
-                // IPv6 unique local addresses, fc00::/7, which Java does not count as site local.
-                (address is Inet6Address && (address.address[0].toInt() and 0xFE) == 0xFC)
-        }
+        return addresses.any(::isPrivate)
     }
+
+    /** Whether [address] is this computer or on a private network. */
+    fun isPrivate(address: InetAddress): Boolean =
+        address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress || address.isAnyLocalAddress ||
+            // IPv6 unique local addresses, fc00::/7, which Java does not count as site local.
+            (address is Inet6Address && (address.address[0].toInt() and 0xFE) == 0xFC)
 
     private fun isIpLiteral(host: String): Boolean = ':' in host || host.all { it.isDigit() || it == '.' }
 

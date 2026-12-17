@@ -64,8 +64,12 @@ jobs:
 
           release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
             jq -sc --arg tag "$tag" 'first(.[][] | select(.tag_name == $tag)) // empty')
+          # A beta or other pre-release tag (v1.11.0-beta.1) is marked as one, so GitHub's "latest
+          # release", which the update check reads, stays the last full release.
+          prerelease=()
+          if [[ "$version" == *-* ]]; then prerelease=(--prerelease); fi
           if [[ -z "$release" ]]; then
-            gh release create "$tag" "${jars[@]}" --verify-tag --draft \
+            gh release create "$tag" "${jars[@]}" --verify-tag --draft "${prerelease[@]}" \
               --title "Sky's Map Exposer $version" --generate-notes
           elif jq -e '.draft' <<< "$release" >/dev/null; then
             for jar in "${jars[@]}"; do
