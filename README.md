@@ -359,10 +359,8 @@ map and in the action bar.
 **Standard** uses BlueMap's flat pictures. **Detailed** also reads its 3D tiles for surface colours,
 lighting, and details such as water depth where the map format can show them. The 3D tiles use more
 bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
-be read, the download uses Standard and says so when it finishes. **Standard, then Detailed**
-downloads Standard first, so the map is there quickly, then goes over the same area again in
-Detailed. When only filling unexplored chunks, the second pass rewrites just the chunks the first one
-filled. Each pass can be undone on its own.
+be read, the download uses Standard and says so when it finishes. The quality only changes what is
+written into your map: BlueMap's terrain shown under unexplored areas always uses its flat pictures.
 
 **What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws

@@ -44,7 +44,7 @@ object DownloadOffer {
 
     private fun everythingTip(key: String): String {
         val text = Ui.text(key)
-        return if (Config.downloadQuality != Config.DownloadQuality.STANDARD) Ui.text("skysmapexposer.chat.download_detailed_full_tip", text) else text
+        return if (Config.downloadQuality == Config.DownloadQuality.DETAILED) Ui.text("skysmapexposer.chat.download_detailed_full_tip", text) else text
     }
 
     /**

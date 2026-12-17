@@ -8,7 +8,6 @@ import com.skystormer.skysmapexposer.MapAge
 import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.packXZ
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -106,8 +105,6 @@ object XaeroWriter {
         var replacedChunks = 0
         var partialSkipped = 0
         var cleared = 0
-        /** Where it is kept, every chunk written (packed x, z), for a Detailed pass to write over; null to keep none. */
-        var wrote: MutableSet<Long>? = null
 
         fun add(other: Tally) {
             written += other.written
@@ -327,7 +324,6 @@ object XaeroWriter {
                 }
                 if (!changed && mapped) continue
                 if (loaded) tally.replacedChunks++ else tally.newChunks++
-                tally.wrote?.add(packXZ(chunkX, chunkZ))
                 tile.worldInterpretationVersion = 1
                 if (!mapped) tile.setWrittenCave(SURFACE, 0)
                 tileChunk.setTile(tileX, tileZ, tile, processor.blockStateShortShapeCache, processor)
