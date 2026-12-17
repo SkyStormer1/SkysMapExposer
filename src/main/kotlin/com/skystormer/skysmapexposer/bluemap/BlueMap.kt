@@ -52,6 +52,8 @@ class BlueMap(
     private val replyDeadlineMs: Long = REPLY_DEADLINE_MS,
     private val bodyLimit: Int = MAX_BODY,
     private val followRedirects: Boolean = true,
+    /** If not null, the [System.nanoTime] every reply must have come by, however long [replyDeadlineMs] would allow. */
+    private val doneByNanos: Long? = null,
 ) : AutoCloseable {
 
     /** The web address cleaned as the settings screen cleans it ([SettingsCheck.blueMapAddress]), with exactly one trailing slash. */
@@ -521,7 +523,8 @@ class BlueMap(
         inFlight.add(reply)
         try {
             if (closed) reply.cancel(true)
-            return reply.get(replyDeadlineMs, TimeUnit.MILLISECONDS)
+            val left = doneByNanos?.let { TimeUnit.NANOSECONDS.toMillis(it - System.nanoTime()).coerceAtLeast(0L) }
+            return reply.get(if (left == null) replyDeadlineMs else minOf(replyDeadlineMs, left), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             reply.cancel(true)
             throw IOException(Ui.text("skysmapexposer.bluemap.stopped_answering"), e)

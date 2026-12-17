@@ -154,9 +154,10 @@ internal object BlueMapDiscovery {
     fun listsPlayer(found: Found, uuid: java.util.UUID, deadlineMs: Long = LIST_DEADLINE_MS): Boolean? {
         val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs)
         var shared = false
-        BlueMap(found.url.toString(), replyDeadlineMs = 1_500, bodyLimit = 256 * 1024, followRedirects = false).use { blueMap ->
+        // Each reply too, settings.json included, must come by then: a slow one is cut off there.
+        BlueMap(found.url.toString(), replyDeadlineMs = 1_500, bodyLimit = 256 * 1024, followRedirects = false, doneByNanos = until).use { blueMap ->
             for (map in found.maps.values.distinct()) {
-                if (Thread.currentThread().isInterrupted || System.nanoTime() - until > 0) return null
+                if (Thread.currentThread().isInterrupted || System.nanoTime() - until >= 0) return null
                 val players = runCatching { blueMap.players(map) }.getOrNull() ?: continue
                 shared = true
                 if (listsUuid(players, uuid)) return true
