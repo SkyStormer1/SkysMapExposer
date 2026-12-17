@@ -24,6 +24,14 @@ object PlayerMotion {
         var lasting = 1L
         var sampledAt = now
         var usedAt = now
+        /**
+         * BlueMap's position for the player while the game had them loaded: older than the game's,
+         * so the head stays where the game last had it until BlueMap gives a new one, rather than
+         * gliding back to it.
+         */
+        var staleX = Double.NaN
+        var staleY = Double.NaN
+        var staleZ = Double.NaN
     }
 
     private val glides = HashMap<UUID, Glide>()
@@ -34,6 +42,8 @@ object PlayerMotion {
         val now = System.nanoTime()
         prune(now)
         val glide = glides.getOrPut(player.uuid) { Glide(player.x, player.y, player.z, now) }
+        // Not drawn for a while (the map was closed): from where they are now, not a long glide from then.
+        if (now - glide.usedAt > MAX_GLIDE_NS) glide.snapTo(player.x, player.y, player.z, now)
         glide.usedAt = now
         loaded(player.uuid, dimension)?.let { entity ->
             val at = entity.getPosition(partialTicks)
@@ -46,8 +56,14 @@ object PlayerMotion {
             glide.toZ = at.z
             glide.startedAt = now
             glide.lasting = 1L
+            glide.sampledAt = now
+            glide.staleX = player.x
+            glide.staleY = player.y
+            glide.staleZ = player.z
             return doubleArrayOf(at.x, at.y, at.z)
         }
+        if (player.x == glide.staleX && player.y == glide.staleY && player.z == glide.staleZ) return shownAt(glide, now)
+        glide.staleX = Double.NaN
         if (player.x != glide.toX || player.y != glide.toY || player.z != glide.toZ) {
             val shown = shownAt(glide, now)
             val dx = player.x - shown[0]
@@ -64,6 +80,15 @@ object PlayerMotion {
             glide.sampledAt = now
         }
         return shownAt(glide, now)
+    }
+
+    private fun Glide.snapTo(x: Double, y: Double, z: Double, now: Long) {
+        fromX = x; fromY = y; fromZ = z
+        toX = x; toY = y; toZ = z
+        startedAt = now
+        lasting = 1L
+        sampledAt = now
+        staleX = Double.NaN
     }
 
     private fun shownAt(glide: Glide, now: Long): DoubleArray {

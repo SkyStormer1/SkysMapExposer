@@ -2,7 +2,7 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## 1.11.0 (unreleased)
+## 1.11.0
 
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
@@ -48,6 +48,12 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
 - A German translation of the setup line, the update notice and the minimap players setting.
 - GitHub builds pin each action to an exact version, and tagged releases are drafted for review.
+- A tile that BlueMap updates live no longer blinks on Xaero's maps: the old picture stays until the new one is ready to draw.
+- Live updates download a tile again at most once in 10 seconds, and start at most 8 downloads a second, so a busy area doesn't send a stream of requests to the server.
+- Detailed downloads that hit 3 failures in a row use Standard for 30 seconds, then try again (waiting longer each time, up to 5 minutes), rather than staying on Standard for the rest of the download.
+- Detailed downloads count only water as water again: a modded block with "water" in its name (such as a water wheel) is land.
+- Find it only looks for `map.` and `bluemap.` beside the server's own name when that name looks like a server on its owner's domain (`mc.`, `play.`, `smp.` and the like). A server on a host's address (`myserver.somehost.net`) no longer has the host's own website asked.
+- The update notice isn't shown if Tell me about updates was turned off after the game started, or if the new version has no jar for your Minecraft version.
 
 **Fixed**
 - A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.

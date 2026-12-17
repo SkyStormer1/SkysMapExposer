@@ -109,7 +109,7 @@ internal object HiresSurface {
             val blockLight = tile.blocklight(t)
             val daylight = maxOf(tile.sunlight(t), blockLight) / 15f
             val brightness = (0.62f + 0.38f * daylight) * (0.82f + 0.18f * up)
-            val layer = if (texture.water || alpha < 255) overlay else solid
+            val layer = if (texture.plainWater || alpha < 255) overlay else solid
             for (sz in minZ until maxZ) for (sx in minX until maxX) {
                 val dx = sx * 0.5f + 0.25f - x0
                 val dz = sz * 0.5f + 0.25f - z0
@@ -152,7 +152,7 @@ internal object HiresSurface {
             val top = if (overlay.y[s] > solid.y[s] + EPSILON) overlay else solid
             val id = top.material[s]
             if (id < 0) continue
-            val wet = textures[id].water
+            val wet = textures[id].plainWater
             var colour = top.lit[s]
             if (wet) {
                 waterSamples++

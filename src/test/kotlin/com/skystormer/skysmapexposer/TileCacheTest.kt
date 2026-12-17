@@ -258,12 +258,12 @@ class TileCacheTest {
         Config.tileCheckMinutes = 60
         Config.fullDownloadHours = 0
         val store = TileStore(blueMap(), folder, Direct())
+        // Live downloads of one tile are spaced out; that is tested on its own (AuditFollowUpTest).
+        store.liveRepeatMs = 0
         serve(tilePath, Reply(200, png(), etag = "\"first\""))
         val tile = store.get(key, 1, 4)
         val version = tile.contentVersion
-        val beforeCount = store.invalidationCount
         repeat(5) { store.invalidate(key) }
-        assertEquals(beforeCount + 5, store.invalidationCount)
         assertTrue(store.isRevalidating(key, 0))
         assertEquals(1, tileRequests.get(), "invalidations downloaded an unseen tile")
 

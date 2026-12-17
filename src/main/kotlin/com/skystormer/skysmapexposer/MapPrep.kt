@@ -207,8 +207,9 @@ object MapPrep {
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
             end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
         } finally {
-            // Preparing waited for this refresh: it carries on.
-            if (job.refresh) prep?.paused = false
+            // Preparing waited for this refresh: it carries on, unless another refresh started since
+            // (cancelled and run again), which it waits for in turn.
+            if (job.refresh && (refreshJob === job || !refreshing)) prep?.paused = false
             if (job.cancelled && job.ended == null) {
                 end(job, Ui.text(if (job.refresh) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.stopped"))
             }

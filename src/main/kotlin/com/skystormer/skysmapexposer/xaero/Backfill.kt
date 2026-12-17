@@ -51,6 +51,14 @@ import kotlin.math.floor
  */
 object Backfill {
 
+    /**
+     * Tile frames, over all plans: drawn from their last picture while a changed one's texture was
+     * not up ([withLastDrawn]); and once drawn, now with something to draw but no texture at all
+     * (the blurry stand-in or nothing: a blink). Render thread; read and reset by the test driver.
+     */
+    internal var keptFrames = 0
+    internal var blankFrames = 0
+
     /** One tile's worth of drawing: its texture, the rectangles to draw, and where the tile starts. */
     class Piece(val texture: GpuTextureView, val mask: Mask, val originX: Int, val originZ: Int, val tileSize: Int)
 
@@ -148,10 +156,11 @@ object Backfill {
         // fine ones: most of a zoomed-out screen is usually beyond the world border.
         val candidates = ArrayList<Candidate>()
         var waitingForIndex = 0
+        val index = if (inView > TileIndex.ABOVE && layout.lodCount > 1) TileIndex.Reader(session.tiles, layout, target.mapId, refresh) else null
         for (tileZ in tilesZ) {
             for (tileX in tilesX) {
-                if (inView > TileIndex.ABOVE && layout.lodCount > 1) {
-                    when (TileIndex.says(session, layout, target.mapId, tileX, tileZ, refresh)) {
+                if (index != null) {
+                    when (index.says(tileX, tileZ)) {
                         null -> { waitingForIndex++; continue }
                         false -> continue
                         true -> {}
@@ -207,10 +216,19 @@ object Backfill {
             if (mask.count == 0) continue
 
             val mayUpload = session.tiles.hasUploadWaiting(tile, factor) && budget.upload()
-            val texture = session.tiles.textureOf(tile, factor, mayUpload, mask.contentVersion)
-            if (texture == null) { standInFor(); continue }
+            val chosen = withLastDrawn(mask, session.tiles.textureOf(tile, factor, mayUpload, mask.contentVersion), tile.drawn) {
+                session.tiles.textureOf(tile, factor, false, it)
+            }
+            if (chosen == null) {
+                if (tile.drawn != null) blankFrames++
+                standInFor()
+                continue
+            }
+            val (texture, drawn) = chosen
+            if (drawn !== mask) keptFrames++
+            tile.drawn = drawn
             tile.standIn = null
-            pieces.add(Piece(texture, mask, originX, originZ, tileSize))
+            pieces.add(Piece(texture, drawn, originX, originZ, tileSize))
         }
         session.tiles.trim(FramePacer.game.budgetBytes())
 
@@ -302,6 +320,18 @@ object Backfill {
         return rectanglesOf(originX, originZ, tileSize, coarse.contentVersion, 0, ::wanted) { x, z ->
             coarse.hasDataAt(Math.floorDiv(x - coarseX, blocksPerPixel), Math.floorDiv(z - coarseZ, blocksPerPixel))
         }
+    }
+
+    /**
+     * What to draw for a tile: its [texture] for [mask] if that is up; else, while the picture has
+     * changed (a live update) and the new texture is still being made or waits for its upload, the
+     * texture of the mask [drawn] last ([textureAt] its version) — rather than a frame or more of
+     * the blurry stand-in or nothing. Null when neither is there.
+     */
+    internal fun <T : Any> withLastDrawn(mask: Mask, texture: T?, drawn: Mask?, textureAt: (Long) -> T?): Pair<T, Mask>? {
+        if (texture != null) return texture to mask
+        if (drawn == null || drawn.contentVersion == mask.contentVersion) return null
+        return textureAt(drawn.contentVersion)?.let { it to drawn }
     }
 
     /** Divisors of the tile size, so a shrunk tile is still a whole number of pixels across. */
