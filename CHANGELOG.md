@@ -2,7 +2,7 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## 1.11.0 (unreleased)
+## 1.11.0
 
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
