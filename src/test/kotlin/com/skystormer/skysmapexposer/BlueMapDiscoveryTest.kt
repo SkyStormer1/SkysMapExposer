@@ -145,6 +145,8 @@ class BlueMapDiscoveryTest {
         assertEquals(true, BlueMapDiscovery.listsPlayer(mine, me))
         assertEquals(false, BlueMapDiscovery.listsPlayer(next, me))
         assertNull(BlueMapDiscovery.listsPlayer(silent, me))
+        // Out of time before the lists say anything: nothing can be told.
+        assertNull(BlueMapDiscovery.listsPlayer(mine, me, deadlineMs = 0))
     }
 
     @Test

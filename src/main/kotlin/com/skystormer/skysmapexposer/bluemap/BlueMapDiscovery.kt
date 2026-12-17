@@ -148,13 +148,15 @@ internal object BlueMapDiscovery {
     /**
      * Whether [found] lists player [uuid] online, as its live player lists show them: true if one of
      * its maps does; false if it shares a list and none does (on shared hosting, the BlueMap next
-     * door may be another customer's); null if it shares none, so nothing can be told. Blocking.
+     * door may be another customer's); null if it shares none, or did not say within [deadlineMs],
+     * so nothing can be told. Blocking.
      */
-    fun listsPlayer(found: Found, uuid: java.util.UUID): Boolean? {
+    fun listsPlayer(found: Found, uuid: java.util.UUID, deadlineMs: Long = LIST_DEADLINE_MS): Boolean? {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs)
         var shared = false
         BlueMap(found.url.toString(), replyDeadlineMs = 1_500, bodyLimit = 256 * 1024, followRedirects = false).use { blueMap ->
             for (map in found.maps.values.distinct()) {
-                if (Thread.currentThread().isInterrupted) return null
+                if (Thread.currentThread().isInterrupted || System.nanoTime() - until > 0) return null
                 val players = runCatching { blueMap.players(map) }.getOrNull() ?: continue
                 shared = true
                 if (listsUuid(players, uuid)) return true
@@ -243,6 +245,8 @@ internal object BlueMapDiscovery {
     private const val MAX_LINKS = 8
     private const val PARALLEL = 8
     private const val DEADLINE_MS = 15_000L
+    /** How long a found BlueMap's player lists are waited for, all of them together ([listsPlayer]). */
+    private const val LIST_DEADLINE_MS = 4_000L
     private val MAP_NAMES = listOf("map", "bluemap")
     /**
      * First labels owners give a game server on their own domain: `play`, `mc2`, `smp`. Not
