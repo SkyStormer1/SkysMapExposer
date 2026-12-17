@@ -200,8 +200,8 @@ object TerrainFill {
         return try {
             val layout = session.blueMap.hiresLayout(map)
             val cache = cacheOf(session, map)
-            val cx = layout.tileOf(x, layout.offsetX)
-            val cz = layout.tileOf(z, layout.offsetZ)
+            val cx = layout.tileX(x)
+            val cz = layout.tileZ(z)
             val sizes = ArrayList<Int>()
             for (ring in 0..CHECK_RINGS) {
                 for ((dx, dz) in CoarseScan.ring(ring)) {
@@ -226,8 +226,8 @@ object TerrainFill {
         val cache = cacheOf(session, map)
         var missing = 0
         val now = System.currentTimeMillis()
-        for (tx in layout.tileOf(x - blocks, layout.offsetX)..layout.tileOf(x + blocks, layout.offsetX)) {
-            for (tz in layout.tileOf(z - blocks, layout.offsetZ)..layout.tileOf(z + blocks, layout.offsetZ)) {
+        for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
+            for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
                 if (!fresh(cache, tx, tz, now)) missing++
             }
         }
@@ -337,7 +337,7 @@ object TerrainFill {
                 return CompletableFuture.supplyAsync({
                     val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
                     val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
-                    ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ)
+                    ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
                 }, downloads).also { tiles[key] = it }
             }
 
@@ -415,8 +415,8 @@ object TerrainFill {
                 val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
                 val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
                 val fetches = ArrayList<CompletableFuture<ChunkRebuilder.Tile?>>()
-                for (tx in layout.tileOf(minX, layout.offsetX)..layout.tileOf(maxX, layout.offsetX)) {
-                    for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) fetches += tile(tx, tz)
+                for (tx in layout.tileX(minX)..layout.tileX(maxX)) {
+                    for (tz in layout.tileZ(minZ)..layout.tileZ(maxZ)) fetches += tile(tx, tz)
                 }
                 val targetsHere = wanted.values.flatten().distinct()
                 // Rebuilt on a rebuilding thread once its tiles are in; the mods' own forms made there too.

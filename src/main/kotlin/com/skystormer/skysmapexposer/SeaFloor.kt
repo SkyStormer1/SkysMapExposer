@@ -185,10 +185,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val picture = tiles.picture(build.tile) ?: return
             val size = build.tile.tileSize
             val layout = source.layout
-            val firstX = layout.tileOf(build.originX, layout.offsetX)
-            val lastX = layout.tileOf(build.originX + size - 1, layout.offsetX)
-            val firstZ = layout.tileOf(build.originZ, layout.offsetZ)
-            val lastZ = layout.tileOf(build.originZ + size - 1, layout.offsetZ)
+            val firstX = layout.tileX(build.originX)
+            val lastX = layout.tileX(build.originX + size - 1)
+            val firstZ = layout.tileZ(build.originZ)
+            val lastZ = layout.tileZ(build.originZ + size - 1)
             var wet = false
             for (hz in firstZ..lastZ) {
                 for (hx in firstX..lastX) {
@@ -215,10 +215,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      * lit as Xaero lights it; water is flat, so dividing the light back out gives BlueMap's colour.
      */
     private fun looksWet(picture: IntArray, size: Int, build: Build, layout: BlueMap.HiresLayout, hx: Int, hz: Int): Boolean {
-        val minX = maxOf(hx * layout.tileSize + layout.offsetX - build.originX, 0)
-        val maxX = minOf((hx + 1) * layout.tileSize + layout.offsetX - build.originX, size)
-        val minZ = maxOf(hz * layout.tileSize + layout.offsetZ - build.originZ, 0)
-        val maxZ = minOf((hz + 1) * layout.tileSize + layout.offsetZ - build.originZ, size)
+        val minX = maxOf(layout.blockX(hx) - build.originX, 0)
+        val maxX = minOf(layout.blockX(hx + 1) - build.originX, size)
+        val minZ = maxOf(layout.blockZ(hz) - build.originZ, 0)
+        val maxZ = minOf(layout.blockZ(hz + 1) - build.originZ, size)
         for (z in minZ until maxZ) {
             for (x in minX until maxX) {
                 val lit = picture[z * size + x]
@@ -245,8 +245,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private fun onScreen(hires: Hires, view: DoubleArray): Boolean {
         val layout = sources[hires.map]?.layout ?: return false
-        val minX = hires.x * layout.tileSize + layout.offsetX
-        val minZ = hires.z * layout.tileSize + layout.offsetZ
+        val minX = layout.blockX(hires.x)
+        val minZ = layout.blockZ(hires.z)
         return minX + layout.tileSize > view[0] && minX < view[2] && minZ + layout.tileSize > view[1] && minZ < view[3]
     }
 
@@ -298,8 +298,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         var bestDistance = Double.MAX_VALUE
         for (hires in queued.keys) {
             val layout = sources[hires.map]?.layout ?: continue
-            val dx = (hires.x + 0.5) * layout.tileSize + layout.offsetX - cx
-            val dz = (hires.z + 0.5) * layout.tileSize + layout.offsetZ - cz
+            val dx = layout.blockX(hires.x) + layout.tileSize / 2.0 - cx
+            val dz = layout.blockZ(hires.z) + layout.tileSize / 2.0 - cz
             val distance = dx * dx + dz * dz
             if (distance < bestDistance) { best = hires; bestDistance = distance }
         }
@@ -453,8 +453,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val hires = iterator.next()
             val layout = sources[hires.map]?.layout
             if (layout != null) {
-                val minX = hires.x * layout.tileSize + layout.offsetX
-                val minZ = hires.z * layout.tileSize + layout.offsetZ
+                val minX = layout.blockX(hires.x)
+                val minZ = layout.blockZ(hires.z)
                 val maxX = minX + layout.tileSize - 1
                 val maxZ = minZ + layout.tileSize - 1
                 for (build in builds.values) {
@@ -498,8 +498,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             while (true) {
                 val (hires, columns) = build.arrived.poll() ?: break
                 val layout = sources[hires.map]?.layout ?: continue
-                val hiresX = hires.x * layout.tileSize + layout.offsetX
-                val hiresZ = hires.z * layout.tileSize + layout.offsetZ
+                val hiresX = layout.blockX(hires.x)
+                val hiresZ = layout.blockZ(hires.z)
                 if (columns.size == 0) {
                     // No sea floor there any more: BlueMap's flat picture again.
                     for (z in 0 until layout.tileSize) {
@@ -592,7 +592,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 for (x in 0 until size) {
                     val i = z * size + x
                     if (before[i] == after[i]) continue
-                    out.add(layout.tileOf(originX + x, layout.offsetX) to layout.tileOf(originZ + z, layout.offsetZ))
+                    out.add(layout.tileX(originX + x) to layout.tileZ(originZ + z))
                 }
             }
             return out

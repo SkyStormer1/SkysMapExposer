@@ -221,6 +221,18 @@ class BlueMap(
     class HiresLayout(val tileSize: Int, val offsetX: Int, val offsetZ: Int) {
         /** The tile holding block [block] along one axis. */
         fun tileOf(block: Int, offset: Int): Int = Math.floorDiv(block - offset, tileSize)
+
+        /** The tile holding block x [block]. */
+        fun tileX(block: Int): Int = tileOf(block, offsetX)
+
+        /** The tile holding block z [block]. */
+        fun tileZ(block: Int): Int = tileOf(block, offsetZ)
+
+        /** Tile x [tile]'s first (west) block. */
+        fun blockX(tile: Int): Int = tile * tileSize + offsetX
+
+        /** Tile z [tile]'s first (north) block. */
+        fun blockZ(tile: Int): Int = tile * tileSize + offsetZ
     }
 
     /** Reads the hires part of `maps/<map>/settings.json`. Blocking. */

@@ -36,6 +36,21 @@ class EdgeCaseTest {
     }
 
     @Test
+    fun `a 3D tile and its blocks are worked out in one place, both ways`() {
+        val layout = BlueMap.HiresLayout(32, 2, 5)
+        assertEquals(-1, layout.tileX(1))
+        assertEquals(0, layout.tileX(2))
+        assertEquals(0, layout.tileZ(36))
+        assertEquals(1, layout.tileZ(37))
+        assertEquals(2, layout.blockX(0))
+        assertEquals(-27, layout.blockZ(-1))
+        for (block in -100..100) {
+            assertTrue(block - layout.blockX(layout.tileX(block)) in 0 until 32)
+            assertTrue(block - layout.blockZ(layout.tileZ(block)) in 0 until 32)
+        }
+    }
+
+    @Test
     fun `a redirect is followed on the same server but never to another`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
