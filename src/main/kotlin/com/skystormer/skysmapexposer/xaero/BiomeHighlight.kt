@@ -171,7 +171,7 @@ object BiomeHighlight {
         val guesses = guessesFor(processor) ?: return null
         // Xaero names no biome here: it has not mapped the block, or not loaded its region, as the tint has it.
         val guess = guesses.at(x, z) ?: return null
-        return Ui.text("skysmapexposer.xaero.guessed_biome", BiomePicks.nameOf(guess))
+        return Ui.text("skysmapexposer.map.guessed_biome", BiomePicks.nameOf(guess))
     }
 
     /**

@@ -248,7 +248,7 @@ object MapPrep {
             }
         } ?: return true
         Log.info("Preparing BlueMap map '{}': {}", map, scan)
-        if (!job.refresh) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
+        if (!job.refresh && !job.cancelled) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
         val middleX = Math.floorDiv(startX, layout.tileSize)
         val middleZ = Math.floorDiv(startZ, layout.tileSize)
         val known = if (job.refresh) store.knownKeys(map, layout.lodCount) { job.cancelled } else emptySet()

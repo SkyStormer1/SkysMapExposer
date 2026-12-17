@@ -114,7 +114,7 @@ internal object JourneyMapImportedBiomes {
     fun named(pos: BlockPos, name: String): String {
         val guessed = guessedAt.get() == pos
         guessedAt.remove()
-        return if (guessed && name.isNotEmpty()) Ui.text("skysmapexposer.xaero.guessed_biome", name) else name
+        return if (guessed && name.isNotEmpty()) Ui.text("skysmapexposer.map.guessed_biome", name) else name
     }
 
     /** Leaving a world: another server's biomes are in another folder. */

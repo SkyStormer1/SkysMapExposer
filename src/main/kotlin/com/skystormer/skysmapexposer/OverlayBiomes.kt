@@ -64,6 +64,17 @@ object OverlayBiomes {
 
     private val wanted = AtomicReference<Wanted?>()
     @Volatile private var sweeping: Wanted? = null
+
+    /**
+     * The regions BlueMap has anything in, by map folder, as its [sweep] found them, and those the
+     * tile cache has since held a picture under ([mayGuess]): regions on screen outside them are not
+     * guessed, as there is nothing to guess from, only empty answers to ask for. A map not swept
+     * (map preparation off): every region on screen is.
+     */
+    private val withTiles = ConcurrentHashMap<Path, MutableSet<Long>>()
+
+    /** Regions on screen found to have nothing under them ([mayGuess]), and when: not asked about again for [RETRY_MS]. */
+    private val emptyAt = ConcurrentHashMap<Path, Long>()
     private val running = AtomicBoolean()
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer overlay biomes"))
 
@@ -259,7 +270,7 @@ object OverlayBiomes {
         val left = near.filter { (x, z) ->
             val path = file(folder, x, z)
             val known = kept[path]
-            known == null || needsGuess(known, path, now)
+            known == null || (needsGuess(known, path, now) && now - (emptyAt[path] ?: 0L) >= RETRY_MS)
         }.map { (x, z) -> packXZ(x, z) }.toList()
         val farAsked = farRegions.asSequence().take(MAX_FAR)
         askedFar = farAsked.mapTo(HashSet()) { (x, z) -> file(folder, x, z) }
@@ -295,7 +306,11 @@ object OverlayBiomes {
         val cx = centreX.toDouble() / BlueMapPicture.REGION - 0.5
         val cz = centreZ.toDouble() / BlueMapPicture.REGION - 0.5
         val ordered = regions.sortedBy { val x = (it shr 32).toInt() - cx; val z = it.toInt() - cz; x * x + z * z }
-        sweeping = Wanted(sourceOf(session, dimensionId, mapId, tileSize), ordered)
+        // Left already: not swept for a server no longer on.
+        if (Session.current !== session) return
+        val source = sourceOf(session, dimensionId, mapId, tileSize)
+        withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(regions) }
+        sweeping = Wanted(source, ordered)
         Log.info("Looking over the biome guesses of the {} regions of BlueMap map '{}' in the background", ordered.size, mapId)
         start()
     }
@@ -352,7 +367,7 @@ object OverlayBiomes {
         val now = System.currentTimeMillis()
         val next = job.regions.firstOrNull {
             val path = file(job.source.folder, (it shr 32).toInt(), it.toInt())
-            needsGuess(keptOf(job.source, path), path, now)
+            needsGuess(keptOf(job.source, path), path, now) && mayGuess(job.source, it, path, now)
         }
         if (next == null) {
             wanted.compareAndSet(job, null)
@@ -360,6 +375,30 @@ object OverlayBiomes {
         }
         if (guess(job.source, (next shr 32).toInt(), next.toInt(), keep = true)) madeOnScreen++
         return true
+    }
+
+    /**
+     * Whether region [region] (packed) of [source] has anything to guess from: BlueMap has tiles there
+     * as swept, or the tile cache holds a picture under it (land rendered since). Remembered either
+     * way. Land rendered since joining that has only been looked at zoomed far out (its finest
+     * tiles never fetched) is not guessed on screen until the next join's sweep finds it.
+     * Worker thread only: reads the tile cache's files.
+     */
+    private fun mayGuess(source: Source, region: Long, path: Path, now: Long): Boolean {
+        val tiled = withTiles[source.folder] ?: return true
+        if (region in tiled) return true
+        if (now - (emptyAt[path] ?: 0L) < RETRY_MS) return false
+        val held = tilesOver((region shr 32).toInt(), region.toInt(), source.tileSize).any { (tx, tz) ->
+            !source.tiles.storedHash(TileStore.Key(source.mapId, 1, tx, tz)).isNullOrEmpty()
+        }
+        if (held) {
+            tiled.add(region)
+        } else {
+            // Grows as the map is panned: the expired let go of now and then.
+            if (emptyAt.size >= MAX_EMPTY) emptyAt.values.removeIf { now - it >= RETRY_MS }
+            emptyAt[path] = now
+        }
+        return held
     }
 
     /** Where [sweep] has got to, in its regions. Worker thread only. */
@@ -417,6 +456,11 @@ object OverlayBiomes {
         val path = file(job.folder, regionX, regionZ)
         return try {
             val guide = BiomeGuide.forDimension(job.dimensionId) ?: return false
+            // The tile cache's pictures as the guess starts, to tell a change during it; before the
+            // look at [tilesChanged], which a change sets before its picture is written, so a change
+            // either lets go of the held tiles here or shows as another picture after.
+            val storedBefore = HashMap<Long, String?>()
+            for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) storedBefore[packXZ(tx, tz)] = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz))
             if (tilesChanged) {
                 tilesChanged = false
                 source = null
@@ -434,15 +478,17 @@ object OverlayBiomes {
             val keys = HashMap<String, ResourceKey<Biome>?>()
             val grid = BiomeGrids.merged(null, overKept = true) { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } } }
                 ?: BiomeGrids.EMPTY
-            // Each tile as it was guessed from, so a different picture in the tile cache later (seen
-            // changing or on the next join) has it guessed again; as the tile cache has it where none was loaded.
+            // Each tile as the tile cache has it, which is what a change is seen against (as it happens
+            // and on the next join); as loaded here where the cache has none. A tile the cache changed
+            // while this was guessed has it guessed again; one the cache is merely behind on does not,
+            // or it would be guessed again and again until the cache caught up.
             val from = Properties()
             var changedMeanwhile = false
             for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) {
+                val key = packXZ(tx, tz)
                 val stored = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz))
-                val hash = loadedHashes[packXZ(tx, tz)] ?: stored ?: continue
-                // The tile cache holds another picture already: guessed again the next time round.
-                if (stored != null && stored != hash) changedMeanwhile = true
+                if (storedBefore.containsKey(key) && storedBefore[key] != stored) changedMeanwhile = true
+                val hash = stored ?: loadedHashes[key] ?: continue
                 from.setProperty("${tx}_$tz", hash)
             }
             BiomeGrids.write(path, grid)
@@ -472,6 +518,8 @@ object OverlayBiomes {
         lastNamed = null
         wanted.set(null)
         sweeping = null
+        withTiles.clear()
+        emptyAt.clear()
         kept.clear()
         far.clear()
         askedFar = emptySet()
@@ -489,6 +537,9 @@ object OverlayBiomes {
     /** The most regions on screen beyond those kept coarse ([far]): 2 KB each. */
     const val MAX_FAR = 8192
     private const val RETRY_MS = 60_000L
+
+    /** Past this many regions found empty ([emptyAt]), those expired are let go of. */
+    private const val MAX_EMPTY = 8192
     private const val MAX_SWEEP_FAILURES = 5
     /** Guesses made before their tiles were noted (1.11.0) are made again after a week, as they were then. */
     private const val OLD_AGE_MS = 7L * 24 * 60 * 60 * 1000

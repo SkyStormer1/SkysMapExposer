@@ -1036,7 +1036,7 @@
   "skysmapexposer.xaero.already_waypoint": "%s is already a waypoint",
   "skysmapexposer.xaero.saved_as_waypoint": "Saved %s as a waypoint",
   "skysmapexposer.xaero.world_map_has_not": "The world map has not been opened yet.",
-  "skysmapexposer.xaero.guessed_biome": "%s (guessed)",
+  "skysmapexposer.map.guessed_biome": "%s (guessed)",
   "skysmapexposer.xaero.wrote_regions_to_log": "§7Wrote what Xaero has of each region in view to the log",
   "skysmapexposer.xaero.zoomed_out_too_far": "Zoomed out too far to cover with BlueMap",
   "skysmapexposer.xaero.sea_floor_3d_tiles": "; sea floor: %s 3D tiles downloaded (%s KB), %s waiting",
