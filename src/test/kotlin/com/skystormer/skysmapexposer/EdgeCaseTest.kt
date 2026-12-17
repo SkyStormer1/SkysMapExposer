@@ -71,6 +71,15 @@ class EdgeCaseTest {
     }
 
     @Test
+    fun `room on the drive is judged by one rule for downloads and terrain fill`() {
+        assertTrue(DownloadCheck.noRoom(1L shl 20, DownloadCheck.ROOM_SPARE))
+        assertEquals(false, DownloadCheck.noRoom(1L shl 20, DownloadCheck.ROOM_SPARE + (1L shl 20)))
+        assertEquals(false, DownloadCheck.noRoom(Long.MAX_VALUE / 2, null))
+        assertEquals(3 to -4, DownloadCheck.regionOf("c.3.-4.jmc"))
+        assertNull(DownloadCheck.regionOf("c.123456789.0.jmc"))
+    }
+
+    @Test
     fun `a redirect is followed on the same server but never to another`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port

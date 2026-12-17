@@ -51,7 +51,7 @@ object DownloadCheck {
 
     /** The region a file of either map is of, by its name; null for any other file. */
     fun regionOf(name: String): Pair<Int, Int>? =
-        Backups.regionOf(name) ?: CACHE.matchEntire(name)?.let { m -> m.groupValues[1].toIntOrNull()?.let { x -> m.groupValues[2].toIntOrNull()?.let { z -> x to z } } }
+        Backups.regionOf(name) ?: JOURNEYMAP_FILE.matchEntire(name)?.let { m -> m.groupValues[1].toIntOrNull()?.let { x -> m.groupValues[2].toIntOrNull()?.let { z -> x to z } } }
 
     /**
      * What writing [regions] may take, [perRegion] bytes each ([typical]): what a downloaded region
@@ -134,9 +134,19 @@ object DownloadCheck {
      */
     fun verdict(estimate: Estimate, noBorder: Boolean, limited: Boolean): Verdict {
         val free = estimate.free
-        if (free != null && estimate.bytes + ROOM_SPARE > free) return Verdict.NO_ROOM
+        if (noRoom(estimate.bytes, free)) return Verdict.NO_ROOM
         return if (noBorder || limited || estimate.bytes >= ASK_BYTES || leavesLittle(estimate.bytes, free)) Verdict.ASK else Verdict.GO
     }
+
+    /**
+     * A JourneyMap chunk cache region file's name, `c.<x>.<z>.jmc`: its region x and z (at most 8
+     * digits, so they always fit an Int). Kept here, not with JourneyMap's code, which loads the
+     * game's blocks: this is read without JourneyMap too.
+     */
+    val JOURNEYMAP_FILE = Regex("""c\.(-?\d{1,8})\.(-?\d{1,8})\.jmc""")
+
+    /** Whether writing [bytes] would leave less than [ROOM_SPARE] of [free] (null: not known, so there is room). */
+    fun noRoom(bytes: Long, free: Long?): Boolean = free != null && bytes + ROOM_SPARE > free
 
     /**
      * Whether writing [bytes] on a drive with [free] bytes free leaves it close to full: under
@@ -159,7 +169,6 @@ object DownloadCheck {
     }
 
     /** JourneyMap's chunk cache files, `c.x.z.jmc`. */
-    private val CACHE = Regex("""c\.(-?\d{1,8})\.(-?\d{1,8})\.jmc""")
 
     /** Kept free on the drive: a download that would leave less does not start. */
     const val ROOM_SPARE = 256L shl 20

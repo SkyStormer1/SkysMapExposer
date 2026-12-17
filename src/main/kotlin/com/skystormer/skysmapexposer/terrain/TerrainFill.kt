@@ -236,7 +236,7 @@ object TerrainFill {
         else Ui.text("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
         val free = DownloadCheck.room(cache).first
-        if (free != null && size + DownloadCheck.ROOM_SPARE > free) {
+        if (free != null && DownloadCheck.noRoom(size, free)) {
             return Estimate("", Ui.text("skysmapexposer.fill.no_room", SharedTerrain.size(size), SharedTerrain.size(free)))
         }
         val little = if (free != null && DownloadCheck.leavesLittle(size, free)) "\n\n" + Ui.text("skysmapexposer.fill.leaves_little", SharedTerrain.size(free - size)) else ""
