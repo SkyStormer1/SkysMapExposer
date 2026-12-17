@@ -167,10 +167,11 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.tick(api)
     }
 
+    /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
     @JvmStatic
-    fun mirrorsPlayers(client: Minecraft, minimap: Boolean): Boolean =
+    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: java.util.UUID): Boolean =
         api != null && MapMods.adapter === this &&
-            MapPins.mirrorsPlayers(client.level?.let(MapExposerClient::dimensionOf), minimap)
+            MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
 
     override val regionExtension get() = ".png"
 

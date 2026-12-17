@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapPins
 import com.skystormer.skysmapexposer.Markers
 import com.skystormer.skysmapexposer.PinDrawing
+import com.skystormer.skysmapexposer.PlayerMotion
 import com.skystormer.skysmapexposer.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
@@ -65,6 +66,18 @@ object MarkerElements {
      */
     fun pinsForWorldMap(): List<Markers.Pin> = MapPins.pinsFor(worldMapDimension())
 
+    /** Coordinate [axis] (0 x, 1 y, 2 z) to draw [pin] at: a player where [PlayerMotion] puts them, anything else where it is. */
+    fun at(pin: Markers.Pin, partialTicks: Float, axis: Int): Double =
+        if (pin is Markers.Player) {
+            PlayerMotion.position(pin, worldMapDimension(), partialTicks)[axis]
+        } else {
+            when (axis) {
+                0 -> pin.x
+                1 -> pin.y
+                else -> pin.z
+            }
+        }
+
     class Provider : ElementRenderProvider<Markers.Pin, Context>() {
         override fun begin(location: ElementRenderLocation, context: Context) {
             if (location != ElementRenderLocation.WORLD_MAP) {
@@ -92,9 +105,9 @@ object MarkerElements {
 
     class Reader : ElementReader<Markers.Pin, Context, Renderer>() {
         override fun isHidden(pin: Markers.Pin, context: Context): Boolean = false
-        override fun getRenderX(pin: Markers.Pin, context: Context, partialTicks: Float): Double = pin.x
-        override fun getRenderZ(pin: Markers.Pin, context: Context, partialTicks: Float): Double = pin.z
-        override fun getRenderY(pin: Markers.Pin, context: Context, partialTicks: Float): Double = pin.y
+        override fun getRenderX(pin: Markers.Pin, context: Context, partialTicks: Float): Double = at(pin, partialTicks, 0)
+        override fun getRenderZ(pin: Markers.Pin, context: Context, partialTicks: Float): Double = at(pin, partialTicks, 2)
+        override fun getRenderY(pin: Markers.Pin, context: Context, partialTicks: Float): Double = at(pin, partialTicks, 1)
         override fun hasYCoordinate(): Boolean = true
         // Xaero only hovers, labels and right-clicks elements that say they can be; the default is no.
         override fun isInteractable(location: ElementRenderLocation, pin: Markers.Pin): Boolean =

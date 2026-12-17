@@ -79,9 +79,9 @@ object MinimapMarkerElements {
 
     class Reader : MinimapElementReader<Markers.Pin, Context>() {
         override fun isHidden(pin: Markers.Pin, context: Context): Boolean = false
-        override fun getRenderX(pin: Markers.Pin, context: Context, partialTicks: Float): Double = pin.x
-        override fun getRenderY(pin: Markers.Pin, context: Context, partialTicks: Float): Double = pin.y
-        override fun getRenderZ(pin: Markers.Pin, context: Context, partialTicks: Float): Double = pin.z
+        override fun getRenderX(pin: Markers.Pin, context: Context, partialTicks: Float): Double = MarkerElements.at(pin, partialTicks, 0)
+        override fun getRenderY(pin: Markers.Pin, context: Context, partialTicks: Float): Double = MarkerElements.at(pin, partialTicks, 1)
+        override fun getRenderZ(pin: Markers.Pin, context: Context, partialTicks: Float): Double = MarkerElements.at(pin, partialTicks, 2)
         override fun getInteractionBoxLeft(pin: Markers.Pin, context: Context, partialTicks: Float): Int = -halfOf(pin)
         override fun getInteractionBoxRight(pin: Markers.Pin, context: Context, partialTicks: Float): Int = halfOf(pin)
         override fun getInteractionBoxTop(pin: Markers.Pin, context: Context, partialTicks: Float): Int = -halfOf(pin)
@@ -145,14 +145,15 @@ object MinimapMarkerElements {
     /** Whether the minimap is showing any players at all at the moment. */
     fun playersShown(): Boolean = Config.showPlayers && Config.minimapPlayers != Config.MinimapPlayers.OFF
 
+    /** Whether a head is drawn for the player [uuid] at [location], so Xaero's own icon for them is left off ([MapPins.drawsPlayer]). */
     @JvmStatic
-    fun mirrorsPlayerOn(location: MinimapElementRenderLocation): Boolean {
+    fun drawsPlayerOn(location: MinimapElementRenderLocation, uuid: java.util.UUID): Boolean {
         val minimap = when (location) {
             MinimapElementRenderLocation.IN_MINIMAP, MinimapElementRenderLocation.OVER_MINIMAP -> true
             MinimapElementRenderLocation.WORLD_MAP, MinimapElementRenderLocation.WORLD_MAP_MENU -> false
             else -> return false
         }
-        return MapPins.mirrorsPlayers(MarkerElements.worldMapDimension(), minimap)
+        return MapPins.drawsPlayer(MarkerElements.worldMapDimension(), minimap, uuid)
     }
 
     /** Whether [pin] belongs on the minimap: a nearby marker, a mirrored player, or a ping. */

@@ -74,14 +74,15 @@ public abstract class MapStateMixin {
         boolean fullscreen = (Object) this == Fullscreen.state();
         if (fullscreen && JourneyMapDimension.showingOther()) return new ArrayList<>();
         Minecraft client = Minecraft.getInstance();
-        if (JourneyMapAdapter.mirrorsPlayers(client, !fullscreen)) {
-            List<EntityDTO> remaining = new ArrayList<>(entities.size());
-            for (EntityDTO entry : entities) {
-                var entity = entry.getEntityRef().get();
-                if (!(entity instanceof Player) || entity == client.player) remaining.add(entry);
-            }
-            return original.call(factory, remaining, renderer, properties);
+        // One icon per player: those this mod draws a head for are left off JourneyMap's radar.
+        List<EntityDTO> remaining = null;
+        for (int i = 0; i < entities.size(); i++) {
+            var entity = entities.get(i).getEntityRef().get();
+            boolean drawn = entity instanceof Player && entity != client.player
+                && JourneyMapAdapter.drawsPlayer(client, !fullscreen, entity.getUUID());
+            if (drawn && remaining == null) remaining = new ArrayList<>(entities.subList(0, i));
+            else if (!drawn && remaining != null) remaining.add(entities.get(i));
         }
-        return original.call(factory, entities, renderer, properties);
+        return original.call(factory, remaining != null ? remaining : entities, renderer, properties);
     }
 }

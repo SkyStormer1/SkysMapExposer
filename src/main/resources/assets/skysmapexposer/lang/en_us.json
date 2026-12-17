@@ -63,7 +63,7 @@
   "skysmapexposer.settings.waypoints_follow_map": "Waypoints follow map",
   "skysmapexposer.settings.world_map_shows_waypoints": "The world map shows the waypoints of the dimension it is showing, not the one you are in. This switches on Xaero's own setting for it when you join a world; off leaves Xaero's setting as it is.",
   "skysmapexposer.settings.minimap_players": "Minimap players",
-  "skysmapexposer.settings.which_players_minimap_shows": "Mirror all players BlueMap reports for the minimap's dimension, including sneaking players. Disable this to use the minimap's own radar.",
+  "skysmapexposer.settings.which_players_minimap_shows": "Whether the minimap shows BlueMap's players (and Sky's Map Sync friends) with their heads. Near you they move with the game's own position, as fast as the radar, and take the radar's place, so nobody is drawn twice; further away they glide between BlueMap's updates. Off leaves players to the minimap's own radar.",
   "skysmapexposer.settings.days_before_your_own": "Days before your own map counts as out of date. After that, BlueMap's picture replaces it wherever BlueMap has changed since you were last there.",
   "skysmapexposer.settings.prefer_bluemap_terrain": "Prefer BlueMap terrain",
   "skysmapexposer.settings.prefer_bluemap_terrain_tip": "Draw BlueMap's terrain over your world map wherever it is available, even in areas you explored recently.",

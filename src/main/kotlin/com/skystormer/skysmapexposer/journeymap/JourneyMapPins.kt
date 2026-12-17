@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.PlayerMotion
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Config
@@ -79,7 +80,22 @@ internal object JourneyMapPins {
             lastMinimap = minimap
             lastPlayerStyle = playerStyle
         }
+        movePlayers()
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
+    }
+
+    /** Heads move every tick ([PlayerMotion]): near you with the game's own position, further away gliding between BlueMap's. */
+    private fun movePlayers() {
+        for ((key, entry) in shown) {
+            val player = entry.player ?: continue
+            val overlay = entry.overlay as? MarkerOverlay ?: continue
+            val at = PlayerMotion.position(player, dimensionOf(key), 1f)
+            val block = BlockPos(floor(at[0]).toInt(), floor(at[1]).toInt(), floor(at[2]).toInt())
+            if (block != overlay.point) {
+                overlay.setPoint(block)
+                overlay.flagForRerender()
+            }
+        }
     }
 
     /** Leaving a world: JourneyMap is told to drop ours ([JourneyMapAdapter.leave]); this lets go of them. */

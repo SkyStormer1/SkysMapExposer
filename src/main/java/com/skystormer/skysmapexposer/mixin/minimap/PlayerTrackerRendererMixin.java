@@ -50,7 +50,7 @@ public abstract class PlayerTrackerRendererMixin {
             MinimapElementGraphics graphics, XaeroBufferProvider buffers,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (skysmapexposer$onAnotherDimensionsMap(info.location) || MinimapMarkerElements.mirrorsPlayerOn(info.location)) {
+        if (skysmapexposer$onAnotherDimensionsMap(info.location) || MinimapMarkerElements.drawsPlayerOn(info.location, element.getPlayerId())) {
             cir.setReturnValue(false);
         }
     }

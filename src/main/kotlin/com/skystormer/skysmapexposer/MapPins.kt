@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import net.minecraft.client.Minecraft
+import java.util.UUID
 
 /** What every map shows as pins: BlueMap's markers and players, and pings, by the settings. */
 object MapPins {
@@ -13,10 +14,17 @@ object MapPins {
         return session.markers.of(map)?.outlines
     }
 
+    /**
+     * Whether the map draws a head for the player [uuid] in [dimension] ([minimap] or the world map),
+     * so the map's own radar should leave them off: one icon per player, never two. Players BlueMap
+     * and Map Sync do not list (or with players switched off there) keep the radar's own.
+     */
     @JvmStatic
-    fun mirrorsPlayers(dimension: String?, minimap: Boolean): Boolean =
-        Config.showPlayers && (!minimap || Config.minimapPlayers == Config.MinimapPlayers.ALWAYS) &&
-            dimension?.let { Session.current?.server?.markersFor(it) }?.let(BlueMap::isMapId) == true
+    fun drawsPlayer(dimension: String?, minimap: Boolean, uuid: UUID): Boolean {
+        if (!Config.showPlayers || minimap && Config.minimapPlayers != Config.MinimapPlayers.ALWAYS) return false
+        pinsFor(dimension)
+        return byDimension[dimension ?: return false]?.playerIds?.contains(uuid) == true
+    }
 
     /**
      * The markers and players BlueMap has for [dimension], in that dimension's own coordinates.
@@ -44,7 +52,8 @@ object MapPins {
         snapshot?.let { built.addAll(it.points) }
         players?.filterTo(built) { it.uuid != me }
         built.addAll(pings)
-        byDimension[dimension] = CachedPins(snapshot, players, pings, me, built)
+        val playerIds = built.mapNotNullTo(HashSet()) { (it as? Markers.Player)?.uuid }
+        byDimension[dimension] = CachedPins(snapshot, players, pings, me, built, playerIds)
         return built
     }
 
@@ -52,11 +61,15 @@ object MapPins {
         val snapshot: Markers.Snapshot?,
         val players: List<Markers.Player>?,
         val pings: List<Markers.Ping>,
-        val me: java.util.UUID?,
+        val me: UUID?,
         val pins: List<Markers.Pin>,
+        val playerIds: Set<UUID>,
     )
 
     private val byDimension = HashMap<String, CachedPins>()
 
-    fun forget() = byDimension.clear()
+    fun forget() {
+        byDimension.clear()
+        PlayerMotion.forget()
+    }
 }
