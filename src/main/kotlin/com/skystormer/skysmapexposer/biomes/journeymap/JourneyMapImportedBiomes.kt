@@ -9,7 +9,6 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
-import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
@@ -104,7 +103,7 @@ internal object JourneyMapImportedBiomes {
         val key = known.imported?.let { biomeIn(it, pos.x, pos.z) }
             ?: known.guesses?.let { OverlayBiomes.named(it, pos.x, pos.z) }?.also { guessedAt.set(pos.immutable()) }
             ?: return null
-        return Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.getValue(key)
+        return JourneyMapBiomes.registries()?.lookupOrThrow(Registries.BIOME)?.getValue(key)
     }
 
     /** The block whose biome [biomeFor] last answered with a guess, on the thread JourneyMap works out its line on. */

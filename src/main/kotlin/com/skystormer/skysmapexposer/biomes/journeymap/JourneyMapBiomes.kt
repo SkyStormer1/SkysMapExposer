@@ -133,7 +133,10 @@ internal object JourneyMapBiomes {
      * Where [biomeAt] and [JourneyMapImportedBiomes.biomeFor] look past the grids, for one dimension:
      * JourneyMap's chunk cache, shared files' biomes, the overlay's guesses.
      */
-    internal data class Folders(val cache: Path?, val imported: Path?, val guesses: Path?)
+    internal data class Folders(val cache: Path?, val imported: Path?, val guesses: Path?) {
+        /** Asked about ([foldersFor]) since worked out, so kept at the next refresh though not shown. Not part of equality. */
+        @Volatile var asked = false
+    }
 
     /**
      * [Folders] by dimension, worked out on the client thread, whose the session and JourneyMap's
@@ -141,32 +144,59 @@ internal object JourneyMapBiomes {
      */
     @Volatile private var folders: Map<String, Folders> = emptyMap()
 
-    /** Dimensions asked about ([foldersFor]) since [folders] was last worked out. */
-    private val foldersAsked: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Dimensions asked about ([foldersFor]) that [folders] has none for: worked out at the next tick. */
+    private val foldersWanted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var foldersAge = 0
 
-    /** [dimension]'s [Folders] as the client thread last worked them out; null for one new to it, until the next tick. Any thread. */
+    /** [foldersStamp] when [folders] was last worked out. */
+    private var foldersStamped: List<Any?> = emptyList()
+
+    /** The world you are in's registries and dimension, as the client thread last saw them, for JourneyMap's threads. */
+    @Volatile private var world: Pair<RegistryAccess, ResourceKey<Level>>? = null
+
+    /** The world you are in's registries, as the client thread last saw them ([world]). Any thread. */
+    fun registries(): RegistryAccess? = world?.first
+
+    /**
+     * [dimension]'s [Folders] as the client thread last worked them out; null for one new to it,
+     * until the next tick. Any thread; called for each block JourneyMap asks about, so it writes
+     * nothing shared once a dimension is known, past marking it [Folders.asked] once.
+     */
     fun foldersFor(dimension: String): Folders? {
-        foldersAsked.add(dimension)
-        return folders[dimension]
+        val known = folders[dimension] ?: return null.also { foldersWanted.add(dimension) }
+        if (!known.asked) known.asked = true
+        return known
+    }
+
+    /**
+     * What [folders] are worked out from that may change while you play, cheap enough to look at
+     * every tick: the session (joining, connecting BlueMap), its map for each dimension, the
+     * guesses setting and the server's folder. A change refreshes them at once.
+     */
+    private fun foldersStamp(dimensions: Collection<String>): List<Any?> {
+        val session = Session.current
+        return listOf(session, JourneyMapEdits.serverFolder(), Config.guessBiomes) + dimensions.sorted().map { session?.server?.mapFor(it) }
     }
 
     /**
      * Client thread, once a tick: [folders] for the dimensions JourneyMap shows (the full-screen map's
      * and the world you are in), so they are ready before the first hover, and for any other asked
-     * about; at once when one is new, else about once a second. One neither shown nor asked about
-     * since is dropped, so nothing is worked out again for dimensions long left.
+     * about; at once when one is new or [foldersStamp] changed, else about once a second (JourneyMap's
+     * own world folder can change too). One neither shown nor asked about since is dropped, so
+     * nothing is worked out again for dimensions long left. Also publishes [world].
      */
     private fun publishFolders(api: IClientAPI) {
-        val shown = listOfNotNull(api.getUIState(Context.UI.Fullscreen)?.dimension, Minecraft.getInstance().level?.dimension())
+        val level = Minecraft.getInstance().level
+        world = level?.let { it.registryAccess() to it.dimension() }
+        val shown = listOfNotNull(api.getUIState(Context.UI.Fullscreen)?.dimension, level?.dimension())
             .mapTo(HashSet()) { it.identifier().toString() }
         val known = folders
-        if (known.keys.containsAll(shown) && known.keys.containsAll(foldersAsked) && ++foldersAge < FOLDERS_TICKS) return
+        if (foldersWanted.isEmpty() && known.keys.containsAll(shown) && foldersStamp(known.keys) == foldersStamped && ++foldersAge < FOLDERS_TICKS) return
         foldersAge = 0
-        val dimensions = shown + foldersAsked
-        foldersAsked.removeAll(dimensions)
-        val now = dimensions.associateWith { Folders(JourneyMapFiles.chunkCacheFolder(it), JourneyMapImportedBiomes.folder(it), guessFolder(it)) }
-        if (now != known) folders = now
+        val dimensions = shown + foldersWanted + known.filterValues { it.asked }.keys
+        foldersWanted.removeAll(dimensions)
+        folders = dimensions.associateWith { Folders(JourneyMapFiles.chunkCacheFolder(it), JourneyMapImportedBiomes.folder(it), guessFolder(it)) }
+        foldersStamped = foldersStamp(dimensions)
     }
 
     /** Client thread, once a tick: [published] made again if the grids changed. */
@@ -413,7 +443,7 @@ internal object JourneyMapBiomes {
      */
     @JvmStatic
     fun otherDimensionName(dimension: ResourceKey<Level>?, x: Int, z: Int): String? {
-        val here = Minecraft.getInstance().level?.dimension() ?: return null
+        val here = world?.second ?: return null
         if (dimension == null || dimension == here) return null
         val state = JourneyMapAdapter.api?.getUIState(Context.UI.Fullscreen) ?: return ""
         if (state.dimension != dimension) return ""
@@ -426,7 +456,7 @@ internal object JourneyMapBiomes {
      * the [folders] the client thread worked out; may read one chunk from JourneyMap's cache.
      */
     fun biomeAt(state: UIState?, x: Int, z: Int): ResourceKey<Biome>? {
-        val registries = Minecraft.getInstance().level?.registryAccess() ?: return null
+        val registries = registries() ?: return null
         val dimension = state?.dimension?.identifier()?.toString() ?: return null
         val layer = layerOf(state)
         val area = Area(dimension, Math.floorDiv(x, REGION), Math.floorDiv(z, REGION), layer)
@@ -716,7 +746,9 @@ internal object JourneyMapBiomes {
         published = emptyMap()
         publishDue = false
         folders = emptyMap()
-        foldersAsked.clear()
+        foldersWanted.clear()
+        foldersStamped = emptyList()
+        world = null
         onScreen.clear()
         farOnScreen.clear()
         staleSquares.clear()
