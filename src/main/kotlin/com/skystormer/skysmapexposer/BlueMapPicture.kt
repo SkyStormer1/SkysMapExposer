@@ -160,22 +160,11 @@ object BlueMapPicture {
     }
 
     /** The finest tiles, of [size] blocks, a block rectangle overlaps. */
-    fun tilesOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int, size: Int): List<Pair<Int, Int>> {
-        val out = ArrayList<Pair<Int, Int>>()
-        for (tx in Math.floorDiv(minX, size)..Math.floorDiv(maxX, size)) {
-            for (tz in Math.floorDiv(minZ, size)..Math.floorDiv(maxZ, size)) out.add(tx to tz)
-        }
-        return out
-    }
+    fun tilesOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int, size: Int): List<Pair<Int, Int>> =
+        Squares(minX, minZ, maxX, maxZ, size).all()
 
     /** Xaero's regions a block rectangle overlaps. */
-    fun regionsOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int): List<Pair<Int, Int>> {
-        val out = ArrayList<Pair<Int, Int>>()
-        for (rx in Math.floorDiv(minX, REGION)..Math.floorDiv(maxX, REGION)) {
-            for (rz in Math.floorDiv(minZ, REGION)..Math.floorDiv(maxZ, REGION)) out.add(rx to rz)
-        }
-        return out
-    }
+    fun regionsOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int): List<Pair<Int, Int>> = tilesOver(minX, minZ, maxX, maxZ, REGION)
 
     /**
      * Which finest tiles have anything in them, read off one coarse tile: each of its pixels covers

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.CoverDates
 import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.Ui
@@ -164,7 +165,7 @@ internal object JourneyMapTerrain {
         }
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
-        val area = ScreenSquares.areaOf(ui, state)
+        val area = JourneyMapMenus.areaOf(ui, state)
             ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.not_said_what_on_screen") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
         val (minX, minZ, maxX, maxZ) = area
 
@@ -176,7 +177,7 @@ internal object JourneyMapTerrain {
         var step = factors.indexOfLast { it <= blocksPerPixel.coerceAtLeast(1.0) }.coerceAtLeast(0)
         fun bytesAt(scale: Int): Long {
             val span = REGION * groupFor(scale)
-            return ScreenSquares(area, span).count * pictureBytes(span, scale)
+            return Squares(area, span).count * pictureBytes(span, scale)
         }
         while (step < factors.lastIndex && bytesAt(factors[step]) > budget()) step++
         val scale = factors[step]
@@ -185,7 +186,7 @@ internal object JourneyMapTerrain {
 
         val centreX = (minX + maxX) / 2
         val centreZ = (minZ + maxZ) / 2
-        val wanted = ScreenSquares(area, span).nearestFirst().take(MAX_SQUARES).map { (x, z) -> Square(dimension, x, z, group, ui) }
+        val wanted = Squares(area, span).nearestFirst().take(MAX_SQUARES).map { (x, z) -> Square(dimension, x, z, group, ui) }
         val wantedSet = wanted.toHashSet()
 
         // Off screen: kept aside, or gone. A picture of another zoom stays up until every new one over it is.
@@ -507,7 +508,7 @@ internal object JourneyMapTerrain {
             copy(scale = scale, minX = centreX - width, maxX = centreX + width, minZ = centreZ - height, maxZ = centreZ + height, refresh = null)
         }
         val ahead = ArrayList<Square>()
-        val area = ScreenSquares(doubleArrayOf(pass.minX, pass.minZ, pass.maxX, pass.maxZ), span)
+        val area = Squares(doubleArrayOf(pass.minX, pass.minZ, pass.maxX, pass.maxZ), span)
         for (z in area.top..area.bottom) for (x in area.left..area.right) ahead.add(Square(dimension, x, z, group, Context.UI.Fullscreen))
         if (ahead.size > MAX_SQUARES || ahead.size * pictureBytes(span, scale) > budget() / 2) return
         ahead.sortBy { val dx = it.westX + it.span / 2.0 - pass.centreX; val dz = it.northZ + it.span / 2.0 - pass.centreZ; dx * dx + dz * dz }

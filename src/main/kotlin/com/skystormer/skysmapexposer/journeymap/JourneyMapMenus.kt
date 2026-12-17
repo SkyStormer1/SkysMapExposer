@@ -20,6 +20,7 @@ import journeymap.api.v2.client.event.FullscreenRenderEvent
 import journeymap.api.v2.client.event.PopupMenuEvent
 import journeymap.api.v2.client.fullscreen.IFullscreen
 import journeymap.api.v2.client.util.UIState
+import journeymap.api.v2.common.Context
 import journeymap.api.v2.common.event.FullscreenEventRegistry
 import journeymap.client.ui.UIManager
 import journeymap.client.ui.fullscreen.Fullscreen
@@ -296,6 +297,14 @@ internal object JourneyMapMenus {
         val z = map.getCenterBlockZ(false)
         return doubleArrayOf(x - halfWide, z - halfHigh, x + halfWide, z + halfHigh)
     }
+
+    /**
+     * The blocks [ui]'s map shows now, as left, top, right, bottom: the full-screen map's live
+     * view ([shownArea]), or the minimap's as it last drew ([JourneyMapMinimap.area]). Null until
+     * it has been seen.
+     */
+    fun areaOf(ui: Context.UI, state: UIState): DoubleArray? =
+        if (ui == Context.UI.Fullscreen) shownArea(state) else JourneyMapMinimap.area
 
     /**
      * Window pixels a block on the full-screen map, at the zoom it shows now. JourneyMap's [UIState]

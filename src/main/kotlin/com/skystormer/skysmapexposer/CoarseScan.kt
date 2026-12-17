@@ -78,19 +78,16 @@ object CoarseScan {
         val span = layout.tileBlocks(lod)
         val blocksPerPixel = layout.blocksPerPixel(lod)
         val size = layout.tileSize
-        val across = Math.floorDiv(maxX, span).toLong() - Math.floorDiv(minX, span) + 1
-        val down = Math.floorDiv(maxZ, span).toLong() - Math.floorDiv(minZ, span) + 1
-        if (across * down > MAX_TILES) {
+        val tiles = Squares(minX, minZ, maxX, maxZ, span)
+        if (tiles.count > MAX_TILES) {
             val found = scan(layout, 0.coerceIn(minX, maxX), 0.coerceIn(minZ, maxZ), cancelled, fetch) ?: return null
             return Result(within(found.finest, size, minX, minZ, maxX, maxZ), found.rings, found.reach, found.limited)
         }
         val finest = HashSet<Pair<Int, Int>>()
-        for (tx in Math.floorDiv(minX, span)..Math.floorDiv(maxX, span)) {
-            for (tz in Math.floorDiv(minZ, span)..Math.floorDiv(maxZ, span)) {
-                if (cancelled()) return null
-                val bytes = fetch(tx, tz) ?: continue
-                BlueMapPicture.finestTilesIn(BlueMapPicture.decode(tx, tz, size, bytes), blocksPerPixel, size, finest)
-            }
+        tiles.forEach { tx, tz ->
+            if (cancelled()) return null
+            val bytes = fetch(tx, tz) ?: return@forEach
+            BlueMapPicture.finestTilesIn(BlueMapPicture.decode(tx, tz, size, bytes), blocksPerPixel, size, finest)
         }
         return Result(within(finest, size, minX, minZ, maxX, maxZ), 0, 0, limited = false)
     }

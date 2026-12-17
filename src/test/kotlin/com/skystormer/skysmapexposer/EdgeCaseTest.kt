@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.journeymap.ScreenSquares
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,11 +14,25 @@ class EdgeCaseTest {
     @Test
     fun `squares on screen reach the first row and column at negative fractional edges`() {
         // A left edge at -512.7 is in square -2 (blocks -1024 to -513), not -1, as a cast to Int had it.
-        val squares = ScreenSquares(doubleArrayOf(-512.7, -0.5, 100.0, 100.0), 512)
+        val squares = Squares(doubleArrayOf(-512.7, -0.5, 100.0, 100.0), 512)
         assertEquals(-2, squares.left)
         assertEquals(-1, squares.top)
         assertTrue(squares.contains(-2, -1))
         assertEquals(3L * 2L, squares.count)
+    }
+
+    @Test
+    fun `one walk over squares serves the screen, downloads and BlueMap's tiles alike`() {
+        // Whole blocks: the same regions as the old per-file loops, a column at a time.
+        assertEquals(listOf(-1 to -1, -1 to 0, 0 to -1, 0 to 0), BlueMapPicture.regionsOver(-1, -1, 0, 0))
+        assertEquals(listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1), BlueMapPicture.tilesOver(0, 0, 1000, 600, 501))
+        val walked = ArrayList<Pair<Int, Int>>()
+        Squares(-600, 0, 600, 511, 512).forEach { x, z -> walked.add(x to z) }
+        assertEquals(listOf(-2 to 0, -1 to 0, 0 to 0, 1 to 0), walked)
+        // Nearest the middle first, for the screen and for any list of regions around a block.
+        assertEquals(0 to 0, Squares(-600.0, -600.0, 1100.0, 1100.0, 512).nearestFirst().first())
+        val around = Squares.nearestFirst(listOf(5 to 5, 0 to 0, -3 to 1, 1 to 0), 512, 700.0, 100.0)
+        assertEquals(listOf(1 to 0, 0 to 0, -3 to 1, 5 to 5), around)
     }
 
     @Test

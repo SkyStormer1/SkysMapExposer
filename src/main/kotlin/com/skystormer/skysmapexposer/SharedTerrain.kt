@@ -185,11 +185,10 @@ object SharedTerrain {
      */
     fun regionsIn(wanted: ShareFormat.Area?, files: Set<Pair<Int, Int>>, has: (Int, Int) -> Boolean = { x, z -> (x to z) in files }): List<Pair<Int, Int>> {
         if (wanted == null) return files.sortedWith(compareBy({ it.second }, { it.first }))
-        val xs = Math.floorDiv(wanted.left, 32)..Math.floorDiv(wanted.right, 32)
-        val zs = Math.floorDiv(wanted.top, 32)..Math.floorDiv(wanted.bottom, 32)
-        val inArea = (xs.last - xs.first + 1).toLong() * (zs.last - zs.first + 1)
-        if (inArea > files.size + 4096L) return files.filter { (x, z) -> x in xs && z in zs }.sortedWith(compareBy({ it.second }, { it.first }))
-        return buildList { for (z in zs) for (x in xs) if (has(x, z)) add(x to z) }
+        val area = Squares(wanted.left, wanted.top, wanted.right, wanted.bottom, 32)
+        if (area.count > files.size + 4096L) return files.filter { (x, z) -> area.contains(x, z) }.sortedWith(compareBy({ it.second }, { it.first }))
+        // A row at a time, as the files are sorted.
+        return buildList { for (z in area.top..area.bottom) for (x in area.left..area.right) if (has(x, z)) add(x to z) }
     }
 
     /** The chunks spanning [regions]; null if there are none. */

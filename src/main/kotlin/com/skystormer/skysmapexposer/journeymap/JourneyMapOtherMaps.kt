@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.Log
@@ -102,7 +103,7 @@ internal object JourneyMapOtherMaps {
             if (here != level.dimension().identifier().toString() && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
             val drawnFolder = server.resolve("journeymap-drawn").resolve(SafeFiles.name(here))
             val doneHere = done.getOrPut(here) { ConcurrentHashMap() }
-            val screen = ScreenSquares(ScreenSquares.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
+            val screen = Squares(JourneyMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
             fun needed(x: Int, z: Int) = packXZ(x, z).let { (doneHere[it] ?: 0) and wanted != wanted && it !in inFlight }
             // The regions on screen first, nearest first; once they are done, every other region of
             // JourneyMap's cache in this dimension, so the whole map fills without panning around it.

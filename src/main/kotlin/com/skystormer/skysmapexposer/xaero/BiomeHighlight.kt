@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.BiomeGrids
@@ -108,21 +109,17 @@ object BiomeHighlight {
      * the middle first: regions it has no file for or has not loaded, and loaded ones with chunks
      * it never mapped; and for the rest of the screen zoomed far out, coarse.
      */
-    private fun wantGuesses(processor: MapProcessor, view: MapViewport, cameraX: Double, cameraZ: Double) {
+    private fun wantGuesses(processor: MapProcessor, view: MapViewport) {
         val now = System.currentTimeMillis()
         if (now - wantedAt < WANT_MILLIS) return
         wantedAt = now
         val target = Backfill.target(processor) { _, _ -> } ?: return
         if (target.layer != processor.currentCaveLayer || !OverlayBiomes.guesses(target.dimensionId)) return
         val guesses = Guesses(OverlayBiomes.folder(target.session, target.mapId), target)
-        val regions = ArrayList<Pair<Int, Int>>()
-        for (rx in Math.floorDiv(view.minX.toInt(), REGION)..Math.floorDiv(view.maxX.toInt(), REGION)) {
-            for (rz in Math.floorDiv(view.minZ.toInt(), REGION)..Math.floorDiv(view.maxZ.toInt(), REGION)) regions.add(rx to rz)
-        }
-        if (regions.size > MAX_LOOKED_REGIONS) return
-        val cx = cameraX / REGION - 0.5
-        val cz = cameraZ / REGION - 0.5
-        regions.sortBy { (x, z) -> (x - cx) * (x - cx) + (z - cz) * (z - cz) }
+        val onScreen = view.squares(REGION)
+        if (onScreen.count > MAX_LOOKED_REGIONS) return
+        // The view is centred on the camera, so its middle is where you look.
+        val regions = onScreen.nearestFirst()
         // At any zoom: guesses made before are read from disk, so they show zoomed out too; beyond
         // the nearest, coarse, whatever Xaero has there, as zoomed that far out it loads none of it.
         val near = regions.take(OverlayBiomes.MAX_ON_SCREEN)
@@ -272,7 +269,7 @@ object BiomeHighlight {
         }
         val view = MapViewport.of(matrix, cameraX, cameraZ)
         try {
-            wantGuesses(processor, view, cameraX, cameraZ)
+            wantGuesses(processor, view)
         } catch (e: Throwable) {
             Log.warn("Could not ask for the overlay's biome guesses: {}", e.toString())
         }
@@ -319,20 +316,18 @@ object BiomeHighlight {
         val layer = processor.currentCaveLayer
         val guesses = guessesFor(processor)
         tracedNs = 0L
-        for (rx in Math.floorDiv(minX.toInt(), region)..Math.floorDiv(maxX.toInt(), region)) {
-            for (rz in Math.floorDiv(minZ.toInt(), region)..Math.floorDiv(maxZ.toInt(), region)) {
-                val leveled = processor.getLeveledRegion(layer, rx, rz, level)?.takeIf { it.hasTextures() }
-                if (leveled == null && guesses == null) continue
-                for (cx in 0 until 8) {
-                    for (cz in 0 until 8) {
-                        val texture = leveled?.getTexture(cx, cz)
-                        // A square Xaero has nothing in: guesses only, over regions it has no file for.
-                        if (texture == null && guesses == null) continue
-                        val squareX = rx * 8 + cx
-                        val squareZ = rz * 8 + cz
-                        val rects = rectsOf(slot, squareX, squareZ, texture, step, level, guesses)
-                        drawRects(buffer, matrix, rects, pixel, squareX * square - originX, squareZ * square - originZ)
-                    }
+        Squares(minX, minZ, maxX, maxZ, region).forEach { rx, rz ->
+            val leveled = processor.getLeveledRegion(layer, rx, rz, level)?.takeIf { it.hasTextures() }
+            if (leveled == null && guesses == null) return@forEach
+            for (cx in 0 until 8) {
+                for (cz in 0 until 8) {
+                    val texture = leveled?.getTexture(cx, cz)
+                    // A square Xaero has nothing in: guesses only, over regions it has no file for.
+                    if (texture == null && guesses == null) continue
+                    val squareX = rx * 8 + cx
+                    val squareZ = rz * 8 + cz
+                    val rects = rectsOf(slot, squareX, squareZ, texture, step, level, guesses)
+                    drawRects(buffer, matrix, rects, pixel, squareX * square - originX, squareZ * square - originZ)
                 }
             }
         }
@@ -355,15 +350,13 @@ object BiomeHighlight {
         val layer = processor.currentCaveLayer
         val known = unknown.getOrPut(dimension) { HashSet() }
         val seen = HashSet<ResourceKey<Biome>>()
-        for (rx in Math.floorDiv(view.minX.toInt(), region)..Math.floorDiv(view.maxX.toInt(), region)) {
-            for (rz in Math.floorDiv(view.minZ.toInt(), region)..Math.floorDiv(view.maxZ.toInt(), region)) {
-                val leveled = processor.getLeveledRegion(layer, rx, rz, level) ?: continue
-                if (!leveled.hasTextures()) continue
-                for (cx in 0 until 8) for (cz in 0 until 8) {
-                    val texture = leveled.getTexture(cx, cz) ?: continue
-                    for (x in 0 until SIDE step NOTICE_STEP) for (z in 0 until SIDE step NOTICE_STEP) {
-                        texture.getBiome(x, z)?.let(seen::add)
-                    }
+        view.squares(region).forEach { rx, rz ->
+            val leveled = processor.getLeveledRegion(layer, rx, rz, level) ?: return@forEach
+            if (!leveled.hasTextures()) return@forEach
+            for (cx in 0 until 8) for (cz in 0 until 8) {
+                val texture = leveled.getTexture(cx, cz) ?: continue
+                for (x in 0 until SIDE step NOTICE_STEP) for (z in 0 until SIDE step NOTICE_STEP) {
+                    texture.getBiome(x, z)?.let(seen::add)
                 }
             }
         }
@@ -492,6 +485,9 @@ object BiomeHighlight {
  * pixels, so measuring with the window's size never sees too little.
  */
 class MapViewport(val blocksPerUnit: Float, val minX: Double, val maxX: Double, val minZ: Double, val maxZ: Double) {
+    /** The squares [span] blocks wide this covers. */
+    internal fun squares(span: Int) = Squares(minX, minZ, maxX, maxZ, span)
+
     companion object {
         fun of(matrix: Matrix4f, cameraX: Double, cameraZ: Double): MapViewport {
             val inverse = Matrix4f(matrix).invert()

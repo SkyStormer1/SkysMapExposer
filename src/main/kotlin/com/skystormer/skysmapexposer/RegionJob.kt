@@ -71,11 +71,8 @@ open class RegionJob<T>(
     fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
 
     /** [regions] in order of distance from where you were when it started, nearest first. */
-    fun nearestFirst(regions: Collection<Pair<Int, Int>>): List<Pair<Int, Int>> = regions.sortedBy { (rx, rz) ->
-        val dx = rx * BlueMapPicture.REGION + 256L - centreX
-        val dz = rz * BlueMapPicture.REGION + 256L - centreZ
-        dx * dx + dz * dz
-    }
+    fun nearestFirst(regions: Collection<Pair<Int, Int>>): List<Pair<Int, Int>> =
+        Squares.nearestFirst(regions, BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
 
     /** What [future] answers; null once the job is cancelled first. Finding thread. */
     fun <V> await(future: java.util.concurrent.Future<V>): V? {
@@ -157,7 +154,7 @@ open class RegionJob<T>(
         val finest: Set<Pair<Int, Int>>
         val regions: Collection<Pair<Int, Int>>
         var limited = false
-        val areaRegions = area?.let { (Math.floorDiv(it.maxX, BlueMapPicture.REGION) - Math.floorDiv(it.minX, BlueMapPicture.REGION) + 1L) * (Math.floorDiv(it.maxZ, BlueMapPicture.REGION) - Math.floorDiv(it.minZ, BlueMapPicture.REGION) + 1L) }
+        val areaRegions = area?.let { Squares(it.minX, it.minZ, it.maxX, it.maxZ, BlueMapPicture.REGION).count }
         // A big area: only where BlueMap's coarsest level shows anything, so what is counted, sized
         // and walked is BlueMap's map, not the whole box (a box typed in can be the whole world).
         val scan = if (area != null && areaRegions!! > SMALL_AREA) {

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.BiomeGrids
 import com.skystormer.skysmapexposer.OverlayBiomes
 import com.skystormer.skysmapexposer.Session
@@ -194,8 +195,8 @@ internal object JourneyMapBiomes {
         val session = Session.current ?: return
         val mapId = session.server.mapFor(dimension) ?: return
         if (!OverlayBiomes.guesses(dimension)) return
-        val bounds = ScreenSquares.areaOf(Context.UI.Fullscreen, state) ?: return
-        val onScreen = ScreenSquares(bounds, REGION)
+        val bounds = JourneyMapMenus.areaOf(Context.UI.Fullscreen, state) ?: return
+        val onScreen = Squares(bounds, REGION)
         // At any zoom: guesses made before are read from disk, so they show zoomed out too. Only
         // regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
         // or, not read (nothing picked to draw), with no file of JourneyMap's when last swept.
@@ -235,8 +236,8 @@ internal object JourneyMapBiomes {
             return
         }
         val layer = layerOf(state)
-        val bounds = ScreenSquares.areaOf(ui, state) ?: return
-        val onScreen = ScreenSquares(bounds, REGION)
+        val bounds = JourneyMapMenus.areaOf(ui, state) ?: return
+        val onScreen = Squares(bounds, REGION)
         // Regions on screen, nearest first: every one is read, however far out.
         val nearest = onScreen.nearestFirst()
         val regions = nearest.take(MAX_GRIDS).map { (x, z) -> Area(dimension, x, z, layer) }
@@ -246,11 +247,11 @@ internal object JourneyMapBiomes {
         if (fullscreen) note = if (onScreen.count > MAX_GRIDS + MAX_COARSE) Ui.text("skysmapexposer.jm.zoomed_too_far_out") else ""
         // Pictures: a region each close up, more regions each the further out, so there are never more than MAX_SHOWN.
         var group = 1
-        fun count(group: Int) = ScreenSquares(bounds, REGION * group).count
+        fun count(group: Int) = Squares(bounds, REGION * group).count
         while (group < MAX_GROUP && count(group) > MAX_SHOWN) group *= 2
         // A pixel per block close up, where blocks show; half that once more than a few pictures are up.
         val side = if (group == 1 && count(1) <= FINE_SHOWN) REGION else REGION / 2
-        val wanted = ScreenSquares(bounds, REGION * group).nearestFirst().map { (x, z) -> Square(dimension, x, z, layer, group, side) }
+        val wanted = Squares(bounds, REGION * group).nearestFirst().map { (x, z) -> Square(dimension, x, z, layer, group, side) }
         val wantedSet = wanted.toHashSet()
         // Another zoom's pictures stay until this zoom's over them are up, so zooming never blanks the tint.
         // Up or never to be: a square none of whose regions is read, being too far out, is never made,

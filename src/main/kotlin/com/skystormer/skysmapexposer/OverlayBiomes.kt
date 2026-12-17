@@ -329,8 +329,6 @@ object OverlayBiomes {
         if (!guesses(dimensionId)) return
         val regions = HashSet<Long>()
         for ((x, z) in finest) for ((rx, rz) in regionsUnder(x, z, tileSize)) regions.add(packXZ(rx, rz))
-        val cx = centreX.toDouble() / BlueMapPicture.REGION - 0.5
-        val cz = centreZ.toDouble() / BlueMapPicture.REGION - 0.5
         val limits = limitsFor(dimensionId) ?: return
         if (limits.mapped == null) {
             // Every region would be guessed, those your map has too: left to the regions on screen.
@@ -339,7 +337,9 @@ object OverlayBiomes {
         }
         val inside = regions.filterTo(HashSet(), limits::inside)
         val unmapped = inside.filter { it !in limits.mapped }
-        val ordered = unmapped.sortedBy { val x = (it shr 32).toInt() - cx; val z = it.toInt() - cz; x * x + z * z }
+        val ordered = unmapped.sortedBy {
+            Squares.distance((it shr 32).toInt(), it.toInt(), BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
+        }
         // Left already: not swept for a server no longer on.
         if (Session.current !== session) return
         val source = sourceOf(session, dimensionId, mapId, tileSize)
