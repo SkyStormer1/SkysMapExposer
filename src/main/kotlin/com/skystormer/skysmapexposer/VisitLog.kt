@@ -39,10 +39,12 @@ class VisitLog(private val folder: Path, private val io: Executor) {
      * longs of bits (chunk `z * 32 + x` within the region), then the newest minute in it. For Sky's
      * Map Sync ([com.skystormer.skysmapexposer.xaero.GroupMapShare]).
      */
-    @Synchronized
     fun regions(dimension: String): Map<Long, LongArray> {
+        // A copy taken under the lock (one array copy), walked outside it: the game thread records
+        // visits under the same lock, and walking a long log would hold it up.
+        val visits = synchronized(this) { visitsIn(dimension).clone() }
         val out = HashMap<Long, LongArray>()
-        val entries = visitsIn(dimension).long2IntEntrySet().fastIterator()
+        val entries = visits.long2IntEntrySet().fastIterator()
         while (entries.hasNext()) {
             val e = entries.next()
             val cx = e.longKey.toInt()

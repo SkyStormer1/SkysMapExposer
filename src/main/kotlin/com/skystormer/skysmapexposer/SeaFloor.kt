@@ -307,6 +307,22 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      */
     private fun fetch(hires: Hires): FloorColumns? {
         val source = sources[hires.map] ?: return null
+        // A change heard of while this is asked about is kept for the next time ([clearChanged]).
+        return fetchNow(hires, source, System.currentTimeMillis())
+    }
+
+    /** Takes [hires]'s "changed" mark away, unless it was made after [askedAt], so newer than what came. */
+    private fun clearChanged(hires: Hires, askedAt: Long) {
+        val mark = fileOf(hires, CHANGED_SUFFIX)
+        val madeAt = runCatching { Files.getLastModifiedTime(mark).toMillis() }.getOrNull() ?: return
+        if (madeAt < askedAt) Files.deleteIfExists(mark)
+    }
+
+    /** Whether a change to [hires] is worth noting: it has something kept, or is being downloaded ([fetching]). */
+    private fun follows(hires: Hires) =
+        hires in fetching || Files.exists(fileOf(hires, DATA_SUFFIX)) || Files.exists(fileOf(hires, NONE_SUFFIX))
+
+    private fun fetchNow(hires: Hires, source: Source, askedAt: Long): FloorColumns? {
         val data = fileOf(hires, DATA_SUFFIX)
         val tag = fileOf(hires, TAG_SUFFIX)
         val asked = if (Files.exists(data) && Files.exists(tag)) Files.readAllLines(tag) else emptyList()
@@ -318,7 +334,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val columns = when (reply) {
             is BlueMap.TileReply.NotModified -> {
                 Files.setLastModifiedTime(data, now)
-                Files.deleteIfExists(fileOf(hires, CHANGED_SUFFIX))
+                clearChanged(hires, askedAt)
                 return null
             }
             is BlueMap.TileReply.Image -> {
@@ -346,7 +362,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 }
                 Files.deleteIfExists(fileOf(hires, NONE_SUFFIX))
             }
-            Files.deleteIfExists(fileOf(hires, CHANGED_SUFFIX))
+            clearChanged(hires, askedAt)
         } catch (e: IOException) {
             same = false
             if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
@@ -395,9 +411,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val changed = changedHires(layout, key.x * size, key.z * size, size, before, after)
             for ((hx, hz) in changed) {
                 val hires = Hires(key.map, hx, hz)
-                if (Files.exists(fileOf(hires, DATA_SUFFIX)) || Files.exists(fileOf(hires, NONE_SUFFIX))) {
-                    SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
-                }
+                if (follows(hires)) SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
             }
             if (changed.isNotEmpty()) restart.add(key)
         } catch (e: Exception) {
@@ -412,7 +426,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             try {
                 if (sources[map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(map)))) return@execute
                 val hires = Hires(map, x, z)
-                if (Files.exists(fileOf(hires, DATA_SUFFIX)) || Files.exists(fileOf(hires, NONE_SUFFIX))) {
+                if (follows(hires)) {
                     SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
                     restartHires.add(hires)
                 }

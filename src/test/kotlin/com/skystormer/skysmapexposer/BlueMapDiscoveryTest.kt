@@ -41,6 +41,28 @@ class BlueMapDiscoveryTest {
     }
 
     @Test
+    fun `an SRV-only name also gets the nearby ports on the address the game is on`() {
+        val urls = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("play.example.com", 25577, connectedTo = "203.0.113.7")).map(URI::toString)
+        val near = (1..5).flatMap { listOf(25577 + it, 25577 - it) }
+        assertEquals(near.map { "http://play.example.com:$it/" } + near.map { "http://203.0.113.7:$it/" }, urls.subList(0, 20))
+        assertTrue("https://map.example.com/" in urls)
+        assertEquals(listOf("http://play.example.com:8100/", "http://play.example.com:8123/", "http://203.0.113.7:8100/", "http://203.0.113.7:8123/"), urls.takeLast(4))
+        // Where the name leads to the same address, it is asked once.
+        val once = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("203.0.113.7", 25565, connectedTo = "203.0.113.7"))
+        assertEquals(12, once.size)
+    }
+
+    @Test
+    fun `an IP address gets map names beside its owner's name, never beside a host's machine name`() {
+        val owned = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("203.0.113.7", 25565, ownName = "mc.example.com")).map(URI::toString)
+        assertTrue("https://map.example.com/" in owned && "https://bluemap.example.com/" in owned && "https://example.com/map/" in owned)
+        assertTrue(owned.filter { it.startsWith("http://") && ":" in it.removePrefix("http://") }.all { "203.0.113.7" in it || "example.com" !in it })
+        val hosts = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("203.0.113.7", 25565, ownName = "ns1234.ip-203-0-113.host.net")).map(URI::toString)
+        assertEquals(12, hosts.size)
+        assertTrue(hosts.none { "host.net" in it })
+    }
+
+    @Test
     fun `addresses on this computer are only asked when the game server is there too`() = serve { server, base ->
         for ((id, title) in listOf("world" to "World")) {
             server.serve("/maps/$id/settings.json", """{"name":"$title","lowres":{"tileSize":[32,32],"lodFactor":4,"lodCount":3}}""")

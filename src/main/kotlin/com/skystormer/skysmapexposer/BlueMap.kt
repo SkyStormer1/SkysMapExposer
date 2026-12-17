@@ -79,6 +79,13 @@ class BlueMap(
 
         /** Blocks along one side of a tile at [lod]. */
         fun tileBlocks(lod: Int): Int = tileSize * blocksPerPixel(lod)
+
+        /** Finest tiles along one side of a coarsest one. */
+        val coarsestRatio: Int get() = blocksPerPixel(lodCount)
+
+        /** The finest tiles a stretch of blocks from [min] to [max] lies over. */
+        fun tilesUnder(min: Double, max: Double): IntRange =
+            kotlin.math.floor(min / tileSize).toInt()..kotlin.math.floor(max / tileSize).toInt()
     }
 
     /** `maps/<map>/settings.json`, which holds its layouts and where its viewer opens. Blocking. */

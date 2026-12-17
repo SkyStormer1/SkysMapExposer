@@ -74,8 +74,15 @@ object SetupPrompt {
         val serverIsPrivate = remote?.address?.let(BlueMapDiscovery::isPrivate) == true
         val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
         val where = BlueMapDiscovery.Where(host, port, links)
+        val connected = remote?.address
         thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
-            val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(where), allowPrivate = serverIsPrivate)
+            // Name lookups, so off the client thread: the address the game is on, where the typed
+            // name does not lead there (SRV), and for an IP address its owner's name, if it has one.
+            val full = if (connected == null) where else where.copy(
+                connectedTo = BlueMapDiscovery.connectedTo(host, connected),
+                ownName = if (BlueMapDiscovery.isIpLiteral(host) && !BlueMapDiscovery.isPrivate(connected)) BlueMapDiscovery.ownName(connected) else null,
+            )
+            val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(full), allowPrivate = serverIsPrivate)
             client.execute {
                 if (visit !== thisVisit || !canOffer(address)) return@execute
                 thisVisit.worker = null

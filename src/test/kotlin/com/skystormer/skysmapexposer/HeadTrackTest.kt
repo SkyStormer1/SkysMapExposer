@@ -1,0 +1,147 @@
+package com.skystormer.skysmapexposer
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import kotlin.math.abs
+import kotlin.math.hypot
+
+/** Players' heads: no sliding back, no jumps, kept moving between reports, straight when running diagonally. */
+class HeadTrackTest {
+
+    /**
+     * A player running along [path] (seconds to x, y, z), drawn every frame; the game has them while
+     * [loaded] says so, and a report comes every [gap] seconds of where they were [lag] seconds before.
+     */
+    private class Run(
+        val path: (Double) -> DoubleArray,
+        val loaded: (Double) -> Boolean,
+        val lag: Double = 1.0,
+        val gap: Double = 2.0,
+        val learned: HeadTrack.Lag = HeadTrack.Lag(1.0),
+    ) {
+        val drawn = ArrayList<Pair<Double, DoubleArray>>()
+        private var report: Any = Any()
+        private var reported = path(0.0)
+        private var nextReport = gap
+
+        fun go(until: Double, from: Double = 0.0, start: HeadTrack? = null): HeadTrack {
+            val first = path(from)
+            val track = start ?: HeadTrack(first[0], first[1], first[2], ns(from - lag), learned)
+            var t = from
+            while (t <= until) {
+                if (t >= nextReport) {
+                    reported = path((t - lag).coerceAtLeast(0.0))
+                    report = Any()
+                    nextReport += gap
+                }
+                track.reported(report, reported[0], reported[1], reported[2], ns(t))
+                val at = if (loaded(t)) path(t).let { track.live(it[0], it[1], it[2], ns(t)) } else track.at(ns(t), loaded = false)
+                drawn += t to at
+                t += FRAME
+            }
+            return track
+        }
+    }
+
+    @Test
+    fun aHeadNeverSlidesBackWhenThePlayerLeavesRange() {
+        // Running east at sprinting speed, out of range from 3 s on.
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 3.0 })
+        run.go(until = 12.0)
+        var previous = Double.NEGATIVE_INFINITY
+        for ((t, at) in run.drawn) {
+            assertTrue(at[0] >= previous - 0.05, "went back at ${"%.2f".format(t)} s: ${at[0]} after $previous")
+            previous = at[0]
+        }
+    }
+
+    @Test
+    fun outOfRangeTheHeadKeepsUpWithThePlayer() {
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 3.0 })
+        run.go(until = 12.0)
+        // Running on steadily: where they really are, not a couple of seconds behind as before.
+        for ((t, at) in run.drawn.filter { it.first > 3.0 }) {
+            val off = 5.6 * t - at[0]
+            assertTrue(abs(off) < 0.5, "${"%.1f".format(off)} blocks behind at ${"%.2f".format(t)} s")
+        }
+    }
+
+    @Test
+    fun aHeadOvershootsAStopByNoMoreThanOneReportsWorth() {
+        // Stops at 7 s. Heard of 1 s late, and reports come 2 s apart: at most 3 s of running too far.
+        val run = Run(path = { t -> doubleArrayOf(5.6 * minOf(t, 7.0), 64.0, 0.0) }, loaded = { false })
+        run.go(until = 14.0)
+        val furthest = run.drawn.maxOf { it.second[0] }
+        assertTrue(furthest <= 5.6 * 7.0 + 5.6 * 3.0 + 0.1, "ran on to $furthest")
+    }
+
+    @Test
+    fun noJumpsOnLeavingOrComingBackIntoRange() {
+        // In and out of range every 1.5 s, as when chasing someone at the edge of it.
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> (t / 1.5).toInt() % 2 == 0 })
+        run.go(until = 15.0)
+        for (i in 1 until run.drawn.size) {
+            val (t, at) = run.drawn[i]
+            val step = abs(at[0] - run.drawn[i - 1].second[0])
+            // A sprinting player covers 0.09 blocks a frame; easing may take a few times that.
+            assertTrue(step < 1.0, "jumped ${"%.2f".format(step)} blocks at ${"%.2f".format(t)} s")
+        }
+    }
+
+    @Test
+    fun runningDiagonallyStaysOnTheDiagonal() {
+        // North-east at sprinting speed, never in range: reports only.
+        val speed = 5.6 / Math.sqrt(2.0)
+        val run = Run(path = { t -> doubleArrayOf(speed * t, 64.0, -speed * t) }, loaded = { false })
+        run.go(until = 20.0)
+        for ((t, at) in run.drawn) {
+            assertTrue(abs(at[0] + at[2]) < 0.01, "off the diagonal at ${"%.2f".format(t)} s: ${at[0]}, ${at[2]}")
+        }
+    }
+
+    @Test
+    fun aPlayerWhoStopsIsShownWhereTheyStopped() {
+        // Runs east for 6 s, then stands at x = 33.6.
+        val run = Run(path = { t -> doubleArrayOf(5.6 * minOf(t, 6.0), 64.0, 0.0) }, loaded = { false })
+        run.go(until = 14.0)
+        val last = run.drawn.last().second
+        assertEquals(33.6, last[0], 0.01)
+    }
+
+    @Test
+    fun aTeleportJumpsStraightThere() {
+        val run = Run(path = { t -> if (t < 4.0) doubleArrayOf(0.0, 64.0, 0.0) else doubleArrayOf(5000.0, 64.0, 5000.0) }, loaded = { false }, lag = 0.0)
+        run.go(until = 8.0)
+        val after = run.drawn.filter { it.first > 6.0 }
+        assertTrue(after.isNotEmpty() && after.all { it.second[0] == 5000.0 && it.second[2] == 5000.0 })
+        // Nothing drawn anywhere in between.
+        assertTrue(run.drawn.none { it.second[0] in 1.0..4999.0 })
+    }
+
+    @Test
+    fun theLagIsLearnedWhileThePlayerIsInRange() {
+        val lag = HeadTrack.Lag(1.0)
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 2.0 * t) }, loaded = { true }, lag = 2.5, learned = lag)
+        run.go(until = 40.0)
+        assertEquals(2.5, lag.seconds, 0.15)
+    }
+
+    @Test
+    fun withTheLagLearnedTheHeadIsCloseOutOfRange() {
+        // Learned in range for 30 s, then out of range: within about a block of where they really are.
+        val lag = HeadTrack.Lag(1.0)
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 30.0 }, lag = 2.5, learned = lag)
+        run.go(until = 45.0)
+        val late = run.drawn.filter { it.first > 33.0 }
+        for ((t, at) in late) {
+            val off = hypot(5.6 * t - at[0], at[2])
+            assertTrue(off < 1.5, "${"%.1f".format(off)} blocks off at ${"%.2f".format(t)} s")
+        }
+    }
+
+    private companion object {
+        const val FRAME = 1.0 / 60
+        fun ns(seconds: Double) = (seconds * 1e9).toLong() + 1_000_000_000_000L
+    }
+}

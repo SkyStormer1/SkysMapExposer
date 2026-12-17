@@ -203,10 +203,7 @@ object SharedTerrain {
 
     /** The regions [folder] has a file of, by [pattern] (region x and z as its two groups); none if it cannot be read. */
     fun regionFiles(folder: Path, pattern: Regex): Set<Pair<Int, Int>> = try {
-        Files.list(folder).use { files ->
-            files.toList().mapNotNull { pattern.matchEntire(it.fileName.toString())?.destructured }
-                .mapTo(HashSet()) { (x, z) -> x.toInt() to z.toInt() }
-        }
+        Backups.regionFilesIn(folder, pattern).mapTo(HashSet()) { it.first }
     } catch (e: Exception) {
         emptySet()
     }

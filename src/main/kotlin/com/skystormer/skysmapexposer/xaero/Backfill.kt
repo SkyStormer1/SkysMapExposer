@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.CoverDates
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
@@ -140,15 +141,14 @@ object Backfill {
         val tileSize = layout.tileSize
         // Over the memory budget with what is on screen alone: coarser pictures, not fewer.
         val factor = coarser(tileSize, wantedFactor, session.tiles.coarser)
-        val tilesX = floor(minX / tileSize).toInt()..floor(maxX / tileSize).toInt()
-        val tilesZ = floor(minZ / tileSize).toInt()..floor(maxZ / tileSize).toInt()
+        val tilesX = layout.tilesUnder(minX, maxX)
+        val tilesZ = layout.tilesUnder(minZ, maxZ)
         val inView = tilesX.count().toLong() * tilesZ.count()
         if (inView > MAX_TILES_SCANNED) return null
         val refresh = session.tiles.visibleRefresh(seaFloor, target.mapId) {
             val view = onScreen?.invoke()
             if (view == null) tilesX to tilesZ else {
-                (floor(view.minX / tileSize).toInt()..floor(view.maxX / tileSize).toInt()) to
-                    (floor(view.minZ / tileSize).toInt()..floor(view.maxZ / tileSize).toInt())
+                layout.tilesUnder(view.minX, view.maxX) to layout.tilesUnder(view.minZ, view.maxZ)
             }
         }
 
@@ -259,7 +259,7 @@ object Backfill {
             val coarseX = Math.floorDiv(originX, span)
             val coarseZ = Math.floorDiv(originZ, span)
             val key = TileStore.Key(target.mapId, lod, coarseX, coarseZ)
-            val coarse = session.tiles.get(key, layout.blocksPerPixel(lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, span / layout.tileSize) ?: 0)
+            val coarse = session.tiles.get(key, layout.blocksPerPixel(lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, layout.blocksPerPixel(lod)) ?: 0)
             when (coarse.state) {
                 TileStore.State.LOADING, TileStore.State.FAILED -> continue
                 TileStore.State.EMPTY -> return false // BlueMap has nothing here at all
@@ -358,10 +358,9 @@ object Backfill {
         val session = target.session
         val dimensionId = target.dimensionId
         val tileSize = tile.tileSize
-        val staleMinutes = Config.staleMinutes
         val regionsKnown = session.regionAges.isKnown(target.regionFolder)
         val remembered = session.xaeroGapsIn(dimensionId)
-        val coverBefore = session.server.coverBefore[dimensionId]?.let(Clock::minutesOf) ?: 0
+        val dates = CoverDates(session.server.coverBefore[dimensionId]?.let(Clock::minutesOf) ?: 0, Config.staleMinutes, now)
         var gapCount = 0
 
         fun chunkWanted(chunkX: Int, chunkZ: Int): Boolean {
@@ -384,15 +383,14 @@ object Backfill {
             var seen = session.visits.lastSeen(dimensionId, chunkX, chunkZ)
             // A map from before the cover date is covered however recent Xaero's files look:
             // Xaero rewrites a whole region file when any chunk in it changes.
-            if (coverBefore != 0 && seen < coverBefore) return true
+            if (dates.beforeCoverDate(seen)) return true
             if (seen == 0) {
                 // Not seen since the mod was installed: date it by Xaero's region file instead.
                 if (!regionsKnown) return false // the folder listing is on its way; draw nothing yet
                 if (regionMinute == 0) return true // Xaero has never mapped this region
                 seen = regionMinute
             }
-            if (now - seen < staleMinutes) return false
-            return tile.contentMinute > seen
+            return dates.outOfDate(seen, tile.contentMinute)
         }
 
         val mask = rectanglesOf(originX, originZ, tileSize, tile.contentVersion, 0, ::chunkWanted) { x, z -> tile.hasDataAt(x - originX, z - originZ) }

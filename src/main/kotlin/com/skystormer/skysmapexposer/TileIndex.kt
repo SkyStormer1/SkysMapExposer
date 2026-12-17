@@ -18,10 +18,14 @@ object TileIndex {
     private fun over(
         tiles: TileStore, layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int, refresh: TileStore.VisibleRefresh?,
     ): TileStore.Tile {
-        val lod = layout.lodCount
-        val ratio = layout.tileBlocks(lod) / layout.tileSize
-        val key = TileStore.Key(mapId, lod, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
-        return tiles.get(key, layout.blocksPerPixel(lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, ratio) ?: 0)
+        val key = coarsestKey(layout, mapId, tileX, tileZ)
+        return tiles.get(key, layout.blocksPerPixel(key.lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, layout.coarsestRatio) ?: 0)
+    }
+
+    /** The key of the coarsest tile over the finest tile ([tileX], [tileZ]). */
+    fun coarsestKey(layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int): TileStore.Key {
+        val ratio = layout.coarsestRatio
+        return TileStore.Key(mapId, layout.lodCount, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
     }
 
     /**
@@ -33,8 +37,10 @@ object TileIndex {
         private val tiles: TileStore, private val layout: BlueMap.MapLayout, private val mapId: String,
         private val refresh: TileStore.VisibleRefresh?,
     ) {
-        private val ratio = layout.tileBlocks(layout.lodCount) / layout.tileSize
+        private val ratio = layout.coarsestRatio
         private val looked = HashMap<Long, TileStore.Tile>()
+
+        private fun pixelsUnder(local: Int) = pixelsUnder(local, layout.tileSize, ratio)
 
         /** Whether the finest tile ([tileX], [tileZ]) has anything in it: null while that is not known yet. */
         fun says(tileX: Int, tileZ: Int): Boolean? {
@@ -54,10 +60,11 @@ object TileIndex {
                         val known = index.finerPresence ?: ByteArray(ratio * ratio).also { index.finerPresence = it }
                         val slot = localZ * ratio + localX
                         if (known[slot] == UNKNOWN) {
-                            val span = layout.tileSize / ratio
+                            // The coarse pixels under this fine tile: a fraction of one each side
+                            // when the tile size is not a multiple of the ratio, so both ends are in.
                             var any = false
-                            search@ for (z in localZ * span until (localZ + 1) * span) {
-                                for (x in localX * span until (localX + 1) * span) {
+                            search@ for (z in pixelsUnder(localZ)) {
+                                for (x in pixelsUnder(localX)) {
                                     if (index.hasDataAt(x, z)) {
                                         any = true
                                         break@search
@@ -75,6 +82,10 @@ object TileIndex {
             return if (tiles.checkDespiteIndex(fine, refresh?.cutoff(fine) ?: 0)) true else indexed
         }
     }
+
+    /** Pixels of a coarse tile [tileSize] across under fine tile [local] of [ratio] across it: those it touches at all. */
+    internal fun pixelsUnder(local: Int, tileSize: Int, ratio: Int): IntRange =
+        (local * tileSize / ratio) until ((local + 1) * tileSize + ratio - 1) / ratio
 
     private const val UNKNOWN: Byte = 0
     private const val NOTHING: Byte = 1
