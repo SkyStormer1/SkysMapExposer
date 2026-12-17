@@ -127,7 +127,7 @@ object MapBackup {
 
     private class Snapshot(val origin: Origin, val name: String, val into: Path, val waiting: MutableList<Pair<Int, Int>>, val done: (String) -> Unit)
 
-    private var snapshot: Snapshot? = null
+    @Volatile private var snapshot: Snapshot? = null
 
     /** Whether a whole-map copy is waiting for Xaero to save or being written: no download starts meanwhile. */
     val taking: Boolean get() = snapshot != null

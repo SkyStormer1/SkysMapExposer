@@ -49,6 +49,11 @@ object SetupPrompt {
         )
     }
 
+    /** Servers turned down are asked about again: on the next join, this game too, not only after a restart. */
+    fun askAgain() {
+        told.clear()
+    }
+
     fun left() {
         visit?.worker?.interrupt()
         visit = null
@@ -115,7 +120,7 @@ object SetupPrompt {
         val offer = visit?.takeIf { it.token == token && canOffer(it.address) }
         val found = offer?.found ?: return Ui.text("skysmapexposer.chat.setup_expired")
         val previous = Config.servers
-        Config.servers = previous + Config.Server(listOf(offer.address), found.url.toString(), found.maps)
+        Config.servers = previous + Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
         if (!Config.trySave()) {
             Config.servers = previous
             return Ui.text("skysmapexposer.chat.setup_save_failed")

@@ -314,6 +314,14 @@ object Config {
         val off: Set<String> = emptySet(),
         val coverBefore: Map<String, Long> = emptyMap(),
     ) {
+        companion object {
+            /**
+             * A new server's dimensions whose terrain starts off, however it is set up: the Nether,
+             * as many servers draw its BlueMap from above the roof.
+             */
+            val OFF_AT_FIRST: Set<String> = setOf(NETHER)
+        }
+
         /** The BlueMap map whose terrain fills in [dimension], or null if none or switched off. */
         fun mapFor(dimension: String): String? =
             maps[dimension]?.takeIf { it.isNotBlank() && dimension !in off }

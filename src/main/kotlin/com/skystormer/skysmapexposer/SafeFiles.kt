@@ -33,22 +33,46 @@ object SafeFiles {
     fun recordFile(folder: Path, prefix: String, dimension: String): Path =
         folder.resolve("$prefix-" + dimension.replace(RECORD_UNSAFE, "_") + ".bin")
 
-    fun write(path: Path, bytes: ByteArray) {
+    fun write(path: Path, bytes: ByteArray) = replace(path) { Files.write(it, bytes) }
+
+    /** Copies [from] to [to] the same way: [to] is either the old or the whole new one. */
+    fun copy(from: Path, to: Path) = replace(to) { Files.copy(from, it, StandardCopyOption.REPLACE_EXISTING) }
+
+    /** [path] made anew by [fill] writing a file beside it, then moved over it; never left behind. */
+    private fun replace(path: Path, fill: (Path) -> Unit) {
         Files.createDirectories(path.parent)
         // A temporary file of its own for every write, so two writes of the same file at once
         // (a tile loaded twice) never write into each other's.
         val temporary = Files.createTempFile(path.parent, path.fileName.toString() + ".", ".tmp")
         try {
-            Files.write(temporary, bytes)
-            try {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: AtomicMoveNotSupportedException) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            fill(temporary)
+            // On Windows a file someone is reading just then cannot be replaced: tried again a few
+            // times, a little apart, before giving up.
+            var tries = 0
+            while (true) {
+                try {
+                    moveOver(temporary, path)
+                    break
+                } catch (e: java.nio.file.AccessDeniedException) {
+                    if (++tries >= MOVE_TRIES) throw e
+                    Thread.sleep(MOVE_PAUSE_MS * tries)
+                }
             }
         } finally {
             Files.deleteIfExists(temporary)
         }
     }
+
+    private fun moveOver(from: Path, to: Path) {
+        try {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private const val MOVE_TRIES = 4
+    private const val MOVE_PAUSE_MS = 25L
 
     fun writeString(path: Path, text: String) = write(path, text.toByteArray(Charsets.UTF_8))
 

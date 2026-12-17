@@ -20,7 +20,6 @@ import xaero.map.region.MapTile
 import xaero.map.world.MapDimension
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -95,11 +94,16 @@ object AwayWriter {
         return main.resolve(multiworld)
     }
 
+    /** Whether a restore, undo or redo, or a whole-map copy, holds the map just now. Any thread. */
+    private fun heldElsewhere(): Boolean = Backups.restoring || Backups.copying || MapBackup.taking
+
     private fun begin(dimensionId: String, layer: Int, rx: Int, rz: Int, pixels: XaeroWriter.Pixels?, reader: ((MapRegion) -> Unit)?): CompletableFuture<String?> {
         val answer = CompletableFuture<String?>()
         fun no(why: String) = answer.also { it.complete(why) }
         if (!hooked) return no("not possible with this Xaero's World Map")
         if (jobs.size >= MOST_WAITING) return no("busy")
+        // A restore or whole-map copy holds the map, whichever dimension it is of: never written under it.
+        if (pixels != null && heldElsewhere()) return no("busy")
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return no("no map")
         val world = processor.mapWorld ?: return no("no map")
         if (!processor.mapSaveLoad.isRegionDetectionComplete) return no("busy")
@@ -181,6 +185,8 @@ object AwayWriter {
         val answer = try {
             when {
                 job.reader != null -> read(saveLoad, job, blockLookup, blocks, fluids, biomes)
+                // Begun after this was queued: Xaero would save over what it puts back, or the copy be of no one moment.
+                job.pixels != null && heldElsewhere() -> "busy"
                 job.pixels == null -> compare(saveLoad, job, blockLookup, blocks, fluids, biomes)
                 else -> write(saveLoad, job, blockLookup, blocks, fluids, biomes)
             }
@@ -251,9 +257,9 @@ object AwayWriter {
             val first = job.copies.resolve(name)
             val absent = job.copies.resolve("$name$ABSENT")
             if (!Files.exists(first) && !Files.exists(absent)) {
-                if (had) copy(job.file, first) else Files.write(absent, ByteArray(0))
+                if (had) SafeFiles.copy(job.file, first) else Files.write(absent, ByteArray(0))
             }
-            if (had) copy(job.file, before) else Files.deleteIfExists(before)
+            if (had) SafeFiles.copy(job.file, before) else Files.deleteIfExists(before)
 
             // Xaero's reader: the region as your map has it.
             if (had) region.setHasHadTerrain()
@@ -428,24 +434,13 @@ object AwayWriter {
     private fun undo(saveLoad: MapSaveLoad, processor: xaero.map.MapProcessor, region: MapRegion, job: Job, had: Boolean, before: Path, why: String): String {
         clear(saveLoad, processor, region, null)
         try {
-            if (had) copy(before, job.file) else Files.deleteIfExists(job.file)
+            if (had) SafeFiles.copy(before, job.file) else Files.deleteIfExists(job.file)
             Log.warn("Friends' chunks for {} region {}_{} not written ({}); the region's file is back as it was", job.dimensionId, region.regionX, region.regionZ, why)
         } catch (e: Throwable) {
             Log.error("Could not put back ${job.file} after a failed write; a copy from before it is at $before", e)
             return "failed, copy at $before"
         }
         return why
-    }
-
-    /** Copies [from] to [to] by way of a file beside it, so [to] is either the old or the whole new one. */
-    private fun copy(from: Path, to: Path) {
-        val temporary = to.resolveSibling("${to.fileName}.part")
-        Files.copy(from, temporary, StandardCopyOption.REPLACE_EXISTING)
-        try {
-            Files.move(temporary, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(temporary, to, StandardCopyOption.REPLACE_EXISTING)
-        }
     }
 
     /** One of your chunks as Xaero read it, to compare with what it reads back. */

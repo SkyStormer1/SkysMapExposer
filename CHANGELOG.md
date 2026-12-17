@@ -56,6 +56,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap's line under the mouse says "(guessed)" after a guessed biome, as Xaero's map does.
 - JourneyMap's biome highlight tints the whole map zoomed far out: past the 1,024 regions nearest the middle, regions are kept at a cell per 16 blocks, so up to 8,192 more fit. Before, only the nearest were tinted, and the last zoom's leftover tint, drawn over the new one, hid it.
 - JourneyMap's biome highlight is lighter on the game with many regions on screen: their files are looked at a few a tick, new guesses are found in memory, and a square is made again at most every second and a half while its regions come in.
+- Xaero's biome highlight tints guessed biomes zoomed far out too: where Xaero has a region file but has not loaded it, it waited for Xaero's own biomes, which it never loads that far out, and left those regions bare. Regions past the nearest 1,024 get their guesses at a cell per 16 blocks, as on JourneyMap, for the tint and the line under the mouse.
+- JourneyMap's line under the mouse names a guessed biome in regions far from the middle of the map too, where it named none.
 - A tile that BlueMap updates live no longer blinks on Xaero's maps: the old picture stays until the new one is ready to draw.
 - Live updates download a tile again at most once in 10 seconds, and start at most 8 downloads a second, so a busy area doesn't send a stream of requests to the server.
 - Detailed downloads that hit 3 failures in a row use Standard for 30 seconds, then try again (waiting longer each time, up to 5 minutes), rather than staying on Standard for the rest of the download.

@@ -73,6 +73,14 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     /** 3D tiles to download, with the builds waiting on each; the downloaders take the nearest. */
     private val queued = ConcurrentHashMap<Hires, MutableSet<Build>>()
+
+    /**
+     * 3D tiles being downloaded just now. Left out of [queue]: still waited for while they are
+     * fetched, they were put back on the list every second, and the other downloader fetched the
+     * same tile at once, both writing its files; on Windows one move over the other failed
+     * (AccessDeniedException on the temporary file).
+     */
+    private val fetching: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
     // A Java object, which Kotlin's Any is not: the downloaders wait on it.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val lock = Object()
@@ -178,9 +186,11 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val lastX = layout.tileOf(build.originX + size - 1, layout.offsetX)
             val firstZ = layout.tileOf(build.originZ, layout.offsetZ)
             val lastZ = layout.tileOf(build.originZ + size - 1, layout.offsetZ)
+            var wet = false
             for (hz in firstZ..lastZ) {
                 for (hx in firstX..lastX) {
                     if (!looksWet(picture, size, build, layout, hx, hz)) continue
+                    wet = true
                     val hires = Hires(build.map, hx, hz)
                     val kept = disk(hires)
                     // What is on disk is shown meanwhile, even when it is due to be asked about.
@@ -188,6 +198,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                     if (kept.due) build.waiting.add(hires)
                 }
             }
+            // Nothing under water any more (the picture changed to land): nothing will be composed,
+            // and the old sea floor would stay drawn over the new land.
+            if (!wet && !build.ahead) build.tile.floor = null
             queue(build)
         } catch (e: Exception) {
             if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
@@ -220,7 +233,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         var added = false
         val view = build.view
         for (hires in build.waiting) {
-            if (!onScreen(hires, view)) continue
+            if (hires in fetching || !onScreen(hires, view)) continue
             queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
             added = true
         }
@@ -252,6 +265,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val still = waiting.filter { now - it.wantedAt < STALE_MS && onScreen(hires, it.view) }
             if (still.isEmpty()) continue
             // Null: unchanged, or it could not be had this time; what is on disk stays.
+            if (!fetching.add(hires)) continue
             val columns = try {
                 fetch(hires)
             } catch (e: Exception) {
@@ -260,6 +274,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
                 if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 null
+            } finally {
+                fetching.remove(hires)
             }
             for (build in waiting) {
                 // In before it is no longer waited for, so a build never looks finished with it still to come.

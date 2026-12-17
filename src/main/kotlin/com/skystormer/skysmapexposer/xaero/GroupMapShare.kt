@@ -132,6 +132,8 @@ object GroupMapShare {
         val check = checking ?: (checks.poll() ?: return).also { checking = it; it.since = System.currentTimeMillis() }
         fun done(bits: LongArray?) {
             checking = null
+            // Whichever way the check ended: a read left behind would answer the next check, of another region.
+            awayCheck = null
             check.answer.complete(bits)
         }
         val shown = XaeroWriter.shown().first
@@ -149,13 +151,9 @@ object GroupMapShare {
             if (!running.isDone) {
                 // Xaero's thread may not take it for a while (a world starting); never hold up every
                 // other check and read for it.
-                if (System.currentTimeMillis() - check.since > CHECK_WAIT) {
-                    awayCheck = null
-                    done(null)
-                }
+                if (System.currentTimeMillis() - check.since > CHECK_WAIT) done(null)
                 return
             }
-            awayCheck = null
             val why = try { running.get() } catch (e: Exception) { "failed" }
             return done(when (why) {
                 null -> awayBits.toLongArray().copyOf(16)

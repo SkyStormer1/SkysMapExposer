@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.Clock
+import com.skystormer.skysmapexposer.SetupPrompt
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.DownloadOffer
 import com.skystormer.skysmapexposer.Log
@@ -267,7 +268,7 @@ object SettingsScreen {
             private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = DIMENSIONS.associateWith { dimension ->
                 val name = Ui.dimensionName(dimension) ?: dimension
                 val map = server?.maps?.get(dimension) ?: ""
-                val off = server?.off?.contains(dimension) ?: (dimension == Config.NETHER)
+                val off = server?.off?.contains(dimension) ?: (dimension in Config.Server.OFF_AT_FIRST)
                 entries.startStrField(Component.translatable("skysmapexposer.settings.map_of", name), map)
                     .setTooltip(*tip("skysmapexposer.settings.which_bluemap_map_shows", name))
                     .build() to
@@ -351,9 +352,15 @@ object SettingsScreen {
             fun toServer(): Config.Server? {
                 if (removed || empty) return null
                 val coverBefore = LinkedHashMap(otherCover)
-                Seasons.parse(cover.value)?.let { coverBefore[Config.OVERWORLD] = it }
-                val mapIds = maps.mapNotNull { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { dimension to it } }.toMap()
-                val off = maps.filter { (_, entry) -> !entry.second.value }.keys
+                // Shown to the minute: left as shown, the time kept is the one saved, to the millisecond
+                // (`season set now`), or saving would change it and start the session over.
+                val kept = server?.coverBefore?.get(Config.OVERWORLD)
+                if (kept != null && cover.value.trim() == Seasons.format(Clock.minutesOf(kept))) coverBefore[Config.OVERWORLD] = kept
+                else Seasons.parse(cover.value)?.let { coverBefore[Config.OVERWORLD] = it }
+                // Dimensions with no row here (other mods'), kept as they were.
+                val mapIds = LinkedHashMap(server?.maps.orEmpty() - DIMENSIONS.toSet())
+                maps.forEach { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { mapIds[dimension] = it } }
+                val off = server?.off.orEmpty() - DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
                 return Config.Server(typedAddresses, cleanUrl.url, mapIds, off, coverBefore)
             }
 
@@ -532,6 +539,7 @@ object SettingsScreen {
                             declinedNote = Ui.plural("skysmapexposer.settings.declined_forgotten", Config.setupDeclined.size)
                             Config.setupDeclined.clear()
                             Config.save()
+                            SetupPrompt.askAgain()
                         },
                     ),
                 ),
