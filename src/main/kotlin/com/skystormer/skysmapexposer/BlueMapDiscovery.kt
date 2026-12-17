@@ -136,7 +136,7 @@ internal object BlueMapDiscovery {
                     it.discoverMaps()
                 }
             }.getOrNull().orEmpty()
-            val dimensions = listOf(Config.OVERWORLD, Config.NETHER, Config.END).mapNotNull { dimension ->
+            val dimensions = Config.DIMENSIONS.mapNotNull { dimension ->
                 ServerFields.guessMap(dimension, maps)?.let { dimension to it }
             }.toMap()
             if (dimensions.isNotEmpty()) return Found(url, dimensions)

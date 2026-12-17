@@ -61,7 +61,7 @@ object SetupPrompt {
 
     /** `/mapexposer setup find`: looks for this server's BlueMap off the client thread, then says what it found. */
     fun find(token: String): String {
-        val thisVisit = visit?.takeIf { it.token == token && canOffer(it.address) } ?: return Ui.text("skysmapexposer.chat.setup_expired")
+        val thisVisit = visitFor(token) ?: return Ui.text("skysmapexposer.chat.setup_expired")
         if (thisVisit.worker != null) return Ui.text("skysmapexposer.chat.already_looking")
         val client = Minecraft.getInstance()
         val address = thisVisit.address
@@ -92,6 +92,9 @@ object SetupPrompt {
         }
         return Ui.text("skysmapexposer.chat.looking_for_bluemap", address)
     }
+
+    /** This visit, if [token] is its chat buttons' and it may still be offered; null for an old button. */
+    private fun visitFor(token: String): Visit? = visit?.takeIf { it.token == token && canOffer(it.address) }
 
     private fun canOffer(address: String): Boolean {
         val current = MapExposerClient.addressOf(Minecraft.getInstance()) ?: return false
@@ -124,7 +127,7 @@ object SetupPrompt {
         ChatButton.of(Ui.text("skysmapexposer.chat.not_this_server"), "/mapexposer setup off ${visit.token}", Ui.text("skysmapexposer.chat.stops_this_line_for", visit.address))
 
     fun link(token: String): String {
-        val offer = visit?.takeIf { it.token == token && canOffer(it.address) }
+        val offer = visitFor(token)
         val found = offer?.found ?: return Ui.text("skysmapexposer.chat.setup_expired")
         val previous = Config.servers
         Config.servers = previous + Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
@@ -146,7 +149,7 @@ object SetupPrompt {
 
     /** `/mapexposer setup off`: no more "isn't set up" line for the server you are on. */
     fun decline(token: String? = null): String {
-        if (token != null && visit?.let { it.token == token && canOffer(it.address) } != true) {
+        if (token != null && visitFor(token) == null) {
             return Ui.text("skysmapexposer.chat.setup_expired")
         }
         if (Minecraft.getInstance().hasSingleplayerServer()) return Ui.text("skysmapexposer.chat.there_no_set_up")

@@ -534,6 +534,12 @@ object Config {
     const val NETHER = "minecraft:the_nether"
     const val END = "minecraft:the_end"
 
+    /** The three dimensions every server has, in the order they are listed and cycled through. */
+    val DIMENSIONS = listOf(OVERWORLD, NETHER, END)
+
+    /** The dimension after [dimension] in [DIMENSIONS], back to the Overworld after the End (or from any other). */
+    fun nextDimension(dimension: String?): String = DIMENSIONS[(DIMENSIONS.indexOf(dimension) + 1) % DIMENSIONS.size]
+
     /** Overworld blocks to one Nether block. */
     const val NETHER_SCALE = 8
 }

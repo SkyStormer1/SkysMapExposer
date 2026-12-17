@@ -90,7 +90,7 @@ class WaypointShareScreen(
 
     /** The waypoints of the next of the Overworld, the Nether and the End; none where the map has none for it yet. */
     private fun nextDimension() {
-        val next = DIMENSIONS[(DIMENSIONS.indexOf(dimensionId) + 1) % DIMENSIONS.size]
+        val next = Config.nextDimension(dimensionId)
         dimensionId = next
         entries = MapMods.adapter?.myWaypoints(next)?.second.orEmpty()
         picked.clear()
@@ -153,6 +153,5 @@ class WaypointShareScreen(
         const val ROWS = 8
         const val ROW = 20
         const val GAP = 4
-        val DIMENSIONS = listOf(Config.OVERWORLD, Config.NETHER, Config.END)
     }
 }

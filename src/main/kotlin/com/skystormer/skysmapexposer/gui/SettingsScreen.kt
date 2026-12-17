@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.SetupPrompt
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.DownloadOffer
@@ -268,7 +267,7 @@ object SettingsScreen {
                 .build()
 
             /** Each dimension's BlueMap map, and whether its terrain is used (a new entry: blank until Find maps fills it, the Nether's off). */
-            private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = DIMENSIONS.associateWith { dimension ->
+            private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = Config.DIMENSIONS.associateWith { dimension ->
                 val name = Ui.dimensionName(dimension) ?: dimension
                 val map = server?.maps?.get(dimension) ?: ""
                 val off = server?.off?.contains(dimension) ?: (dimension in Config.Server.OFF_AT_FIRST)
@@ -283,7 +282,7 @@ object SettingsScreen {
 
             private val cover: StringListEntry = entries.startStrField(
                 Component.translatable("skysmapexposer.settings.cover_map_before"),
-                server?.coverBefore?.get(Config.OVERWORLD)?.let { Seasons.format(Clock.minutesOf(it)) } ?: "",
+                server?.coverBefore?.get(Config.OVERWORLD)?.let(Seasons::formatAt) ?: "",
             )
                 .setDefaultValue("")
                 .setTooltip(*tip("skysmapexposer.settings.your_overworld_map_from"))
@@ -351,7 +350,7 @@ object SettingsScreen {
                 list += ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.new_season"),
                     RowButton({ Ui.text("skysmapexposer.settings.cover_until_now") }, { Ui.text("skysmapexposer.settings.cover_until_now_tip") }) {
-                        cover.box()?.setValue(Seasons.format(Clock.minutesOf(System.currentTimeMillis())))
+                        cover.box()?.setValue(Seasons.formatAt(System.currentTimeMillis()))
                     },
                 )
                 remove?.let { list += it }
@@ -365,12 +364,12 @@ object SettingsScreen {
                 // Shown to the minute: left as shown, the time kept is the one saved, to the millisecond
                 // (`season set now`), or saving would change it and start the session over.
                 val kept = server?.coverBefore?.get(Config.OVERWORLD)
-                if (kept != null && cover.value.trim() == Seasons.format(Clock.minutesOf(kept))) coverBefore[Config.OVERWORLD] = kept
+                if (kept != null && cover.value.trim() == Seasons.formatAt(kept)) coverBefore[Config.OVERWORLD] = kept
                 else Seasons.parse(cover.value)?.let { coverBefore[Config.OVERWORLD] = it }
                 // Dimensions with no row here (other mods'), kept as they were.
-                val mapIds = LinkedHashMap(server?.maps.orEmpty() - DIMENSIONS.toSet())
+                val mapIds = LinkedHashMap(server?.maps.orEmpty() - Config.DIMENSIONS.toSet())
                 maps.forEach { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { mapIds[dimension] = it } }
-                val off = server?.off.orEmpty() - DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
+                val off = server?.off.orEmpty() - Config.DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
                 return Config.Server(typedAddresses, cleanUrl.url, mapIds, off, coverBefore)
             }
 
@@ -769,7 +768,6 @@ object SettingsScreen {
             minecraft.font.splitter.splitLines(text, TIP_WIDTH, Style.EMPTY).map { Component.literal(it.string) }.toTypedArray()
     }
 
-    private val DIMENSIONS = listOf(Config.OVERWORLD, Config.NETHER, Config.END)
     private val TILE_CHECK_CHOICES = listOf(1, 5, 10, 15, 30, 60, 120, 360, 720, 1440)
     private val MARKER_REFRESH_CHOICES = listOf(5, 10, 15, 30, 60, 120, 300, 600)
     private val TEXTURE_CHOICES = listOf(64, 128, 256, 512, 1024, 2048, 4096, 8192)

@@ -61,6 +61,16 @@ class EdgeCaseTest {
     }
 
     @Test
+    fun `the three dimensions are listed and cycled through in one place`() {
+        assertEquals(listOf(Config.OVERWORLD, Config.NETHER, Config.END), Config.DIMENSIONS)
+        assertEquals(Config.NETHER, Config.nextDimension(Config.OVERWORLD))
+        assertEquals(Config.OVERWORLD, Config.nextDimension(Config.END))
+        // Another mod's dimension, or none: back to the Overworld.
+        assertEquals(Config.OVERWORLD, Config.nextDimension("othermod:moon"))
+        assertEquals(Config.OVERWORLD, Config.nextDimension(null))
+    }
+
+    @Test
     fun `a redirect is followed on the same server but never to another`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port

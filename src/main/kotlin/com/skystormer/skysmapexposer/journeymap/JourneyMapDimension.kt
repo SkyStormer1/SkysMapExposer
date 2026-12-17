@@ -120,7 +120,7 @@ object JourneyMapDimension {
     /** The next of the Overworld, the Nether and the End after the one [map] shows. */
     fun showNext(map: IFullscreen) {
         val shown = map.uiState?.dimension?.identifier()?.toString()
-        val next = CYCLE[(CYCLE.indexOf(shown) + 1) % CYCLE.size]
+        val next = Config.nextDimension(shown)
         show(map, levelKey(next))
         Ui.say(Ui.text("skysmapexposer.jm.showing", Ui.dimensionName(next)))
     }
@@ -133,8 +133,6 @@ object JourneyMapDimension {
     /** Whether the map should go to you when it next opens: it has just come back to your dimension. */
     @Volatile
     var backToYou = false
-
-    private val CYCLE = listOf(Config.OVERWORLD, Config.NETHER, Config.END)
 
     private const val WAYPOINT_EDITOR = "journeymap.client.ui.waypointmanager.waypoint.WaypointEditor"
 

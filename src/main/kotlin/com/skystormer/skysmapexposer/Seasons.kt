@@ -15,6 +15,9 @@ object Seasons {
     fun format(minute: Int): String =
         TIME.format(LocalDateTime.ofInstant(Instant.ofEpochMilli(minute * 60_000L), ZoneId.systemDefault()))
 
+    /** [millis] as [format] writes it, to the minute. */
+    fun formatAt(millis: Long): String = format(Clock.minutesOf(millis))
+
     /** Each dimension's season start on this server, as words. */
     fun list(): String {
         val server = Config.serverFor(MapExposerClient.addressOf(Minecraft.getInstance()))
