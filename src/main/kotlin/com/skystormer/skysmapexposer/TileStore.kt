@@ -432,7 +432,7 @@ class TileStore(
             tile.pictureVersion
         }
         // Closing: refused, and not left marked as asked for, or that size would never be asked for again.
-        if (!submit(tile, factor) {
+        submit(tile, factor) {
             try {
                 val pixels = drawnPicture(tile, factor) ?: throw IOException(Ui.text("skysmapexposer.core.tile_file_has_no", factor))
                 synchronized(tile) {
@@ -448,7 +448,7 @@ class TileStore(
                     if (tile.pictureVersion == version) tile.requested.remove(factor)
                 }
             }
-        }) return
+        }
     }
 
     /** Runs [work] on the workers; false, with [factor] no longer marked asked for, if they refuse it (closing). Client thread. */
@@ -620,20 +620,10 @@ class TileStore(
         val key = tile.key
         val event = pendingInvalidation(key, System.currentTimeMillis())
         try {
-            val meta = readMeta(metaOf(key))
-            val fetchedAt = meta.getProperty("fetched")?.toLongOrNull() ?: 0L
-            // Caches from before checks were cheap were downloaded whole every time.
-            val hardAt = meta.getProperty("hard")?.toLongOrNull() ?: fetchedAt
-            val contentMinute = meta.getProperty("since")?.toIntOrNull() ?: 0
-
             // What is on disk is shown at once rather than waiting on the server, and asked about
             // once it is due ([get]).
-            tile.checkedAt = fetchedAt
-            tile.hardAt = hardAt
-            tile.revalidatedAt = meta.getProperty("revalidated")?.toLongOrNull() ?: 0L
-            if (meta.getProperty("empty") == "true") {
-                tile.state = State.EMPTY
-            } else if (!fromDisk(tile, meta, contentMinute)) {
+            val (meta, onDisk) = readyFromDisk(tile)
+            if (!onDisk) {
                 // Downloaded now, so this is the live download the next one keeps its spacing from.
                 // Shown from disk instead, the event is still pending: [get] checks it at once.
                 if (event != null) tile.liveAt = System.currentTimeMillis()
@@ -649,6 +639,25 @@ class TileStore(
             tile.state = State.FAILED
             warnOnce(key, "Could not load BlueMap tile; trying again in a minute", e)
         }
+    }
+
+    /**
+     * Puts on [tile] when its meta file says it was last asked about, then readies it from disk: as
+     * empty if it was, else from its file ([fromDisk]). The meta file, and whether anything usable
+     * was on disk. Under [key]'s file lock, or while loading.
+     */
+    private fun readyFromDisk(tile: Tile): Pair<Properties, Boolean> {
+        val meta = readMeta(metaOf(tile.key))
+        val fetchedAt = meta.getProperty("fetched")?.toLongOrNull() ?: 0L
+        tile.checkedAt = fetchedAt
+        // Caches from before checks were cheap were downloaded whole every time.
+        tile.hardAt = meta.getProperty("hard")?.toLongOrNull() ?: fetchedAt
+        tile.revalidatedAt = meta.getProperty("revalidated")?.toLongOrNull() ?: 0L
+        if (meta.getProperty("empty") == "true") {
+            tile.state = State.EMPTY
+            return meta to true
+        }
+        return meta to fromDisk(tile, meta, meta.getProperty("since")?.toIntOrNull() ?: 0)
     }
 
     /**
@@ -819,26 +828,19 @@ class TileStore(
         if (tiles.containsKey(key)) return Prepared.NOT_ASKED
         val tile = Tile(key, blocksPerPixel, tileSize)
         return try {
-            val meta = readMeta(metaOf(key))
-            val fetchedAt = meta.getProperty("fetched")?.toLongOrNull() ?: 0L
-            val hardAt = meta.getProperty("hard")?.toLongOrNull() ?: fetchedAt
-            val empty = meta.getProperty("empty") == "true"
-            val onDisk = empty || fromDisk(tile, meta, meta.getProperty("since")?.toIntOrNull() ?: 0)
+            val (meta, onDisk) = readyFromDisk(tile)
             val now = System.currentTimeMillis()
             if (!onDisk) {
                 download(tile, meta, now)
                 return Prepared.ASKED
             }
             val cheap = meta.getProperty("etag") != null || meta.getProperty("modified") != null
-            val due = Schedule.due(fetchedAt, hardAt, 0, now, Schedule.spread(key))
+            val due = Schedule.due(tile.checkedAt, tile.hardAt, 0, now, Schedule.spread(key))
             when (due) {
                 Schedule.Due.NO -> return Prepared.NOT_ASKED
                 Schedule.Due.CHECK -> if (!cheap) return Prepared.NOT_ASKED
                 Schedule.Due.DOWNLOAD -> {}
             }
-            if (empty) tile.state = State.EMPTY
-            tile.checkedAt = fetchedAt
-            tile.hardAt = hardAt
             refresh(tile, due == Schedule.Due.DOWNLOAD, reportFailure = true)
             Prepared.ASKED
         } catch (e: Exception) {
@@ -861,15 +863,7 @@ class TileStore(
             if (cancelled()) return null
             val hadCache = tiles.containsKey(key) || Files.exists(metaOf(key)) || Files.exists(tileFile(key)) || Files.exists(oldPicture(key))
             val tile = tiles[key] ?: Tile(key, blocksPerPixel, tileSize)
-            if (tile.state == State.LOADING) {
-                val meta = readMeta(metaOf(key))
-                val fetchedAt = meta.getProperty("fetched")?.toLongOrNull() ?: 0L
-                tile.checkedAt = fetchedAt
-                tile.hardAt = meta.getProperty("hard")?.toLongOrNull() ?: fetchedAt
-                tile.revalidatedAt = meta.getProperty("revalidated")?.toLongOrNull() ?: 0L
-                if (meta.getProperty("empty") == "true") tile.state = State.EMPTY
-                else fromDisk(tile, meta, meta.getProperty("since")?.toIntOrNull() ?: 0)
-            }
+            if (tile.state == State.LOADING) readyFromDisk(tile)
             if (cancelled()) return null
             return refresh(tile, hard = true, revalidate = true, event = invalidation(key), reportFailure = true, cacheEmpty = cacheEmpty || hadCache)
         } finally {
