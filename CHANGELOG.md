@@ -48,6 +48,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
 - A German translation of the setup line, the update notice and the minimap players setting.
 - GitHub builds pin each action to an exact version, and tagged releases are drafted for review.
+- The mod's icon shows in Mod Menu again: it was 254 by 256 pixels, and Mod Menu only takes a square icon.
 - A tile that BlueMap updates live no longer blinks on Xaero's maps: the old picture stays until the new one is ready to draw.
 - Live updates download a tile again at most once in 10 seconds, and start at most 8 downloads a second, so a busy area doesn't send a stream of requests to the server.
 - Detailed downloads that hit 3 failures in a row use Standard for 30 seconds, then try again (waiting longer each time, up to 5 minutes), rather than staying on Standard for the rest of the download.
