@@ -37,8 +37,11 @@ object OverlayBiomes {
         val folder: Path, val blueMap: BlueMap, val tiles: TileStore, val mapId: String, val dimensionId: String, val tileSize: Int,
     )
 
-    /** [regions] (packed x, z) of [source], nearest first: those on screen, or a whole map ([sweep]). */
-    private class Wanted(val source: Source, val regions: List<Long>)
+    /**
+     * [regions] (packed x, z) of [source], nearest first: those on screen, or a whole map ([sweep]);
+     * and [far], regions on screen beyond those, only read, coarse.
+     */
+    private class Wanted(val source: Source, val regions: List<Long>, val far: List<Long> = emptyList())
 
     /**
      * A region's guesses read or made, or [MISSING] where there are none yet, with when they were
@@ -47,6 +50,16 @@ object OverlayBiomes {
     private class Kept(val grid: BiomeGrids.Grid?, val madeAt: Long, val stale: Boolean = false)
 
     private val kept = ConcurrentHashMap<Path, Kept>()
+
+    /**
+     * Coarse copies ([BiomeGrids.Grid.coarse]) of the guesses of regions on screen beyond the
+     * nearest [MAX_ON_SCREEN], zoomed far out, read from their files and never guessed here ([sweep]
+     * guesses them): [BiomeGrids.EMPTY] where there are none. At most [MAX_FAR].
+     */
+    private val far = ConcurrentHashMap<Path, BiomeGrids.Grid>()
+
+    /** The far regions last asked about ([want]): kept when room is made. */
+    @Volatile private var askedFar: Set<Path> = emptySet()
     private val failedAt = ConcurrentHashMap<Path, Long>()
 
     private val wanted = AtomicReference<Wanted?>()
@@ -77,9 +90,13 @@ object OverlayBiomes {
 
     /**
      * Region ([regionX], [regionZ])'s guesses, or null if none are made or read yet (or none could
-     * be). Any thread, and never reads a file: [want] has them read or made on this object's thread.
+     * be): coarse ([BiomeGrids.Grid.shift]) for a region asked for only as far ([want]). Any thread,
+     * and never reads a file: [want] has them read or made on this object's thread.
      */
-    fun grid(folder: Path, regionX: Int, regionZ: Int): BiomeGrids.Grid? = kept[file(folder, regionX, regionZ)]?.grid?.takeUnless { it.isEmpty }
+    fun grid(folder: Path, regionX: Int, regionZ: Int): BiomeGrids.Grid? {
+        val path = file(folder, regionX, regionZ)
+        return kept[path]?.grid?.takeUnless { it.isEmpty } ?: far[path]?.takeUnless { it.isEmpty }
+    }
 
     /**
      * Region ([regionX], [regionZ])'s guesses and when they were made, those kept in memory or else
@@ -222,9 +239,11 @@ object OverlayBiomes {
     /**
      * Has [regions] ((x, z) pairs, nearest first) of [dimensionId] read, or guessed from
      * [session]'s BlueMap map [mapId] where they are not yet, before anything else and in place of
-     * whatever was asked for before. At most [MAX_ON_SCREEN] of them. Client thread.
+     * whatever was asked for before. At most [MAX_ON_SCREEN] of them. Then [farRegions], those on
+     * screen beyond them zoomed far out, read coarse (at most [MAX_FAR]), so the whole screen has
+     * its guesses ([grid]). Client thread.
      */
-    fun want(session: Session, dimensionId: String, mapId: String, regions: List<Pair<Int, Int>>) {
+    fun want(session: Session, dimensionId: String, mapId: String, regions: List<Pair<Int, Int>>, farRegions: List<Pair<Int, Int>> = emptyList()) {
         if (!guesses(dimensionId)) return
         val layout = session.layout(mapId) ?: return
         val folder = folder(session, mapId)
@@ -237,8 +256,25 @@ object OverlayBiomes {
             val known = kept[path]
             known == null || needsGuess(known, path, now)
         }.map { (x, z) -> packXZ(x, z) }.toList()
-        wanted.set(if (left.isEmpty()) null else Wanted(sourceOf(session, dimensionId, mapId, layout.tileSize), left))
-        if (left.isNotEmpty()) start()
+        val farAsked = farRegions.asSequence().take(MAX_FAR)
+        askedFar = farAsked.mapTo(HashSet()) { (x, z) -> file(folder, x, z) }
+        val farLeft = farAsked.filter { (x, z) -> file(folder, x, z).let { !far.containsKey(it) && kept[it]?.grid == null } }.map { (x, z) -> packXZ(x, z) }.toList()
+        val nothing = left.isEmpty() && farLeft.isEmpty()
+        wanted.set(if (nothing) null else Wanted(sourceOf(session, dimensionId, mapId, layout.tileSize), left, farLeft))
+        if (!nothing) start()
+    }
+
+    /** Reads far region [path]'s guesses coarse, unless they are in memory already. This object's thread only. */
+    private fun readFar(path: Path) {
+        if (far.containsKey(path) || kept[path]?.grid != null) return
+        if (far.size >= MAX_FAR) {
+            val keep = askedFar
+            far.keys.removeIf { it !in keep }
+            if (far.size >= MAX_FAR) return
+        }
+        val grid = if (BiomeGrids.fileTime(path) == 0L) BiomeGrids.EMPTY else BiomeGrids.read(path).coarse()
+        far[path] = grid
+        if (!grid.isEmpty) arrived()
     }
 
     /**
@@ -297,6 +333,10 @@ object OverlayBiomes {
         for (region in job.regions) {
             if (wanted.get() !== job) return true
             keptOf(job.source, file(job.source.folder, (region shr 32).toInt(), region.toInt()))
+        }
+        for (region in job.far) {
+            if (wanted.get() !== job) return true
+            readFar(file(job.source.folder, (region shr 32).toInt(), region.toInt()))
         }
         announce()
         val now = System.currentTimeMillis()
@@ -389,6 +429,7 @@ object OverlayBiomes {
             BiomeGrids.write(path, grid)
             SafeFiles.writeProperties(fromFile(path), from)
             if (lastNamed?.first == path) lastNamed = null
+            if (far.computeIfPresent(path) { _, _ -> grid.coarse() } != null) arrived()
             if (keep || kept.containsKey(path)) {
                 if (kept.size >= MAX_KEPT) letGo()
                 kept[path] = Kept(grid, System.currentTimeMillis())
@@ -413,6 +454,8 @@ object OverlayBiomes {
         wanted.set(null)
         sweeping = null
         kept.clear()
+        far.clear()
+        askedFar = emptySet()
         failedAt.clear()
         version++
     }
@@ -424,6 +467,8 @@ object OverlayBiomes {
     private const val MAX_KEPT = 1280
     /** The most regions on screen read or guessed first, the nearest the middle. */
     const val MAX_ON_SCREEN = 1024
+    /** The most regions on screen beyond those kept coarse ([far]): 2 KB each. */
+    const val MAX_FAR = 8192
     private const val RETRY_MS = 60_000L
     private const val MAX_SWEEP_FAILURES = 5
     /** Guesses made before their tiles were noted (1.11.0) are made again after a week, as they were then. */

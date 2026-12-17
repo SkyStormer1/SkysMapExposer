@@ -22,14 +22,37 @@ import java.util.zip.InflaterInputStream
  */
 object BiomeGrids {
 
-    /** A region's cells, [CELLS] square, each 0 or 1 + an index into [palette]. */
-    class Grid(val palette: List<ResourceKey<Biome>>, val cells: ShortArray) {
-        fun at(cellX: Int, cellZ: Int): ResourceKey<Biome>? = cells[cellZ * CELLS + cellX].toInt().takeIf { it > 0 }?.let { palette[it - 1] }
+    /**
+     * A region's cells, [CELLS] square, each 0 or 1 + an index into [palette]; or, [shift] above 0,
+     * a coarse copy ([coarse]) with a cell per `4 << shift` blocks.
+     */
+    class Grid(val palette: List<ResourceKey<Biome>>, val cells: ShortArray, val shift: Int = 0) {
+        private val across = CELLS shr shift
+
+        /** The biome of cell ([cellX], [cellZ]), each 0 until [CELLS] as for a fine grid. */
+        fun at(cellX: Int, cellZ: Int): ResourceKey<Biome>? =
+            cells[(cellZ shr shift) * across + (cellX shr shift)].toInt().takeIf { it > 0 }?.let { palette[it - 1] }
 
         /** The biome of block ([x], [z]) of the region, counted from its north-west corner. */
         fun atBlock(x: Int, z: Int): ResourceKey<Biome>? = at(x shr 2, z shr 2)
 
         val isEmpty: Boolean get() = palette.isEmpty()
+
+        /** This grid with a cell per 16 blocks, for regions shown only zoomed far out: a sixteenth of the memory. */
+        fun coarse(): Grid = if (shift >= COARSE || cells.isEmpty()) this else Grid(palette, coarseCells(cells), COARSE)
+    }
+
+    /** How many times coarser a coarse grid's side is, as a shift: a cell per 16 blocks. */
+    const val COARSE = 2
+
+    /**
+     * A fine region's [cells] ([CELLS] square) a cell per 16 blocks, each the fine cell in its middle:
+     * for the guesses kept for regions far out ([OverlayBiomes]) and JourneyMap's coarse regions alike.
+     */
+    fun coarseCells(cells: ShortArray): ShortArray {
+        val side = CELLS shr COARSE
+        val middle = (1 shl COARSE) / 2
+        return ShortArray(side * side) { cells[((it / side shl COARSE) + middle) * CELLS + (it % side shl COARSE) + middle] }
     }
 
     /** Cells along a region's side: 512 blocks, 4 to a cell. */
@@ -43,6 +66,7 @@ object BiomeGrids {
      * over cells [old] already has only if [overKept]. Null if nothing changed.
      */
     fun merged(old: Grid?, overKept: Boolean, biomeAt: (Int, Int) -> ResourceKey<Biome>?): Grid? {
+        require(old == null || old.shift == 0) { "Merging into a coarse grid" }
         val palette = ArrayList(old?.palette.orEmpty())
         val indexOf = HashMap<ResourceKey<Biome>, Int>().apply { palette.forEachIndexed { i, key -> put(key, i) } }
         val cells = old?.cells?.takeIf { it.isNotEmpty() }?.copyOf() ?: ShortArray(CELLS * CELLS)
@@ -63,6 +87,7 @@ object BiomeGrids {
     fun keyOf(name: String): ResourceKey<Biome>? = runCatching { ResourceKey.create(Registries.BIOME, Identifier.parse(name)) }.getOrNull()
 
     fun write(path: Path, grid: Grid) {
+        require(grid.shift == 0) { "Writing a coarse grid" }
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
             out.writeInt(MAGIC)

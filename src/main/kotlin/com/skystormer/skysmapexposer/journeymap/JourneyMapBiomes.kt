@@ -88,13 +88,10 @@ internal object JourneyMapBiomes {
         fun height(cellX: Int, cellZ: Int): Int? =
             heights?.get((cellZ shr shift) * across + (cellX shr shift))?.toInt()?.takeIf { it != NO_HEIGHT.toInt() }
 
-        /** This grid with a cell per 16 blocks, each its middle fine cell: a sixteenth of the memory. */
+        /** This grid with a cell per 16 blocks, each its middle fine cell ([BiomeGrids.coarseCells]): a sixteenth of the memory. */
         fun coarse(): Grid {
             if (shift == COARSE) return this
-            val side = CELLS shr COARSE
-            val middle = (1 shl COARSE) / 2
-            fun pick(from: ShortArray) = ShortArray(side * side) { from[cellIndex((it % side shl COARSE) + middle, (it / side shl COARSE) + middle)] }
-            return Grid(palette, pick(cells), heights?.let(::pick), fileTime, COARSE).also {
+            return Grid(palette, BiomeGrids.coarseCells(cells), heights?.let(BiomeGrids::coarseCells), fileTime, COARSE).also {
                 it.filePart = filePart
                 it.guessedAt = guessedAt
             }
@@ -694,12 +691,12 @@ internal object JourneyMapBiomes {
     private const val CHUNKS = REGION / 16
     private const val CELLS = REGION / 4
 
-    /** About 32 KB each: enough for every region on a zoomed-out screen. */
-    private const val MAX_GRIDS = 1024
-    /** Regions kept coarse beyond the nearest [MAX_GRIDS] ([coarseGrids]): 4 KB each. */
-    private const val MAX_COARSE = 8192
+    /** About 32 KB each: as many regions on screen as the overlay's guesses are kept fine for. */
+    private const val MAX_GRIDS = OverlayBiomes.MAX_ON_SCREEN
+    /** Regions kept coarse beyond the nearest [MAX_GRIDS] ([coarseGrids]), as many as the overlay's far guesses: 4 KB each. */
+    private const val MAX_COARSE = OverlayBiomes.MAX_FAR
     /** A coarse grid's cell is this many fine ones across, as a shift: 16 blocks. */
-    private const val COARSE = 2
+    private const val COARSE = BiomeGrids.COARSE
     private const val MAX_SHOWN = 64
     /** At most this many regions on screen get a pixel per block. */
     private const val FINE_SHOWN = 16

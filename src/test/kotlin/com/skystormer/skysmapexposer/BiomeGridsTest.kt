@@ -49,4 +49,20 @@ class BiomeGridsTest {
         java.nio.file.Files.write(broken, byteArrayOf(1, 2, 3))
         assertSame(BiomeGrids.EMPTY, BiomeGrids.read(broken))
     }
+
+    @Test
+    fun `a coarse grid answers by block as the fine one does, a cell per 16 blocks`() {
+        // Forest in the north-west quarter, plains elsewhere; one forest cell where a coarse cell reads its middle.
+        val fine = BiomeGrids.merged(null, overKept = true) { x, z -> if (x < 256 && z < 256 || x in 8..11 && z in 8..11) forest else plains }!!
+        val coarse = fine.coarse()
+        assertEquals(BiomeGrids.COARSE, coarse.shift)
+        assertEquals((BiomeGrids.CELLS shr BiomeGrids.COARSE) * (BiomeGrids.CELLS shr BiomeGrids.COARSE), coarse.cells.size)
+        assertEquals(forest, coarse.atBlock(100, 100))
+        assertEquals(plains, coarse.atBlock(400, 100))
+        assertEquals(plains, coarse.atBlock(100, 400))
+        // Blocks 0 to 15 all take the cell at blocks 8 to 11.
+        assertEquals(forest, BiomeGrids.merged(null, overKept = true) { x, z -> if (x in 8..11 && z in 8..11) forest else plains }!!.coarse().atBlock(15, 0))
+        assertSame(coarse, coarse.coarse())
+        assertSame(BiomeGrids.EMPTY, BiomeGrids.EMPTY.coarse())
+    }
 }

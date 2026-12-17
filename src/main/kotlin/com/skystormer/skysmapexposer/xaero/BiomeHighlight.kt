@@ -34,10 +34,11 @@ import java.nio.file.Path
  * (`GuiMapMixin`), so it lies over all terrain, BlueMap's included, and under the borders, shapes
  * and markers that other code adds to that buffer or draws after it.
  *
- * Where Xaero has no biome (chunks never explored, under BlueMap's overlay), the biomes guessed
- * for the overlay ([OverlayBiomes]) stand in, on the surface: asked for here, for the regions on
- * screen Xaero has gaps in, whether or not anything is picked, as they also name the biome under
- * the mouse ([hoverLine]).
+ * Where Xaero has no biome (chunks never explored, regions it has not loaded, under BlueMap's
+ * overlay), the biomes guessed for the overlay ([OverlayBiomes]) stand in, on the surface: asked
+ * for here, for the regions on screen Xaero has gaps in or has not loaded, and coarse for those
+ * far out, whether or not anything is picked, as they also name the biome under the mouse
+ * ([hoverLine]).
  *
  * Each 64-pixel square is turned into as few rectangles as it takes and kept until Xaero redraws
  * the square, the choice of biomes changes or new guesses arrive. Client thread only.
@@ -54,8 +55,9 @@ object BiomeHighlight {
     )
 
     /**
-     * The overlay's guesses for what Xaero shows, read where Xaero has no biome: over all of a
-     * region Xaero has no file for, and over the pixels it has none for in the rest.
+     * The overlay's guesses for what Xaero shows, read wherever Xaero has no biome: over a region
+     * it has no file for or has not loaded (zoomed far out it never does, and BlueMap's picture is
+     * drawn there instead), and over the pixels it has none for in the rest.
      */
     private class Guesses(val folder: Path, private val target: Backfill.Target) {
         private val regionsKnown = target.session.regionAges.isKnown(target.regionFolder)
@@ -72,8 +74,8 @@ object BiomeHighlight {
          */
         fun gridFor(x: Int, z: Int): BiomeGrids.Grid? = OverlayBiomes.grid(folder, x shr 9, z shr 9)
 
-        /** The guess for block ([x], [z]); only where Xaero has no file for its region unless [anyRegion]. */
-        fun at(x: Int, z: Int, anyRegion: Boolean): ResourceKey<Biome>? {
+        /** The guess for block ([x], [z]), or null. */
+        fun at(x: Int, z: Int): ResourceKey<Biome>? {
             val regionX = x shr 9
             val regionZ = z shr 9
             val key = packXZ(regionX, regionZ)
@@ -81,9 +83,7 @@ object BiomeHighlight {
                 lastRegion = key
                 last = OverlayBiomes.grid(folder, regionX, regionZ)
             }
-            val grid = last ?: return null
-            if (!anyRegion && !noXaeroFile(regionX, regionZ)) return null
-            return grid.atBlock(x and 511, z and 511)
+            return last?.atBlock(x and 511, z and 511)
         }
     }
 
@@ -101,7 +101,8 @@ object BiomeHighlight {
 
     /**
      * Every half second, asks for the guesses of the regions on screen Xaero has gaps in, nearest
-     * the middle first: regions it has no file for, and loaded ones with chunks it never mapped.
+     * the middle first: regions it has no file for or has not loaded, and loaded ones with chunks
+     * it never mapped; and for the rest of the screen zoomed far out, coarse.
      */
     private fun wantGuesses(processor: MapProcessor, view: MapViewport, cameraX: Double, cameraZ: Double) {
         val now = System.currentTimeMillis()
@@ -118,12 +119,17 @@ object BiomeHighlight {
         val cx = cameraX / REGION - 0.5
         val cz = cameraZ / REGION - 0.5
         regions.sortBy { (x, z) -> (x - cx) * (x - cx) + (z - cz) * (z - cz) }
-        // At any zoom: guesses made before are read from disk, so they show zoomed out too.
-        if (regions.size > OverlayBiomes.MAX_ON_SCREEN) regions.subList(OverlayBiomes.MAX_ON_SCREEN, regions.size).clear()
+        // At any zoom: guesses made before are read from disk, so they show zoomed out too; beyond
+        // the nearest, coarse, whatever Xaero has there, as zoomed that far out it loads none of it.
+        val near = regions.take(OverlayBiomes.MAX_ON_SCREEN)
+        val far = regions.drop(OverlayBiomes.MAX_ON_SCREEN)
         // Looking for gaps takes a while in a region Xaero has whole: a millisecond's worth a time, the rest in a later round.
         val until = System.nanoTime() + GAPS_BUDGET_NS
-        val wanted = regions.filter { (rx, rz) -> guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, until) }
-        OverlayBiomes.want(target.session, target.dimensionId, target.mapId, wanted)
+        val layer = processor.currentCaveLayer
+        val wanted = near.filter { (rx, rz) ->
+            guesses.noXaeroFile(rx, rz) || processor.getLeafMapRegion(layer, rx, rz, false)?.isLoaded != true || hasGaps(processor, rx, rz, until)
+        }
+        OverlayBiomes.want(target.session, target.dimensionId, target.mapId, wanted, far)
     }
 
     /** [hasGaps]' answers, each asked again after [GAPS_MILLIS]: (when, whether). */
@@ -159,10 +165,8 @@ object BiomeHighlight {
         if (!shown) return null
         val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
         val guesses = guessesFor(processor) ?: return null
-        // Xaero names no biome here: in a region it has loaded, as it has not mapped the block; else
-        // only where it has no file for the region, not one it has yet to load.
-        val loaded = processor.getLeafMapRegion(processor.currentCaveLayer, x shr 9, z shr 9, false)?.isLoaded == true
-        val guess = guesses.at(x, z, anyRegion = loaded) ?: return null
+        // Xaero names no biome here: it has not mapped the block, or not loaded its region, as the tint has it.
+        val guess = guesses.at(x, z) ?: return null
         return Ui.text("skysmapexposer.xaero.guessed_biome", BiomePicks.nameOf(guess))
     }
 
@@ -275,7 +279,7 @@ object BiomeHighlight {
                         if (texture == null && guesses == null) continue
                         val squareX = rx * 8 + cx
                         val squareZ = rz * 8 + cz
-                        val rects = rectsOf(slot, squareX, squareZ, texture, step, level, guesses, inXaero = leveled != null)
+                        val rects = rectsOf(slot, squareX, squareZ, texture, step, level, guesses)
                         drawRects(buffer, matrix, rects, pixel, squareX * square - originX, squareZ * square - originZ)
                     }
                 }
@@ -331,7 +335,7 @@ object BiomeHighlight {
      * texture's own pixels, remembered.
      */
     private fun rectsOf(
-        slot: Int, squareX: Int, squareZ: Int, texture: RegionTexture<*>?, step: Int, level: Int, guesses: Guesses?, inXaero: Boolean,
+        slot: Int, squareX: Int, squareZ: Int, texture: RegionTexture<*>?, step: Int, level: Int, guesses: Guesses?,
     ): IntArray {
         val key = packXZ(squareX, squareZ)
         val known = squares[slot][key]
@@ -340,8 +344,8 @@ object BiomeHighlight {
         val top = (squareZ * SIDE) shl level
         // Made again when the guesses of the square's own region arrive, not anyone else's.
         val guessed = guesses?.gridFor(left, top)
-        // Guesses alone are one every 4 blocks: read that finely, not every pixel.
-        val step = if (texture == null) maxOf(step, 4 shr level) else step
+        // Guesses alone are one every 4 blocks (16 for a far region's): read that finely, not every pixel.
+        val step = if (texture == null) maxOf(step, (4 shl (guessed?.shift ?: 0)) shr level) else step
         if (known != null && known.texture?.get() === texture && known.textureVersion == textureVersion &&
             known.version == BiomePicks.version && known.guessed === guessed && known.step == step
         ) return known.rects
@@ -349,7 +353,7 @@ object BiomeHighlight {
         if (System.nanoTime() > traceUntil) return known?.rects ?: NONE
         // Xaero's own biome where it has one; else the guess, over the blocks the pixel stands for.
         val rects = trace(step) { px, pz ->
-            texture?.getBiome(px, pz) ?: guesses?.at(left + (px shl level), top + (pz shl level), anyRegion = inXaero)
+            texture?.getBiome(px, pz) ?: guesses?.at(left + (px shl level), top + (pz shl level))
         }
         squares[slot][key] = Square(texture?.let(::WeakReference), textureVersion, BiomePicks.version, guessed, step, rects)
         return rects
