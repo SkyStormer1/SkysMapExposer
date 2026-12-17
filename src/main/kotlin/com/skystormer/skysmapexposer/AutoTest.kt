@@ -1,5 +1,16 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomeGrids
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.biomes.BiomeZoom
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.mojang.blaze3d.platform.InputConstants
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.minecraft.client.KeyMapping
@@ -232,7 +243,7 @@ object AutoTest {
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
                 // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
-                "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
+                "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.download.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
                 // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
                 "filehash" -> {
                     val file = client.gameDirectory.toPath().resolve(rest)
@@ -278,7 +289,7 @@ object AutoTest {
                 "openmap" -> SharedTerrain.open(SharedTerrain.folder.resolve(rest.trim()))
                 // `download <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into Xaero's map; `downloadwait` waits for it.
                 "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
-                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.xaero.BlueMapDownload.start(BlockArea(a, b, c, d)))
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.start(BlockArea(a, b, c, d)))
                 }
                 // `mapdownload <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into whichever map is installed, by its own
                 // menu's path; `mapwait` waits for it, or for an added map file, to finish.
@@ -289,11 +300,11 @@ object AutoTest {
                     queue.addFirst(step)
                     waitUntil = now + 1_000L
                 } ?: Log.info("AutoTest: map job done")
-                "downloadwait" -> if (com.skystormer.skysmapexposer.xaero.BlueMapDownload.running) {
+                "downloadwait" -> if (com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.running) {
                     queue.addFirst(step)
                     waitUntil = now + 1_000L
                 } else {
-                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.xaero.BlueMapDownload.status())
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.status())
                 }
                 "addshared" -> {
                     val id = SharedTerrain.lastOpened() ?: return Log.info("AutoTest: no map file open")
@@ -448,10 +459,10 @@ object AutoTest {
                     val (map, x, z) = rest.trim().split(' ').let { Triple(it[0], it[1].toInt(), it[2].toInt()) }
                     val tile = Session.current?.let { session -> session.layout(map)?.let { session.tiles.get(TileStore.Key(map, 1, x, z), 1, it.tileSize) } }
                     Log.info("AutoTest: overlay counts: kept {} blank {}; tile {} state {} contentVersion {} liveAt {} revalidatedAt {}",
-                        com.skystormer.skysmapexposer.xaero.Backfill.keptFrames, com.skystormer.skysmapexposer.xaero.Backfill.blankFrames,
+                        com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames, com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames,
                         "$x,$z", tile?.state, tile?.contentVersion, tile?.liveAt, tile?.revalidatedAt)
-                    com.skystormer.skysmapexposer.xaero.Backfill.keptFrames = 0
-                    com.skystormer.skysmapexposer.xaero.Backfill.blankFrames = 0
+                    com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames = 0
+                    com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames = 0
                 }
                 "fpslog" -> {
                     fpsLogging = rest != "off"

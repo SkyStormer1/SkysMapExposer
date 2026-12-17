@@ -1,8 +1,8 @@
 package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.sugar.Local;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapBiomes;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapImportedBiomes;
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes;
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes;
 import journeymap.client.model.map.MapType;
 import journeymap.client.render.map.Renderer;
 import journeymap.common.helper.BiomeHelper;

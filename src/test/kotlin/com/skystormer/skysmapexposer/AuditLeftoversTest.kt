@@ -1,5 +1,13 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.TileEvent
+import com.skystormer.skysmapexposer.bluemap.TileEventStream
+import com.skystormer.skysmapexposer.overlay.CoverDates
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.TileIndex
+import com.skystormer.skysmapexposer.tiles.TileStore
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -95,7 +103,7 @@ class AuditLeftoversTest {
     fun `region files are read alike everywhere, skipping names too long to be one`(@TempDir folder: Path) {
         for (name in listOf("0_-2.zip", "3,4.png", "99999999999_0.zip", "c.1.2.jmc", "notes.txt")) Files.writeString(folder.resolve(name), "")
         assertEquals(setOf(0 to -2, 3 to 4), Backups.regionFilesIn(folder).map { it.first }.toSet())
-        assertEquals(setOf(0 to -2), Backups.regionFilesIn(folder, com.skystormer.skysmapexposer.xaero.MapBackup.REGION_FILE).map { it.first }.toSet())
+        assertEquals(setOf(0 to -2), Backups.regionFilesIn(folder, com.skystormer.skysmapexposer.backups.xaero.MapBackup.REGION_FILE).map { it.first }.toSet())
         assertEquals(setOf(1 to 2), SharedTerrain.regionFiles(folder, Regex("""c\.(-?\d+)\.(-?\d+)\.jmc""")))
         assertTrue(Backups.regionFilesIn(folder.resolve("missing")).isEmpty())
     }

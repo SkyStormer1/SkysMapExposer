@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.VisitLog
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

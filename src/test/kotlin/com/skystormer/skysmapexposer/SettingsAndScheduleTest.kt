@@ -1,7 +1,14 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.skystormer.skysmapexposer.gui.DownloadPress
-import com.skystormer.skysmapexposer.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.WaypointRules
+import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapCamera

@@ -1,17 +1,17 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.DownloadCheck
+import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.CoarseScan
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.client.Minecraft
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory

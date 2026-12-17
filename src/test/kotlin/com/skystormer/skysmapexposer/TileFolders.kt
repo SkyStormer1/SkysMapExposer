@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.LowresSource
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import java.nio.file.Files
 import java.nio.file.Path
 

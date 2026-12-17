@@ -1,8 +1,8 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.skystormer.skysmapexposer.ShareableWaypoint
+import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.ChatShare
+import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import net.minecraft.client.gui.components.Button

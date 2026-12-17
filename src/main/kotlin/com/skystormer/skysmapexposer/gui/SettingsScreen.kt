@@ -1,19 +1,19 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.SetupPrompt
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.DownloadOffer
+import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapPrep
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.MenuLayout
-import com.skystormer.skysmapexposer.PlayerPings
+import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.SettingsCheck
-import com.skystormer.skysmapexposer.TileCache
+import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.terrain.FillTarget

@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapPins;
+import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins;
 import journeymap.client.render.draw.BaseOverlayDrawStep;
 import journeymap.client.render.draw.DrawMarkerStep;
 import journeymap.client.render.map.Renderer;

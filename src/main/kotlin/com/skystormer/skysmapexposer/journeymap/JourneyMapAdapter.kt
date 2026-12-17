@@ -1,24 +1,34 @@
 package com.skystormer.skysmapexposer.journeymap
 
-import com.skystormer.skysmapexposer.OverlayBiomes
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
+import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
+import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.skystormer.skysmapexposer.BiomePicks
+import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
-import com.skystormer.skysmapexposer.MapBorder
+import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.MapExposerClient
-import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapPins
+import com.skystormer.skysmapexposer.pins.MapPins
 import net.minecraft.network.chat.Component
-import com.skystormer.skysmapexposer.SeaFloor
+import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.ShareFormat
-import com.skystormer.skysmapexposer.SharedTerrain
-import com.skystormer.skysmapexposer.ShareableWaypoint
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
@@ -176,17 +186,17 @@ object JourneyMapAdapter : MapAdapter {
 
     override val regionExtension get() = ".png"
 
-    override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapBackups.backupTarget()
+    override fun backupTarget(): com.skystormer.skysmapexposer.backups.Backups.Target? = JourneyMapBackups.backupTarget()
 
     override fun mappedFolder(dimensionId: String): java.nio.file.Path? = JourneyMapFiles.dayFolder(dimensionId)
 
     override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapBackups.backUpWholeMap(done)
 
-    override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview, done: (com.skystormer.skysmapexposer.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
+    override fun restore(preview: com.skystormer.skysmapexposer.backups.Backups.Preview, done: (com.skystormer.skysmapexposer.backups.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
-    override fun clearPreview(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
+    override fun clearPreview(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
 
-    override fun clear(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
+    override fun clear(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
         JourneyMapEdits.clear(kind, box, previewed)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {

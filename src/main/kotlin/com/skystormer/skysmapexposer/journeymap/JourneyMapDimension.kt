@@ -1,9 +1,9 @@
 package com.skystormer.skysmapexposer.journeymap
 
-import com.skystormer.skysmapexposer.WaypointRules
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.SeaFloor
+import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.fullscreen.IFullscreen
 import journeymap.api.v2.common.Context

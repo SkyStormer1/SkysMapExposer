@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.skystormer.skysmapexposer.PinDrawing
+import com.skystormer.skysmapexposer.pins.PinDrawing
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor

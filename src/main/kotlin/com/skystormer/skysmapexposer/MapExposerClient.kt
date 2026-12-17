@@ -1,5 +1,16 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.pins.MapSyncPlayers
+import com.skystormer.skysmapexposer.pins.PlayerBeacon
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.FramePacer
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import net.fabricmc.api.ClientModInitializer

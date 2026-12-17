@@ -1,7 +1,11 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapDiscovery
+import com.skystormer.skysmapexposer.tiles.TileIndex
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.skystormer.skysmapexposer.terrain.FailurePause
-import com.skystormer.skysmapexposer.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.Backfill
 import com.sun.net.httpserver.HttpServer
 import net.fabricmc.loader.api.SemanticVersion
 import org.junit.jupiter.api.AfterEach

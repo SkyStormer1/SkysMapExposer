@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.multiplyColour
-import com.skystormer.skysmapexposer.TilePixels
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -68,7 +68,7 @@ class FloorColumns(val size: Int) {
          * read them; each keeps its own rule for trying again after a failure. Blocking.
          */
         @Throws(java.io.IOException::class)
-        fun hiresOf(blueMap: com.skystormer.skysmapexposer.BlueMap, map: String): Pair<com.skystormer.skysmapexposer.BlueMap.HiresLayout, List<Texture>> =
+        fun hiresOf(blueMap: com.skystormer.skysmapexposer.bluemap.BlueMap, map: String): Pair<com.skystormer.skysmapexposer.bluemap.BlueMap.HiresLayout, List<Texture>> =
             blueMap.hiresLayout(map) to blueMap.textureColours(map).map { (path, colour) -> Texture(path, colour) }
 
         const val NONE: Short = Short.MIN_VALUE

@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.TilePixels.OPAQUE
+import com.skystormer.skysmapexposer.tiles.TilePixels.OPAQUE
 import com.skystormer.skysmapexposer.multiplyColour
 import com.skystormer.skysmapexposer.overColour
 import com.skystormer.skysmapexposer.shadeColour

@@ -1,17 +1,22 @@
 package com.skystormer.skysmapexposer.journeymap
 
-import com.skystormer.skysmapexposer.SharedTerrain
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
+import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.BiomePicks
-import com.skystormer.skysmapexposer.CaveNotice
-import com.skystormer.skysmapexposer.DownloadOffer
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.MapPrep
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.OtherDimensionCoords
-import com.skystormer.skysmapexposer.PlayerPings
+import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.WaypointRules
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.gui.MapBar
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.gui.ShareScreen
@@ -182,8 +187,8 @@ internal object JourneyMapMenus {
             if (!JourneyMapEdits.running) {
                 item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_item")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
                 // As on Xaero's map: what would go is said in chat, with the button to go ahead.
-                item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.OLD_SEASON) }
-                item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(com.skystormer.skysmapexposer.ClearRules.Kind.BORDER) }
+                item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.OLD_SEASON) }
+                item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.BORDER) }
             }
         }
     }
@@ -278,7 +283,7 @@ internal object JourneyMapMenus {
     }
 
     /** "Clear old season…", "Clear past border…": closes the map and says in chat what would go, with the button to clear it. */
-    private fun offerClear(kind: com.skystormer.skysmapexposer.ClearRules.Kind) {
+    private fun offerClear(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind) {
         Ui.open(null)
         Minecraft.getInstance().player?.sendSystemMessage(JourneyMapEdits.clearPreview(kind, null))
     }

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
@@ -91,7 +93,7 @@ internal object JourneyMapChunkCache {
     fun file(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("c.$regionX.$regionZ.jmc")
 
     /** A region file's name, as [file] makes it: its region x and z ([DownloadCheck.JOURNEYMAP_FILE]). */
-    val FILE_NAME get() = com.skystormer.skysmapexposer.DownloadCheck.JOURNEYMAP_FILE
+    val FILE_NAME get() = com.skystormer.skysmapexposer.download.DownloadCheck.JOURNEYMAP_FILE
 
     /**
      * Every chunk of the region file [file] (index `z * 32 + x` within it), null where it has none;

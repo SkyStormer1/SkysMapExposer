@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.MapAge
+import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.SafeFiles
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
@@ -113,7 +113,7 @@ internal object JourneyMapFiles {
 
     /** Writes [pixels] into [backup] as a held region's picture before it is changed, unless it already has one. */
     fun backUpHeld(pixels: IntArray, backup: Path) {
-        if (com.skystormer.skysmapexposer.Backups.hasFirstCopy(backup.parent, backup.fileName.toString())) return
+        if (com.skystormer.skysmapexposer.backups.Backups.hasFirstCopy(backup.parent, backup.fileName.toString())) return
         Files.createDirectories(backup.parent)
         write(backup, pixels)
     }
