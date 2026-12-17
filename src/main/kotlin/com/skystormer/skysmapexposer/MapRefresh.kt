@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer
 
 /**
  * The map bar's Refresh: BlueMap's tiles in view are downloaded again whole and compared, as the
- * hard refresh does, tiles already in memory too ([TileStore.refetchBefore]). At most once every
+ * hard refresh does, tiles already in memory too ([TileStore.refreshVisible]). At most once every
  * [COOLDOWN_MS], so a held-down click cannot flood the server.
  */
 object MapRefresh {
@@ -40,7 +40,7 @@ object MapRefresh {
     fun press(now: Long = System.currentTimeMillis()): Boolean {
         val session = Session.current ?: return false
         if (!cooldown.use(now)) return false
-        session.tiles.refetchBefore = now
+        session.tiles.refreshVisible(now)
         return true
     }
 }

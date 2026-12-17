@@ -22,6 +22,7 @@ class HiresTile private constructor(private val data: ByteBuffer, val triangles:
     private var position = -1
     private var normal = -1
     private var color = -1
+    private var occlusion = -1
     private var sunlight = -1
     private var blocklight = -1
     private val textureOf = IntArray(triangles) { -1 }
@@ -41,6 +42,8 @@ class HiresTile private constructor(private val data: ByteBuffer, val triangles:
 
     fun sunlight(triangle: Int): Int = if (sunlight < 0) 15 else data.get(sunlight + triangle * 3).toInt().coerceIn(0, 15)
     fun blocklight(triangle: Int): Int = if (blocklight < 0) 0 else data.get(blocklight + triangle * 3).toInt().coerceIn(0, 15)
+    fun occlusion(triangle: Int, corner: Int): Float =
+        if (occlusion < 0) 1f else (data.get(occlusion + triangle * 3 + corner).toInt() and 0xFF) / 255f
 
     /** The texture number (into the map's texture list), or -1. */
     fun texture(triangle: Int): Int = textureOf[triangle]
@@ -80,6 +83,7 @@ class HiresTile private constructor(private val data: ByteBuffer, val triangles:
                     "position" -> if (cardinality == 3 && size == 4) tile.position = at
                     "normal" -> if (cardinality == 3 && size == 1) tile.normal = at
                     "color" -> if (cardinality == 3 && size == 1) tile.color = at
+                    "ao" -> if (cardinality == 1 && size == 1) tile.occlusion = at
                     "sunlight" -> if (cardinality == 1 && size == 1) tile.sunlight = at
                     "blocklight" -> if (cardinality == 1 && size == 1) tile.blocklight = at
                 }

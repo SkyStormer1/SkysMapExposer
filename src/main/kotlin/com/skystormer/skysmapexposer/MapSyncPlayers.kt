@@ -26,7 +26,7 @@ object MapSyncPlayers {
     /** BlueMap's players in [dimension] where it lists any; elsewhere friends from Sky's Map Sync. */
     fun orBlueMap(session: Session?, dimension: String): List<Markers.Player> {
         val map = session?.server?.markersFor(dimension)
-        return (if (map != null) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: players(dimension)
+        return (if (map != null && BlueMap.isMapId(map)) session.markers.players(map) else null)?.takeIf { it.isNotEmpty() } ?: players(dimension)
     }
 
     fun players(dimension: String): List<Markers.Player> {

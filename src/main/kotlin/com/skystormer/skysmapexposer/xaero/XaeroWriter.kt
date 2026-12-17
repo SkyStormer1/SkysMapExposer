@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.BlockGuesser
 import com.skystormer.skysmapexposer.BlueMapPicture
@@ -354,9 +355,10 @@ object XaeroWriter {
     }
 
     /** A region of BlueMap's picture, as blocks whose colours Xaero would draw closest to it. */
-    class BlueMapPixels(
+    internal class BlueMapPixels(
         private val picture: BlueMapPicture.RegionPicture,
         private val palette: XaeroPalette,
+        private val detail: DetailedBlueMap.Region? = null,
     ) : Pixels {
         private val pixel = BlockGuesser.Pixel()
         override val regionX get() = picture.regionX
@@ -368,14 +370,19 @@ object XaeroWriter {
             val i = pz * BlueMapPicture.REGION + px
             val colour = picture.colour[i]
             if (colour == 0) return null // only reachable when mapped: yours stays
-            val height = picture.height[i].toInt()
+            val model = detail?.takeIf { it.hasColumn(i) }
+            val height = (model?.columns?.height?.get(i) ?: picture.height[i]).toInt()
             val guessed = if (old?.biome == null) picture.guess?.at(px, pz)?.let(palette::biomeKey) else null
-            palette.decide(colour, height, old?.biome ?: guessed, pixel)
-            if (old != null && palette.stillMatches(old, pixel.water, colour, pixel.biome)) {
+            val biome = old?.biome ?: guessed
+            if (model == null) palette.decide(colour, height, biome, pixel) else model.decide(i, colour, biome, palette, pixel)
+            val matchingColour = model?.columns?.groundColour?.get(i)?.takeIf { it != 0 } ?: colour
+            val matchingHeight = model == null || (old != null && old.topHeight == height &&
+                (model.columns.depth[i] < 0 || old.height == height - pixel.depth))
+            if (old != null && matchingHeight && palette.stillMatches(old, pixel.water, matchingColour, pixel.biome)) {
                 tally.kept++
                 return null
             }
-            val light = picture.light[i]
+            val light = model?.columns?.light?.get(i) ?: picture.light[i]
             val block = MapBlock()
             if (pixel.water) {
                 // The way Xaero keeps water: the bed that many blocks below, and one
@@ -383,7 +390,7 @@ object XaeroWriter {
                 // follows the depth, so Xaero shades the sea floor's shape.
                 block.write(pixel.state, height - pixel.depth, height, pixel.biome, light, false, false)
                 val surface = Overlay(Blocks.WATER.defaultBlockState(), light, false)
-                surface.increaseOpacity(pixel.depth)
+                surface.increaseOpacity(pixel.depth.coerceAtMost(15))
                 // Xaero shares one object per kind of layer; ask it for its own.
                 block.addOverlay(processor.overlayManager.getOriginal(surface))
             } else {

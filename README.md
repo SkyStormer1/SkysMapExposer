@@ -54,9 +54,13 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
   distance and coordinates, a **Go to** that jumps the map to anyone, and **Lock**.
 - **Copies coordinates.** Right-click anywhere on the world map, or any marker or player, and
   choose **Copy coordinates**. The dimension comes with them.
-- **Keeps up live.** Terrain on screen is checked for changes every 15 minutes (and downloaded
-  whole every 3 days), markers every 30 seconds,
-  players every 2 seconds.
+- **Keeps up live.** The BlueMap terrain you see refreshes as BlueMap finishes rendering changes,
+  on Xaero's maps and JourneyMap. This uses BlueMap's web server on Folia and other platforms with
+  `sse-enabled: true` in `webserver.conf`, the default since BlueMap 5.23. Scheduled checks still
+  cover older versions, static sites and lost connections. By default, visible detail tiles up close
+  come due for a check every 15 minutes. Whole downloads are spread out from day three to day four
+  and a half. Markers are checked every 30 seconds and players every 2 seconds.
+  [BlueMap 5.23 introduced live tile notifications](https://github.com/BlueMap-Minecraft/BlueMap/releases/tag/v5.23).
 - **Downloads BlueMap into your own map, if you ask it to.** Write BlueMap's terrain into Xaero's
   map for good, so it stays after the mod is removed and shows everywhere Xaero's map does. See
   [Downloading into your own map](#downloading-into-your-own-map).
@@ -95,7 +99,12 @@ and put it in your `mods` folder with the others.
 
 ## Setting up a server
 
-The mod does nothing until you tell it where a server's BlueMap is. You do this once per server.
+When you join an unconfigured server, the mod checks its address for BlueMap on ports 8100, 25566,
+25567, 443 (HTTPS), 80, 8080 and 8123. If it finds one, chat shows the host and port.
+**Connect** links the available Overworld, Nether and End maps. **Don't link** dismisses the
+offer for that server.
+
+For a map hosted at a different address or path, use the manual setup.
 
 1. **Find the server's BlueMap.** It is a website, usually linked from the server's Discord or
    website, and often at the server's address on port 8100. Open it in your browser and copy the
@@ -208,9 +217,11 @@ A small see-through panel on the world map holds the mod's switches and the biom
 - **Terrain / Markers / Borders / Players** switch each part on or off, as the settings do.
   **Minimap** (only with Xaero's Minimap) chooses whether picked biomes are tinted there too.
   **List** opens the player list, and **Set** the settings.
-- **Refresh** downloads the BlueMap tiles in view again, to show changes made since they were last
-  checked (every 15 minutes on its own). Once every 30 seconds; zoomed far out, the tiles are
-  downloaded once you zoom in.
+- **Refresh** downloads the BlueMap tiles in view again at the current zoom, including the coarse
+  tiles when zoomed out. It can be used once every 30 seconds. To refresh the whole BlueMap overlay
+  across the server's linked dimensions, use `/mapexposer refresh all`. It runs in the background at
+  the map preparation rate, with progress at the top of the world map. `/mapexposer refresh cancel`
+  stops it.
 - **The biome finder** lists the biomes of the dimension the map is showing. Type to search and
   click a biome to tint it; click again to stop, or **Clear** to stop them all. The tint shows
   wherever Xaero recorded that biome. In the overworld, where you have never been and BlueMap's
@@ -264,13 +275,9 @@ Every change is saved at once and shows the next time the menu opens.
 
 ## Players
 
-Everyone BlueMap can see shows up as their face, on the world map and on the minimap of the
-dimension they are in. The minimap keeps them after they leave your render distance, which is the
-point: zoomed out, you can watch someone cross the map.
-
-By default the minimap only draws the players your game has *not* loaded, because Xaero's own radar
-already draws the near ones and you would otherwise see two heads for the same person. If you have
-that radar switched off, set **Minimap players** to **All players**.
+Xaero and JourneyMap show all other players BlueMap reports for the displayed dimension, including
+sneaking players and players beyond render distance. Both maps use BlueMap's positions and prefer
+the player head images it serves. **Minimap players** switches mirroring on the minimap.
 
 ### Locking on
 
@@ -323,8 +330,9 @@ you are not, this mod:
 
 ## Downloading into your own map
 
-Everything above only draws BlueMap over Xaero's map. A download goes further and writes BlueMap's
-terrain into Xaero's own map files, so it becomes part of your map.
+Live updates and refresh commands update the BlueMap overlay and its tile cache. Use **Download**
+to write BlueMap's terrain into your own map files, so it becomes part of your map. Downloaded
+terrain stays in those files until you explore, edit or download that area again.
 
 **Starting one**, for the dimension the world map is showing:
 
@@ -337,9 +345,15 @@ terrain into Xaero's own map files, so it becomes part of your map.
   `/mapexposer download cancel`.
 
 You can close the map and keep playing while it runs; its progress shows at the top of the world
-map and in the action bar. A whole server takes a few minutes.
+map and in the action bar.
 
-**What gets written.** BlueMap publishes a finished picture, but Xaero stores a block, a height and
+**Download quality** on the settings' **Server** tab applies to both Xaero and JourneyMap.
+**Standard** uses BlueMap's flat pictures. **Detailed** also reads its 3D tiles for surface colours,
+lighting, and details such as water depth where the map format can show them. The 3D tiles use more
+bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
+be read, the download uses Standard and says so when it finishes.
+
+**What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws
 closest to BlueMap's colour, BlueMap's height, and water as deep as BlueMap's colour suggests. The
 biome is the one your map recorded, or else a guess from the colours around it (right about three
@@ -520,7 +534,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
 
 - **Terrain:** BlueMap's terrain fills the full-screen map and the minimap wherever JourneyMap has
   nothing or your map is old, by the same rules as on Xaero's map, on the day map and, where
-  BlueMap has it, the cave map.
+  BlueMap has it, the cave map. It updates as BlueMap renders changes. **Prefer BlueMap terrain**
+  also shows it over recently explored areas.
 - **The bar** ([as on Xaero's map](#the-bar-on-the-world-map)) sits on JourneyMap's full-screen
   map, with the same switches, Refresh, settings and biome finder.
 - **Markers, players and pings** on the full-screen map and the minimap, with the same right-click
@@ -565,7 +580,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `/mapexposer` | What is drawing and why not, which hooks applied, the server's BlueMap and texture memory |
 | `on` · `off` | Switches the mod on or off |
 | `reload` | Reads the settings file again |
-| `setup` · `setup off` | Sets this server's BlueMap up; `off` stops asking on this server |
+| `setup` · `setup off` | Opens the mod's settings or stops asking about BlueMap on this server. |
 | `players` | Opens the player list |
 | `ping <x> <z>` | Pings that spot for the players who trust you |
 | `trust <player>` · `untrust <player>` | Shows or stops showing that player's pings |
@@ -581,7 +596,8 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `clear oldseason` · `clear border <radius> [<centerX> <centerZ>]` | Clears your map from before the season, or past a border |
 | `terrain save <x1> <z1> <x2> <z2>` · `terrain save all` · `terrain cancel` | Saves a map file of an area or the whole map, or stops |
 | `terrain open <file>` | Opens a map file from the shared maps folder |
-| `refresh` | Has BlueMap's tiles on screen checked again (every 30 seconds at most) |
+| `refresh` | Downloads BlueMap's visible tiles again at the current zoom (every 30 seconds at most) |
+| `refresh all` · `refresh cancel` | Refreshes the whole BlueMap overlay for this server in the background, or stops |
 | `prepare` · `prepare cancel` | Downloads and readies every tile BlueMap has in the background, or stops |
 | `skipped` | Lists the regions the last download, clear or import left out, and why |
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
@@ -631,8 +647,8 @@ Written from scratch; no code was copied from any other project.
 
 - [MapLink](https://github.com/thebuildcraft/MapLink) (GPL-3.0) does similar things. It was looked
   at only to see what it does, not how.
-- BlueMap (MIT) is used only as a website: its tile, marker and player files were checked against
-  a live server.
+- BlueMap (MIT) is used as a website. Its tile, marker and player files were checked against a live
+  server. Live terrain uses the same tile notifications as the BlueMap web viewer.
 - BlueMap's 3D tile files were read from their published format, checked against a live server.
 - Bobby (LGPL-3.0), Voxy (all rights reserved) and Distant Horizons (LGPL-3.0) are compiled against and called only
   when installed, never bundled; Map Exposer hands them chunks through their own storage, ingest

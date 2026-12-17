@@ -50,20 +50,34 @@ internal object JourneyMapPins {
     /** Markers shown with the dot while their icon loads, by key and icon path. */
     private val awaitingIcon = HashMap<String, String>()
 
-    // What the overlays were last built from, by identity: each is a new object when it changes.
-    private var lastDimension: String? = null
-    private var lastPins: List<Markers.Pin>? = null
-    private var lastOutlines: List<Markers.Outline>? = null
+    private class Input(val dimension: String?, val pins: List<Markers.Pin>, val outlines: List<Markers.Outline>?) {
+        fun matches(previous: Input?) =
+            previous != null && dimension == previous.dimension && pins === previous.pins && outlines === previous.outlines
+    }
+
+    private data class PlayerStyle(val minimapPlayers: Config.MinimapPlayers, val worldScale: Float, val minimapScale: Float)
+
+    private var lastWorld: Input? = null
+    private var lastMinimap: Input? = null
+    private var lastPlayerStyle: PlayerStyle? = null
 
     /** Client thread, every tick: brings the overlays up to date with whatever changed. */
-    fun tick(api: IClientAPI, dimension: String?) {
-        val pins = MapPins.pinsFor(dimension)
-        val outlines = MapPins.outlinesFor(dimension)
-        if (dimension != lastDimension || pins !== lastPins || outlines !== lastOutlines) {
-            update(api, dimension, pins, outlines)
-            lastDimension = dimension
-            lastPins = pins
-            lastOutlines = outlines
+    fun tick(api: IClientAPI, worldDimension: String?, minimapDimension: String) {
+        val world = Input(worldDimension, MapPins.pinsFor(worldDimension), MapPins.outlinesFor(worldDimension))
+        val minimap = if (minimapDimension == worldDimension) world
+        else Input(minimapDimension, MapPins.pinsFor(minimapDimension), MapPins.outlinesFor(minimapDimension))
+        val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale)
+        if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || playerStyle != lastPlayerStyle) {
+            val wanted = HashSet<String>()
+            update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
+            if (minimap !== world) update(api, wanted, minimap, MINIMAP)
+            for (old in shown.keys - wanted) {
+                shown.remove(old)?.let { api.remove(it.overlay) }
+                awaitingIcon.remove(old)
+            }
+            lastWorld = world
+            lastMinimap = minimap
+            lastPlayerStyle = playerStyle
         }
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
     }
@@ -72,62 +86,64 @@ internal object JourneyMapPins {
     fun forget() {
         shown.clear()
         awaitingIcon.clear()
-        lastDimension = null
-        lastPins = null
-        lastOutlines = null
+        lastWorld = null
+        lastMinimap = null
+        lastPlayerStyle = null
     }
 
     /** "12 markers, 1 outline, 3 players, 0 pings" on JourneyMap for the dimension it shows, for `/mapexposer`. */
     fun summary(): String {
-        val counts = shown.keys.filter { dimensionOf(it) == lastDimension }.groupingBy { it.substringBefore('|') }.eachCount()
+        val counts = shown.filter { (key, entry) ->
+            dimensionOf(key) == lastWorld?.dimension && Context.UI.Fullscreen in entry.overlay.activeUIs
+        }.keys.groupingBy { it.substringBefore('|') }.eachCount()
         return listOf("point" to "marker", "outline" to "outline", "player" to "player", "ping" to "ping")
             .joinToString { (kind, name) -> (counts[kind] ?: 0).let { "$it $name" + if (it == 1) "" else "s" } }
     }
 
-    private fun update(api: IClientAPI, dimension: String?, pins: List<Markers.Pin>, outlines: List<Markers.Outline>?) {
-        dimension ?: return
+    private fun update(api: IClientAPI, wanted: MutableSet<String>, input: Input, uis: Array<Context.UI>) {
+        val dimension = input.dimension ?: return
         val key = runCatching { levelKey(dimension) }.getOrNull() ?: return
-        val wanted = HashSet<String>()
-        outlines?.forEach { outline -> keep(api, wanted, outlineKey(dimension, outline)) { outlineOverlay(key, outline) } }
-        for (pin in pins) {
+        input.outlines?.forEach { outline -> keep(api, wanted, outlineKey(dimension, outline), uis) { outlineOverlay(key, outline) } }
+        for (pin in input.pins) {
             when (pin) {
-                is Markers.Player -> player(api, wanted, dimension, key, pin)
-                else -> keep(api, wanted, pinKey(dimension, pin)) { pinOverlay(dimension, key, pin) }
+                is Markers.Player -> {
+                    if (Context.UI.Fullscreen in uis) player(api, wanted, dimension, key, pin, Context.UI.Fullscreen)
+                    if (Context.UI.Minimap in uis && Config.minimapPlayers == Config.MinimapPlayers.ALWAYS) {
+                        player(api, wanted, dimension, key, pin, Context.UI.Minimap)
+                    }
+                }
+                else -> keep(api, wanted, pinKey(dimension, pin), uis) { pinOverlay(dimension, key, pin) }
             }
-        }
-        val gone = shown.keys - wanted
-        for (old in gone) {
-            shown.remove(old)?.let { api.remove(it.overlay) }
-            awaitingIcon.remove(old)
         }
     }
 
     /** Shows the overlay for [key] unless it already is; either way it is [wanted]. */
-    private inline fun keep(api: IClientAPI, wanted: MutableSet<String>, key: String, make: () -> Overlay) {
+    private inline fun keep(api: IClientAPI, wanted: MutableSet<String>, key: String, uis: Array<Context.UI>, make: () -> Overlay) {
         wanted.add(key)
-        if (key in shown) return
-        val overlay = make()
+        val existing = shown[key]
+        if (existing != null && existing.overlay.activeUIs.size == uis.size &&
+            uis.all { it in existing.overlay.activeUIs }
+        ) return
+        val overlay = (existing?.overlay ?: make()).setActiveUIs(*uis)
         if (show(api, overlay)) shown[key] = Shown(overlay)
     }
 
-    /** A player keeps one overlay for as long as they are listed; it moves with them. */
-    private fun player(api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player) {
-        val key = "player|$dimensionId|${player.uuid}"
+    /** A player has an overlay per surface so each map can use its own head scale. */
+    private fun player(
+        api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>,
+        player: Markers.Player, ui: Context.UI,
+    ) {
+        val key = "player|$dimensionId|${player.uuid}|$ui"
         wanted.add(key)
         val existing = shown[key]
-        if (existing != null && existing.overlay.dimension == dimension) {
-            val overlay = existing.overlay as MarkerOverlay
-            existing.player = player
-            overlay.setPoint(blockOf(player))
-            overlay.setActiveUIs(*uisFor(player))
-            overlay.setLabel(if (LockedPlayers.isLocked(player.uuid)) player.label else "")
-            // Shown again: that is how JourneyMap takes a moved or changed overlay.
-            show(api, overlay)
-            return
-        }
-        existing?.let { api.remove(it.overlay) }
-        val shownPlayer = Shown(playerOverlay(dimensionId, dimension, player), player)
-        if (show(api, shownPlayer.overlay)) shown[key] = shownPlayer else shown.remove(key)
+        val size = HEAD_SIZE * if (ui == Context.UI.Minimap) Config.minimapHeadScale else Config.playerHeadScale
+        val icon = faceOf(player).setDisplayWidth(size).setDisplayHeight(size).centerAnchors()
+        val overlay = existing?.overlay as? MarkerOverlay ?: playerOverlay(key, dimensionId, dimension, player, ui, icon)
+        overlay.setPoint(blockOf(player)).setIcon(icon)
+        overlay.setTitle(player.label)
+        overlay.setLabel(if (LockedPlayers.isLocked(player.uuid)) player.label else "")
+        overlay.textProperties.setOffsetY((size / 2).toInt() + LABEL_GAP)
+        if (show(api, overlay)) shown[key] = Shown(overlay, player)
     }
 
     private fun show(api: IClientAPI, overlay: Overlay): Boolean = try {
@@ -143,7 +159,9 @@ internal object JourneyMapPins {
     private fun pinOverlay(dimensionId: String, dimension: ResourceKey<Level>, pin: Markers.Pin): Overlay {
         // Players have overlays of their own ([playerOverlay]); a ping shows its sender's face.
         val image = if (pin is Markers.Point) {
-            iconOf(pin) ?: dot(POINT_COLOUR).also { if (pin.icon != null) awaitingIcon[pinKey(dimensionId, pin)] = pin.icon }
+            iconOf(pin) ?: dot(POINT_COLOUR).also {
+                if (pin.icon?.endsWith(".png", ignoreCase = true) == true) awaitingIcon[pinKey(dimensionId, pin)] = pin.icon
+            }
         } else faceOf((pin as Markers.Ping).uuid)
         val size = if (pin is Markers.Point) MARKER_SIZE * Config.worldMapMarkerScale else HEAD_SIZE * Config.playerHeadScale
         image.setDisplayWidth(size).setDisplayHeight(size).centerAnchors()
@@ -151,31 +169,26 @@ internal object JourneyMapPins {
         overlay.setDimension(dimension)
         overlay.setTitle(if (pin is Markers.Ping) Ui.text("skysmapexposer.jm.pinged_here", pin.label) else pin.label)
         overlay.setDisplayOrder(if (pin is Markers.Ping) PING_ORDER else POINT_ORDER)
-        overlay.setActiveUIs(Context.UI.Fullscreen, Context.UI.Minimap)
         overlay.setOverlayListener(PinMenu(pin, dimensionId))
         return overlay
     }
 
-    private fun playerOverlay(dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player): MarkerOverlay {
-        val image = faceOf(player.uuid)
-        val size = HEAD_SIZE * Config.playerHeadScale
-        image.setDisplayWidth(size).setDisplayHeight(size).centerAnchors()
+    private fun playerOverlay(
+        key: String, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player, ui: Context.UI, image: MapImage,
+    ): MarkerOverlay {
         val overlay = MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(player), image)
         overlay.setDimension(dimension)
-        overlay.setTitle(player.label)
-        overlay.setLabel(if (LockedPlayers.isLocked(player.uuid)) player.label else "")
         // Above the head, as on Xaero's map: white on a see-through dark strip. JourneyMap centres a
         // label on its marker unless told otherwise, which put the name over the face.
         overlay.textProperties
-            .setOffsetY((size / 2).toInt() + LABEL_GAP)
             .setColor(0xFFFFFF)
             .setBackgroundColor(0x000000)
             .setBackgroundOpacity(0.6f)
             .setFontShadow(true)
             .setScale(1f)
         overlay.setDisplayOrder(PLAYER_ORDER)
-        overlay.setActiveUIs(*uisFor(player))
-        overlay.setOverlayListener(PlayerMenu("player|$dimensionId|${player.uuid}", player.uuid, dimensionId))
+        overlay.setActiveUIs(ui)
+        overlay.setOverlayListener(PlayerMenu(key, player.uuid, dimensionId))
         return overlay
     }
 
@@ -197,21 +210,7 @@ internal object JourneyMapPins {
             .setFillOpacity(0f)
         val overlay = PolygonOverlay(JourneyMapAdapter.MOD_ID, dimension, properties, MapPolygon(corners))
         overlay.setDisplayOrder(OUTLINE_ORDER)
-        overlay.setActiveUIs(Context.UI.Fullscreen, Context.UI.Minimap)
         return overlay
-    }
-
-    /**
-     * Where a player shows: always on the full-screen map; on the minimap by [Config.minimapPlayers],
-     * which on far-only leaves the ones your game has loaded to JourneyMap's own radar.
-     */
-    private fun uisFor(player: Markers.Player): Array<Context.UI> {
-        val onMinimap = Config.showPlayers && when (Config.minimapPlayers) {
-            Config.MinimapPlayers.OFF -> false
-            Config.MinimapPlayers.ALWAYS -> true
-            else -> LockedPlayers.loaded(player.uuid) == null
-        }
-        return if (onMinimap) BOTH else FULLSCREEN
     }
 
     /** Right-clicking a marker or ping: the same entries as on Xaero's map. */
@@ -228,7 +227,7 @@ internal object JourneyMapPins {
             val locked = LockedPlayers.isLocked(uuid)
             menu.addMenuItem(if (locked) Ui.text("skysmapexposer.jm.unlock", player.label) else Ui.text("skysmapexposer.jm.lock_on", player.label)) {
                 LockedPlayers.set(player, !locked)
-                lastPins = null // the label shows whether they are locked
+                lastWorld = null // the label shows whether they are locked
             }
             val trusted = PlayerPings.isTrusted(uuid)
             menu.addMenuItem(if (trusted) Ui.text("skysmapexposer.jm.stop_trusting") else Ui.text("skysmapexposer.jm.trust_for_pings")) { PlayerPings.setTrusted(uuid, !trusted) }
@@ -277,6 +276,11 @@ internal object JourneyMapPins {
     private fun faceOf(uuid: java.util.UUID): MapImage =
         PinDrawing.skin(uuid)?.let { MapImage(it, 8, 8, 8, 8, 0xFFFFFF, 1f) } ?: dot(PLAYER_COLOUR)
 
+    private fun faceOf(player: Markers.Player): MapImage {
+        val (location, width, height) = Session.current?.markers?.playerIconLocation(player) ?: return faceOf(player.uuid)
+        return MapImage(location, width, height)
+    }
+
     /** A square with a dark edge, tinted [colour]: what Xaero's map draws for a pin with no picture. */
     private fun dot(colour: Int): MapImage = MapImage(dotTexture, DOT, DOT).setColor(colour)
 
@@ -308,6 +312,7 @@ internal object JourneyMapPins {
     private fun blockOf(pin: Markers.Pin) = BlockPos(floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt())
 
     private val FULLSCREEN = arrayOf(Context.UI.Fullscreen)
+    private val MINIMAP = arrayOf(Context.UI.Minimap)
     private val BOTH = arrayOf(Context.UI.Fullscreen, Context.UI.Minimap)
 
     private const val DOT = 8

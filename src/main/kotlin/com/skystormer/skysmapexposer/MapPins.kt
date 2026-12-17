@@ -13,6 +13,11 @@ object MapPins {
         return session.markers.of(map)?.outlines
     }
 
+    @JvmStatic
+    fun mirrorsPlayers(dimension: String?, minimap: Boolean): Boolean =
+        Config.showPlayers && (!minimap || Config.minimapPlayers == Config.MinimapPlayers.ALWAYS) &&
+            dimension?.let { Session.current?.server?.markersFor(it) }?.let(BlueMap::isMapId) == true
+
     /**
      * The markers and players BlueMap has for [dimension], in that dimension's own coordinates.
      *
@@ -31,23 +36,27 @@ object MapPins {
             else MapSyncPlayers.orBlueMap(session, dimension).takeIf { it.isNotEmpty() }
         val pings = PlayerPings.pinsIn(dimension)
         val me = Minecraft.getInstance().player?.uuid
-        if (snapshot === pinsSnapshot && players === pinsPlayers && pings === pinsPings && me == pinsMe) return pins
+        val previous = byDimension[dimension]
+        if (previous != null && snapshot === previous.snapshot && players === previous.players &&
+            pings === previous.pings && me == previous.me
+        ) return previous.pins
         val built = ArrayList<Markers.Pin>()
         snapshot?.let { built.addAll(it.points) }
         players?.filterTo(built) { it.uuid != me }
         built.addAll(pings)
-        pins = built
-        pinsSnapshot = snapshot
-        pinsPlayers = players
-        pinsPings = pings
-        pinsMe = me
+        byDimension[dimension] = CachedPins(snapshot, players, pings, me, built)
         return built
     }
 
-    // What [pinsFor] last built [pins] from.
-    private var pins: List<Markers.Pin> = emptyList()
-    private var pinsSnapshot: Markers.Snapshot? = null
-    private var pinsPlayers: List<Markers.Player>? = null
-    private var pinsPings: List<Markers.Ping>? = null
-    private var pinsMe: java.util.UUID? = null
+    private class CachedPins(
+        val snapshot: Markers.Snapshot?,
+        val players: List<Markers.Player>?,
+        val pings: List<Markers.Ping>,
+        val me: java.util.UUID?,
+        val pins: List<Markers.Pin>,
+    )
+
+    private val byDimension = HashMap<String, CachedPins>()
+
+    fun forget() = byDimension.clear()
 }

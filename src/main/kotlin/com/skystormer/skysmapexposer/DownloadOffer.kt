@@ -36,10 +36,15 @@ object DownloadOffer {
         val message = Component.translatable("skysmapexposer.chat.download_bluemap_into_your")
             .append(here)
             .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", Ui.text("skysmapexposer.chat.download_unexplored_tip")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", everythingTip("skysmapexposer.chat.download_unexplored_tip")))
             .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "/mapexposer download all", Ui.text("skysmapexposer.chat.everywhere_bluemap_has_map")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "/mapexposer download all", everythingTip("skysmapexposer.chat.everywhere_bluemap_has_map")))
         Minecraft.getInstance().player?.sendSystemMessage(message)
+    }
+
+    private fun everythingTip(key: String): String {
+        val text = Ui.text(key)
+        return if (Config.downloadQuality == Config.DownloadQuality.DETAILED) Ui.text("skysmapexposer.chat.download_detailed_full_tip", text) else text
     }
 
     /**

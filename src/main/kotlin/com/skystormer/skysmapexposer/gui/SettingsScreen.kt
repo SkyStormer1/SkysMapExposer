@@ -117,6 +117,7 @@ object SettingsScreen {
                     .setRequirement(Requirement.isTrue(terrain))
                     .build(),
             )
+            tab.addEntry(toggle("skysmapexposer.settings.prefer_bluemap_terrain", "skysmapexposer.settings.prefer_bluemap_terrain_tip", "preferBlueMapTerrain", terrain))
             val markers = toggle("skysmapexposer.settings.markers", "skysmapexposer.settings.show_bluemaps_markers_shops", "showMarkers")
             tab.addEntry(markers)
             tab.addEntry(toggle("skysmapexposer.settings.borders", "skysmapexposer.settings.draw_bluemaps_world_border", "showOutlines"))
@@ -262,10 +263,10 @@ object SettingsScreen {
                 .setErrorSupplier { problem(SettingsCheck.Field.URL) }
                 .build()
 
-            /** Each dimension's BlueMap map, and whether its terrain is used (a new entry: the overworld's "world", the Nether's off). */
+            /** Each dimension's BlueMap map, and whether its terrain is used (a new entry: blank until Find maps fills it, the Nether's off). */
             private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = DIMENSIONS.associateWith { dimension ->
                 val name = Ui.dimensionName(dimension) ?: dimension
-                val map = server?.maps?.get(dimension) ?: if (server == null && dimension == Config.OVERWORLD) "world" else ""
+                val map = server?.maps?.get(dimension) ?: ""
                 val off = server?.off?.contains(dimension) ?: (dimension == Config.NETHER)
                 entries.startStrField(Component.translatable("skysmapexposer.settings.map_of", name), map)
                     .setTooltip(*tip("skysmapexposer.settings.which_bluemap_map_shows", name))
@@ -380,6 +381,8 @@ object SettingsScreen {
                         runCatching { BlueMap(root).use { it.maps() } }.getOrElse { throw first }.also { found = root }
                     }
                     minecraft.execute {
+                        // Typed over or closed meanwhile: this answer is for an address no longer asked about.
+                        if (url.box()?.value != asked) return@execute
                         if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
                             for ((dimension, entry) in maps) {
@@ -425,11 +428,11 @@ object SettingsScreen {
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.prepare_whole_map"),
                     RowButton(
-                        text = { Ui.text(if (MapPrep.running) "skysmapexposer.settings.stop_preparing" else "skysmapexposer.settings.prepare_now") },
-                        tip = { if (MapPrep.running) null else Ui.text("skysmapexposer.settings.go_over_whole_map") },
+                        text = { Ui.text(if (MapPrep.preparing) "skysmapexposer.settings.stop_preparing" else "skysmapexposer.settings.prepare_now") },
+                        tip = { if (MapPrep.preparing) null else Ui.text("skysmapexposer.settings.go_over_whole_map") },
                         active = { Session.current != null },
                     ) {
-                        if (MapPrep.running) {
+                        if (MapPrep.preparing) {
                             MapPrep.cancel()
                             prepareSaid = Ui.text("skysmapexposer.settings.stopped_what_done_stays")
                         } else {
@@ -553,6 +556,10 @@ object SettingsScreen {
                     Component.translatable(if (it) "skysmapexposer.settings.high_res" else "skysmapexposer.settings.low_res")
                 },
             )
+            tab.addEntry(
+                selector("skysmapexposer.settings.download_quality", "skysmapexposer.settings.download_quality_tip", "downloadQuality",
+                    Config.DownloadQuality.entries.toTypedArray()) { Component.literal(it.label) },
+            )
             // Filling Bobby, Voxy and Distant Horizons from BlueMap's 3D map ([TerrainFill]): which of them are
             // installed and switched on, how far, and a start/stop button, with how it is going underneath.
             val installed = FillTarget.installed()
@@ -661,7 +668,7 @@ object SettingsScreen {
                 // Switching background preparation on or off takes effect at once.
                 val session = Session.current
                 if (session != null && Config.prepareMap && !prepareWasOn && !MapPrep.running) MapPrep.start(session, MapMods.adapter?.shownDimension())
-                if (!Config.prepareMap && prepareWasOn) MapPrep.cancel()
+                if (!Config.prepareMap && prepareWasOn && MapPrep.preparing) MapPrep.cancel()
             }
         }
 

@@ -75,7 +75,8 @@ object Overlay {
                 if (debug) Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.xaero.wrote_regions_to_log"))
             }
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
-            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true)
+            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true,
+                onScreen = { MapViewport.onScreen(matrix, cameraX, cameraZ) })
                 ?: return standDown("too-far", Ui.text("skysmapexposer.xaero.zoomed_out_too_far"))
 
             var renderer: MultiTextureRenderTypeRenderer? = null

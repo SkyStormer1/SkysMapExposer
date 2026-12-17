@@ -28,6 +28,7 @@ import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Sources
 import com.skystormer.skysmapexposer.journeymap.TerrainPicture.Job
 import java.util.BitSet
 import java.util.concurrent.Executors
+import kotlin.math.floor
 
 /**
  * BlueMap's terrain on JourneyMap's full-screen map and minimap: pictures over squares of the
@@ -84,6 +85,9 @@ internal object JourneyMapTerrain {
         var scale = 0
         var checkedAt = 0L
         var decidedAt = 0L
+        var refreshBefore = 0L
+        var invalidations = 0L
+        var preferBlueMap = false
         var complete = false
         /** Built or kept off the map: a square of the next zoom out made ahead, or one zoomed away from. */
         var hidden = false
@@ -94,7 +98,7 @@ internal object JourneyMapTerrain {
     private val squares = HashMap<Square, State>()
 
     /** Squares whose picture is being worked out. */
-    private val building = HashSet<Square>()
+    private val building = HashMap<Square, Job>()
 
     /** One map of JourneyMap's: a dimension's day map, or one of its cave slices. */
     private data class Folder(val dimension: String, val type: Context.MapType, val slice: Int?)
@@ -216,7 +220,12 @@ internal object JourneyMapTerrain {
         fun isNear(regionX: Int, regionZ: Int) = near && Math.abs(regionX - playerRegionX) <= 1 && Math.abs(regionZ - playerRegionZ) <= 1
 
         val seaFloor = Config.seaFloorHires && !SeaFloor.hasCeiling(dimension)
-        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), seaFloor, now, ::isNear, minX, maxX, minZ, maxZ, centreX, centreZ)
+        val refresh = session.tiles.visibleRefresh(fullscreen, map) {
+            (floor(minX / layout.tileSize).toInt()..floor(maxX / layout.tileSize).toInt()) to
+                (floor(minZ / layout.tileSize).toInt()..floor(maxZ / layout.tileSize).toInt())
+        }
+        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), seaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
+            centreX, centreZ, refresh, session.tiles.invalidationCount, Config.preferBlueMapTerrain)
 
         // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames.
         val started = System.nanoTime()
@@ -227,7 +236,8 @@ internal object JourneyMapTerrain {
             val nearYou = (square.x * group until (square.x + 1) * group).any { rx ->
                 (square.z * group until (square.z + 1) * group).any { rz -> isNear(rx, rz) }
             }
-            val due = held == null || held.scale != scale ||
+            val due = held == null || held.scale != scale || held.refreshBefore != (refresh?.before ?: 0L) ||
+                held.invalidations != pass.invalidations || held.preferBlueMap != pass.preferBlueMap ||
                 (!held.complete && now - held.checkedAt > INCOMPLETE_MS) ||
                 now - held.checkedAt > (if (nearYou) RECHECK_MS else HELD_RECHECK_MS) ||
                 now - held.decidedAt > (if (nearYou) RECHECK_MS else FAR_RECHECK_MS)
@@ -255,6 +265,7 @@ internal object JourneyMapTerrain {
         val holding: Map<Long, RegionImageSet>, val mapType: MapType?, val seaFloor: Boolean, val now: Long,
         val isNear: (Int, Int) -> Boolean,
         val minX: Double, val maxX: Double, val minZ: Double, val maxZ: Double, val centreX: Double, val centreZ: Double,
+        val refresh: TileStore.VisibleRefresh?, val invalidations: Long, val preferBlueMap: Boolean,
     ) {
         /** Over many tiles, BlueMap's index says which have anything before any is asked for ([TileIndex]). */
         val useIndex = layout.lodCount > 1 && ((maxX - minX) / layout.tileSize + 1) * ((maxZ - minZ) / layout.tileSize + 1) > TileIndex.ABOVE
@@ -271,9 +282,13 @@ internal object JourneyMapTerrain {
         val scale = pass.scale
         val now = pass.now
         held.checkedAt = now
+        held.refreshBefore = pass.refresh?.before ?: 0L
+        held.invalidations = pass.invalidations
+        held.preferBlueMap = pass.preferBlueMap
         var complete = true
         var fingerprint = scale.toLong()
         fun mix(value: Long) { fingerprint = fingerprint * 1_000_003L + value }
+        mix(if (pass.preferBlueMap) 1 else 0)
 
         // The tiles.
         val firstX = Math.floorDiv(square.westX, size)
@@ -286,19 +301,25 @@ internal object JourneyMapTerrain {
             val tileX = firstX + x
             val tileZ = firstZ + z
             if (pass.useIndex) {
-                when (TileIndex.says(session, layout, pass.map, tileX, tileZ)) {
+                when (TileIndex.says(session, layout, pass.map, tileX, tileZ, pass.refresh)) {
                     null -> { complete = false; continue }
-                    false -> continue
+                    false -> {
+                        val ratio = layout.tileBlocks(layout.lodCount) / size
+                        val coarseKey = TileStore.Key(pass.map, layout.lodCount, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
+                        if (session.tiles.isRevalidating(coarseKey, pass.refresh?.cutoff(coarseKey, ratio) ?: 0)) complete = false
+                        continue
+                    }
                     true -> {}
                 }
             }
-            val tile = session.tiles.get(TileStore.Key(pass.map, 1, tileX, tileZ), 1, size, mayCheck = scale <= CHECK_UP_TO_FACTOR)
+            val key = TileStore.Key(pass.map, 1, tileX, tileZ)
+            val cutoff = pass.refresh?.cutoff(key) ?: 0
+            val tile = session.tiles.get(key, 1, size, mayCheck = scale <= CHECK_UP_TO_FACTOR, refreshBefore = cutoff)
+            if (session.tiles.isRevalidating(key, cutoff)) complete = false
             val slot = z * across + x
             when (tile.state) {
                 TileStore.State.READY -> {
                     tiles[slot] = tile
-                    mix(tile.contentMinute.toLong())
-                    mix(System.identityHashCode(tile.floor).toLong())
                     if (pass.seaFloor) {
                         session.seaFloor.want(tile, pass.map, pass.centreX, pass.centreZ, pass.minX, pass.maxX, pass.minZ, pass.maxZ,
                             closeUp = scale <= SeaFloor.CLOSE_UP)
@@ -307,17 +328,18 @@ internal object JourneyMapTerrain {
                 TileStore.State.LOADING -> {
                     complete = false
                     if (layout.lodCount > 1) {
-                        val index = TileIndex.over(session, layout, pass.map, tileX, tileZ)
+                        val index = TileIndex.over(session, layout, pass.map, tileX, tileZ, pass.refresh)
                         if (index.state == TileStore.State.READY) {
                             tiles[slot] = index
                             standIn[slot] = true
-                            mix(-index.contentMinute.toLong())
                         }
                     }
                 }
-                TileStore.State.EMPTY, TileStore.State.FAILED -> mix(1)
+                TileStore.State.EMPTY, TileStore.State.FAILED -> {}
             }
         }
+        val sources = Sources(firstX, firstZ, across, down, tiles, standIn)
+        sources.versions.forEach(::mix)
 
         // What JourneyMap shows, region by region, and your visits where it shows anything.
         val group = square.group
@@ -343,11 +365,11 @@ internal object JourneyMapTerrain {
         held.decidedAt = now
 
         val job = Job(
-            square, Sources(firstX, firstZ, across, down, tiles, standIn), size, scale, regions, seens,
+            square, sources, size, scale, regions, seens,
             session.server.coverBefore[square.dimension]?.let(Clock::minutesOf) ?: 0, Config.staleMinutes, Clock.nowMinutes(),
-            held.made.takeIf { held.picture != null }, generation,
+            pass.preferBlueMap, held.made.takeIf { held.picture != null }, generation,
         )
-        building.add(square)
+        building[square] = job
         try {
             builder.execute { build(session, job) }
         } catch (e: java.util.concurrent.RejectedExecutionException) {
@@ -486,7 +508,9 @@ internal object JourneyMapTerrain {
         val span = REGION * group
         val width = onScreen.maxX - onScreen.minX
         val height = onScreen.maxZ - onScreen.minZ
-        val pass = with(onScreen) { copy(scale = scale, minX = centreX - width, maxX = centreX + width, minZ = centreZ - height, maxZ = centreZ + height) }
+        val pass = with(onScreen) {
+            copy(scale = scale, minX = centreX - width, maxX = centreX + width, minZ = centreZ - height, maxZ = centreZ + height, refresh = null)
+        }
         val ahead = ArrayList<Square>()
         val area = ScreenSquares(doubleArrayOf(pass.minX, pass.minZ, pass.maxX, pass.maxZ), span)
         for (z in area.top..area.bottom) for (x in area.left..area.right) ahead.add(Square(dimension, x, z, group, Context.UI.Fullscreen))
@@ -529,32 +553,34 @@ internal object JourneyMapTerrain {
     private fun build(session: Session, job: Job) {
         val square = job.square
         val wanted = TerrainPicture.wanted(job)
-        val made = Made(wanted, job.scale)
-        val old = job.old
-        // The same as the picture up: it stands.
-        if ((wanted.isEmpty && old == null) || (old != null && old.scale == job.scale && old.wanted == wanted)) {
-            Minecraft.getInstance().execute { settle(square, job.generation, if (wanted.isEmpty) made else old ?: made, keep = !wanted.isEmpty) }
-            return
-        }
-        if (wanted.isEmpty) {
-            Minecraft.getInstance().execute { settle(square, job.generation, made, keep = false) }
+        val made = Made(wanted, job.scale, job.sources.versions)
+        if (wanted.isEmpty || job.old?.matches(made) == true) {
+            Minecraft.getInstance().execute { settle(job, made, keep = !wanted.isEmpty) }
             return
         }
         val image = try {
             TerrainPicture.paint(job, wanted, session.tiles)
         } catch (e: Exception) {
-            Minecraft.getInstance().execute { building.remove(square) }
-            Log.warn("Could not build BlueMap's picture at {}, {} for JourneyMap: {}", square.westX, square.northZ, e.toString())
+            Minecraft.getInstance().execute { finish(job) }
+            if (job.sources.current()) Log.warn("Could not build BlueMap's picture at {}, {} for JourneyMap: {}", square.westX, square.northZ, e.toString())
             return
         }
-        PictureUploads.add { show(square, image, job.scale, job.generation, made) }
+        PictureUploads.add { show(job, image, made) }
+    }
+
+    private fun finish(job: Job): State? {
+        if (job.generation != generation || building[job.square] !== job) return null
+        building.remove(job.square)
+        val held = squares[job.square] ?: return null
+        if (job.sources.current()) return held
+        held.checkedAt = 0L
+        held.decidedAt = 0L
+        return null
     }
 
     /** Client thread: a square decided with no new picture: the one up stays ([keep]), or nothing is shown. */
-    private fun settle(square: Square, generation: Int, made: Made, keep: Boolean) {
-        val held = squares[square]
-        if (generation != this.generation || square !in building || held == null) return
-        building.remove(square)
+    private fun settle(job: Job, made: Made, keep: Boolean) {
+        val held = finish(job) ?: return
         held.made = made
         if (!keep) {
             held.picture?.remove()
@@ -563,14 +589,14 @@ internal object JourneyMapTerrain {
     }
 
     /** Client thread: puts the finished picture up, replacing the square's old one. */
-    private fun show(square: Square, image: NativeImage, scale: Int, generation: Int, made: Made) {
-        val held = squares[square]
-        if (generation != this.generation || square !in building || held == null) {
+    private fun show(job: Job, image: NativeImage, made: Made) {
+        val held = finish(job)
+        if (held == null) {
             image.close()
             return
         }
-        building.remove(square)
-        val picture = RegionPicture.show("terrain", square.westX, square.northZ, scale, image, square.ui, visible = !held.hidden)
+        val square = job.square
+        val picture = RegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = !held.hidden)
         held.picture?.remove()
         held.picture = picture
         held.made = made

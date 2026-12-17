@@ -115,8 +115,7 @@ open class BlockGuesser(
      * biome, and the block, or the bed and depth under water. [known] is the biome your map
      * recorded there or the guide's guess, if any.
      */
-    fun decide(colour: Int, height: Int, known: ResourceKey<Biome>?, into: Pixel) {
-        val water = isWater(colour, height)
+    fun decide(colour: Int, height: Int, known: ResourceKey<Biome>?, into: Pixel, water: Boolean = isWater(colour, height)) {
         // Dark greenish water is swamp water only where the biome is known to be a swamp: deep
         // ocean and warm oceans are that colour too, and they are not two blocks deep over mud.
         val murky = water && isMurky(colour, height) && isSwampy(known)

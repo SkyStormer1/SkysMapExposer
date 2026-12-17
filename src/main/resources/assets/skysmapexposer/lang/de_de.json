@@ -1,0 +1,22 @@
+{
+  "skysmapexposer.chat.update_available": "§7[Map Exposer]§r Version %s ist verfügbar. %s",
+  "skysmapexposer.chat.open_github_release": "[Auf GitHub ansehen]",
+  "skysmapexposer.chat.setup_prompt": "§7[Map Exposer]§r Für %s wurde keine BlueMap erkannt. Falls der Server eine hat, kannst du ihre Adresse manuell eingeben.  ",
+  "skysmapexposer.chat.bluemap_found": "§7[Map Exposer]§r BlueMap unter %s gefunden. Mit diesem Server verknüpfen?  ",
+  "skysmapexposer.chat.link_bluemap": "[Verbinden]",
+  "skysmapexposer.chat.link_bluemap_tip": "Speichert diese BlueMap und verknüpft die verfügbaren Dimensionen.",
+  "skysmapexposer.chat.bluemap_linked": "BlueMap unter %1$s verbunden (%2$s von 3 Dimensionen verknüpft).",
+  "skysmapexposer.chat.setup_expired": "Dieses Angebot zur BlueMap-Einrichtung ist abgelaufen.",
+  "skysmapexposer.chat.setup_save_failed": "Deine Auswahl zur BlueMap-Einrichtung konnte nicht gespeichert werden.",
+  "skysmapexposer.chat.set_up": "[Einrichten]",
+  "skysmapexposer.chat.opens_settings_on_new": "Öffnet die Einstellungen für %s, damit du die BlueMap-Adresse eingeben kannst.",
+  "skysmapexposer.chat.not_this_server": "[Nicht verknüpfen]",
+  "skysmapexposer.chat.stops_this_line_for": "Für %s wird nicht erneut gefragt. Du kannst BlueMap weiterhin manuell einrichten.",
+  "skysmapexposer.chat.there_no_set_up": "Im Einzelspieler gibt es keine automatische BlueMap-Einrichtung.",
+  "skysmapexposer.chat.not_on_a_server": "Du bist mit keinem Server verbunden.",
+  "skysmapexposer.chat.no_more_set_up": "Für %s wird BlueMap nicht automatisch eingerichtet.",
+  "skysmapexposer.settings.minimap_players": "Minikarten-Spieler",
+  "skysmapexposer.settings.minimap_players_off": "BlueMap-Spieler aus",
+  "skysmapexposer.settings.minimap_players_all": "Alle BlueMap-Spieler",
+  "skysmapexposer.settings.which_players_minimap_shows": "Zeigt alle Spieler, die BlueMap für die Dimension der Minikarte meldet, auch beim Schleichen. Aus nutzt das Radar der Minikarte."
+}
