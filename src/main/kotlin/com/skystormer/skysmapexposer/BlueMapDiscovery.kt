@@ -20,11 +20,14 @@ import java.util.concurrent.TimeoutException
  *
  * 1. The links the server sends for the pause menu (Minecraft's Server Links), where a server can
  *    list its map.
- * 2. Ports next to the game port, as hosts usually hand out extra ports in a row.
+ * 2. Ports next to the game port, as hosts usually hand out extra ports in a row: on the name you
+ *    typed and, where that name does not lead there itself (an SRV record sent the game on), on
+ *    the address the game is connected to ([Where.connectedTo]).
  * 3. `map.` and `bluemap.` names beside the server's (`mc.example.com` → `map.example.com`), and
  *    `/map/` and `/bluemap/` on its own web address: a map behind a web server, without a port.
  *    Beside it only for a server named like one on its owner's domain ([parentOf]), not one on a
- *    host's, whose own site that would be.
+ *    host's, whose own site that would be. For a server joined by its IP address, the name its
+ *    owner gave that address, where they gave it one ([ownName]).
  * 4. BlueMap's own default port, 8100, and Dynmap's, 8123, where BlueMap is sometimes put instead.
  *
  * A place counts only if it answers as BlueMap does, with maps that have tiles. Nothing is asked of
@@ -34,8 +37,15 @@ internal object BlueMapDiscovery {
 
     data class Found(val url: URI, val maps: Map<String, String>)
 
-    /** What is known of the server you are on: its [host] as typed, the [gamePort] it plays on, and the [links] it sent. */
-    data class Where(val host: String, val gamePort: Int, val links: List<URI> = emptyList())
+    /**
+     * What is known of the server you are on: its [host] as typed, the [gamePort] it plays on, and
+     * the [links] it sent. [connectedTo]: the address the game is on, where [host] does not lead
+     * there itself. [ownName]: for a [host] that is an IP address, the name its owner gave it.
+     */
+    data class Where(
+        val host: String, val gamePort: Int, val links: List<URI> = emptyList(),
+        val connectedTo: String? = null, val ownName: String? = null,
+    )
 
     /** The hostname the player joined, including IPv6 literals and internationalized domains. */
     fun hostOf(address: String): String? = runCatching {
@@ -63,14 +73,16 @@ internal object BlueMapDiscovery {
             add(scheme, link.host, link.port, path)
             if (path != "/") add(scheme, link.host, link.port)
         }
+        val hosts = listOfNotNull(host, where.connectedTo?.takeUnless { it.equals(host, ignoreCase = true) })
         // 2. Ports next to the game port.
-        for (step in 1..NEAR_PORTS) {
-            for (port in intArrayOf(where.gamePort + step, where.gamePort - step)) if (port in 1..65535) add("http", host, port)
+        for (on in hosts) for (step in 1..NEAR_PORTS) {
+            for (port in intArrayOf(where.gamePort + step, where.gamePort - step)) if (port in 1..65535) add("http", on, port)
         }
         // 3. Map names beside the server's, and map paths on its web address.
-        if (!isIpLiteral(host)) {
-            val labels = host.split('.')
-            val bases = listOfNotNull(parentOf(host), host.takeIf { labels.size >= 2 })
+        val named = if (!isIpLiteral(host)) host else where.ownName?.takeIf { parentOf(it) != null }
+        if (named != null) {
+            val labels = named.split('.')
+            val bases = listOfNotNull(parentOf(named), named.takeIf { labels.size >= 2 })
             for (base in bases) {
                 for (name in MAP_NAMES) {
                     add("https", "$name.$base", -1)
@@ -80,7 +92,7 @@ internal object BlueMapDiscovery {
             for (base in bases) for (name in MAP_NAMES) add("https", base, -1, "/$name/")
         }
         // 4. The usual ports.
-        for (port in DEFAULT_PORTS) add("http", host, port)
+        for (on in hosts) for (port in DEFAULT_PORTS) add("http", on, port)
         return out.toList()
     }
 
@@ -162,7 +174,32 @@ internal object BlueMapDiscovery {
         return parent.takeIf { domain.isUnderPublicSuffix }
     }
 
-    private fun isIpLiteral(host: String): Boolean = ':' in host || host.all { it.isDigit() || it == '.' }
+    /**
+     * The address the game is on, as text for [Where.connectedTo], unless [host] (as typed) leads
+     * there itself, when asking both would ask the same place twice. Blocking.
+     */
+    fun connectedTo(host: String, address: InetAddress): String? {
+        val leads = runCatching { InetAddress.getAllByName(host) }.getOrNull()?.any { it == address } == true
+        return if (leads) null else address.hostAddress.substringBefore('%')
+    }
+
+    /**
+     * The name the owner of [address] gave it, for a server joined by its IP address: looked up
+     * backwards from the address, and kept only if that name leads to the same address again
+     * (forward-confirmed reverse DNS) and looks like an owner's name for a game server ([parentOf]).
+     * A hosting company's name for its machine (`ns1234.ip-1-2-3.host.net`) is not, so the
+     * host's own site is never asked. Null if there is none. Blocking.
+     */
+    fun ownName(address: InetAddress): String? {
+        val name = runCatching { InetAddress.getByAddress(address.address).hostName.trimEnd('.').lowercase() }.getOrNull()
+        if (name.isNullOrBlank() || isIpLiteral(name)) return null
+        val ascii = runCatching { IDN.toASCII(name, IDN.USE_STD3_ASCII_RULES) }.getOrNull() ?: return null
+        if (parentOf(ascii) == null) return null
+        val back = runCatching { InetAddress.getAllByName(ascii) }.getOrNull() ?: return null
+        return ascii.takeIf { back.any { it == address } }
+    }
+
+    internal fun isIpLiteral(host: String): Boolean = ':' in host || host.all { it.isDigit() || it == '.' }
 
     private const val DEFAULT_GAME_PORT = 25565
     private const val NEAR_PORTS = 5
