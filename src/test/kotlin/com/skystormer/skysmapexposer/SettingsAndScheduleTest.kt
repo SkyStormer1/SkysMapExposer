@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.gui.DownloadPress
 import com.skystormer.skysmapexposer.xaero.XaeroWriter
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -307,5 +308,13 @@ class SettingsAndScheduleTest {
         assertTrue(clean("http://").problem != null)
         val entry = SettingsCheck.Entry(listOf("play.example.com"), "ftp://x/", "")
         assertEquals(SettingsCheck.Field.URL, problem(entry)?.first)
+    }
+
+    @Test
+    fun `the settings' Stop button stops only a download, and says what else holds the map`() {
+        assertEquals(DownloadPress.STOP, DownloadPress.of(downloading = true, status = "Downloading 3 of 9 regions"))
+        // A clear, an import, a restore or a copy: not stopped from there, said instead.
+        assertEquals(DownloadPress.SAY_WHAT_HOLDS_THE_MAP, DownloadPress.of(downloading = false, status = "Clearing the map"))
+        assertEquals(DownloadPress.OFFER, DownloadPress.of(downloading = false, status = null))
     }
 }

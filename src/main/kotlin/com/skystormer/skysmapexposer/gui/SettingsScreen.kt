@@ -52,6 +52,27 @@ import kotlin.math.roundToInt
  * BlueMap) act at once. It opens on Servers when you are on a server not set up yet, with a new
  * entry for it.
  */
+/**
+ * What the settings' Download button does when pressed: it stops only a download from BlueMap
+ * ([STOP]); a clear, an import, a restore or a whole-map copy holding the map is not stopped from
+ * there, but said ([SAY_WHAT_HOLDS_THE_MAP]); with nothing running, a download is offered ([OFFER]).
+ */
+internal enum class DownloadPress {
+    STOP,
+    SAY_WHAT_HOLDS_THE_MAP,
+    OFFER,
+    ;
+
+    companion object {
+        /** For a map mod [downloading] from BlueMap or not, and its [status] (null with nothing running). */
+        fun of(downloading: Boolean, status: String?): DownloadPress = when {
+            downloading -> STOP
+            status != null -> SAY_WHAT_HOLDS_THE_MAP
+            else -> OFFER
+        }
+    }
+}
+
 object SettingsScreen {
 
     fun create(parent: Screen?): Screen = Builder(parent).build().also { shown = WeakReference(it) }
@@ -229,13 +250,11 @@ object SettingsScreen {
                         active = { MapMods.adapter?.downloadStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
                     ) {
                         val status = MapMods.adapter?.downloadStatus()
-                        if (MapMods.adapter?.downloading == true) {
-                            serversNote = if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status.orEmpty()
-                        } else if (status != null) {
-                            // A clear, an import, a restore or a whole-map copy is not stopped from here: say what holds the map.
-                            serversNote = status
-                        } else {
-                            saveAndOfferDownload()
+                        when (DownloadPress.of(MapMods.adapter?.downloading == true, status)) {
+                            DownloadPress.STOP -> serversNote =
+                                if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status.orEmpty()
+                            DownloadPress.SAY_WHAT_HOLDS_THE_MAP -> serversNote = status.orEmpty()
+                            DownloadPress.OFFER -> saveAndOfferDownload()
                         }
                     },
                 ),
