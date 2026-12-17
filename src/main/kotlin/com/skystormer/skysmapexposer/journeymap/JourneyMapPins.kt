@@ -32,7 +32,6 @@ import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import java.awt.geom.Point2D
 import kotlin.math.abs
-import kotlin.math.floor
 
 /**
  * BlueMap's markers, outlines and players, and pings, as JourneyMap overlays: the same pins
@@ -96,7 +95,7 @@ internal object JourneyMapPins {
             val overlay = entry.overlay as? MarkerOverlay ?: continue
             val at = PlayerMotion.position(player, dimensionOf(key), 1f)
             val before = heads.put(overlay, at)
-            val block = BlockPos(floor(at[0]).toInt(), floor(at[1]).toInt(), floor(at[2]).toInt())
+            val block = BlockPos.containing(at[0], at[1], at[2])
             val newBlock = block != overlay.point
             if (newBlock) overlay.setPoint(block)
             if (newBlock || before == null || moved(before, at)) overlay.flagForRerender()
@@ -232,7 +231,7 @@ internal object JourneyMapPins {
     private fun outlineOverlay(dimension: ResourceKey<Level>, outline: Markers.Outline): Overlay {
         val corners = ArrayList<BlockPos>(outline.points.size / 2)
         for (i in 0 until outline.points.size / 2) {
-            corners.add(BlockPos(floor(outline.points[i * 2].toDouble()).toInt(), 0, floor(outline.points[i * 2 + 1].toDouble()).toInt()))
+            corners.add(BlockPos.containing(outline.points[i * 2].toDouble(), 0.0, outline.points[i * 2 + 1].toDouble()))
         }
         if (!outline.closed && corners.size > 2) corners.addAll(corners.subList(1, corners.size - 1).reversed())
         val properties = ShapeProperties()
@@ -341,7 +340,7 @@ internal object JourneyMapPins {
 
     private fun dimensionOf(key: String): String = key.substringAfter('|').substringBefore('|')
 
-    private fun blockOf(pin: Markers.Pin) = BlockPos(floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt())
+    private fun blockOf(pin: Markers.Pin) = BlockPos.containing(pin.x, pin.y, pin.z)
 
     private val FULLSCREEN = arrayOf(Context.UI.Fullscreen)
     private val MINIMAP = arrayOf(Context.UI.Minimap)

@@ -21,9 +21,9 @@ class CoverDates(val coverBefore: Int, val staleMinutes: Int, val now: Int) {
         beforeCoverDate(seen) || seen != 0 && outOfDate(seen, blueMapMinute)
 
     companion object {
-        /** The dates for [dimensionId] on [session]'s server, now. */
-        fun of(session: Session, dimensionId: String) = CoverDates(
-            session.server.coverBefore[dimensionId]?.let(Clock::minutesOf) ?: 0, Config.staleMinutes, Clock.nowMinutes(),
+        /** The dates for [dimensionId] on [session]'s server, at minute [now] (by default, now). */
+        fun of(session: Session, dimensionId: String, now: Int = Clock.nowMinutes()) = CoverDates(
+            session.server.coverBefore[dimensionId]?.let(Clock::minutesOf) ?: 0, Config.staleMinutes, now,
         )
     }
 }

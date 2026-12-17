@@ -360,7 +360,7 @@ object Backfill {
         val tileSize = tile.tileSize
         val regionsKnown = session.regionAges.isKnown(target.regionFolder)
         val remembered = session.xaeroGapsIn(dimensionId)
-        val dates = CoverDates(session.server.coverBefore[dimensionId]?.let(Clock::minutesOf) ?: 0, Config.staleMinutes, now)
+        val dates = CoverDates.of(session, dimensionId, now)
         var gapCount = 0
 
         fun chunkWanted(chunkX: Int, chunkZ: Int): Boolean {

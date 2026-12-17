@@ -63,6 +63,14 @@ class FloorColumns(val size: Int) {
     }
 
     companion object {
+        /**
+         * BlueMap map [map]'s 3D layout and textures, as the sea floor and Detailed downloads both
+         * read them; each keeps its own rule for trying again after a failure. Blocking.
+         */
+        @Throws(java.io.IOException::class)
+        fun hiresOf(blueMap: com.skystormer.skysmapexposer.BlueMap, map: String): Pair<com.skystormer.skysmapexposer.BlueMap.HiresLayout, List<Texture>> =
+            blueMap.hiresLayout(map) to blueMap.textureColours(map).map { (path, colour) -> Texture(path, colour) }
+
         const val NONE: Short = Short.MIN_VALUE
         private const val VERSION = 1
 

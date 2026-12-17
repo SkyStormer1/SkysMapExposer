@@ -477,8 +477,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val failedAt = sourceFailedAt[map]
         if (failedAt != null && System.currentTimeMillis() - failedAt < SOURCE_RETRY_MS) return null
         return try {
-            val layout = blueMap.hiresLayout(map)
-            val textures = blueMap.textureColours(map).map { (path, colour) -> FloorColumns.Texture(path, colour) }
+            val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
             Source(layout, textures).also { sources[map] = it }
         } catch (e: Exception) {
             sourceFailedAt[map] = System.currentTimeMillis()

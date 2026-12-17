@@ -49,8 +49,8 @@ internal class DetailedBlueMap(
         loaded?.let { return it }
         if (!failures.mayTry()) return null
         return runCatching {
-            val layout = blueMap.hiresLayout(map)
-            Source(layout, blueMap.textureColours(map).map { (path, colour) -> FloorColumns.Texture(path, colour) })
+            val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
+            Source(layout, textures)
         }.onSuccess {
             loaded = it
             failures.succeeded()
