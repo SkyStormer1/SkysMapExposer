@@ -6,8 +6,6 @@ import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -94,8 +92,8 @@ object OverlayBiomes {
     /** Set when a tile changes: [source] is let go of before the next guess. */
     @Volatile private var tilesChanged = false
 
-    /** The SHA-1 of each tile [source] loaded, "" where BlueMap had nothing; worker thread only. */
-    private val loadedHashes = HashMap<Long, String>()
+    /** Whether each tile [source] loaded had a picture (false where BlueMap had nothing); worker thread only. */
+    private val loadedPictures = HashMap<Long, Boolean>()
 
     /** Bumped whenever a region's guesses arrive, so pictures made without them are made again. */
     @Volatile var version = 0
@@ -178,11 +176,12 @@ object OverlayBiomes {
         Math.floorDiv(index * from, into)..Math.floorDiv(index * from + from - 1, into)
 
     /**
-     * Whether guesses made at [madeAt] from tiles [from] (`x_z` to SHA-1, "" where BlueMap had
-     * nothing; null for guesses made before those were noted) should be made again: none made yet,
-     * or [stored], the tile cache's SHA-1 for a tile ("" for nothing, null if it holds none), has a
-     * picture where BlueMap had nothing, so there is more to guess. A tile whose picture changed
-     * is no reason: the land under it was guessed already.
+     * Whether guesses made at [madeAt] from tiles [from] (`x_z` to [noteFor]'s note, "" or [MISSED]
+     * where BlueMap had nothing; files from before 1.11 also have a SHA-1 where it had something,
+     * which counts as land; null for guesses made before any was noted) should be made again: none
+     * made yet, or [stored], the tile cache's SHA-1 for a tile ("" for nothing, null if it holds
+     * none), has a picture where BlueMap had nothing, so there is more to guess. A tile whose
+     * picture changed is no reason: the land under it was guessed already.
      */
     fun isStale(from: Map<String, String>?, madeAt: Long, stored: (Int, Int) -> String?): Boolean {
         if (madeAt == 0L) return true
@@ -364,21 +363,32 @@ object OverlayBiomes {
     }
 
     /**
-     * BlueMap's finest tile [key] of [session], [tileSize] blocks a side, changed: guesses on screen
-     * made where it had nothing are made again, and those off screen too ([rendered]). Any thread.
+     * BlueMap's finest tile [key] of [session], already in the tile cache, changed or went empty: the
+     * tiles held for guessing may be the old picture, and the land may be new ([rendered]). A hole it
+     * fills is marked when its picture arrives ([pictureArrived]). Any thread.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun tileChanged(session: Session, key: TileStore.Key, tileSize: Int) {
-        // The tiles held for guessing may be the old picture: read again for the next guess.
         tilesChanged = true
-        val folder = folder(session, key.map)
-        val tile = packXZ(key.x, key.z)
-        for ((x, z) in regionsUnder(key.x, key.z, tileSize)) {
-            kept.computeIfPresent(file(folder, x, z)) { _, known ->
-                if (known.madeAt == 0L || tile !in known.holes) known else Kept(known.grid, known.madeAt, true, known.holes)
-            }
-        }
         rendered(session, key)
     }
+
+    /**
+     * Kept regions under finest tile ([tileX], [tileZ]) of [folder], [tileSize] blocks a side, whose
+     * guesses were made where that tile had nothing: marked to be guessed again, as it has a picture
+     * now. Any thread.
+     */
+    private fun holeFilled(folder: Path, tileX: Int, tileZ: Int, tileSize: Int) {
+        val tile = packXZ(tileX, tileZ)
+        for ((x, z) in regionsUnder(tileX, tileZ, tileSize)) {
+            kept.computeIfPresent(file(folder, x, z)) { _, known ->
+                if (fillsHole(known.madeAt, known.holes, tile)) Kept(known.grid, known.madeAt, true, known.holes) else known
+            }
+        }
+    }
+
+    /** Whether a picture of finest tile [tile] (packed) makes guesses made at [madeAt] with [holes] (tiles BlueMap had nothing in) worth making again. */
+    fun fillsHole(madeAt: Long, holes: Set<Long>, tile: Long): Boolean = madeAt != 0L && tile in holes
 
     /**
      * The maps swept this session ([sweep]), by folder: what [rendered] guesses with. Only these:
@@ -462,12 +472,16 @@ object OverlayBiomes {
      */
     fun pictureArrived(session: Session, key: TileStore.Key, bytes: ByteArray) {
         val folder = folder(session, key.map)
+        val layout = session.layout(key.map)
+        // A finest tile's first picture too, not only a change: a region guessed while BlueMap had
+        // nothing here, then zoomed in on once it has, is guessed again without rejoining.
+        if (key.lod == 1 && layout != null) holeFilled(folder, key.x, key.z, layout.tileSize)
         val index = discovered[folder] ?: return
         if (key.lod == 1) {
             rendered(session, key)
             return
         }
-        val layout = session.layout(key.map) ?: return
+        layout ?: return
         if (key.lod != layout.lodCount) return
         val under = HashSet<Pair<Int, Int>>()
         try {
@@ -665,7 +679,7 @@ object OverlayBiomes {
             announce()
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
             source = null
-            loadedHashes.clear()
+            loadedPictures.clear()
             running.set(false)
         }
         // A wake that came while this was stopping found it still running: tiles waiting get one of their own.
@@ -787,8 +801,8 @@ object OverlayBiomes {
             // The tile cache's pictures as the guess starts, to tell a change during it; before the
             // look at [tilesChanged], which a change sets before its picture is written, so a change
             // either lets go of the held tiles here or shows as another picture after.
-            val storedBefore = HashMap<Long, String?>()
-            for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) storedBefore[packXZ(tx, tz)] = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz))
+            val cachedBefore = HashMap<Long, Boolean>()
+            for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) cachedBefore[packXZ(tx, tz)] = hasPicture(job, tx, tz)
             if (tilesChanged) {
                 tilesChanged = false
                 source = null
@@ -796,37 +810,29 @@ object OverlayBiomes {
             val tiles = source?.takeIf { it.first == job.folder }?.second
                 ?: LowresSource(job.tileSize, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz ->
                     val bytes = job.tiles.finestPicture(job.mapId, tx, tz, revalidate = revalidate == packXZ(tx, tz))
-                    loadedHashes[packXZ(tx, tz)] = bytes?.let(::sha1) ?: ""
+                    loadedPictures[packXZ(tx, tz)] = bytes != null
                     bytes?.let { BlueMapPicture.decode(tx, tz, job.tileSize, it) }
                 }.also {
                     source = job.folder to it
-                    loadedHashes.clear()
+                    loadedPictures.clear()
                 }
             val guess = guide.guess(tiles, regionX, regionZ)
             val keys = HashMap<String, ResourceKey<Biome>?>()
             val grid = BiomeGrids.merged(null, overKept = true) { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } } }
                 ?: BiomeGrids.EMPTY
-            // Each tile as the tile cache has it, which is what a picture arriving where BlueMap had
-            // nothing is seen against (as it happens and on the next join); as loaded here where the
-            // cache has none. A tile with nothing in it when guessed that the cache got a picture for
-            // meanwhile has the region guessed once more; a tile the cache is merely behind on does
-            // not, or it would be guessed again and again until the cache caught up.
+            // Only the tiles the guess had nothing from are noted ([noteFor]): a picture arriving in
+            // one later has the region guessed again (as it happens and on the next join). One the
+            // cache got a picture for meanwhile has it guessed once more now; one the cache is merely
+            // behind on does not, or it would be guessed again and again until the cache caught up.
             val from = Properties()
             val noted = HashMap<String, String>()
             var arrivedMeanwhile = false
             for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) {
                 val key = packXZ(tx, tz)
-                val stored = job.tiles.storedHash(TileStore.Key(job.mapId, 1, tx, tz))
-                val guessedFrom = loadedHashes[key] ?: storedBefore[key]
-                if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty() && !stored.isNullOrEmpty()) arrivedMeanwhile = true
-                // Nothing in it as guessed, and nothing in the cache then: noted so, whatever arrived since, so a picture arriving has it guessed again.
-                // Empty though BlueMap's index has something there: told apart, so it is not guessed again and again.
-                val empty = if (isDiscovered(job.folder, key)) MISSED else ""
-                // The picture guessed from, if there was one, over the cache's older note of nothing.
-                val hash = if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty()) empty
-                    else stored?.takeIf { it.isNotEmpty() } ?: loadedHashes[key]?.takeIf { it.isNotEmpty() } ?: stored ?: loadedHashes[key] ?: continue
-                from.setProperty("${tx}_$tz", hash)
-                noted["${tx}_$tz"] = hash
+                val note = noteFor(loadedPictures[key] ?: cachedBefore[key] ?: false, cachedBefore[key] ?: false, isDiscovered(job.folder, key)) ?: continue
+                if (hasPicture(job, tx, tz)) arrivedMeanwhile = true
+                from.setProperty("${tx}_$tz", note)
+                noted["${tx}_$tz"] = note
             }
             BiomeGrids.write(path, grid)
             SafeFiles.writeProperties(fromFile(path), from)
@@ -849,7 +855,21 @@ object OverlayBiomes {
         }
     }
 
-    private fun sha1(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(bytes))
+    /** Whether the tile cache holds a picture of finest tile ([tileX], [tileZ]) of [job]'s map. */
+    private fun hasPicture(job: Source, tileX: Int, tileZ: Int): Boolean = !job.tiles.storedHash(TileStore.Key(job.mapId, 1, tileX, tileZ)).isNullOrEmpty()
+
+    /**
+     * What a region's `.from` file notes of a tile its guesses were made from: nothing (null) where
+     * there was land, from the picture guessed from ([guessedFromPicture]) or the tile cache's as the
+     * guess began ([cachedPicture]), which holds over its being behind; else "" (BlueMap had nothing),
+     * or [MISSED] where BlueMap's index has something there ([discovered]), so the tile is not taken
+     * for new land again and again until the cache has its picture.
+     */
+    fun noteFor(guessedFromPicture: Boolean, cachedPicture: Boolean, discovered: Boolean): String? = when {
+        guessedFromPicture || cachedPicture -> null
+        discovered -> MISSED
+        else -> ""
+    }
 
     /** Leaving a server: its guesses are in its own folder, and nothing more is guessed from its BlueMap. */
     fun forget() {
@@ -878,7 +898,7 @@ object OverlayBiomes {
     /** Stands for a tile's picture where BlueMap's index says it has one but the tile cache has none: anything not empty. */
     private const val DISCOVERED = "discovered"
     /** Noted for a tile empty when guessed though BlueMap's index had something there: made again only once the tile cache holds a picture. */
-    private const val MISSED = "missed"
+    const val MISSED = "missed"
     private const val ANNOUNCE_MS = 500L
     /** Kept in memory: enough for every region on screen ([MAX_ON_SCREEN]) and some. */
     private const val MAX_KEPT = 1280

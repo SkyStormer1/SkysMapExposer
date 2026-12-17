@@ -55,4 +55,28 @@ class OverlayGuessesTest {
             assertTrue((tx to tz) in OverlayBiomes.tilesOver(rx, rz, 500))
         }
     }
+
+    @Test
+    fun `only the tiles a guess had nothing from are noted, and only those make it again`() {
+        // Land, from the picture guessed from or the cache's as the guess began: not noted.
+        assertEquals(null, OverlayBiomes.noteFor(guessedFromPicture = true, cachedPicture = false, discovered = false))
+        assertEquals(null, OverlayBiomes.noteFor(guessedFromPicture = false, cachedPicture = true, discovered = true))
+        // Nothing: plainly empty, or missed where BlueMap's index has something.
+        assertEquals("", OverlayBiomes.noteFor(guessedFromPicture = false, cachedPicture = false, discovered = false))
+        assertEquals(OverlayBiomes.MISSED, OverlayBiomes.noteFor(guessedFromPicture = false, cachedPicture = false, discovered = true))
+        // Notes with no land noted at all still say what they did: a picture in a hole makes the guess again.
+        val from = mapOf("1_0" to "", "2_0" to OverlayBiomes.MISSED)
+        assertFalse(OverlayBiomes.isStale(from, made) { _, _ -> null })
+        assertTrue(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 1) "aaa" else null })
+        assertTrue(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 2) "aaa" else null })
+    }
+
+    @Test
+    fun `a picture arriving in a hole has the guesses made again, first arrival or not`() {
+        val holes = setOf(packXZ(1, 0))
+        assertTrue(OverlayBiomes.fillsHole(made, holes, packXZ(1, 0)))
+        assertFalse(OverlayBiomes.fillsHole(made, holes, packXZ(0, 0)))
+        // Not guessed yet: it will be anyway.
+        assertFalse(OverlayBiomes.fillsHole(0L, holes, packXZ(1, 0)))
+    }
 }
