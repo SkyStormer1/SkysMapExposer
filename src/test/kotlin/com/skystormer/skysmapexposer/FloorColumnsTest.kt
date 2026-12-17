@@ -126,10 +126,10 @@ class FloorColumnsTest {
     }
 
     private val surfaceTextures = listOf(
-        HiresSurface.Texture("minecraft:block/sand", 0xFFFF0000.toInt()),
-        HiresSurface.Texture("minecraft:block/oak_leaves", 0x8000FF00.toInt()),
-        HiresSurface.Texture("minecraft:block/blue_wool", 0xFF0000FF.toInt()),
-        HiresSurface.Texture("minecraft:block/water_still", 0x800080FF.toInt()),
+        FloorColumns.Texture("minecraft:block/sand", 0xFFFF0000.toInt()),
+        FloorColumns.Texture("minecraft:block/oak_leaves", 0x8000FF00.toInt()),
+        FloorColumns.Texture("minecraft:block/blue_wool", 0xFF0000FF.toInt()),
+        FloorColumns.Texture("minecraft:block/water_still", 0x800080FF.toInt()),
     )
 
     @Test

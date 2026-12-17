@@ -46,6 +46,18 @@ fun multiplyColour(colour: Int, tint: Int): Int {
     return (colour and -0x1000000) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
 }
 
+/** [colour] with each channel times [factor], keeping its alpha. */
+fun shadeColour(colour: Int, factor: Float): Int {
+    fun channel(shift: Int) = (((colour ushr shift) and 255) * factor).toInt().coerceIn(0, 255)
+    return (colour and -0x1000000) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+}
+
+/** [top] over opaque [base] at an alpha of [alpha], from 0 to 255; the result is opaque. */
+fun overColour(base: Int, top: Int, alpha: Int): Int {
+    fun mix(shift: Int) = (((base ushr shift) and 255) * (255 - alpha) + ((top ushr shift) and 255) * alpha + 127) / 255
+    return -0x1000000 or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
+}
+
 /** The game's key for dimension [id] ("minecraft:the_nether"). */
 fun levelKey(id: String): ResourceKey<Level> = ResourceKey.create(Registries.DIMENSION, Identifier.parse(id))
 

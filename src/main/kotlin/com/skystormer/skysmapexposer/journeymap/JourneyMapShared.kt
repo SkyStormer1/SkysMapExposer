@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.multiplyColour
+import com.skystormer.skysmapexposer.shadeColour
 import com.skystormer.skysmapexposer.SharedTerrain
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import journeymap.client.model.block.BlockFlag
@@ -52,7 +53,7 @@ internal object JourneyMapShared {
                 val height = chunk.height[i].toInt()
                 val north = heightAt(px, pz - 1) ?: height
                 val west = heightAt(px - 1, pz) ?: height
-                colour = shade(colour, 1f + ((height - north) + (height - west)).coerceIn(-6, 6) * SLOPE)
+                colour = shadeColour(colour, 1f + ((height - north) + (height - west)).coerceIn(-6, 6) * SLOPE) and 0xFFFFFF
                 chunk.overlays[i]?.let { layers ->
                     val depth = (chunk.top[i] - chunk.height[i]).coerceAtLeast(1)
                     // Kelp and seagrass reach up near the surface; JourneyMap shows the water over them.
@@ -99,11 +100,6 @@ internal object JourneyMapShared {
             else -> return texture
         }
         return multiplyColour(texture, tint and 0xFFFFFF)
-    }
-
-    private fun shade(colour: Int, factor: Float): Int {
-        fun channel(shift: Int) = (((colour shr shift) and 0xFF) * factor).toInt().coerceIn(0, 255)
-        return (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
     private fun blend(under: Int, over: Int, alpha: Float): Int {

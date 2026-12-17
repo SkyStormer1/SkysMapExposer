@@ -8,6 +8,8 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.overColour
+import com.skystormer.skysmapexposer.shadeColour
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -26,7 +28,7 @@ internal class DetailedBlueMap(
         blueMap, map, { x, z -> TerrainFill.recentModel(session, map, x, z) ?: blueMap.hiresTile(map, x, z) }, cancelled,
     )
 
-    private class Source(val layout: BlueMap.HiresLayout, val textures: List<HiresSurface.Texture>) {
+    private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>) {
         /** A matching texture name is a hint, not proof of which block or state used it. */
         val blocks = textures.map { texture ->
             val id = Identifier.tryParse(texture.path) ?: return@map null
@@ -40,7 +42,7 @@ internal class DetailedBlueMap(
     private val source by lazy {
         runCatching {
             val layout = blueMap.hiresLayout(map)
-            Source(layout, blueMap.textureColours(map).map { (path, colour) -> HiresSurface.Texture(path, colour) })
+            Source(layout, blueMap.textureColours(map).map { (path, colour) -> FloorColumns.Texture(path, colour) })
         }.onFailure { if (!cancelled()) Log.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString()) }.getOrNull()
     }
 
@@ -71,9 +73,9 @@ internal class DetailedBlueMap(
             val north = if (z > 0) neighbour(i - REGION) else y
             val west = if (x > 0) neighbour(i - 1) else y
             val slope = ((y - north) + (y - west)).coerceIn(-4, 4) * 0.045f
-            val shaded = HiresSurface.shade(colour, 1 + slope)
+            val shaded = shadeColour(colour, 1 + slope)
             if (colour ushr 24 == 255) return shaded
-            return HiresSurface.over(lowres.shaded(x, z), shaded, colour ushr 24)
+            return overColour(lowres.shaded(x, z), shaded, colour ushr 24)
         }
 
         fun decide(i: Int, colour: Int, biome: ResourceKey<Biome>?, guesser: BlockGuesser, into: BlockGuesser.Pixel) {
@@ -141,7 +143,8 @@ internal class DetailedBlueMap(
 
     companion object {
         private val EMPTY = ByteArray(0)
-        private const val MAX_TILE_BYTES = 32 * 1024 * 1024
+        /** A 3D tile unpacking to more than this is not used (Standard there): a usual one is well under 1 MB. */
+        private const val MAX_TILE_BYTES = 16 * 1024 * 1024
         private const val MAX_KEPT_BYTES = 768 * 1024
         private const val EMPTY_LIMIT = 32
         private const val FAILURE_LIMIT = 3
@@ -159,7 +162,7 @@ internal class DetailedBlueMap(
 
         /** Converts region-local positions into model-local positions, including translated or negative tiles. */
         fun project(
-            lowres: BlueMapPicture.RegionPicture, gaps: BitSet?, layout: BlueMap.HiresLayout, textures: List<HiresSurface.Texture>,
+            lowres: BlueMapPicture.RegionPicture, gaps: BitSet?, layout: BlueMap.HiresLayout, textures: List<FloorColumns.Texture>,
             cancelled: () -> Boolean, tile: (Int, Int, (HiresTile) -> HiresSurface.Columns) -> HiresSurface.Columns?,
         ): HiresSurface.Columns? {
             var result: HiresSurface.Columns? = null
