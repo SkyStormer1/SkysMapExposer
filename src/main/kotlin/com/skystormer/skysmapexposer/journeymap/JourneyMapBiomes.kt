@@ -111,8 +111,26 @@ internal object JourneyMapBiomes {
     private val coarseGrids = LinkedHashMap<Area, Grid>()
     private val farOnScreen = HashMap<Context.UI, Set<Area>>()
 
-    /** [area]'s grid, fine if there is one. */
+    /** [area]'s grid, fine if there is one. Client thread. */
     private fun gridAt(area: Area): Grid? = grids[area] ?: coarseGrids[area]
+
+    /**
+     * [grids] and [coarseGrids] as one map, fine over coarse, as of the last tick they changed in:
+     * for the biome under the mouse ([biomeAt]), which JourneyMap works out on its own thread while
+     * the client thread changes those two. Never changed once published, only swapped whole.
+     */
+    @Volatile private var published: Map<Area, Grid> = emptyMap()
+    private var publishDue = false
+
+    /** Client thread, once a tick: [published] made again if the grids changed. */
+    private fun publish() {
+        if (!publishDue) return
+        publishDue = false
+        published = HashMap<Area, Grid>(coarseGrids.size + grids.size).apply {
+            putAll(coarseGrids)
+            putAll(grids)
+        }
+    }
 
     /** The regions each map has on screen just now, never let go of to make room. */
     private val onScreen = HashMap<Context.UI, Set<Area>>()
@@ -164,6 +182,7 @@ internal object JourneyMapBiomes {
     private var note = ""
 
     fun tick(api: IClientAPI) {
+        publish()
         wantGuesses(api)
         tickFor(api, Context.UI.Fullscreen)
         tickFor(api, Context.UI.Minimap)
@@ -355,14 +374,16 @@ internal object JourneyMapBiomes {
 
     /**
      * The biome at block ([x], [z]) on JourneyMap's full-screen map, by the same rule as the tint,
-     * or null where it knows none. Client thread; may read one chunk from JourneyMap's cache.
+     * or null where it knows none. Any thread: reads the grids as last [published]; may read one
+     * chunk from JourneyMap's cache.
      */
     fun biomeAt(state: UIState?, x: Int, z: Int): ResourceKey<Biome>? {
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return null
         val dimension = state?.dimension?.identifier()?.toString() ?: return null
         val layer = layerOf(state)
         val area = Area(dimension, Math.floorDiv(x, REGION), Math.floorDiv(z, REGION), layer)
-        gridAt(area)?.let { grid ->
+        val grids = published
+        grids[area]?.let { grid ->
             // By the game's rule, as the tint is drawn, where the cell it picks has been read.
             val seed = BiomeZoom.seed()
             if (seed != null) {
@@ -370,7 +391,7 @@ internal object JourneyMapBiomes {
                 val picked = BiomeZoom.cellOf(seed, x, y, z)
                 val cellX = (picked shr 32).toInt()
                 val cellZ = picked.toInt()
-                gridAt(Area(dimension, Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS), layer))?.let { at ->
+                grids[Area(dimension, Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS), layer)]?.let { at ->
                     at.biomes.at(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS))?.let { return it }
                 }
             }
@@ -450,6 +471,7 @@ internal object JourneyMapBiomes {
             Minecraft.getInstance().execute {
                 if (generation != this.generation) return@execute
                 reading.remove(area)
+                if (grid != null) publishDue = true
                 if (grid != null && grid.shift == 0) {
                     grids.remove(area)
                     grids[area] = grid
@@ -647,6 +669,8 @@ internal object JourneyMapBiomes {
         shown.clear()
         grids.clear()
         coarseGrids.clear()
+        published = emptyMap()
+        publishDue = false
         onScreen.clear()
         farOnScreen.clear()
         staleSquares.clear()
