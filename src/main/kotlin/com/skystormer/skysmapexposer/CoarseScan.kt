@@ -65,8 +65,10 @@ object CoarseScan {
 
     /**
      * The finest tiles BlueMap has anything in under the blocks [minX]..[maxX], [minZ]..[maxZ]: every
-     * coarsest tile over them is read, however far from you and whatever lies between, up to
-     * [MAX_TILES] of them ([Result.limited] past that, with what was read). Null if [cancelled].
+     * coarsest tile over them is read, however far from you and whatever lies between. A box over
+     * more than [MAX_TILES] coarsest tiles (one typed as the whole world) is [scan]ned instead, ring by
+     * ring from the point of it nearest 0, 0, where worlds are, until a ring has nothing: read from
+     * one corner, it would have found only empty tiles. Null if [cancelled].
      */
     fun over(
         layout: BlueMap.MapLayout, minX: Int, minZ: Int, maxX: Int, maxZ: Int, cancelled: () -> Boolean,
@@ -76,13 +78,16 @@ object CoarseScan {
         val span = layout.tileBlocks(lod)
         val blocksPerPixel = layout.blocksPerPixel(lod)
         val size = layout.tileSize
+        val across = Math.floorDiv(maxX, span).toLong() - Math.floorDiv(minX, span) + 1
+        val down = Math.floorDiv(maxZ, span).toLong() - Math.floorDiv(minZ, span) + 1
+        if (across * down > MAX_TILES) {
+            val found = scan(layout, 0.coerceIn(minX, maxX), 0.coerceIn(minZ, maxZ), cancelled, fetch) ?: return null
+            return Result(within(found.finest, size, minX, minZ, maxX, maxZ), found.rings, found.reach, found.limited)
+        }
         val finest = HashSet<Pair<Int, Int>>()
-        var read = 0
         for (tx in Math.floorDiv(minX, span)..Math.floorDiv(maxX, span)) {
             for (tz in Math.floorDiv(minZ, span)..Math.floorDiv(maxZ, span)) {
                 if (cancelled()) return null
-                if (read >= MAX_TILES) return Result(within(finest, size, minX, minZ, maxX, maxZ), 0, 0, limited = true)
-                read++
                 val bytes = fetch(tx, tz) ?: continue
                 BlueMapPicture.finestTilesIn(BlueMapPicture.decode(tx, tz, size, bytes), blocksPerPixel, size, finest)
             }

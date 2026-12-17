@@ -54,6 +54,21 @@ class PrepareTest {
     }
 
     @Test
+    fun `a download box typed as the whole world finds the world, not one empty corner`() {
+        // The world: coarsest tiles -3..3 each way (about ±350 blocks).
+        val has = { x: Int, z: Int -> maxOf(Math.abs(x), Math.abs(z)) <= 3 }
+        val whole = CoarseScan.over(layout, -10_000_000, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!
+        assertEquals(49 * 25 * 25, whole.finest.size)
+        assertFalse(whole.limited)
+        // A box off to one side of the world: only what lies in it.
+        val east = CoarseScan.over(layout, 0, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!
+        assertTrue(east.finest.all { (tx, _) -> tx >= 0 })
+        assertEquals(4 * 7 * 25 * 25, east.finest.size)
+        // A small box is read tile by tile, as before.
+        assertEquals(25 * 25, CoarseScan.over(layout, 0, 0, 99, 99, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.size)
+    }
+
+    @Test
     fun `preparation goes from the middle outwards`() {
         val tiles = listOf(5 to 5, 0 to 0, -1 to 0, 3 to -2, 10 to 0, 1 to 1)
         assertEquals(listOf(0 to 0, -1 to 0, 1 to 1, 3 to -2, 5 to 5, 10 to 0), MapPrep.order(tiles, 0, 0))

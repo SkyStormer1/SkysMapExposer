@@ -328,14 +328,17 @@ object TerrainFill {
             pieces.sortWith(compareBy<Pair<Int, Int>> { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
                 .thenBy { (bx, bz) -> atan2((bz * BATCH + BATCH / 2 - c.z()).toDouble(), (bx * BATCH + BATCH / 2 - c.x()).toDouble()) })
 
-            // Tiles being fetched and read, or lately read, so pieces side by side share them.
+            // Tiles being fetched and read, or lately read, so pieces side by side share them. A tile
+            // that failed is asked for again by the next piece, not shared as a hole.
             val tiles = lruMap<Long, CompletableFuture<ChunkRebuilder.Tile?>>(KEPT_TILES)
-            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.getOrPut(packXZ(tx, tz)) {
-                CompletableFuture.supplyAsync({
+            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> {
+                val key = packXZ(tx, tz)
+                tiles[key]?.takeUnless { it.isCompletedExceptionally }?.let { return it }
+                return CompletableFuture.supplyAsync({
                     val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
                     val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
                     ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ)
-                }, downloads)
+                }, downloads).also { tiles[key] = it }
             }
 
             var built = 0

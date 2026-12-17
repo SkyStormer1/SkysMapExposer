@@ -639,7 +639,9 @@ internal object JourneyMapEdits {
             for (i in now.indices) if (pixels[i] != before[i] && now[i] == before[i]) now[i] = pixels[i]
             JourneyMapFiles.replaceHeld(holder, now)
         }
-        if (!replaced) return
+        // JourneyMap would not take it: listed as kept open, never dropped without a word. Its
+        // backup stays, and a later download fills it in once JourneyMap lets the region go.
+        if (!replaced) return job.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
         job.changed++
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }

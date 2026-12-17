@@ -402,6 +402,9 @@ object OverlayBiomes {
      */
     private val settling = ConcurrentHashMap<Pair<Path, Long>, Long>()
 
+    /** Tries that failed in a row for each settled tile: given up on at [MAX_RENDER_FAILURES]. */
+    private val renderFailures = ConcurrentHashMap<Pair<Path, Long>, Int>()
+
     /**
      * Tiles whose regions still had cells with nothing under them when last guessed, by folder: the
      * edge of BlueMap's map, where more may be rendered. Watched like new ones ([rendered]). As many
@@ -505,6 +508,9 @@ object OverlayBiomes {
         val tileZ = tile.toInt()
         var ok = true
         var edge = false
+        // The held tiles let go of once for the new picture, not once per region under it, which
+        // would fetch every tile of each of them again.
+        tilesChanged = true
         for ((x, z) in regionsUnder(tileX, tileZ, source.tileSize)) {
             val region = packXZ(x, z)
             if (!limits.inside(region) || limits.mapped?.contains(region) != false) continue
@@ -513,7 +519,6 @@ object OverlayBiomes {
             emptyAt.remove(path)
             failedAt.remove(path)
             revalidate = tile
-            tilesChanged = true
             val grid = try {
                 if (guess(source, x, z, keep = false)) lastGuessed else null
             } finally {
@@ -527,10 +532,14 @@ object OverlayBiomes {
             if (hasNothingUnder(grid, x, z, tileX, tileZ, source.tileSize, limits.border)) edge = true
         }
         if (!ok) {
-            // BlueMap out of reach most likely: tried again a while later.
-            settling.putIfAbsent(ready.key, System.currentTimeMillis() + RETRY_MS - SETTLE_MS)
+            // BlueMap out of reach most likely: tried again a while later, but not for ever (a tile
+            // BlueMap serves broken would be tried every minute all session).
+            val failures = renderFailures.merge(ready.key, 1, Int::plus)!!
+            if (failures < MAX_RENDER_FAILURES) settling.putIfAbsent(ready.key, System.currentTimeMillis() + RETRY_MS - SETTLE_MS)
+            else Log.warn("Gave up guessing the biomes under tile {}, {} of BlueMap map '{}' after {} tries", tileX, tileZ, source.mapId, failures)
             return true
         }
+        renderFailures.remove(ready.key)
         discovered[folder]?.let { synchronized(it) { it.add(tile) } }
         val edges = partial.computeIfAbsent(folder) { LongOpenHashSet() }
         synchronized(edges) { if (edge) edges.add(tile) else edges.remove(tile) }
@@ -848,6 +857,7 @@ object OverlayBiomes {
         sources.clear()
         discovered.clear()
         settling.clear()
+        renderFailures.clear()
         partial.clear()
         emptyAt.clear()
         kept.clear()
@@ -877,4 +887,5 @@ object OverlayBiomes {
     /** Past this many regions found empty ([emptyAt]), those expired are let go of. */
     private const val MAX_EMPTY = 8192
     private const val MAX_SWEEP_FAILURES = 5
+    private const val MAX_RENDER_FAILURES = 5
 }
