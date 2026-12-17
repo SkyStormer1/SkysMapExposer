@@ -29,6 +29,7 @@ One section per version, newest first, written from the commits when the version
 - JourneyMap downloads from BlueMap take about half the time (20 regions: 10–12 s before, 5–6 s now): guessing the biomes, which was most of the work, is shared among a few background threads, for Xaero's downloads too. A region JourneyMap has open (the one you stand in) is now changed and backed up off the game thread, which used to stall a frame for about 35 ms; the game thread only hands JourneyMap the finished picture, about 2 ms.
 
 **From SkyExit's pull request (live BlueMap updates and more)**
+Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5), which brought everything in this group, reworked here and there to fit this release.
 - BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.
 - **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
 - **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard. **Standard, then Detailed** downloads Standard first, so the map is there quickly, then goes over the same area again in Detailed; when only filling unexplored chunks, the second pass rewrites just the chunks the first one filled. On the **Experimental** tab.
@@ -45,6 +46,8 @@ One section per version, newest first, written from the commits when the version
 - JourneyMap merges preserve BlueMap pixel ownership flags on already-matching tiles, and `TileStore` visible-refresh bounds expire cleanly after the refresh cooldown.
 - **Refresh** and `/mapexposer refresh` download the tiles in view at the current zoom, including when zoomed far out.
 - JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
+- A German translation of the setup line, the update notice and the minimap players setting.
+- GitHub builds pin each action to an exact version, and tagged releases are drafted for review.
 
 **Fixed**
 - A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.

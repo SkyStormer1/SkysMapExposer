@@ -99,12 +99,17 @@ and put it in your `mods` folder with the others.
 
 ## Setting up a server
 
-When you join an unconfigured server, the mod checks its address for BlueMap on ports 8100, 25566,
-25567, 443 (HTTPS), 80, 8080 and 8123. If it finds one, chat shows the host and port.
-**Connect** links the available Overworld, Nether and End maps. **Don't link** dismisses the
-offer for that server.
+When you join a server that isn't set up, one line in chat (once per game) offers three buttons:
 
-For a map hosted at a different address or path, use the manual setup.
+- **Find it** looks for the server's BlueMap: links the server sends (Minecraft's server links), the
+  ports next to the server's own, `map.` and `bluemap.` web addresses on its domain, `/map/` and
+  `/bluemap/` paths, and BlueMap's usual ports 8100 and 8123. If it finds one, chat shows the full
+  address, and **Connect** links the available Overworld, Nether and End maps. Nothing is checked
+  until you press it, and private network addresses are only checked when the server itself is on one.
+- **Set up** opens the settings for the server, for the manual setup below.
+- **Not this server** stops the line for that server.
+
+For a map it can't find, use the manual setup.
 
 1. **Find the server's BlueMap.** It is a website, usually linked from the server's Discord or
    website, and often at the server's address on port 8100. Open it in your browser and copy the
@@ -276,8 +281,11 @@ Every change is saved at once and shows the next time the menu opens.
 ## Players
 
 Xaero and JourneyMap show all other players BlueMap reports for the displayed dimension, including
-sneaking players and players beyond render distance. Both maps use BlueMap's positions and prefer
-the player head images it serves. **Minimap players** switches mirroring on the minimap.
+sneaking players and players beyond render distance, with the head images BlueMap serves. Near you,
+a head moves with the game's own position for that player, as quickly as the map's radar, and takes
+the radar's place, so nobody is drawn twice. Further away, heads glide between BlueMap's updates
+instead of jumping. Players BlueMap doesn't list keep the radar's own icon. **Minimap players**
+switches heads on the minimap.
 
 ### Locking on
 
@@ -347,11 +355,14 @@ terrain stays in those files until you explore, edit or download that area again
 You can close the map and keep playing while it runs; its progress shows at the top of the world
 map and in the action bar.
 
-**Download quality** on the settings' **Server** tab applies to both Xaero and JourneyMap.
+**Download quality** on the settings' **Experimental** tab applies to both Xaero and JourneyMap.
 **Standard** uses BlueMap's flat pictures. **Detailed** also reads its 3D tiles for surface colours,
 lighting, and details such as water depth where the map format can show them. The 3D tiles use more
 bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
-be read, the download uses Standard and says so when it finishes.
+be read, the download uses Standard and says so when it finishes. **Standard, then Detailed**
+downloads Standard first, so the map is there quickly, then goes over the same area again in
+Detailed. When only filling unexplored chunks, the second pass rewrites just the chunks the first one
+filled. Each pass can be undone on its own.
 
 **What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws
@@ -522,7 +533,8 @@ sends nothing to the Minecraft server or anywhere else. The one exception is sha
 share waypoints with a player or ping a spot, it goes to that player as private messages through
 the server. Waypoints shared with you are only taken from a private message sent by the player they
 name; on servers whose chat plugin delivers `/msg` as a server message, the game cannot check who
-sent it, so the share is marked "(unverified)". Its data is kept in `skysmapexposer/` in
+sent it, so the share is marked "(unverified)". Once each time the game starts, the mod asks GitHub
+whether a newer version is out (**Tell me about updates** on the Chat tab turns this off). Its data is kept in `skysmapexposer/` in
 your game folder, and its settings in `config/skysmapexposer.json`.
 
 ## With JourneyMap
@@ -628,6 +640,9 @@ language, in a resource pack or sent as a pull request, translates the mod, and 
 as it likes. The map bar, settings tabs and menu editor follow a change of language without a
 restart.
 
+A German translation (`de_de.json`) covers the setup line, the update notice and the minimap
+players setting so far, thanks to SkyExit.
+
 ## Building
 
 ```
@@ -643,7 +658,8 @@ the test's comment says how to run it. It holds colours, heights and biome names
 
 ## Originality
 
-Written from scratch; no code was copied from any other project.
+Written from scratch; no code was copied from any other project. Contributions are welcome and
+credited below.
 
 - [MapLink](https://github.com/thebuildcraft/MapLink) (GPL-3.0) does similar things. It was looked
   at only to see what it does, not how.
@@ -664,6 +680,14 @@ Written from scratch; no code was copied from any other project.
 
 The picture at the top and the minimap one are illustrations drawn for this page. The rest are real
 screenshots; those of 1.10.0 come from a test world with made-up players.
+
+## Thanks
+
+- **[SkyExit](https://github.com/SkyExit)** contributed live BlueMap updates on Folia servers
+  (the tile feed BlueMap 5.23 added), the **Detailed** download quality from BlueMap's 3D tiles,
+  finding a server's BlueMap by itself, player heads on Xaero's and JourneyMap's minimaps,
+  **Prefer BlueMap terrain**, the update notice, the German translation, and the
+  release workflow, in [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
 
 ## License
 
