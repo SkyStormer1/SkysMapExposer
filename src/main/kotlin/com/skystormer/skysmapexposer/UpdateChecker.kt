@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
@@ -37,8 +38,8 @@ internal object UpdateChecker {
             .header("User-Agent", "SkysMapExposer")
             .timeout(timeout)
             .build()
-        val response = HttpClient.newBuilder().connectTimeout(timeout).build()
-            .sendAsync(request, HttpResponse.BodyHandlers.ofString())
+        val client = HttpClient.newBuilder().connectTimeout(timeout).build()
+        val response = client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
         check = response
             .thenApply { if (it.statusCode() == 200) newerVersion(installed, it.body()) else null }
             .orTimeout(timeout.seconds, TimeUnit.SECONDS)
@@ -46,12 +47,16 @@ internal object UpdateChecker {
                 response.cancel(true)
                 null
             }
+            // Asked once: its connection thread need not wait to be collected.
+            .whenComplete { _, _ -> client.shutdown() }
     }
 
     fun notifyPlayer(player: LocalPlayer) {
         val completed = check ?: return
         if (!completed.isDone) return
         check = null
+        // Switched off since the game started: nothing said.
+        if (!Config.updateCheck) return
         val version = completed.getNow(null) ?: return
         val link = Component.translatable("skysmapexposer.chat.open_github_release").withStyle { style ->
             style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(ClickEvent.OpenUrl(releases))
@@ -59,6 +64,11 @@ internal object UpdateChecker {
         player.sendSystemMessage(Component.translatable("skysmapexposer.chat.update_available", version, link))
     }
 
+    /**
+     * The newer version [releaseJson] (GitHub's latest release) offers over [installed], or null.
+     * A release that lists its jars must have one for this jar's Minecraft version (the `+26.3` of
+     * [installed]): a version made only for a newer Minecraft is no update for this one.
+     */
     internal fun newerVersion(installed: SemanticVersion, releaseJson: String): String? {
         val release = try {
             JsonParser.parseString(releaseJson) as? JsonObject
@@ -72,6 +82,12 @@ internal object UpdateChecker {
         } catch (_: VersionParsingException) {
             return null
         }
-        return latest.friendlyString.takeIf { latest > installed }
+        if (latest <= installed) return null
+        val minecraft = installed.buildKey.orElse(null)
+        val jars = (release.get("assets") as? JsonArray)?.mapNotNull { asset ->
+            ((asset as? JsonObject)?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.endsWith(".jar") }
+        }.orEmpty()
+        if (minecraft != null && jars.isNotEmpty() && jars.none { it.endsWith("+$minecraft.jar") }) return null
+        return latest.friendlyString
     }
 }

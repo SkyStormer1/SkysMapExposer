@@ -55,7 +55,11 @@ class FloorColumns(val size: Int) {
 
     /** One BlueMap texture: its resource path and its average colour, 0xAARRGGBB. */
     class Texture(val path: String, val colour: Int) {
+        /** Any water texture, a mod's or the overlay beside glass included: for the sea floor, which only looks under it. */
         val water: Boolean = path.contains(":block/water")
+
+        /** Exactly vanilla's still or flowing water, as Detailed downloads tell water from land ([HiresSurface]). */
+        val plainWater: Boolean = path == TextureBlocks.WATER || path == TextureBlocks.WATER_FLOW
     }
 
     companion object {

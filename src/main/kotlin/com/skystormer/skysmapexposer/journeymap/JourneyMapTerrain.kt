@@ -268,6 +268,7 @@ internal object JourneyMapTerrain {
     ) {
         /** Over many tiles, BlueMap's index says which have anything before any is asked for ([TileIndex]). */
         val useIndex = layout.lodCount > 1 && ((maxX - minX) / layout.tileSize + 1) * ((maxZ - minZ) / layout.tileSize + 1) > TileIndex.ABOVE
+        val index by lazy { TileIndex.Reader(session.tiles, layout, map, refresh) }
     }
 
     /**
@@ -299,7 +300,7 @@ internal object JourneyMapTerrain {
             val tileX = firstX + x
             val tileZ = firstZ + z
             if (pass.useIndex) {
-                when (TileIndex.says(session, layout, pass.map, tileX, tileZ, pass.refresh)) {
+                when (pass.index.says(tileX, tileZ)) {
                     null -> { complete = false; continue }
                     false -> {
                         val ratio = layout.tileBlocks(layout.lodCount) / size

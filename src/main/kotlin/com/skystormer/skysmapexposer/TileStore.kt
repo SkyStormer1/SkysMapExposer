@@ -134,8 +134,15 @@ class TileStore(
         @Volatile
         var revalidatedAt: Long = 0
 
+        /** When a live update last had it downloaded again (epoch milliseconds), to space them out. */
+        @Volatile
+        var liveAt: Long = 0
+
         /** The drawing plan for this tile; rebuilt by [Backfill] from time to time. */
         var mask: Mask? = null
+
+        /** The plan last drawn with a texture, drawn on until a changed picture's texture is up. */
+        var drawn: Mask? = null
 
         /** While this tile is on its way: where a coarser tile stands in for it, and which level that is. */
         var standIn: Mask? = null
@@ -188,15 +195,34 @@ class TileStore(
     val busy = AtomicInteger()
 
     private val forced = AtomicInteger()
+
+    /**
+     * Live updates download a tile again at most once in this long (milliseconds): a busy area
+     * BlueMap renders over and over is fetched every so often, not on every event. An event in
+     * between waits, and is taken when the time is up.
+     */
+    internal var liveRepeatMs = LIVE_REPEAT_MS
+    private var liveSecond = 0L
+    private var liveThisSecond = 0
     private val invalidated = lruMap<Key, Invalidation>(MAX_INVALIDATED)
     private data class Invalidation(val retryAt: Long = 0)
 
     /** An event is remembered until this tile is next needed; repeated events replace the one mark. */
     fun invalidate(key: Key) {
-        synchronized(invalidated) { invalidated[key] = Invalidation() }
+        synchronized(invalidated) {
+            invalidated[key] = Invalidation()
+            anyInvalidated = true
+        }
     }
 
-    private fun invalidation(key: Key): Invalidation? = synchronized(invalidated) { invalidated[key] }
+    /**
+     * Whether any event is remembered, read without the lock: zoomed out, every tile on screen is
+     * asked about each frame, and there usually are none.
+     */
+    @Volatile private var anyInvalidated = false
+
+    private fun invalidation(key: Key): Invalidation? =
+        if (!anyInvalidated) null else synchronized(invalidated) { invalidated[key] }
 
     private fun finishInvalidation(key: Key, event: Invalidation?, success: Boolean) {
         if (event == null) return
@@ -204,6 +230,7 @@ class TileStore(
             if (invalidated[key] !== event) return
             if (success) invalidated.remove(key)
             else invalidated[key] = Invalidation(System.currentTimeMillis() + RETRY_MS)
+            anyInvalidated = invalidated.isNotEmpty()
         }
     }
 
@@ -286,7 +313,7 @@ class TileStore(
     fun get(key: Key, blocksPerPixel: Int, tileSize: Int, mayCheck: Boolean = true, refreshBefore: Long = 0): Tile {
         var tile = tiles[key]
         val now = System.currentTimeMillis()
-        val live = pendingInvalidation(key, now) != null
+        val live = pendingInvalidation(key, now) != null && (tile == null || now - tile.liveAt >= liveRepeatMs)
         val manual = refreshBefore > maxOf(tile?.revalidatedAt ?: 0, tile?.visibleAttempt ?: 0)
         if (tile == null || tile.state == State.FAILED && !tile.refreshing && (live || manual || now - tile.failedAt > RETRY_MS)) {
             tile?.let(::release)
@@ -299,7 +326,7 @@ class TileStore(
                 }
             }
         } else if ((tile.state == State.READY || tile.state == State.EMPTY) && !tile.refreshing) {
-            val revalidate = live || manual
+            val revalidate = manual || live && liveSlot(now)
             val due = if (revalidate) Schedule.Due.DOWNLOAD else if (mayCheck || key.lod > 1) {
                 Schedule.due(tile.checkedAt, tile.hardAt, 0, now, Schedule.spread(key))
             } else Schedule.Due.NO
@@ -313,6 +340,17 @@ class TileStore(
 
     private fun pendingInvalidation(key: Key, now: Long): Invalidation? = invalidation(key)?.takeIf { it.retryAt <= now }
 
+    /** Whether one more live re-download may start this second ([MAX_LIVE_PER_SECOND]). Client thread. */
+    private fun liveSlot(now: Long): Boolean {
+        if (now - liveSecond >= 1000L || now < liveSecond) {
+            liveSecond = now
+            liveThisSecond = 0
+        }
+        if (liveThisSecond >= MAX_LIVE_PER_SECOND || forced.get() >= MAX_FORCED) return false
+        liveThisSecond++
+        return true
+    }
+
     private fun queueCheck(tile: Tile, hard: Boolean, revalidate: Boolean, refreshBefore: Long) {
         if (revalidate && forced.get() >= MAX_FORCED) return
         tile.refreshing = true
@@ -324,7 +362,11 @@ class TileStore(
         if (!runLoad {
                 try {
                     fileLock(tile.key).withLock {
-                        val event = pendingInvalidation(tile.key, System.currentTimeMillis())
+                        val now = System.currentTimeMillis()
+                        val event = pendingInvalidation(tile.key, now)
+                            // A manual refresh answers it at once; otherwise live downloads keep their spacing.
+                            ?.takeIf { refreshBefore != 0L || now - tile.liveAt >= liveRepeatMs }
+                        if (event != null) tile.liveAt = now
                         if (refreshBefore != 0L) tile.visibleAttempt = refreshBefore
                         if (event != null || refreshBefore == 0L || tile.revalidatedAt < refreshBefore) {
                             refresh(tile, hard || event != null, revalidate || event != null, event)
@@ -468,7 +510,10 @@ class TileStore(
         tiles.values.forEach(::release)
         tiles.clear()
         refreshVisible(0L)
-        synchronized(invalidated) { invalidated.clear() }
+        synchronized(invalidated) {
+            invalidated.clear()
+            anyInvalidated = false
+        }
     }
 
     private fun release(tile: Tile) {
@@ -527,6 +572,7 @@ class TileStore(
     private fun load(tile: Tile, refreshBefore: Long) {
         val key = tile.key
         val event = pendingInvalidation(key, System.currentTimeMillis())
+        if (event != null) tile.liveAt = System.currentTimeMillis()
         try {
             val meta = readMeta(metaOf(key))
             val fetchedAt = meta.getProperty("fetched")?.toLongOrNull() ?: 0L
@@ -887,6 +933,10 @@ class TileStore(
         /** Limit the number of manual and live checks queued for the visible maps. */
         private const val MAX_FORCED = 4
         private const val MAX_INVALIDATED = 16_384
+        /** See [liveRepeatMs]. */
+        const val LIVE_REPEAT_MS = 10_000L
+        /** Live re-downloads started a second at most, over all tiles, however many changed at once. */
+        private const val MAX_LIVE_PER_SECOND = 8
         private const val RETRY_MS = 60_000L
         /** A map's settings loading is taken as true for this long before a 404 is believed again. */
         private const val SETTINGS_TRUST_MS = 60_000L

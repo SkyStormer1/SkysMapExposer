@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.google.common.net.HostAndPort
+import com.google.common.net.InternetDomainName
 import com.skystormer.skysmapexposer.gui.ServerFields
 import java.net.IDN
 import java.net.Inet6Address
@@ -22,6 +23,8 @@ import java.util.concurrent.TimeoutException
  * 2. Ports next to the game port, as hosts usually hand out extra ports in a row.
  * 3. `map.` and `bluemap.` names beside the server's (`mc.example.com` → `map.example.com`), and
  *    `/map/` and `/bluemap/` on its own web address: a map behind a web server, without a port.
+ *    Beside it only for a server named like one on its owner's domain ([parentOf]), not one on a
+ *    host's, whose own site that would be.
  * 4. BlueMap's own default port, 8100, and Dynmap's, 8123, where BlueMap is sometimes put instead.
  *
  * A place counts only if it answers as BlueMap does, with maps that have tiles. Nothing is asked of
@@ -67,7 +70,7 @@ internal object BlueMapDiscovery {
         // 3. Map names beside the server's, and map paths on its web address.
         if (!isIpLiteral(host)) {
             val labels = host.split('.')
-            val bases = listOfNotNull(labels.drop(1).joinToString(".").takeIf { labels.size >= 3 }, host.takeIf { labels.size >= 2 })
+            val bases = listOfNotNull(parentOf(host), host.takeIf { labels.size >= 2 })
             for (base in bases) {
                 for (name in MAP_NAMES) {
                     add("https", "$name.$base", -1)
@@ -142,6 +145,23 @@ internal object BlueMapDiscovery {
             // IPv6 unique local addresses, fc00::/7, which Java does not count as site local.
             (address is Inet6Address && (address.address[0].toInt() and 0xFE) == 0xFC)
 
+    /**
+     * The domain above [host] whose `map.` and `bluemap.` names, and `/map/` path, are worth asking
+     * about: only for a name like `mc.example.com` or `play.example.co.uk`, the usual way an owner
+     * names a server on their own domain. A host's name for a customer's server
+     * (`someserver.host.net`, `node-12.host.net`) gets none, as what is above it is the host's own
+     * site. Nor does a parent that the public suffix list counts as shared between owners (`co.uk`,
+     * and many hosts' own domains, which the list also names).
+     */
+    fun parentOf(host: String): String? {
+        val labels = host.lowercase().split('.')
+        if (labels.size < 3 || !SERVER_LABEL.matches(labels[0])) return null
+        val parent = labels.drop(1).joinToString(".")
+        val domain = runCatching { InternetDomainName.from(parent) }.getOrNull() ?: return null
+        // At or below the domain one owner has: not a public suffix itself.
+        return parent.takeIf { domain.isUnderPublicSuffix }
+    }
+
     private fun isIpLiteral(host: String): Boolean = ':' in host || host.all { it.isDigit() || it == '.' }
 
     private const val DEFAULT_GAME_PORT = 25565
@@ -150,5 +170,7 @@ internal object BlueMapDiscovery {
     private const val PARALLEL = 8
     private const val DEADLINE_MS = 15_000L
     private val MAP_NAMES = listOf("map", "bluemap")
+    /** First labels owners give a game server on their own domain: `mc`, `play2`, `smp`. */
+    private val SERVER_LABEL = Regex("(mc|play|minecraft|server|srv|game|smp|survival|join|hub|java|mcserver)[0-9]?")
     private val DEFAULT_PORTS = listOf(8100, 8123)
 }
