@@ -293,6 +293,14 @@ class TileStore(
     var lowresChanged: ((key: Key, tileSize: Int) -> Unit)? = null
 
     /**
+     * Told of every new picture of a lowres tile, at any level, as BlueMap sent it: one not seen
+     * before, or different from the last. What BlueMap has can be told from it, live updates or not
+     * ([OverlayBiomes.pictureArrived]). Called on a worker thread.
+     */
+    @Volatile
+    var pictureArrived: ((key: Key, bytes: ByteArray) -> Unit)? = null
+
+    /**
      * What is on disk for [key]: the SHA-1 of BlueMap's picture, "" if BlueMap has nothing there,
      * or null if this tile was never fetched (or was let go of). Any thread but the client's.
      */
@@ -602,7 +610,7 @@ class TileStore(
      * restarting BlueMap never passes for an empty map. Blocking; off the client thread.
      */
     @Throws(IOException::class)
-    fun finestPicture(map: String, x: Int, z: Int): ByteArray? = (fetch(Key(map, 1, x, z)) as? BlueMap.TileReply.Image)?.bytes
+    fun finestPicture(map: String, x: Int, z: Int, revalidate: Boolean = false): ByteArray? = (fetch(Key(map, 1, x, z), revalidate = revalidate) as? BlueMap.TileReply.Image)?.bytes
 
     private fun load(tile: Tile, refreshBefore: Long) {
         val key = tile.key
@@ -717,6 +725,7 @@ class TileStore(
             if (listener != null && before != null) picture(tile)?.let { after -> listener(tile.key, tile.tileSize, before, after) }
         }
         if (wasOnDisk && hash != meta.getProperty("hash") && tile.key.lod == 1) lowresChanged?.invoke(tile.key, tile.tileSize)
+        if (hash != meta.getProperty("hash")) pictureArrived?.invoke(tile.key, reply.bytes)
         meta.remove("empty")
         meta.remove("emptyAt")
         meta.setProperty("hash", hash)

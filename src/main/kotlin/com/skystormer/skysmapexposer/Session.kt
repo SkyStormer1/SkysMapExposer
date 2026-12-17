@@ -31,8 +31,13 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
 
     init {
         tiles.lowresChanged = { key, tileSize -> OverlayBiomes.tileChanged(this, key, tileSize) }
+        tiles.pictureArrived = { key, bytes -> OverlayBiomes.pictureArrived(this, key, bytes) }
     }
-    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires).apply {
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
+        tiles.invalidate(key)
+        // A finest tile BlueMap rendered, anywhere: regions it had nothing in there are guessed now, not on the next join.
+        if (key.lod == 1) OverlayBiomes.rendered(this, key)
+    }, seaFloor::invalidateHires).apply {
         missed = { tiles.refreshVisible(System.currentTimeMillis()) }
     }
     val locks = Locks(folder.resolve("locks.json"), io)

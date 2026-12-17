@@ -19,6 +19,13 @@ class OverlayGuessesTest {
     }
 
     @Test
+    fun `a tile empty though BlueMap's index had it waits for a real picture`() {
+        val from = mapOf("0_0" to "aaa", "1_0" to "missed")
+        assertFalse(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 0) "aaa" else null })
+        assertTrue(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 0) "aaa" else "ccc" })
+    }
+
+    @Test
     fun `a guess is made again once BlueMap has a picture where it had nothing`() {
         val from = mapOf("0_0" to "aaa", "1_0" to "")
         assertTrue(OverlayBiomes.isStale(from, made) { x, _ -> if (x == 0) "aaa" else "ccc" })

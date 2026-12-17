@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
@@ -31,7 +32,7 @@ import java.util.function.Supplier
  * - A guess is made once. It is made again only to fill in what BlueMap had nothing for when it
  *   was made: each guess notes the finest tiles it was made from ([FROM]), "" for those BlueMap had
  *   nothing in, and is made again once the tile cache holds a picture for one of those, whether
- *   seen arriving ([tileChanged]) or found on the next join. A changed picture of land already
+ *   seen arriving ([tileChanged]), or BlueMap says it rendered it ([rendered], off screen too). A changed picture of land already
  *   guessed changes nothing: building does not change biomes.
  *
  * Kept apart from your map: in this mod's folder for the server, one small file per region of a
@@ -194,7 +195,7 @@ object OverlayBiomes {
         if (from == null) return emptySet()
         val holes = HashSet<Long>()
         for ((name, hash) in from) {
-            if (hash.isNotEmpty()) continue
+            if (hash.isNotEmpty() && hash != MISSED) continue
             val x = name.substringBefore('_').toIntOrNull() ?: continue
             val z = name.substringAfter('_').toIntOrNull() ?: continue
             holes.add(packXZ(x, z))
@@ -214,8 +215,13 @@ object OverlayBiomes {
         }
     }
 
+    /** Stale: a tile it had nothing in that BlueMap has something in now, as the tile cache holds it or BlueMap's index says ([discovered]). */
     private fun stale(source: Source, from: Map<String, String>?, madeAt: Long): Boolean =
-        isStale(from, madeAt) { x, z -> source.tiles.storedHash(TileStore.Key(source.mapId, 1, x, z)) }
+        isStale(from, madeAt) { x, z ->
+            val stored = source.tiles.storedHash(TileStore.Key(source.mapId, 1, x, z))
+            // Only a tile noted plainly empty: one BlueMap's index already had ([MISSED]) waits for a picture in the cache.
+            if (stored.isNullOrEmpty() && from?.get("${x}_$z") == "" && isDiscovered(source.folder, packXZ(x, z))) DISCOVERED else stored
+        }
 
     private fun stale(source: Source, path: Path, madeAt: Long): Boolean = stale(source, if (madeAt == 0L) null else readFrom(path), madeAt)
 
@@ -339,6 +345,16 @@ object OverlayBiomes {
         val source = sourceOf(session, dimensionId, mapId, tileSize)
         borders[source.folder] = limits
         withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(inside) }
+        sources[source.folder] = source
+        val index = LongOpenHashSet(finest.size).apply { for ((x, z) in finest) add(packXZ(x, z)) }
+        discovered[source.folder] = index
+        // The edge of BlueMap's map, where it may have been part way through rendering, or render more:
+        // tiles with a side neighbour it has nothing in, watched from the start ([rendered]).
+        partial[source.folder] = LongOpenHashSet().apply {
+            for ((x, z) in finest) {
+                if (packXZ(x + 1, z) !in index || packXZ(x - 1, z) !in index || packXZ(x, z + 1) !in index || packXZ(x, z - 1) !in index) add(packXZ(x, z))
+            }
+        }
         sweeping = Wanted(source, ordered)
         Log.info(
             "Looking over the biome guesses of {} regions of BlueMap map '{}' in the background: of its {}, {} past the world border ({}), {} that your map has",
@@ -349,7 +365,7 @@ object OverlayBiomes {
 
     /**
      * BlueMap's finest tile [key] of [session], [tileSize] blocks a side, changed: guesses on screen
-     * made where it had nothing are made again (those off screen are found on the next join). Any thread.
+     * made where it had nothing are made again, and those off screen too ([rendered]). Any thread.
      */
     fun tileChanged(session: Session, key: TileStore.Key, tileSize: Int) {
         // The tiles held for guessing may be the old picture: read again for the next guess.
@@ -361,7 +377,206 @@ object OverlayBiomes {
                 if (known.madeAt == 0L || tile !in known.holes) known else Kept(known.grid, known.madeAt, true, known.holes)
             }
         }
+        rendered(session, key)
     }
+
+    /**
+     * The maps swept this session ([sweep]), by folder: what [rendered] guesses with. Only these:
+     * a map not swept (preparing off, another dimension shown) has no index of what BlueMap has.
+     */
+    private val sources = ConcurrentHashMap<Path, Source>()
+
+    /**
+     * BlueMap's index, by folder: the finest tiles it has anything in (packed), as its coarsest
+     * tiles showed them at [sweep], and each it rendered since ([rendered]). As big as BlueMap's map,
+     * whatever lies beyond it: what has nothing is never kept, so a world with no border costs no more.
+     * Guarded by itself.
+     */
+    private val discovered = ConcurrentHashMap<Path, LongOpenHashSet>()
+
+    private fun isDiscovered(folder: Path, tile: Long): Boolean = discovered[folder]?.let { synchronized(it) { tile in it } } == true
+
+    /**
+     * Tiles BlueMap is rendering that are worth guessing under once it is done ([rendered]), by
+     * folder and tile (packed), with when it last saved them. A handful: new land being rendered.
+     */
+    private val settling = ConcurrentHashMap<Pair<Path, Long>, Long>()
+
+    /**
+     * Tiles whose regions still had cells with nothing under them when last guessed, by folder: the
+     * edge of BlueMap's map, where more may be rendered. Watched like new ones ([rendered]). As many
+     * as the edge of BlueMap's map is long. Guarded by itself.
+     */
+    private val partial = ConcurrentHashMap<Path, LongOpenHashSet>()
+
+    private val wake = Executors.newSingleThreadScheduledExecutor(daemonThreads("SkysMapExposer overlay biomes wake"))
+    private val wakeSet = AtomicBoolean(false)
+
+    /** Starts the worker once the soonest settling tile has been quiet for [SETTLE_MS]. */
+    private fun wakeLater() {
+        if (wakeSet.compareAndSet(false, true)) wake.schedule({
+            wakeSet.set(false)
+            if (settling.isNotEmpty()) start()
+        }, SETTLE_MS + 500, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * BlueMap saved its finest tile [key] of [session] (said live by BlueMap, on screen or not, or
+     * seen by the tile cache: [pictureArrived]). A tile new to BlueMap's index ([discovered]), or at
+     * the edge of what is guessed ([partial]), is watched until BlueMap stops saving it, as it saves
+     * a tile many times while rendering the land in it; then the regions under it, inside the border
+     * and with nothing of your map's, are guessed again ([renderedOne]). Any other tile is rebuilt
+     * land, whose biomes are guessed already. Any thread; reads no file.
+     */
+    fun rendered(session: Session, key: TileStore.Key) {
+        if (key.lod != 1) return
+        val folder = folder(session, key.map)
+        val source = sources[folder] ?: return
+        val limits = borders[folder] ?: return
+        val index = discovered[folder] ?: return
+        val tile = packXZ(key.x, key.z)
+        val watched = Pair(folder, tile)
+        if (!settling.containsKey(watched)) {
+            val known = synchronized(index) { tile in index }
+            val edge = partial[folder]?.let { synchronized(it) { tile in it } } == true
+            if (known && !edge) return
+            val any = regionsUnder(key.x, key.z, source.tileSize).any { (x, z) -> packXZ(x, z).let { limits.inside(it) && limits.mapped?.contains(it) == false } }
+            if (!any) {
+                synchronized(index) { index.add(tile) }
+                return
+            }
+            if (settling.size >= MAX_EMPTY) return
+        }
+        settling[watched] = System.currentTimeMillis()
+        wakeLater()
+    }
+
+    /**
+     * A new picture of BlueMap's tile [key] of [session] reached the tile cache ([TileStore.pictureArrived]),
+     * live updates or not: a finest tile with something in it is a tile BlueMap has ([rendered]); a
+     * coarsest one says which finest tiles under it have anything, and those new to BlueMap's index
+     * are too. So the index grows with BlueMap's map zoomed in or out. Any thread.
+     */
+    fun pictureArrived(session: Session, key: TileStore.Key, bytes: ByteArray) {
+        val folder = folder(session, key.map)
+        val index = discovered[folder] ?: return
+        if (key.lod == 1) {
+            rendered(session, key)
+            return
+        }
+        val layout = session.layout(key.map) ?: return
+        if (key.lod != layout.lodCount) return
+        val under = HashSet<Pair<Int, Int>>()
+        try {
+            BlueMapPicture.finestTilesIn(BlueMapPicture.decode(key.x, key.z, layout.tileSize, bytes), layout.blocksPerPixel(key.lod), layout.tileSize, under)
+        } catch (e: Exception) {
+            return
+        }
+        val fresh = synchronized(index) { under.filter { (x, z) -> packXZ(x, z) !in index } }
+        for ((x, z) in fresh) rendered(session, TileStore.Key(key.map, 1, x, z))
+    }
+
+    /**
+     * Guesses again the regions under a tile BlueMap has stopped saving ([rendered]), checking the
+     * tile with BlueMap rather than any cache in between. Only then is it in BlueMap's index; one that
+     * could not be guessed waits for another try. False once no tile is ready. Worker thread only.
+     */
+    private fun renderedOne(): Boolean {
+        val now = System.currentTimeMillis()
+        val ready = settling.entries.firstOrNull { now - it.value >= SETTLE_MS } ?: run {
+            if (settling.isNotEmpty()) wakeLater()
+            return false
+        }
+        val (folder, tile) = ready.key
+        val source = sources[folder]
+        if (source == null) {
+            settling.remove(ready.key)
+            return true
+        }
+        // A busy game, and tiles you are looking at, come first.
+        while (MapPrep.gameBusyNow || source.tiles.busy.get() > 0) {
+            if (wanted.get() != null || sources[folder] !== source) return true
+            Thread.sleep(200)
+        }
+        // Saved again meanwhile: waits until it is quiet.
+        if (!settling.remove(ready.key, ready.value)) return true
+        val limits = borders[folder] ?: return true
+        val tileX = (tile shr 32).toInt()
+        val tileZ = tile.toInt()
+        var ok = true
+        var edge = false
+        for ((x, z) in regionsUnder(tileX, tileZ, source.tileSize)) {
+            val region = packXZ(x, z)
+            if (!limits.inside(region) || limits.mapped?.contains(region) != false) continue
+            withTiles[folder]?.add(region)
+            val path = file(folder, x, z)
+            emptyAt.remove(path)
+            failedAt.remove(path)
+            revalidate = tile
+            tilesChanged = true
+            val grid = try {
+                if (guess(source, x, z, keep = false)) lastGuessed else null
+            } finally {
+                revalidate = null
+            }
+            if (grid == null) {
+                ok = false
+                continue
+            }
+            Log.info("Guessed the biomes of region {}, {} of BlueMap map '{}': BlueMap rendered land there", x, z, source.mapId)
+            if (hasNothingUnder(grid, x, z, tileX, tileZ, source.tileSize, limits.border)) edge = true
+        }
+        if (!ok) {
+            // BlueMap out of reach most likely: tried again a while later.
+            settling.putIfAbsent(ready.key, System.currentTimeMillis() + RETRY_MS - SETTLE_MS)
+            return true
+        }
+        discovered[folder]?.let { synchronized(it) { it.add(tile) } }
+        val edges = partial.computeIfAbsent(folder) { LongOpenHashSet() }
+        synchronized(edges) { if (edge) edges.add(tile) else edges.remove(tile) }
+        return true
+    }
+
+    /** Watches ([partial]) the tiles over region ([regionX], [regionZ]) that [grid] still has cells with nothing under: BlueMap may render more there. */
+    private fun watchGaps(source: Source, regionX: Int, regionZ: Int, grid: BiomeGrids.Grid) {
+        val edges = partial[source.folder] ?: return
+        val border = borders[source.folder]?.border
+        for ((tx, tz) in tilesOver(regionX, regionZ, source.tileSize)) {
+            if (hasNothingUnder(grid, regionX, regionZ, tx, tz, source.tileSize, border)) synchronized(edges) { edges.add(packXZ(tx, tz)) }
+        }
+    }
+
+    /** Whether [grid] of region ([regionX], [regionZ]) has cells with no biome under finest tile ([tileX], [tileZ]), [tileSize] blocks a side. */
+    private fun hasNothingUnder(grid: BiomeGrids.Grid, regionX: Int, regionZ: Int, tileX: Int, tileZ: Int, tileSize: Int, border: MapBorder.Shape?): Boolean {
+        if (grid.isEmpty) return true
+        val left = regionX * BlueMapPicture.REGION
+        val top = regionZ * BlueMapPicture.REGION
+        val fromX = maxOf(tileX * tileSize, left) - left
+        val toX = minOf(tileX * tileSize + tileSize, left + BlueMapPicture.REGION) - left
+        val fromZ = maxOf(tileZ * tileSize, top) - top
+        val toZ = minOf(tileZ * tileSize + tileSize, top + BlueMapPicture.REGION) - top
+        var z = fromZ
+        while (z < toZ) {
+            var x = fromX
+            while (x < toX) {
+                // Past the world border nothing is ever rendered: not a gap to fill.
+                if (grid.atBlock(x, z) == null) {
+                    val bx = (left + x).toDouble()
+                    val bz = (top + z).toDouble()
+                    if (border?.beyond?.invoke(bx, bz, bx + 4, bz + 4) != true) return true
+                }
+                x += 4
+            }
+            z += 4
+        }
+        return false
+    }
+
+    /** The finest tile [renderedOne] is guessing under, fetched past any cache: BlueMap just saved it. Worker thread only. */
+    @Volatile private var revalidate: Long? = null
+
+    /** The grid [guess] last made. Worker thread only. */
+    private var lastGuessed: BiomeGrids.Grid? = null
 
     /**
      * What the background [sweep] of [dimensionId] leaves alone: the regions your map has a file
@@ -432,13 +647,18 @@ object OverlayBiomes {
         madeOnScreen = 0
         val started = System.nanoTime()
         try {
-            while (onScreen() || sweepOne()) Unit
+            while (onScreen() || renderedOne() || sweepOne()) Unit
         } finally {
             announce()
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
             source = null
             loadedHashes.clear()
             running.set(false)
+        }
+        // A wake that came while this was stopping found it still running: tiles waiting get one of their own.
+        if (settling.isNotEmpty()) {
+            wakeSet.set(false)
+            wakeLater()
         }
         if (madeOnScreen > 0) Log.info("Guessed the biomes of {} regions on screen for the overlay in {} ms", madeOnScreen, (System.nanoTime() - started) / 1_000_000)
         // Asked for more just as this stopped: go on.
@@ -532,6 +752,7 @@ object OverlayBiomes {
             if (guess(job.source, x, z, keep = false)) {
                 sweepFailures = 0
                 sweepMade++
+                lastGuessed?.let { watchGaps(job.source, x, z, it) }
             } else if (++sweepFailures >= MAX_SWEEP_FAILURES) {
                 Log.warn("Stopped guessing biomes in the background: {} regions in a row could not be guessed", MAX_SWEEP_FAILURES)
                 break
@@ -561,7 +782,7 @@ object OverlayBiomes {
             }
             val tiles = source?.takeIf { it.first == job.folder }?.second
                 ?: LowresSource(job.tileSize, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz ->
-                    val bytes = job.tiles.finestPicture(job.mapId, tx, tz)
+                    val bytes = job.tiles.finestPicture(job.mapId, tx, tz, revalidate = revalidate == packXZ(tx, tz))
                     loadedHashes[packXZ(tx, tz)] = bytes?.let(::sha1) ?: ""
                     bytes?.let { BlueMapPicture.decode(tx, tz, job.tileSize, it) }
                 }.also {
@@ -586,12 +807,17 @@ object OverlayBiomes {
                 val guessedFrom = loadedHashes[key] ?: storedBefore[key]
                 if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty() && !stored.isNullOrEmpty()) arrivedMeanwhile = true
                 // Nothing in it as guessed, and nothing in the cache then: noted so, whatever arrived since, so a picture arriving has it guessed again.
-                val hash = if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty()) "" else stored ?: loadedHashes[key] ?: continue
+                // Empty though BlueMap's index has something there: told apart, so it is not guessed again and again.
+                val empty = if (isDiscovered(job.folder, key)) MISSED else ""
+                // The picture guessed from, if there was one, over the cache's older note of nothing.
+                val hash = if (guessedFrom.isNullOrEmpty() && storedBefore[key].isNullOrEmpty()) empty
+                    else stored?.takeIf { it.isNotEmpty() } ?: loadedHashes[key]?.takeIf { it.isNotEmpty() } ?: stored ?: loadedHashes[key] ?: continue
                 from.setProperty("${tx}_$tz", hash)
                 noted["${tx}_$tz"] = hash
             }
             BiomeGrids.write(path, grid)
             SafeFiles.writeProperties(fromFile(path), from)
+            lastGuessed = grid
             if (lastNamed?.first == path) lastNamed = null
             if (far.computeIfPresent(path) { _, _ -> grid.coarse() } != null) arrived()
             if (keep || kept.containsKey(path)) {
@@ -619,6 +845,10 @@ object OverlayBiomes {
         sweeping = null
         withTiles.clear()
         borders.clear()
+        sources.clear()
+        discovered.clear()
+        settling.clear()
+        partial.clear()
         emptyAt.clear()
         kept.clear()
         far.clear()
@@ -629,6 +859,12 @@ object OverlayBiomes {
 
     private val MISSING = Kept(null, 0L)
     private const val FROM = ".from"
+    /** How long BlueMap must not have saved a new tile before the land under it is guessed: it saves one many times while rendering it. */
+    private const val SETTLE_MS = 60_000L
+    /** Stands for a tile's picture where BlueMap's index says it has one but the tile cache has none: anything not empty. */
+    private const val DISCOVERED = "discovered"
+    /** Noted for a tile empty when guessed though BlueMap's index had something there: made again only once the tile cache holds a picture. */
+    private const val MISSED = "missed"
     private const val ANNOUNCE_MS = 500L
     /** Kept in memory: enough for every region on screen ([MAX_ON_SCREEN]) and some. */
     private const val MAX_KEPT = 1280
