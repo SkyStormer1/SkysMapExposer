@@ -7,7 +7,6 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
-import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.HookErrors
 import com.mojang.blaze3d.vertex.VertexConsumer
@@ -74,18 +73,16 @@ object BiomeHighlight {
          * The guesses a square at block ([x], [z]) is drawn from: one region's, as a
          * square at any level Xaero draws (at most 512 blocks) lies within one region.
          */
-        fun gridFor(x: Int, z: Int): BiomeGrids.Grid? = OverlayBiomes.grid(folder, x shr 9, z shr 9)
+        fun gridFor(x: Int, z: Int): BiomeGrids.Grid? = OverlayBiomes.grid(folder, BiomeGrids.regionOf(x), BiomeGrids.regionOf(z))
 
         /** The guess for block ([x], [z]), or null. */
-        fun at(x: Int, z: Int): ResourceKey<Biome>? {
-            val regionX = x shr 9
-            val regionZ = z shr 9
+        fun at(x: Int, z: Int): ResourceKey<Biome>? = BiomeGrids.atWorldBlock(x, z) { regionX, regionZ ->
             val key = packXZ(regionX, regionZ)
             if (key != lastRegion) {
                 lastRegion = key
                 last = OverlayBiomes.grid(folder, regionX, regionZ)
             }
-            return last?.atBlock(x and 511, z and 511)
+            last
         }
     }
 
@@ -125,7 +122,7 @@ object BiomeHighlight {
         val far = regions.drop(OverlayBiomes.MAX_ON_SCREEN)
         // Looking for gaps takes a while in a region Xaero has whole: a millisecond's worth a time, the rest in a later round.
         val until = System.nanoTime() + GAPS_BUDGET_NS
-        val level = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
+        val level = levelOnScreen(processor)
         // Only where Xaero has nothing: no file at all, or chunks it never mapped.
         val wanted = near.filter { (rx, rz) -> guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until) }
         OverlayBiomes.want(target.session, target.dimensionId, target.mapId, wanted, far)
@@ -169,7 +166,7 @@ object BiomeHighlight {
         if (level <= 0) {
             null
         } else {
-            val leveled = processor.getLeveledRegion(layer, regionX shr level, regionZ shr level, level)?.takeIf { it.hasTextures() }
+            val leveled = leveledRegion(processor, layer, regionX shr level, regionZ shr level, level)
             if (leveled == null) {
                 null
             } else {
@@ -213,23 +210,45 @@ object BiomeHighlight {
         val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
         val guesses = guessesFor(processor) ?: return null
         // Xaero names no biome here: it has not mapped the block, or not loaded its region, as the tint has it.
-        val guess = guesses.at(x, z) ?: return null
-        return Ui.text("skysmapexposer.map.guessed_biome", BiomePicks.nameOf(guess))
+        return OverlayBiomes.knownOrGuess(null) { guesses.at(x, z) }?.text
     }
 
     /**
      * The biome Xaero's world map shows at block ([x], [z]), for its right-click menu: Xaero's own
-     * where it has the region in memory, else the guess the tint uses; null where there is neither.
+     * where it has the region in memory at the level on screen, as the tint and Xaero's hover text
+     * read it, else the guess the tint uses; null where there is neither.
      */
     fun biomeAt(x: Int, z: Int): ResourceKey<Biome>? = try {
         val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor
-        val texture = processor?.getLeveledRegion(processor.currentCaveLayer, x shr 9, z shr 9, 0)?.takeIf { it.hasTextures() }
-            ?.getTexture((x shr 6) and 7, (z shr 6) and 7)
-        texture?.getBiome(x and (SIDE - 1), z and (SIDE - 1)) ?: processor?.let(::guessesFor)?.at(x, z)
+        processor?.let { xaeroBiomeAt(it, levelOnScreen(it), x, z) } ?: processor?.let(::guessesFor)?.at(x, z)
     } catch (e: RuntimeException) {
         // Xaero's threads may be rebuilding it.
         null
     }
+
+    /**
+     * Xaero's own biome at block ([x], [z]) in its copy at [level], from the square and pixel the
+     * tint draws it from ([drawArea]); null where that is not in memory or has no biome there.
+     */
+    private fun xaeroBiomeAt(processor: MapProcessor, level: Int, x: Int, z: Int): ResourceKey<Biome>? {
+        val squareX = squareOf(x, level)
+        val squareZ = squareOf(z, level)
+        val leveled = leveledRegion(processor, processor.currentCaveLayer, Math.floorDiv(squareX, SQUARES), Math.floorDiv(squareZ, SQUARES), level)
+        return leveled?.getTexture(Math.floorMod(squareX, SQUARES), Math.floorMod(squareZ, SQUARES))?.getBiome((x shr level) and (SIDE - 1), (z shr level) and (SIDE - 1))
+    }
+
+    /** The level Xaero's world map draws from just now, 0 to 3 (each pixel `1 shl level` blocks): zoomed out it lets go of the finer ones. */
+    private fun levelOnScreen(processor: MapProcessor): Int = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
+
+    /** Xaero's copy at [level] of its region ([regionX], [regionZ]) (`REGION shl level` blocks a side), if its pictures are in memory. */
+    private fun leveledRegion(processor: MapProcessor, layer: Int, regionX: Int, regionZ: Int, level: Int) =
+        processor.getLeveledRegion(layer, regionX, regionZ, level)?.takeIf { it.hasTextures() }
+
+    /** The square at [level] (`SIDE shl level` blocks a side) block [block] (x or z) lies in. */
+    private fun squareOf(block: Int, level: Int): Int = Math.floorDiv(block, SIDE shl level)
+
+    /** The first block (x or z) of square [square] at [level]: [squareOf] the other way. */
+    private fun blockOf(square: Int, level: Int): Int = (square * SIDE) shl level
 
     /**
      * Remembered squares: one map per level of the world map, since each level has its own
@@ -265,7 +284,7 @@ object BiomeHighlight {
             // Zoomed out, Xaero draws from coarser copies of its regions (level 1 to 3, each pixel
             // 2, 4 or 8 blocks across), which keep biomes too. Its hover text reads the level on
             // screen, and so does this: the detailed regions are let go of as the map zooms out.
-            val level = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
+            val level = levelOnScreen(processor)
             val buffer = XaeroLib.INSTANCE.client.bufferProvider.getBuffer(CustomRenderTypes.MAP_COLOR_OVERLAY)
             drawArea(processor, buffer, matrix, level, level, view.blocksPerUnit, originX, originZ, view.minX, view.maxX, view.minZ, view.maxZ)
         }
@@ -289,7 +308,6 @@ object BiomeHighlight {
         originX: Int, originZ: Int, minX: Double, maxX: Double, minZ: Double, maxZ: Double,
     ) {
         val pixel = 1 shl level
-        val square = SIDE shl level
         val region = BlueMapPicture.REGION shl level
         // Far out, a pixel on screen covers many of the level's pixels, so they are read that coarsely.
         val step = Integer.highestOneBit((blocksPerUnit / pixel).toInt().coerceIn(1, MAX_STEP))
@@ -297,17 +315,17 @@ object BiomeHighlight {
         val guesses = guessesFor(processor)
         tracedNs = 0L
         Squares(minX, minZ, maxX, maxZ, region).forEach { rx, rz ->
-            val leveled = processor.getLeveledRegion(layer, rx, rz, level)?.takeIf { it.hasTextures() }
+            val leveled = leveledRegion(processor, layer, rx, rz, level)
             if (leveled == null && guesses == null) return@forEach
-            for (cx in 0 until 8) {
-                for (cz in 0 until 8) {
+            for (cx in 0 until SQUARES) {
+                for (cz in 0 until SQUARES) {
                     val texture = leveled?.getTexture(cx, cz)
                     // A square Xaero has nothing in: guesses only, over regions it has no file for.
                     if (texture == null && guesses == null) continue
-                    val squareX = rx * 8 + cx
-                    val squareZ = rz * 8 + cz
+                    val squareX = rx * SQUARES + cx
+                    val squareZ = rz * SQUARES + cz
                     val rects = rectsOf(slot, squareX, squareZ, texture, step, level, guesses)
-                    drawRects(buffer, matrix, rects, pixel, squareX * square - originX, squareZ * square - originZ)
+                    drawRects(buffer, matrix, rects, pixel, blockOf(squareX, level) - originX, blockOf(squareZ, level) - originZ)
                 }
             }
         }
@@ -323,14 +341,13 @@ object BiomeHighlight {
         if (now - lastNotice < NOTICE_MILLIS) return
         lastNotice = now
         val dimension = processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return
-        val level = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
+        val level = levelOnScreen(processor)
         val region = BlueMapPicture.REGION shl level
         val layer = processor.currentCaveLayer
         val seen = HashSet<ResourceKey<Biome>>()
         view.squares(region).forEach { rx, rz ->
-            val leveled = processor.getLeveledRegion(layer, rx, rz, level) ?: return@forEach
-            if (!leveled.hasTextures()) return@forEach
-            for (cx in 0 until 8) for (cz in 0 until 8) {
+            val leveled = leveledRegion(processor, layer, rx, rz, level) ?: return@forEach
+            for (cx in 0 until SQUARES) for (cz in 0 until SQUARES) {
                 val texture = leveled.getTexture(cx, cz) ?: continue
                 for (x in 0 until SIDE step NOTICE_STEP) for (z in 0 until SIDE step NOTICE_STEP) {
                     texture.getBiome(x, z)?.let(seen::add)
@@ -350,8 +367,8 @@ object BiomeHighlight {
         val key = packXZ(squareX, squareZ)
         val known = squares[slot][key]
         val textureVersion = texture?.textureVersion ?: 0
-        val left = (squareX * SIDE) shl level
-        val top = (squareZ * SIDE) shl level
+        val left = blockOf(squareX, level)
+        val top = blockOf(squareZ, level)
         // Made again when the guesses of the square's own region arrive, not anyone else's.
         val guessed = guesses?.gridFor(left, top)
         // Guesses alone are one every 4 blocks (16 for a far region's): read that finely, not every pixel.
@@ -429,6 +446,9 @@ object BiomeHighlight {
     }
 
     private const val SIDE = 64
+
+    /** Squares along a region's side, at any level. */
+    private const val SQUARES = 8
     private const val MAX_STEP = 16
     private const val NOTICE_STEP = 16
     private const val NOTICE_MILLIS = 2_000L

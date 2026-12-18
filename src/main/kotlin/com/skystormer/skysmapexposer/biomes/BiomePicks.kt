@@ -90,7 +90,11 @@ object BiomePicks {
         return COLOURS.minBy { used[it] ?: 0 }
     }
 
-    /** See-through tints that stand apart from each other and from terrain's greens and blues. */
+    /**
+     * See-through tints that stand apart from each other, in the order they are handed out
+     * ([nextColour]): the first five stand apart from terrain's greens and blues too; cyan, white
+     * and green, which can sink into water, snow or grass, come only once those are in use.
+     */
     private val COLOURS = intArrayOf(
         0x90FF3B30.toInt(), 0x90FFCC00.toInt(), 0x90FF2DAA.toInt(), 0x90AF52DE.toInt(),
         0x90FF9500.toInt(), 0x9000E5FF.toInt(), 0x90FFFFFF.toInt(), 0x9034C759.toInt(),

@@ -50,8 +50,14 @@ class BiomeGuide private constructor(
         fun at(x: Int, z: Int): String? = blocks[z * BlueMapPicture.REGION + x].let { if (it < 0) null else names[it.toInt()] }
     }
 
-    /** Guesses region ([regionX], [regionZ]) from [ground]. */
-    fun guess(ground: BiomeFeatures.Ground, regionX: Int, regionZ: Int): Guess {
+    /**
+     * Guesses region ([regionX], [regionZ]) from [ground], from known blocks of biomes [usable] says
+     * yes to ([BiomeGrids.inThisGame] in a game): one guide serves every version, and a biome the game
+     * does not have is never right, so the next best wins in its place.
+     */
+    fun guess(ground: BiomeFeatures.Ground, regionX: Int, regionZ: Int, usable: (String) -> Boolean = { true }): Guess {
+        // Asked once a biome, not once a cell.
+        val voting = BooleanArray(names.size) { usable(names[it]) }
         val originX = regionX * BlueMapPicture.REGION
         val originZ = regionZ * BlueMapPicture.REGION
         // Each cell described here, where [ground] is read; then voted on by [VOTERS], a row each:
@@ -74,7 +80,7 @@ class BiomeGuide private constructor(
         val shares = arrayOfNulls<DoubleArray>(CELLS * CELLS)
         val rows = (0 until CELLS).map { cz ->
             VOTERS.submit {
-                for (cell in cz * CELLS until (cz + 1) * CELLS) if (described.get(cell)) shares[cell] = vote(features, cell * d)
+                for (cell in cz * CELLS until (cz + 1) * CELLS) if (described.get(cell)) shares[cell] = vote(features, cell * d, voting)
             }
         }
         rows.forEach { it.get() }
@@ -154,14 +160,18 @@ class BiomeGuide private constructor(
         return blocks
     }
 
-    /** The biomes of the [K] known blocks nearest the numbers in [raw] from [at], weighted by nearness, as shares summing to 1. */
-    private fun vote(raw: FloatArray, at: Int): DoubleArray {
+    /**
+     * The biomes of the [K] known blocks nearest the numbers in [raw] from [at], of those whose biome
+     * is [voting], weighted by nearness, as shares summing to 1; null if none may vote.
+     */
+    private fun vote(raw: FloatArray, at: Int, voting: BooleanArray): DoubleArray? {
         val d = BiomeFeatures.SIZE
         val query = FloatArray(d) { (raw[at + it] - mean[it]) * scale[it] }
         val best = IntArray(K)
         val bestDistance = FloatArray(K) { Float.MAX_VALUE }
         val n = labels.size
         for (row in 0 until n) {
+            if (!voting[labels[row].toInt()]) continue
             val base = row * d
             var distance = 0f
             var j = 0
@@ -190,7 +200,9 @@ class BiomeGuide private constructor(
             votes[labels[best[i]].toInt()] += weight
             total += weight
         }
-        if (total > 0) for (j in votes.indices) votes[j] /= total
+        // No biome the game has: the cell is left unguessed, as one BlueMap has nothing in.
+        if (total <= 0) return null
+        for (j in votes.indices) votes[j] /= total
         return votes
     }
 

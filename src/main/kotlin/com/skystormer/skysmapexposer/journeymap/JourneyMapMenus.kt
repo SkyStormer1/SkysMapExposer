@@ -148,7 +148,7 @@ internal object JourneyMapMenus {
         // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), and the biome JourneyMap knows under the click.
         // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
         fun clickAt(at: BlockPos?) = MapMenu.Click(
-            at?.x ?: 0, at?.let(::mappedHeight), at?.z ?: 0, dimension, JourneyMapSelection.area, at?.let { JourneyMapBiomes.biomeAt(map.uiState, it.x, it.z) },
+            at?.x ?: 0, at?.let(::mappedHeight), at?.z ?: 0, dimension, JourneyMapSelection.area, at?.let { JourneyMapBiomes.biomeAt(map.uiState, it.x, it.z)?.biome },
         )
         val at = blockAtMouse(map)
         val click = clickAt(at)

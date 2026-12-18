@@ -47,7 +47,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 
     init {
-        tiles.lowresChanged = { key, tileSize -> OverlayBiomes.tileChanged(this, key, tileSize) }
+        tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
         tiles.pictureArrived = { key, bytes -> OverlayBiomes.pictureArrived(this, key, bytes) }
     }
     private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->

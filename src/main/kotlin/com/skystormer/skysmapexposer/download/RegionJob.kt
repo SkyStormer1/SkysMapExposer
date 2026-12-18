@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.bluemap.BlueMap
@@ -499,7 +500,7 @@ open class RegionJob<T>(
                 continue
             }
             picture.guess = guide?.let {
-                runCatching { it.guess(source, rx, rz) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+                runCatching { it.guess(source, rx, rz, BiomeGrids::inThisGame) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
             val detail = detailed?.region(picture, gaps)
             if (cancelled || !each(picture, detail)) break

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.biomes
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -97,16 +98,62 @@ object BiomeGrids {
     /** A biome's key from its name ("minecraft:plains"), or null if it is not a name. */
     fun keyOf(name: String): ResourceKey<Biome>? = runCatching { ResourceKey.create(Registries.BIOME, Identifier.parse(name)) }.getOrNull()
 
+    /**
+     * Whether the game you are playing knows biome [name] ("minecraft:plains"): the guide
+     * ([BiomeGuide]) serves every version, and a biome only a newer one has must never be guessed.
+     * False outside a world, where none can be told. Any thread.
+     */
+    fun inThisGame(name: String): Boolean {
+        val key = keyOf(name) ?: return false
+        val biomes = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME) ?: return false
+        return biomes.get(key).isPresent
+    }
+
+    /**
+     * [guess]'s biome at each block (x, z in the region) as a key, for [merged]: each name made a key
+     * once, as the same few names repeat in every cell. One thread at a time.
+     */
+    fun keysOf(guess: BiomeGuide.Guess): (Int, Int) -> ResourceKey<Biome>? {
+        val keys = HashMap<String, ResourceKey<Biome>?>()
+        return { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { keyOf(name) } } }
+    }
+
+    /** The region block [block] (x or z) lies in. */
+    fun regionOf(block: Int): Int = Math.floorDiv(block, BlueMapPicture.REGION)
+
+    /** The biome at world block ([x], [z]) in the grid [gridOf] gives for its region (x, z), or null: how every map looks a block up. */
+    inline fun atWorldBlock(x: Int, z: Int, gridOf: (Int, Int) -> Grid?): ResourceKey<Biome>? =
+        gridOf(regionOf(x), regionOf(z))?.atBlock(Math.floorMod(x, BlueMapPicture.REGION), Math.floorMod(z, BlueMapPicture.REGION))
+
     fun write(path: Path, grid: Grid) {
         require(grid.shift == 0) { "Writing a coarse grid" }
+        writeFramed(path, MAGIC, FORMAT) { body -> writeBody(body, grid) }
+    }
+
+    /**
+     * Writes [path] the safe way ([SafeFiles.write]) as this mod's biome files are framed: [magic],
+     * [format], then whatever [body] writes, deflated. The guesses' and shared files' grids, and
+     * JourneyMap's kept grids.
+     */
+    fun writeFramed(path: Path, magic: Int, format: Int, body: (DataOutputStream) -> Unit) {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(FORMAT)
-            DataOutputStream(DeflaterOutputStream(out)).use { body -> writeBody(body, grid) }
+            out.writeInt(magic)
+            out.writeInt(format)
+            DataOutputStream(DeflaterOutputStream(out)).use(body)
         }
-        path.parent?.let { Files.createDirectories(it) }
         SafeFiles.write(path, bytes.toByteArray())
+    }
+
+    /**
+     * What [body] reads from [path] as [writeFramed] wrote it; null where there is no file, or it is
+     * not of [magic] and [format]. Throws where it does not read.
+     */
+    fun <T> readFramed(path: Path, magic: Int, format: Int, body: (DataInputStream) -> T?): T? {
+        if (!Files.isRegularFile(path)) return null
+        return DataInputStream(Files.newInputStream(path).buffered()).use { input ->
+            if (input.readInt() != magic || input.readInt() != format) null else DataInputStream(InflaterInputStream(input).buffered()).use(body)
+        }
     }
 
     /** [grid]'s biomes used, then each cell: this file's body, and part of JourneyMap's kept grids'. */
@@ -129,12 +176,8 @@ object BiomeGrids {
 
     /** The grid in [path]: [EMPTY] if there is no file or it does not read. */
     fun read(path: Path): Grid {
-        if (!Files.isRegularFile(path)) return EMPTY
         return try {
-            DataInputStream(Files.newInputStream(path).buffered()).use { input ->
-                if (input.readInt() != MAGIC || input.readInt() != FORMAT) return EMPTY
-                DataInputStream(InflaterInputStream(input)).use { body -> readBody(body) ?: EMPTY }
-            }
+            readFramed(path, MAGIC, FORMAT, ::readBody) ?: EMPTY
         } catch (e: Exception) {
             Log.warn("Could not read the biomes in {}: {}", path.fileName, e.toString())
             EMPTY

@@ -7,8 +7,6 @@ import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
-import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
@@ -67,10 +65,8 @@ internal object JourneyMapImportedBiomes {
      * file's real biomes are never written over by a guess. Off the client thread.
      */
     fun addGuess(folder: Path, regionX: Int, regionZ: Int, guess: BiomeGuide.Guess, drawn: (Int, Int) -> Boolean) {
-        val keys = HashMap<String, ResourceKey<Biome>?>()
-        keep(folder, regionX, regionZ, overKept = false) { x, z ->
-            if (!drawn(x, z)) null else guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } }
-        }
+        val keyAt = BiomeGrids.keysOf(guess)
+        keep(folder, regionX, regionZ, overKept = false) { x, z -> if (drawn(x, z)) keyAt(x, z) else null }
     }
 
     /** Region ([regionX], [regionZ])'s grid, or null where no shared file left any biomes. Any thread; reads the file the first time. */
@@ -84,10 +80,7 @@ internal object JourneyMapImportedBiomes {
     }
 
     /** The biome a shared file in [folder] (a dimension's, [folder]) gave block ([x], [z]), or null. Any thread. */
-    fun biomeIn(folder: Path, x: Int, z: Int): ResourceKey<Biome>? {
-        val grid = read(folder, Math.floorDiv(x, REGION), Math.floorDiv(z, REGION)) ?: return null
-        return grid.at(Math.floorMod(x, REGION) / 4, Math.floorMod(z, REGION) / 4)
-    }
+    fun biomeIn(folder: Path, x: Int, z: Int): ResourceKey<Biome>? = BiomeGrids.atWorldBlock(x, z) { regionX, regionZ -> read(folder, regionX, regionZ) }
 
     /**
      * For JourneyMap's own line under the mouse, where it knows no biome itself
@@ -100,10 +93,11 @@ internal object JourneyMapImportedBiomes {
         // JourneyMap's own threads ask: the folders as the client thread published them ([JourneyMapBiomes.foldersFor]).
         val known = JourneyMapBiomes.foldersFor(dimension.identifier().toString()) ?: return null
         // Else, where nothing was ever mapped, the overlay's guess ([OverlayBiomes]), marked so the line says so ([named]).
-        val key = known.imported?.let { biomeIn(it, pos.x, pos.z) }
-            ?: known.guesses?.let { OverlayBiomes.named(it, pos.x, pos.z) }?.also { guessedAt.set(pos.immutable()) }
-            ?: return null
-        return JourneyMapBiomes.registries()?.lookupOrThrow(Registries.BIOME)?.getValue(key)
+        val named = OverlayBiomes.knownOrGuess(known.imported?.let { biomeIn(it, pos.x, pos.z) }) {
+            known.guesses?.let { OverlayBiomes.named(it, pos.x, pos.z) }
+        } ?: return null
+        if (named.guessed) guessedAt.set(pos.immutable())
+        return JourneyMapBiomes.registries()?.lookupOrThrow(Registries.BIOME)?.getValue(named.biome)
     }
 
     /** The block whose biome [biomeFor] last answered with a guess, on the thread JourneyMap works out its line on. */
@@ -117,7 +111,7 @@ internal object JourneyMapImportedBiomes {
     fun named(pos: BlockPos, name: String): String {
         val guessed = guessedAt.get() == pos
         guessedAt.remove()
-        return if (guessed && name.isNotEmpty()) Ui.text("skysmapexposer.map.guessed_biome", name) else name
+        return OverlayBiomes.marked(name, guessed)
     }
 
     /** Leaving a world: another server's biomes are in another folder. */

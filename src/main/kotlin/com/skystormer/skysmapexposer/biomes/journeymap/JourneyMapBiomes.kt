@@ -31,14 +31,9 @@ import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.biome.Biome
 import net.minecraft.core.RegistryAccess
-import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterInputStream
 
 /**
  * Tints JourneyMap's full-screen map and minimap wherever one of the picked biomes ([BiomePicks])
@@ -451,46 +446,76 @@ internal object JourneyMapBiomes {
         if (dimension == null || dimension == here) return null
         val state = JourneyMapAdapter.api?.getUIState(Context.UI.Fullscreen) ?: return ""
         if (state.dimension != dimension) return ""
-        return biomeAt(state, x, z)?.let(BiomePicks::nameOf) ?: ""
+        // A guess marked as one, as in your own dimension and on Xaero's map.
+        return biomeAt(state, x, z)?.text ?: ""
     }
 
     /**
      * The biome at block ([x], [z]) on JourneyMap's full-screen map, by the same rule as the tint,
-     * or null where it knows none. Any thread: reads the grids as last [published], and past them
-     * the [folders] the client thread worked out; may read one chunk from JourneyMap's cache.
+     * and whether it is the overlay's guess; null where it knows none. Any thread: reads the grids
+     * as last [published], and past them the [folders] the client thread worked out; may read one
+     * chunk from JourneyMap's cache.
      */
-    fun biomeAt(state: UIState?, x: Int, z: Int): ResourceKey<Biome>? {
+    fun biomeAt(state: UIState?, x: Int, z: Int): OverlayBiomes.Named? {
         val registries = registries() ?: return null
         val dimension = state?.dimension?.identifier()?.toString() ?: return null
         val layer = layerOf(state)
-        val area = Area(dimension, Math.floorDiv(x, REGION), Math.floorDiv(z, REGION), layer)
         val grids = published
-        grids[area]?.let { grid ->
-            // By the game's rule, as the tint is drawn, where the cell it picks has been read.
-            val seed = BiomeZoom.seed()
-            if (seed != null) {
-                val y = sliceY(layer) ?: grid.height(Math.floorMod(x, REGION) / 4, Math.floorMod(z, REGION) / 4) ?: SEA_LEVEL
-                val picked = BiomeZoom.cellOf(seed, x, y, z)
-                val cellX = (picked shr 32).toInt()
-                val cellZ = picked.toInt()
-                grids[Area(dimension, Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS), layer)]?.let { at ->
-                    at.biomes.at(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS))?.let { return it }
-                }
+        if (grids.containsKey(Area(dimension, BiomeGrids.regionOf(x), BiomeGrids.regionOf(z), layer))) {
+            fun gridOfCell(cellX: Int, cellZ: Int): Grid? = grids[Area(dimension, Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS), layer)]
+            // By the game's rule, as the tint is drawn, where the cell it picks has been read; else the block's own cell.
+            val picked = pickedCell(BiomeZoom.seed(), x, z, sliceY(layer), ::gridOfCell)
+            var cellX = (picked shr 32).toInt()
+            var cellZ = picked.toInt()
+            var biome = gridOfCell(cellX, cellZ)?.biomes?.at(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS))
+            if (biome == null) {
+                cellX = x shr 2
+                cellZ = z shr 2
+                biome = BiomeGrids.atWorldBlock(x, z) { regionX, regionZ -> grids[Area(dimension, regionX, regionZ, layer)]?.biomes }
             }
-            grid.biomes.at(Math.floorMod(x, REGION) / 4, Math.floorMod(z, REGION) / 4)?.let { return it }
+            if (biome != null) return OverlayBiomes.Named(biome, guessedCell(dimension, layer, registries, cellX, cellZ, biome))
         }
         // The folders as the client thread last worked them out; a dimension new to it, from the next tick.
         val known = foldersFor(dimension) ?: return null
+        val own = ownBiome(known, registries, dimension, layer, x, z)
+        // Where JourneyMap knows none: a shared map file's, on the surface; else the overlay's guess.
+        if (layer != null) return own?.let { OverlayBiomes.Named(it, guessed = false) }
+        return OverlayBiomes.knownOrGuess(own ?: known.imported?.let { JourneyMapImportedBiomes.biomeIn(it, x, z) }) {
+            known.guesses?.let { OverlayBiomes.biomeAt(it, x, z) }
+        }
+    }
+
+    /** JourneyMap's own biome at block ([x], [z]), read from its chunk cache; null where it has none. */
+    private fun ownBiome(known: Folders, registries: RegistryAccess, dimension: String, layer: Int?, x: Int, z: Int): ResourceKey<Biome>? {
         val folder = known.cache ?: return null
+        val area = Area(dimension, BiomeGrids.regionOf(x), BiomeGrids.regionOf(z), layer)
         val chunk = Math.floorMod(z shr 4, CHUNKS) * CHUNKS + Math.floorMod(x shr 4, CHUNKS)
-        val own = try {
+        return try {
             JourneyMapChunkCache.readChunk(cacheFile(folder, area), chunk, registries)?.biomeAt(x and 15, z and 15, sliceY(layer))
         } catch (e: Exception) {
             null
         }
-        // Where JourneyMap knows none: a shared map file's, on the surface; else the overlay's guess.
-        if (own != null || layer != null) return own
-        return known.imported?.let { JourneyMapImportedBiomes.biomeIn(it, x, z) } ?: known.guesses?.let { OverlayBiomes.biomeAt(it, x, z) }
+    }
+
+    /**
+     * Whether [biome], read from the grids at world cell ([cellX], [cellZ]), is the overlay's guess.
+     * The grids hold JourneyMap's own biomes, then a shared file's, then the guesses, each only where
+     * none is yet ([read], each read at the cell's middle block), so the same decision as everywhere
+     * else ([OverlayBiomes.knownOrGuess]) is made at that block: a guess where neither of the others
+     * has one. The cave map has no guesses.
+     */
+    private fun guessedCell(dimension: String, layer: Int?, registries: RegistryAccess, cellX: Int, cellZ: Int, biome: ResourceKey<Biome>): Boolean {
+        if (layer != null) return false
+        val known = foldersFor(dimension) ?: return false
+        val guesses = known.guesses ?: return false
+        val x = cellX * 4 + 2
+        val z = cellZ * 4 + 2
+        // Cheapest first: not the guess there (those in memory, as for the regions on screen), so
+        // JourneyMap's or a shared file's; then a shared file's (kept in memory), and only then
+        // JourneyMap's, which reads a chunk.
+        if (OverlayBiomes.biomeAt(guesses, x, z) != biome) return false
+        val other = known.imported?.let { JourneyMapImportedBiomes.biomeIn(it, x, z) } ?: ownBiome(known, registries, dimension, null, x, z)
+        return OverlayBiomes.knownOrGuess(other) { biome }?.guessed == true
     }
 
     /**
@@ -511,10 +536,20 @@ internal object JourneyMapBiomes {
     private fun sliceY(layer: Int?): Int? = layer?.let { it * 16 + 8 }
 
     /** When JourneyMap last wrote [area]'s cache file, or 0 if it has none. */
-    private fun fileTime(folder: Path, area: Area): Long = try {
-        Files.getLastModifiedTime(cacheFile(folder, area)).toMillis()
-    } catch (e: Exception) {
-        0L
+    private fun fileTime(folder: Path, area: Area): Long = BiomeGrids.fileTime(cacheFile(folder, area))
+
+    /**
+     * The cell (world cells, packed) whose biome block ([x], [z]) shows: by the game's jitter
+     * ([BiomeZoom]) with the world's [seed], at the cave [sliceY], else at the surface height kept
+     * for the block's own cell in the grid [gridOfCell] gives (by world cell), else [SEA_LEVEL];
+     * without a seed, its own cell. The tint and [biomeAt] alike.
+     */
+    private inline fun pickedCell(seed: Long?, x: Int, z: Int, sliceY: Int?, gridOfCell: (Int, Int) -> Grid?): Long {
+        val cellX = x shr 2
+        val cellZ = z shr 2
+        if (seed == null) return packXZ(cellX, cellZ)
+        val y = sliceY ?: gridOfCell(cellX, cellZ)?.height(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS)) ?: SEA_LEVEL
+        return BiomeZoom.cellOf(seed, x, y, z)
     }
 
     /** Off the client thread: [area]'s grid, from this mod's copy if JourneyMap has not written since ([saved]), else from JourneyMap's chunk cache. */
@@ -604,16 +639,13 @@ internal object JourneyMapBiomes {
      * from JourneyMap's.
      */
     private fun loadSaved(file: Path?, fileTime: Long): Grid? {
-        if (file == null || !Files.isRegularFile(file)) return null
+        if (file == null) return null
         return try {
-            DataInputStream(Files.newInputStream(file).buffered()).use { raw ->
-                if (raw.readInt() != SAVED_MAGIC || raw.readInt() != SAVED_FORMAT) return null
-                DataInputStream(InflaterInputStream(raw).buffered()).use { input ->
-                    if (input.readLong() != fileTime) return null
-                    val biomes = BiomeGrids.readBody(input) ?: return null
-                    val heights = if (input.readBoolean()) ShortArray(CELLS * CELLS) { input.readShort() } else null
-                    Grid(biomes, heights, fileTime)
-                }
+            BiomeGrids.readFramed(file, SAVED_MAGIC, SAVED_FORMAT) { input ->
+                if (input.readLong() != fileTime) return@readFramed null
+                val biomes = BiomeGrids.readBody(input) ?: return@readFramed null
+                val heights = if (input.readBoolean()) ShortArray(CELLS * CELLS) { input.readShort() } else null
+                Grid(biomes, heights, fileTime)
             }
         } catch (e: Exception) {
             null
@@ -622,18 +654,12 @@ internal object JourneyMapBiomes {
 
     private fun save(file: Path, grid: Grid) {
         try {
-            val bytes = ByteArrayOutputStream()
-            DataOutputStream(bytes).use { raw ->
-                raw.writeInt(SAVED_MAGIC)
-                raw.writeInt(SAVED_FORMAT)
-                DataOutputStream(DeflaterOutputStream(raw)).use { out ->
-                    out.writeLong(grid.fileTime)
-                    BiomeGrids.writeBody(out, grid.biomes)
-                    out.writeBoolean(grid.heights != null)
-                    grid.heights?.forEach { out.writeShort(it.toInt()) }
-                }
+            BiomeGrids.writeFramed(file, SAVED_MAGIC, SAVED_FORMAT) { out ->
+                out.writeLong(grid.fileTime)
+                BiomeGrids.writeBody(out, grid.biomes)
+                out.writeBoolean(grid.heights != null)
+                grid.heights?.forEach { out.writeShort(it.toInt()) }
             }
-            SafeFiles.write(file, bytes.toByteArray())
         } catch (e: Exception) {
             Log.warn("Could not keep the biomes of {}: {}", file.fileName, e.toString())
         }
@@ -704,14 +730,9 @@ internal object JourneyMapBiomes {
         for (pz in 0 until side) for (px in 0 until side) {
             val blockX = square.x * square.span + px * perPixel + perPixel / 2
             val blockZ = square.z * square.span + pz * perPixel + perPixel / 2
-            var cellX = blockX shr 2
-            var cellZ = blockZ shr 2
-            if (seed != null) {
-                val y = sliceY ?: gridOfCell(cellX, cellZ)?.height(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS)) ?: SEA_LEVEL
-                val picked = BiomeZoom.cellOf(seed, blockX, y, blockZ)
-                cellX = (picked shr 32).toInt()
-                cellZ = picked.toInt()
-            }
+            val picked = pickedCell(seed, blockX, blockZ, sliceY, ::gridOfCell)
+            val cellX = (picked shr 32).toInt()
+            val cellZ = picked.toInt()
             val grid = gridOfCell(cellX, cellZ)
             // 0 for none, else 1 + the biome's place in the grid's list: a colour list with none first.
             val cell = grid?.biomes?.index(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS)) ?: 0

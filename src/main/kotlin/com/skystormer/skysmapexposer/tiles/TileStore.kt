@@ -303,7 +303,7 @@ class TileStore(
      * Called on a worker thread.
      */
     @Volatile
-    var lowresChanged: ((key: Key, tileSize: Int) -> Unit)? = null
+    var lowresChanged: ((key: Key) -> Unit)? = null
 
     /**
      * Told of every new picture of a lowres tile, at any level, as BlueMap sent it: one not seen
@@ -749,7 +749,7 @@ class TileStore(
             build(tile, reply.bytes, hash, minute)
             if (listener != null && before != null) picture(tile)?.let { after -> listener(tile.key, tile.tileSize, before, after) }
         }
-        if (wasOnDisk && hash != meta.getProperty("hash") && tile.key.lod == 1) lowresChanged?.invoke(tile.key, tile.tileSize)
+        if (wasOnDisk && hash != meta.getProperty("hash") && tile.key.lod == 1) lowresChanged?.invoke(tile.key)
         if (hash != meta.getProperty("hash")) pictureArrived?.invoke(tile.key, reply.bytes)
         meta.remove("empty")
         meta.remove("emptyAt")
@@ -911,7 +911,7 @@ class TileStore(
 
     /** Records that BlueMap has nothing for a tile, and deletes its picture. */
     private fun markEmpty(tile: Tile, meta: Properties, now: Long) {
-        if (meta.getProperty("hash") != null && tile.key.lod == 1) lowresChanged?.invoke(tile.key, tile.tileSize)
+        if (meta.getProperty("hash") != null && tile.key.lod == 1) lowresChanged?.invoke(tile.key)
         Files.deleteIfExists(tileFile(tile.key))
         Files.deleteIfExists(oldPicture(tile.key))
         meta.setProperty("empty", "true")

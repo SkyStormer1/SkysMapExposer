@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Squares
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
@@ -24,6 +25,7 @@ import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
@@ -161,21 +163,32 @@ object OverlayBiomes {
      * read from its region's file, as zoomed far out the map shows more regions than are kept.
      * Off the client thread: may read a file.
      */
-    fun named(folder: Path, x: Int, z: Int): ResourceKey<Biome>? {
-        biomeAt(folder, x, z)?.let { return it }
-        val regionX = Math.floorDiv(x, BlueMapPicture.REGION)
-        val regionZ = Math.floorDiv(z, BlueMapPicture.REGION)
+    fun named(folder: Path, x: Int, z: Int): ResourceKey<Biome>? = biomeAt(folder, x, z) ?: BiomeGrids.atWorldBlock(x, z) { regionX, regionZ ->
         val path = file(folder, regionX, regionZ)
         // Remembered with no guesses too, or a region with none would be read again at every move of the mouse.
         val last = lastNamed
-        val grid = if (last != null && last.first == path) last.second else read(folder, regionX, regionZ).first.also { lastNamed = path to it }
-        return grid?.atBlock(Math.floorMod(x, BlueMapPicture.REGION), Math.floorMod(z, BlueMapPicture.REGION))
+        if (last != null && last.first == path) last.second else read(folder, regionX, regionZ).first.also { lastNamed = path to it }
     }
 
     /** The biome guessed for block ([x], [z]), or null. Any thread. */
-    fun biomeAt(folder: Path, x: Int, z: Int) =
-        grid(folder, Math.floorDiv(x, BlueMapPicture.REGION), Math.floorDiv(z, BlueMapPicture.REGION))
-            ?.atBlock(Math.floorMod(x, BlueMapPicture.REGION), Math.floorMod(z, BlueMapPicture.REGION))
+    fun biomeAt(folder: Path, x: Int, z: Int): ResourceKey<Biome>? = BiomeGrids.atWorldBlock(x, z) { regionX, regionZ -> grid(folder, regionX, regionZ) }
+
+    /** A biome to name under the mouse, and whether it is the overlay's guess. */
+    class Named(val biome: ResourceKey<Biome>, val guessed: Boolean) {
+        /** Its name, marked as a guess where it is one ([marked]). */
+        val text: String get() = marked(BiomePicks.nameOf(biome), guessed)
+    }
+
+    /**
+     * What both maps name under the mouse: [known], the map's own biome or a shared file's, where
+     * there is one; else the overlay's [guess], as a guess. Null where there is neither.
+     */
+    inline fun knownOrGuess(known: ResourceKey<Biome>?, guess: () -> ResourceKey<Biome>?): Named? =
+        known?.let { Named(it, guessed = false) } ?: guess()?.let { Named(it, guessed = true) }
+
+    /** [name] marked "(guessed)" if [guessed], as both maps word a guess; no name stays none. */
+    fun marked(name: String, guessed: Boolean): String =
+        if (guessed && name.isNotEmpty()) Ui.text("skysmapexposer.map.guessed_biome", name) else name
 
     /** The finest tiles ([tileSize] blocks a side) region ([regionX], [regionZ]) lies over. */
     fun tilesOver(regionX: Int, regionZ: Int, tileSize: Int): List<Pair<Int, Int>> =
@@ -280,7 +293,8 @@ object OverlayBiomes {
      */
     private fun letGo() {
         val keep = asked
-        kept.entries.removeIf { it.value === MISSING && it.key !in keep }
+        // None made yet, or made with none (BlueMap had nothing there): only a file read to get back.
+        kept.entries.removeIf { it.value.grid?.isEmpty != false && it.key !in keep }
         val paths = kept.keys.iterator()
         while (kept.size > MAX_KEPT * 3 / 4 && paths.hasNext()) if (paths.next() !in keep) paths.remove()
     }
@@ -345,7 +359,7 @@ object OverlayBiomes {
         val limits = limitsFor(dimensionId) ?: return
         if (limits.mapped == null) {
             // Every region would be guessed, those your map has too: left to the regions on screen.
-            Log.info("Not guessing the biomes of BlueMap map '{}' in the background: which regions your map has could not be told (it shows another dimension)", mapId)
+            Log.info("Not guessing the biomes of BlueMap map '{}' in the background: which regions your map has could not be told ({})", mapId, limits.notMappedBecause)
             return
         }
         val inside = regions.filterTo(HashSet(), limits::inside)
@@ -385,8 +399,7 @@ object OverlayBiomes {
      * tiles held for guessing may be the old picture, and the land may be new ([rendered]). A hole it
      * fills is marked when its picture arrives ([pictureArrived]). Any thread.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun tileChanged(session: Session, key: TileStore.Key, tileSize: Int) {
+    fun tileChanged(session: Session, key: TileStore.Key) {
         tilesChanged = true
         rendered(session, key)
     }
@@ -426,7 +439,8 @@ object OverlayBiomes {
 
     /**
      * Tiles BlueMap is rendering that are worth guessing under once it is done ([rendered]), by
-     * folder and tile (packed), with when it last saved them. A handful: new land being rendered.
+     * folder and tile (packed), with when it last saved them. Usually a handful, new land being
+     * rendered; at most [MAX_SETTLING], as a whole new area rendered at once is thousands.
      */
     private val settling = ConcurrentHashMap<Pair<Path, Long>, Long>()
 
@@ -495,7 +509,7 @@ object OverlayBiomes {
                 synchronized(index) { index.add(tile) }
                 return
             }
-            if (settling.size >= MAX_EMPTY) return
+            if (settling.size >= MAX_SETTLING) return
         }
         settling[watched] = System.currentTimeMillis()
         wakeLater()
@@ -647,9 +661,10 @@ object OverlayBiomes {
      * What the background [sweep] of [dimensionId] leaves alone: the regions your map has a file
      * for ([mapped], packed; null if it could not be told), guessed when they come on screen where
      * their gaps can be seen, and those past the world [border] ([MapBorder]: BlueMap's drawn
-     * border, else the game's; null if none is known).
+     * border, else the game's; null if none is known). Where [mapped] is null, [notMappedBecause]
+     * says why, for the log.
      */
-    class Limits(val mapped: Set<Long>?, val border: MapBorder.Shape?) {
+    class Limits(val mapped: Set<Long>?, val border: MapBorder.Shape?, val notMappedBecause: String = "") {
         /** Whether region (packed) lies at least partly inside the border. */
         fun inside(region: Long): Boolean {
             val x = (region shr 32).toDouble() * BlueMapPicture.REGION
@@ -669,21 +684,23 @@ object OverlayBiomes {
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             return null
+        } catch (e: TimeoutException) {
+            return Limits(null, null, "the game did not answer within 10 seconds")
         } catch (e: Exception) {
-            null to null
+            return Limits(null, null, "asking the game failed: $e")
         }
-        val mapped = folder?.let { found ->
-            try {
-                if (!Files.isDirectory(found)) {
-                    emptySet()
-                } else {
-                    Files.list(found).use { files ->
-                        files.iterator().asSequence().mapNotNull { Backups.regionOf(it.fileName.toString()) }.mapTo(HashSet()) { (x, z) -> packXZ(x, z) }
-                    }
+        // A map tells its folder only for the dimension it shows, and JourneyMap only once it has one.
+        folder ?: return Limits(null, border, "your map shows another dimension, or has no folder for this one yet")
+        val mapped = try {
+            if (!Files.isDirectory(folder)) {
+                emptySet()
+            } else {
+                Files.list(folder).use { files ->
+                    files.iterator().asSequence().mapNotNull { Backups.regionOf(it.fileName.toString()) }.mapTo(HashSet()) { (x, z) -> packXZ(x, z) }
                 }
-            } catch (e: Exception) {
-                null
             }
+        } catch (e: Exception) {
+            return Limits(null, border, "its folder could not be listed: $e")
         }
         return Limits(mapped, border)
     }
@@ -864,10 +881,8 @@ object OverlayBiomes {
                     source = job.folder to it
                     loadedPictures.clear()
                 }
-            val guess = guide.guess(tiles, regionX, regionZ)
-            val keys = HashMap<String, ResourceKey<Biome>?>()
-            val grid = BiomeGrids.merged(null, overKept = true) { x, z -> guess.at(x, z)?.let { name -> keys.getOrPut(name) { BiomeGrids.keyOf(name) } } }
-                ?: BiomeGrids.EMPTY
+            val guess = guide.guess(tiles, regionX, regionZ, BiomeGrids::inThisGame)
+            val grid = BiomeGrids.merged(null, overKept = true, BiomeGrids.keysOf(guess)) ?: BiomeGrids.EMPTY
             // Only the tiles the guess had nothing from are noted ([noteFor]): a picture arriving in
             // one later has the region guessed again (as it happens and on the next join). One the
             // cache got a picture for meanwhile has it guessed once more now; one the cache is merely
@@ -965,6 +980,9 @@ object OverlayBiomes {
 
     /** Past this many regions found empty ([emptyAt]), those expired are let go of. */
     private const val MAX_EMPTY = 8192
+
+    /** The most tiles watched while BlueMap renders them ([settling]); past it, new ones wait for the next join's sweep. */
+    private const val MAX_SETTLING = 8192
     private const val MAX_SWEEP_FAILURES = 5
     private const val MAX_RENDER_FAILURES = 5
 }
