@@ -91,6 +91,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap: a region whose copy or file cannot be written is listed as skipped with the reason, as on Xaero's map, rather than left out without a word; regions still held open when an edit is stopped are listed too. An error while writing stops the job instead of the game. BlueMap having nothing in the area picked is said before anything starts.
 - Xaero's map: a region of a terrain file that cannot be read is listed as skipped with the reason, as on JourneyMap, rather than counted in a note.
 - On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
+- Why nothing of BlueMap is drawn (in `/mapexposer` and the settings) is worded the same on Xaero's map and JourneyMap. JourneyMap no longer tells you to switch to the cave map while it is still checking whether a Nether map shows the roof or the inside.
+- The note that caves hide BlueMap's terrain no longer shows on Xaero's map in a dimension BlueMap does not map, as on JourneyMap.
 
 ## 1.10.0
 

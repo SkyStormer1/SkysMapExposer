@@ -5,13 +5,12 @@ import com.skystormer.skysmapexposer.biomes.xaero.MapViewport
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.overlay.CoverDates
 import com.skystormer.skysmapexposer.FrameBudget
-import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.overlay.TerrainTarget
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.tiles.TileIndex
@@ -27,7 +26,6 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 *///?}
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import xaero.map.MapProcessor
-import xaero.map.world.MapDimension
 import java.nio.file.Path
 import kotlin.math.floor
 
@@ -75,48 +73,21 @@ object Backfill {
         val summary: String by lazy(summary)
     }
 
-    /** What there is to draw for one dimension on one server: null with a reason if nothing. */
-    class Target(
-        val session: Session, val dimensionId: String, val mapId: String, val layout: BlueMap.MapLayout, val regionFolder: Path,
-        /** Xaero's layer drawn over: the surface, or the Nether's cave layer ([XaeroWriter.blueMapLayer]). */
-        val layer: Int,
-    )
+    /** What there is to draw for Xaero's map ([TerrainTarget]), and the folder of the regions of the layer it goes over. */
+    class Target(terrain: TerrainTarget, val regionFolder: Path) :
+        TerrainTarget(terrain.session, terrain.dimensionId, terrain.mapId, terrain.layout, terrain.layer)
 
     private class Candidate(val x: Int, val z: Int, val distance: Double)
 
-    /**
-     * Works out whether anything can be drawn for Xaero's current map, or says why not (through
-     * [standDown], which logs each reason once).
-     */
-    fun target(mapProcessor: MapProcessor, standDown: (String, String) -> Unit): Target? {
-        if (!Config.enabled) return standDown("off", Ui.text("skysmapexposer.xaero.backfill_switched_off")).let { null }
-        val session = Session.current ?: return standDown("no-session", Ui.text("skysmapexposer.xaero.this_server_has_no")).let { null }
-        val dimension: MapDimension = mapProcessor.mapWorld?.currentDimension
-            ?: return standDown("no-dimension", Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")).let { null }
-        val dimensionId = dimension.dimId?.identifier()?.toString()
-            ?: return standDown("no-dimension-id", Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")).let { null }
-        val mapId = session.server.mapFor(dimensionId)
-            ?: return standDown("no-map:$dimensionId", Ui.text("skysmapexposer.xaero.bluemap_not_used_for", dimensionId)).let { null }
-        // In the Nether, BlueMap's map of the roof goes over Xaero's surface, and a map of the inside over its cave layer.
-        val layer = XaeroWriter.blueMapLayer(dimensionId, mapId, mapProcessor.currentCaveLayer)
-            ?: return caveReason(dimensionId, mapId).let { (key, why) -> standDown(key, why) }.let { null }
-        val layout = session.layout(mapId)
-            ?: return standDown("layout:$mapId", Ui.text("skysmapexposer.xaero.waiting_for_bluemaps_settings", mapId)).let { null }
-        val multiworld = dimension.currentMultiworld
-            ?: return standDown("no-folder", Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
-        val base = dimension.mainFolderPath?.resolve(multiworld)
-            ?: return standDown("no-folder", Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
-        return Target(session, dimensionId, mapId, layout, XaeroWriter.layerFolder(base, layer), layer)
+    /** Whether anything can be drawn for Xaero's current map; if not, [notDrawing] is told why. */
+    fun target(mapProcessor: MapProcessor, notDrawing: (String) -> Unit = {}): Target? {
+        val dimension = mapProcessor.mapWorld?.currentDimension
+        val terrain = TerrainTarget.of(Session.current, dimension?.dimId?.identifier()?.toString(), mapProcessor.currentCaveLayer, notDrawing)
+            ?: return null
+        val base = dimension?.let { d -> d.currentMultiworld?.let { d.mainFolderPath?.resolve(it) } }
+            ?: return notDrawing(Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")).let { null }
+        return Target(terrain, XaeroWriter.layerFolder(base, terrain.layer))
     }
-
-    /** Why nothing is drawn over the layer Xaero shows, for [target]'s stand-down: its key and the reason. */
-    private fun caveReason(dimensionId: String, mapId: String): Pair<String, String> =
-        if (!XaeroWriter.hasCeiling(dimensionId)) "cave" to Ui.text("skysmapexposer.xaero.xaero_in_cave_mode")
-        else when (XaeroWriter.viewOf(mapId)) {
-            null -> "view:$mapId" to Ui.text("skysmapexposer.xaero.checking_whether_bluemap_map", mapId)
-            MapLayers.View.ROOF -> "roof:$mapId" to Ui.text("skysmapexposer.xaero.bluemap_map_shows_roof", mapId)
-            MapLayers.View.INSIDE -> "inside:$mapId" to Ui.text("skysmapexposer.xaero.bluemap_map_shows_inside", mapId)
-        }
 
     /**
      * Everything to draw inside the block area [minX]..[maxX], [minZ]..[maxZ] at [factor] blocks

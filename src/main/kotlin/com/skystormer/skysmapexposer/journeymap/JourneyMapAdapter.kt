@@ -24,7 +24,6 @@ import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.pins.MapPins
 import net.minecraft.network.chat.Component
-import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -250,22 +249,10 @@ object JourneyMapAdapter : MapAdapter {
         return shown?.identifier()?.toString()
     }
 
-    /** The dimension shown, while JourneyMap shows a layer BlueMap's picture does not belong in. */
-    override fun cavesShown(session: Session): String? {
-        val state = fullscreen() ?: return null
-        val dimension = state.dimension?.identifier()?.toString() ?: return null
-        val map = session.server.mapFor(dimension) ?: return null
-        return dimension.takeIf { !blueMapLayerShown(session, dimension, map, state) }
-    }
+    override fun shownLayer(): Int? = fullscreen()?.let(::layerOf)
 
-    /**
-     * Whether JourneyMap is showing the layer BlueMap's picture belongs in, by Xaero's rule
-     * ([MapLayers.blueMapLayer]): its day map is the surface and its cave map a cave layer.
-     */
-    fun blueMapLayerShown(session: Session, dimension: String, map: String, state: UIState): Boolean {
-        val shown = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
-        return MapLayers.blueMapLayer(shown, { SeaFloor.hasCeiling(dimension) }) { session.view(map) } != null
-    }
+    /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
+    fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
     override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
         JourneyMapMenus.goTo(dimension, x, z, from)

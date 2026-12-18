@@ -61,7 +61,7 @@ object BiomeHighlight {
      * it has no file for or has not loaded (zoomed far out it never does, and BlueMap's picture is
      * drawn there instead), and over the pixels it has none for in the rest.
      */
-    private class Guesses(val folder: Path, private val target: Backfill.Target) {
+    private class Guesses(val folder: Path, val target: Backfill.Target) {
         private val regionsKnown = target.session.regionAges.isKnown(target.regionFolder)
         private var lastRegion = Long.MIN_VALUE
         private var last: BiomeGrids.Grid? = null
@@ -91,8 +91,7 @@ object BiomeHighlight {
 
     /** The guesses for Xaero's map as it is now, or null where there are none to use (not the surface, not the overworld, no BlueMap). */
     private fun guessesFor(processor: MapProcessor): Guesses? {
-        val target = Backfill.target(processor) { _, _ -> } ?: return null
-        if (target.layer != processor.currentCaveLayer || !OverlayBiomes.guesses(target.dimensionId)) return null
+        val target = Backfill.target(processor)?.takeIf { OverlayBiomes.guesses(it.dimensionId) } ?: return null
         return Guesses(OverlayBiomes.folder(target.session, target.mapId), target)
     }
 
@@ -114,9 +113,8 @@ object BiomeHighlight {
         val now = System.currentTimeMillis()
         if (now - wantedAt < WANT_MILLIS) return
         wantedAt = now
-        val target = Backfill.target(processor) { _, _ -> } ?: return
-        if (target.layer != processor.currentCaveLayer || !OverlayBiomes.guesses(target.dimensionId)) return
-        val guesses = Guesses(OverlayBiomes.folder(target.session, target.mapId), target)
+        val guesses = guessesFor(processor) ?: return
+        val target = guesses.target
         val onScreen = view.squares(REGION)
         if (onScreen.count > MAX_LOOKED_REGIONS) return
         // The view is centred on the camera, so its middle is where you look.

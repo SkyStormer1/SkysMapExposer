@@ -288,12 +288,7 @@ object XaeroAdapter : MapAdapter {
 
     override val unknownBiomesVersion: Int get() = BiomeHighlight.unknownVersion
 
-    override fun cavesShown(session: Session): String? {
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
-        val dimension = processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return null
-        // Only caves the overlay does not draw over: the Nether's usual cave layer is drawn over.
-        return dimension.takeIf { XaeroWriter.blueMapLayer(it, session.server.mapFor(it), processor.currentCaveLayer) == null }
-    }
+    override fun shownLayer(): Int? = WorldMapSession.getCurrentSession()?.mapProcessor?.currentCaveLayer
 
     override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
         MapView.goTo(dimension, x, z, from, player)
