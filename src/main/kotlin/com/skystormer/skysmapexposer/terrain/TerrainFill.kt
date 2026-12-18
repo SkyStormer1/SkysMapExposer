@@ -152,8 +152,10 @@ object TerrainFill {
      */
     private class Checked(val problem: String?, val averageBytes: Long)
 
-    /** Answers of [check] per map, for the session they were found in; asked again next session. */
-    /** Read on the check's own thread too: one that any thread may read. */
+    /**
+     * Answers of [check] per map, for the session they were found in; asked again next session.
+     * Read on the check's own thread too, so it is one that any thread may read.
+     */
     private val checked = java.util.concurrent.ConcurrentHashMap<String, Checked>()
     private var checkedFor: Session? = null
 
@@ -486,7 +488,9 @@ object TerrainFill {
                 Log.error("Terrain fill failed", e)
             }
         } finally {
-            job.progress.active.forEach { runCatching { it.afterBatch() } }
+            // Not when stopped: the stop may be the player leaving the world, and nothing should be
+            // told to reload into a world that is already gone.
+            if (!job.cancelled) job.progress.active.forEach { runCatching { it.afterBatch() } }
             job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
             builders.shutdownNow()
@@ -510,8 +514,21 @@ object TerrainFill {
     }
 
     /** Whether tile ([tx], [tz]) is on disk, or known to be missing, recently enough not to be asked for again. */
-    private fun fresh(folder: Path, tx: Int, tz: Int, now: Long): Boolean =
-        recent(folder.resolve("${tx}_$tz.prbm"), KEEP_TILES_MS, now) || recent(folder.resolve("${tx}_$tz.none"), KEEP_MISSING_MS, now)
+    private fun fresh(folder: Path, tx: Int, tz: Int, now: Long): Boolean = freshFile(tileFiles(folder, tx, tz), now) != null
+
+    /** Tile ([tx], [tz])'s file in the disk cache, and the empty file that notes BlueMap has none. */
+    private fun tileFiles(folder: Path, tx: Int, tz: Int): Pair<Path, Path> =
+        folder.resolve("${tx}_$tz.prbm") to folder.resolve("${tx}_$tz.none")
+
+    /**
+     * Which of [files] ([tileFiles]) is recent enough not to ask BlueMap again: the tile for a week,
+     * the note that it has none for a day; null when neither is. The one rule for [fresh] and [cached].
+     */
+    private fun freshFile(files: Pair<Path, Path>, now: Long): Path? = when {
+        recent(files.first, KEEP_TILES_MS, now) -> files.first
+        recent(files.second, KEEP_MISSING_MS, now) -> files.second
+        else -> null
+    }
 
     /** Whether [file] is there and was written less than [keep] before [now]. */
     private fun recent(file: Path, keep: Long, now: Long): Boolean =
@@ -519,11 +536,12 @@ object TerrainFill {
 
     /** A tile from the disk cache if it is under a week old (a missing one, a day), else from BlueMap (and kept). Null: BlueMap has none. */
     private fun cached(folder: Path, tx: Int, tz: Int, fetch: () -> ByteArray?): ByteArray? {
-        val file = folder.resolve("${tx}_$tz.prbm")
-        val empty = folder.resolve("${tx}_$tz.none")
-        val now = System.currentTimeMillis()
-        if (recent(file, KEEP_TILES_MS, now)) return Files.readAllBytes(file)
-        if (recent(empty, KEEP_MISSING_MS, now)) return null
+        val files = tileFiles(folder, tx, tz)
+        val (file, empty) = files
+        when (freshFile(files, System.currentTimeMillis())) {
+            file -> return Files.readAllBytes(file)
+            empty -> return null
+        }
         val bytes = fetch()
         Files.createDirectories(folder)
         if (bytes == null) SafeFiles.write(empty, ByteArray(0)) else SafeFiles.write(file, bytes)

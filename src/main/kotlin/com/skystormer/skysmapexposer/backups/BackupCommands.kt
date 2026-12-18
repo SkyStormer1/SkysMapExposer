@@ -90,11 +90,12 @@ object BackupCommands {
 
     private fun list(context: CommandContext<FabricClientCommandSource>): Int {
         val root = backupRoot()
-        // A copy with no regions in it has nothing to put back.
-        val all = root?.let { r -> names(r).filter { extensionOf(r, it) != null } }.orEmpty()
-        if (root == null || all.isEmpty()) return Ui.reply(context, Ui.text("skysmapexposer.backup.no_copies_map_yet"))
+        // A copy with no regions in it has nothing to put back. Each copy's kind is looked up once,
+        // as it means reading its folder.
+        val all = root?.let { r -> names(r).mapNotNull { n -> extensionOf(r, n)?.let { n to it } } }.orEmpty()
+        if (all.isEmpty()) return Ui.reply(context, Ui.text("skysmapexposer.backup.no_copies_map_yet"))
         context.source.sendFeedback(Component.translatable("skysmapexposer.backup.copies_map_newest_first"))
-        all.take(10).forEach { context.source.sendFeedback(Component.literal("  §b$it§7  (${mapName(extensionOf(root, it))})")) }
+        all.take(10).forEach { (name, extension) -> context.source.sendFeedback(Component.literal("  §b$name§7  (${mapName(extension)})")) }
         if (all.size > 10) Ui.reply(context, Ui.text("skysmapexposer.backup.and_more", all.size - 10))
         return 1
     }

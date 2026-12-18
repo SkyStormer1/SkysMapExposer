@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
@@ -51,7 +52,7 @@ object MapBackup {
         copying[id]?.let { copy ->
             if (!copy.isDone) return Kept.Wait
             copying.remove(id)
-            val result = try { copy.get() } catch (e: Exception) { Kept.No(com.skystormer.skysmapexposer.download.SkippedRegions.whyNotCopied(e)) }
+            val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
             if (result === Kept.Yes) kept.add(id)
             return result
         }
@@ -64,15 +65,19 @@ object MapBackup {
                     Backups.copyAside(origin.folder, into, file)
                     Kept.Yes
                 } catch (e: Throwable) {
-                    Log.error("Could not copy region ${x}_$z before writing to it", e)
-                    Kept.No(com.skystormer.skysmapexposer.download.SkippedRegions.whyNotCopied(e))
+                    notCopied(x, z, e)
                 }
             }
             Kept.Wait
         } catch (e: Throwable) {
-            Log.error("Could not copy region ${x}_$z before writing to it", e)
-            Kept.No(com.skystormer.skysmapexposer.download.SkippedRegions.whyNotCopied(e))
+            notCopied(x, z, e)
         }
+    }
+
+    /** Region ([x], [z]) could not be copied before writing to it: logged, and why for the player. */
+    private fun notCopied(x: Int, z: Int, e: Throwable): Kept.No {
+        Log.error("Could not copy region ${x}_$z before writing to it", e)
+        return Kept.No(SkippedRegions.whyNotCopied(e))
     }
 
     /** Copies under way, by region; client thread only. */

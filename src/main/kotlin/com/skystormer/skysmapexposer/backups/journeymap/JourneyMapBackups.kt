@@ -34,14 +34,8 @@ object JourneyMapBackups {
     fun backUpWholeMap(): String {
         val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val regions = Backups.regionsIn(target.folder)
-        val held = HashMap<String, IntArray>()
-        for ((rx, rz) in regions) {
-            if (!JourneyMapFiles.held(target.folder.parent, rx, rz)) continue
-            val holder = JourneyMapFiles.heldDay(target.folder.parent, target.dimensionId, rx, rz) ?: continue
-            // A copy of the pixels, as JourneyMap keeps drawing into its own while the files are written.
-            JourneyMapFiles.pixelsOf(holder)?.let { held[JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString()] = it.copyOf() }
-        }
         val files = regions.map { (rx, rz) -> JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString() }
+        val held = heldPixels(target.folder.parent, target.dimensionId, files.zip(regions))
         return Backups.copyWholeMap(Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server()), files, held, JourneyMapFiles::write)
     }
 
@@ -54,15 +48,13 @@ object JourneyMapBackups {
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
         // What JourneyMap holds of the regions is read here, on the game thread; the files are copied
-        // aside and put back off it, and JourneyMap is told once they are in.
-        val holding = HashMap<String, IntArray>()
-        for (entry in preview.regions) {
+        // aside and put back off it, and JourneyMap is told once they are in. Keyed by the copy's own
+        // file name, as that is the name `current` is given below.
+        val named = preview.regions.mapNotNull { entry ->
             val region = entry.removeSuffix(Backups.ABSENT)
-            val (rx, rz) = Backups.regionOf(region) ?: continue
-            if (!JourneyMapFiles.held(folder.parent, rx, rz)) continue
-            val holder = JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz) ?: continue
-            JourneyMapFiles.pixelsOf(holder)?.let { holding[region] = it.copyOf() }
+            Backups.regionOf(region)?.let { region to it }
         }
+        val holding = heldPixels(folder.parent, dimension, named)
         val current = { from: Path, into: Path, region: String ->
             val pixels = holding[region]
             if (pixels == null) {
@@ -73,6 +65,23 @@ object JourneyMapBackups {
             }
         }
         return Backups.putBackInBackground(preview, current = current, after = { afterRestore(preview, it) }, done = done)
+    }
+
+    /**
+     * Client thread: the pixels JourneyMap holds in memory of [regions] of [dimension], whose folders
+     * are in [dimensionFolder], by the file name each region is paired with. Regions it does not hold
+     * are left out.
+     */
+    private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>): Map<String, IntArray> {
+        val held = HashMap<String, IntArray>()
+        for ((name, region) in regions) {
+            val (rx, rz) = region
+            if (!JourneyMapFiles.held(dimensionFolder, rx, rz)) continue
+            val holder = JourneyMapFiles.heldDay(dimensionFolder, dimension, rx, rz) ?: continue
+            // A copy of the pixels, as JourneyMap keeps drawing into its own while the files are written.
+            JourneyMapFiles.pixelsOf(holder)?.let { held[name] = it.copyOf() }
+        }
+        return held
     }
 
     /** Client thread: JourneyMap told about the regions a restore put back; the note for the player, if any. */

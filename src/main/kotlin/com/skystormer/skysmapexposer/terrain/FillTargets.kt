@@ -98,6 +98,7 @@ interface FillTarget {
  * chunk you later load for real replaces ours as usual. Chunks carry a [MARKER] tag.
  */
 class BobbyTarget private constructor(
+    private val level: ClientLevel,
     private val manager: FakeChunkManager,
     private val storage: FakeChunkStorage,
     private val factory: PalettedContainerFactory,
@@ -122,7 +123,9 @@ class BobbyTarget private constructor(
         val now = System.currentTimeMillis()
         if (now - lastReload < 5_000L) return
         lastReload = now
-        Minecraft.getInstance().execute { manager.loadMissingChunksFromCache() }
+        // Only into the level this was made for: by the time the task runs, you may have left it
+        // or changed dimension, and its manager would load into a world that is gone.
+        Minecraft.getInstance().execute { if (Minecraft.getInstance().level === level) manager.loadMissingChunksFromCache() }
     }
 
     private fun tag(chunk: BuiltChunk): CompoundTag {
@@ -165,7 +168,7 @@ class BobbyTarget private constructor(
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
             val storage = manager.storage
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
-            return Result.success(BobbyTarget(manager, storage, factory))
+            return Result.success(BobbyTarget(level, manager, storage, factory))
         }
     }
 }
