@@ -47,6 +47,14 @@ class RegionJobEndTest {
     }
 
     @Test
+    fun `each kind of job has one name and one nothing-line for both maps`() {
+        assertEquals("Download from BlueMap", RegionJob.Kind.download().title)
+        assertEquals(nothing, RegionJob.Kind.download().nothing)
+        assertEquals("Adding Sky's map", RegionJob.Kind.adding("Sky").title)
+        assertEquals("Sky's map had nothing new there: your map already matches it", RegionJob.Kind.adding("Sky").nothing)
+    }
+
+    @Test
     fun `progress reads the same on both maps`() {
         assertEquals("Download from BlueMap: finding the regions…", RegionJob.progressLine("Download from BlueMap", true, 1, 0, ChunkCount()))
         assertEquals(

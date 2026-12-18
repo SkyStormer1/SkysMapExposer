@@ -99,15 +99,12 @@ object BlueMapDownload {
         val area: BlockArea?,
         /** Only chunks you have never mapped are written; the rest of your map is left as it is. */
         val unexploredOnly: Boolean,
-        /** "Download from BlueMap", or what else is being written, for the messages. */
-        title: String = Ui.text("skysmapexposer.download.download_from_bluemap"),
-        nothing: String = Ui.text("skysmapexposer.download.had_nothing_new_there", Ui.text("skysmapexposer.download.bluemap")),
+        kind: RegionJob.Kind = RegionJob.Kind.download(),
         capacity: Int = 2,
         /** Xaero's cave layer written into: the surface, except for a shared map read from a cave layer. */
         val layer: Int = MapLayers.SURFACE,
-        clears: Boolean = false,
         val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
-    ) : RegionJob<Pending>(title, dimensionId, capacity, layer, ".zip", nothing, session, clears) {
+    ) : RegionJob<Pending>(kind, dimensionId, capacity, layer, ".zip", session) {
         // Regions Xaero was slow to load, tried once more at the end.
         val later = ArrayDeque<Active>()
         /** Everything written, for the log. */
@@ -169,20 +166,14 @@ object BlueMapDownload {
      */
     fun startShared(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, from: String, unexploredOnly: Boolean): String =
         if (Minecraft.getInstance().hasSingleplayerServer()) SINGLE_PLAYER
-        else startLocal(
-            regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from),
-            Ui.text("skysmapexposer.download.had_nothing_new_there", Ui.text("skysmapexposer.download.map", from)),
-        ) ?: Ui.text("skysmapexposer.download.adding_players_map", from)
+        else startLocal(regions, dimensionId, layer, unexploredOnly, RegionJob.Kind.adding(from)) ?: Ui.text("skysmapexposer.download.adding_players_map", from)
 
     /**
      * Writes [regions], whose pixels come from this computer rather than BlueMap — a shared map,
-     * or [MapClear]'s nothing ([clears]) — into [dimensionId]'s cave [layer], which the world map
-     * has to be showing. Null once it has started, else why not.
+     * or [MapClear]'s nothing — into [dimensionId]'s cave [layer], which the world map has to be
+     * showing. Null once it has started, else why not.
      */
-    fun startLocal(
-        regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean,
-        title: String, nothing: String, clears: Boolean = false,
-    ): String? {
+    fun startLocal(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean, kind: RegionJob.Kind): String? {
         RegionJob.busy()?.let { return it }
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
@@ -190,7 +181,7 @@ object BlueMapDownload {
         if (shown.dimensionId != dimensionId) return Ui.text("skysmapexposer.download.that_map_switch_world", name, name)
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
-            title = title, nothing = nothing, capacity = Int.MAX_VALUE, layer = layer, clears = clears,
+            kind = kind, capacity = Int.MAX_VALUE, layer = layer,
         )
         for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
         started.total = regions.size
@@ -198,7 +189,7 @@ object BlueMapDownload {
         started.found = true
         MapBackup.forget()
         job = started.also { RegionJob.last = it }
-        Log.info("{} in the {} (cave layer {}): {} regions{}", title, name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
+        Log.info("{} in the {} (cave layer {}): {} regions{}", kind.title, name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
         return null
     }
 

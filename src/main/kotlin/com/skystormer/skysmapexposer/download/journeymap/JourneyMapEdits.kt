@@ -85,8 +85,8 @@ internal object JourneyMapEdits {
         val before: IntArray? = null, val native: IntArray? = null,
     )
 
-    private class Job(title: String, nothing: String, session: Session?, dimension: String, val folder: Path, val backups: Path, clears: Boolean) :
-        RegionJob<Edit>(title, dimension, QUEUE, MapLayers.SURFACE, ".png", nothing, session, clears) {
+    private class Job(kind: RegionJob.Kind, session: Session?, dimension: String, val folder: Path, val backups: Path) :
+        RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
         /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
         var cache: JourneyMapCacheWrites.Batch? = null
         /** Edits for regions JourneyMap held when their turn came, by region, and since when. */
@@ -119,10 +119,7 @@ internal object JourneyMapEdits {
         if (SeaFloor.hasCeiling(dimension) && session.view(mapId) != MapLayers.View.ROOF) {
             return Ui.text("skysmapexposer.edit.bluemaps_map_here_shows")
         }
-        val job = begin(
-            Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.had_nothing_new_there", Ui.text("skysmapexposer.download.bluemap")),
-            session, dimension, keepInCache = true,
-        ) ?: return busyOrMissing()
+        val job = begin(RegionJob.Kind.download(), session, dimension, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(dimension)
         val registries = Minecraft.getInstance().level!!.registryAccess()
         val blocks = area?.let(BlockArea::ofChunks)
@@ -292,10 +289,7 @@ internal object JourneyMapEdits {
         if (file.layer != MapLayers.SURFACE) {
             return Ui.text("skysmapexposer.edit.this_map_journeymaps_day", SharedTerrain.layerName(file.layer), name)
         }
-        val job = begin(
-            Ui.text("skysmapexposer.download.adding_map", file.from), Ui.text("skysmapexposer.download.had_nothing_new_there", Ui.text("skysmapexposer.download.map", file.from)),
-            null, file.dimensionId, keepInCache = true,
-        ) ?: return busyOrMissing()
+        val job = begin(RegionJob.Kind.adding(file.from), null, file.dimensionId, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { JourneyMapFiles.age(file.dimensionId, it) } else null
         job.findOff("SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
@@ -386,7 +380,7 @@ internal object JourneyMapEdits {
         }
         if (regions.isEmpty()) return rule.nothing
         Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
-        val job = begin(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, null, dimension, clears = true) ?: return busyOrMissing()
+        val job = begin(RegionJob.Kind.clearing(rule), null, dimension) ?: return busyOrMissing()
         job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return Ui.text("skysmapexposer.edit.clearing_started", rule.what)
     }
@@ -434,8 +428,8 @@ internal object JourneyMapEdits {
 
     // ---- running an edit ----
 
-    /** A job titled [title] that says [nothing] when it changed nothing; [session] for a download. Null while the map is busy ([RegionJob.busy]) or has no map folder. */
-    private fun begin(title: String, nothing: String, session: Session?, dimension: String, keepInCache: Boolean = false, clears: Boolean = false): Job? {
+    /** A job of [kind]; [session] for a download. Null while the map is busy ([RegionJob.busy]) or has no map folder. */
+    private fun begin(kind: RegionJob.Kind, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
         if (job != null || RegionJob.busy() != null) return null
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
         Minecraft.getInstance().player ?: return null
@@ -443,7 +437,7 @@ internal object JourneyMapEdits {
         Backups.forget()
         val label = Backups.label(Ui.dimensionName(dimension) ?: dimension, MapLayers.SURFACE)
         val backups = Backups.batchFolder(label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server())) ?: return null
-        val started = Job(title, nothing, session, dimension, folder, backups, clears)
+        val started = Job(kind, session, dimension, folder, backups)
         if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(backups))
         job = started.also { RegionJob.last = it }
         return started

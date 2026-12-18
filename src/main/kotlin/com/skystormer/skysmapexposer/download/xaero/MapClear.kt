@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.download.xaero
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.MapBorder
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
@@ -47,7 +48,7 @@ object MapClear {
         }
         if (plan.regions.isEmpty()) return rule.nothing
         val regions = plan.regions.map { (x, z) -> Triple(x, z) { Clearing(x, z, rule.clears) as XaeroWriter.Pixels? } }
-        BlueMapDownload.startLocal(regions, plan.dimensionId, plan.layer, false, Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true)?.let { return it }
+        BlueMapDownload.startLocal(regions, plan.dimensionId, plan.layer, false, RegionJob.Kind.clearing(rule))?.let { return it }
         return Ui.text("skysmapexposer.edit.clearing_started", rule.what)
     }
 

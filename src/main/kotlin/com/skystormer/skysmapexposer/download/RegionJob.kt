@@ -15,6 +15,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -39,8 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *  - how it is going is said above the hotbar ([tick]), and only one job writes at a time ([busy]).
  */
 open class RegionJob<T>(
-    /** "Download from BlueMap", "Adding X's map", "Clearing …": the same on every map, for the messages and the log. */
-    val title: String,
+    private val kind: Kind,
     val dimensionId: String,
     /** How many regions may wait for the client thread at once: a region's pixels take memory. */
     capacity: Int,
@@ -48,13 +48,26 @@ open class RegionJob<T>(
     layer: Int,
     /** The map's region files' extension, `.zip` or `.png`, for the undo history. */
     private val extension: String,
-    /** What it says at the end when it changed nothing. */
-    private val nothing: String,
     /** The server's BlueMap, for a download; null for a terrain file or a clear. */
     val session: Session? = null,
-    /** Whether it takes chunks off the map rather than writing them: counted as cleared. */
-    private val clears: Boolean = false,
 ) {
+    /**
+     * What kind of job it is, the same on every map: its [title], for the messages and the log; what
+     * it says at the end when it changed [nothing]; whether it [clears] chunks rather than writes them.
+     */
+    class Kind private constructor(val title: String, val nothing: String, val clears: Boolean = false) {
+        companion object {
+            fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"))
+            /** A terrain file [from] shared. */
+            fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from))
+            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true)
+            private fun writing(title: String, source: String) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source))
+        }
+    }
+
+    /** "Download from BlueMap", "Adding X's map", "Clearing …". */
+    val title: String get() = kind.title
+
     /** Where you were when it started, which the regions are ordered around. */
     val centreX: Int
     val centreZ: Int
@@ -349,7 +362,7 @@ open class RegionJob<T>(
         endedAt = System.currentTimeMillis()
         measureWrites()
         failed = error != null
-        val line = endLine(title, took(), changed, regionsChanged, clears, cancelled, error, nothing) + downloadQualityNote
+        val line = endLine(title, took(), changed, regionsChanged, kind.clears, cancelled, error, kind.nothing) + downloadQualityNote
         endLine = line
         Log.info(
             "{} {} in {}: {} chunks new, {} updated, {} cleared, in {} regions; {} regions skipped{}{}{}",
