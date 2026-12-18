@@ -57,7 +57,7 @@ internal object JourneyMapPins {
             previous != null && dimension == previous.dimension && pins === previous.pins && outlines === previous.outlines
     }
 
-    private data class PlayerStyle(val minimapPlayers: Config.MinimapPlayers, val worldScale: Float, val minimapScale: Float)
+    private data class PlayerStyle(val minimapPlayers: Config.MinimapPlayers, val worldScale: Float, val minimapScale: Float, val goneTo: java.util.UUID?)
 
     private var lastWorld: Input? = null
     private var lastMinimap: Input? = null
@@ -68,7 +68,7 @@ internal object JourneyMapPins {
         val world = Input(worldDimension, MapPins.pinsFor(worldDimension), MapPins.outlinesFor(worldDimension))
         val minimap = if (minimapDimension == worldDimension) world
         else Input(minimapDimension, MapPins.pinsFor(minimapDimension), MapPins.outlinesFor(minimapDimension))
-        val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale)
+        val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
         if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || playerStyle != lastPlayerStyle) {
             val wanted = HashSet<String>()
             update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
@@ -83,6 +83,7 @@ internal object JourneyMapPins {
         }
         movePlayers()
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
+        if (MapPins.goneTo != null && shown.keys.any { it.startsWith(RING_KIND) }) paintRing()
     }
 
     /**
@@ -177,6 +178,25 @@ internal object JourneyMapPins {
         overlay.setTitle(player.label)
         overlay.setLabel(if (LockedPlayers.isLocked(player.uuid)) player.label else "")
         overlay.textProperties.setOffsetY((size / 2).toInt() + LABEL_GAP)
+        if (show(api, overlay)) shown[key] = Shown(overlay, player)
+        if (ui == Context.UI.Fullscreen && player.uuid == MapPins.goneTo) ring(api, wanted, dimensionId, dimension, player, size)
+    }
+
+    /**
+     * The Go to outline round [player]'s head ([MapPins.goneTo]), as on Xaero's map: a ring just
+     * outside a head [size] across, under it, following them as the head does ([movePlayers]).
+     */
+    private fun ring(api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player, size: Double) {
+        val key = "$RING_KIND$dimensionId|${player.uuid}"
+        wanted.add(key)
+        val across = size * RING / (RING - 2 * RING_EDGE)
+        val image = MapImage(ringTexture, RING, RING).setDisplayWidth(across).setDisplayHeight(across).centerAnchors()
+        val overlay = shown[key]?.overlay as? MarkerOverlay ?: MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(player), image).also {
+            it.setDimension(dimension)
+            it.setDisplayOrder(PLAYER_ORDER - 1)
+            it.setActiveUIs(Context.UI.Fullscreen)
+        }
+        overlay.setIcon(image)
         if (show(api, overlay)) shown[key] = Shown(overlay, player)
     }
 
@@ -290,6 +310,32 @@ internal object JourneyMapPins {
         return MapImage(location, width, height)
     }
 
+    /** The Go to ring's picture: a dark edge, then the rainbow ([PinDrawing.rainbow]), see-through inside. Painted again each tick, so it flows. */
+    private val ring: DynamicTexture by lazy {
+        DynamicTexture({ "skysmapexposer go to ring" }, NativeImage(RING, RING, true)).also {
+            Minecraft.getInstance().textureManager.register(RING_ID, it)
+        }
+    }
+
+    private val ringTexture: Identifier get() = ring.let { RING_ID }
+
+    private fun paintRing() {
+        val image = ring.pixels
+        val last = RING - 1f
+        for (y in 0 until RING) for (x in 0 until RING) {
+            val edge = minOf(x, y, RING - 1 - x, RING - 1 - y)
+            // Clockwise from the top-left corner, a quarter of the way round the colours a side, as on Xaero's map.
+            val around = when (edge) {
+                y -> x / last
+                RING - 1 - x -> 1 + y / last
+                RING - 1 - y -> 2 + (last - x) / last
+                else -> 3 + (last - y) / last
+            } / 4f
+            image.setPixel(x, y, if (edge == 0) 0xFF000000.toInt() else if (edge < RING_EDGE) PinDrawing.rainbow(around) else 0)
+        }
+        ring.upload()
+    }
+
     /** A square with a dark edge, tinted [colour]: what Xaero's map draws for a pin with no picture. */
     private fun dot(colour: Int): MapImage = MapImage(dotTexture, DOT, DOT).setColor(colour)
 
@@ -325,6 +371,11 @@ internal object JourneyMapPins {
     private val BOTH = arrayOf(Context.UI.Fullscreen, Context.UI.Minimap)
 
     private const val DOT = 8
+    /** The Go to ring's picture, pixels a side, and its edge and colour band together, so its hole is [RING] - 2 × [RING_EDGE]. */
+    private const val RING = 22
+    private const val RING_EDGE = 3
+    private const val RING_KIND = "ring|"
+    private val RING_ID: Identifier = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_go_to_ring")
     private const val MARKER_SIZE = 16.0
     private const val HEAD_SIZE = 16.0
     /** Moved less than this since the last tick (blocks): not drawn again. */

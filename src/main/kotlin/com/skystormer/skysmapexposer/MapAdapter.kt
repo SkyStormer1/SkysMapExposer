@@ -63,7 +63,7 @@ interface MapAdapter {
 
     /**
      * Shows [x], [z] of [dimension] on the full-screen map, opening it over [from] if needed; zoomed
-     * in to [GO_TO_ZOOM]; Xaero's also outlines [player]'s head ([com.skystormer.skysmapexposer.pins.MapPins.goneTo]). False if it can't.
+     * in to [GO_TO_ZOOM], with [player]'s head outlined ([com.skystormer.skysmapexposer.pins.MapPins.goneTo]). False if it can't.
      */
     fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean
 

@@ -95,7 +95,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Share waypoints… opens the picker on both maps, even with no waypoints where you are (it goes on to the other dimensions), and is greyed out on Xaero's map, left out on JourneyMap's, while a share is sending.
 - Lock on works on Xaero's map without a BlueMap server, for Sky's Map Sync's players, as on JourneyMap.
 - Save as waypoint and Set temporary waypoint on a marker save into the marker's own dimension from anywhere, on both maps; Xaero's no longer asks you to go there first.
-- Go to on JourneyMap zooms in as on Xaero's map.
+- Go to from the player list on JourneyMap zooms in and outlines the player's head in a moving rainbow, as on Xaero's map.
 
 ## 1.10.0
 

@@ -235,8 +235,10 @@ object JourneyMapAdapter : MapAdapter {
         return MapLayers.blueMapLayer(shown, { SeaFloor.hasCeiling(dimension) }) { session.view(map) } != null
     }
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
-        JourneyMapMenus.goTo(dimension, x, z, from)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean {
+        MapPins.goneTo = player
+        return JourneyMapMenus.goTo(dimension, x, z, from)
+    }
 
     override fun fullMapOpen(screen: Screen?): Boolean = screen is journeymap.client.ui.fullscreen.Fullscreen
 

@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMenu
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.OtherDimensionCoords
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
@@ -93,8 +94,8 @@ internal object JourneyMapMenus {
     }
 
     /**
-     * Client thread, every tick: once you leave the map, it goes back to your own dimension, as
-     * Xaero's does. The player list, JourneyMap's right-click menu and its other screens opened from
+     * Client thread, every tick: once you leave the map, it goes back to your own dimension and drops
+     * the Go to outline, as Xaero's does. The player list, JourneyMap's right-click menu and its other screens opened from
      * the map (the waypoint editor) close the map for a moment and count as still on it.
      */
     fun tick(client: Minecraft) {
@@ -104,12 +105,15 @@ internal object JourneyMapMenus {
             backTo = null
             Ui.open(screen)
         }
-        if (JourneyMapDimension.chosen == null) return
+        if (JourneyMapDimension.chosen == null && MapPins.goneTo == null) return
         val screen = client.gui.screen()
         // JourneyMap's own screens opened from the map (its waypoint editor, pickers) count as on it.
         val onTheMap = screen != null && (screen is Fullscreen || screen is PlayerListScreen || screen is FullScreenPopupMenu ||
             screen.javaClass.name.startsWith("journeymap.client.ui."))
-        if (!onTheMap && pending == null) {
+        if (onTheMap || pending != null) return
+        // The Go to outline is for this look at the map, as on Xaero's.
+        MapPins.goneTo = null
+        if (JourneyMapDimension.chosen != null) {
             JourneyMapDimension.forget()
             // Coming back to your own dimension goes to you, as on Xaero's map.
             JourneyMapDimension.backToYou = true
