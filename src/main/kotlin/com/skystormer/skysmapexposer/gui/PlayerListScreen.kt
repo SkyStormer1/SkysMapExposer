@@ -122,7 +122,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /**
      * Asks BlueMap again while the list is open, so people move and join without reopening it.
-     * BlueMap is only read every couple of seconds anyway, so once a second is often enough.
+     * Once a second, as often as BlueMap is asked ([com.skystormer.skysmapexposer.pins.PlayerMotion.BLUEMAP_EVERY_MS]).
      */
     override fun tick() {
         super.tick()

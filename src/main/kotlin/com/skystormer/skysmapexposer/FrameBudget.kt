@@ -31,9 +31,9 @@ class FrameBudget(
     fun mask(): Boolean = (masks < maxMasks && (masks == 0 || inTime())).also { if (it) masks++ }
 
     companion object {
-        /** The world map; JourneyMap's terrain gathers its squares within as long each tick. */
+        /** The full-screen map, on both maps: Xaero's each frame, JourneyMap's terrain gathering its squares each tick. */
         const val WORLD_MAP_SLICE_NS = 4_000_000L
-        /** The minimap is drawn all through play, so it gets less. */
+        /** The minimap, on both maps, is drawn all through play, so it gets less. */
         const val MINIMAP_SLICE_NS = 1_000_000L
     }
 }

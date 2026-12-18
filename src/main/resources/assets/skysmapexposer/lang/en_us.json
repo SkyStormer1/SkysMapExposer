@@ -451,6 +451,7 @@
   "skysmapexposer.chat.hook_error": "§7Sky's Map Exposer: the %s hit an error and is off until you rejoin. The log says why.",
   "skysmapexposer.hook.world_map": "world map overlay",
   "skysmapexposer.hook.minimap": "minimap overlay",
+  "skysmapexposer.hook.journeymap": "JourneyMap overlay",
   "skysmapexposer.hook.other_dimension": "other dimension's coordinates",
   "skysmapexposer.chat.drawn_step_coarser_fit": "drawn %s step(s) coarser to fit",
   "skysmapexposer.chat.budget_halved_java_memory": "budget halved: Java memory is low",

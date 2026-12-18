@@ -10,7 +10,7 @@ import java.util.UUID
  *
  * - **Near you**, while the game has the player loaded in the dimension shown, from the game's own
  *   position for them, smoothed between ticks: the same place, as fast, as the minimap's radar.
- * - **Further away**, from the positions BlueMap or Map Sync report every couple of seconds, kept
+ * - **Further away**, from the positions BlueMap ([BLUEMAP_EVERY_MS]) or Map Sync report, kept
  *   moving the way they were going between reports ([HeadTrack]).
  *
  * Each player has a track per dimension shown, so changing dimension starts afresh rather than
@@ -83,8 +83,10 @@ object PlayerMotion {
     /** Asked again within this long with the same report and partial tick: the same frame. */
     private const val SAME_FRAME_NS = 2_000_000L
     private const val PRUNE_EVERY_NS = 60_000_000_000L
-    /** Until learned, a guess: BlueMap's players are read every 2 s ([Markers.PLAYER_REFRESH_MS]). */
-    private const val BLUEMAP_LAG_S = 1.0
+    /** How often BlueMap is asked for its players while something shows them ([Markers.players]), as its own web map asks. */
+    const val BLUEMAP_EVERY_MS = 1_000L
+    /** Until learned, a guess: about one asking ([BLUEMAP_EVERY_MS]), as BlueMap's list is already a little old when it is read. */
+    private const val BLUEMAP_LAG_S = BLUEMAP_EVERY_MS / 1000.0
     /** Map Sync's positions come through its room as they are sent. */
     private const val MAP_SYNC_LAG_S = 0.5
 }

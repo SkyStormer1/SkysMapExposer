@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.pins.HeadTrack
+import com.skystormer.skysmapexposer.pins.PlayerMotion
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -18,7 +19,8 @@ class HeadTrackTest {
         val path: (Double) -> DoubleArray,
         val loaded: (Double) -> Boolean,
         val lag: Double = 1.0,
-        val gap: Double = 2.0,
+        /** As often as BlueMap is asked. */
+        val gap: Double = PlayerMotion.BLUEMAP_EVERY_MS / 1000.0,
         val learned: HeadTrack.Lag = HeadTrack.Lag(1.0),
     ) {
         val drawn = ArrayList<Pair<Double, DoubleArray>>()
@@ -70,11 +72,11 @@ class HeadTrackTest {
 
     @Test
     fun aHeadOvershootsAStopByNoMoreThanOneReportsWorth() {
-        // Stops at 7 s. Heard of 1 s late, and reports come 2 s apart: at most 3 s of running too far.
+        // Stops at 7 s. Heard of 1 s late, and reports come 1 s apart: at most 2 s of running too far.
         val run = Run(path = { t -> doubleArrayOf(5.6 * minOf(t, 7.0), 64.0, 0.0) }, loaded = { false })
         run.go(until = 14.0)
         val furthest = run.drawn.maxOf { it.second[0] }
-        assertTrue(furthest <= 5.6 * 7.0 + 5.6 * 3.0 + 0.1, "ran on to $furthest")
+        assertTrue(furthest <= 5.6 * 7.0 + 5.6 * 2.0 + 0.1, "ran on to $furthest")
     }
 
     @Test

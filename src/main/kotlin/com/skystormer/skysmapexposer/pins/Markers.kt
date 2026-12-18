@@ -100,14 +100,15 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     }
 
     /**
-     * The players in [map]'s dimension, as BlueMap last reported them. Asked for every second, as
-     * BlueMap's own web map does, and only while something is showing them: a far head guesses
-     * ahead only until the next answer, so a player who stops is overrun by half as much. Client thread.
+     * The players in [map]'s dimension, as BlueMap last reported them. Asked for every second
+     * ([PlayerMotion.BLUEMAP_EVERY_MS]), as BlueMap's own web map does, and only while something is
+     * showing them ([MapPins.pinsFor]): a far head guesses ahead only until the next answer, so a
+     * player who stops is overrun by less. Client thread.
      */
     fun players(map: String): List<Player> {
         val now = System.currentTimeMillis()
         val asked = playersAskedAt[map]
-        if ((asked == null || now - asked > PLAYER_REFRESH_MS) && playerRequests.add(map)) {
+        if ((asked == null || now - asked > PlayerMotion.BLUEMAP_EVERY_MS) && playerRequests.add(map)) {
             playersAskedAt[map] = now
             workers.execute {
                 try {
@@ -148,7 +149,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
             }?.distinctBy(Player::uuid)?.toList().orEmpty()
             playersByMap[map] = PlayerSnapshot(players)
         } catch (e: Exception) {
-            // Asked every couple of seconds, so said once per map; the last players known stay. Not on
+            // Asked every second, so said once per map; the last players known stay. Not on
             // leaving, when the session's threads are stopped part way through a reply.
             if (!closed && warned.add("players:$map")) Log.warn("Could not read BlueMap's players for {}: {}", map, e.toString())
         }
@@ -326,7 +327,6 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     }
 
     private companion object {
-        const val PLAYER_REFRESH_MS = 1_000L
         const val PLAYER_EXPIRY_NS = 10_000_000_000L
         const val HEAD_RETRY_MS = 60_000L
         const val STEVE = "assets/steve.png"

@@ -10,8 +10,11 @@ import net.minecraft.network.chat.Component
  */
 object HookErrors {
 
+    /** Xaero's world map and minimap. */
     const val WORLD_MAP = "world map overlay"
     const val MINIMAP = "minimap overlay"
+    /** JourneyMap's maps, kept apart from Xaero's: with both map mods installed, an error in one's drawing leaves the other's on. */
+    const val JOURNEYMAP = "JourneyMap overlay"
     const val OTHER_DIMENSION = "other dimension's coordinates"
 
     private val off = LinkedHashSet<String>()
@@ -45,6 +48,7 @@ object HookErrors {
     private fun label(feature: String): String = when (feature) {
         WORLD_MAP -> Ui.text("skysmapexposer.hook.world_map")
         MINIMAP -> Ui.text("skysmapexposer.hook.minimap")
+        JOURNEYMAP -> Ui.text("skysmapexposer.hook.journeymap")
         OTHER_DIMENSION -> Ui.text("skysmapexposer.hook.other_dimension")
         else -> feature
     }

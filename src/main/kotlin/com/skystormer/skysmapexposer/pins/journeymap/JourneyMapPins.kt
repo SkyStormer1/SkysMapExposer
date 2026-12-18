@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.pins.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.pins.PlayerMotion
 import com.skystormer.skysmapexposer.levelKey
@@ -63,11 +64,18 @@ internal object JourneyMapPins {
     private var lastMinimap: Input? = null
     private var lastPlayerStyle: PlayerStyle? = null
 
-    /** Client thread, every tick: brings the overlays up to date with whatever changed. */
+    /**
+     * Client thread, every tick: brings the overlays up to date with whatever changed. Players only
+     * for a map that shows them now ([MapPins.pinsFor]): the full-screen map while you are on it, the
+     * minimap while it is up with heads on.
+     */
     fun tick(api: IClientAPI, worldDimension: String?, minimapDimension: String) {
-        val world = Input(worldDimension, MapPins.pinsFor(worldDimension), MapPins.outlinesFor(worldDimension))
-        val minimap = if (minimapDimension == worldDimension) world
-        else Input(minimapDimension, MapPins.pinsFor(minimapDimension), MapPins.outlinesFor(minimapDimension))
+        val mapHeads = JourneyMapMenus.onTheMap(Minecraft.getInstance().gui.screen())
+        val minimapHeads = Config.minimapPlayers == Config.MinimapPlayers.ALWAYS && api.getUIState(Context.UI.Minimap)?.active == true
+        val same = minimapDimension == worldDimension
+        val world = Input(worldDimension, MapPins.pinsFor(worldDimension, mapHeads || same && minimapHeads), MapPins.outlinesFor(worldDimension))
+        val minimap = if (same) world
+        else Input(minimapDimension, MapPins.pinsFor(minimapDimension, minimapHeads), MapPins.outlinesFor(minimapDimension))
         val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
         if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || playerStyle != lastPlayerStyle) {
             val wanted = HashSet<String>()

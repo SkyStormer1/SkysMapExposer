@@ -32,28 +32,31 @@ object MapPins {
     fun drawsPlayer(dimension: String?, minimap: Boolean, uuid: UUID): Boolean {
         if (!Config.showPlayers || minimap && Config.minimapPlayers != Config.MinimapPlayers.ALWAYS) return false
         pinsFor(dimension)
-        return byDimension[dimension ?: return false]?.playerIds?.contains(uuid) == true
+        return byDimension[(dimension ?: return false) to true]?.playerIds?.contains(uuid) == true
     }
 
     /**
-     * The markers and players BlueMap has for [dimension], in that dimension's own coordinates.
+     * The markers and players BlueMap has for [dimension], in that dimension's own coordinates;
+     * the players only [withPlayers]. BlueMap is asked for them every second meanwhile, so a map
+     * asks for them only while it shows them: the full-screen map open, a minimap showing heads.
      *
      * Asked for every frame, so the list is kept and only rebuilt when what it is made from
      * changes. Markers and players are each replaced by a new list when read again, so comparing
      * them by identity is enough; another dimension or a switch turned off gives another list or none.
      */
-    fun pinsFor(dimension: String?): List<Markers.Pin> {
+    fun pinsFor(dimension: String?, withPlayers: Boolean = true): List<Markers.Pin> {
         if (dimension == null) return emptyList()
         val session = Session.current
         // Pings need no BlueMap, so a server without one still gets them.
         val map = session?.server?.markersFor(dimension)
         val snapshot = if (map != null && Config.showMarkers) session.markers.of(map) else null
         // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
-        val players = if (!Config.showPlayers) null
+        val players = if (!Config.showPlayers || !withPlayers) null
             else MapSyncPlayers.orBlueMap(session, dimension).takeIf { it.isNotEmpty() }
         val pings = PlayerPings.pinsIn(dimension)
         val me = Minecraft.getInstance().player?.uuid
-        val previous = byDimension[dimension]
+        val key = dimension to withPlayers
+        val previous = byDimension[key]
         if (previous != null && snapshot === previous.snapshot && players === previous.players &&
             pings === previous.pings && me == previous.me
         ) return previous.pins
@@ -62,7 +65,7 @@ object MapPins {
         players?.filterTo(built) { it.uuid != me }
         built.addAll(pings)
         val playerIds = built.mapNotNullTo(HashSet()) { (it as? Markers.Player)?.uuid }
-        byDimension[dimension] = CachedPins(snapshot, players, pings, me, built, playerIds)
+        byDimension[key] = CachedPins(snapshot, players, pings, me, built, playerIds)
         return built
     }
 
@@ -75,7 +78,8 @@ object MapPins {
         val playerIds: Set<UUID>,
     )
 
-    private val byDimension = HashMap<String, CachedPins>()
+    /** By dimension, and whether with players: a map without them does not undo the one with them each frame. */
+    private val byDimension = HashMap<Pair<String, Boolean>, CachedPins>()
 
     fun forget() {
         byDimension.clear()

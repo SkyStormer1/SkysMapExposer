@@ -7,7 +7,7 @@ import kotlin.math.sqrt
  * Where one player's head is drawn, over time, from two kinds of position ([PlayerMotion] feeds it):
  *
  * - **Live**, while the game has the player loaded: drawn there, as the game has them.
- * - **Reported**, by BlueMap or Sky's Map Sync, every couple of seconds and already a little old
+ * - **Reported**, by BlueMap or Sky's Map Sync, about every second and already a little old
  *   when they come ([Lag]). Each is dated by that lag, and one older than what is already known
  *   (the game's last position for them, just after they leave your range) is not used, so the
  *   head never slides back. Between reports the head keeps going the way the last two put it, for
@@ -252,7 +252,8 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
         const val MAX_SPEED = 80.0
         private const val MIN_GAP_S = 0.2
         private const val MAX_GAP_S = 10.0
-        private const val FIRST_GAP_S = 2.0
+        /** Until learned from the reports, the gap BlueMap's are asked at. */
+        private const val FIRST_GAP_S = PlayerMotion.BLUEMAP_EVERY_MS / 1000.0
         private const val GAP_WEIGHT = 0.3
         private const val HORIZON_GAPS = 1.0
         private const val MIN_HORIZON_S = 0.5

@@ -83,19 +83,15 @@ internal object JourneyMapMinimap {
      * While JourneyMap draws a map into its own picture, just before its grid ([beforeGrid]) or, with
      * no grid, its outlines: the terrain and then the biome tint of [renderer]'s dimension, each
      * block's pixel taken from JourneyMap's grid and moved by [xOffset], [yOffset], with [pose].
-     * An error switches that map's pictures off until you rejoin and is told once ([HookErrors]),
-     * as on Xaero's maps. Render thread.
+     * An error, reading which map it is included, switches JourneyMap's pictures off until you
+     * rejoin and is told once ([HookErrors]), as on Xaero's maps. Render thread.
      */
     @JvmStatic
     fun draw(graphics: GuiGraphicsExtractor, pose: Matrix3x2fStack, xOffset: Double, yOffset: Double, renderer: Renderer, beforeGrid: Boolean) {
         if (beforeGrid) drawnUnderGrid.add(renderer) else if (drawnUnderGrid.remove(renderer)) return
-        val ui = renderer.context
-        val feature = when (ui) {
-            Context.UI.Minimap -> HookErrors.MINIMAP
-            Context.UI.Fullscreen -> HookErrors.WORLD_MAP
-            else -> return
-        }
-        HookErrors.guard(feature) {
+        HookErrors.guard(HookErrors.JOURNEYMAP) {
+            val ui = renderer.context
+            if (ui != Context.UI.Minimap && ui != Context.UI.Fullscreen) return
             renderers[ui] = renderer
             if (ui == Context.UI.Minimap) measure(renderer)
             val dimension = renderer.uiState?.dimension?.identifier()?.toString() ?: return

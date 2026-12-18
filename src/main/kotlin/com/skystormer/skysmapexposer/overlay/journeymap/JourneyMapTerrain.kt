@@ -225,7 +225,9 @@ internal object JourneyMapTerrain {
         val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), target.wantsSeaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
             centreX, centreZ, refresh, Config.preferBlueMapTerrain)
 
-        // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames.
+        // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames; the
+        // minimap, up all through play, gets the smaller slice, as Xaero's does.
+        val slice = if (fullscreen) FrameBudget.WORLD_MAP_SLICE_NS else FrameBudget.MINIMAP_SLICE_NS
         val started = System.nanoTime()
         var waiting = 0
         for (square in wanted) {
@@ -243,7 +245,7 @@ internal object JourneyMapTerrain {
                 if (!held.complete) waiting++
                 continue
             }
-            if (System.nanoTime() - started > FrameBudget.WORLD_MAP_SLICE_NS) { waiting++; continue }
+            if (System.nanoTime() - started > slice) { waiting++; continue }
             decide(square, held ?: State().also { squares[square] = it }, pass, folder, nearYou)
             if (squares[square]?.complete != true) waiting++
         }

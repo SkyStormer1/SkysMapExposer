@@ -106,11 +106,7 @@ internal object JourneyMapMenus {
             Ui.open(screen)
         }
         if (JourneyMapDimension.chosen == null && MapPins.goneTo == null) return
-        val screen = client.gui.screen()
-        // JourneyMap's own screens opened from the map (its waypoint editor, pickers) count as on it.
-        val onTheMap = screen != null && (screen is Fullscreen || screen is PlayerListScreen || screen is FullScreenPopupMenu ||
-            screen.javaClass.name.startsWith("journeymap.client.ui."))
-        if (onTheMap || pending != null) return
+        if (onTheMap(client.gui.screen()) || pending != null) return
         // The Go to outline is for this look at the map, as on Xaero's.
         MapPins.goneTo = null
         if (JourneyMapDimension.chosen != null) {
@@ -119,6 +115,12 @@ internal object JourneyMapMenus {
             JourneyMapDimension.backToYou = true
         }
     }
+
+    /**
+     * Whether [screen] counts as on the full-screen map: the map itself, the player list, and
+     * JourneyMap's own screens opened from it (its right-click menu, waypoint editor, pickers).
+     */
+    fun onTheMap(screen: Screen?): Boolean = screen is PlayerListScreen || screen?.javaClass?.name?.startsWith("journeymap.client.ui.") == true
 
     /** Right-click on a waypoint: Share, for that one waypoint, to a player picked next, as from Share waypoints. */
     private fun waypointMenu(event: PopupMenuEvent.WaypointPopupMenuEvent) {

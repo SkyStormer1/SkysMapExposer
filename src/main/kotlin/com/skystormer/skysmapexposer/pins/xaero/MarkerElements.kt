@@ -58,9 +58,9 @@ object MarkerElements {
     /**
      * The pins for the dimension Xaero's world map is showing, or none. The minimap uses these too:
      * Xaero draws its minimap terrain from the same `currentDimension`, so the pins follow it
-     * rather than the dimension you happen to be standing in.
+     * rather than the dimension you happen to be standing in. Players only [withPlayers] ([MapPins.pinsFor]).
      */
-    fun pinsForWorldMap(): List<Markers.Pin> = MapPins.pinsFor(worldMapDimension())
+    fun pinsForWorldMap(withPlayers: Boolean = true): List<Markers.Pin> = MapPins.pinsFor(worldMapDimension(), withPlayers)
 
     /** Coordinate [axis] (0 x, 1 y, 2 z) to draw [pin] at: a player where [PlayerMotion] puts them, anything else where it is. */
     fun at(pin: Markers.Pin, partialTicks: Float, axis: Int): Double =
