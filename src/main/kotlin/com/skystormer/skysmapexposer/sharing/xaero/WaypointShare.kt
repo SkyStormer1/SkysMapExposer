@@ -5,8 +5,8 @@ import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import net.minecraft.client.resources.language.I18n
@@ -63,32 +63,25 @@ object WaypointShare {
 
     /**
      * Adds [waypoints] from [from] to the selected set of [dimensionId]'s waypoints, leaving out
-     * any you already have (same name and place). Returns what to tell the player.
+     * any you already have ([WaypointRules.addMissing]).
      */
-    fun add(dimensionId: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded {
-        if (!Waypoints.available()) return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.adding_waypoints_needs_xaeros"))
-        val session = BuiltInHudModules.MINIMAP.currentSession ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running"))
-        val name = Ui.dimensionName(dimensionId) ?: dimensionId
-        val target = levelKey(dimensionId)
-        val world = Waypoints.worldFor(target) ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_waypoints_go_there", name))
-        val set = world.currentWaypointSet ?: return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_set_for", name))
-        var added = 0
-        for (w in waypoints) {
-            if (set.waypoints.any { it.x == w.x && it.z == w.z && it.getName() == w.name }) continue
-            // Xaero's colours by number: one past the end would break its waypoint screens.
-            val colour = w.color.coerceIn(0, WaypointColor.values().lastIndex)
-            val waypoint = Waypoint(w.x, w.y, w.z, w.name, w.initials.ifEmpty { w.name.take(1).uppercase() }, WaypointColor.values()[colour])
-            waypoint.isYIncluded = w.yIncluded
-            set.add(waypoint)
-            added++
+    fun add(dimensionId: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
+        Waypoints.inWorld(dimensionId, { MapAdapter.WaypointsAdded(it) }) { session, world ->
+            val name = Ui.dimensionName(dimensionId) ?: dimensionId
+            val set = world.currentWaypointSet ?: return@inWorld MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.minimap_no_set_for", name))
+            WaypointRules.addMissing(
+                from, waypoints, Ui.text("skysmapexposer.waypoint.into_set", name, setName(set.name)),
+                has = { w -> set.waypoints.any { it.x == w.x && it.z == w.z && it.getName() == w.name } },
+                add = { w ->
+                    // Xaero's colours by number: one past the end would break its waypoint screens.
+                    val colour = w.color.coerceIn(0, WaypointColor.values().lastIndex)
+                    val waypoint = Waypoint(w.x, w.y, w.z, w.name, w.initials.ifEmpty { w.name.take(1).uppercase() }, WaypointColor.values()[colour])
+                    waypoint.isYIncluded = w.yIncluded
+                    set.add(waypoint)
+                },
+            ) {
+                session.worldManagerIO.saveWorld(world)
+                SupportMods.xaeroMinimap?.requestWaypointsRefresh()
+            }
         }
-        if (added == 0) return MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.xaero.you_already_have_all", waypoints.size, from), 0)
-        session.worldManagerIO.saveWorld(world)
-        SupportMods.xaeroMinimap?.requestWaypointsRefresh()
-        Log.info("Added {} waypoints from {} to the {} (set {})", added, from, dimensionId, set.name)
-        val skipped = waypoints.size - added
-        val said = Ui.text("skysmapexposer.xaero.added_waypoints_set", added, from, name, setName(set.name)) +
-            if (skipped > 0) Ui.text("skysmapexposer.xaero.you_already_had", skipped) else ""
-        return MapAdapter.WaypointsAdded(said, added)
-    }
 }

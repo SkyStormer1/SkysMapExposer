@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.waypoints
 
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -94,6 +96,43 @@ object WaypointRules {
     /** [counterpart], written as the waypoint will have it. */
     fun counterpartCoordinates(x: Int, z: Int, dimension: String): String =
         counterpart(x, z, dimension).let { (cx, cy, cz) -> if (cy == null) "$cx, $cz" else "$cx, $cy, $cz" }
+
+    /** What [action] answers; if it fails, it is logged and the answer says it could not [what] ("save Spawn"). */
+    inline fun attempt(what: String, action: () -> String): String = try {
+        action()
+    } catch (e: Throwable) {
+        Log.error("Could not $what", e)
+        Ui.text("skysmapexposer.waypoint.could_not", what, e.message ?: e.javaClass.simpleName)
+    }
+
+    /**
+     * Adds [waypoints] from [from], leaving out those [has] says you already have (same name and
+     * place), each through [add]; then, if any went in, [save]s. [into] says where they went.
+     */
+    fun addMissing(
+        from: String, waypoints: List<ShareFormat.SharedWaypoint>, into: String,
+        has: (ShareFormat.SharedWaypoint) -> Boolean, add: (ShareFormat.SharedWaypoint) -> Unit, save: () -> Unit = {},
+    ): MapAdapter.WaypointsAdded {
+        var count: Int? = null
+        val said = attempt(Ui.text("skysmapexposer.waypoint.add_waypoints", from)) {
+            var added = 0
+            for (w in waypoints) {
+                if (has(w)) continue
+                add(w)
+                added++
+            }
+            if (added > 0) {
+                save()
+                Log.info("Added {} of {}'s waypoints to the {}", added, from, into)
+            }
+            count = added
+            val skipped = waypoints.size - added
+            if (added == 0) Ui.text("skysmapexposer.waypoint.you_already_have_all", waypoints.size, from)
+            else Ui.text("skysmapexposer.waypoint.added_waypoints", added, from, into) +
+                if (skipped > 0) Ui.text("skysmapexposer.waypoint.you_already_had", skipped) else ""
+        }
+        return MapAdapter.WaypointsAdded(said, count)
+    }
 
     /** What a counterpart waypoint for this block would be, for the menu's tooltip. */
     fun counterpartTip(x: Int, z: Int, dimension: String): String =

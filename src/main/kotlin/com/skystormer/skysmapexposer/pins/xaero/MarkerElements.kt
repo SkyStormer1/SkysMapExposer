@@ -1,11 +1,9 @@
 package com.skystormer.skysmapexposer.pins.xaero
 
-import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
 import com.skystormer.skysmapexposer.xaero.MapMenus
-import com.skystormer.skysmapexposer.xaero.MapView
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
@@ -13,11 +11,8 @@ import com.skystormer.skysmapexposer.pins.PlayerMotion
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
-import net.fabricmc.loader.api.FabricLoader
-import com.skystormer.skysmapexposer.gui.ShareScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
-import net.minecraft.util.Util
 import xaero.lib.client.graphics.XaeroBufferProvider
 import xaero.lib.client.gui.widget.Tooltip
 import xaero.map.WorldMapSession
@@ -32,8 +27,6 @@ import xaero.map.graphics.renderer.multitexture.MultiTextureRenderTypeRenderer
 import xaero.map.graphics.renderer.multitexture.MultiTextureRenderTypeRendererProvider
 import xaero.map.gui.IRightClickableElement
 import xaero.map.gui.dropdown.rightclick.RightClickOption
-import java.awt.Color
-import kotlin.math.floor
 
 /**
  * BlueMap's markers and players as pins on Xaero's world map, through Xaero's own element system —
@@ -140,69 +133,10 @@ object MarkerElements {
             options.add(object : RightClickOption(pin.label, 0, target) {
                 override fun onAction(screen: net.minecraft.client.gui.screens.Screen) {}
             })
-            if (pin is Markers.Player) {
-                val locks = Session.current?.locks
-                val locked = locks?.isLocked(pin.uuid) == true
-                options.add(
-                    MapMenus.option(if (locked) Ui.text("skysmapexposer.xaero.unlock", pin.label) else Ui.text("skysmapexposer.xaero.lock_on", pin.label), options.size, target) {
-                        LockedPlayers.toggle(pin)
-                    }.setActive(locks != null)
-                )
-                val trusted = PlayerPings.isTrusted(pin.uuid)
-                options.add(
-                    MapMenus.option(if (trusted) Ui.text("skysmapexposer.xaero.stop_trusting") else Ui.text("skysmapexposer.xaero.trust_for_pings"), options.size, target) {
-                        PlayerPings.setTrusted(pin.uuid, !trusted)
-                    }
-                )
-                if (trusted) {
-                    val pinged = PlayerPings.isPingedTo(pin.uuid)
-                    options.add(
-                        MapMenus.option(if (pinged) Ui.text("skysmapexposer.xaero.stop_sending_pings") else Ui.text("skysmapexposer.xaero.send_my_pings"), options.size, target) {
-                            PlayerPings.setPingedTo(pin.uuid, !pinged)
-                        }
-                    )
-                }
-            }
-            options.add(
-                MapMenus.option(Ui.text("skysmapexposer.xaero.save_as_waypoint"), options.size, target) { Waypoints.save(pin) }
-                    .setActive(Waypoints.available())
-            )
-            options.add(
-                MapMenus.option(Ui.text("skysmapexposer.xaero.set_temporary_waypoint"), options.size, target) { Waypoints.setTemporary(pin) }
-                    .setActive(Waypoints.available())
-            )
             // Pins are read from the BlueMap of the dimension the map is showing, so that is the
             // dimension their coordinates are in.
-            options.add(
-                MapMenus.option(Ui.text("skysmapexposer.xaero.copy_coordinates"), options.size, target) {
-                    Ui.copy(pin.x, pin.y, pin.z, worldMapDimension(), pin.label)
-                }
-            )
-            worldMapDimension()?.let { dimension ->
-                options.add(MapMenus.option(Ui.text("skysmapexposer.xaero.share"), options.size, target) { parent -> Ui.open(ShareScreen.forPin(parent, dimension, pin)) })
-            }
-            if (FabricLoader.getInstance().isModLoaded("skysmapshapes")) {
-                options.add(MapMenus.option(Ui.text("skysmapexposer.xaero.add_shape_here"), options.size, target) { addShape(pin) })
-            }
+            options.addAll(MapMenus.rows(MapMenu.forPin(pin, worldMapDimension()), target, first = 1))
             return options
-        }
-    }
-
-    /**
-     * Sky's Map Shapes' add window, for a shape centred on [pin] and named after it, in the
-     * dimension the map is showing. Found by name, so that mod is never needed to build or run this one.
-     */
-    private fun addShape(pin: Markers.Pin) {
-        val say = Ui::say
-        try {
-            val dimension = worldMapDimension() ?: return
-            val opened = Class.forName("com.skystormer.skysmapshapes.ShapesApi")
-                .getMethod("openNewShape", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
-                .invoke(null, dimension, floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt(), pin.label) as Boolean
-            if (!opened) say(Ui.text("skysmapexposer.xaero.skys_map_shapes_could"))
-        } catch (e: Throwable) {
-            Log.error("Could not open Sky's Map Shapes for ${pin.label}", e)
-            say(Ui.text("skysmapexposer.xaero.this_needs_newer_skys"))
         }
     }
 
@@ -258,7 +192,7 @@ object MarkerElements {
             val half = halfOf(pin)
             val icon = iconFor(pin)
             // Drawn first and a little bigger than the face, which is batched and lands on top.
-            if (pin is Markers.Player && pin.uuid == MapView.highlighted) rainbowOutline(graphics, half)
+            if (pin is Markers.Player && pin.uuid == MapPins.goneTo) rainbowOutline(graphics, half)
             if (pin is Markers.Ping) PinDrawing.beam(pin, half, BEAM_HEIGHT) { x1, y1, x2, y2, colour -> graphics.fill(x1, y1, x2, y2, colour) }
             val renderer = context.iconRenderer
             if (icon != null && renderer != null) {
@@ -286,7 +220,6 @@ object MarkerElements {
         val outer = half + OUTLINE
         val side = outer * 2
         val pieces = maxOf(4, side / 2)
-        val shift = (Util.getMillis() % WAVE_MILLIS) / WAVE_MILLIS.toFloat()
         // A thin dark edge round the ring, so it reads over light and dark map alike. Only round
         // the face, never across it: Xaero may flush these after the face is drawn.
         graphics.fill(-outer - 1, -outer - 1, outer + 1, -half, OUTLINE_EDGE)
@@ -298,10 +231,7 @@ object MarkerElements {
         for (i in 0 until pieces) {
             val start = -outer + side * i / pieces
             val end = -outer + side * (i + 1) / pieces
-            fun hue(sideIndex: Int): Int {
-                val around = (sideIndex + i / pieces.toFloat()) / 4f
-                return Color.HSBtoRGB((around - shift + 1f) % 1f, OUTLINE_SATURATION, 1f)
-            }
+            fun hue(sideIndex: Int): Int = PinDrawing.rainbow((sideIndex + i / pieces.toFloat()) / 4f)
             graphics.fill(start, -outer, end, -outer + OUTLINE, hue(0))
             graphics.fill(outer - OUTLINE, start, outer, end, hue(1))
             graphics.fill(-end, outer - OUTLINE, -start, outer, hue(2))
@@ -363,8 +293,5 @@ object MarkerElements {
     private const val BEAM_HEIGHT = 72
     private const val OUTLINE = 2
     private const val OUTLINE_EDGE = 0xFF000000.toInt()
-    private const val OUTLINE_SATURATION = 0.8f
-    /** How long the rainbow takes to go once round the outline. */
-    private const val WAVE_MILLIS = 1500L
     private const val TITLE_BACKGROUND = 0xFF2A4A6A.toInt()
 }

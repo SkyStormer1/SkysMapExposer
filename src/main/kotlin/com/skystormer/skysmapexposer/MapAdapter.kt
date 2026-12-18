@@ -5,9 +5,12 @@ import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.ClearRules
+import com.skystormer.skysmapexposer.pins.MapShapes
+import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
@@ -59,8 +62,8 @@ interface MapAdapter {
     fun showSurface(dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_switch_surface")
 
     /**
-     * Shows [x], [z] of [dimension] on the full-screen map, opening it over [from] if needed and
-     * picking out [player]. False if it can't.
+     * Shows [x], [z] of [dimension] on the full-screen map, opening it over [from] if needed; zoomed
+     * in to [GO_TO_ZOOM]; Xaero's also outlines [player]'s head ([com.skystormer.skysmapexposer.pins.MapPins.goneTo]). False if it can't.
      */
     fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean
 
@@ -96,6 +99,34 @@ interface MapAdapter {
     /** Adds waypoints [from] someone else to [dimension]. */
     fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): WaypointsAdded =
         WaypointsAdded(Ui.text("skysmapexposer.chat.map_cant_take_waypoints"))
+
+    /** Why waypoints can't be saved, set or shared on this map, or null when they can. */
+    fun waypointsUnavailable(): String? = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+
+    /** Saves [pin] as a waypoint of [dimension], the one its coordinates are in, wherever you are. What to tell you. */
+    fun saveWaypoint(pin: Markers.Pin, dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+
+    /** A temporary waypoint at block ([x], [z]) of [dimension]'s counterpart in the other dimension ([WaypointRules.counterpart]). What to tell you. */
+    fun setCounterpart(x: Int, z: Int, dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+
+    /** Whether Sky's Map Shapes draws on this map, so a pin's menu offers to add a shape there ([MapShapes]). */
+    val takesShapes: Boolean get() = false
+
+    /** Whether a terrain file is being saved from this map, so the menu offers to stop it. */
+    val savingTerrain: Boolean get() = false
+
+    /** Starts saving the terrain of the chunks of [area], or of all the map shown when null, to a file ([SharedTerrain]). */
+    fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer =
+        SharedTerrain.Answer(Ui.text("skysmapexposer.chat.this_map_mod_cannot"))
+
+    /** Stops the terrain file being saved; what to tell you. */
+    fun stopSavingTerrain(): String = Ui.text("skysmapexposer.menu.no_terrain_file_being")
+
+    /** Tells you an answer about saving a terrain file. */
+    fun tellSave(message: String) = Ui.tell(message)
+
+    /** How saving a terrain file is going, for the line at the top of the map; null when there is nothing to say. */
+    fun saveStatus(): String? = null
 
     /**
      * Adds shared terrain file [file] (opened as [id]) to this map; with [unexploredOnly], only where
@@ -146,4 +177,9 @@ interface MapAdapter {
      * was for, refused if the map has moved on since. What to tell you.
      */
     fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = Ui.text("skysmapexposer.chat.map_cant_clear")
+
+    companion object {
+        /** How far [goTo] zooms in for a player, in window pixels a block: close enough to pick one out of a crowd. A closer zoom is kept. */
+        const val GO_TO_ZOOM = 3.0
+    }
 }

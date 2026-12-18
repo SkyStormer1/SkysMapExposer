@@ -1,27 +1,17 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
-import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
-import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.biomes.BiomePicks
-import com.skystormer.skysmapexposer.overlay.CaveNotice
-import com.skystormer.skysmapexposer.download.DownloadOffer
-import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.MapAdapter
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.OtherDimensionCoords
-import com.skystormer.skysmapexposer.pins.PlayerPings
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.gui.MapBar
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.gui.ShareScreen
-import com.skystormer.skysmapexposer.gui.WaypointShareScreen
 import journeymap.api.v2.client.event.FullscreenRenderEvent
 import journeymap.api.v2.client.event.PopupMenuEvent
 import journeymap.api.v2.client.fullscreen.IFullscreen
@@ -137,61 +127,21 @@ internal object JourneyMapMenus {
         }
     }
 
-    /** Right-click on the map. Entries that can't do anything just now are left out: JourneyMap's menu can't grey them. */
+    /** Right-click on the map: the block clicked on top, copied when clicked ([MenuLayout]'s "coords"), then [MapMenu]'s entries. */
     private fun menu(event: PopupMenuEvent) {
         if (event.layer != PopupMenuEvent.Layer.FULLSCREEN) return
         val map = event.fullscreen ?: return
         fullscreen = map
         val dimension = map.uiState?.dimension?.identifier()?.toString()
         val menu = event.popupMenu
-        val item = JourneyMapMenuLayout::item
         JourneyMapMenuLayout.begin(map.screen)
-        // The line at the top: the block clicked, copied when clicked ([MenuLayout]'s "coords").
-        blockAtMouse(map)?.let { at ->
-            // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
-            item(menu, "coords", "§6X ${at.x}  Y ${mappedHeight(at) ?: "?"}  Z ${at.z}") { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
-        }
-        item(menu, "copy", Ui.text("skysmapexposer.menu.copy_coordinates")) { block -> Ui.copy(block.x, mappedHeight(block), block.z, dimension) }
-        if (dimension != null && PlayerPings.recipients().isNotEmpty()) {
-            item(menu, "ping", Ui.text("skysmapexposer.menu.ping_here")) { block -> Ui.say(PlayerPings.sendFromMap(dimension, block.x, block.z, mappedHeight(block))) }
-        }
-        val api = JourneyMapAdapter.api
-        if (api != null) {
-            item(menu, "sharewp", Ui.text("skysmapexposer.menu.share_waypoints")) {
-                val mine = JourneyMapWaypoints.mine(api)
-                if (mine == null || mine.second.isEmpty()) Ui.say(Ui.text("skysmapexposer.menu.you_have_no_saved"))
-                else Ui.open(WaypointShareScreen(map.screen, mine.first, mine.second))
-            }
-            // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), else the
-            // whole map. JourneyMap's menu has no tooltips, so the entry says which.
-            val picked = JourneyMapSelection.area
-            if (dimension != null && JourneyMapTerrainSave.busy) {
-                item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.tell(if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.menu.stopping_terrain_file_save") else Ui.text("skysmapexposer.menu.no_terrain_file_being")) }
-            } else if (dimension != null) {
-                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { SharedTerrain.confirmSave(map.screen, Ui::tell) { confirmed -> JourneyMapTerrainSave.save(dimension, picked, confirmed) } }
-            }
-            val other = dimension?.let(WaypointRules::counterpartName)
-            if (other != null) {
-                item(menu, "counter", Ui.text("skysmapexposer.menu.temp_waypoint", other)) { block -> Ui.say(JourneyMapWaypoints.counterpart(api, block.x, block.z, dimension)) }
-            }
-        }
-        // Biome highlight, as Xaero's map bar picks them: the biome JourneyMap knows under the click.
-        val biome = blockAtMouse(map)?.let { JourneyMapBiomes.biomeAt(map.uiState, it.x, it.z) }
-        if (biome != null) {
-            val name = BiomePicks.nameOf(biome)
-            item(menu, "highlight", if (BiomePicks.isPicked(biome)) Ui.text("skysmapexposer.menu.stop_highlighting", name) else Ui.text("skysmapexposer.menu.highlight_named", name)) { BiomePicks.toggle(biome) }
-        }
-        if (BiomePicks.any) item(menu, "clearhighlights", Ui.text("skysmapexposer.menu.clear_biome_highlights")) { BiomePicks.clear() }
-        // The list and downloads read BlueMap, so they are only worth offering on a server that has one.
-        if (Session.current != null) {
-            item(menu, "players", Ui.text("skysmapexposer.menu.players_item")) { Ui.open(PlayerListScreen(map.screen)) }
-            if (RegionJob.busy() == null) {
-                item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_item")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
-                // As on Xaero's map: what would go is said in chat, with the button to go ahead.
-                item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.OLD_SEASON) }
-                item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.BORDER) }
-            }
-        }
+        val at = blockAtMouse(map) ?: return
+        // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
+        val y = mappedHeight(at)
+        JourneyMapMenuLayout.item(menu, "coords", "§6X ${at.x}  Y ${y ?: "?"}  Z ${at.z}") { Ui.copy(at.x, y, at.z, dimension) }
+        // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), and the biome JourneyMap knows under the click.
+        val click = MapMenu.Click(at.x, y, at.z, dimension, JourneyMapSelection.area, JourneyMapBiomes.biomeAt(map.uiState, at.x, at.z))
+        JourneyMapMenuLayout.add(menu, MapMenu.forMap(click), laidOut = true) { map.screen }
     }
 
     private fun render(event: FullscreenRenderEvent) {
@@ -208,13 +158,10 @@ internal object JourneyMapMenus {
             pending = null
             pendingDimension?.let { showIfOther(map, it) }
             pendingDimension = null
-            map.centerOn(x.toDouble(), z.toDouble())
+            moveTo(map, x, z)
         }
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
-        val above = listOfNotNull(
-            RegionJob.status() ?: MapPrep.status() ?: CaveNotice.line(),
-            BiomePicks.all.keys.takeIf { it.isNotEmpty() }?.joinToString(", ", Ui.text("skysmapexposer.menu.highlighted")) { BiomePicks.nameOf(it) },
-        ).filter { it.isNotBlank() }
+        val above = MapMenu.lines()
         JourneyMapSelection.draw(map, event.graphics)
         if (below.isEmpty() && above.isEmpty()) return
         val drawn = map is Fullscreen && themed && try {
@@ -225,17 +172,7 @@ internal object JourneyMapMenus {
             Log.warn("This JourneyMap draws its labels differently; Map Exposer's lines go at the top of its map instead: {}", e.toString())
             false
         }
-        if (drawn) return
-        val graphics = event.graphics
-        val font = Minecraft.getInstance().font
-        val middle = map.screen.width / 2
-        var top = LINES_TOP
-        for (line in below + above) {
-            val half = font.width(line) / 2 + 4
-            graphics.fill(middle - half, top, middle + half, top + 12, 0xA0000000.toInt())
-            graphics.centeredText(font, line, middle, top + 2, 0xFFFFFFFF.toInt())
-            top += 13
-        }
+        if (!drawn) MapMenu.draw(event.graphics, below + above, map.screen.width / 2, LINES_TOP)
     }
 
     /** Whether JourneyMap's own label drawing is there to use ([drawThemed]). */
@@ -281,12 +218,6 @@ internal object JourneyMapMenus {
         } finally {
             pose.popMatrix()
         }
-    }
-
-    /** "Clear old season…", "Clear past border…": closes the map and says in chat what would go, with the button to clear it. */
-    private fun offerClear(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind) {
-        Ui.open(null)
-        Ui.tell(JourneyMapEdits.clearPreview(kind, null))
     }
 
     /**
@@ -352,7 +283,7 @@ internal object JourneyMapMenus {
         if (map != null && from != null && from === map.screen) {
             Ui.open(from)
             showIfOther(map, dimension)
-            map.centerOn(x.toDouble(), z.toDouble())
+            moveTo(map, x, z)
             return true
         }
         pending = x to z
@@ -375,8 +306,21 @@ internal object JourneyMapMenus {
         }
     }
 
+    /** Centres [map] on ([x], [z]) and zooms in to [MapAdapter.GO_TO_ZOOM], as Xaero's Go to does; a closer zoom is kept. */
+    private fun moveTo(map: IFullscreen, x: Int, z: Int) {
+        map.centerOn(x.toDouble(), z.toDouble())
+        val state = map.uiState ?: return
+        // JourneyMap doubles its zoom a step, up to its closest.
+        repeat(ZOOM_STEPS) {
+            if (pixelsPerBlock(state) >= MapAdapter.GO_TO_ZOOM) return
+            map.zoomIn()
+        }
+    }
+
     private inline fun guard(block: () -> Unit) = Log.guarded("Something of this mod's on JourneyMap's map failed", block)
 
     /** Under JourneyMap's own line of where you are, at the top of the map. */
     private const val LINES_TOP = 70
+
+    private const val ZOOM_STEPS = 8
 }

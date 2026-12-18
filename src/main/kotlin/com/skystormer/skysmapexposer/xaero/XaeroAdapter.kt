@@ -21,16 +21,15 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.BlockArea
-import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
@@ -38,7 +37,6 @@ import java.util.UUID
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
-import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.minecraft.client.DeltaTracker
@@ -57,7 +55,7 @@ object XaeroAdapter : MapAdapter {
 
     private var ticks = 0L
 
-    /** Where the download and preparation line goes on the world map: below Xaero's three lines, which are 10 apart from 2. */
+    /** Where this mod's lines go on the world map: below Xaero's three lines, which are 10 apart from 2. */
     private const val STATUS_TOP = 34
 
     private var worldMapPinsAdded = false
@@ -95,20 +93,12 @@ object XaeroAdapter : MapAdapter {
     }
 
     /**
-     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: a line at the top of
-     * the map saying how a download, a map file or the map's preparation is going, or why there is
-     * no BlueMap terrain in cave mode. Under Xaero's own lines at the top (the block under the mouse,
-     * its biome, and the other dimension's coordinates), never over them.
+     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: the lines at the top of
+     * the map ([MapMenu.lines]), under Xaero's own (the block under the mouse, its biome, and the
+     * other dimension's coordinates), never over them.
      */
     @JvmStatic
-    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) {
-        val status = RegionJob.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
-        val font = Screens.getMinecraft(screen).font
-        val half = font.width(status) / 2 + 4
-        val middle = screen.width / 2
-        graphics.fill(middle - half, STATUS_TOP, middle + half, STATUS_TOP + 12, 0xA0000000.toInt())
-        graphics.centeredText(font, status, middle, STATUS_TOP + 2, 0xFFFFFFFF.toInt())
-    }
+    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) = MapMenu.draw(graphics, MapMenu.lines(), screen.width / 2, STATUS_TOP)
 
     /**
      * Registers the marker pins with Xaero's world map and minimap, once each has started. A
@@ -325,6 +315,25 @@ object XaeroAdapter : MapAdapter {
 
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         WaypointShare.add(dimension, from, waypoints)
+
+    override fun waypointsUnavailable(): String? = if (Waypoints.available()) null else Ui.text("skysmapexposer.xaero.waypoints_need_minimap")
+
+    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String = Waypoints.save(pin, dimension)
+
+    override fun setCounterpart(x: Int, z: Int, dimension: String): String = Waypoints.setCounterpart(x, z, dimension)
+
+    override val takesShapes: Boolean get() = true
+
+    override val savingTerrain: Boolean get() = TerrainFiles.busy
+
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainFiles.save(area, confirmed)
+
+    override fun stopSavingTerrain(): String =
+        if (TerrainFiles.cancel()) Ui.text("skysmapexposer.menu.stopped_saving_terrain_file") else Ui.text("skysmapexposer.menu.no_terrain_file_being")
+
+    override fun tellSave(message: String) = TerrainFiles.tell(message)
+
+    override fun saveStatus(): String? = TerrainFiles.status()
 
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
 

@@ -1,7 +1,8 @@
 package com.skystormer.skysmapexposer.pins.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
-import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.pins.PlayerMotion
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.blaze3d.platform.NativeImage
@@ -11,7 +12,6 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
-import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
@@ -25,7 +25,6 @@ import journeymap.api.v2.client.model.MapPolygon
 import journeymap.api.v2.client.model.ShapeProperties
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
-import com.skystormer.skysmapexposer.gui.ShareScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.core.BlockPos
@@ -204,7 +203,7 @@ internal object JourneyMapPins {
         overlay.setDimension(dimension)
         overlay.setTitle(if (pin is Markers.Ping) Ui.text("skysmapexposer.jm.pinged_here", pin.label) else pin.label)
         overlay.setDisplayOrder(if (pin is Markers.Ping) PING_ORDER else POINT_ORDER)
-        overlay.setOverlayListener(PinMenu(pin, dimensionId))
+        overlay.setOverlayListener(PinMenu(pinKey(dimensionId, pin), pin, dimensionId))
         return overlay
     }
 
@@ -223,7 +222,7 @@ internal object JourneyMapPins {
             .setScale(1f)
         overlay.setDisplayOrder(PLAYER_ORDER)
         overlay.setActiveUIs(ui)
-        overlay.setOverlayListener(PlayerMenu(key, player.uuid, dimensionId))
+        overlay.setOverlayListener(PinMenu(key, player, dimensionId))
         return overlay
     }
 
@@ -248,38 +247,13 @@ internal object JourneyMapPins {
         return overlay
     }
 
-    /** Right-clicking a marker or ping: the same entries as on Xaero's map. */
-    private class PinMenu(private val pin: Markers.Pin, private val dimension: String) : IOverlayListener {
+    /** Right-clicking a marker, ping or player ([key]): [MapMenu]'s entries, for the player as they are now. */
+    private class PinMenu(private val key: String, private val pin: Markers.Pin, private val dimension: String) : IOverlayListener {
         override fun onOverlayMenuPopup(state: UIState, mouse: Point2D.Double, block: BlockPos, menu: ModPopupMenu) {
-            waypointEntries(menu, pin, dimension)
+            val now = shown[key]?.player ?: pin
+            // A player's label shows whether they are locked on, so the overlays are looked at again.
+            JourneyMapMenuLayout.add(menu, MapMenu.forPin(now, dimension), after = { lastWorld = null }) { Minecraft.getInstance().gui.screen() }
         }
-    }
-
-    /** Right-clicking a player: lock on, trust, pings, then the same entries as a marker's, as on Xaero's map. */
-    private class PlayerMenu(private val key: String, private val uuid: java.util.UUID, private val dimension: String) : IOverlayListener {
-        override fun onOverlayMenuPopup(state: UIState, mouse: Point2D.Double, block: BlockPos, menu: ModPopupMenu) {
-            val player = shown[key]?.player ?: return
-            val locked = LockedPlayers.isLocked(uuid)
-            menu.addMenuItem(if (locked) Ui.text("skysmapexposer.jm.unlock", player.label) else Ui.text("skysmapexposer.jm.lock_on", player.label)) {
-                LockedPlayers.set(player, !locked)
-                lastWorld = null // the label shows whether they are locked
-            }
-            val trusted = PlayerPings.isTrusted(uuid)
-            menu.addMenuItem(if (trusted) Ui.text("skysmapexposer.jm.stop_trusting") else Ui.text("skysmapexposer.jm.trust_for_pings")) { PlayerPings.setTrusted(uuid, !trusted) }
-            if (trusted) {
-                val pinged = PlayerPings.isPingedTo(uuid)
-                menu.addMenuItem(if (pinged) Ui.text("skysmapexposer.jm.stop_sending_pings") else Ui.text("skysmapexposer.jm.send_my_pings")) { PlayerPings.setPingedTo(uuid, !pinged) }
-            }
-            waypointEntries(menu, player, dimension)
-        }
-    }
-
-    private fun waypointEntries(menu: ModPopupMenu, pin: Markers.Pin, dimension: String) {
-        val api = JourneyMapAdapter.api ?: return
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.save_as_waypoint")) { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = false)) }
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.set_temporary_waypoint")) { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = true)) }
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.copy_coordinates")) { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.share")) { Ui.open(ShareScreen.forPin(Minecraft.getInstance().gui.screen(), dimension, pin)) }
     }
 
     // ---- pictures ----

@@ -6,7 +6,6 @@ import com.skystormer.skysmapexposer.mixin.menu.DropDownWidgetAccess
 import com.skystormer.skysmapexposer.mixin.menu.RightClickMenuAccess
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.network.chat.Component
 import xaero.lib.client.gui.widget.dropdown.DropDownWidget
 import xaero.map.gui.IRightClickableElement
 import xaero.map.gui.dropdown.rightclick.GuiRightClickMenu
@@ -18,13 +17,14 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  */
 object MenuTooltips {
 
-    /** A right-click option that explains itself when hovered. Its index is 0: the menu's layout ([XaeroMenus]) places it. */
-    open class Option(
+    /** A right-click option that explains itself when hovered, with lines [tooltip] (none: no tooltip). The map's menu layout ([XaeroMenus]) renumbers it. */
+    class Option(
         name: String,
+        index: Int,
         target: IRightClickableElement,
-        val tooltip: List<Component>,
+        val tooltip: List<String>,
         private val action: (Screen) -> Unit,
-    ) : RightClickOption(name, 0, target) {
+    ) : RightClickOption(name, index, target) {
         override fun onAction(screen: Screen) = action(screen)
     }
 
@@ -43,8 +43,9 @@ object MenuTooltips {
             val id = sums.`skysmapexposer$hoveredId`(mouseX, mouseY, sums.`skysmapexposer$scrolling`(limit), limit)
             if (id < 0) return
             val option = (widget as RightClickMenuAccess).`skysmapexposer$options`().getOrNull(id) as? Option ?: return
+            if (option.tooltip.isEmpty()) return
             // Wrapped and kept on screen, which vanilla's tooltip is not at a big GUI scale.
-            DockPanel.tooltip(graphics, option.tooltip.joinToString("\n") { it.string }, mouseX, mouseY)
+            DockPanel.tooltip(graphics, option.tooltip.joinToString("\n"), mouseX, mouseY)
         } catch (e: Throwable) {
             broken = true
             Log.warn("Could not show tooltips on Xaero's right-click menu: {}", e.toString())

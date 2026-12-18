@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.MenuLayout
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MenuEditScreen
@@ -35,6 +36,22 @@ internal object JourneyMapMenuLayout {
     fun item(menu: ModPopupMenu, id: String, label: String, action: ModPopupMenu.Action) {
         ids[label] = id
         menu.addMenuItem(label, action)
+    }
+
+    /**
+     * This mod's [entries] on [menu] (the map's own, in your layout by their ids, when [laidOut]), over
+     * [parent]. One that can't do anything just now is left out: JourneyMap's menu can't grey it out
+     * or say why. [after] runs once one has been picked.
+     */
+    fun add(menu: ModPopupMenu, entries: List<MapMenu.Entry>, laidOut: Boolean = false, after: () -> Unit = {}, parent: () -> Screen?) {
+        for (entry in entries) {
+            if (entry.why != null) continue
+            if (laidOut) ids[entry.bare] = entry.id
+            menu.addMenuItem(entry.bare) {
+                entry.action(parent())
+                after()
+            }
+        }
     }
 
     /** Whether JourneyMap is making the map's own menu just now (not a waypoint's). */

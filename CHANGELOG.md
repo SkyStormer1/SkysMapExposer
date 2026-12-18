@@ -91,6 +91,11 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap: a region whose copy or file cannot be written is listed as skipped with the reason, as on Xaero's map, rather than left out without a word; regions still held open when an edit is stopped are listed too. An error while writing stops the job instead of the game. BlueMap having nothing in the area picked is said before anything starts.
 - Xaero's map: a region of a terrain file that cannot be read is listed as skipped with the reason, as on JourneyMap, rather than counted in a note.
 - On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
+- The map's right-click menu, and a marker's or player's, are the same on both maps: Highlight <biome> and Clear biome highlights are on Xaero's menu too, the line at the top of Xaero's map lists the biomes highlighted, and `/mapexposer biome` works on both.
+- Share waypoints… opens the picker on both maps, even with no waypoints where you are (it goes on to the other dimensions), and is greyed out on Xaero's map, left out on JourneyMap's, while a share is sending.
+- Lock on works on Xaero's map without a BlueMap server, for Sky's Map Sync's players, as on JourneyMap.
+- Save as waypoint and Set temporary waypoint on a marker save into the marker's own dimension from anywhere, on both maps; Xaero's no longer asks you to go there first.
+- Go to on JourneyMap zooms in as on Xaero's map.
 
 ## 1.10.0
 
