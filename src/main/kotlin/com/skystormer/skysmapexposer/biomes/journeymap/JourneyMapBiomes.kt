@@ -771,7 +771,7 @@ internal object JourneyMapBiomes {
         fun regionsOn(ui: Context.UI) = shown.entries.filter { it.key.second == ui && it.value.picture != null }.sumOf { it.key.first.group * it.key.first.group }
         val regions = regionsOn(Context.UI.Fullscreen)
         val biomes = BiomePicks.all.size
-        return Ui.plural("skysmapexposer.jm.tinting_biomes", biomes, Ui.plural("skysmapexposer.jm.in_regions", regions)) +
+        return Ui.plural("skysmapexposer.jm.tinting_biomes", biomes, Ui.plural("skysmapexposer.download.regions", regions)) +
             (if (note.isEmpty()) "" else " ($note)") + Ui.text("skysmapexposer.jm.on_the_minimap", regionsOn(Context.UI.Minimap))
     }
 

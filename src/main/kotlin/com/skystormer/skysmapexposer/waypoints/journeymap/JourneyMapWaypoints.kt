@@ -82,7 +82,7 @@ internal object JourneyMapWaypoints {
         val wanted = dimension ?: level.dimension().identifier().toString()
         val waypoints = api.getAllWaypoints(levelKey(wanted)).filter { !isTemporary(it) }
         return wanted to waypoints.map { w ->
-            val group = w.groupId?.let { api.getWaypointGroup(it)?.name } ?: Ui.text("skysmapexposer.jm.journeymap")
+            val group = w.groupId?.let { api.getWaypointGroup(it)?.name } ?: Ui.text("skysmapexposer.screen.journeymap")
             ShareableWaypoint(group, shareable(w, wanted))
         }
     }

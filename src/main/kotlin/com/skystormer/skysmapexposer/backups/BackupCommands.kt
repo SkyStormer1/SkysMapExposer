@@ -74,7 +74,7 @@ object BackupCommands {
      */
     fun otherMap(preview: Preview, extension: String): String? {
         if (preview.regions.all { it.removeSuffix(ABSENT).endsWith(extension) }) return null
-        val (copyOf, mod) = if (extension == ".zip") Ui.text("skysmapexposer.backup.journeymaps") to Ui.text("skysmapexposer.backup.journeymap") else Ui.text("skysmapexposer.backup.xaeros") to Ui.text("skysmapexposer.backup.xaeros_world_map")
+        val (copyOf, mod) = if (extension == ".zip") Ui.text("skysmapexposer.backup.journeymaps") to Ui.text("skysmapexposer.screen.journeymap") else Ui.text("skysmapexposer.backup.xaeros") to Ui.text("skysmapexposer.screen.xaeros_world_map")
         return Ui.text("skysmapexposer.backup.that_copy_map_put", copyOf, mod)
     }
 

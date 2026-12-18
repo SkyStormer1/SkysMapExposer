@@ -290,7 +290,7 @@ object Backups {
 
     internal fun mapName(extension: String?): String = when (extension) {
         ".zip" -> Ui.text("skysmapexposer.backup.xaeros")
-        ".png" -> Ui.text("skysmapexposer.backup.journeymap")
+        ".png" -> Ui.text("skysmapexposer.screen.journeymap")
         else -> "?"
     }
 
