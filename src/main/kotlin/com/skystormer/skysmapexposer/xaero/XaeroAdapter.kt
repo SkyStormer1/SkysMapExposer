@@ -28,6 +28,7 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -100,7 +101,7 @@ object XaeroAdapter : MapAdapter {
      */
     @JvmStatic
     fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) {
-        val status = RegionJob.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
+        val status = RegionJob.status() ?: TerrainSave.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
         val font = Screens.getMinecraft(screen).font
         val half = font.width(status) / 2 + 4
         val middle = screen.width / 2
@@ -256,9 +257,7 @@ object XaeroAdapter : MapAdapter {
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
-            .then(SharedTerrain.command(TerrainFiles::save) {
-                if (TerrainFiles.cancel()) Ui.text("skysmapexposer.map.stopped_saving_map_file") else Ui.text("skysmapexposer.map.no_map_file_being")
-            })
+            .then(SharedTerrain.command(TerrainFiles::save))
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
                 Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))

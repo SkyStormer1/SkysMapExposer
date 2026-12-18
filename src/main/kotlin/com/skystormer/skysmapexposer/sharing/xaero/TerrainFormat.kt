@@ -123,7 +123,9 @@ object TerrainFormat {
         var oldChunks = 0
             private set
         private val age = MapBackup.age(dimensionId, folder)
-        private var batch = 0
+        /** Batches (regions) gone through so far. */
+        var batch = 0
+            private set
         private val pending = ArrayDeque<Pair<Int, Int>>()
         private var collector: Collector? = null
         private var regionSince = 0L
@@ -133,7 +135,7 @@ object TerrainFormat {
         private val asked = HashMap<Pair<Int, Int>, MapRegion>()
         /** How long one [next] may spend reading your map ([System.nanoTime]), so the game keeps its frame rate. */
         var budget = 2_000_000L
-        override val progress get() = Ui.text("skysmapexposer.xaero.region", minOf(batch + 1, batches), batches)
+        override val progress get() = Ui.text("skysmapexposer.shared.region", minOf(batch + 1, batches), batches)
 
         override fun next(): Step {
             if (batch >= parts.size) return Step.Done
@@ -227,7 +229,7 @@ object TerrainFormat {
                         minOf(area.right, rx * 32 + 31), minOf(area.bottom, rz * 32 + 31),
                     ) to listOf(rx to rz)
                 }
-                if (parts.isEmpty()) return null to Ui.text("skysmapexposer.xaero.nothing_your_map_there")
+                if (parts.isEmpty()) return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
                 return RegionReader(from, shown.dimensionId, folder, layer, area, parts) to null
             }
         }

@@ -4,9 +4,9 @@ import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.ChatButton
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.Ui
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -14,13 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
 import com.skystormer.skysmapexposer.sharing.ShareFormat.Step
-import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
-import java.io.BufferedOutputStream
-import java.io.DataOutputStream
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 /**
  * Sharing terrain by file on Xaero's map, as chat ([com.skystormer.skysmapexposer.sharing.ChatShare]) is far
@@ -40,13 +34,10 @@ object TerrainFiles {
 
     // ---- saving ----
 
-    private class Saving(val reader: TerrainFormat.RegionReader, val part: Path, val file: Path, val out: DataOutputStream) {
-        var ticks = 0
-        /** Regions in the file so far, and still to go in; both counted on [worker]. */
-        val regions = AtomicInteger()
+    /** A save ([TerrainSave]) being read from Xaero's map. */
+    private class Saving(val reader: TerrainFormat.RegionReader, val save: TerrainSave) {
+        /** Regions packed and not yet in the file, counted on [worker]. */
         val queued = AtomicInteger()
-        @Volatile var error: Exception? = null
-        @Volatile var cancelled = false
     }
 
     /**
@@ -57,74 +48,14 @@ object TerrainFiles {
 
     private var saving: Saving? = null
 
-    val busy: Boolean get() = saving != null
-
     /**
-     * Starts saving the terrain of the chunks of [wanted] (inclusive), or of the whole map of the
-     * dimension shown when null, to a file. Anything over [SharedTerrain.WARN_SIDE] chunks a side
-     * comes back as a warning to confirm, unless [confirmed]; it never starts without room for it.
+     * Saves the terrain of the chunks of [wanted] (inclusive), or of the whole map of the dimension
+     * and layer shown when null, to a file, as [TerrainSave] says; read from your map a slice at a
+     * time ([frame]).
      */
-    fun save(wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer {
-        if (saving != null) return SharedTerrain.Answer(Ui.text("skysmapexposer.edit.map_already_being_saved"))
-        val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
-        val (reader, why) = TerrainFormat.RegionReader.plan(me, wanted)
-        reader ?: return SharedTerrain.Answer(why!!)
-        val area = reader.area
-        SharedTerrain.noRoom(reader.batches)?.let { return SharedTerrain.Answer(it) }
-        if (!confirmed) SharedTerrain.bigWarning(area.width, area.height, reader.batches)?.let { return SharedTerrain.Answer(it, confirm = true) }
-        return SharedTerrain.Answer(try {
-            val (file, part) = SharedTerrain.newFile(reader.dimensionId, area)
-            val out = DataOutputStream(BufferedOutputStream(Files.newOutputStream(part)))
-            SharedTerrain.startFile(out, me, reader.dimensionId, reader.layer, area)
-            saving = Saving(reader, part, file, out)
-            Log.info("Saving the terrain of {} regions (cave layer {}) to {}", reader.batches, reader.layer, file)
-            Ui.text("skysmapexposer.edit.saving_terrain_chunks_file", area.width, area.height)
-        } catch (e: Exception) {
-            Log.error("Could not start saving terrain to a file", e)
-            Ui.text("skysmapexposer.edit.could_not_save_shared", e.message ?: e.javaClass.simpleName)
-        })
-    }
-
-    /** The last thing said about a save, shown on the world map until [noticeUntil]. */
-    private var notice: String? = null
-    private var noticeUntil = 0L
-
-    /** Says [message] on the action bar and, for a while, on the world map, where the action bar does not show. */
-    fun tell(message: String) {
-        notice = message
-        noticeUntil = System.currentTimeMillis() + NOTICE_MILLIS
-        Ui.tell(message)
-    }
-
-    /** The line on the world map: how a save is going, else what was last said about one, for a while. */
-    fun status(): String? {
-        saving?.let { return Ui.text("skysmapexposer.edit.saving_terrain_file_right", it.reader.progress) }
-        return notice?.takeIf { System.currentTimeMillis() < noticeUntil }
-    }
-
-    private const val NOTICE_MILLIS = 10_000L
-
-    fun cancel(): Boolean {
-        val current = saving ?: return false
-        abandon(current)
-        Log.info("Saving terrain to {} cancelled", current.file)
-        return true
-    }
-
-    private fun abandon(current: Saving) {
-        saving = null
-        current.cancelled = true
-        current.reader.close()
-        worker.execute {
-            runCatching { current.out.close() }
-            runCatching { Files.deleteIfExists(current.part) }
-        }
-    }
-
-    private fun fail(current: Saving, message: String) {
-        abandon(current)
-        tell(Ui.text("skysmapexposer.edit.saving_stopped", message))
-        Log.info("Saving terrain stopped: {}", message)
+    fun save(wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainSave.save(confirmed) {
+        val (reader, why) = TerrainFormat.RegionReader.plan(TerrainSave.me(), wanted)
+        reader?.let { TerrainSave.Plan(it.dimensionId, it.layer, it.area, it.batches) { save -> saving = Saving(it, save) } } to why
     }
 
     /**
@@ -146,36 +77,36 @@ object TerrainFiles {
 
     fun tick() {
         val current = saving ?: return
-        current.ticks++
-        current.error?.let { e ->
-            Log.error("Could not save terrain to ${current.part}", e)
-            return fail(current, Ui.text("skysmapexposer.edit.could_not_write_file", e.message ?: e.javaClass.simpleName))
-        }
-        if (current.ticks % 40 == 0) Ui.progress(Ui.text("skysmapexposer.edit.saving_terrain", current.reader.progress))
         if (System.nanoTime() - framedAt > FRAMES_GONE) advance(current, TICK_BUDGET)
     }
 
     private fun advance(current: Saving, budget: Long) {
-        if (current.error != null) return
+        val save = current.save
+        // Stopped, failed or left: what it asked Xaero to load is let go.
+        if (save.ended) return stop(current)
         // The file is behind: let it catch up rather than hold more packed regions in memory.
         if (current.queued.get() >= QUEUED) return
-        current.reader.budget = budget
-        when (val step = current.reader.next()) {
+        val reader = current.reader
+        reader.budget = budget
+        val step = reader.next()
+        save.done = reader.batch
+        when (step) {
             is Step.Waiting -> {}
-            is Step.Failed -> fail(current, step.message)
-            is Step.Done -> finish(current)
+            is Step.Failed -> save.fail(step.message)
+            is Step.Done -> {
+                stop(current)
+                val note = if (reader.skippedRegions > 0) Ui.text("skysmapexposer.edit.regions_xaero_did_not", reader.skippedRegions) else ""
+                val old = reader.oldChunks
+                worker.execute { save.end(old, note) }
+            }
             is Step.Ready -> {
-                val (rx, rz) = current.reader.regionsOf(step.batch).single()
+                val (rx, rz) = reader.regionsOf(step.batch).single()
                 current.queued.incrementAndGet()
                 worker.execute {
                     try {
-                        if (current.error == null && !current.cancelled) {
-                            if (SharedTerrain.nearlyFull()) throw java.io.IOException(Ui.text("skysmapexposer.edit.drive_nearly_full"))
-                            SharedTerrain.writeRegion(current.out, rx, rz, step.count, step.bytes)
-                            current.regions.incrementAndGet()
-                        }
+                        save.write(rx, rz, step.count, step.bytes)
                     } catch (e: Exception) {
-                        current.error = e
+                        save.fail(e)
                     } finally {
                         current.queued.decrementAndGet()
                     }
@@ -184,42 +115,10 @@ object TerrainFiles {
         }
     }
 
-    private fun finish(current: Saving) {
-        saving = null
-        val chunks = current.reader.count
-        val skipped = current.reader.skippedRegions
-        val old = current.reader.oldChunks
-        worker.execute {
-            val size = try {
-                current.out.close()
-                current.error?.let { throw it }
-                if (chunks == 0) {
-                    Files.deleteIfExists(current.part)
-                    -1L
-                } else {
-                    Files.move(current.part, current.file, StandardCopyOption.REPLACE_EXISTING)
-                    Files.size(current.file)
-                }
-            } catch (e: Exception) {
-                Log.error("Could not save terrain to ${current.part}", e)
-                runCatching { Files.deleteIfExists(current.part) }
-                Minecraft.getInstance().execute { tell(Ui.text("skysmapexposer.edit.saving_stopped_could_not", e.message ?: e.javaClass.simpleName)) }
-                return@execute
-            }
-            Minecraft.getInstance().execute { saved(current, chunks, skipped, old, size) }
-        }
-    }
-
-    private fun saved(current: Saving, chunks: Int, skipped: Int, old: Int, size: Long) {
-        if (size < 0) {
-            tell(SharedTerrain.nothingSaved(old, Ui.text("skysmapexposer.edit.nothing_your_map_there")))
-            return
-        }
-        notice = Ui.text("skysmapexposer.edit.saved_terrain_chunks", chunks, current.file.fileName, SharedTerrain.size(size))
-        noticeUntil = System.currentTimeMillis() + NOTICE_MILLIS
-        Log.info("Saved the terrain of {} chunks ({} regions, {} bytes, {} old-season chunks left out) to {}", chunks, current.regions.get(), size, old, current.file)
-        val skippedNote = if (skipped > 0) Ui.text("skysmapexposer.edit.regions_xaero_did_not", skipped) else ""
-        Ui.tell(SharedTerrain.savedMessage(chunks, current.file, size, old, skippedNote))
+    /** Done reading: what it asked Xaero to load is let go. Client thread. */
+    private fun stop(current: Saving) {
+        if (saving === current) saving = null
+        current.reader.close()
     }
 
     // ---- adding ----
@@ -271,8 +170,8 @@ object TerrainFiles {
         }
     }
 
-    /** Leaving the server: a half-saved file is no use, and files opened there were for its map. */
+    /** Leaving the server: what the save asked Xaero to load is let go ([TerrainSave.forget] drops the file). */
     fun forget() {
-        saving?.let(::abandon)
+        saving?.let(::stop)
     }
 }

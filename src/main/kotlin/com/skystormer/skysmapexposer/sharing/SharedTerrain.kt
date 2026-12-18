@@ -132,14 +132,14 @@ object SharedTerrain {
     /** What asking for a save came to, on either map: what to tell the player, or a warning to [confirm] first. */
     class Answer(val text: String, val confirm: Boolean = false)
 
-    /** Starts a save through [save] (given whether it was confirmed); a big one asks first, then comes back to [parent]. Each answer goes to [tell]. */
-    fun confirmSave(parent: Screen, tell: (String) -> Unit, save: (confirmed: Boolean) -> Answer) {
+    /** Starts a save through [save] (given whether it was confirmed); a big one asks first, then comes back to [parent]. Each answer is told ([TerrainSave.tell]). */
+    fun confirmSave(parent: Screen, save: (confirmed: Boolean) -> Answer) {
         val answer = save(false)
-        if (!answer.confirm) return tell(answer.text)
+        if (!answer.confirm) return TerrainSave.tell(answer.text)
         Ui.open(ConfirmScreen(
             { yes ->
                 Ui.open(parent)
-                tell(if (yes) save(true).text else Ui.text("skysmapexposer.menu.not_saved"))
+                TerrainSave.tell(if (yes) save(true).text else Ui.text("skysmapexposer.menu.not_saved"))
             },
             Component.translatable("skysmapexposer.menu.save_this_much"),
             Component.literal(answer.text),
@@ -162,9 +162,9 @@ object SharedTerrain {
     /**
      * `terrain save <x1> <z1> <x2> <z2> [confirm]`, `terrain save all [confirm]` and `terrain cancel`,
      * for either map: [save] is given the chunks between the two block positions, inclusive (null
-     * for the whole map shown) and whether it was confirmed; [cancel] says what stopping came to.
+     * for the whole map shown) and whether it was confirmed; cancel is the same on every map ([TerrainSave.cancel]).
      */
-    fun command(save: (ShareFormat.Area?, Boolean) -> Answer, cancel: () -> String): LiteralArgumentBuilder<FabricClientCommandSource> {
+    fun command(save: (ShareFormat.Area?, Boolean) -> Answer): LiteralArgumentBuilder<FabricClientCommandSource> {
         fun run(context: CommandContext<FabricClientCommandSource>, whole: Boolean, confirmed: Boolean) =
             reply(context, save(if (whole) null else areaOf(context), confirmed))
         return ClientCommands.literal("terrain")
@@ -178,7 +178,7 @@ object SharedTerrain {
                 .then(ClientCommands.literal("all")
                     .executes { run(it, whole = true, confirmed = false) }
                     .then(ClientCommands.literal("confirm").executes { run(it, whole = true, confirmed = true) })))
-            .then(ClientCommands.literal("cancel").executes { Ui.reply(it, cancel()) })
+            .then(ClientCommands.literal("cancel").executes { Ui.reply(it, TerrainSave.cancel()) })
     }
 
     /** The chunks between block positions x1, z1 and x2, z2 of a command, inclusive. */

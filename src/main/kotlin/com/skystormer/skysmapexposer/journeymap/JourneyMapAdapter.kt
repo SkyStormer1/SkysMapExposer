@@ -148,8 +148,6 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun leave() {
         JourneyMapEdits.forget()
-        // A terrain file being saved stops, as Xaero's does: it reads this world's files.
-        JourneyMapTerrainSave.cancel()
         api?.let(JourneyMapWaypoints::forget)
         api?.removeAll(MOD_ID)
         JourneyMapPins.forget()
@@ -201,10 +199,8 @@ object JourneyMapAdapter : MapAdapter {
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root.then(biomeCommand())
         // The same as Xaero's: the chunks between two block positions, from the map shown.
-        root.then(SharedTerrain.command({ area, confirmed ->
-            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.map.not_in_world"))
-        }) {
-            if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.map.stopping_terrain_file_save") else Ui.text("skysmapexposer.map.no_map_file_being")
+        root.then(SharedTerrain.command { area, confirmed ->
+            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.edit.not_in_world"))
         })
     }
 

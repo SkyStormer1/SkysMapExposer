@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
 import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
 import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.Ui
@@ -145,10 +146,10 @@ object MapMenus {
      * block, to send however you like. While one is saving, "Stop saving" in its place.
      */
     private fun saveOption(target: IRightClickableElement, selection: MapTileSelection?): RightClickOption {
-        if (TerrainFiles.busy) {
+        if (TerrainSave.busy) {
             val tooltip = listOf(Component.translatable("skysmapexposer.menu.stop_saving_terrain_file"), Component.translatable("skysmapexposer.menu.nothing_kept"))
             return MenuTooltips.Option(Ui.text("skysmapexposer.menu.stop_saving"), target, tooltip) {
-                TerrainFiles.tell(if (TerrainFiles.cancel()) Ui.text("skysmapexposer.menu.stopped_saving_terrain_file") else Ui.text("skysmapexposer.menu.no_terrain_file_being"))
+                Ui.tell(TerrainSave.cancel())
             }
         }
         val dragged = selection != null && (selection.right > selection.left || selection.bottom > selection.top)
@@ -159,7 +160,7 @@ object MapMenus {
         )
         return MenuTooltips.Option(Ui.text("skysmapexposer.menu.save_terrain_file_item"), target, tooltip) { parent ->
             val area = if (dragged) ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom) else null
-            SharedTerrain.confirmSave(parent, TerrainFiles::tell) { confirmed -> TerrainFiles.save(area, confirmed) }
+            SharedTerrain.confirmSave(parent) { confirmed -> TerrainFiles.save(area, confirmed) }
         }
     }
 

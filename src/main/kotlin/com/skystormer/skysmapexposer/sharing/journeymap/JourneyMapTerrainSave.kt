@@ -8,18 +8,13 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.packXZ
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import net.minecraft.client.Minecraft
 import net.minecraft.core.RegistryAccess
-import net.minecraft.network.chat.Component
-import java.io.BufferedOutputStream
-import java.io.DataOutputStream
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import java.util.concurrent.ThreadLocalRandom
 
@@ -31,56 +26,28 @@ import java.util.concurrent.ThreadLocalRandom
  * light, as Xaero records them. The surface only, as JourneyMap's day map. Chunks from before the
  * season began are left out, as from Xaero's map.
  *
- * Read and written off the client thread; one save at a time.
+ * Read and written off the client thread.
  */
 internal object JourneyMapTerrainSave {
 
-    @Volatile
-    private var saving = false
-    @Volatile
-    private var cancelled = false
-
-    /** Whether a save is going, for the menu and commands. */
-    val busy: Boolean get() = saving
-
-    /** Stops the save going on, keeping nothing of it; false if there is none. */
-    fun cancel(): Boolean {
-        if (!saving) return false
-        cancelled = true
-        return true
-    }
-
     /**
      * Saves the chunks of [wanted] (inclusive), or every region JourneyMap has cached when null, of
-     * [dimension] from JourneyMap's cache to a file in the shared maps folder. Anything over
-     * [SharedTerrain.WARN_SIDE] chunks a side comes back as a warning to confirm, unless
-     * [confirmed]; it never starts without room for it. The outcome comes in chat.
+     * [dimension] from JourneyMap's cache to a file, as [TerrainSave] says; read and written off the
+     * client thread.
      */
-    fun save(dimension: String, wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer {
-        if (saving) return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.map_already_being_saved"))
-        val registries = Minecraft.getInstance().level?.registryAccess() ?: return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.not_in_world"))
-        val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.journeymap_has_no_map"))
+    fun save(dimension: String, wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainSave.save(confirmed) { plan(dimension, wanted) }
+
+    private fun plan(dimension: String, wanted: ShareFormat.Area?): Pair<TerrainSave.Plan?, String?> {
+        val registries = Minecraft.getInstance().level?.registryAccess() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
+        val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val regions = SharedTerrain.regionsIn(wanted, SharedTerrain.regionFiles(folder, JourneyMapChunkCache.FILE_NAME))
-        if (regions.isEmpty()) return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.nothing_journeymaps_there_save"))
+        if (regions.isEmpty()) return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
         val area = wanted ?: SharedTerrain.spanning(regions)!!
-        SharedTerrain.noRoom(regions.size)?.let { return SharedTerrain.Answer(it) }
-        if (!confirmed) SharedTerrain.bigWarning(area.width, area.height, regions.size)?.let { return SharedTerrain.Answer(it, confirm = true) }
-        val me = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
-        val old = oldChunks(dimension, regions)
-        saving = true
-        cancelled = false
-        background("SkysMapExposer JourneyMap terrain file") {
-            val message = try {
-                write(me, dimension, area, regions, folder, registries, old)
-            } catch (e: Exception) {
-                Log.error("Could not save terrain from JourneyMap", e)
-                Component.translatable("skysmapexposer.jm.saving_stopped", e.message ?: e.javaClass.simpleName)
-            } finally {
-                saving = false
-            }
-            Ui.tell(message)
-        }
-        return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.saving_terrain_chunks_file", area.width, area.height))
+        val me = TerrainSave.me()
+        return TerrainSave.Plan(dimension, MapLayers.SURFACE, area, regions.size) { save ->
+            val old = oldChunks(dimension, regions)
+            background("SkysMapExposer JourneyMap terrain file") { write(save, me, dimension, area, regions, folder, registries, old) }
+        } to null
     }
 
     /**
@@ -100,51 +67,34 @@ internal object JourneyMapTerrainSave {
     }
 
     private fun write(
-        me: String, dimension: String, area: ShareFormat.Area, regions: List<Pair<Int, Int>>, cacheFolder: Path,
+        save: TerrainSave, me: String, dimension: String, area: ShareFormat.Area, regions: List<Pair<Int, Int>>, cacheFolder: Path,
         registries: RegistryAccess, old: LongOpenHashSet?,
-    ): Component {
-        val (file, part) = SharedTerrain.newFile(dimension, area)
+    ) {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
-        var chunks = 0
         var oldLeftOut = 0
         try {
-            DataOutputStream(BufferedOutputStream(Files.newOutputStream(part))).use { out ->
-                SharedTerrain.startFile(out, me, dimension, MapLayers.SURFACE, area)
-                for ((index, region) in regions.withIndex()) {
-                    if (cancelled) throw Stopped()
-                    if (SharedTerrain.nearlyFull()) throw java.io.IOException(Ui.text("skysmapexposer.jm.drive_nearly_full"))
-                    val (rx, rz) = region
-                    val cache = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(cacheFolder, rx, rz), registries, withBlocks = true)
-                    val writer = SharedTerrain.Writer()
-                    for (cz in maxOf(area.top, rz * 32)..minOf(area.bottom, rz * 32 + 31)) {
-                        for (cx in maxOf(area.left, rx * 32)..minOf(area.right, rx * 32 + 31)) {
-                            val chunk = cache[(cz - rz * 32) * 32 + (cx - rx * 32)] ?: continue
-                            // A downloaded or shared chunk taken back by an undo: empty, not yours.
-                            if (JourneyMapCacheWrites.kindOf(chunk) == JourneyMapCacheWrites.Kind.WITHDRAWN) continue
-                            if (old?.contains(packXZ(cx, cz)) == true) { oldLeftOut++; continue }
-                            writer.chunk(cx, cz, columns(chunk) ?: continue)
-                        }
+            for ((index, region) in regions.withIndex()) {
+                if (save.ended) return
+                save.done = index
+                val (rx, rz) = region
+                val cache = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(cacheFolder, rx, rz), registries, withBlocks = true)
+                val writer = SharedTerrain.Writer()
+                for (cz in maxOf(area.top, rz * 32)..minOf(area.bottom, rz * 32 + 31)) {
+                    for (cx in maxOf(area.left, rx * 32)..minOf(area.right, rx * 32 + 31)) {
+                        val chunk = cache[(cz - rz * 32) * 32 + (cx - rx * 32)] ?: continue
+                        // A downloaded or shared chunk taken back by an undo: empty, not yours.
+                        if (JourneyMapCacheWrites.kindOf(chunk) == JourneyMapCacheWrites.Kind.WITHDRAWN) continue
+                        if (old?.contains(packXZ(cx, cz)) == true) { oldLeftOut++; continue }
+                        writer.chunk(cx, cz, columns(chunk) ?: continue)
                     }
-                    if (writer.chunks == 0) continue
-                    val header = ShareFormat.Header(me, dimension, shareId, index, regions.size, area)
-                    SharedTerrain.writeRegion(out, rx, rz, writer.chunks, writer.pack(header))
-                    chunks += writer.chunks
                 }
+                if (writer.chunks == 0) continue
+                save.write(rx, rz, writer.chunks, writer.pack(ShareFormat.Header(me, dimension, shareId, index, regions.size, area)))
             }
-            if (chunks == 0) {
-                Files.deleteIfExists(part)
-                return Component.literal(SharedTerrain.nothingSaved(oldLeftOut, Ui.text("skysmapexposer.jm.nothing_journeymaps_there_save")))
-            }
-            Files.move(part, file, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: Stopped) {
-            runCatching { Files.deleteIfExists(part) }
-            return Component.translatable("skysmapexposer.jm.stopped_saving_terrain_file")
+            save.end(oldLeftOut)
         } catch (e: Exception) {
-            runCatching { Files.deleteIfExists(part) }
-            throw e
+            save.fail(e)
         }
-        Log.info("Saved the terrain of {} chunks from JourneyMap ({} old-season chunks left out) to {}", chunks, oldLeftOut, file)
-        return SharedTerrain.savedMessage(chunks, file, Files.size(file), oldLeftOut)
     }
 
     /** [chunk]'s 256 columns as Xaero records them; null if JourneyMap cached no heights for it. */
@@ -174,8 +124,6 @@ internal object JourneyMapTerrainSave {
         }
         return out
     }
-
-    private class Stopped : Exception()
 
     /** The deepest a water layer is recorded, as a byte. */
     private const val MAX_DEPTH = 255

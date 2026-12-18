@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.overlay.CaveNotice
@@ -165,10 +166,10 @@ internal object JourneyMapMenus {
             // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), else the
             // whole map. JourneyMap's menu has no tooltips, so the entry says which.
             val picked = JourneyMapSelection.area
-            if (dimension != null && JourneyMapTerrainSave.busy) {
-                item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.tell(if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.menu.stopping_terrain_file_save") else Ui.text("skysmapexposer.menu.no_terrain_file_being")) }
+            if (dimension != null && TerrainSave.busy) {
+                item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.tell(TerrainSave.cancel()) }
             } else if (dimension != null) {
-                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { SharedTerrain.confirmSave(map.screen, Ui::tell) { confirmed -> JourneyMapTerrainSave.save(dimension, picked, confirmed) } }
+                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { SharedTerrain.confirmSave(map.screen) { confirmed -> JourneyMapTerrainSave.save(dimension, picked, confirmed) } }
             }
             val other = dimension?.let(WaypointRules::counterpartName)
             if (other != null) {
@@ -214,7 +215,7 @@ internal object JourneyMapMenus {
         }
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
         val above = listOfNotNull(
-            RegionJob.status() ?: MapPrep.status() ?: CaveNotice.line(),
+            RegionJob.status() ?: TerrainSave.status() ?: MapPrep.status() ?: CaveNotice.line(),
             BiomePicks.all.keys.takeIf { it.isNotEmpty() }?.joinToString(", ", Ui.text("skysmapexposer.menu.highlighted")) { BiomePicks.nameOf(it) },
         ).filter { it.isNotBlank() }
         JourneyMapSelection.draw(map, event.graphics)

@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.pins.SharedPlayers
 import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
@@ -135,6 +136,7 @@ object MapExposerClient : ClientModInitializer {
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
                 leaving("shared map files") { SharedTerrain.forget() }
+                leaving("the terrain file being saved") { TerrainSave.forget() }
                 leaving("pings") { PlayerPings.forget() }
                 leaving("the cave mode note") { CaveNotice.forget() }
                 leaving("the map") { MapMods.adapter?.leave() }
@@ -183,6 +185,7 @@ object MapExposerClient : ClientModInitializer {
         }
         MapMods.adapter?.tick(client, Session.current)
         RegionJob.tick()
+        TerrainSave.tick()
         ChatShare.tick()
         ChatCoords.tick()
         PlayerPings.tick()

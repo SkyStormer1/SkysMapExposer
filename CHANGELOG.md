@@ -93,6 +93,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
 - JourneyMap: **Clear past border…** is offered, and `/mapexposer clear border` works, on a server without BlueMap too, as on Xaero's map (the game's world border, or one given by hand).
 - Clearing asks the same question on Xaero's map and JourneyMap.
+- JourneyMap: saving a terrain file says how far it has got above the hotbar and on the map's line, and its result stays on the map's line for a while, as on Xaero's map.
+- **Stop saving** says one line, the same on both maps and from `/mapexposer terrain cancel`: the file is dropped at once, with nothing more said later.
 
 ## 1.10.0
 
