@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.packXZ
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.SeaFloor
@@ -218,11 +219,10 @@ internal object JourneyMapTerrain {
         val playerRegionZ = player?.let { Math.floorDiv(it.blockZ, REGION) } ?: 0
         fun isNear(regionX: Int, regionZ: Int) = near && Math.abs(regionX - playerRegionX) <= 1 && Math.abs(regionZ - playerRegionZ) <= 1
 
-        val seaFloor = Config.seaFloorHires && !SeaFloor.hasCeiling(dimension)
         val refresh = session.tiles.visibleRefresh(fullscreen, map) {
             layout.tilesUnder(minX, maxX) to layout.tilesUnder(minZ, maxZ)
         }
-        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), seaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
+        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), target.wantsSeaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
             centreX, centreZ, refresh, Config.preferBlueMapTerrain)
 
         // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames.
@@ -243,7 +243,7 @@ internal object JourneyMapTerrain {
                 if (!held.complete) waiting++
                 continue
             }
-            if (System.nanoTime() - started > SLICE_NS) { waiting++; continue }
+            if (System.nanoTime() - started > FrameBudget.WORLD_MAP_SLICE_NS) { waiting++; continue }
             decide(square, held ?: State().also { squares[square] = it }, pass, folder, nearYou)
             if (squares[square]?.complete != true) waiting++
         }
@@ -266,7 +266,7 @@ internal object JourneyMapTerrain {
         val refresh: TileStore.VisibleRefresh?, val preferBlueMap: Boolean,
     ) {
         /** Over many tiles, BlueMap's index says which have anything before any is asked for ([TileIndex]). */
-        val useIndex = layout.lodCount > 1 && ((maxX - minX) / layout.tileSize + 1) * ((maxZ - minZ) / layout.tileSize + 1) > TileIndex.ABOVE
+        val useIndex = TileIndex.worthReading(layout, layout.tilesUnder(minX, maxX).count().toLong() * layout.tilesUnder(minZ, maxZ).count())
         val index by lazy { TileIndex.Reader(session.tiles, layout, map, refresh) }
     }
 
@@ -311,7 +311,7 @@ internal object JourneyMapTerrain {
             }
             val key = TileStore.Key(pass.map, 1, tileX, tileZ)
             val cutoff = pass.refresh?.cutoff(key) ?: 0
-            val tile = session.tiles.get(key, 1, size, mayCheck = scale <= CHECK_UP_TO_FACTOR, refreshBefore = cutoff)
+            val tile = session.tiles.finest(key, size, scale, cutoff)
             if (session.tiles.isRevalidating(key, cutoff)) complete = false
             val slot = z * across + x
             when (tile.state) {
@@ -513,7 +513,7 @@ internal object JourneyMapTerrain {
         if (ahead.size > MAX_SQUARES || ahead.size * pictureBytes(span, scale) > budget() / 2) return
         ahead.sortBy { val dx = it.westX + it.span / 2.0 - pass.centreX; val dz = it.northZ + it.span / 2.0 - pass.centreZ; dx * dx + dz * dz }
         for (square in ahead) {
-            if (System.nanoTime() - started > SLICE_NS) return
+            if (System.nanoTime() - started > FrameBudget.WORLD_MAP_SLICE_NS) return
             if (square in building || squares.containsKey(square)) continue
             val held = State().also { it.hidden = true; it.lastWanted = pass.now; squares[square] = it }
             decide(square, held, pass, folder, nearYou = false)
@@ -636,10 +636,6 @@ internal object JourneyMapTerrain {
     private const val MAX_GROUP = 32
     /** Squares drawn at most, nearest first, as Xaero draws at most 1024 tiles. */
     private const val MAX_SQUARES = 1024
-    /** Client time spent gathering squares a tick at most. */
-    private const val SLICE_NS = 4_000_000L
-    /** Tiles are checked with the server only this close in, as on Xaero's map. */
-    private const val CHECK_UP_TO_FACTOR = 4
 
     /** How often a square is decided again around you, where JourneyMap is mapping, and further off, where only dates move on. */
     private const val RECHECK_MS = 5_000L

@@ -12,6 +12,7 @@ import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
+import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Session
@@ -143,7 +144,7 @@ object BlueMapDownload {
         val multiworld = dimension.currentMultiworld ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
         val base = dimension.mainFolderPath?.resolve(multiworld) ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
         // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
-        val ceiling = XaeroWriter.hasCeiling(dimensionId)
+        val ceiling = SeaFloor.hasCeiling(dimensionId)
         val (into, note) = MapLayers.downloadLayer(processor.currentCaveLayer, ceiling, if (ceiling) XaeroWriter.viewOf(mapId) else null)
         val layer = into ?: return note!!
         val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)

@@ -31,7 +31,7 @@ class FrameBudget(
     fun mask(): Boolean = (masks < maxMasks && (masks == 0 || inTime())).also { if (it) masks++ }
 
     companion object {
-        /** The world map: as long as JourneyMap's terrain gets. */
+        /** The world map; JourneyMap's terrain gathers its squares within as long each tick. */
         const val WORLD_MAP_SLICE_NS = 4_000_000L
         /** The minimap is drawn all through play, so it gets less. */
         const val MINIMAP_SLICE_NS = 1_000_000L

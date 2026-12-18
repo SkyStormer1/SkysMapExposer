@@ -64,13 +64,10 @@ object XaeroWriter {
      * Nether) that depends on whether the map shows the roof or the inside ([Session.view]).
      */
     fun blueMapLayer(dimensionId: String, mapId: String?, shownLayer: Int): Int? =
-        MapLayers.blueMapLayer(shownLayer, { hasCeiling(dimensionId) }) { viewOf(mapId) }
+        MapLayers.blueMapLayer(shownLayer, { SeaFloor.hasCeiling(dimensionId) }) { viewOf(mapId) }
 
     /** Whether BlueMap map [mapId] shows the roof or the inside, if known yet; asked of BlueMap if not. */
     fun viewOf(mapId: String?): MapLayers.View? = mapId?.let { Session.current?.view(it) }
-
-    /** Whether [dimensionId] has a roof over it: the game's word for the dimension you are in, else the Nether's. */
-    fun hasCeiling(dimensionId: String): Boolean = SeaFloor.hasCeiling(dimensionId)
 
     /** The map the world map is showing: its dimension, and the folder of the layer on screen. */
     class Shown(
