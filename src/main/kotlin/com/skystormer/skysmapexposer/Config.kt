@@ -21,9 +21,6 @@ import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /**
@@ -468,9 +465,8 @@ object Config {
 
     /** Copies a file that could not be fully read beside itself, before anything saves over it. */
     private fun keepAside(path: Path, what: String) {
-        val copy = path.resolveSibling("${path.fileName}.broken-${LocalDateTime.now().format(STAMP)}")
         loadProblem = try {
-            Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+            val copy = SafeFiles.keepAside(path)
             Log.warn("Kept the settings file as it was in {}", copy)
             Ui.text("skysmapexposer.config.could_not_read_kept", what, copy.fileName)
         } catch (e: Exception) {
@@ -530,8 +526,6 @@ object Config {
         json.add("servers", array)
         return json
     }
-
-    private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
 
     const val MIN_SCALE = 0.25f
     const val MAX_SCALE = 3f

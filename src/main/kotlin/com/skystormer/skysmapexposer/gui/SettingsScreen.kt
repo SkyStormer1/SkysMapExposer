@@ -107,7 +107,7 @@ object SettingsScreen {
         private val prepareWasOn = Config.prepareMap
 
         /** On a server with no entry yet: the Servers tab opens with one started for it. Never single player, which has no BlueMap. */
-        private val notSetUp = connectedAddress != null && connectedAddress != "singleplayer" && Config.serverFor(connectedAddress) == null
+        private val notSetUp = connectedAddress != null && connectedAddress != MapExposerClient.SINGLE_PLAYER && Config.serverFor(connectedAddress) == null
 
         fun build(): Screen {
             mapTab()

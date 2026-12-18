@@ -171,37 +171,68 @@ object MenuLayout {
 
     private val layouts = HashMap<String, Layout>()
     private var loaded = false
+
+    /** Set when the file could not be read whole nor copied aside: nothing saves over it this game. */
+    private var saveBlocked = false
     private val file get() = FabricLoader.getInstance().configDir.resolve("skysmapexposer-menu.json")
     private val GSON = GsonBuilder().setPrettyPrinting().create()
 
+    /**
+     * Reads the layouts, each map's on its own and each entry on its own, so one bad part (a typo
+     * made by hand) loses only itself. If anything was left out, the file is copied aside first
+     * ([SafeFiles.keepAside]); if even that fails, nothing is saved over it this game.
+     */
     private fun load() {
         if (loaded) return
         loaded = true
+        if (!Files.isRegularFile(file)) return
+        var skipped = 0
         try {
-            if (!Files.isRegularFile(file)) return
             val root = JsonParser.parseString(Files.readString(file)).asJsonObject
             for (map in listOf(XAERO, JOURNEYMAP)) {
-                val o = root.getAsJsonObject(map) ?: continue
-                val header = o.getAsJsonObject("header")?.entrySet()?.associate { it.key to it.value.asBoolean }.orEmpty()
-                layouts[map] = Layout(header, entries(o.getAsJsonArray("menu")), entries(o.getAsJsonArray("more")))
-                root.getAsJsonObject("names")?.getAsJsonObject(map)?.entrySet()?.forEach { names[map]?.put(it.key, it.value.asString) }
+                try {
+                    val o = root.getAsJsonObject(map) ?: continue
+                    val header = o.getAsJsonObject("header")?.entrySet()?.associate { it.key to it.value.asBoolean }.orEmpty()
+                    layouts[map] = Layout(header, entries(o.getAsJsonArray("menu")) { skipped++ }, entries(o.getAsJsonArray("more")) { skipped++ })
+                    root.getAsJsonObject("names")?.getAsJsonObject(map)?.entrySet()?.forEach { names[map]?.put(it.key, it.value.asString) }
+                } catch (e: Exception) {
+                    Log.warn("Could not read your right-click menu layout for {} ({}); using the default one", map, e.toString())
+                    layouts.remove(map)
+                    skipped++
+                }
             }
         } catch (e: Exception) {
             Log.warn("Could not read your right-click menu layout ({}); using the default one", e.toString())
             layouts.clear()
+            skipped++
+        }
+        if (skipped == 0) return
+        try {
+            Log.warn("Kept your right-click menu layout as it was in {}", SafeFiles.keepAside(file))
+        } catch (e: Exception) {
+            Log.error("Could not copy $file aside; your right-click menu layout will not be saved this game", e)
+            saveBlocked = true
         }
     }
 
-    private fun entries(array: JsonArray?): List<Entry> = array?.mapNotNull { element ->
-        val o = element.asJsonObject
-        when {
-            o.has("item") -> Entry.Item(o.get("item").asString)
-            o.has("group") -> Entry.Group(o.get("id")?.asString ?: ("g" + o.hashCode()), o.get("group").asString, o.getAsJsonArray("items").map { it.asString })
-            else -> null
+    /** The entries of [array], each read on its own: one that cannot be is left out, and [skipped] told. */
+    private fun entries(array: JsonArray?, skipped: () -> Unit): List<Entry> = array?.mapNotNull { element ->
+        try {
+            val o = element.asJsonObject
+            when {
+                o.has("item") -> Entry.Item(o.get("item").asString)
+                o.has("group") -> Entry.Group(o.get("id")?.asString ?: ("g" + o.hashCode()), o.get("group").asString, o.getAsJsonArray("items").map { it.asString })
+                else -> null.also { skipped() }
+            }
+        } catch (e: Exception) {
+            Log.warn("Left out a part of your right-click menu layout it could not read: {}", e.toString())
+            skipped()
+            null
         }
     }.orEmpty()
 
     private fun save() {
+        if (saveBlocked) return
         val root = JsonObject()
         for ((map, layout) in layouts) {
             val o = JsonObject()

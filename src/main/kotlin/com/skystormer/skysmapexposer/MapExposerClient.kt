@@ -213,7 +213,10 @@ object MapExposerClient : ClientModInitializer {
      * single player, on its own local web server, and can be listed in the config under that name.
      */
     fun addressOf(client: Minecraft): String? =
-        client.currentServer?.ip ?: if (client.hasSingleplayerServer()) "singleplayer" else null
+        client.currentServer?.ip ?: if (client.hasSingleplayerServer()) SINGLE_PLAYER else null
+
+    /** What every world on this computer is called, to the config and [addressOf]. */
+    const val SINGLE_PLAYER = "singleplayer"
 
     fun dimensionOf(level: ClientLevel): String = level.dimension().identifier().toString()
 

@@ -17,7 +17,6 @@ import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
-import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -688,8 +687,7 @@ internal object JourneyMapEdits {
     }
 
     /** This mod's folder for the server you are on, whether or not it has a BlueMap, where backups go. */
-    fun serverFolder(): Path? = Session.current?.folder
-        ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor)
+    fun serverFolder(): Path? = Session.folderHere()
 
     private const val CHUNKS = JourneyMapFiles.REGION / 16
     private val UNREADABLE get() = Ui.text("skysmapexposer.edit.unreadable")

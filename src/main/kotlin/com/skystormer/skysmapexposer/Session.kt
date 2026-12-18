@@ -19,6 +19,7 @@ import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.tiles.TileStore
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.client.Minecraft
+import net.minecraft.world.level.storage.LevelResource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -253,12 +254,23 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
 
         private val UNSAFE = Regex("[^a-z0-9._-]")
 
-        /** This mod's folder for the server at [address], whether or not it has a BlueMap. */
+        /**
+         * This mod's folder for the server at [address], whether or not it has a BlueMap. In single
+         * player, one for each world (its folder's name under `singleplayer`): every world is
+         * `singleplayer` to the config, but one world's tiles, visits and copies are not another's.
+         */
         fun folderFor(address: String): Path {
-            val name = Config.normalise(address).replace(UNSAFE, "_")
-                .takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
-            return Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(name)
+            val normalised = Config.normalise(address)
+            val folder = Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(safe(normalised))
+            if (normalised != MapExposerClient.SINGLE_PLAYER) return folder
+            val world = Minecraft.getInstance().singleplayerServer?.getWorldPath(LevelResource.ROOT)?.toAbsolutePath()?.normalize()?.fileName ?: return folder
+            return folder.resolve(safe(world.toString().lowercase()))
         }
+
+        /** This mod's folder for where you are, with or without a session ([current]); null outside a world. */
+        fun folderHere(): Path? = current?.folder ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(::folderFor)
+
+        private fun safe(name: String): String = name.replace(UNSAFE, "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
 
         /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
         fun end(restarting: Boolean = false) {

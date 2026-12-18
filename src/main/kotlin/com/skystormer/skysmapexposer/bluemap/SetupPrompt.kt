@@ -42,7 +42,7 @@ object SetupPrompt {
 
     fun joined(address: String?) {
         left()
-        if (!Config.setupPrompt || address == null || address == "singleplayer" || Config.serverFor(address) != null) return
+        if (!Config.setupPrompt || address == null || address == MapExposerClient.SINGLE_PLAYER || Config.serverFor(address) != null) return
         val key = Config.normalise(address)
         if (key in Config.setupDeclined || !told.add(key)) return
         val thisVisit = Visit(address)

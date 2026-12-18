@@ -12,6 +12,8 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Properties
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -23,6 +25,19 @@ import java.util.zip.GZIPOutputStream
 object SafeFiles {
 
     private val UNSAFE = Regex("[^A-Za-z0-9_-]")
+
+    /**
+     * A copy of [path], a file that could not be fully read, beside it as `<name>.broken-<time>`,
+     * before anything saves over it, so nothing a player set up is lost without a copy. Throws if it
+     * cannot be copied: then nothing may save over the file.
+     */
+    fun keepAside(path: Path): Path {
+        val copy = path.resolveSibling("${path.fileName}.broken-${LocalDateTime.now().format(BROKEN_STAMP)}")
+        Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+        return copy
+    }
+
+    private val BROKEN_STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
 
     /** [text] as part of a file name: anything but letters, digits, `_` and `-` becomes `_`. */
     fun name(text: String): String = text.replace(UNSAFE, "_")

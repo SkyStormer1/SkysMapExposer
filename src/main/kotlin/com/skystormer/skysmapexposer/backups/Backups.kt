@@ -115,8 +115,7 @@ object Backups {
      * Where this mod keeps its copies for the server you are on — also on one with no BlueMap,
      * where a map shared in chat can still be added.
      */
-    fun backupRoot(): Path? = (Session.current?.folder
-        ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor))?.resolve("backups")
+    fun backupRoot(): Path? = Session.folderHere()?.resolve("backups")
 
     /** The region a map's file name is for — Xaero's `0_-2.zip` or JourneyMap's `0,-2.png` — or null if it is not one. */
     fun regionOf(fileName: String, pattern: Regex = REGION): Pair<Int, Int>? {
