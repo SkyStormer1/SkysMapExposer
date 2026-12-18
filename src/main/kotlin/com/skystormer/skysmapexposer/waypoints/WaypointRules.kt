@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
+import kotlin.math.floor
 
 /**
  * What a waypoint made by this mod looks like, whichever map keeps it: its colour, its initials,
@@ -31,6 +32,14 @@ object WaypointRules {
     )
 
     private const val AQUA = 11
+
+    /**
+     * [pin] as a waypoint: its block, its label and initials, and its colour ([colourFor]). The one
+     * way a pin becomes a waypoint, whether saved on either map or shared, so all three agree.
+     */
+    fun waypointOf(pin: Markers.Pin): ShareFormat.SharedWaypoint = ShareFormat.SharedWaypoint(
+        pin.label, initials(pin.label), floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt(), true, colourFor(pin),
+    )
 
     /** A marker's colour: banners in the banner's colour, shops gold, everything else aqua. */
     fun colourFor(pin: Markers.Pin): Int {

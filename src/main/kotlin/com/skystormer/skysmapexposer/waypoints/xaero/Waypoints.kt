@@ -14,7 +14,6 @@ import xaero.hud.minimap.module.MinimapSession
 import xaero.hud.minimap.waypoint.WaypointColor
 import xaero.hud.minimap.world.MinimapWorld
 import xaero.map.mods.SupportMods
-import kotlin.math.floor
 
 /**
  * Xaero's Minimap's waypoints for the rest of the mod: a BlueMap marker as an ordinary, permanent
@@ -31,11 +30,9 @@ object Waypoints {
         inWorld(dimension, { it }) { session, world ->
             val set = world.currentWaypointSet
                 ?: return@inWorld Ui.text("skysmapexposer.xaero.minimap_no_set_for", Ui.dimensionName(dimension) ?: dimension)
-            val x = floor(pin.x).toInt()
-            val y = floor(pin.y).toInt()
-            val z = floor(pin.z).toInt()
-            if (set.waypoints.any { it.x == x && it.z == z && it.name == pin.label }) return@inWorld Ui.text("skysmapexposer.waypoint.already_waypoint", pin.label)
-            set.add(Waypoint(x, y, z, pin.label, WaypointRules.initials(pin.label), WaypointColor.values()[WaypointRules.colourFor(pin)]))
+            val w = WaypointRules.waypointOf(pin)
+            if (set.waypoints.any { it.x == w.x && it.z == w.z && it.name == w.name }) return@inWorld Ui.text("skysmapexposer.waypoint.already_waypoint", pin.label)
+            set.add(Waypoint(w.x, w.y, w.z, w.name, w.initials, WaypointColor.values()[w.color]))
             session.worldManagerIO.saveWorld(world)
             SupportMods.xaeroMinimap?.requestWaypointsRefresh()
             Ui.text("skysmapexposer.waypoint.saved_as_waypoint", pin.label)

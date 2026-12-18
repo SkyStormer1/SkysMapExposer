@@ -17,7 +17,6 @@ import journeymap.api.v2.common.waypoint.WaypointFactory
 import journeymap.api.v2.common.waypoint.WaypointGroup
 import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
-import kotlin.math.floor
 
 /**
  * Waypoints on JourneyMap, by the same rules as on Xaero's ([WaypointRules]): markers saved, shares
@@ -39,10 +38,9 @@ internal object JourneyMapWaypoints {
 
     /** [pin] of [dimension] as a kept waypoint. */
     fun save(api: IClientAPI, pin: Markers.Pin, dimension: String): String = WaypointRules.attempt(Ui.text("skysmapexposer.waypoint.save", pin.label)) {
-        val x = floor(pin.x).toInt()
-        val z = floor(pin.z).toInt()
-        if (has(api, dimension, pin.label, x, z)) return@attempt Ui.text("skysmapexposer.waypoint.already_waypoint", pin.label)
-        add(api, dimension, pin.label, x, floor(pin.y).toInt(), z, WaypointRules.RGB[WaypointRules.colourFor(pin)], temporary = false)
+        val w = WaypointRules.waypointOf(pin)
+        if (has(api, dimension, w.name, w.x, w.z)) return@attempt Ui.text("skysmapexposer.waypoint.already_waypoint", pin.label)
+        add(api, dimension, w.name, w.x, w.y, w.z, WaypointRules.RGB[w.color], temporary = false)
         Ui.text("skysmapexposer.waypoint.saved_as_waypoint", pin.label)
     }
 

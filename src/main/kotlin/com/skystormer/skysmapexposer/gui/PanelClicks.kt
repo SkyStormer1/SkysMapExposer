@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.gui
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.mixin.xaero.ScreenBaseAccess
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.MouseButtonEvent
@@ -37,9 +38,12 @@ object PanelClicks {
         // An open Xaero menu has the mouse until it closes, wherever it is.
         if (menuOpen(screen)) return false
         val panel = panelAt(screen, event.x(), event.y()) ?: return false
+        held = WeakReference(null)
         if (panel.mouseClicked(event, doubleClick)) {
             if (panel.shouldTakeFocusAfterInteraction()) screen.focused = panel
-            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+            // Not when the click opened another screen (the bar's Set or List): its release goes to
+            // that screen, and a drag held here would take the map's next release from Xaero.
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && Minecraft.getInstance().gui.screen() === screen) {
                 screen.isDragging = true
                 held = WeakReference(panel)
             }
@@ -53,6 +57,8 @@ object PanelClicks {
         val panel = held.get() ?: return false
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return false
         held = WeakReference(null)
+        // A panel the screen no longer has (the map was opened afresh since) hears nothing, nor takes Xaero's release.
+        if (panel !in screen.children()) return false
         screen.isDragging = false
         panel.mouseReleased(event)
         return true
