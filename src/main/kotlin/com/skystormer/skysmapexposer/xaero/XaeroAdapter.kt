@@ -138,10 +138,11 @@ object XaeroAdapter : MapAdapter {
         // Only while Xaero is mapping the dimension you are in: its open regions are around you.
         val mapped = mapProcessor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return
         if (mapped != dimension) return
-        // Only from the layer the overlay draws over, so cave gaps never count as surface gaps.
-        XaeroWriter.blueMapLayer(dimension, session.server.mapFor(dimension), mapProcessor.currentCaveLayer) ?: return
+        // Only from the layer the overlay draws over, and kept for that layer alone: one cave layer's
+        // gaps are not another's, nor the surface's.
+        val layer = XaeroWriter.blueMapLayer(dimension, session.server.mapFor(dimension), mapProcessor.currentCaveLayer) ?: return
         Backfill.learnGapsAround(
-            mapProcessor, session.xaeroGapsIn(dimension),
+            mapProcessor, session.xaeroGapsIn(dimension, layer),
             player.chunkPosition().x(), player.chunkPosition().z(),
             client.options.effectiveRenderDistance + 2,
         )

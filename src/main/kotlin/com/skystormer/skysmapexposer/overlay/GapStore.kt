@@ -6,7 +6,8 @@ import java.nio.file.Path
 import java.util.concurrent.Executor
 
 /**
- * The chunks Xaero was last seen to have nothing for, per dimension, for one server, kept on disk.
+ * The chunks Xaero was last seen to have nothing for, per record (a dimension's surface, or one of
+ * its cave layers: [com.skystormer.skysmapexposer.Session.xaeroGapsIn]), for one server, kept on disk.
  *
  * Xaero can only say whether it has mapped a chunk while it has that part of the map open, which
  * it does around you and when you zoom in, but not when you zoom out. So what it said is kept, and

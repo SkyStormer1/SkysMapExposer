@@ -283,7 +283,7 @@ object Backfill {
     ): Mask {
         val session = target.session
         val regionsKnown = session.regionAges.isKnown(target.regionFolder)
-        val remembered = session.xaeroGapsIn(target.dimensionId)
+        val remembered = session.xaeroGapsIn(target.dimensionId, target.layer)
         // A stand-in only where Xaero has nothing ([TerrainRules.wanted]); its dates never asked.
         fun wanted(chunkX: Int, chunkZ: Int): Boolean = TerrainRules.wanted(
             coarse, (chunkX shl 4) + 8, (chunkZ shl 4) + 8, standIn = true, preferBlueMap = false,
@@ -334,7 +334,7 @@ object Backfill {
         val dimensionId = target.dimensionId
         val tileSize = tile.tileSize
         val regionsKnown = session.regionAges.isKnown(target.regionFolder)
-        val remembered = session.xaeroGapsIn(dimensionId)
+        val remembered = session.xaeroGapsIn(dimensionId, target.layer)
         val dates = CoverDates.of(session, dimensionId, now)
         var gapCount = 0
 

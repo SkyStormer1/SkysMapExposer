@@ -118,10 +118,13 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val unshowable = UnshowableRegions(folder.resolve("unshowable-regions.json"), io)
 
     /**
-     * Chunks Xaero was last seen to have nothing for, per dimension. Remembered, on disk too,
-     * because Xaero only answers while it has the region open, which it does not when zoomed out.
+     * Chunks Xaero was last seen to have nothing for, per dimension and layer (the surface, or a
+     * cave layer the overlay draws over). Remembered, on disk too, because Xaero only answers while
+     * it has the region open, which it does not when zoomed out. Each cave layer apart: one layer's
+     * gaps are not another's.
      */
-    fun xaeroGapsIn(dimension: String): LongOpenHashSet = gaps.gapsIn(dimension)
+    fun xaeroGapsIn(dimension: String, layer: Int): LongOpenHashSet =
+        gaps.gapsIn(if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer")
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAskedAt = HashMap<String, Long>()

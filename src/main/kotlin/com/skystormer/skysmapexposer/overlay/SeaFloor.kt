@@ -16,6 +16,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -53,7 +55,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>)
 
     /** [ahead]: zoomed out, only downloading onto disk; nothing is kept in memory or drawn. */
-    private class Build(val tile: TileStore.Tile, val map: String, val originX: Int, val originZ: Int, val ahead: Boolean) {
+    private class Build(val tile: TileStore.Tile, val map: String, val originX: Int, val originZ: Int, val ahead: Boolean, val generation: Int) {
         @Volatile var wantedAt = 0L
 
         /** The block area on screen when last drawn: `minX, minZ, maxX, maxZ`. */
@@ -79,6 +81,16 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     private val sources = ConcurrentHashMap<String, Source>()
     private val sourceFailedAt = ConcurrentHashMap<String, Long>()
     private val builds = HashMap<TileStore.Key, Build>()
+
+    /**
+     * Every tile given a sea floor ([compose]), so turning the setting off ([clear]) takes it off
+     * them all, not only those still being built; weakly, as the tile cache lets go of tiles.
+     */
+    private val withFloor: MutableSet<TileStore.Tile> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
+    /** Bumped by [clear]: a build from before it draws no floor, even one already being drawn. */
+    @Volatile private var generation = 0
+    private var prunedAt = 0L
 
     /** 3D tiles to download, with the builds waiting on each; the downloaders take the nearest. */
     private val queued = ConcurrentHashMap<Hires, MutableSet<Build>>()
@@ -138,7 +150,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         var build = builds[tile.key]
         // Zoomed in on a tile only downloaded ahead: started again, finding its 3D tiles on disk.
         if (build == null || build.tile !== tile || build.ahead && closeUp || restart.remove(tile.key)) {
-            build = Build(tile, map, tile.key.x * tile.tileSize, tile.key.z * tile.tileSize, ahead = !closeUp)
+            build = Build(tile, map, tile.key.x * tile.tileSize, tile.key.z * tile.tileSize, ahead = !closeUp, generation)
             builds[tile.key] = build
         }
         build.wantedAt = now
@@ -161,7 +173,16 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             build.queuedAt = now
             queue(build)
         }
-        if (builds.size > MAX_BUILDS) builds.values.removeIf { now - it.wantedAt > FORGET_MS && it !== build }
+        // Builds not drawn for a while let go of, with what they hold (a few MB each while part done):
+        // made again from the 3D tiles on disk when next drawn.
+        if (now - prunedAt > PRUNE_EVERY_MS) {
+            prunedAt = now
+            val idle = builds.values.filter { now - it.wantedAt > IDLE_MS && it !== build }
+            for (old in idle) {
+                builds.remove(old.tile.key)
+                queued.values.forEach { it.remove(old) }
+            }
+        }
     }
 
     /** Deletes the sea floor kept on disk too ("Clear tile cache"), after [clear]. Blocking. */
@@ -171,9 +192,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     /** Leaves BlueMap's flat picture everywhere again: the setting was switched off. Client thread. */
     fun clear() {
-        for (build in builds.values) {
-            build.tile.floor = null
+        synchronized(withFloor) {
+            generation++
+            for (tile in withFloor) tile.floor = null
+            withFloor.clear()
         }
+        for (build in builds.values) build.tile.floor = null
         builds.clear()
         queued.clear()
     }
@@ -537,7 +561,14 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                     }
                 }
             }
-            build.tile.floor = draw(size, bedTop, bedColour, waterTop, waterColour)
+            val floor = draw(size, bedTop, bedColour, waterTop, waterColour)
+            // Switched off while this was drawn: left off. Checked and set under [clear]'s lock, so
+            // the one never comes between the other.
+            synchronized(withFloor) {
+                if (build.generation != generation) return
+                build.tile.floor = floor
+                withFloor.add(build.tile)
+            }
             if (build.waiting.isEmpty() && build.arrived.isEmpty()) {
                 build.bedTop = null
                 build.bedColour = null
@@ -566,8 +597,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         private const val COMPOSE_MS = 1500L
         private const val REQUEUE_MS = 1000L
         private const val STALE_MS = 10_000L
-        private const val FORGET_MS = 5 * 60_000L
-        private const val MAX_BUILDS = 64
+        /** A build not drawn for this long is let go of ([want]), looked for every [PRUNE_EVERY_MS]. */
+        private const val IDLE_MS = 30_000L
+        private const val PRUNE_EVERY_MS = 2_000L
         private const val SOURCE_RETRY_MS = 10 * 60_000L
         /** How long "no sea floor here" is believed before BlueMap is asked again. */
         private const val KEEP_NONE_MS = 24L * 60 * 60 * 1000
