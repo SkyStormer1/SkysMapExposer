@@ -71,6 +71,13 @@ internal object JourneyMapOtherMaps {
     /** Regions being drawn. */
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
 
+    /**
+     * Regions not finished last time (their heights not known yet, or JourneyMap slow to load their
+     * chunks), by dimension: how many times, and not tried again before when. After [MAX_TRIES]
+     * they count as done, until they change again.
+     */
+    private val unfinished = ConcurrentHashMap<String, ConcurrentHashMap<Long, Pair<Int, Long>>>()
+
     private val worker by lazy {
         Executors.newFixedThreadPool(WORKERS, daemonThreads("SkysMapExposer JourneyMap other maps"))
     }
@@ -106,8 +113,12 @@ internal object JourneyMapOtherMaps {
             if (here != level.dimension().identifier().toString() && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
             val drawnFolder = server.resolve("journeymap-drawn").resolve(SafeFiles.name(here))
             val doneHere = done.getOrPut(here) { ConcurrentHashMap() }
+            val unfinishedHere = unfinished.getOrPut(here) { ConcurrentHashMap() }
             val screen = Squares(JourneyMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
-            fun needed(x: Int, z: Int) = packXZ(x, z).let { (doneHere[it] ?: 0) and wanted != wanted && it !in inFlight }
+            val now = System.currentTimeMillis()
+            fun needed(x: Int, z: Int) = packXZ(x, z).let {
+                (doneHere[it] ?: 0) and wanted != wanted && it !in inFlight && (unfinishedHere[it]?.second ?: 0L) <= now
+            }
             // The regions on screen first, nearest first; once they are done, every other region of
             // JourneyMap's cache in this dimension, so the whole map fills without panning around it.
             val onScreen = cacheRegions(here).filter { (x, z) -> screen.contains(x, z) }
@@ -119,12 +130,20 @@ internal object JourneyMapOtherMaps {
                 inFlight.add(region)
                 val job = Job(here, x, z, wanted, drawnFolder)
                 worker.execute {
+                    var finished = true
                     try {
-                        run(job)
+                        finished = run(job)
                     } catch (e: Throwable) {
                         stop(Ui.text("skysmapexposer.jm.drawing_region", job.regionX, job.regionZ), e)
                     } finally {
-                        doneHere.merge(region, wanted, Int::or)
+                        // Done only once all of it was drawn; else tried again a little later, a few times.
+                        val tries = (unfinishedHere[region]?.first ?: 0) + 1
+                        if (finished || tries >= MAX_TRIES) {
+                            unfinishedHere.remove(region)
+                            doneHere.merge(region, wanted, Int::or)
+                        } else {
+                            unfinishedHere[region] = tries to System.currentTimeMillis() + RETRY_MS
+                        }
                         inFlight.remove(region)
                     }
                 }
@@ -150,10 +169,12 @@ internal object JourneyMapOtherMaps {
     /** Region ([regionX], [regionZ]) of [dimension] changed in the cache (a download, a shared map, an undo): done again when next on screen. Any thread. */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {
         done[dimension]?.remove(packXZ(regionX, regionZ))
+        unfinished[dimension]?.remove(packXZ(regionX, regionZ))
     }
 
     fun forget() {
         done.clear()
+        unfinished.clear()
         regionList = null
     }
 
@@ -163,14 +184,17 @@ internal object JourneyMapOtherMaps {
         Log.warn("JourneyMap's night, topo and biome maps will not be drawn of downloaded and shared areas ({}): {}", why, e.toString())
     }
 
-    /** Off the client thread: one region's chunks drawn into (or wiped from) the other maps. */
-    private fun run(job: Job) {
+    /**
+     * Off the client thread: one region's chunks drawn into (or wiped from) the other maps. False if
+     * it could not finish: its heights not known yet, or a chunk JourneyMap did not load in time.
+     */
+    private fun run(job: Job): Boolean {
         val minecraft = Minecraft.getInstance()
-        val level = minecraft.level ?: return
+        val level = minecraft.level ?: return false
         // A dimension you are not in is drawn as that dimension ([JourneyMapOtherWorld]), read from its own cache files.
         val otherType = if (level.dimension().identifier().toString() == job.dimension) null
-        else JourneyMapOtherWorld.typeOf(job.dimension, level.registryAccess()) ?: return
-        val kinds = JourneyMapCacheWrites.kindsIn(job.dimension, job.regionX, job.regionZ) ?: return
+        else JourneyMapOtherWorld.typeOf(job.dimension, level.registryAccess()) ?: return true
+        val kinds = JourneyMapCacheWrites.kindsIn(job.dimension, job.regionX, job.regionZ) ?: return false
         val drawnFile = job.drawnFolder.resolve("${job.regionX},${job.regionZ}.drawn")
         val drawn = try {
             if (Files.isRegularFile(drawnFile)) Files.readAllBytes(drawnFile).takeIf { it.size == CHUNKS } ?: ByteArray(CHUNKS) else ByteArray(CHUNKS)
@@ -189,6 +213,8 @@ internal object JourneyMapOtherMaps {
         val all = types.fold(0) { bits, (bit, _) -> bits or bit } and job.wanted
         val toDraw = ArrayList<Int>()
         val toWipe = ArrayList<Int>()
+        // A chunk to draw that JourneyMap had not loaded in time: tried again later.
+        var missed = false
         for (i in 0 until CHUNKS) when (kinds[i]) {
             Kind.ADDED -> if (all != 0 && drawn[i].toInt() and all != all) toDraw.add(i)
             Kind.WITHDRAWN -> if (drawn[i].toInt() != 0) toWipe.add(i)
@@ -196,7 +222,7 @@ internal object JourneyMapOtherMaps {
             else -> drawn[i] = 0
         }
         if (toDraw.isNotEmpty() || toWipe.isNotEmpty()) {
-            val world = FileHandler.getJMWorldDir(minecraft) ?: return
+            val world = FileHandler.getJMWorldDir(minecraft) ?: return false
             val day = MapType.day(key)
             val snapshots = arrayOfNulls<JMChunkSnapshot>(CHUNKS)
             val wanted = toDraw + toWipe
@@ -214,7 +240,7 @@ internal object JourneyMapOtherMaps {
                 loaded.await(LOAD_WAIT_S, TimeUnit.SECONDS)
             } else {
                 // Another dimension's files, which JourneyMap does not have open: read here, at that dimension's height.
-                val folder = JourneyMapFiles.chunkCacheFolder(job.dimension) ?: return
+                val folder = JourneyMapFiles.chunkCacheFolder(job.dimension) ?: return false
                 JMChunkStorage(folder).use { storage ->
                     JourneyMapOtherWorld.with(otherType, emptyMap()) { for (i in wanted) snapshots[i] = storage.read(posOf(i), level) }
                 }
@@ -226,6 +252,7 @@ internal object JourneyMapOtherMaps {
             // Its neighbours in reach of the renderers, as JourneyMap's own tasks hold theirs, for the slopes at
             // the edges: in its cache for your dimension, in their own list for another ([JourneyMapOtherWorld.neighbour]).
             val held = toDraw.mapNotNull { md(it) }
+            missed = held.size < toDraw.size
             if (otherType == null) held.forEach(DataCache.INSTANCE::addChunkMD)
             var anyDrawn = 0
             fun drawAll() {
@@ -296,6 +323,7 @@ internal object JourneyMapOtherMaps {
             if (drawn.all { it.toInt() == 0 }) Files.deleteIfExists(drawnFile)
             else SafeFiles.write(drawnFile, drawn)
         }
+        return !missed
     }
 
     private fun empty(image: com.mojang.blaze3d.platform.NativeImage): Boolean {
@@ -311,6 +339,9 @@ internal object JourneyMapOtherMaps {
     private val FOLDERS = mapOf(NIGHT to "night", TOPO to "topo", BIOME to "biome")
     private const val WRITE_WAIT_MS = 10_000L
     private const val LOAD_WAIT_S = 30L
+    /** A region not finished is tried again after this long, and counts as done after this many tries. */
+    private const val RETRY_MS = 20_000L
+    private const val MAX_TRIES = 4
     private const val NIGHT = 1
     private const val TOPO = 2
     private const val BIOME = 4

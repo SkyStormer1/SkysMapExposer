@@ -119,10 +119,11 @@ internal object JourneyMapEdits {
         val dimension = into ?: JourneyMapAdapter.shownDimension() ?: return Ui.text("skysmapexposer.edit.not_in_world")
         val mapId = session.server.markersFor(dimension)
             ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimension))
-        // The day map is the surface; in the Nether only a map of the roof belongs in it.
-        if (SeaFloor.hasCeiling(dimension) && session.view(mapId) != MapLayers.View.ROOF) {
-            return Ui.text("skysmapexposer.edit.bluemaps_map_here_shows")
-        }
+        // The day map is the surface; in the Nether only a map of the roof belongs in it. Decided as on
+        // Xaero's map, still checking included; only the inside is said JourneyMap's way.
+        val view = session.view(mapId)
+        val (layer, why) = MapLayers.downloadLayer(MapLayers.SURFACE, SeaFloor.hasCeiling(dimension), view)
+        if (layer == null) return if (view == null) why!! else Ui.text("skysmapexposer.edit.bluemaps_map_here_shows")
         val job = begin(RegionJob.Kind.download(), session, dimension, keepInCache = true) ?: return busyOrMissing()
         val biomes = JourneyMapImportedBiomes.folder(dimension)
         val registries = Minecraft.getInstance().level!!.registryAccess()
@@ -173,7 +174,7 @@ internal object JourneyMapEdits {
                     .onFailure { Log.warn("Could not keep the biomes of region {}, {}: {}", rx, rz, it.toString()) }
             }
             val columns = if (job.cache == null) null else try {
-                downloadColumns(region, detail, guesser, guess)
+                downloadColumns(region, detail, guesser)
             } catch (e: Exception) {
                 Log.warn("Could not work out the blocks of region {}, {} for JourneyMap's chunk cache: {}", rx, rz, e.toString())
                 null
@@ -230,33 +231,27 @@ internal object JourneyMapEdits {
      * with the guessed biome, as a download writes Xaero's map.
      */
     private fun downloadColumns(
-        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, guesser: BlockGuesser, guess: BiomeGuide.Guess?,
+        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, guesser: BlockGuesser,
     ): SharedTerrain.Region {
         val region = SharedTerrain.Region(picture.regionX, picture.regionZ)
         val pixel = BlockGuesser.Pixel()
         val water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()
         for (pz in 0 until BlueMapPicture.REGION) for (px in 0 until BlueMapPicture.REGION) {
-            val i = pz * BlueMapPicture.REGION + px
-            val colour = picture.colour[i]
-            if (colour == 0) continue
-            val model = detail?.takeIf { it.hasColumn(i) }
-            val height = (model?.columns?.height?.get(i) ?: picture.height[i]).toInt()
-            val biome = guess?.at(px, pz)?.let(guesser::biomeKey)
-            if (model == null) guesser.decide(colour, height, biome, pixel) else model.decide(i, colour, biome, guesser, pixel)
+            if (picture.colour[pz * BlueMapPicture.REGION + px] == 0) continue
+            // The guessed biome: JourneyMap's day pictures keep none of their own.
+            guesser.decide(picture, detail, px, pz, null, pixel)
             val index = (pz shr 4) * 32 + (px shr 4)
             val chunk = region.chunks[index] ?: SharedTerrain.SharedChunk().also { region.chunks[index] = it }
             val c = (px and 15) * 16 + (pz and 15)
-            val light = model?.columns?.light?.get(i) ?: picture.light[i]
             chunk.state[c] = pixel.state
             chunk.biome[c] = pixel.biome
-            chunk.light[c] = light
-            chunk.top[c] = height.toShort()
+            chunk.light[c] = pixel.light
+            chunk.top[c] = pixel.height.toShort()
+            chunk.height[c] = pixel.ground.toShort()
             if (pixel.water) {
-                chunk.height[c] = (height - pixel.depth).toShort()
-                chunk.overlays[c] = listOf(SharedTerrain.SharedOverlay(water, light, false, pixel.depth.coerceAtMost(15)))
+                chunk.overlays[c] = listOf(SharedTerrain.SharedOverlay(water, pixel.light, false, pixel.waterOpacity))
             } else {
-                chunk.height[c] = height.toShort()
-                chunk.glowing[c] = pixel.state.lightEmission > 0
+                chunk.glowing[c] = pixel.glowing
             }
         }
         return region
@@ -543,8 +538,12 @@ internal object JourneyMapEdits {
                     if (notCopied != null) {
                         Written(edit, null, failed = notCopied)
                     } else {
-                        if (changed.any) JourneyMapFiles.write(file, pixels)
-                        keepInCache(edit, pixels)
+                        // The cache only beside a region copied first: its list of chunks goes in the
+                        // same batch, and a batch with no region copy is deleted at the end, list and all.
+                        if (changed.any) {
+                            JourneyMapFiles.write(file, pixels)
+                            keepInCache(edit, pixels)
+                        }
                         Written(edit, pixels.takeIf { changed.any }, changed)
                     }
                 }
@@ -578,8 +577,11 @@ internal object JourneyMapEdits {
         done.failed?.let { return job.skipped.add(edit.regionX, edit.regionZ, it) }
         val pixels = done.pixels ?: return
         done.before?.let { before -> return afterHeld(job, edit, before, pixels, done.native, done.changed) }
-        // JourneyMap may have opened the region while it was being written, from the file as it was.
-        JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)?.let { JourneyMapFiles.replaceHeld(it, pixels) }
+        // JourneyMap may have opened the region while it was being written, from the file as it was:
+        // handed the new picture, or it would save the old one over the file. If it will not take it,
+        // the region is named as kept open, as in [afterHeld]; its copy stays for an undo.
+        val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        if (holder != null && !JourneyMapFiles.replaceHeld(holder, pixels)) return job.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
         JourneyMapFiles.written(job.dimensionId, job.folder, edit.regionX, edit.regionZ, exists = true)
         job.counted(done.changed)
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
@@ -602,10 +604,14 @@ internal object JourneyMapEdits {
             val result = try {
                 val pixels = before.copyOf()
                 val changed = edit.apply(pixels, file)
-                keepInCache(edit, pixels)
                 val notCopied = if (changed.any) backedUp { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } else null
-                if (notCopied != null) Written(edit, null, failed = notCopied)
-                else Written(edit, pixels.takeIf { changed.any }, changed, before = before, native = if (changed.any) JourneyMapFiles.toNative(pixels) else null)
+                if (notCopied != null) {
+                    Written(edit, null, failed = notCopied)
+                } else {
+                    // As in [write]: the cache only once the region is copied, never for one skipped.
+                    if (changed.any) keepInCache(edit, pixels)
+                    Written(edit, pixels.takeIf { changed.any }, changed, before = before, native = if (changed.any) JourneyMapFiles.toNative(pixels) else null)
+                }
             } catch (e: Exception) {
                 notChanged(edit, e)
             }

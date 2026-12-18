@@ -2,7 +2,9 @@ package com.skystormer.skysmapexposer.download
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.multiplyColour
+import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.color.block.BlockTintSources
 import net.minecraft.core.RegistryAccess
@@ -42,6 +44,21 @@ open class BlockGuesser(
         lateinit var state: BlockState
         /** Under water, how deep the water is taken to be. */
         var depth = 0
+        /** The top: the water's surface, or the block's top on land. */
+        var height = 0
+        var light: Byte = 0
+
+        /**
+         * Where the block is: under water the bed, that many blocks below the surface, so the map
+         * shades the sea floor's shape; on land, the top.
+         */
+        val ground: Int get() = if (water) height - depth else height
+
+        /** The water layer's opacity over the bed: its depth, up to 15. */
+        val waterOpacity: Int get() = depth.coerceAtMost(15)
+
+        /** Whether the block gives light; a bed under water does not show it. */
+        val glowing: Boolean get() = !water && state.lightEmission > 0
     }
 
     private class Candidate(val state: BlockState, val base: Int, val tint: Tint)
@@ -111,6 +128,26 @@ open class BlockGuesser(
     private fun candidate(id: String): Candidate? {
         val block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(id))
         return if (block == Blocks.AIR) null else block.defaultBlockState().let { Candidate(it, baseColour(it), tintOf(it)) }
+    }
+
+    /**
+     * Pixel ([px], [pz]) of BlueMap's [picture], as a download writes it on either map: by
+     * [detail]'s model of the ground where it has that column, else by the colour alone; in the
+     * [known] biome, else the guessed one. Fills [into], its height and light too, so Xaero's map
+     * and JourneyMap's build their blocks the same way. Returns the model, or null for the colour.
+     */
+    internal fun decide(
+        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, px: Int, pz: Int, known: ResourceKey<Biome>?, into: Pixel,
+    ): DetailedBlueMap.Region? {
+        val i = pz * BlueMapPicture.REGION + px
+        val colour = picture.colour[i]
+        val model = detail?.takeIf { it.hasColumn(i) }
+        val height = (model?.columns?.height?.get(i) ?: picture.height[i]).toInt()
+        val biome = known ?: picture.guess?.at(px, pz)?.let(::biomeKey)
+        if (model == null) decide(colour, height, biome, into) else model.decide(i, colour, biome, this, into)
+        into.height = height
+        into.light = model?.columns?.light?.get(i) ?: picture.light[i]
+        return model
     }
 
     /**

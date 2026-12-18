@@ -351,11 +351,9 @@ object XaeroWriter {
             val i = pz * BlueMapPicture.REGION + px
             val colour = picture.colour[i]
             if (colour == 0) return null // only reachable when mapped: yours stays
-            val model = detail?.takeIf { it.hasColumn(i) }
-            val height = (model?.columns?.height?.get(i) ?: picture.height[i]).toInt()
-            val guessed = if (old?.biome == null) picture.guess?.at(px, pz)?.let(palette::biomeKey) else null
-            val biome = old?.biome ?: guessed
-            if (model == null) palette.decide(colour, height, biome, pixel) else model.decide(i, colour, biome, palette, pixel)
+            // Your map's biome where it has one, else the guessed one.
+            val model = palette.decide(picture, detail, px, pz, old?.biome, pixel)
+            val height = pixel.height
             val matchingColour = model?.columns?.groundColour?.get(i)?.takeIf { it != 0 } ?: colour
             val matchingHeight = model == null || (old != null && old.topHeight == height &&
                 (model.columns.depth[i] < 0 || old.height == height - pixel.depth))
@@ -363,19 +361,19 @@ object XaeroWriter {
                 tally.kept++
                 return null
             }
-            val light = model?.columns?.light?.get(i) ?: picture.light[i]
+            val light = pixel.light
             val block = MapBlock()
             if (pixel.water) {
                 // The way Xaero keeps water: the bed that many blocks below, and one
                 // water layer over it whose opacity is the depth. The bed's height
                 // follows the depth, so Xaero shades the sea floor's shape.
-                block.write(pixel.state, height - pixel.depth, height, pixel.biome, light, false, false)
+                block.write(pixel.state, pixel.ground, height, pixel.biome, light, false, false)
                 val surface = Overlay(Blocks.WATER.defaultBlockState(), light, false)
-                surface.increaseOpacity(pixel.depth.coerceAtMost(15))
+                surface.increaseOpacity(pixel.waterOpacity)
                 // Xaero shares one object per kind of layer; ask it for its own.
                 block.addOverlay(processor.overlayManager.getOriginal(surface))
             } else {
-                block.write(pixel.state, height, height, pixel.biome, light, pixel.state.lightEmission > 0, false)
+                block.write(pixel.state, height, height, pixel.biome, light, pixel.glowing, false)
             }
             return block
         }
