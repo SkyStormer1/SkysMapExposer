@@ -69,8 +69,10 @@ internal enum class DownloadPress {
  * adds to chat. **Experimental**: settings that may get you in trouble on some servers.
  *
  * A change waits for **Save**, which puts into effect only what was changed here, so a setting
- * changed elsewhere meanwhile is not put back; a box with something wrong in it turns red and holds
- * Save back until it is fixed. The buttons (Find maps, Prepare now, Clear tile cache, Fill from
+ * changed elsewhere meanwhile is not put back. The exceptions are written back whole: the list of
+ * servers, the far-terrain mods' switches and the fill distance, none of which anything else
+ * changes while the screen is open. A box with something wrong in it turns red and holds Save back
+ * until it is fixed. The buttons (Find maps, Prepare now, Clear tile cache, Fill from
  * BlueMap) act at once. It opens on Servers when you are on a server not set up yet, with a new
  * entry for it.
  */
@@ -420,7 +422,7 @@ object SettingsScreen {
                     }
                     minecraft.execute {
                         // Typed over or closed meanwhile: this answer is for an address no longer asked about.
-                        if (url.box()?.value != asked) return@execute
+                        if (minecraft.gui.screen() !== screen || url.box()?.value != asked) return@execute
                         if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
                             for ((dimension, entry) in maps) {
@@ -443,8 +445,9 @@ object SettingsScreen {
                 return
             }
             screen.saveAll(false)
-            minecraft.gui.setScreen(parent)
-            val player = minecraft.player ?: return
+            // Not back to the parent first: the offer closes whatever screen is up, so the parent
+            // (often the world map) would only be set up again to be closed in the same tick.
+            val player = minecraft.player ?: return minecraft.gui.setScreen(parent)
             DownloadOffer.offer(player.blockX, player.blockZ, null, null, Ui.text("skysmapexposer.settings.512_block_region_you"))
         }
 
@@ -622,7 +625,7 @@ object SettingsScreen {
             }
             val radii = choices(TerrainFill.RADII, TerrainFill.radius)
             fillRadius = entries.startSelector(Component.translatable("skysmapexposer.settings.around_you"), radii, TerrainFill.radius)
-                .setDefaultValue(TerrainFill.RADII[1])
+                .setDefaultValue(TerrainFill.DEFAULT_RADIUS)
                 .setNameProvider { Component.translatable("skysmapexposer.settings.blocks", it) }
                 .setTooltip(*tip("skysmapexposer.settings.how_far_from_where"))
                 .build()

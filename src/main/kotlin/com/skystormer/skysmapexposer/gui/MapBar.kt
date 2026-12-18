@@ -55,9 +55,6 @@ object MapBar {
     private val REFRESH get() = Ui.text("skysmapexposer.bar.refresh")
     private val CLEAR get() = Ui.text("skysmapexposer.bar.clear")
 
-    /** How wide a tooltip may be before it wraps onto another line. */
-    private const val TOOLTIP_WIDTH = 190
-
     /**
      * One button of the bar's row, its words looked up when drawn so they follow the game's language.
      * [toggles] is false for one that only opens something (the list), which is never shown as off.
@@ -134,7 +131,13 @@ object MapBar {
                     search.mouseClicked(event, false)
                     false
                 }
-                panel.mouseClicked(event, false) -> false
+                // Any button over the bar is the bar's, as on Xaero's map ([PanelClicks]), so a
+                // right-click there does not open JourneyMap's menu for the spot under it. Only the
+                // left button does anything in the bar.
+                panel.visible && panel.isMouseOver(event.x(), event.y()) -> {
+                    panel.mouseClicked(event, false)
+                    false
+                }
                 else -> {
                     search.isFocused = false
                     true
@@ -143,7 +146,7 @@ object MapBar {
         }
         ScreenMouseEvents.allowMouseDrag(screen).register { _, event, dragX, dragY -> !panel.mouseDragged(event, dragX, dragY) }
         ScreenMouseEvents.allowMouseRelease(screen).register { _, event -> !panel.mouseReleased(event) }
-        ScreenMouseEvents.allowMouseScroll(screen).register { _, mouseX, mouseY, _, vertical -> !scrolled(mouseX, mouseY, vertical) }
+        ScreenMouseEvents.allowMouseScroll(screen).register { _, mouseX, mouseY, _, vertical -> !scrolled(panel, mouseX, mouseY, vertical) }
         // While the search box has the focus, typing is the box's, not the map's keys.
         ScreenKeyboardEvents.allowKeyPress(screen).register { _, event ->
             if (!search.isFocused) return@register true
@@ -177,10 +180,21 @@ object MapBar {
         panel.extractRenderState(graphics, -10_000, -10_000, partialTick)
     }
 
-    /** Called before Xaero zooms the map: true when the wheel was over the bar and scrolled it. */
+    /**
+     * Called before Xaero zooms the map, for the bar of the map open now: true when the wheel was
+     * over the bar and scrolled it.
+     */
     @JvmStatic
     fun scrolled(mouseX: Double, mouseY: Double, amount: Double): Boolean {
         val panel = current.get() ?: return false
+        return scrolled(panel, mouseX, mouseY, amount)
+    }
+
+    /**
+     * Called before the map zooms, Xaero's through the hook above or JourneyMap's through
+     * [attachTo]: true when the wheel was over [panel] and scrolled it.
+     */
+    private fun scrolled(panel: Panel, mouseX: Double, mouseY: Double, amount: Double): Boolean {
         if (!panel.visible || !panel.isMouseOver(mouseX, mouseY)) return false
         panel.scroll(amount)
         return true
@@ -463,14 +477,6 @@ object MapBar {
             }
             graphics.fill(left, top + 1, left + switchWidth(label), top + ROW - 1, fill)
             graphics.text(font, label, left + 2, top + 2, if (lit) WHITE else OFF, false)
-        }
-
-        /**
-         * A tooltip wrapped onto several lines, and never above the top of the screen: the game
-         * puts tooltips a little above the mouse, which near the top edge ran them off screen.
-         */
-        private fun tooltip(graphics: GuiGraphicsExtractor, text: String, mouseX: Int, mouseY: Int) {
-            DockPanel.tooltip(graphics, text, mouseX, mouseY, TOOLTIP_WIDTH)
         }
 
         override fun clickLocal(lx: Double, ly: Double): Click {

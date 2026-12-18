@@ -63,7 +63,10 @@ object TerrainFill {
 
     /** Sizes offered, in blocks from you to the edge. */
     val RADII = listOf(250, 500, 1000, 2000, 4000)
-    var radius = 500
+
+    /** The size used until another is picked, and the settings screen's reset value. */
+    const val DEFAULT_RADIUS = 500
+    var radius = DEFAULT_RADIUS
 
     private const val BATCH = 4
 

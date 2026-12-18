@@ -18,8 +18,8 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * A see-through panel on Xaero's world map that can be docked under another one, whichever mod
- * that one comes from, and made bigger.
+ * A see-through panel on the world map, Xaero's or JourneyMap's full-screen one, that can be docked
+ * under another one, whichever mod that one comes from, and made bigger.
  *
  * - The title moves the panel when dragged and folds it when clicked. Brought up under the bottom
  *   panel of another stack, it docks there, bringing any panels docked under it along: a stack
@@ -441,7 +441,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
                 snapTo = findSnap(r.int("left"), r.int("top"))
             }
             Drag.SCROLL -> scrollTo(localY(my))
-            Drag.ROWS -> r["rows"] = floor(((my - y) / scale - listTop) / ROW).toInt().coerceIn(1, maxOf(1, minOf(itemCount(), MAX_ROWS)))
+            Drag.ROWS -> r["rows"] = floor(((my - y) / scale - listTop) / ROW).toInt().coerceIn(1, MAX_ROWS)
             Drag.WIDTH -> {
                 val stack = stack()
                 val natural = sharedNatural(stack)

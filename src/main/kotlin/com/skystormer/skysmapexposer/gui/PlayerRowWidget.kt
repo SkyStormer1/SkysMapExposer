@@ -30,13 +30,22 @@ class PlayerRowWidget(
     height: Int,
     private val uuid: UUID,
     private val name: String,
-    private val coordinates: String,
-    private val distance: String,
+    private val cells: Cells,
     private val nameColour: Int,
     private val columns: IntArray,
     /** On a screen too narrow for one line: the name and distance above, the coordinates and dimension below. */
     private val twoLines: Boolean = false,
 ) : AbstractWidget(x, y, width, height, Component.literal(name)) {
+
+    /**
+     * What a row says besides the name, kept apart so the two-line layout can put each piece on its
+     * own line. [distance] is empty for someone in another dimension, and [dimension] is empty
+     * unless the list shows every dimension.
+     */
+    class Cells(val coordinates: String, val distance: String, val dimension: String) {
+        /** The right-hand column of the one-line layout: the distance, then the dimension. */
+        val end: String = listOf(distance, dimension).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
 
     override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         val font = Minecraft.getInstance().font
@@ -47,9 +56,9 @@ class PlayerRowWidget(
         var left = this.x + HEAD + GAP
         graphics.text(font, clip(font, name, columns[0]), left, textY, nameColour, true)
         left += columns[0] + GAP
-        graphics.text(font, clip(font, coordinates, columns[1]), left, textY, DETAILS, true)
+        graphics.text(font, clip(font, cells.coordinates, columns[1]), left, textY, DETAILS, true)
 
-        val text = clip(font, distance, columns[2])
+        val text = clip(font, cells.end, columns[2])
         graphics.text(font, text, this.x + width - font.width(text), textY, DETAILS, true)
     }
 
@@ -57,9 +66,7 @@ class PlayerRowWidget(
     private fun drawTwoLines(graphics: GuiGraphicsExtractor, font: Font) {
         val left = this.x + HEAD + GAP
         val room = this.x + width - left
-        val far = distance.substringBefore(" · ")
-        val dimension = distance.substringAfter(" · ", "")
-        for ((line, texts) in listOf(Triple(name, far, nameColour), Triple(coordinates, dimension, DETAILS)).withIndex()) {
+        for ((line, texts) in listOf(Triple(name, cells.distance, nameColour), Triple(cells.coordinates, cells.dimension, DETAILS)).withIndex()) {
             val (start, end, colour) = texts
             val y = this.y + 1 + line * (font.lineHeight + 1)
             val right = clip(font, end, room)
@@ -108,7 +115,6 @@ class PlayerRowWidget(
             val room = (rowWidth - HEAD - GAP * 3).coerceAtLeast(3)
             val wanted = name + coordinates + distance
             if (wanted <= room) return intArrayOf(name, coordinates, distance)
-            if (wanted <= 0) return intArrayOf(room / 3, room / 3, room - (room / 3) * 2)
             val shrunkName = room * name / wanted
             val shrunkCoordinates = room * coordinates / wanted
             return intArrayOf(shrunkName, shrunkCoordinates, room - shrunkName - shrunkCoordinates)

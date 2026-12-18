@@ -25,9 +25,9 @@ import kotlin.math.hypot
  * one, like Xaero's waypoint list: search by name, your
  * dimension or all of them, jump the world map to someone, trust them for pings, and lock on to them.
  *
- * Opened from the Players button on the world map, its right-click menu, the settings screen, or
- * `/mapexposer players`. The list refreshes itself while it is open, because people move; the
- * mouse wheel turns the pages.
+ * Opened from the List button on the world map's bar, the map's right-click menu, the settings
+ * screen, or `/mapexposer players`. The list refreshes itself while it is open, because people
+ * move; the mouse wheel turns the pages.
  */
 class PlayerListScreen(private val parent: Screen?) : Screen(Component.translatable("skysmapexposer.screen.players")) {
 
@@ -53,15 +53,15 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     private lateinit var unlockAll: Button
 
     private val left get() = width / 2 - listWidth / 2
-    /** As wide as the rows need ([wanted]), at least [MAX_WIDTH] where it fits, never wider than the screen. */
-    private val listWidth get() = minOf(maxOf(MAX_WIDTH, wanted), width - 16)
+    /** As wide as the rows need ([wanted]), at least [MIN_WIDTH] where it fits, never wider than the screen. */
+    private val listWidth get() = minOf(maxOf(MIN_WIDTH, wanted), width - 16)
     /** The width that shows every name, position and distance in full, worked out on opening. */
     private var wanted = 0
 
     override fun init() {
         wanted = players().takeIf { it.isNotEmpty() }?.let { all ->
             val cells = all.map { text(it) }
-            PlayerRowWidget.widthFor(all.maxOf { font.width(it.player.label) }, cells.maxOf { font.width(it.first) }, cells.maxOf { font.width(it.second) }) +
+            PlayerRowWidget.widthFor(all.maxOf { font.width(it.player.label) }, cells.maxOf { font.width(it.coordinates) }, cells.maxOf { font.width(it.end) }) +
                 GAP + (BUTTON + GAP) * 4
         } ?: 0
         var y = 6
@@ -158,9 +158,12 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     private fun refreshRows(force: Boolean) {
         val players = players()
         val visible = pages.of(players, rows)
-        // Rebuilding every tick would flicker the tooltips, so it only happens on a real change.
+        // Rebuilding every tick would flicker the tooltips, so it only happens on a real change. The
+        // signature is built from what each row draws, so a change in height or distance counts too.
         val signature = visible.joinToString("|") {
-            "${it.player.uuid}${it.player.x.toInt()}${it.player.z.toInt()}${LockedPlayers.isLocked(it.player.uuid)}${PlayerPings.isTrusted(it.player.uuid)}${PlayerPings.isPingedTo(it.player.uuid)}"
+            val cells = text(it)
+            "${it.player.uuid}/${cells.coordinates}/${cells.end}/" +
+                "${LockedPlayers.isLocked(it.player.uuid)}${PlayerPings.isTrusted(it.player.uuid)}${PlayerPings.isPingedTo(it.player.uuid)}"
         } + "/${pages.count}/${pages.page}"
         if (!force && signature == shown) return
         shown = signature
@@ -194,8 +197,8 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         val cells = players.map { it to text(it) }
         val columns = PlayerRowWidget.columns(
             cells.maxOf { font.width(it.first.player.label) },
-            cells.maxOf { font.width(it.second.first) },
-            cells.maxOf { font.width(it.second.second) },
+            cells.maxOf { font.width(it.second.coordinates) },
+            cells.maxOf { font.width(it.second.end) },
             textWidth - GAP,
         )
 
@@ -203,16 +206,16 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         for (entry in visible) {
             val player = entry.player
             val locked = LockedPlayers.isLocked(player.uuid)
-            val (coordinates, distance) = text(entry)
+            val rowText = text(entry)
             val text = PlayerRowWidget(
                 left, y, textWidth - GAP, ROW,
-                player.uuid, player.label, coordinates, distance,
+                player.uuid, player.label, rowText,
                 if (locked) LOCKED else NAME,
                 columns,
                 twoLines = wanted > listWidth,
             )
             text.setTooltip(SafeTooltip.of(
-                Ui.text("skysmapexposer.screen.player_tip", player.label, coordinates, Ui.dimensionName(entry.dimension) ?: entry.dimension) +
+                Ui.text("skysmapexposer.screen.player_tip", player.label, rowText.coordinates, Ui.dimensionName(entry.dimension) ?: entry.dimension) +
                     if (locked) Ui.text("skysmapexposer.screen.locked_on_their_head") else Ui.text("skysmapexposer.screen.not_locked_on")
             ))
             row(text)
@@ -280,21 +283,16 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     }
 
     /**
-     * A row's coordinates and its distance, as they are written. The locked state is not in here:
-     * it is the green name and the Unlock button, because a word of varying length in front of the
-     * coordinates would push them out of line, which is the whole thing the columns are for.
+     * A row's coordinates, distance and dimension, as they are written. The locked state is not in
+     * here: it is the green name and the Unlock button, because a word of varying length in front of
+     * the coordinates would push them out of line, which is the whole thing the columns are for.
      */
-    private fun text(entry: Row): Pair<String, String> {
+    private fun text(entry: Row): PlayerRowWidget.Cells {
         val player = entry.player
         val coordinates = "${player.x.toInt()}, ${player.y.toInt()}, ${player.z.toInt()}"
-        val distance = buildString {
-            distanceTo(entry)?.let { append(it.toInt()).append(Ui.text("skysmapexposer.screen.metres_away")) }
-            if (allDimensions) {
-                if (isNotEmpty()) append(" · ")
-                append(Ui.dimensionName(entry.dimension) ?: entry.dimension)
-            }
-        }
-        return coordinates to distance
+        val distance = distanceTo(entry)?.let { it.toInt().toString() + Ui.text("skysmapexposer.screen.metres_away") }.orEmpty()
+        val dimension = if (allDimensions) Ui.dimensionName(entry.dimension) ?: entry.dimension else ""
+        return PlayerRowWidget.Cells(coordinates, distance, dimension)
     }
 
     /**
@@ -310,7 +308,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
             // opened one, and closing this list would put whatever was behind it back on top.
             if (parent is MapCamera) onClose()
         } else {
-            Ui.say(Ui.text("skysmapexposer.screen.could_not_open_world", entry.player.label))
+            Ui.tell(Ui.text("skysmapexposer.screen.could_not_open_world", entry.player.label))
         }
     }
 
@@ -342,7 +340,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     }
 
     companion object {
-        private const val MAX_WIDTH = 420
+        private const val MIN_WIDTH = 420
         private const val BUTTON = 44
         // ARGB: these are drawn onto the screen by PlayerRowWidget, not put in a Component.
         private const val NAME = 0xFFFFFFFF.toInt()
