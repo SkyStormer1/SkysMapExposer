@@ -201,11 +201,7 @@ object MapExposerClient : ClientModInitializer {
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
         if (ticks % 400 == 0L) recordLoadedChunks(client, session)
-        if (ticks % 6000 == 0L) {
-            session.visits.save()
-            session.gaps.save()
-            session.unshowable.save()
-        }
+        if (ticks % 6000 == 0L) session.saveRecords()
     }
 
     /**

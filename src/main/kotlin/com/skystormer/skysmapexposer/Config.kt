@@ -378,6 +378,8 @@ object Config {
     fun load() = load(file)
 
     internal fun load(path: Path) {
+        // Read afresh (`/mapexposer reload` after fixing the file): saving is allowed again unless this read fails too.
+        saveBlocked = false
         if (Files.notExists(path)) {
             save()
             return
@@ -479,9 +481,21 @@ object Config {
     /** The message about a settings file that could not be fully read, once; null after that or if there was none. */
     fun takeLoadProblem(): String? = loadProblem.also { loadProblem = null }
 
+    /**
+     * Saves the settings; if they cannot be, says so in chat (at most once a minute, as toggles
+     * save often), so a change is never taken for saved when it is gone on the next launch. Where
+     * the answer itself should say it, use [trySave].
+     */
     fun save() {
-        trySave()
+        if (trySave()) return
+        val now = System.currentTimeMillis()
+        if (now - toldNotSaved < TELL_NOT_SAVED_MS) return
+        toldNotSaved = now
+        Ui.tell(Ui.text("skysmapexposer.chat.settings_save_failed"))
     }
+
+    private var toldNotSaved = 0L
+    private const val TELL_NOT_SAVED_MS = 60_000L
 
     internal fun trySave(): Boolean {
         if (saveBlocked) return false

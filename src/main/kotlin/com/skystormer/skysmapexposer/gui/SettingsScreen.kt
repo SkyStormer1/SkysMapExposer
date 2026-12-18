@@ -703,11 +703,11 @@ object SettingsScreen {
             Config.servers = rows.mapNotNull { it.toServer() }
             // A failed save would otherwise be lost at the next restart without a word.
             if (!Config.trySave()) Ui.tell(Ui.text("skysmapexposer.chat.settings_save_failed"))
-            // Start again, as if just joined, only if this server's own settings changed: that drops
-            // every tile, marker and icon in memory. Everything else is read as it is drawn.
+            // Start again, as if just joined, only if what this server's session is built on changed:
+            // that drops every tile, marker and icon in memory. Everything else is read as it is drawn.
             val serverAfter = connectedAddress?.let(Config::serverFor)?.let(SettingsCheck::serverKey)
             if (connectedAddress != null && serverAfter != serverBefore) {
-                Session.start(connectedAddress)
+                Session.settingsChanged(connectedAddress)
             } else {
                 // Switching background preparation on or off takes effect at once.
                 val session = Session.current

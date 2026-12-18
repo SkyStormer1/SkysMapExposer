@@ -19,8 +19,12 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * Writing a file so that a crash or a full disk part-way through never leaves it half written: the
- * new contents go to a file beside it, which is then moved over it in one step.
+ * Writing a file so that the game crashing or being killed, or a full disk, part-way through never
+ * leaves it half written: the new contents go to a file beside it, which is then moved over it in
+ * one step, so the file is the old one or the whole new one. Not a promise across a power cut,
+ * when the system may not have put the new contents on the disk yet: nothing here waits for that,
+ * which would slow every tile written. A temporary file left by a write that was killed is
+ * cleared away ([clearLeftovers]).
  */
 object SafeFiles {
 
@@ -63,7 +67,7 @@ object SafeFiles {
         if (Files.size(it) != Files.size(from)) throw cutShort()
     }
 
-    /** [path] made anew by [fill] writing a file beside it, then moved over it; never left behind. */
+    /** [path] made anew by [fill] writing a file beside it, then moved over it; deleted if that fails. */
     private fun replace(path: Path, fill: (Path) -> Unit) {
         Files.createDirectories(path.parent)
         // A temporary file of its own for every write, so two writes of the same file at once
@@ -96,6 +100,24 @@ object SafeFiles {
         }
     }
 
+    /**
+     * Deletes the temporary files ([replace]) a killed write left in [folder] (not below it): those
+     * a minute old or more, so a write going on just now (the last saves of a session being
+     * replaced) keeps its own.
+     */
+    fun clearLeftovers(folder: Path) {
+        if (!Files.isDirectory(folder)) return
+        val before = System.currentTimeMillis() - LEFTOVER_AGE_MS
+        try {
+            Files.newDirectoryStream(folder, "*.tmp").use { files ->
+                files.forEach { if (Files.getLastModifiedTime(it).toMillis() < before) Files.deleteIfExists(it) }
+            }
+        } catch (e: Exception) {
+            Log.warn("Could not clear away the unfinished files in {}: {}", folder, e.toString())
+        }
+    }
+
+    private const val LEFTOVER_AGE_MS = 60_000L
     private const val MOVE_TRIES = 4
     private const val MOVE_PAUSE_MS = 25L
 

@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
  * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
@@ -35,7 +36,11 @@ import java.util.concurrent.RejectedExecutionException
  * Exists only while connected to a server listed in the config; everywhere else [current] is null
  * and the mod does nothing but say so once.
  */
-class Session private constructor(val server: Config.Server, val folder: Path) {
+class Session private constructor(server: Config.Server, val folder: Path) {
+
+    /** This server's settings; replaced as they are when only its season dates change ([settingsChanged]). */
+    @Volatile var server: Config.Server = server
+        private set
 
     private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
     private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
@@ -223,21 +228,44 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         }
     }
 
-    private fun close(restarting: Boolean) {
-        liveTiles.close()
-        MapPrep.forget(resume = restarting)
+    /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
+    fun saveRecords() {
         visits.save()
         gaps.save()
         unshowable.save()
-        tiles.clear()
-        seaFloor.close()
-        markers.close()
-        workers.shutdownNow()
-        blueMap.close()
-        io.shutdown() // not Now: let the last visit save finish
+    }
+
+    /**
+     * Each step on its own, so one that fails never leaves the rest undone; the threads and the
+     * connection always shut last. Leaving (not [restarting]), the last saves are waited for a
+     * moment: they run on a daemon thread, which the game quitting would stop part way.
+     */
+    private fun close(restarting: Boolean) {
+        try {
+            Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
+            Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }
+            Log.guarded("Could not save this server's records") { saveRecords() }
+            Log.guarded("Could not let go of BlueMap's tiles") { tiles.clear() }
+            Log.guarded("Could not stop the sea floor") { seaFloor.close() }
+            Log.guarded("Could not stop BlueMap's markers") { markers.close() }
+        } finally {
+            workers.shutdownNow()
+            Log.guarded("Could not close the connection to BlueMap") { blueMap.close() }
+            io.shutdown() // not Now: let the last saves finish
+            if (!restarting) {
+                try {
+                    if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) Log.warn("The last saves of {} did not finish in {} s", folder.fileName, SAVE_WAIT_S)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
     }
 
     companion object {
+        /** How long leaving waits for the last saves ([close]). */
+        private const val SAVE_WAIT_S = 2L
+
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
 
@@ -245,11 +273,29 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         var current: Session? = null
             private set
 
+        /**
+         * After the settings of the server at [address] changed: a season date alone is taken on by
+         * the session as it is, read as the map is drawn; anything a session is built on
+         * ([SettingsCheck.sessionKey]) starts it again, dropping its tiles and pictures.
+         */
+        fun settingsChanged(address: String?) {
+            val session = current
+            val server = Config.serverFor(address)
+            if (session != null && server != null && SettingsCheck.sessionKey(session.server) == SettingsCheck.sessionKey(server)) {
+                session.server = server
+                return
+            }
+            start(address)
+        }
+
         fun start(address: String?) {
             end(restarting = true)
             val server = Config.serverFor(address)
             if (server == null) return
-            current = Session(server, folderFor(server.addresses.first()))
+            val folder = folderFor(server.addresses.first())
+            // What a write killed with the game last time left behind ([SafeFiles]), off the client thread.
+            background("SkysMapExposer leftovers") { SafeFiles.clearLeftovers(folder) }
+            current = Session(server, folder)
         }
 
         private val UNSAFE = Regex("[^a-z0-9._-]")

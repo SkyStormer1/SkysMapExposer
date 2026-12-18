@@ -309,6 +309,8 @@ internal object JourneyMapTerrain {
         var fingerprint = scale.toLong()
         fun mix(value: Long) { fingerprint = fingerprint * 1_000_003L + value }
         mix(if (pass.preferBlueMap) 1 else 0)
+        // A season date changed ([Session.settingsChanged]): decided again at once, not on the next recheck.
+        mix(CoverDates.coverBefore(session, square.dimension).toLong())
 
         // The tiles.
         val firstX = Math.floorDiv(square.westX, size)

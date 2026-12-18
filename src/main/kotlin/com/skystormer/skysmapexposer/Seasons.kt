@@ -44,7 +44,7 @@ object Seasons {
         if (millis == null) cover.remove(dimension) else cover[dimension] = millis
         Config.servers = Config.servers.map { if (it === server) Config.Server(it.addresses, it.url, it.maps, it.off, cover) else it }
         Config.save()
-        Session.start(address)
+        Session.settingsChanged(address)
         return if (millis == null) Ui.text("skysmapexposer.season.none_for_dimension", name)
         else Ui.text("skysmapexposer.season.started", name, format(Clock.minutesOf(millis)))
     }
