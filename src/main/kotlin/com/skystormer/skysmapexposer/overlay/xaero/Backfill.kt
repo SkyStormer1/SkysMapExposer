@@ -130,7 +130,7 @@ object Backfill {
         // fine ones: most of a zoomed-out screen is usually beyond the world border.
         val candidates = ArrayList<Candidate>()
         var waitingForIndex = 0
-        val index = if (inView > TileIndex.ABOVE && layout.lodCount > 1) TileIndex.Reader(session.tiles, layout, target.mapId, refresh) else null
+        val index = if (TileIndex.worthReading(layout, inView)) TileIndex.Reader(session.tiles, layout, target.mapId, refresh) else null
         for (tileZ in tilesZ) {
             for (tileX in tilesX) {
                 if (index != null) {
@@ -148,8 +148,7 @@ object Backfill {
         candidates.sortBy { it.distance }
         if (candidates.size > MAX_TILES_DRAWN) candidates.subList(MAX_TILES_DRAWN, candidates.size).clear()
 
-        // Under a roof there is no sea to see the floor of.
-        val wantsFloor = seaFloor && Config.seaFloorHires && !XaeroWriter.hasCeiling(target.dimensionId)
+        val wantsFloor = seaFloor && target.wantsSeaFloor
         val preferBlueMap = Config.preferBlueMapTerrain
         val now = Clock.nowMinutes()
         val pieces = ArrayList<Piece>()
@@ -163,7 +162,7 @@ object Backfill {
         var gaps = 0
         for (candidate in candidates) {
             val key = TileStore.Key(target.mapId, 1, candidate.x, candidate.z)
-            val tile = session.tiles.get(key, 1, tileSize, mayCheck = factor <= CHECK_UP_TO_FACTOR, refreshBefore = refresh?.cutoff(key) ?: 0)
+            val tile = session.tiles.finest(key, tileSize, factor, refresh?.cutoff(key) ?: 0)
             val originX = candidate.x * tileSize
             val originZ = candidate.z * tileSize
             fun standInFor() {
@@ -577,7 +576,4 @@ object Backfill {
     private const val MAX_TILES_SCANNED = 40_000L
     private const val MAX_TILES_DRAWN = 1024
     private const val MASK_LIFETIME_MS = 5_000L
-
-    /** Zoomed out further than this many blocks a pixel, tiles on screen are not asked about: there are too many. */
-    private const val CHECK_UP_TO_FACTOR = 4
 }

@@ -10,8 +10,8 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
  */
 object TileIndex {
 
-    /** Ask the index first once more finest tiles than this are on screen. */
-    const val ABOVE = 16L
+    /** Whether to ask the index first, on any map, with [tiles] finest tiles on screen: more than 16, and BlueMap has coarser tiles. */
+    fun worthReading(layout: BlueMap.MapLayout, tiles: Long): Boolean = layout.lodCount > 1 && tiles > 16
 
     /** The coarsest tile over the finest tile ([tileX], [tileZ]). */
     fun over(

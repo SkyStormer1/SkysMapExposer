@@ -13,6 +13,9 @@ import com.skystormer.skysmapexposer.download.MapLayers
  */
 open class TerrainTarget(val session: Session, val dimensionId: String, val mapId: String, val layout: BlueMap.MapLayout, val layer: Int) {
 
+    /** Whether BlueMap's sea floor ([SeaFloor]) is wanted: switched on, and not under a roof, where there is no sea to see the floor of. */
+    val wantsSeaFloor: Boolean get() = Config.seaFloorHires && !SeaFloor.hasCeiling(dimensionId)
+
     companion object {
         /** Why nothing is drawn on any map just now: switched off, or no BlueMap here; null if something may be. */
         fun offReason(session: Session?): String? = when {

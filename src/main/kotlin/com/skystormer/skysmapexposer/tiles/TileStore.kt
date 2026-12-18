@@ -343,6 +343,9 @@ class TileStore(
         if (logged.add(key)) Log.warn("{} {}: {} (said once per tile)", message, key, error.toString())
     }
 
+    /** A finest tile ([get]) for any map drawn at [factor] blocks a pixel: zoomed out past 4, too many are on screen to check with the server. */
+    fun finest(key: Key, tileSize: Int, factor: Int, refreshBefore: Long): Tile = get(key, 1, tileSize, factor <= 4, refreshBefore)
+
     /**
      * The tile, starting its load if it is not in memory. Unless [mayCheck] is false (zoomed far
      * out), a tile due for a check is asked about too; BlueMap's coarser tiles always are, being
