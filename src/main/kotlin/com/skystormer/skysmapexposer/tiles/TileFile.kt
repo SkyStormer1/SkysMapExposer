@@ -18,10 +18,11 @@ import java.util.zip.Inflater
  * maps ask for, and where BlueMap has anything, each compressed on its own so that loading one is
  * a read and an inflate, with no PNG decode, shading or shrinking.
  *
- * Layout: magic, version, the hash of the BlueMap picture it was made from, tile and image size,
- * then a table of sections (factor, offset, length), then the sections. Section 0 is the presence
- * mask, `imageSize` square, one bit a pixel; the others are pixels, three bytes each, 0 for
- * nothing.
+ * Layout: magic, version, the hash of the BlueMap picture it was made from, the hashes of the
+ * pictures north, west and north-west of it its edges were lit with ([Header.lit]), tile and image
+ * size, then a table of sections (factor, offset, length), then the sections. Section 0 is the
+ * presence mask, `imageSize` square, one bit a pixel; section -1 what lighting its edges again
+ * takes ([TilePixels.Edges]); the others are pixels, three bytes each, 0 for nothing.
  *
  * Measured on 60 tiles of a real server (2026-10-20, Deflater level 6): all sizes together take
  * 1.45× the PNG, the 1:1 picture alone 0.78×; loading takes 1.4 ms at 1:1 and 0.15 ms at 1:20,
@@ -32,40 +33,54 @@ import java.util.zip.Inflater
 object TileFile {
 
     const val MAGIC = 0x534D4554 // "SMET"
-    /** 2: shaded the way Xaero shades its map ([TilePixels.xaeroLight]); older files are fetched again. */
-    const val VERSION = 2
+    /**
+     * 2: shaded the way Xaero shades its map ([TilePixels.xaeroLight]). 3: edges lit with the
+     * neighbouring tiles' ground. Older files are fetched again ([OutOfDate]).
+     */
+    const val VERSION = 3
 
     /** The presence mask's section. */
     private const val PRESENCE = 0
 
-    class Header(val hash: String, val tileSize: Int, val imageSize: Int, val sections: Map<Int, LongArray>) {
-        val factors: Set<Int> get() = sections.keys - PRESENCE
+    /** The section of what lighting the edges again takes. */
+    private const val EDGES = -1
+
+    /** [Header.lit] for a tile lit with no neighbour. */
+    val NO_NEIGHBOURS = listOf("", "", "")
+
+    /** @property lit the hashes of the pictures north, west and north-west its edges were lit with, "" for none. */
+    class Header(val hash: String, val lit: List<String>, val tileSize: Int, val imageSize: Int, val sections: Map<Int, LongArray>) {
+        val factors: Set<Int> get() = sections.keys - PRESENCE - EDGES
     }
 
-    /** How pixels are laid out before compressing; only [PLAIN] is written, the rest are for measuring (`CacheFormatBench`). */
-    enum class Layout { PLAIN, SUB, PLANES }
+    /** A file made by an earlier version of this mod, not one that went wrong: fetched again without a fuss. */
+    class OutOfDate(version: Int) : IOException("tile file version $version")
 
     /**
-     * The file's bytes for [colours] (BlueMap's shaded picture, `imageSize` square), shrunk to
-     * each of [factors].
+     * The file's bytes for [colours] (BlueMap's shaded picture, `imageSize` square, its edges lit
+     * with the pictures [lit] names), shrunk to each of [factors], with [edges] to light its edges
+     * again by. [level] and [pack] are only changed to measure (`CacheFormatBench`).
      */
     fun encode(
         hash: String, colours: IntArray, imageSize: Int, tileSize: Int, factors: List<Int>,
-        level: Int = Deflater.DEFAULT_COMPRESSION, layout: Layout = Layout.PLAIN,
+        lit: List<String> = NO_NEIGHBOURS, edges: TilePixels.Edges? = null,
+        level: Int = Deflater.DEFAULT_COMPRESSION, pack: (IntArray, Int) -> ByteArray = ::pack,
     ): ByteArray {
         val deflater = Deflater(level)
         try {
             val sections = ArrayList<Pair<Int, ByteArray>>()
             sections.add(PRESENCE to compress(deflater, TilePixels.presence(colours).toByteArray()))
+            if (edges != null) sections.add(EDGES to compress(deflater, edgeBytes(edges)))
             for (factor in factors) {
                 val side = tileSize / factor
-                sections.add(factor to compress(deflater, pack(TilePixels.shrink(colours, imageSize, tileSize, factor), side, layout)))
+                sections.add(factor to compress(deflater, pack(TilePixels.shrink(colours, imageSize, tileSize, factor), side)))
             }
             val head = ByteArrayOutputStream()
             DataOutputStream(head).use { out ->
                 out.writeInt(MAGIC)
                 out.writeInt(VERSION)
                 out.writeUTF(hash)
+                lit.forEach(out::writeUTF)
                 out.writeInt(tileSize)
                 out.writeInt(imageSize)
                 out.writeInt(sections.size)
@@ -104,20 +119,42 @@ object TileFile {
 
     /** The picture at [factor], `tileSize / factor` square, ready to upload; null if the file has no such size. */
     @Throws(IOException::class)
-    fun pixels(file: Path, factor: Int, layout: Layout = Layout.PLAIN): IntArray? = FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+    fun pixels(file: Path, factor: Int, unpack: (ByteArray, Int) -> IntArray = ::unpack): IntArray? = FileChannel.open(file, StandardOpenOption.READ).use { channel ->
         val header = header(channel)
         if (factor !in header.sections) return null
         val side = header.tileSize / factor
-        unpack(section(channel, header, factor, side.toLong() * side * 3), side, layout)
+        unpack(section(channel, header, factor, side.toLong() * side * 3), side)
     }
+
+    /** What lighting the tile's edges again takes; null if the file does not keep it. */
+    @Throws(IOException::class)
+    fun edges(file: Path): Pair<Header, TilePixels.Edges?> = FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+        val header = header(channel)
+        if (EDGES !in header.sections) return header to null
+        val input = DataInputStream(section(channel, header, EDGES, 4L + EDGE_ARRAYS * header.imageSize * 4L).inputStream())
+        val blocksPerPixel = input.readInt()
+        header to TilePixels.Edges.of(blocksPerPixel, List(EDGE_ARRAYS) { IntArray(header.imageSize) { input.readInt() } })
+    }
+
+    private fun edgeBytes(edges: TilePixels.Edges): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeInt(edges.blocksPerPixel)
+            for (array in edges.all) array.forEach(out::writeInt)
+        }
+        return bytes.toByteArray()
+    }
+
+    private const val EDGE_ARRAYS = 6
 
     private fun header(channel: FileChannel): Header {
         val fixed = read(channel, 0, minOf(channel.size(), 4096L).toInt())
         val input = DataInputStream(fixed.inputStream())
         if (input.readInt() != MAGIC) throw IOException("not a tile file")
         val version = input.readInt()
-        if (version != VERSION) throw IOException("tile file version $version")
+        if (version != VERSION) throw OutOfDate(version)
         val hash = input.readUTF()
+        val lit = List(3) { input.readUTF() }
         val tileSize = input.readInt()
         val imageSize = input.readInt()
         val count = input.readInt()
@@ -131,7 +168,7 @@ object TileFile {
             sections[factor] = longArrayOf(offset, length)
         }
         if (PRESENCE !in sections) throw IOException("damaged tile file")
-        return Header(hash, tileSize, imageSize, sections)
+        return Header(hash, lit, tileSize, imageSize, sections)
     }
 
     private fun section(channel: FileChannel, header: Header, id: Int, expected: Long): ByteArray {
@@ -183,62 +220,25 @@ object TileFile {
     }
 
     /** 0 stays "nothing", so a pixel that really is black is stored a shade off it. */
-    private fun rgb(pixel: Int): Int = if (pixel == 0) 0 else (pixel and 0xFFFFFF).let { if (it == 0) 1 else it }
+    internal fun rgb(pixel: Int): Int = if (pixel == 0) 0 else (pixel and 0xFFFFFF).let { if (it == 0) 1 else it }
 
-    private fun pack(pixels: IntArray, side: Int, layout: Layout): ByteArray {
+    /** A pixel back from [rgb]'s three bytes. */
+    internal fun pixel(r: Int, g: Int, b: Int): Int {
+        val c = ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+        return if (c == 0) 0 else TilePixels.OPAQUE or c
+    }
+
+    /** Three bytes a pixel, as [rgb] gives them; [side] only for the measured alternatives' sake. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun pack(pixels: IntArray, side: Int): ByteArray {
         val out = ByteArray(pixels.size * 3)
-        when (layout) {
-            Layout.PLAIN -> for (i in pixels.indices) {
-                val c = rgb(pixels[i])
-                out[i * 3] = (c shr 16).toByte(); out[i * 3 + 1] = (c shr 8).toByte(); out[i * 3 + 2] = c.toByte()
-            }
-            Layout.SUB -> for (z in 0 until side) {
-                var previous = 0
-                for (x in 0 until side) {
-                    val i = z * side + x
-                    val c = rgb(pixels[i])
-                    out[i * 3] = ((c shr 16) - (previous shr 16)).toByte()
-                    out[i * 3 + 1] = ((c shr 8) - (previous shr 8)).toByte()
-                    out[i * 3 + 2] = (c - previous).toByte()
-                    previous = c
-                }
-            }
-            Layout.PLANES -> {
-                val plane = pixels.size
-                for (z in 0 until side) {
-                    var previous = 0
-                    for (x in 0 until side) {
-                        val i = z * side + x
-                        val c = rgb(pixels[i])
-                        out[i] = ((c shr 16) - (previous shr 16)).toByte()
-                        out[plane + i] = ((c shr 8) - (previous shr 8)).toByte()
-                        out[2 * plane + i] = (c - previous).toByte()
-                        previous = c
-                    }
-                }
-            }
+        for (i in pixels.indices) {
+            val c = rgb(pixels[i])
+            out[i * 3] = (c shr 16).toByte(); out[i * 3 + 1] = (c shr 8).toByte(); out[i * 3 + 2] = c.toByte()
         }
         return out
     }
 
-    private fun unpack(bytes: ByteArray, side: Int, layout: Layout): IntArray {
-        val pixels = IntArray(side * side)
-        val plane = pixels.size
-        for (z in 0 until side) {
-            var r = 0
-            var g = 0
-            var b = 0
-            for (x in 0 until side) {
-                val i = z * side + x
-                when (layout) {
-                    Layout.PLAIN -> { r = bytes[i * 3].toInt(); g = bytes[i * 3 + 1].toInt(); b = bytes[i * 3 + 2].toInt() }
-                    Layout.SUB -> { r += bytes[i * 3]; g += bytes[i * 3 + 1]; b += bytes[i * 3 + 2] }
-                    Layout.PLANES -> { r += bytes[i]; g += bytes[plane + i]; b += bytes[2 * plane + i] }
-                }
-                val c = ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
-                pixels[i] = if (c == 0) 0 else TilePixels.OPAQUE or c
-            }
-        }
-        return pixels
-    }
+    private fun unpack(bytes: ByteArray, side: Int): IntArray =
+        IntArray(side * side) { i -> pixel(bytes[i * 3].toInt(), bytes[i * 3 + 1].toInt(), bytes[i * 3 + 2].toInt()) }
 }

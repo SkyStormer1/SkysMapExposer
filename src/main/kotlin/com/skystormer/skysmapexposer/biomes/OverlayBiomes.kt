@@ -190,18 +190,6 @@ object OverlayBiomes {
     fun marked(name: String, guessed: Boolean): String =
         if (guessed && name.isNotEmpty()) Ui.text("skysmapexposer.map.guessed_biome", name) else name
 
-    /** The finest tiles ([tileSize] blocks a side) region ([regionX], [regionZ]) lies over. */
-    fun tilesOver(regionX: Int, regionZ: Int, tileSize: Int): List<Pair<Int, Int>> =
-        spans(regionX, BlueMapPicture.REGION, tileSize).flatMap { x -> spans(regionZ, BlueMapPicture.REGION, tileSize).map { z -> x to z } }
-
-    /** The regions finest tile ([tileX], [tileZ]), [tileSize] blocks a side, lies over. */
-    fun regionsUnder(tileX: Int, tileZ: Int, tileSize: Int): List<Pair<Int, Int>> =
-        spans(tileX, tileSize, BlueMapPicture.REGION).flatMap { x -> spans(tileZ, tileSize, BlueMapPicture.REGION).map { z -> x to z } }
-
-    /** The squares [into] blocks a side that square [index], [from] blocks a side, lies over along one axis. */
-    private fun spans(index: Int, from: Int, into: Int): IntRange =
-        Math.floorDiv(index * from, into)..Math.floorDiv(index * from + from - 1, into)
-
     /**
      * Whether guesses made at [madeAt] from tiles [from] (`x_z` to [noteFor]'s note, "" or [MISSED]
      * where BlueMap had nothing; files from before 1.11 also have a SHA-1 where it had something,
@@ -355,7 +343,7 @@ object OverlayBiomes {
     fun sweep(session: Session, dimensionId: String, mapId: String, tileSize: Int, finest: Collection<Pair<Int, Int>>, centreX: Int, centreZ: Int) {
         if (!guesses(dimensionId)) return
         val regions = HashSet<Long>()
-        for ((x, z) in finest) for ((rx, rz) in regionsUnder(x, z, tileSize)) regions.add(packXZ(rx, rz))
+        for ((x, z) in finest) for ((rx, rz) in BlueMapPicture.regionsInTile(x, z, tileSize)) regions.add(packXZ(rx, rz))
         val limits = limitsFor(dimensionId) ?: return
         if (limits.mapped == null) {
             // Every region would be guessed, those your map has too: left to the regions on screen.
@@ -411,7 +399,7 @@ object OverlayBiomes {
      */
     private fun holeFilled(folder: Path, tileX: Int, tileZ: Int, tileSize: Int) {
         val tile = packXZ(tileX, tileZ)
-        for ((x, z) in regionsUnder(tileX, tileZ, tileSize)) {
+        for ((x, z) in BlueMapPicture.regionsInTile(tileX, tileZ, tileSize)) {
             kept.computeIfPresent(file(folder, x, z)) { _, known ->
                 if (fillsHole(known.madeAt, known.holes, tile)) Kept(known.grid, known.madeAt, true, known.holes) else known
             }
@@ -504,7 +492,7 @@ object OverlayBiomes {
             val known = synchronized(index) { tile in index }
             val edge = partial[folder]?.let { synchronized(it) { tile in it } } == true
             if (known && !edge) return
-            val any = regionsUnder(key.x, key.z, source.tileSize).any { (x, z) -> packXZ(x, z).let { limits.inside(it) && limits.mapped?.contains(it) == false } }
+            val any = BlueMapPicture.regionsInTile(key.x, key.z, source.tileSize).any { (x, z) -> packXZ(x, z).let { limits.inside(it) && limits.mapped?.contains(it) == false } }
             if (!any) {
                 synchronized(index) { index.add(tile) }
                 return
@@ -517,11 +505,11 @@ object OverlayBiomes {
 
     /**
      * A new picture of BlueMap's tile [key] of [session] reached the tile cache ([TileStore.pictureArrived]),
-     * live updates or not: a finest tile with something in it is a tile BlueMap has ([rendered]); a
+     * already read ([source]), live updates or not: a finest tile with something in it is a tile BlueMap has ([rendered]); a
      * coarsest one says which finest tiles under it have anything, and those new to BlueMap's index
      * are too. So the index grows with BlueMap's map zoomed in or out. Any thread.
      */
-    fun pictureArrived(session: Session, key: TileStore.Key, bytes: ByteArray) {
+    fun pictureArrived(session: Session, key: TileStore.Key, source: IntArray) {
         val folder = folder(session, key.map)
         val layout = session.layout(key.map)
         // A finest tile's first picture too, not only a change: a region guessed while BlueMap had
@@ -540,8 +528,9 @@ object OverlayBiomes {
         if (key.lod != layout.lodCount) return
         val under = HashSet<Pair<Int, Int>>()
         try {
-            BlueMapPicture.finestTilesIn(BlueMapPicture.decode(key.x, key.z, layout.tileSize, bytes), layout.blocksPerPixel(key.lod), layout.tileSize, under)
+            BlueMapPicture.finestTilesIn(BlueMapPicture.decode(key.x, key.z, layout.tileSize, source), layout.blocksPerPixel(key.lod), layout.tileSize, under)
         } catch (e: Exception) {
+            // Read at another tile size (the map's settings changed meanwhile): nothing to tell from it.
             return
         }
         val fresh = synchronized(index) { under.filter { (x, z) -> packXZ(x, z) !in index } }
@@ -581,7 +570,7 @@ object OverlayBiomes {
         // The held tiles let go of once for the new picture, not once per region under it, which
         // would fetch every tile of each of them again.
         tilesChanged = true
-        for ((x, z) in regionsUnder(tileX, tileZ, source.tileSize)) {
+        for ((x, z) in BlueMapPicture.regionsInTile(tileX, tileZ, source.tileSize)) {
             val region = packXZ(x, z)
             if (!limits.inside(region) || limits.mapped?.contains(region) != false) continue
             withTiles[folder]?.add(region)
@@ -620,7 +609,7 @@ object OverlayBiomes {
     private fun watchGaps(source: Source, regionX: Int, regionZ: Int, grid: BiomeGrids.Grid) {
         val edges = partial[source.folder] ?: return
         val border = borders[source.folder]?.border
-        for ((tx, tz) in tilesOver(regionX, regionZ, source.tileSize)) {
+        for ((tx, tz) in BlueMapPicture.tilesInRegion(regionX, regionZ, source.tileSize)) {
             if (hasNothingUnder(grid, regionX, regionZ, tx, tz, source.tileSize, border)) synchronized(edges) { edges.add(packXZ(tx, tz)) }
         }
     }
@@ -786,7 +775,7 @@ object OverlayBiomes {
         val tiled = withTiles[source.folder] ?: return true
         if (region in tiled) return true
         if (now - (emptyAt[path] ?: 0L) < RETRY_MS) return false
-        val held = tilesOver((region shr 32).toInt(), region.toInt(), source.tileSize).any { (tx, tz) ->
+        val held = BlueMapPicture.tilesInRegion((region shr 32).toInt(), region.toInt(), source.tileSize).any { (tx, tz) ->
             !source.tiles.storedHash(TileStore.Key(source.mapId, 1, tx, tz)).isNullOrEmpty()
         }
         val allowed = held && borders[source.folder]?.inside(region) != false
@@ -867,7 +856,7 @@ object OverlayBiomes {
             // look at [tilesChanged], which a change sets before its picture is written, so a change
             // either lets go of the held tiles here or shows as another picture after.
             val cachedBefore = HashMap<Long, Boolean>()
-            for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) cachedBefore[packXZ(tx, tz)] = hasPicture(job, tx, tz)
+            for ((tx, tz) in BlueMapPicture.tilesInRegion(regionX, regionZ, job.tileSize)) cachedBefore[packXZ(tx, tz)] = hasPicture(job, tx, tz)
             if (tilesChanged) {
                 tilesChanged = false
                 source = null
@@ -890,7 +879,7 @@ object OverlayBiomes {
             val from = Properties()
             val noted = HashMap<String, String>()
             var arrivedMeanwhile = false
-            for ((tx, tz) in tilesOver(regionX, regionZ, job.tileSize)) {
+            for ((tx, tz) in BlueMapPicture.tilesInRegion(regionX, regionZ, job.tileSize)) {
                 val key = packXZ(tx, tz)
                 val note = noteFor(loadedPictures[key] ?: cachedBefore[key] ?: false, cachedBefore[key] ?: false, isDiscovered(job.folder, key)) ?: continue
                 if (hasPicture(job, tx, tz)) arrivedMeanwhile = true

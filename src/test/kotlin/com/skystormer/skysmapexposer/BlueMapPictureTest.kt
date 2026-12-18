@@ -104,19 +104,66 @@ class BlueMapPictureTest {
         assertEquals(setOf(1 to 0), found)
     }
 
-    /** A JourneyMap download lights each tile's colours from the decoded tile; it must match the map's own lighting. */
-    @Test
-    fun shadedTileMatchesTheMapsLighting() {
-        val size = 20
+    /** A made-up world: steep in both directions, bumpy, with holes where BlueMap has nothing. */
+    private fun noise(x: Int, z: Int, salt: Int): Int {
+        var h = x * 73856093 xor z * 19349663 xor salt * 83492791
+        h = (h xor (h ushr 13)) * 0x5bd1e995
+        return (h xor (h ushr 15)) and 0x7FFFFFFF
+    }
+
+    private fun worldColour(x: Int, z: Int) = if (noise(x, z, 1) % 9 == 0) 0 else (0x80 + noise(x, z, 2) % 0x80) shl 24 or (noise(x, z, 3) and 0xFFFFFF)
+
+    private fun worldHeight(x: Int, z: Int) = 64 + x / 2 - z + noise(x, z, 4) % 5
+
+    /** Tile ([tileX], [tileZ]) of [size] blocks of the made-up world, read as from BlueMap's PNG, overlap and all. */
+    private fun worldTile(tileX: Int, tileZ: Int, size: Int): IntArray {
         val width = size + 1
-        val random = java.util.Random(7)
         val source = IntArray(width * width * 2)
         for (z in 0 until width) for (x in 0 until width) {
-            if (random.nextInt(6) != 0) source[z * width + x] = (0x80 + random.nextInt(0x80)) shl 24 or random.nextInt(0x1000000)
-            source[(width + z) * width + x] = (random.nextInt(16) shl 16) or ((random.nextInt(200) - 64) and 0xFFFF)
+            source[z * width + x] = worldColour(tileX * size + x, tileZ * size + z)
+            source[(width + z) * width + x] = (noise(x, z, 5) % 16 shl 16) or (worldHeight(tileX * size + x, tileZ * size + z) and 0xFFFF)
         }
-        val lit = TilePixels.decode(source, size, 1)
-        val tile = BlueMapPicture.decode(0, 0, size, source)
-        for (z in 0 until size) for (x in 0 until size) assertEquals(lit[z * width + x], tile.shaded(x, z), "at $x, $z")
+        return source
+    }
+
+    /** The made-up world from 0, 0 lit in one piece, [size] blocks across: no tile edges in it to get wrong. */
+    private fun wholeWorld(size: Int) = TilePixels.decode(worldTile(0, 0, size), size, 1)
+
+    @Test
+    fun `a tile's first row and column are lit with its neighbours' ground, as if the world were one piece`() {
+        val size = 16
+        val width = size + 1
+        val whole = wholeWorld(2 * size)
+        fun edges(tx: Int, tz: Int) = TilePixels.Edges.of(worldTile(tx, tz, size), size, 1)
+        val rim = TilePixels.Rim.of(north = edges(1, 0), west = edges(0, 1), northWest = edges(0, 0))
+        val source = worldTile(1, 1, size)
+        val lit = TilePixels.decode(source, size, 1, rim)
+        for (z in 0 until size) for (x in 0 until size) {
+            assertEquals(whole[(size + z) * (2 * size + 1) + size + x], lit[z * width + x], "at $x, $z")
+        }
+        // Lit before its neighbours arrived, then again once they have: the same, and nothing else moved.
+        val alone = TilePixels.decode(source, size, 1)
+        val firstRowDiffers = (0 until size).any { alone[it] != lit[it] }
+        assertTrue(firstRowDiffers, "the made-up world is steep enough to show the old flat edge")
+        val pixels = IntArray(size * size) { i -> alone[(i / size) * width + i % size] }
+        val relit = TilePixels.relit(pixels, TilePixels.presence(alone), size, TilePixels.Edges.of(source, size, 1), rim)
+        for (z in 0 until size) for (x in 0 until size) assertEquals(lit[z * width + x], relit[z * width + x], "relit at $x, $z")
+        assertEquals(TilePixels.presence(alone), TilePixels.presence(relit))
+    }
+
+    @Test
+    fun `a JourneyMap download lights a region as the map does, its edges with the ground outside it too`() {
+        val whole = wholeWorld(1024)
+        // Region 1, 1: 64-block tiles meet its edges, 100-block ones cross them.
+        for (size in listOf(64, 100)) {
+            val picture = BlueMapPicture.region(1, 1, size, null, null, null, null) { tx, tz ->
+                BlueMapPicture.decode(tx, tz, size, worldTile(tx, tz, size))
+            }
+            val origin = BlueMapPicture.REGION
+            for (z in 0 until BlueMapPicture.REGION) for (x in 0 until BlueMapPicture.REGION) {
+                if (x > 2 && z > 2 && (x + z) % 7 != 0) continue
+                assertEquals(whole[(origin + z) * 1025 + origin + x], picture.shaded(x, z), "$size-block tiles, at $x, $z")
+            }
+        }
     }
 }

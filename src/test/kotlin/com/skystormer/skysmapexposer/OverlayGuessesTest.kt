@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -46,14 +47,14 @@ class OverlayGuessesTest {
     @Test
     fun `regions and tiles over each other, both ways`() {
         // 500-block tiles against 512-block regions.
-        assertEquals(listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1), OverlayBiomes.tilesOver(0, 0, 500))
-        assertEquals(listOf(-2 to -2, -2 to -1, -1 to -2, -1 to -1), OverlayBiomes.tilesOver(-1, -1, 500))
-        assertEquals(listOf(0 to 0), OverlayBiomes.regionsUnder(0, 0, 500))
-        assertEquals(listOf(0 to 0, 1 to 0), OverlayBiomes.regionsUnder(1, 0, 500))
-        assertEquals(listOf(-1 to -1), OverlayBiomes.regionsUnder(-1, -1, 500))
+        assertEquals(listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1), BlueMapPicture.tilesInRegion(0, 0, 500))
+        assertEquals(listOf(-2 to -2, -2 to -1, -1 to -2, -1 to -1), BlueMapPicture.tilesInRegion(-1, -1, 500))
+        assertEquals(listOf(0 to 0), BlueMapPicture.regionsInTile(0, 0, 500))
+        assertEquals(listOf(0 to 0, 1 to 0), BlueMapPicture.regionsInTile(1, 0, 500))
+        assertEquals(listOf(-1 to -1), BlueMapPicture.regionsInTile(-1, -1, 500))
         // Every region a tile lies over lists that tile back.
-        for (tx in -3..3) for (tz in -3..3) for ((rx, rz) in OverlayBiomes.regionsUnder(tx, tz, 500)) {
-            assertTrue((tx to tz) in OverlayBiomes.tilesOver(rx, rz, 500))
+        for (tx in -3..3) for (tz in -3..3) for ((rx, rz) in BlueMapPicture.regionsInTile(tx, tz, 500)) {
+            assertTrue((tx to tz) in BlueMapPicture.tilesInRegion(rx, rz, 500))
         }
     }
 

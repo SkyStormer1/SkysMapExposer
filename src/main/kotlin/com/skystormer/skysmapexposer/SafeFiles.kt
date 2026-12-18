@@ -107,15 +107,20 @@ object SafeFiles {
      */
     fun clearLeftovers(folder: Path) {
         if (!Files.isDirectory(folder)) return
-        val before = System.currentTimeMillis() - LEFTOVER_AGE_MS
         try {
             Files.newDirectoryStream(folder, "*.tmp").use { files ->
-                files.forEach { if (Files.getLastModifiedTime(it).toMillis() < before) Files.deleteIfExists(it) }
+                files.forEach { if (settled(Files.getLastModifiedTime(it).toMillis())) Files.deleteIfExists(it) }
             }
         } catch (e: Exception) {
             Log.warn("Could not clear away the unfinished files in {}: {}", folder, e.toString())
         }
     }
+
+    /**
+     * Whether a file last written at [modifiedMillis] is a minute old or more: no write going on just
+     * now is still at it, so it may be deleted ([clearLeftovers], the tile cache's tidying).
+     */
+    fun settled(modifiedMillis: Long, now: Long = System.currentTimeMillis()): Boolean = modifiedMillis < now - LEFTOVER_AGE_MS
 
     private const val LEFTOVER_AGE_MS = 60_000L
     private const val MOVE_TRIES = 4

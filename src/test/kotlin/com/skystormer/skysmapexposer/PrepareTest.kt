@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.tiles.TileStore
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
@@ -33,6 +34,9 @@ class PrepareTest {
         return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
     }
 
+    /** Where [png] has anything, as the scan reads a coarsest tile. */
+    private val present = TilePixels.presence(png(), 4)
+
     // Coarsest tiles 4 pixels of 25 blocks: 100 blocks a side, over finest tiles 4 blocks a side.
     private val layout = BlueMap.MapLayout(tileSize = 4, lodFactor = 5, lodCount = 3)
 
@@ -40,7 +44,7 @@ class PrepareTest {
     fun `download everything reaches past the old four tiles, and stops at an empty ring`() {
         val asked = ArrayList<Pair<Int, Int>>()
         val has = { x: Int, z: Int -> maxOf(Math.abs(x), Math.abs(z)) <= 7 }
-        val scan = CoarseScan.scan(layout, 0, 0, { false }) { x, z -> asked.add(x to z); if (has(x, z)) png() else null }!!
+        val scan = CoarseScan.scan(layout, 0, 0, { false }) { x, z -> asked.add(x to z); if (has(x, z)) present else null }!!
         // Rings 0 to 7 have something, ring 8 nothing: 9 rings read, and no further.
         assertEquals(9, scan.rings)
         assertTrue(asked.none { (x, z) -> maxOf(Math.abs(x), Math.abs(z)) > 8 })
@@ -48,31 +52,31 @@ class PrepareTest {
         assertFalse(scan.limited)
 
         // A small world is still looked around a few rings out, for islands.
-        val small = CoarseScan.scan(layout, 0, 0, { false }) { x, z -> if (x == 0 && z == 0) png() else null }!!
+        val small = CoarseScan.scan(layout, 0, 0, { false }) { x, z -> if (x == 0 && z == 0) present else null }!!
         assertEquals(CoarseScan.MIN_RINGS, small.rings)
         assertEquals(25 * 25, small.finest.size)
 
         // An endless world stops at the limit and says so.
-        assertTrue(CoarseScan.scan(layout, 0, 0, { false }) { _, _ -> png() }!!.limited)
+        assertTrue(CoarseScan.scan(layout, 0, 0, { false }) { _, _ -> present }!!.limited)
         assertEquals(8 * 3, CoarseScan.ring(3).size)
-        assertEquals(null, CoarseScan.scan(layout, 0, 0, { true }) { _, _ -> png() })
+        assertEquals(null, CoarseScan.scan(layout, 0, 0, { true }) { _, _ -> present })
     }
 
     @Test
     fun `a download box typed as the whole world finds the world, not one empty corner`() {
         // The world: coarsest tiles -3..3 each way (about ±350 blocks).
         val has = { x: Int, z: Int -> maxOf(Math.abs(x), Math.abs(z)) <= 3 }
-        val whole = CoarseScan.over(layout, -10_000_000, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!
+        val whole = CoarseScan.over(layout, -10_000_000, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) present else null }!!
         assertEquals(49 * 25 * 25, whole.finest.size)
         assertFalse(whole.limited)
         // A box off to one side of the world: only what lies in it.
-        val east = CoarseScan.over(layout, 0, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!
+        val east = CoarseScan.over(layout, 0, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) present else null }!!
         assertTrue(east.finest.all { (tx, _) -> tx >= 0 })
         assertEquals(4 * 7 * 25 * 25, east.finest.size)
         // A small box is read tile by tile, as before.
-        assertEquals(25 * 25, CoarseScan.over(layout, 0, 0, 99, 99, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.size)
+        assertEquals(25 * 25, CoarseScan.over(layout, 0, 0, 99, 99, { false }) { x, z -> if (has(x, z)) present else null }!!.finest.size)
         // A huge box given corners backwards: nothing in it, and no error.
-        assertTrue(CoarseScan.over(layout, 10_000_000, 10_000_000, -10_000_000, -10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.isEmpty())
+        assertTrue(CoarseScan.over(layout, 10_000_000, 10_000_000, -10_000_000, -10_000_000, { false }) { x, z -> if (has(x, z)) present else null }!!.finest.isEmpty())
     }
 
     @Test
@@ -159,16 +163,20 @@ class PrepareTest {
         Files.write(tiles.resolve("0_0.meta"), ByteArray(10))
         Files.write(tiles.resolve("1_0.png"), ByteArray(500))
         Files.write(tiles.resolve("1_0.smet.123.tmp"), ByteArray(99))
+        Files.write(tiles.resolve("2_0.smet.456.tmp"), ByteArray(7))
+        // Left by a game closed part way through a write; the other one a worker is writing now.
+        Files.setLastModifiedTime(tiles.resolve("1_0.smet.123.tmp"), java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 120_000L))
         val other = folder.resolve("other.example.net/tiles/world/1")
         Files.createDirectories(other)
         Files.write(other.resolve("0_0.smet"), ByteArray(2000))
 
         val size = TileCache.tidy(here)
         assertEquals(2, size.tiles)
-        assertEquals(1510, size.bytes)
+        assertEquals(1517, size.bytes)
         assertFalse(Files.exists(tiles.resolve("1_0.smet.123.tmp")))
+        assertTrue(Files.exists(tiles.resolve("2_0.smet.456.tmp")), "a write under way is left alone")
         assertEquals(3, TileCache.measureAll(folder).tiles)
-        assertEquals(3510, TileCache.measureAll(folder).bytes)
+        assertEquals(3517, TileCache.measureAll(folder).bytes)
 
         TileCache.clear(here)
         assertFalse(Files.exists(here))

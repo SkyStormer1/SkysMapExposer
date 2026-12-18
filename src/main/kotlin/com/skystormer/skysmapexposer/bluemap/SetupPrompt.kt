@@ -170,9 +170,13 @@ object SetupPrompt {
         }
         if (Minecraft.getInstance().hasSingleplayerServer()) return Ui.text("skysmapexposer.chat.there_no_set_up")
         val address = MapExposerClient.addressOf(Minecraft.getInstance()) ?: return Ui.text("skysmapexposer.chat.not_on_a_server")
-        Config.setupDeclined.add(Config.normalise(address))
+        val key = Config.normalise(address)
+        val added = Config.setupDeclined.add(key)
+        if (!Config.trySave()) {
+            if (added) Config.setupDeclined.remove(key)
+            return Ui.text("skysmapexposer.chat.setup_save_failed")
+        }
         left()
-        if (!Config.trySave()) return Ui.text("skysmapexposer.chat.setup_save_failed")
         return Ui.text("skysmapexposer.chat.no_more_set_up", address)
     }
 }

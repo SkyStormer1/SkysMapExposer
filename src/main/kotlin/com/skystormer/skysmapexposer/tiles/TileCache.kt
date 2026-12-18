@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.tiles
 
+import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -9,8 +10,10 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * The tile cache on disk (`skysmapexposer/<server>/tiles`): no size cap, tidied on joining, and
- * measured or cleared for the settings. All of it is file walking, so it runs off the client thread.
+ * The tile cache on disk (`skysmapexposer/<server>/tiles`): tidied on joining and kept within
+ * `Config.tileCacheMb` ([cap]) then, and measured or cleared for the settings. All of it is file
+ * walking, so it runs off the client thread, while tiles load: what was written in the last minute
+ * is left alone ([SafeFiles.settled]).
  */
 object TileCache {
 
@@ -19,53 +22,52 @@ object TileCache {
         override fun toString() = Ui.text("skysmapexposer.core.cache_size", megabytes(bytes), tiles)
     }
 
-    /** Leftover `.tmp` files deleted (from a game closed part way through a write); and its size. */
+    /**
+     * Leftover `.tmp` files deleted (from a game closed part way through a write, so a minute old or
+     * more: a worker may be writing a newer one); and its size.
+     */
     fun tidy(folder: Path): Size = measure(folder, dropTemporary = true)
 
     /** How much [folder] holds; with [dropTemporary], leftover `.tmp` files are deleted rather than counted. */
     fun measure(folder: Path, dropTemporary: Boolean = false): Size {
         var bytes = 0L
         var tiles = 0
-        walk(folder) { file, size ->
+        walk(folder) { file, attrs ->
             val name = file.fileName.toString()
-            if (dropTemporary && name.endsWith(".tmp")) {
+            if (dropTemporary && name.endsWith(".tmp") && SafeFiles.settled(attrs.lastModifiedTime().toMillis())) {
                 Files.deleteIfExists(file)
                 return@walk
             }
-            bytes += size
+            bytes += attrs.size()
             if (name.endsWith(".smet") || name.endsWith(".png")) tiles++
         }
         return Size(bytes, tiles)
     }
 
     /**
-     * Keeps [folder] within [capBytes]: when it holds more, the tiles changed longest ago go (each
-     * tile's files together) until it is under nine tenths of it, so it is not trimmed again at
-     * once. How many tiles went. A tile that went is simply downloaded again if it is wanted.
+     * Keeps [folder] within [capBytes]: when it holds more, the tiles asked about longest ago go
+     * (each tile's files together; a check rewrites its `.meta` even when nothing changed) until it
+     * is under nine tenths of it, so it is not trimmed again at once. A tile written in the last
+     * minute stays, as a worker may be part way through it. How many tiles went. A tile that went
+     * is simply downloaded again if it is wanted.
      */
     fun cap(folder: Path, capBytes: Long): Int {
         class Group(var bytes: Long = 0, var at: Long = 0, val files: MutableList<Path> = ArrayList(2))
         val groups = HashMap<Path, Group>()
         var total = 0L
-        if (!Files.isDirectory(folder)) return 0
-        Files.walkFileTree(folder, object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                val name = file.fileName.toString()
-                val stem = file.resolveSibling(name.substringBeforeLast('.'))
-                val group = groups.getOrPut(stem) { Group() }
-                group.bytes += attrs.size()
-                group.at = maxOf(group.at, attrs.lastModifiedTime().toMillis())
-                group.files.add(file)
-                total += attrs.size()
-                return FileVisitResult.CONTINUE
-            }
-
-            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
-        })
+        walk(folder) { file, attrs ->
+            val name = file.fileName.toString()
+            val group = groups.getOrPut(file.resolveSibling(name.substringBeforeLast('.'))) { Group() }
+            group.bytes += attrs.size()
+            group.at = maxOf(group.at, attrs.lastModifiedTime().toMillis())
+            group.files.add(file)
+            total += attrs.size()
+        }
         if (total <= capBytes) return 0
         var dropped = 0
         for (group in groups.values.sortedBy { it.at }) {
             if (total < capBytes / 10 * 9) break
+            if (!SafeFiles.settled(group.at)) continue
             group.files.forEach { runCatching { Files.deleteIfExists(it) } }
             total -= group.bytes
             dropped++
@@ -108,11 +110,11 @@ object TileCache {
     fun megabytes(bytes: Long): String =
         if (bytes >= 1L shl 30) "%.1f GB".format(bytes / (1024.0 * 1024 * 1024)) else "%,d MB".format(bytes / (1024 * 1024))
 
-    private fun walk(folder: Path, each: (Path, Long) -> Unit) {
+    private fun walk(folder: Path, each: (Path, BasicFileAttributes) -> Unit) {
         if (!Files.isDirectory(folder)) return
         Files.walkFileTree(folder, object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                each(file, attrs.size())
+                each(file, attrs)
                 return FileVisitResult.CONTINUE
             }
 

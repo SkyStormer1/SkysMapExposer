@@ -16,37 +16,145 @@ object TilePixels {
     /** Divisors of the tile size among the factors the maps zoom by, finest first. */
     fun factorsFor(tileSize: Int): List<Int> = FACTORS.filter { tileSize % it == 0 }
 
+    /** A height where BlueMap has nothing, or that is not known. */
+    const val NONE = Int.MIN_VALUE
+
     /**
      * Turns BlueMap's colour and height halves into one shaded picture, `tileSize + 1` square, 0
      * wherever BlueMap has nothing.
      *
      * BlueMap's colours are flat; its web viewer shades them in a shader from the height half. Here
      * each pixel is lit the way Xaero lights its own map ([xaeroLight]), so BlueMap's part of the
-     * map has the same relief and brightness as the part you explored.
+     * map has the same relief and brightness as the part you explored. The first row and column
+     * are lit with the ground just outside the tile, [rim], where it is known.
      */
     fun decode(bytes: ByteArray, tileSize: Int, blocksPerPixel: Int): IntArray = decode(read(bytes, tileSize), tileSize, blocksPerPixel)
 
     /** [decode] from a tile already [read]. */
-    fun decode(source: IntArray, tileSize: Int, blocksPerPixel: Int): IntArray {
+    fun decode(source: IntArray, tileSize: Int, blocksPerPixel: Int, rim: Rim = Rim.UNKNOWN): IntArray {
         val width = tileSize + 1
-        val half = width
 
-        fun height(x: Int, z: Int): Int = source[(half + z) * width + x].toShort().toInt()
+        fun heightAt(x: Int, z: Int): Int = when {
+            x < 0 || z < 0 -> rim.at(x, z)
+            source[z * width + x] ushr 24 == 0 -> NONE
+            else -> height(source, width, z * width + x)
+        }
 
-        // A neighbour off the tile's edge or where BlueMap has nothing counts as level with this pixel.
-        fun heightOr(x: Int, z: Int, here: Int): Int =
-            if (x < 0 || z < 0 || source[z * width + x] ushr 24 == 0) here else height(x, z)
-
-        val pixels = IntArray(width * half)
-        for (z in 0 until half) {
+        val pixels = IntArray(width * width)
+        for (z in 0 until width) {
             for (x in 0 until width) {
                 val colour = source[z * width + x]
                 if (colour ushr 24 == 0) continue
-                val here = height(x, z)
-                pixels[z * width + x] = shade(colour, here, heightOr(x, z - 1, here), heightOr(x - 1, z - 1, here), blocksPerPixel)
+                pixels[z * width + x] = shadeAt(colour, x, z, blocksPerPixel, ::heightAt)
             }
         }
         return pixels
+    }
+
+    /**
+     * [colour], at ([x], [z]), lit as [decode] lights it, with the ground's height around it from
+     * [heightAt] ([NONE] where BlueMap has nothing). A neighbour where BlueMap has nothing, or off
+     * what is known, counts as level with this pixel.
+     */
+    inline fun shadeAt(colour: Int, x: Int, z: Int, blocksPerPixel: Int, heightAt: (Int, Int) -> Int): Int {
+        val here = heightAt(x, z)
+        val north = heightAt(x, z - 1).let { if (it == NONE) here else it }
+        val northWest = heightAt(x - 1, z - 1).let { if (it == NONE) here else it }
+        return shade(colour, here, north, northWest, blocksPerPixel)
+    }
+
+    /**
+     * The ground just outside a tile, to light its first row and column by: [north] along the row
+     * above it (`x` from 0 to `tileSize`), [west] down the column left of it (`z` likewise) and
+     * [northWest] at the corner; [NONE] where BlueMap has nothing or that tile is not known.
+     */
+    class Rim(private val north: IntArray?, private val west: IntArray?, private val northWest: Int) {
+
+        /** The height at ([x], [z]), just outside the tile: [x] or [z] is -1. */
+        fun at(x: Int, z: Int): Int = when {
+            x < 0 && z < 0 -> northWest
+            z < 0 -> north?.get(x) ?: NONE
+            else -> west?.get(z) ?: NONE
+        }
+
+        companion object {
+            /** No neighbour known: the edges lit as level, as BlueMap's tiles were before neighbours were looked at. */
+            val UNKNOWN = Rim(null, null, NONE)
+
+            /** From the [Edges] of the tiles [north], [west] and [northWest] of one, each null if not known. */
+            fun of(north: Edges?, west: Edges?, northWest: Edges?): Rim =
+                Rim(north?.lastRowHeight, west?.lastColumnHeight, northWest?.let { it.lastRowHeight[it.lastRowHeight.size - 2] } ?: NONE)
+        }
+    }
+
+    /**
+     * What lighting a tile's edges takes, kept with the tile ([TileFile]) so that it can be lit again
+     * when a neighbour arrives after it: its own first row and column as BlueMap sent them ([firstRow]
+     * and [firstColumn], with their heights), and the heights along its last row and column for the
+     * tiles south and east of it. Each `tileSize + 1` long; heights [NONE] where BlueMap has nothing.
+     */
+    class Edges(
+        val blocksPerPixel: Int,
+        val firstRow: IntArray, val firstRowHeight: IntArray,
+        val firstColumn: IntArray, val firstColumnHeight: IntArray,
+        val lastRowHeight: IntArray, val lastColumnHeight: IntArray,
+    ) {
+        /** Every array, in the order they are kept. */
+        val all: List<IntArray> get() = listOf(firstRow, firstRowHeight, firstColumn, firstColumnHeight, lastRowHeight, lastColumnHeight)
+
+        companion object {
+            /** [Edges] of a tile already [read]. */
+            fun of(source: IntArray, tileSize: Int, blocksPerPixel: Int): Edges {
+                val width = tileSize + 1
+                fun colour(i: Int) = if (source[i] ushr 24 == 0) 0 else source[i]
+                fun heightAt(i: Int) = if (source[i] ushr 24 == 0) NONE else height(source, width, i)
+                return Edges(
+                    blocksPerPixel,
+                    IntArray(width) { x -> colour(x) }, IntArray(width) { x -> heightAt(x) },
+                    IntArray(width) { z -> colour(z * width) }, IntArray(width) { z -> heightAt(z * width) },
+                    IntArray(width) { x -> heightAt((tileSize - 1) * width + x) }, IntArray(width) { z -> heightAt(z * width + tileSize - 1) },
+                )
+            }
+
+            /** [Edges] from [all], as kept. */
+            fun of(blocksPerPixel: Int, all: List<IntArray>): Edges = Edges(blocksPerPixel, all[0], all[1], all[2], all[3], all[4], all[5])
+        }
+    }
+
+    /**
+     * A tile's picture as [decode] made it (`tileSize + 1` square) from what its file keeps: [pixels]
+     * at a block a pixel (`tileSize` square), [present] for BlueMap's overlap row and column (never
+     * drawn), and its first row and column lit again from [edges] with [rim]. Everything else comes
+     * out as it went in.
+     */
+    fun relit(pixels: IntArray, present: BitSet, tileSize: Int, edges: Edges, rim: Rim): IntArray {
+        val width = tileSize + 1
+        val colours = IntArray(width * width)
+        for (z in 0 until width) {
+            for (x in 0 until width) {
+                colours[z * width + x] = when {
+                    x < tileSize && z < tileSize -> pixels[z * tileSize + x]
+                    present[z * width + x] -> OPAQUE
+                    else -> 0
+                }
+            }
+        }
+        val heightAt = { x: Int, z: Int ->
+            when {
+                x < 0 || z < 0 -> rim.at(x, z)
+                z == 0 -> edges.firstRowHeight[x]
+                else -> edges.firstColumnHeight[z] // x is 0
+            }
+        }
+        for (x in 0 until width) {
+            val colour = edges.firstRow[x]
+            colours[x] = if (colour == 0) 0 else shadeAt(colour, x, 0, edges.blocksPerPixel, heightAt)
+        }
+        for (z in 1 until width) {
+            val colour = edges.firstColumn[z]
+            colours[z * width] = if (colour == 0) 0 else shadeAt(colour, 0, z, edges.blocksPerPixel, heightAt)
+        }
+        return colours
     }
 
     /** [colour] lit as [decode] lights it, with the ground at [here], [north] of it and [northWest] of it. */
@@ -96,20 +204,23 @@ object TilePixels {
      */
     fun read(bytes: ByteArray, tileSize: Int): IntArray {
         val image = BlueMap.readTile(bytes, tileSize)
-        val width = image.width
-        require(width == image.height / 2 && width == tileSize + 1) { "unexpected tile shape ${width}x${image.height}" }
-        return image.getRGB(0, 0, width, image.height, null, 0, width)
+        return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
     }
+
+    /** The ground's height under pixel [i] (`z * width + x`) of a tile already [read], [width] wide: the low 16 bits of the height half, signed. */
+    fun height(source: IntArray, width: Int, i: Int): Int = source[width * width + i].toShort().toInt()
+
+    /** The block light under pixel [i] of a tile already [read], as [height] finds it: bits 16 to 19 of the height half. */
+    fun light(source: IntArray, width: Int, i: Int): Int = (source[width * width + i] shr 16) and 0x0F
 
     /** The height of the ground at each pixel BlueMap has anything at, from the height half. */
     fun heights(bytes: ByteArray, tileSize: Int): IntArray {
         val source = read(bytes, tileSize)
         val width = tileSize + 1
-        val half = width
-        val heights = IntArray(width * half)
+        val heights = IntArray(width * width)
         var count = 0
-        for (i in 0 until width * half) {
-            if (source[i] ushr 24 != 0) heights[count++] = source[half * width + i].toShort().toInt()
+        for (i in 0 until width * width) {
+            if (source[i] ushr 24 != 0) heights[count++] = height(source, width, i)
         }
         return heights.copyOf(count)
     }
@@ -118,6 +229,18 @@ object TilePixels {
     fun presence(colours: IntArray): BitSet {
         val present = BitSet(colours.size)
         for (i in colours.indices) if (colours[i] != 0) present.set(i)
+        return present
+    }
+
+    /**
+     * Which pixels of BlueMap's picture [bytes] have anything, `tileSize + 1` wide: the same as
+     * [presence] of it [decode]d, without the shading.
+     */
+    fun presence(bytes: ByteArray, tileSize: Int): BitSet {
+        val source = read(bytes, tileSize)
+        val width = tileSize + 1
+        val present = BitSet(width * width)
+        for (i in 0 until width * width) if (source[i] ushr 24 != 0) present.set(i)
         return present
     }
 

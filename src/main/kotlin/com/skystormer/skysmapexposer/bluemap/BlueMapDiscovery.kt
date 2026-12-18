@@ -5,6 +5,7 @@ import com.google.common.net.HostAndPort
 import com.google.common.net.InternetDomainName
 import com.skystormer.skysmapexposer.gui.ServerFields
 import java.net.IDN
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
@@ -31,8 +32,12 @@ import java.util.concurrent.TimeoutException
  *    owner gave that address, where they gave it one ([ownName]).
  * 4. BlueMap's own default port, 8100, and Dynmap's, 8123, where BlueMap is sometimes put instead.
  *
- * A place counts only if it answers as BlueMap does, with maps that have tiles. Nothing is asked of
- * an address on your own computer or home network unless the game server is there too.
+ * A place counts only if it answers as BlueMap does, with maps that have tiles. A place whose name
+ * looks up to your own computer or a private network ([isPrivate]) is skipped unless the game
+ * server is there too, and no redirect is followed. The name is looked up once for that check and
+ * again by the request itself, so a name whose answer changes in between (DNS rebinding) could
+ * still reach such an address: all it is sent is a plain GET for BlueMap's settings, without
+ * anything of yours, and a reply counts only if it is BlueMap's.
  */
 internal object BlueMapDiscovery {
 
@@ -191,7 +196,9 @@ internal object BlueMapDiscovery {
     fun isPrivate(address: InetAddress): Boolean =
         address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress || address.isAnyLocalAddress ||
             // IPv6 unique local addresses, fc00::/7, which Java does not count as site local.
-            (address is Inet6Address && (address.address[0].toInt() and 0xFE) == 0xFC)
+            (address is Inet6Address && (address.address[0].toInt() and 0xFE) == 0xFC) ||
+            // Shared address space, 100.64.0.0/10: carrier-grade NAT, and Tailscale's private network.
+            (address is Inet4Address && address.address[0].toInt() == 100 && (address.address[1].toInt() and 0xC0) == 64)
 
     /**
      * The domain above [host] whose `map.` and `bluemap.` names, and `/map/` path, are worth asking

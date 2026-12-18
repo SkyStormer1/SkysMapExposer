@@ -132,6 +132,44 @@ class TileCacheTest {
 
     private fun picture(folder: Path) = folder.resolve("world/1/0_0.smet")
 
+    /** A tile 4 blocks a side on ground rising 3 blocks a block southwards, its first row at world row [row]. */
+    private fun sloped(row: Int): ByteArray {
+        val image = BufferedImage(5, 10, BufferedImage.TYPE_INT_ARGB)
+        for (z in 0 until 5) for (x in 0 until 5) {
+            image.setRGB(x, z, 0xFF336699.toInt())
+            image.setRGB(x, 5 + z, (0xFF shl 24) or (64 + (row + z) * 3))
+        }
+        return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+    }
+
+    @Test
+    fun `a tile lit before the one north of it arrived is lit again when it does, and an older cache file is fetched again`(@TempDir folder: Path) {
+        val south = key.copy(z = 1)
+        serve("/" + BlueMap.tilePath("world", 1, 0, 1), Reply(200, sloped(4)))
+        serve(tilePath, Reply(200, sloped(0)))
+        val store = TileStore(blueMap(), folder, Direct())
+        store.get(south, 1, 4)
+        val southFile = folder.resolve("world/1/0_1.smet")
+        assertEquals(TileFile.NO_NEIGHBOURS, TileFile.header(southFile).lit)
+        val alone = TileFile.pixels(southFile, 1)!!
+
+        store.get(key, 1, 4)
+        assertEquals(listOf(TileFile.header(picture(folder)).hash, "", ""), TileFile.header(southFile).lit)
+        val relit = TileFile.pixels(southFile, 1)!!
+        assertTrue((0 until 4).all { alone[it] != relit[it] }, "its first row lit as the slope it is on")
+        for (i in 4 until 16) assertEquals(alone[i], relit[i], "the rest as it was")
+        val requests = tileRequests.get()
+        store.get(south, 1, 4)
+        assertEquals(requests, tileRequests.get(), "lit again from the file, not fetched again")
+
+        // A file from before the edges were lit: fetched again and made anew.
+        val older = folder.resolve("world/1/2_0.smet")
+        java.io.DataOutputStream(Files.newOutputStream(older)).use { it.writeInt(TileFile.MAGIC); it.writeInt(TileFile.VERSION - 1) }
+        serve("/" + BlueMap.tilePath("world", 1, 2, 0), Reply(200, png()))
+        assertEquals(TileStore.State.READY, store.get(key.copy(x = 2), 1, 4).state)
+        assertEquals(TileFile.VERSION, java.io.DataInputStream(Files.newInputStream(older)).use { it.readInt(); it.readInt() })
+    }
+
     @Test
     fun `a junk 200 reply is not cached, and a later good one loads`(@TempDir folder: Path) {
         serve(tilePath, Reply(200, "<html>Cloudflare says hello</html>".toByteArray()))
@@ -321,7 +359,7 @@ class TileCacheTest {
 
         assertTrue(tile.contentVersion > before)
         assertTrue(index.contentVersion > indexBefore)
-        assertTrue(image!!.contentEquals(png(0xFF993366.toInt())), "the index scan can reuse the same response")
+        assertEquals(TilePixels.presence(png(0xFF993366.toInt()), 4), image, "the index scan can reuse the same response")
         assertEquals(TileStore.State.READY, store.get(empty, 1, 4).state)
 
         // Uncached empty coarse tiles scanned during discovery must not create empty .meta files,
@@ -545,7 +583,7 @@ class TileCacheTest {
     }
 
     @Test
-    fun `over its cap, the tile cache lets go of the tiles changed longest ago, each tile's files together`(@TempDir folder: Path) {
+    fun `over its cap, the tile cache lets go of the tiles asked about longest ago, each tile's files together`(@TempDir folder: Path) {
         val base = folder.resolve("world/1")
         Files.createDirectories(base)
         // Ten tiles of 1,000 bytes each (picture and note), tile 0 the oldest.
@@ -562,6 +600,10 @@ class TileCacheTest {
         assertEquals(5, dropped)
         for (i in 0 until 5) assertFalse(Files.exists(base.resolve("${i}_0.smet")) || Files.exists(base.resolve("${i}_0.meta")), "old tile $i gone whole")
         for (i in 5 until 10) assertTrue(Files.exists(base.resolve("${i}_0.smet")) && Files.exists(base.resolve("${i}_0.meta")), "newer tile $i kept")
+        // One written just now stays, however far over: a worker may be part way through it.
+        Files.write(base.resolve("9_9.smet"), ByteArray(50_000))
+        TileCache.cap(folder, 6_000)
+        assertTrue(Files.exists(base.resolve("9_9.smet")))
     }
 
     @Test

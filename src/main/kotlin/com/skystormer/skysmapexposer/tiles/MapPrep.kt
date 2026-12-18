@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.terrain.FailurePause
+import java.util.BitSet
 
 /**
  * Background preparation of the whole map: after joining, every tile BlueMap has is downloaded and
@@ -24,8 +25,10 @@ import com.skystormer.skysmapexposer.terrain.FailurePause
  *   there; judged by Xaero's own layer, not the dimension's name.
  * - Tiles already on disk and within their schedule are skipped, so leaving and joining again
  *   carries on where it was.
- * - Gentle: at most [Config.prepareTilesPerSecond] downloads a second, and none while tiles you are
- *   looking at are loading or the game is busy ([FramePacer.paused]).
+ * - Gentle: at most [Config.prepareTilesPerSecond] requests a second, the coarsest tiles read to
+ *   find them included, and none while tiles you are looking at are loading or the game is busy
+ *   ([FramePacer.paused]) ([waitTurn]). The coarsest tiles go through the [TileStore] like any
+ *   other, so the map's own index ([TileIndex]) does not ask for them again.
  *
  * Refreshing (`/mapexposer refresh all`) is a job of its own that fetches every tile again, cached
  * and empty ones too. Preparing waits while it runs, rather than both asking BlueMap at once, and
@@ -46,7 +49,8 @@ object MapPrep {
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
         var thread: Thread? = null
-        var lastRequestFinishedAt = 0L
+        /** When this job last asked BlueMap for anything ([System.nanoTime]), 0 before it has. */
+        var askedAt = 0L
         var failures = 0
         var consecutiveFailures = 0
     }
@@ -185,7 +189,7 @@ object MapPrep {
         }
         if (current.cancelled) return null
         val head = Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map)
-        val paused = if (gameBusy && (!current.finding || current.refresh)) Ui.text("skysmapexposer.prep.paused") else ""
+        val paused = if (gameBusy) Ui.text("skysmapexposer.prep.paused") else ""
         if (current.finding) return Ui.text("skysmapexposer.prep.finding_tiles", head) + paused
         val percent = if (current.total == 0) 0 else current.done * 100 / current.total
         return Ui.text("skysmapexposer.prep.tiles_progress", head, current.done, current.total, percent) + paused
@@ -242,14 +246,10 @@ object MapPrep {
         val store = job.session.tiles
         val scanned = HashSet<TileStore.Key>()
         val scan = CoarseScan.scan(layout, startX, startZ, { job.cancelled }) { x, z ->
-            if (!job.refresh) {
-                waitWhilePaused(job)
-                blueMap.tile(map, layout.lodCount, x, z)
-            } else {
-                val key = TileStore.Key(map, layout.lodCount, x, z)
-                scanned.add(key)
-                refetch(job, key, layout, cacheEmpty = false)
-            }
+            val key = TileStore.Key(map, layout.lodCount, x, z)
+            scanned.add(key)
+            // Preparing reads them from disk, asking BlueMap only as the schedule says; refreshing fetches them again.
+            if (job.refresh) refetch(job, key, layout, cacheEmpty = false) else inTurn(job, key) { store.prepareIndex(key, layout.blocksPerPixel(key.lod), layout.tileSize) }
         } ?: return true
         Log.info("Preparing BlueMap map '{}': {}", map, scan)
         if (!job.refresh && !job.cancelled) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
@@ -262,7 +262,6 @@ object MapPrep {
         val todo = tiles.filterNot(scanned::contains)
         job.total = todo.size
         job.finding = false
-        var askedAt = 0L
         // BlueMap down or restarting: after a few failures in a row, wait, then one try, waiting
         // longer each time it still fails, rather than failing through every tile left.
         val failing = FailurePause(FAILURES_BEFORE_PAUSE, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, System::nanoTime)
@@ -274,18 +273,19 @@ object MapPrep {
                 job.done++
                 continue
             }
-            // Tiles you are looking at come first, a busy game is left alone, and so is a BlueMap that is not answering.
-            while (job.paused || gameBusy || job.session.tiles.busy.get() > 0 || !failing.mayTry()) {
+            // A BlueMap that is not answering is left alone a while.
+            while (!failing.mayTry()) {
                 if (job.cancelled) return true
-                if (!failing.mayTry() && !saidPaused) {
+                if (!saidPaused) {
                     saidPaused = true
                     Log.warn("BlueMap is not answering; preparing the map waits and tries again")
                 }
                 Thread.sleep(200)
             }
-            if (job.cancelled) return true
+            if (!waitTurn(job)) return true
             if (caveDimension == dimension) return false
             val prepared = store.prepare(key, 1, layout.tileSize)
+            if (prepared != TileStore.Prepared.NOT_ASKED) job.askedAt = System.nanoTime()
             job.done++
             if (prepared == TileStore.Prepared.FAILED) {
                 failing.failed()
@@ -295,12 +295,6 @@ object MapPrep {
             if (saidPaused) Log.info("BlueMap is answering again; preparing the map goes on")
             saidPaused = false
             failing.succeeded()
-            if (prepared == TileStore.Prepared.ASKED) {
-                val gap = 1000L / Config.prepareTilesPerSecond.coerceAtLeast(1)
-                val wait = askedAt + gap - System.currentTimeMillis()
-                if (wait > 0) Thread.sleep(wait)
-                askedAt = System.currentTimeMillis()
-            }
         }
         return true
     }
@@ -317,34 +311,50 @@ object MapPrep {
         else -> Ui.text("skysmapexposer.prep.refresh_ready")
     }
 
-    /** Preparing: waits while a refresh runs. */
-    private fun waitWhilePaused(job: Job) {
-        while (job.paused && !job.cancelled) Thread.sleep(200)
-    }
-
-    /** Rate-limit both the discovery scan and re-fetches, and yield to what the player is viewing. */
-    private fun refetch(job: Job, key: TileStore.Key, layout: BlueMap.MapLayout, cacheEmpty: Boolean = true): ByteArray? {
+    /**
+     * Waits until [job] may ask BlueMap again: at most [Config.prepareTilesPerSecond] requests a
+     * second, and none while a refresh runs (preparing only), tiles you are looking at are loading
+     * or the game is busy. Every request either job makes waits here. False if cancelled meanwhile.
+     */
+    private fun waitTurn(job: Job): Boolean {
         val rate = Config.prepareTilesPerSecond.coerceAtLeast(1)
         val gap = (1_000_000_000L + rate - 1) / rate
         while (!job.cancelled) {
-            val remaining = job.lastRequestFinishedAt + gap - System.nanoTime()
-            val wait = if (job.lastRequestFinishedAt == 0L) 0L else (remaining + 999_999L) / 1_000_000L
-            if (wait <= 0 && !gameBusy && job.session.tiles.busy.get() == 0) break
+            val wait = if (job.askedAt == 0L) 0L else (job.askedAt + gap - System.nanoTime() + 999_999L) / 1_000_000L
+            if (wait <= 0 && !job.paused && !gameBusy && job.session.tiles.busy.get() == 0) return true
             Thread.sleep(maxOf(wait, 50L))
         }
-        if (job.cancelled) return null
+        return false
+    }
+
+    /**
+     * Fetches [key] again through the store ([TileStore.refreshForPreparation]) in its turn
+     * ([inTurn]): where BlueMap's picture has anything, or null.
+     */
+    private fun refetch(job: Job, key: TileStore.Key, layout: BlueMap.MapLayout, cacheEmpty: Boolean = true): BitSet? =
+        inTurn(job, key) { job.session.tiles.refreshForPreparation(key, layout.blocksPerPixel(key.lod), layout.tileSize, cacheEmpty) { job.cancelled } to true }
+
+    /**
+     * Gets [key] from the store by [ask] in its turn ([waitTurn]): where the tile has anything, or
+     * null where it has nothing or the request failed (counted; too many in a row stop the job).
+     * [ask] also says whether BlueMap was asked, which the next request keeps its distance from.
+     */
+    private fun inTurn(job: Job, key: TileStore.Key, ask: () -> Pair<BitSet?, Boolean>): BitSet? {
+        if (!waitTurn(job)) return null
+        var asked = true
         return try {
-            val bytes = job.session.tiles.refreshForPreparation(key, layout.blocksPerPixel(key.lod), layout.tileSize, cacheEmpty) { job.cancelled }
+            val (present, askedNow) = ask()
+            asked = askedNow
             job.consecutiveFailures = 0
-            bytes
+            present
         } catch (e: Exception) {
             if (job.cancelled) return null
             job.failures++
             if (++job.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) throw e
-            Log.warn("Could not refresh BlueMap tile {}: {}", key, e.toString())
+            Log.warn("Could not get BlueMap tile {}: {}", key, e.toString())
             null
         } finally {
-            job.lastRequestFinishedAt = System.nanoTime()
+            if (asked) job.askedAt = System.nanoTime()
         }
     }
 

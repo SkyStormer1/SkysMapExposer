@@ -55,7 +55,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     init {
         tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
-        tiles.pictureArrived = { key, bytes -> OverlayBiomes.pictureArrived(this, key, bytes) }
+        tiles.pictureArrived = { key, source -> OverlayBiomes.pictureArrived(this, key, source) }
     }
     private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
         tiles.invalidate(key)
@@ -77,6 +77,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         }
     }
 
+    // Alongside the tiles loading: neither touches what was written in the last minute ([TileCache]).
     init {
         io.execute {
             try {
@@ -85,7 +86,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
                 val capBytes = Config.tileCacheMb * 1024L * 1024L
                 if (capBytes > 0 && size.bytes > capBytes) {
                     val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
-                    Log.info("Tile cache for {} was over its {} MB: the {} tiles changed longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
+                    Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
                 }
             } catch (e: Exception) {
                 Log.warn("Could not look over the tile cache for {}: {}", server.addresses.first(), e.toString())

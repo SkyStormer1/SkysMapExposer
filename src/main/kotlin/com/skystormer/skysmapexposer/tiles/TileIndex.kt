@@ -16,20 +16,23 @@ object TileIndex {
     /** The coarsest tile over the finest tile ([tileX], [tileZ]). */
     fun over(
         session: Session, layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int, refresh: TileStore.VisibleRefresh? = null,
-    ): TileStore.Tile = over(session.tiles, layout, mapId, tileX, tileZ, refresh)
+    ): TileStore.Tile = index(session.tiles, layout, coarsestKey(layout, mapId, tileX, tileZ), refresh)
 
-    private fun over(
-        tiles: TileStore, layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int, refresh: TileStore.VisibleRefresh?,
-    ): TileStore.Tile {
-        val key = coarsestKey(layout, mapId, tileX, tileZ)
-        return tiles.get(key, layout.blocksPerPixel(key.lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, layout.coarsestRatio) ?: 0)
-    }
+    /** Coarsest tile [key], loading it if need be. */
+    private fun index(tiles: TileStore, layout: BlueMap.MapLayout, key: TileStore.Key, refresh: TileStore.VisibleRefresh?): TileStore.Tile =
+        tiles.get(key, layout.blocksPerPixel(key.lod), layout.tileSize, refreshBefore = refresh?.cutoff(key, layout.coarsestRatio) ?: 0)
 
     /** The key of the coarsest tile over the finest tile ([tileX], [tileZ]). */
     fun coarsestKey(layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int): TileStore.Key {
         val ratio = layout.coarsestRatio
-        return TileStore.Key(mapId, layout.lodCount, Math.floorDiv(tileX, ratio), Math.floorDiv(tileZ, ratio))
+        return TileStore.Key(mapId, layout.lodCount, coarser(tileX, ratio), coarser(tileZ, ratio))
     }
+
+    /**
+     * Along one axis, the tile [ratio] finest tiles across that finest tile [tile] lies in: BlueMap's
+     * coarsest when [ratio] is [BlueMap.MapLayout.coarsestRatio].
+     */
+    fun coarser(tile: Int, ratio: Int): Int = Math.floorDiv(tile, ratio)
 
     /**
      * Whether BlueMap's coarsest tiles say finest tiles have anything in them, for a whole view at
@@ -47,10 +50,10 @@ object TileIndex {
 
         /** Whether the finest tile ([tileX], [tileZ]) has anything in it: null while that is not known yet. */
         fun says(tileX: Int, tileZ: Int): Boolean? {
-            val coarseX = Math.floorDiv(tileX, ratio)
-            val coarseZ = Math.floorDiv(tileZ, ratio)
+            val coarseX = coarser(tileX, ratio)
+            val coarseZ = coarser(tileZ, ratio)
             val index = looked.getOrPut((coarseX.toLong() shl 32) or (coarseZ.toLong() and 0xFFFFFFFFL)) {
-                over(tiles, layout, mapId, tileX, tileZ, refresh)
+                index(tiles, layout, coarsestKey(layout, mapId, tileX, tileZ), refresh)
             }
             val indexed = synchronized(index) {
                 when (index.state) {

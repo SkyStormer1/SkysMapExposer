@@ -21,6 +21,7 @@ import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.nio.file.Path
@@ -247,10 +248,11 @@ open class RegionJob<T>(
         val regions: Collection<Pair<Int, Int>>
         var limited = false
         val areaRegions = area?.let { Squares(it.minX, it.minZ, it.maxX, it.maxZ, BlueMapPicture.REGION).count }
+        val coarsest = { tx: Int, tz: Int -> blueMap.tile(mapId, layout.lodCount, tx, tz)?.let { TilePixels.presence(it, layout.tileSize) } }
         // A big area: only where BlueMap's coarsest level shows anything, so what is counted, sized
         // and walked is BlueMap's map, not the whole box (a box typed in can be the whole world).
         val scan = if (area != null && areaRegions!! > SMALL_AREA) {
-            CoarseScan.over(layout, area.minX, area.minZ, area.maxX, area.maxZ, { cancelled }) { tx, tz -> blueMap.tile(mapId, layout.lodCount, tx, tz) } ?: return null
+            CoarseScan.over(layout, area.minX, area.minZ, area.maxX, area.maxZ, { cancelled }, coarsest) ?: return null
         } else null
         if (area != null && scan != null) {
             // Wider than it reads (a box near the whole world): what it read, said to be more.
@@ -268,12 +270,12 @@ open class RegionJob<T>(
         } else {
             // The coarsest level is a few tiles for a whole world, and says where the finest ones
             // have anything, out to wherever the world ends.
-            val scan = CoarseScan.scan(layout, centreX, centreZ, { cancelled }) { tx, tz -> blueMap.tile(mapId, layout.lodCount, tx, tz) } ?: return null
+            val scan = CoarseScan.scan(layout, centreX, centreZ, { cancelled }, coarsest) ?: return null
             Log.info("{}: BlueMap map '{}': {}", title, mapId, scan)
             finest = scan.finest
             limited = scan.limited
             val found = HashSet<Pair<Int, Int>>()
-            for ((tx, tz) in finest) found.addAll(BlueMapPicture.regionsOver(tx * size, tz * size, tx * size + size - 1, tz * size + size - 1))
+            for ((tx, tz) in finest) found.addAll(BlueMapPicture.regionsInTile(tx, tz, size))
             regions = found
         }
         return Found(blueMap, mapId, size, finest, nearestFirst(regions), limited)

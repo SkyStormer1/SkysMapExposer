@@ -50,7 +50,8 @@ class BlueMap(
     baseUrl: String,
     /** How long one whole reply may take, headers and body, before it is given up on. */
     private val replyDeadlineMs: Long = REPLY_DEADLINE_MS,
-    private val bodyLimit: Int = MAX_BODY,
+    /** At most this many bytes in any one reply, on top of each kind of request's own limit: for a quick look ([BlueMapDiscovery]). */
+    private val bodyLimit: Int = Int.MAX_VALUE,
     private val followRedirects: Boolean = true,
     /** If not null, the [System.nanoTime] every reply must have come by, however long [replyDeadlineMs] would allow. */
     private val doneByNanos: Long? = null,
@@ -92,40 +93,80 @@ class BlueMap(
             kotlin.math.floor(min / tileSize).toInt()..kotlin.math.floor(max / tileSize).toInt()
     }
 
-    /** `maps/<map>/settings.json`, which holds its layouts and where its viewer opens. Blocking. */
+    /** A settings file as last read, and when ([System.nanoTime]). */
+    private class SettingsRead(val json: JsonObject, val at: Long)
+
+    private val settingsRead = ConcurrentHashMap<String, SettingsRead>()
+
+    /**
+     * [path], one of BlueMap's settings files, read and parsed at most once every
+     * [SETTINGS_KEEP_NS] however often it is asked about (layouts, start position, map names, data
+     * roots, whether a 404 is believed), from any thread; two asking at the same moment may both
+     * read it. Null where the server says there is none (204 or 404), which is not kept, nor is a
+     * failure. Blocking.
+     */
     @Throws(IOException::class)
-    private fun settings(map: String): JsonObject {
-        val response = getText("maps/${checkMapId(map)}/settings.json")
-        if (response.statusCode() != 200) throw IOException(Ui.text("skysmapexposer.bluemap.http_settings", response.statusCode(), map))
-        return JsonParser.parseString(response.body()).asJsonObject
+    private fun settingsFile(path: String): JsonObject? {
+        settingsRead[path]?.takeIf { System.nanoTime() - it.at < SETTINGS_KEEP_NS }?.let { return it.json }
+        val reply = getBytes(path, JSON_LIMIT)
+        when (reply.statusCode()) {
+            200 -> {}
+            204, 404 -> return null
+            else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_settings", reply.statusCode(), path))
+        }
+        val json = json(reply.body(), path)
+        settingsRead[path] = SettingsRead(json, System.nanoTime())
+        return json
     }
+
+    /** `maps/<map>/settings.json`, which holds its layouts and where its viewer opens ([settingsFile]). Blocking. */
+    @Throws(IOException::class)
+    private fun settings(map: String): JsonObject =
+        settingsFile(settingsPath(map)) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", settingsPath(map)))
+
+    private fun settingsPath(map: String) = "maps/${checkMapId(map)}/settings.json"
 
     /** Reads the lowres part of `maps/<map>/settings.json`. Blocking; call it off the client thread. */
     @Throws(IOException::class)
     fun layout(map: String): MapLayout = layout(map, settings(map))
 
     private fun layout(map: String, settings: JsonObject): MapLayout {
-        val lowres = settings.getAsJsonObject("lowres")
-            ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_lowres_tiles", map))
-        val layout = MapLayout(
-            tileSize = lowres.getAsJsonArray("tileSize")[0].asInt,
-            lodFactor = lowres.get("lodFactor").asInt,
-            lodCount = lowres.get("lodCount").asInt,
-        )
-        // Sizes no BlueMap uses would overflow or loop for ever further on.
-        if (layout.tileSize !in 1..MAX_TILE_SIZE || layout.lodFactor !in 1..MAX_LOD_FACTOR || layout.lodCount !in 1..MAX_LOD_COUNT) {
+        val layout = parsed(settingsPath(map)) {
+            val lowres = settings.getAsJsonObject("lowres")
+                ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_lowres_tiles", map))
+            MapLayout(
+                tileSize = lowres.getAsJsonArray("tileSize")[0].asInt,
+                lodFactor = lowres.get("lodFactor").asInt,
+                lodCount = lowres.get("lodCount").asInt,
+            )
+        }
+        if (!usable(layout)) {
             throw IOException(Ui.text("skysmapexposer.bluemap.unusable_layout", map, layout.tileSize, layout.lodFactor, layout.lodCount))
         }
         return layout
     }
 
+    /**
+     * Whether [layout] is safe to use: within [MAX_TILE_SIZE], [MAX_LOD_FACTOR], [MAX_LOD_COUNT]
+     * and [MAX_COARSEST_RATIO], worked out in Long and stopped once past, so a hostile layout can
+     * neither overflow the sums further on nor cost hundreds of MB.
+     */
+    private fun usable(layout: MapLayout): Boolean {
+        if (layout.tileSize !in 1..MAX_TILE_SIZE || layout.lodFactor !in 1..MAX_LOD_FACTOR || layout.lodCount !in 1..MAX_LOD_COUNT) return false
+        var ratio = 1L
+        repeat(layout.lodCount - 1) { ratio = minOf(ratio * layout.lodFactor, MAX_COARSEST_RATIO + 1L) }
+        return ratio <= MAX_COARSEST_RATIO
+    }
+
     /** Where BlueMap's web viewer opens [map] (`startPos`, in blocks), or null if it does not say. Blocking. */
     @Throws(IOException::class)
     fun startPosition(map: String): Pair<Int, Int>? {
-        val start = settings(map).getAsJsonArray("startPos") ?: return null
-        if (start.size() < 2) return null
-        val x = start[0].asDouble
-        val z = start[1].asDouble
+        val settings = settings(map)
+        val (x, z) = parsed(settingsPath(map)) {
+            val start = settings.getAsJsonArray("startPos") ?: return null
+            if (start.size() < 2) return null
+            start[0].asDouble to start[1].asDouble
+        }
         if (!x.isFinite() || !z.isFinite() || Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000) return null
         return x.toInt() to z.toInt()
     }
@@ -146,12 +187,14 @@ class BlueMap(
         }
     }
 
+    @Throws(IOException::class)
     private fun mapIds(): List<String> {
-        val response = getText("settings.json")
-        if (response.statusCode() != 200) throw IOException("HTTP ${response.statusCode()} for settings.json")
-        return JsonParser.parseString(response.body()).asJsonObject.getAsJsonArray("maps").asSequence()
-            .filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-            .map { it.asString }.filter(::isMapId).distinct().take(MAX_MAPS).toList()
+        val settings = settingsFile(ROOT_SETTINGS) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", ROOT_SETTINGS))
+        return parsed(ROOT_SETTINGS) {
+            settings.getAsJsonArray("maps").asSequence()
+                .filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                .map { it.asString }.filter(::isMapId).distinct().take(MAX_MAPS).toList()
+        }
     }
 
     /** Confirms a discovery candidate by requiring at least one usable BlueMap tile layout. */
@@ -172,7 +215,8 @@ class BlueMap(
     /**
      * Fetches one lowres tile image. Blocking; call it off the client thread.
      *
-     * @return the PNG, or null if BlueMap has never rendered anything there (it answers 204).
+     * @return the PNG, or null if BlueMap has never rendered anything there: a 204, or a 404 while
+     *   the map's settings still load ([notFound]).
      */
     @Throws(IOException::class)
     fun tile(map: String, lod: Int, tileX: Int, tileZ: Int): ByteArray? =
@@ -184,14 +228,8 @@ class BlueMap(
         class Image(val bytes: ByteArray, val etag: String? = null, val lastModified: String? = null) : TileReply
         /** 304: unchanged since the [Image] whose `etag` or `lastModified` was sent. */
         object NotModified : TileReply
-        /** 204: BlueMap has rendered nothing there. */
+        /** BlueMap has rendered nothing there: a 204, or a 404 while the map's settings still load ([notFound]). */
         object Empty : TileReply
-        /**
-         * 404: nothing there too, as BlueMap's own server says it, but also what a wrong address,
-         * a proxy's error page or a restarting BlueMap answers for every tile. Only believed while
-         * the map's settings still load.
-         */
-        object NotFound : TileReply
     }
 
     /**
@@ -202,14 +240,30 @@ class BlueMap(
     fun fetchTile(map: String, lod: Int, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null, revalidate: Boolean = false): TileReply {
         val validators = ifChanged(etag, lastModified)
         val headers = if (revalidate) validators + ("Cache-Control" to "no-cache") else validators
-        val response = getBytes(tilePath(map, lod, tileX, tileZ), headers)
+        val response = getBytes(tilePath(map, lod, tileX, tileZ), TILE_LIMIT, headers)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
             304 -> if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
             204 -> TileReply.Empty
-            404 -> TileReply.NotFound
+            404 -> notFound(map)
             else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_tile", response.statusCode(), map, lod, tileX, tileZ))
         }
+    }
+
+    /**
+     * A 404 for one of [map]'s tiles, lowres or hires. BlueMap's own server says it for a tile it has
+     * nothing in, but a wrong address, a proxy's error page or a restarting BlueMap say it for every
+     * tile: so it is [TileReply.Empty] only while the map's settings still load ([settingsFile]
+     * reads them at most once a minute), and an error otherwise.
+     */
+    @Throws(IOException::class)
+    private fun notFound(map: String): TileReply {
+        try {
+            settings(map)
+        } catch (e: IOException) {
+            throw IOException(Ui.text("skysmapexposer.core.bluemap_answers_404_its", map, e.message), e)
+        }
+        return TileReply.Empty
     }
 
     /** The headers that only ask whether the copy held, by its [etag] or [lastModified], has changed. */
@@ -242,12 +296,15 @@ class BlueMap(
     /** Reads the hires part of `maps/<map>/settings.json`. Blocking. */
     @Throws(IOException::class)
     fun hiresLayout(map: String): HiresLayout {
-        val hires = settings(map).getAsJsonObject("hires")
-            ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_hires_tiles", map))
-        val size = hires.getAsJsonArray("tileSize")[0].asInt
-        val translate = hires.getAsJsonArray("translate")
-        val layout = HiresLayout(size, translate?.get(0)?.asInt ?: 0, translate?.get(1)?.asInt ?: 0)
-        if (layout.tileSize !in MIN_HIRES_TILE..MAX_HIRES_TILE || layout.offsetX !in 0 until size || layout.offsetZ !in 0 until size) {
+        val settings = settings(map)
+        val layout = parsed(settingsPath(map)) {
+            val hires = settings.getAsJsonObject("hires")
+                ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_hires_tiles", map))
+            val translate = hires.getAsJsonArray("translate")
+            HiresLayout(hires.getAsJsonArray("tileSize")[0].asInt, translate?.get(0)?.asInt ?: 0, translate?.get(1)?.asInt ?: 0)
+        }
+        val size = layout.tileSize
+        if (size !in MIN_HIRES_TILE..MAX_HIRES_TILE || layout.offsetX !in 0 until size || layout.offsetZ !in 0 until size) {
             throw IOException(Ui.text("skysmapexposer.bluemap.unusable_hires_layout", map))
         }
         return layout
@@ -257,24 +314,26 @@ class BlueMap(
      * Fetches one hires tile, BlueMap's 3D model of [HiresLayout.tileSize] blocks a side, as it is
      * sent (usually gzip-compressed). Blocking.
      *
-     * @return the file, or null if BlueMap has never rendered anything there.
+     * @return the file, or null if BlueMap has never rendered anything there (as [fetchHires]).
      */
     @Throws(IOException::class)
     fun hiresTile(map: String, tileX: Int, tileZ: Int): ByteArray? =
         (fetchHires(map, tileX, tileZ) as? TileReply.Image)?.bytes
 
     /**
-     * [hiresTile], telling "nothing there" (204 or 404, as [TileReply.Empty]) from a picture; given
+     * [hiresTile], telling "nothing there" ([TileReply.Empty]: a 204, or a 404 while the map's
+     * settings still load, [notFound]) from a picture; given
      * the [etag] or [lastModified] of the copy already held, only asks whether it changed. Blocking.
      */
     @Throws(IOException::class)
     fun fetchHires(map: String, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null): TileReply {
         val headers = ifChanged(etag, lastModified)
-        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", headers)
+        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", HIRES_LIMIT, headers)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
             304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
-            204, 404 -> TileReply.Empty
+            204 -> TileReply.Empty
+            404 -> notFound(map)
             else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_hires_tile", response.statusCode(), map, tileX, tileZ))
         }
     }
@@ -292,24 +351,28 @@ class BlueMap(
      */
     @Throws(IOException::class)
     fun textureColours(map: String): List<Pair<String, Int>> {
-        val response = getBytes("maps/${checkMapId(map)}/textures.json")
+        val path = "maps/${checkMapId(map)}/textures.json"
+        val response = getBytes(path, TEXTURES_LIMIT)
         if (response.statusCode() != 200) throw IOException(Ui.text("skysmapexposer.bluemap.http_textures", response.statusCode(), map))
-        val text = String(gunzipIfNeeded(response.body(), MAX_BODY), Charsets.UTF_8)
-        return JsonParser.parseString(text).asJsonArray.map { entry ->
-            val texture = entry.asJsonObject
-            val colour = texture.getAsJsonArray("color")
-            fun channel(i: Int): Int = ((colour?.get(i)?.asFloat ?: 0f) * 255f).roundToInt().coerceIn(0, 255)
-            (texture.get("resourcePath")?.asString ?: "") to
-                (if (colour == null || colour.size() < 4) 0 else (channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2))
+        val text = String(gunzipIfNeeded(response.body(), TEXTURES_LIMIT), Charsets.UTF_8)
+        return parsed(path) {
+            JsonParser.parseString(text).asJsonArray.map { entry ->
+                val texture = entry.asJsonObject
+                val colour = texture.getAsJsonArray("color")
+                fun channel(i: Int): Int = ((colour?.get(i)?.asFloat ?: 0f) * 255f).roundToInt().coerceIn(0, 255)
+                (texture.get("resourcePath")?.asString ?: "") to
+                    (if (colour == null || colour.size() < 4) 0 else (channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2))
+            }
         }
     }
 
     /** A map's live markers, `maps/<map>/live/markers.json`, or null if it has none. Blocking. */
     @Throws(IOException::class)
     fun markers(map: String): JsonObject? {
-        val response = getText("maps/${checkMapId(map)}/live/markers.json")
+        val path = "maps/${checkMapId(map)}/live/markers.json"
+        val response = getBytes(path, JSON_LIMIT)
         if (response.statusCode() != 200) return null
-        return JsonParser.parseString(response.body()).asJsonObject
+        return json(response.body(), path)
     }
 
     /** Who is where, `maps/<map>/live/players.json`, or null if BlueMap does not share it. Blocking. */
@@ -317,9 +380,9 @@ class BlueMap(
     fun players(map: String): JsonObject? {
         val path = "${checkMapId(map)}/live/players.json"
         val root = cachedDataRoot("liveDataRoot") ?: URI.create(base).resolve("maps/")
-        val response = getBytes(root.resolve(path), listOf("Cache-Control" to "no-cache"))
+        val response = getBytes(root.resolve(path), JSON_LIMIT, listOf("Cache-Control" to "no-cache"))
         return when (response.statusCode()) {
-            200 -> JsonParser.parseString(String(response.body(), Charsets.UTF_8)).asJsonObject
+            200 -> json(response.body(), path)
             204, 404, 410 -> null
             else -> throw IOException("HTTP ${response.statusCode()} for $path")
         }
@@ -330,24 +393,27 @@ class BlueMap(
 
     private val dataRoots = ConcurrentHashMap<String, URI>()
 
-    private fun cachedDataRoot(field: String): URI? =
-        dataRoots[field] ?: dataRoot(field)?.also { dataRoots[field] = it }
+    /** When working out each data root last failed ([System.nanoTime]), so polling players does not ask every time. */
+    private val dataRootFailedAt = ConcurrentHashMap<String, Long>()
+
+    /** [dataRoot], kept once known; after a failure, not asked again for [DATA_ROOT_RETRY_NS]. */
+    private fun cachedDataRoot(field: String): URI? {
+        dataRoots[field]?.let { return it }
+        if (dataRootFailedAt[field]?.let { System.nanoTime() - it < DATA_ROOT_RETRY_NS } == true) return null
+        val root = dataRoot(field)
+        if (root == null) dataRootFailedAt[field] = System.nanoTime() else dataRoots[field] = root
+        return root
+    }
 
     private fun dataRoot(field: String): URI? {
         val viewer = runCatching { URI.create(base) }.getOrNull()
             ?.takeIf { it.host != null && (it.scheme == "http" || it.scheme == "https") } ?: return null
-        val reply = try {
-            getText("settings.json")
-        } catch (_: Exception) {
+        val settings = try {
+            settingsFile(ROOT_SETTINGS) ?: return viewer.resolve("maps/")
+        } catch (_: IOException) {
             return null
         }
-        val status = reply.statusCode()
-        if (status == 404 || status == 204) return viewer.resolve("maps/")
-        if (status != 200) return null
-        val configured = runCatching {
-            JsonParser.parseString(reply.body()).asJsonObject.get(field)
-                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-        }.getOrNull()
+        val configured = settings.get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
         val root = configured?.takeIf { it.length <= 2048 }
             ?.let { runCatching { viewer.resolve(it.trimEnd('/') + "/").normalize() }.getOrNull() }
             ?.takeIf { sameLiveServer(viewer, it) && it.query == null }
@@ -386,14 +452,14 @@ class BlueMap(
     /** Any other file the web app serves, such as a marker icon; null if missing. Blocking. */
     @Throws(IOException::class)
     fun file(path: String): ByteArray? {
-        val response = getBytes(path.trimStart('/'))
+        val response = getBytes(path.trimStart('/'), ICON_LIMIT)
         return if (response.statusCode() == 200) response.body() else null
     }
 
     /** A rendered player face from the same asset directory as the BlueMap viewer. */
     internal fun playerHead(map: String, uuid: UUID): ByteArray? {
         val root = cachedDataRoot("mapDataRoot") ?: URI.create(base).resolve("maps/")
-        val response = getBytes(root.resolve("${checkMapId(map)}/assets/playerheads/$uuid.png"))
+        val response = getBytes(root.resolve("${checkMapId(map)}/assets/playerheads/$uuid.png"), ICON_LIMIT)
         return if (response.statusCode() == 200) response.body() else null
     }
 
@@ -445,7 +511,7 @@ class BlueMap(
         }
     }
 
-    /** A reply, read whole, but never more than [MAX_BODY] bytes of it. */
+    /** A reply, read whole, but never more than the limit it was asked for with ([getBytes]). */
     private class Reply<T>(private val status: Int, private val content: T, private val headers: HttpHeaders? = null) {
         fun statusCode() = status
         fun body() = content
@@ -454,17 +520,21 @@ class BlueMap(
         fun header(name: String): String? = headers?.firstValue(name)?.orElse(null)?.takeIf { it.isNotBlank() && it.length <= 200 }
     }
 
-    /** One request, holding one of the [REQUESTS] permits until its reply is read. */
-    private fun getBytes(path: String, headers: List<Pair<String, String>> = emptyList()): Reply<ByteArray> {
+    /**
+     * One request, holding one of the [REQUESTS] permits until its reply is read, which may be at most
+     * [limit] bytes (and [bodyLimit]): each kind of request has its own, so a reply never takes more
+     * memory than that kind needs.
+     */
+    private fun getBytes(path: String, limit: Int, headers: List<Pair<String, String>> = emptyList()): Reply<ByteArray> {
         val uri = try {
             URI.create(base + path)
         } catch (e: IllegalArgumentException) {
             throw IOException(Ui.text("skysmapexposer.bluemap.not_usable_address", path), e)
         }
-        return getBytes(uri, headers)
+        return getBytes(uri, limit, headers)
     }
 
-    private fun getBytes(uri: URI, headers: List<Pair<String, String>> = emptyList()): Reply<ByteArray> {
+    private fun getBytes(uri: URI, limit: Int, headers: List<Pair<String, String>> = emptyList()): Reply<ByteArray> {
         try {
             REQUESTS.acquire()
         } catch (e: InterruptedException) {
@@ -472,28 +542,41 @@ class BlueMap(
             throw IOException("interrupted", e)
         }
         try {
-            val response = get(uri, headers)
+            val response = get(uri, headers, minOf(limit, bodyLimit))
             return Reply(response.statusCode(), response.body(), response.headers())
         } finally {
             REQUESTS.release()
         }
     }
 
-    private fun getText(path: String): Reply<String> {
-        val reply = getBytes(path)
-        return Reply(reply.statusCode(), String(reply.body(), Charsets.UTF_8))
+    /** [bytes], JSON that [what] sent, as an object; anything else fails as an [IOException]. */
+    @Throws(IOException::class)
+    private fun json(bytes: ByteArray, what: String): JsonObject =
+        parsed(what) { JsonParser.parseString(String(bytes, Charsets.UTF_8)).asJsonObject }
+
+    /**
+     * [read] of what [what] sent. JSON that is not what BlueMap sends (a field missing or of another
+     * kind, a list too short) fails as an [IOException], as every caller expects, rather than as
+     * whichever runtime exception Gson throws.
+     */
+    @Throws(IOException::class)
+    private inline fun <T> parsed(what: String, read: () -> T): T = try {
+        read()
+    } catch (e: RuntimeException) {
+        throw IOException(Ui.text("skysmapexposer.bluemap.unreadable", what), e)
     }
 
     /**
      * Asks for [path] on this server. A redirect is followed only to the same server (or from http
      * to https on it), at most [MAX_REDIRECTS] times; one to anywhere else comes back as its own
      * reply, which every caller treats as nothing there. So a server cannot send the game to other
-     * addresses, such as ones on the player's home network.
+     * addresses, such as ones on the player's home network. Each reply at most [limit] bytes.
      */
-    private fun get(start: URI, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
+    private fun get(start: URI, headers: List<Pair<String, String>>, limit: Int): HttpResponse<ByteArray> {
         var uri = start
-        repeat(MAX_REDIRECTS) {
-            val response = send(uri, headers)
+        // The request itself, then one for each redirect followed.
+        repeat(MAX_REDIRECTS + 1) {
+            val response = send(uri, headers, limit)
             if (!followRedirects || response.statusCode() !in REDIRECTS) return response
             uri = redirect(start, uri, response.headers()) ?: return response
         }
@@ -512,8 +595,9 @@ class BlueMap(
     /**
      * One request and its whole reply, which must arrive within [replyDeadlineMs]: a server that
      * stalls part way through a reply would otherwise hold one of the [REQUESTS] permits for good.
+     * More than [limit] bytes of it fails.
      */
-    private fun send(uri: URI, headers: List<Pair<String, String>>): HttpResponse<ByteArray> {
+    private fun send(uri: URI, headers: List<Pair<String, String>>, limit: Int): HttpResponse<ByteArray> {
         val request = request(uri)
             .timeout(Duration.ofSeconds(20))
             .apply { for ((name, value) in headers) header(name, value) }
@@ -521,7 +605,7 @@ class BlueMap(
         if (closed) throw IOException("closed")
         // Out of time already ([doneByNanos]): not sent at all.
         if (doneByNanos != null && System.nanoTime() - doneByNanos >= 0) throw IOException(Ui.text("skysmapexposer.bluemap.stopped_answering"))
-        val reply = CLIENT.sendAsync(request) { CappedBody(bodyLimit) }
+        val reply = CLIENT.sendAsync(request) { CappedBody(limit) }
         inFlight.add(reply)
         try {
             if (closed) reply.cancel(true)
@@ -573,14 +657,55 @@ class BlueMap(
         fun tilePath(map: String, lod: Int, tileX: Int, tileZ: Int): String =
             "maps/${checkMapId(map)}/tiles/$lod/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.png"
 
-        private const val MAX_BODY = 32 * 1024 * 1024
+        /*
+         * The most bytes a reply may have, by kind of request. Each is read whole into memory, so
+         * these are kept near what BlueMap really sends, with room to spare: a lowres tile of
+         * BlueMap's usual 500 blocks is well under 1 MB, its settings and live JSON a few KB to a
+         * few hundred, a hires tile up to a few MB. textures.json holds every texture of the map as
+         * a picture, several MB already for the game's own and far more with a resource pack.
+         */
+        private const val TILE_LIMIT = 4 * 1024 * 1024
+        private const val HIRES_LIMIT = 16 * 1024 * 1024
+        private const val JSON_LIMIT = 2 * 1024 * 1024
+        /** Player heads and marker icons. */
+        private const val ICON_LIMIT = 1024 * 1024
+        private const val TEXTURES_LIMIT = 32 * 1024 * 1024
+
         private const val REPLY_DEADLINE_MS = 60_000L
-        private const val MAX_TILE_SIZE = 4096
+
+        /** How long a settings file read is used for ([settingsFile]): as long as TileStore trusted one for. */
+        private val SETTINGS_KEEP_NS = TimeUnit.SECONDS.toNanos(60)
+
+        /** How long after failing to work out a data root it is asked about again ([cachedDataRoot]). */
+        private val DATA_ROOT_RETRY_NS = TimeUnit.SECONDS.toNanos(10)
+
+        private const val ROOT_SETTINGS = "settings.json"
+
+        /*
+         * The lowres layouts used ([usable]). BlueMap's own is tiles of 500 blocks, each level 5
+         * times coarser, 3 levels: 25 finest tiles along a coarsest one. These leave room for maps
+         * set up finer, coarser or with a level more, but no further.
+         */
+
+        /**
+         * Blocks along a lowres tile. Each is decoded whole, (size + 1) by 2 (size + 1) pixels: 8 MB
+         * at this size, but over 130 MB at 4096.
+         */
+        private const val MAX_TILE_SIZE = 1024
+
+        /**
+         * Finest tiles along a coarsest one, lodFactor to the power of (lodCount - 1). The tile index
+         * keeps a byte for each finest tile under a coarsest one (TileIndex), ratio squared, so at
+         * most 1 MB an index tile; and with [MAX_TILE_SIZE] it keeps a coarsest tile within 1,048,576
+         * blocks, so no sum over tiles or blocks overflows an Int. BlueMap's own default is 25
+         * (lodFactor 5, lodCount 3); 1024 still takes lodFactor 5 with lodCount 5, or 4 with 6.
+         */
+        private const val MAX_COARSEST_RATIO = 1024
+        private const val MAX_LOD_FACTOR = 64
+        private const val MAX_LOD_COUNT = 16
 
         /** The biggest marker icon worth drawing. */
         const val MAX_ICON = 1024
-        private const val MAX_LOD_FACTOR = 64
-        private const val MAX_LOD_COUNT = 16
         private const val MAX_MAPS = 64
         private const val DISCOVERY_METADATA_NS = 6_000_000_000L
         private val MAP_ID = Regex("[A-Za-z0-9_.-]{1,64}")

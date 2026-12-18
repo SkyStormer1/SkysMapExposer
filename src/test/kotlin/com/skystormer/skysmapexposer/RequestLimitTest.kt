@@ -47,7 +47,8 @@ class RequestLimitTest {
         // Separate BlueMap objects, as separate jobs (map, download, prepare, terrain fill) have.
         val jobs = List(4) { BlueMap(url()) }
         val pool = Executors.newFixedThreadPool(20)
-        val done = (0 until 20).map { i -> pool.submit { jobs[i % 4].tile("world", 1, i, 0) } }
+        // Every reply is a 404, settings too, so each tile fails: only how many are asked at once counts.
+        val done = (0 until 20).map { i -> pool.submit { runCatching { jobs[i % 4].tile("world", 1, i, 0) } } }
         Thread.sleep(500)
         release.countDown()
         done.forEach { it.get(10, TimeUnit.SECONDS) }

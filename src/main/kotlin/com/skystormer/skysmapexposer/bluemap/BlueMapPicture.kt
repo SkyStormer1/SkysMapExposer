@@ -24,13 +24,8 @@ object BlueMapPicture {
         val originX: Int get() = tileX * size
         val originZ: Int get() = tileZ * size
 
-        /** The colour at ([x], [z]) lit as [TilePixels.decode] lights it, 0 where BlueMap has nothing. */
-        fun shaded(x: Int, z: Int): Int {
-            val here = height[z * size + x].toInt()
-            fun at(x: Int, z: Int) = if (x < 0 || z < 0 || colour[z * size + x] == 0) here else height[z * size + x].toInt()
-            val c = colour[z * size + x]
-            return if (c == 0) 0 else TilePixels.shade(c, here, at(x, z - 1), at(x - 1, z - 1), 1)
-        }
+        /** The height at ([x], [z]) of this tile, [TilePixels.NONE] where BlueMap has nothing. */
+        fun heightAt(x: Int, z: Int): Int = if (colour[z * size + x] == 0) TilePixels.NONE else height[z * size + x].toInt()
     }
 
     /**
@@ -43,19 +38,18 @@ object BlueMapPicture {
     /** [decode] from a tile already read ([TilePixels.read]). */
     fun decode(tileX: Int, tileZ: Int, size: Int, source: IntArray): Tile {
         val width = size + 1
-        val half = width
         val colour = IntArray(size * size)
         val height = ShortArray(size * size)
         val light = ByteArray(size * size)
         for (z in 0 until size) {
             for (x in 0 until size) {
-                val pixel = source[z * width + x]
+                val from = z * width + x
+                val pixel = source[from]
                 if (pixel ushr 24 == 0) continue
-                val below = source[(half + z) * width + x]
                 val i = z * size + x
                 colour[i] = PRESENT or (pixel and 0xFFFFFF)
-                height[i] = below.toShort()
-                light[i] = ((below shr 16) and 0x0F).toByte()
+                height[i] = TilePixels.height(source, width, from).toShort()
+                light[i] = TilePixels.light(source, width, from).toByte()
             }
         }
         return Tile(tileX, tileZ, size, colour, height, light)
@@ -78,6 +72,14 @@ object BlueMapPicture {
         var count = 0
             private set
 
+        /**
+         * The ground just outside the region, to light its first row and column by: north of it
+         * (`x + 1`, `x` from -1 to 511) and west of it (`z` from 0 to 511), [TilePixels.NONE] where
+         * BlueMap has nothing or no tile was given ([fillRim]).
+         */
+        private val northRim = IntArray(REGION + 1) { TilePixels.NONE }
+        private val westRim = IntArray(REGION) { TilePixels.NONE }
+
         val originX: Int get() = regionX * REGION
         val originZ: Int get() = regionZ * REGION
 
@@ -88,11 +90,9 @@ object BlueMapPicture {
          * [clipMinX]..[clipMaxX], [clipMinZ]..[clipMaxZ] (inclusive, world blocks).
          */
         fun fill(tile: Tile, clipMinX: Int, clipMinZ: Int, clipMaxX: Int, clipMaxZ: Int) {
-            val minX = maxOf(originX, tile.originX, clipMinX)
-            val maxX = minOf(originX + REGION - 1, tile.originX + tile.size - 1, clipMaxX)
-            val minZ = maxOf(originZ, tile.originZ, clipMinZ)
-            val maxZ = minOf(originZ + REGION - 1, tile.originZ + tile.size - 1, clipMaxZ)
-            if (minX > maxX || minZ > maxZ) return
+            val (minX, minZ, maxX, maxZ) = tileWithin(
+                tile, maxOf(originX, clipMinX), maxOf(originZ, clipMinZ), minOf(originX + REGION - 1, clipMaxX), minOf(originZ + REGION - 1, clipMaxZ),
+            ) ?: return
             for (z in minZ..maxZ) {
                 val from = (z - tile.originZ) * tile.size - tile.originX
                 val into = (z - originZ) * REGION - originX
@@ -107,16 +107,31 @@ object BlueMapPicture {
             }
         }
 
+        /** Takes the ground just north and west of the region ([northRim], [westRim]) from [tile], where it has any. */
+        fun fillRim(tile: Tile) {
+            tileWithin(tile, originX - 1, originZ - 1, originX + REGION - 1, originZ - 1)?.let { (minX, z, maxX) ->
+                for (x in minX..maxX) northRim[x - originX + 1] = tile.heightAt(x - tile.originX, z - tile.originZ)
+            }
+            tileWithin(tile, originX - 1, originZ, originX - 1, originZ + REGION - 1)?.let { (x, minZ, _, maxZ) ->
+                for (z in minZ..maxZ) westRim[z - originZ] = tile.heightAt(x - tile.originX, z - tile.originZ)
+            }
+        }
+
         /**
-         * The colour at ([x], [z]) lit as [Tile.shaded] lights it, from its neighbours in this region
-         * (so across tile edges too), 0 where BlueMap has nothing: what BlueMap's terrain shows.
+         * The colour at ([x], [z]) lit as [TilePixels.decode] lights it, from its neighbours in this
+         * region (so across tile edges too) and just outside it ([fillRim]), 0 where BlueMap has
+         * nothing: what BlueMap's terrain shows.
          */
         fun shaded(x: Int, z: Int): Int {
             val c = colour[z * REGION + x]
-            if (c == 0) return 0
-            val here = height[z * REGION + x].toInt()
-            fun at(x: Int, z: Int) = if (x < 0 || z < 0 || colour[z * REGION + x] == 0) here else height[z * REGION + x].toInt()
-            return TilePixels.shade(c, here, at(x, z - 1), at(x - 1, z - 1), 1)
+            return if (c == 0) 0 else TilePixels.shadeAt(c, x, z, 1, ::heightAt)
+        }
+
+        private fun heightAt(x: Int, z: Int): Int = when {
+            z < 0 -> northRim[x + 1]
+            x < 0 -> westRim[z]
+            colour[z * REGION + x] == 0 -> TilePixels.NONE
+            else -> height[z * REGION + x].toInt()
         }
 
         /** How many of the 256 blocks of chunk ([chunkX], [chunkZ]) of this region BlueMap has, 0 to 256. */
@@ -143,6 +158,11 @@ object BlueMapPicture {
         val right = minOf(picture.originX + REGION - 1, maxX ?: Int.MAX_VALUE)
         val bottom = minOf(picture.originZ + REGION - 1, maxZ ?: Int.MAX_VALUE)
         for ((tx, tz) in tilesOver(left, top, right, bottom, size)) tile(tx, tz)?.let { picture.fill(it, left, top, right, bottom) }
+        // The row north of the region and the column west of it, for lighting its edges: nearly
+        // always in tiles already read, as tile and region edges rarely meet.
+        val rim = tilesOver(picture.originX - 1, picture.originZ - 1, picture.originX + REGION - 1, picture.originZ - 1, size) +
+            tilesOver(picture.originX - 1, picture.originZ, picture.originX - 1, picture.originZ + REGION - 1, size)
+        for ((tx, tz) in rim.distinct()) tile(tx, tz)?.let(picture::fillRim)
         return picture
     }
 
@@ -152,16 +172,28 @@ object BlueMapPicture {
      * tile, and no other.
      */
     fun anyGapUnder(gaps: java.util.BitSet, regionX: Int, regionZ: Int, tileX: Int, tileZ: Int, size: Int): Boolean {
-        val x0 = maxOf(tileX * size, regionX * REGION)
-        val x1 = minOf(tileX * size + size - 1, regionX * REGION + REGION - 1)
-        val z0 = maxOf(tileZ * size, regionZ * REGION)
-        val z1 = minOf(tileZ * size + size - 1, regionZ * REGION + REGION - 1)
-        if (x0 > x1 || z0 > z1) return false
+        val (x0, z0, x1, z1) = tileWithin(tileX, tileZ, size, regionX * REGION, regionZ * REGION, regionX * REGION + REGION - 1, regionZ * REGION + REGION - 1)
+            ?: return false
         for (cz in (z0 shr 4)..(z1 shr 4)) for (cx in (x0 shr 4)..(x1 shr 4)) {
             if (gaps[(cz - regionZ * 32) * 32 + (cx - regionX * 32)]) return true
         }
         return false
     }
+
+    /**
+     * The blocks of tile ([tileX], [tileZ]), of [size] blocks, inside [minX]..[maxX], [minZ]..[maxZ]:
+     * `minX, minZ, maxX, maxZ`, or null if none.
+     */
+    private fun tileWithin(tileX: Int, tileZ: Int, size: Int, minX: Int, minZ: Int, maxX: Int, maxZ: Int): IntArray? {
+        val x0 = maxOf(tileX * size, minX)
+        val z0 = maxOf(tileZ * size, minZ)
+        val x1 = minOf(tileX * size + size - 1, maxX)
+        val z1 = minOf(tileZ * size + size - 1, maxZ)
+        return if (x0 > x1 || z0 > z1) null else intArrayOf(x0, z0, x1, z1)
+    }
+
+    private fun tileWithin(tile: Tile, minX: Int, minZ: Int, maxX: Int, maxZ: Int): IntArray? =
+        tileWithin(tile.tileX, tile.tileZ, tile.size, minX, minZ, maxX, maxZ)
 
     /** The finest tiles, of [size] blocks, a block rectangle overlaps. */
     fun tilesOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int, size: Int): List<Pair<Int, Int>> =
@@ -170,17 +202,37 @@ object BlueMapPicture {
     /** Xaero's regions a block rectangle overlaps. */
     fun regionsOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int): List<Pair<Int, Int>> = tilesOver(minX, minZ, maxX, maxZ, REGION)
 
+    /** The finest tiles, of [size] blocks, region ([regionX], [regionZ]) overlaps. */
+    fun tilesInRegion(regionX: Int, regionZ: Int, size: Int): List<Pair<Int, Int>> =
+        tilesOver(regionX * REGION, regionZ * REGION, regionX * REGION + REGION - 1, regionZ * REGION + REGION - 1, size)
+
+    /** The regions finest tile ([tileX], [tileZ]), of [size] blocks, overlaps. */
+    fun regionsInTile(tileX: Int, tileZ: Int, size: Int): List<Pair<Int, Int>> =
+        regionsOver(tileX * size, tileZ * size, tileX * size + size - 1, tileZ * size + size - 1)
+
     /**
      * Which finest tiles have anything in them, read off one coarse tile: each of its pixels covers
      * [blocksPerPixel] blocks square, and every finest tile any present pixel touches is counted.
      * [coarse] is decoded at the coarse tile's own size, so its origin is in coarse pixels.
      */
-    fun finestTilesIn(coarse: Tile, blocksPerPixel: Int, finestSize: Int, into: MutableSet<Pair<Int, Int>>) {
-        for (z in 0 until coarse.size) {
-            for (x in 0 until coarse.size) {
-                if (coarse.colour[z * coarse.size + x] == 0) continue
-                val blockX = (coarse.originX + x) * blocksPerPixel
-                val blockZ = (coarse.originZ + z) * blocksPerPixel
+    fun finestTilesIn(coarse: Tile, blocksPerPixel: Int, finestSize: Int, into: MutableSet<Pair<Int, Int>>) =
+        finestTilesWhere(coarse.tileX, coarse.tileZ, coarse.size, blocksPerPixel, finestSize, into) { x, z -> coarse.colour[z * coarse.size + x] != 0 }
+
+    /**
+     * [finestTilesIn] coarse tile ([tileX], [tileZ]), [size] pixels a side, from where it has
+     * anything: [present], `size + 1` wide as BlueMap sends it ([TilePixels.presence]).
+     */
+    fun finestTilesIn(tileX: Int, tileZ: Int, size: Int, present: java.util.BitSet, blocksPerPixel: Int, finestSize: Int, into: MutableSet<Pair<Int, Int>>) =
+        finestTilesWhere(tileX, tileZ, size, blocksPerPixel, finestSize, into) { x, z -> present[z * (size + 1) + x] }
+
+    private inline fun finestTilesWhere(
+        tileX: Int, tileZ: Int, size: Int, blocksPerPixel: Int, finestSize: Int, into: MutableSet<Pair<Int, Int>>, has: (Int, Int) -> Boolean,
+    ) {
+        for (z in 0 until size) {
+            for (x in 0 until size) {
+                if (!has(x, z)) continue
+                val blockX = (tileX * size + x) * blocksPerPixel
+                val blockZ = (tileZ * size + z) * blocksPerPixel
                 into.addAll(tilesOver(blockX, blockZ, blockX + blocksPerPixel - 1, blockZ + blocksPerPixel - 1, finestSize))
             }
         }

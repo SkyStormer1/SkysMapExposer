@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.bluemap
 
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.tiles.MapPrep
+import java.util.BitSet
 
 /**
  * Where BlueMap has anything in a whole world, read off its coarsest tiles: a few tiles for a
@@ -31,12 +32,13 @@ object CoarseScan {
     const val MIN_RINGS = 5
 
     /**
-     * Scans from the coarsest tile holding block ([centreX], [centreZ]). [fetch] gives a coarsest
-     * tile's PNG, or null where BlueMap has nothing. Returns null if [cancelled] says so part way.
+     * Scans from the coarsest tile holding block ([centreX], [centreZ]). [fetch] gives where a
+     * coarsest tile has anything (`tileSize + 1` wide, as [BlueMapPicture.finestTilesIn] reads it),
+     * or null where BlueMap has nothing. Returns null if [cancelled] says so part way.
      */
     fun scan(
         layout: BlueMap.MapLayout, centreX: Int, centreZ: Int, cancelled: () -> Boolean,
-        fetch: (tileX: Int, tileZ: Int) -> ByteArray?,
+        fetch: (tileX: Int, tileZ: Int) -> BitSet?,
     ): Result? {
         val lod = layout.lodCount
         val span = layout.tileBlocks(lod)
@@ -54,9 +56,9 @@ object CoarseScan {
                 read++
                 val tx = middleX + dx
                 val tz = middleZ + dz
-                val bytes = fetch(tx, tz) ?: continue
+                val present = fetch(tx, tz) ?: continue
                 val before = finest.size
-                BlueMapPicture.finestTilesIn(BlueMapPicture.decode(tx, tz, layout.tileSize, bytes), blocksPerPixel, layout.tileSize, finest)
+                BlueMapPicture.finestTilesIn(tx, tz, layout.tileSize, present, blocksPerPixel, layout.tileSize, finest)
                 if (finest.size > before) found = true
             }
             ring++
@@ -71,11 +73,11 @@ object CoarseScan {
      * coarsest tile over them is read, however far from you and whatever lies between. A box over
      * more than [MAX_TILES] coarsest tiles (one typed as the whole world) is [scan]ned instead, ring by
      * ring from the point of it nearest 0, 0, where worlds are, until a ring has nothing: read from
-     * one corner, it would have found only empty tiles. Null if [cancelled].
+     * one corner, it would have found only empty tiles. [fetch] as for [scan]. Null if [cancelled].
      */
     fun over(
         layout: BlueMap.MapLayout, minX: Int, minZ: Int, maxX: Int, maxZ: Int, cancelled: () -> Boolean,
-        fetch: (tileX: Int, tileZ: Int) -> ByteArray?,
+        fetch: (tileX: Int, tileZ: Int) -> BitSet?,
     ): Result? {
         val lod = layout.lodCount
         val span = layout.tileBlocks(lod)
@@ -90,8 +92,8 @@ object CoarseScan {
         val finest = HashSet<Pair<Int, Int>>()
         tiles.forEach { tx, tz ->
             if (cancelled()) return null
-            val bytes = fetch(tx, tz) ?: return@forEach
-            BlueMapPicture.finestTilesIn(BlueMapPicture.decode(tx, tz, size, bytes), blocksPerPixel, size, finest)
+            val present = fetch(tx, tz) ?: return@forEach
+            BlueMapPicture.finestTilesIn(tx, tz, size, present, blocksPerPixel, size, finest)
         }
         return Result(within(finest, size, minX, minZ, maxX, maxZ), 0, 0, limited = false)
     }
