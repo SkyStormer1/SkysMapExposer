@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.overlay.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
+import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
 import com.skystormer.skysmapexposer.Squares
@@ -33,6 +34,7 @@ import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Made
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Sources
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Job
+import java.nio.file.Files
 import java.util.BitSet
 import java.util.concurrent.Executors
 
@@ -42,8 +44,9 @@ import java.util.concurrent.Executors
  * own map shows through wherever it is good.
  *
  * BlueMap is shown where it has something and JourneyMap is showing nothing just then, or your map
- * there is out of date by the same rules as on Xaero's map: seen before the dimension's
- * [Config.Server.coverBefore], or longer ago than [Config.staleDays] with BlueMap's picture newer.
+ * there is out of date by the same rule as on Xaero's map ([com.skystormer.skysmapexposer.overlay.TerrainRules]):
+ * dated before the dimension's [Config.Server.coverBefore], or longer ago than [Config.staleDays]
+ * with BlueMap's picture newer; dated by your visits, else by its region's day picture.
  *
  * "Showing nothing" is read from the region pictures JourneyMap holds in memory, the very ones it
  * draws ([RegionImageCache]): a region it has not loaded yet is a gap on its map, and BlueMap fills
@@ -116,8 +119,12 @@ internal object JourneyMapTerrain {
 
     private val mapped = HashMap<Region, Mapped>()
 
-    /** When you were last seen in each chunk of a region (by chunk, z by x), read at [at]: the date rules run off the client thread from this. */
-    private class Seen(val minutes: IntArray, val at: Long)
+    /**
+     * When you were last seen in each chunk of a region (by chunk, z by x), and when JourneyMap last
+     * wrote its day picture ([regionMinute], 0 for none), read at [at]: the date rules run off the
+     * client thread from this.
+     */
+    private class Seen(val minutes: IntArray, val at: Long, val regionMinute: Int)
 
     private val seen = HashMap<Region, Seen>()
 
@@ -344,6 +351,7 @@ internal object JourneyMapTerrain {
         val group = square.group
         val regions = Array(group * group) { NOTHING }
         val seens = arrayOfNulls<IntArray>(group * group)
+        val regionMinutes = IntArray(group * group)
         for (z in 0 until group) for (x in 0 until group) {
             val regionX = square.x * group + x
             val regionZ = square.z * group + z
@@ -352,7 +360,11 @@ internal object JourneyMapTerrain {
             val chunks = mappedIn(region, pass, near)
             regions[z * group + x] = chunks
             mix(System.identityHashCode(chunks).toLong())
-            if (!chunks.isEmpty) seens[z * group + x] = seenIn(region, pass, near)
+            if (!chunks.isEmpty) {
+                val dated = seenIn(region, pass, near)
+                seens[z * group + x] = dated.minutes
+                regionMinutes[z * group + x] = dated.regionMinute
+            }
         }
 
         // Nothing changed since it was last decided, and not due for the date rules: it stands.
@@ -364,7 +376,7 @@ internal object JourneyMapTerrain {
         held.decidedAt = now
 
         val job = Job(
-            square, sources, size, scale, regions, seens, CoverDates.of(session, square.dimension),
+            square, sources, size, scale, regions, seens, regionMinutes, CoverDates.of(session, square.dimension),
             pass.preferBlueMap, held.made.takeIf { held.picture != null }, generation,
         )
         building[square] = job
@@ -413,15 +425,21 @@ internal object JourneyMapTerrain {
     }
 
     /** When you last saw each chunk of [region], read again every [FAR_RECHECK_MS] (around you, [RECHECK_MS]). */
-    private fun seenIn(region: Region, pass: Pass, near: Boolean): IntArray {
+    private fun seenIn(region: Region, pass: Pass, near: Boolean): Seen {
         val known = seen[region]
-        if (known != null && pass.now - known.at < (if (near) RECHECK_MS else FAR_RECHECK_MS)) return known.minutes
+        if (known != null && pass.now - known.at < (if (near) RECHECK_MS else FAR_RECHECK_MS)) return known
         val minutes = IntArray(CHUNKS * CHUNKS)
         for (chunkZ in 0 until CHUNKS) for (chunkX in 0 until CHUNKS) {
             minutes[chunkZ * CHUNKS + chunkX] = pass.session.visits.lastSeen(region.folder.dimension, region.x * CHUNKS + chunkX, region.z * CHUNKS + chunkZ)
         }
-        seen[region] = Seen(minutes, pass.now)
-        return minutes
+        // Ground you have not seen is dated by the region's day picture, as a clear dates it ([CoverDates.chunkDate]).
+        val regionMinute = try {
+            JourneyMapFiles.dayFolder(region.folder.dimension)?.let { JourneyMapFiles.regionFile(it, region.x, region.z) }
+                ?.takeIf { Files.exists(it) }?.let { Clock.minutesOf(Files.getLastModifiedTime(it).toMillis()) } ?: 0
+        } catch (e: Exception) {
+            0
+        }
+        return Seen(minutes, pass.now, regionMinute).also { seen[region] = it }
     }
 
     /**

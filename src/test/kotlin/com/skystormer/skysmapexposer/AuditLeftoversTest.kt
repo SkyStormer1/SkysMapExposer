@@ -59,13 +59,18 @@ class AuditLeftoversTest {
     @Test
     fun `when BlueMap covers your map is one rule for both maps`() {
         val dates = CoverDates(coverBefore = 1000, staleMinutes = 60, now = 5000)
-        assertTrue(dates.covers(seen = 999, blueMapMinute = 0), "before the cover date")
-        assertTrue(dates.covers(seen = 0, blueMapMinute = 0), "never seen, with a cover date")
-        assertTrue(dates.covers(seen = 2000, blueMapMinute = 2001), "out of date and BlueMap newer")
-        assertFalse(dates.covers(seen = 2000, blueMapMinute = 2000), "BlueMap no newer")
-        assertFalse(dates.covers(seen = 4950, blueMapMinute = 4999), "seen within the hour")
+        assertTrue(dates.covers(date = 999, blueMapMinute = 0), "before the cover date")
+        assertFalse(dates.covers(date = 0, blueMapMinute = 0), "no date at all counts as current, even with a cover date")
+        assertTrue(dates.covers(date = 2000, blueMapMinute = 2001), "out of date and BlueMap newer")
+        assertFalse(dates.covers(date = 2000, blueMapMinute = 2000), "BlueMap no newer")
+        assertFalse(dates.covers(date = 4950, blueMapMinute = 4999), "seen within the hour")
         val noDate = CoverDates(coverBefore = 0, staleMinutes = 60, now = 5000)
-        assertFalse(noDate.covers(seen = 0, blueMapMinute = 4999), "never seen and no cover date counts as current")
+        assertFalse(noDate.covers(date = 0, blueMapMinute = 4999), "no date and no cover date counts as current")
+        // Never seen since the mod was installed: dated by the map's region file, as a clear dates it.
+        assertEquals(1200, CoverDates.chunkDate(seen = 1200, regionMinute = 900), "a visit first")
+        assertEquals(900, CoverDates.chunkDate(seen = 0, regionMinute = 900), "else the region file")
+        assertTrue(dates.covers(CoverDates.chunkDate(seen = 0, regionMinute = 900), blueMapMinute = 0), "a region file from before the cover date")
+        assertFalse(dates.covers(CoverDates.chunkDate(seen = 0, regionMinute = 4990), blueMapMinute = 4999), "a region file from this season")
     }
 
     @Test

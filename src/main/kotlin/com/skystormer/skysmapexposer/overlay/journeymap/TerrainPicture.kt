@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
 import com.skystormer.skysmapexposer.overlay.CoverDates
+import com.skystormer.skysmapexposer.overlay.TerrainRules
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.tiles.TileStore
 import java.util.BitSet
@@ -47,6 +48,8 @@ internal object TerrainPicture {
         val regions: Array<BitSet>,
         /** When you last saw each chunk, for the regions JourneyMap shows anything of; null for the rest. */
         val seen: Array<IntArray?>,
+        /** When JourneyMap last wrote each region's day picture ([Clock] minutes), 0 for none. */
+        val regionMinutes: IntArray,
         val dates: CoverDates, val preferBlueMap: Boolean,
         /** The square's picture now, if any: a picture the same as it is not built again. */
         val old: Made?,
@@ -80,21 +83,19 @@ internal object TerrainPicture {
             val slot = sources.at(middleX, middleZ, size)
             if (slot < 0) continue
             val tile = sources.tiles[slot] ?: continue
-            val index = cz * cells + cx
-            // Painting still tests pixel coverage, including partial chunks at BlueMap's edge.
-            if (job.preferBlueMap && !sources.standIn[slot]) { wanted.set(index); continue }
-            // BlueMap must have something at the middle of the chunk, or it would replace your map with nothing.
-            if (!hasDataAt(tile, middleX, middleZ)) continue
             val regionX = Math.floorDiv(chunkX, 32) - square.x * group
             val regionZ = Math.floorDiv(chunkZ, 32) - square.z * group
             if (regionX !in 0 until group || regionZ !in 0 until group) continue
             val inRegion = Math.floorMod(chunkZ, 32) * 32 + Math.floorMod(chunkX, 32)
-            if (!job.regions[regionZ * group + regionX][inRegion]) { wanted.set(index); continue }
-            // A blurry stand-in only where JourneyMap shows nothing.
-            if (sources.standIn[slot]) continue
-            val seen = job.seen[regionZ * group + regionX]?.get(inRegion) ?: 0
-            // JourneyMap keeps no dates of its own, so ground never seen since the mod was installed counts as current.
-            if (job.dates.covers(seen, tile.contentMinute)) wanted.set(index)
+            val region = regionZ * group + regionX
+            // By the rule both maps share ([TerrainRules.wanted]): a gap is where JourneyMap shows nothing,
+            // and ground you have not seen is dated by JourneyMap's day picture of its region, as a clear
+            // dates it. Painting still tests pixel coverage, including partial chunks at BlueMap's edge.
+            val shown = TerrainRules.wanted(
+                tile, middleX, middleZ, sources.standIn[slot], job.preferBlueMap,
+                job.dates, job.seen[region]?.get(inRegion) ?: 0, job.regionMinutes[region],
+            ) { !job.regions[region][inRegion] }
+            if (shown) wanted.set(cz * cells + cx)
         }
         return wanted
     }
@@ -145,15 +146,6 @@ internal object TerrainPicture {
             throw e
         }
         return image
-    }
-
-    /** Whether [tile] (finest or coarsest) has anything at block ([x], [z]). */
-    private fun hasDataAt(tile: TileStore.Tile, x: Int, z: Int): Boolean {
-        val per = tile.blocksPerPixel
-        val reach = tile.tileSize * per
-        val pixelX = Math.floorDiv(x - tile.key.x * reach, per).coerceIn(0, tile.tileSize - 1)
-        val pixelZ = Math.floorDiv(z - tile.key.z * reach, per).coerceIn(0, tile.tileSize - 1)
-        return tile.hasDataAt(pixelX, pixelZ)
     }
 
     private const val OPAQUE = 0xFF000000.toInt()

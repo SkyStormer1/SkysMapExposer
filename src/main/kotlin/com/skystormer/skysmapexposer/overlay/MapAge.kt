@@ -50,12 +50,11 @@ class MapAge private constructor(
     // Also asked from map readers and writers off the client thread.
     private val regionMinutes = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
-    /** Whether chunk ([chunkX], [chunkZ]) was last mapped before [seasonStart]. */
+    /** Whether chunk ([chunkX], [chunkZ]) was last mapped before [seasonStart], dated as the overlay dates it ([CoverDates.chunkDate]). */
     fun isOld(chunkX: Int, chunkZ: Int): Boolean {
         val seen = visits.lastSeen(dimensionId, chunkX, chunkZ)
-        if (seen != 0) return seen < seasonStart
-        val region = regionMinute(chunkX shr 5, chunkZ shr 5)
-        return region != 0 && region < seasonStart
+        val date = CoverDates.chunkDate(seen, if (seen != 0) 0 else regionMinute(chunkX shr 5, chunkZ shr 5))
+        return date != 0 && date < seasonStart
     }
 
     /**
@@ -91,7 +90,7 @@ class MapAge private constructor(
          */
         fun of(dimensionId: String, regionFile: (Int, Int) -> Path): MapAge? {
             val session = Session.current ?: return null
-            val start = session.server.coverBefore[dimensionId]?.let(Clock::minutesOf) ?: return null
+            val start = CoverDates.coverBefore(session, dimensionId).takeIf { it != 0 } ?: return null
             return MapAge(session.visits, dimensionId, regionFile, start)
         }
     }

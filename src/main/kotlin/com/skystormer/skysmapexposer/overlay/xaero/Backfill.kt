@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.overlay.TerrainRules
 import com.skystormer.skysmapexposer.overlay.TerrainTarget
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -283,12 +284,13 @@ object Backfill {
         val session = target.session
         val regionsKnown = session.regionAges.isKnown(target.regionFolder)
         val remembered = session.xaeroGapsIn(target.dimensionId)
-        fun wanted(chunkX: Int, chunkZ: Int): Boolean {
-            val pixelX = Math.floorDiv((chunkX shl 4) + 8 - coarseX, blocksPerPixel).coerceIn(0, coarse.tileSize - 1)
-            val pixelZ = Math.floorDiv((chunkZ shl 4) + 8 - coarseZ, blocksPerPixel).coerceIn(0, coarse.tileSize - 1)
-            if (!coarse.hasDataAt(pixelX, pixelZ)) return false
-            if (isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown)) return true
-            return regionsKnown && session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) == 0
+        // A stand-in only where Xaero has nothing ([TerrainRules.wanted]); its dates never asked.
+        fun wanted(chunkX: Int, chunkZ: Int): Boolean = TerrainRules.wanted(
+            coarse, (chunkX shl 4) + 8, (chunkZ shl 4) + 8, standIn = true, preferBlueMap = false,
+            dates = NO_DATES, seen = 0, regionMinute = null,
+        ) {
+            isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
+                regionsKnown && session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) == 0
         }
         return rectanglesOf(originX, originZ, tileSize, coarse.contentVersion, 0, ::wanted) { x, z ->
             coarse.hasDataAt(Math.floorDiv(x - coarseX, blocksPerPixel), Math.floorDiv(z - coarseZ, blocksPerPixel))
@@ -336,34 +338,21 @@ object Backfill {
         val dates = CoverDates.of(session, dimensionId, now)
         var gapCount = 0
 
+        // By the rule both maps share ([TerrainRules.wanted]); what is Xaero's own is where it has nothing.
         fun chunkWanted(chunkX: Int, chunkZ: Int): Boolean {
-            if (preferBlueMap) return true
-            // BlueMap must have something to show at the middle of the chunk, or drawing it would
-            // replace your map with nothing.
-            val pixelX = ((chunkX shl 4) + 8 - originX).coerceIn(0, tileSize - 1)
-            val pixelZ = ((chunkZ shl 4) + 8 - originZ).coerceIn(0, tileSize - 1)
-            if (!tile.hasDataAt(pixelX, pixelZ)) return false
-
-            if (isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown)) {
-                gapCount++
-                return true
+            val regionMinute = if (regionsKnown) session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) else null
+            return TerrainRules.wanted(
+                tile, (chunkX shl 4) + 8, (chunkZ shl 4) + 8, standIn = false, preferBlueMap = preferBlueMap,
+                dates = dates, seen = session.visits.lastSeen(dimensionId, chunkX, chunkZ), regionMinute = regionMinute,
+            ) {
+                // No file for the region, and Xaero not holding it open: Xaero has nothing to show there,
+                // whatever the visit record says (found in game: a map folder emptied while the record
+                // remembered being there drew black). Xaero has never mapped the region.
+                val gap = isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
+                    regionMinute == 0 && xaeroHasNothing(mapProcessor, chunkX, chunkZ) == null
+                if (gap) gapCount++
+                gap
             }
-            val regionMinute = session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5)
-            // No file for the region, and Xaero not holding it open: Xaero has nothing to show there,
-            // whatever the visit record says. Found in game: a map folder emptied while the record
-            // remembered being there drew black.
-            if (regionsKnown && regionMinute == 0 && xaeroHasNothing(mapProcessor, chunkX, chunkZ) == null) return true
-            var seen = session.visits.lastSeen(dimensionId, chunkX, chunkZ)
-            // A map from before the cover date is covered however recent Xaero's files look:
-            // Xaero rewrites a whole region file when any chunk in it changes.
-            if (dates.beforeCoverDate(seen)) return true
-            if (seen == 0) {
-                // Not seen since the mod was installed: date it by Xaero's region file instead.
-                if (!regionsKnown) return false // the folder listing is on its way; draw nothing yet
-                if (regionMinute == 0) return true // Xaero has never mapped this region
-                seen = regionMinute
-            }
-            return dates.outOfDate(seen, tile.contentMinute)
         }
 
         val mask = rectanglesOf(originX, originZ, tileSize, tile.contentVersion, 0, ::chunkWanted) { x, z -> tile.hasDataAt(x - originX, z - originZ) }
@@ -576,4 +565,7 @@ object Backfill {
     private const val MAX_TILES_SCANNED = 40_000L
     private const val MAX_TILES_DRAWN = 1024
     private const val MASK_LIFETIME_MS = 5_000L
+
+    /** For a stand-in, whose dates are never asked ([TerrainRules.wanted]). */
+    private val NO_DATES = CoverDates(0, 0, 0)
 }
