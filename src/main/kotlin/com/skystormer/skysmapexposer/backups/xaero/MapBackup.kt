@@ -138,6 +138,8 @@ object MapBackup {
     fun snapshot(): String {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
+        // Checked now, not once Xaero has saved: by then nobody is waiting on an answer.
+        Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
             val waiting = Backups.regionsIn(shown.folder).filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
@@ -152,7 +154,8 @@ object MapBackup {
 
     /** Each client tick: carries on with a copy of the map waiting for Xaero to save. */
     fun tick() {
-        step()
+        // The copy starting, or why it couldn't after all, above the hotbar as other progress is.
+        step()?.takeIf { it.isNotEmpty() }?.let(Ui::say)
     }
 
     /** What to say once the copy starts (empty if it failed, which is told in chat); null while Xaero still has regions to save. */
