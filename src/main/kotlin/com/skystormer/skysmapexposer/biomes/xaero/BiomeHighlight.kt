@@ -9,10 +9,9 @@ import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.HookErrors
 import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.Minecraft
-import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 import org.joml.Matrix4f
@@ -43,7 +42,8 @@ import java.nio.file.Path
  * ([hoverLine]).
  *
  * Each 64-pixel square is turned into as few rectangles as it takes and kept until Xaero redraws
- * the square, the choice of biomes changes or new guesses arrive. Client thread only.
+ * the square, the choice of biomes changes or new guesses arrive. An error switches that map's
+ * drawing off until you rejoin and is told once ([HookErrors]), as on JourneyMap. Client thread only.
  */
 object BiomeHighlight {
 
@@ -237,19 +237,7 @@ object BiomeHighlight {
      */
     private val squares = Array(5) { HashMap<Long, Square>() }
 
-    /**
-     * Biomes the map has recorded that this version of the game does not know, by dimension: from
-     * a map made with a newer version, or a server running one. The game has no list of them, so
-     * they are noticed on the map as it is drawn ([notice]) and offered alongside the rest.
-     */
-    private val unknown = HashMap<String, MutableSet<ResourceKey<Biome>>>()
     private var lastNotice = 0L
-
-    /** Bumped whenever a new one is noticed, so the list is worked out again. */
-    var unknownVersion = 0
-        private set
-
-    fun unknownIn(dimension: String?): Set<ResourceKey<Biome>> = dimension?.let { unknown[it] }.orEmpty()
 
     /** Squares worked out for other picks are let go of, whichever map's bar changed them. */
     private fun changed() {
@@ -259,62 +247,41 @@ object BiomeHighlight {
 
     private var squaresVersion = 0
 
-    /**
-     * Leaving the server: its squares are of its map, and the biomes noticed there may not be on
-     * the next one's.
-     */
+    /** Leaving the server: its squares are of its map. */
     fun forget() {
         squares.forEach { it.clear() }
         gapsKnown.clear()
-        if (unknown.isNotEmpty()) {
-            unknown.clear()
-            unknownVersion++
-        }
     }
 
     /** The world map, from Xaero's `GuiMap`, with the matrix and origin its terrain was drawn with. */
     @JvmStatic
     fun draw(processor: MapProcessor, matrix: Matrix4f, originX: Int, originZ: Int, cameraX: Double, cameraZ: Double) {
-        try {
-            notice(processor, matrix, cameraX, cameraZ)
-        } catch (e: Throwable) {
-            Log.warn("Could not look for biomes this game version does not know: {}", e.toString())
-        }
-        val view = MapViewport.of(matrix, cameraX, cameraZ)
-        try {
+        HookErrors.guard(HookErrors.WORLD_MAP) {
+            val view = MapViewport.of(matrix, cameraX, cameraZ)
+            notice(processor, view)
             wantGuesses(processor, view)
-        } catch (e: Throwable) {
-            Log.warn("Could not ask for the overlay's biome guesses: {}", e.toString())
-        }
-        if (!BiomePicks.any) return
-        if (squaresVersion != BiomePicks.version) changed()
-        try {
+            if (!BiomePicks.any) return
+            if (squaresVersion != BiomePicks.version) changed()
             // Zoomed out, Xaero draws from coarser copies of its regions (level 1 to 3, each pixel
             // 2, 4 or 8 blocks across), which keep biomes too. Its hover text reads the level on
             // screen, and so does this: the detailed regions are let go of as the map zooms out.
             val level = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
             val buffer = XaeroLib.INSTANCE.client.bufferProvider.getBuffer(CustomRenderTypes.MAP_COLOR_OVERLAY)
             drawArea(processor, buffer, matrix, level, level, view.blocksPerUnit, originX, originZ, view.minX, view.maxX, view.minZ, view.maxZ)
-        } catch (e: Throwable) {
-            giveUp("world map", e)
         }
     }
 
     /**
      * Xaero's minimap, into its overlay buffer, which it draws over its terrain; the minimap draws
-     * from the finest level. Called only from the minimap's own mixin, so none of this needs the
-     * minimap installed.
+     * from the finest level. Called only from the minimap's own mixin ([com.skystormer.skysmapexposer.overlay.xaero.MinimapOverlay]),
+     * whose error handling covers this, so none of this needs the minimap installed.
      */
     fun drawMinimap(
         processor: MapProcessor, buffer: VertexConsumer, matrix: Matrix4f, blocksPerUnit: Float,
         originX: Int, originZ: Int, minX: Double, maxX: Double, minZ: Double, maxZ: Double,
     ) {
         if (!BiomePicks.any || !Config.minimapBiomes) return
-        try {
-            drawArea(processor, buffer, matrix, 0, MINIMAP, blocksPerUnit, originX, originZ, minX, maxX, minZ, maxZ)
-        } catch (e: Throwable) {
-            giveUp("minimap", e)
-        }
+        drawArea(processor, buffer, matrix, 0, MINIMAP, blocksPerUnit, originX, originZ, minX, maxX, minZ, maxZ)
     }
 
     private fun drawArea(
@@ -348,20 +315,17 @@ object BiomeHighlight {
     }
 
     /**
-     * Every couple of seconds, looks over the regions on screen (every 16th pixel) for biomes the
-     * game's own list does not have.
+     * Every couple of seconds, hands the biomes in the regions on screen (every 16th pixel) to
+     * [BiomePicks.noticed], for those the game's own list does not have.
      */
-    private fun notice(processor: MapProcessor, matrix: Matrix4f, cameraX: Double, cameraZ: Double) {
+    private fun notice(processor: MapProcessor, view: MapViewport) {
         val now = System.currentTimeMillis()
         if (now - lastNotice < NOTICE_MILLIS) return
         lastNotice = now
         val dimension = processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return
-        val registry = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME) ?: return
-        val view = MapViewport.of(matrix, cameraX, cameraZ)
         val level = processor.mapSaveLoad.mainTextureLevel.coerceIn(0, 3)
         val region = BlueMapPicture.REGION shl level
         val layer = processor.currentCaveLayer
-        val known = unknown.getOrPut(dimension) { HashSet() }
         val seen = HashSet<ResourceKey<Biome>>()
         view.squares(region).forEach { rx, rz ->
             val leveled = processor.getLeveledRegion(layer, rx, rz, level) ?: return@forEach
@@ -373,18 +337,7 @@ object BiomeHighlight {
                 }
             }
         }
-        val added = seen.filter { it !in known && registry.get(it).isEmpty }
-        if (added.isNotEmpty()) {
-            known.addAll(added)
-            unknownVersion++
-            Log.info("Biomes on the map this game version does not know: {}", added.joinToString { it.identifier().toString() })
-        }
-    }
-
-    private fun giveUp(where: String, e: Throwable) {
-        BiomePicks.clear()
-        changed()
-        Log.error("Could not highlight biomes on the $where; the highlight is turned off", e)
+        BiomePicks.noticed(dimension, seen)
     }
 
     /**

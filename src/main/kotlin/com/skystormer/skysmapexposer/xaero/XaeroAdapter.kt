@@ -268,11 +268,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()
 
-    override fun unknownBiomes(dimension: String?) = BiomeHighlight.unknownIn(dimension)
-
     override val tintsMinimap: Boolean get() = MapMods.xaeroMinimap
-
-    override val unknownBiomesVersion: Int get() = BiomeHighlight.unknownVersion
 
     override fun shownLayer(): Int? = WorldMapSession.getCurrentSession()?.mapProcessor?.currentCaveLayer
 

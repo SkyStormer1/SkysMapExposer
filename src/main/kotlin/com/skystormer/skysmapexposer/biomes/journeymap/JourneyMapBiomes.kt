@@ -315,7 +315,10 @@ internal object JourneyMapBiomes {
             if (fullscreen) note = if (BiomePicks.any) Ui.text("skysmapexposer.jm.full_screen_map_closed") else ""
             // Kept while the map is closed for a moment; let go once it has stayed closed, or nothing is wanted.
             if (shown.keys.any { it.second == ui } && (!wantedHere || now - (lastActive[ui] ?: 0L) > KEEP_CLOSED_MS)) clear(ui)
-            return
+            // With nothing picked, the open full-screen map's regions are still read, not drawn: for
+            // the biomes in them the game does not know, which the map bar offers ([BiomePicks.noticed]),
+            // as Xaero's map finds them whatever is picked.
+            if (!fullscreen || state == null || !state.active) return
         }
         lastActive[ui] = now
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return
@@ -373,6 +376,7 @@ internal object JourneyMapBiomes {
             if (due) read(area, registries, coarse)
         }
 
+        if (!wantedHere) return
         // Squares whose regions were read again are made again, each at most every REBUILD_MS while they come in.
         val changed = changedFor.getOrPut(ui) { HashSet() }
         for (area in changed) staleSquares.add(Square(area.dimension, Math.floorDiv(area.x, group), Math.floorDiv(area.z, group), area.layer, group, side) to ui)
@@ -546,6 +550,9 @@ internal object JourneyMapBiomes {
                 if (generation != this.generation) return@execute
                 reading.remove(area)
                 if (grid != null) publishDue = true
+                // JourneyMap's own chunk cache drops biomes the game does not know, so on JourneyMap
+                // those come only from shared map files' biomes and the overlay's guesses.
+                if (grid != null) BiomePicks.noticed(area.dimension, grid.biomes.palette)
                 if (grid != null && grid.shift == 0) {
                     grids.remove(area)
                     grids[area] = grid

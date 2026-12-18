@@ -104,6 +104,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Lock on works on Xaero's map without a BlueMap server, for Sky's Map Sync's players, as on JourneyMap.
 - Save as waypoint and Set temporary waypoint on a marker save into the marker's own dimension from anywhere, on both maps; Xaero's no longer asks you to go there first.
 - Go to from the player list on JourneyMap zooms in and outlines the player's head in a moving rainbow, as on Xaero's map.
+- The map bar on JourneyMap lists the biomes your game version does not know, as on Xaero's map.
+- Xaero's map: an error drawing the biome tint is told once in chat and listed in `/mapexposer`, as on JourneyMap, and turns off only the map it happened on until you rejoin, instead of quietly clearing your picked biomes.
 
 ## 1.10.0
 

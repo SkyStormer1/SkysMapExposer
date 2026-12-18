@@ -81,12 +81,6 @@ interface MapAdapter {
     /** Whether this map's minimap shows the picked biomes too, so the map bar offers the switch for it. */
     val tintsMinimap: Boolean get() = false
 
-    /** Biomes the map has recorded in [dimension] that this game version does not know, for the map bar's list. */
-    fun unknownBiomes(dimension: String?): Set<net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>> = emptySet()
-
-    /** Bumped whenever another of [unknownBiomes] turns up. */
-    val unknownBiomesVersion: Int get() = 0
-
     /** Your waypoints of [dimension] (the one you are in when null), to share; null with none to read. */
     fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = null
 

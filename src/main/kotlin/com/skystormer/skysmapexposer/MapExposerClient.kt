@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.overlay.CaveNotice
@@ -140,6 +141,7 @@ object MapExposerClient : ClientModInitializer {
                 leaving("pings") { PlayerPings.forget() }
                 leaving("the cave mode note") { CaveNotice.forget() }
                 leaving("the map") { MapMods.adapter?.leave() }
+                leaving("unknown biomes") { BiomePicks.forgetUnknown() }
                 leaving("hook errors") { HookErrors.forget() }
             }
         }
