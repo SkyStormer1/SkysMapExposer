@@ -32,14 +32,14 @@ object ChatCoords {
      * JourneyMap both read and offer to add, so players without this mod get it too.
      */
     fun xaeroLine(dimension: String, waypoint: ShareFormat.SharedWaypoint): String {
-        fun safe(text: String) = text.replace(":", "^col^")
+        fun safe(text: String) = ShareFormat.clean(text).replace(":", "^col^")
         val where = when (dimension) {
             Config.OVERWORLD -> "overworld"
             Config.NETHER -> "the_nether"
             Config.END -> "the_end"
             else -> dimension.replace(':', '$')
         }
-        val initials = waypoint.initials.ifEmpty { waypoint.name.take(1).uppercase() }.take(MAX_INITIALS)
+        val initials = ShareFormat.clean(waypoint.initials).ifEmpty { waypoint.name.take(1).uppercase() }.take(MAX_INITIALS)
         val y = if (waypoint.yIncluded) waypoint.y.toString() else "~"
         fun line(name: String) = "xaero-waypoint:${safe(name)}:${safe(initials)}:${waypoint.x}:$y:${waypoint.z}:${waypoint.color}:false:0:Internal-$where"
         // The name cut short where needed, so the line and a "msg <player> " before it stay within the
@@ -204,7 +204,7 @@ object ChatCoords {
         // the player list a Go to there came from.
         if (Minecraft.getInstance().gui.screen() is net.minecraft.client.gui.screens.ChatScreen) Ui.open(null)
         val shown = MapMods.adapter?.goTo(position.dimension, position.x, position.z, null, null) ?: false
-        if (!shown) Ui.say(Ui.text("skysmapexposer.chat.map_cant_show_that"))
+        if (!shown) Ui.tell(Ui.text("skysmapexposer.chat.map_cant_show_that"))
     }
 
     /**
@@ -255,7 +255,7 @@ object ChatCoords {
     private val COMMA_OUTSIDE_QUOTES = Regex(""",(?=(?:[^"]*"[^"]*")*[^"]*$)""")
 
     /** A bracketed list of `key:value` pairs with an x in it. */
-    private val PATTERN = Regex("""\[((?:[^\[\]]*?)\bx\s*:\s*-?\d+(?:[^\[\]]*?))]""")
+    private val PATTERN = Regex("""\[((?:[^\[\]"]|"[^"]*")*?\bx\s*:\s*-?\d+(?:[^\[\]"]|"[^"]*")*?)]""")
 
     /** The height written when the map does not know it, as JourneyMap reads Xaero's `~`. */
     private const val UNKNOWN_Y = 64
