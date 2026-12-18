@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.ClearRules
+import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
@@ -48,8 +49,16 @@ interface MapAdapter {
     /** The dimension the full-screen map is showing, which need not be the one you are in. */
     fun shownDimension(): String?
 
-    /** The dimension shown, while the map shows caves that BlueMap's picture is not drawn over. */
-    fun cavesShown(session: Session): String?
+    /** The layer the full-screen map shows: [MapLayers.SURFACE] or a cave layer, as Xaero numbers them; null if not known. */
+    fun shownLayer(): Int?
+
+    /** The dimension shown, while the map shows caves that BlueMap's picture is not drawn over ([MapLayers.blueMapLayer]). */
+    fun cavesShown(session: Session): String? {
+        val dimension = shownDimension() ?: return null
+        val layer = shownLayer() ?: return null
+        val map = session.server.mapFor(dimension) ?: return null
+        return dimension.takeIf { MapLayers.blueMapLayer(layer, { SeaFloor.hasCeiling(dimension) }) { session.view(map) } == null }
+    }
 
     /** Whether [screen] is this map's full-screen map. */
     fun fullMapOpen(screen: Screen?): Boolean = false

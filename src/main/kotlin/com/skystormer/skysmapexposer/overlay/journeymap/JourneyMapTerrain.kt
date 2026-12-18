@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.overlay.TerrainTarget
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.tiles.TileIndex
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -140,9 +141,7 @@ internal object JourneyMapTerrain {
         fun say(text: String) { if (fullscreen) note = text else minimapNote = text }
         val now = System.currentTimeMillis()
         val state = api.getUIState(ui)
-        val off = when {
-            session == null -> Ui.text("skysmapexposer.jm.this_server_has_no")
-            !Config.enabled -> Ui.text("skysmapexposer.jm.switched_off")
+        val off = TerrainTarget.offReason(session) ?: when {
             state == null -> Ui.text("skysmapexposer.jm.not_said_what_shows")
             !state.active -> if (fullscreen) Ui.text("skysmapexposer.jm.full_screen_map_closed") else Ui.text("skysmapexposer.jm.minimap_hidden")
             state.mapType != Context.MapType.Day && state.mapType != Context.MapType.Underground -> Ui.text("skysmapexposer.jm.bluemap_shows_on_journeymaps")
@@ -157,16 +156,13 @@ internal object JourneyMapTerrain {
             return
         }
         lastActive[ui] = now
-        val dimension = state.dimension?.identifier()?.toString() ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_has_no"))
-        val map = session.server.mapFor(dimension) ?: return clear(ui).also { say(Ui.text("skysmapexposer.jm.bluemap_not_used_for", dimension)) }
-        val layout = session.layout(map) ?: return say(Ui.text("skysmapexposer.jm.waiting_for_bluemaps_settings", map))
         // Only on the layer BlueMap's picture belongs in, as on Xaero's map: the surface (JourneyMap's
         // day map), or in the Nether whichever of the roof or the inside BlueMap's map shows.
-        if (!JourneyMapAdapter.blueMapLayerShown(session, dimension, map, state)) {
-            clear(ui)
-            say(if (state.mapType == Context.MapType.Underground) Ui.text("skysmapexposer.jm.bluemap_only_has_surface") else Ui.text("skysmapexposer.jm.bluemaps_map_here_shows"))
-            return
-        }
+        val target = TerrainTarget.of(session, state.dimension?.identifier()?.toString(), JourneyMapAdapter.layerOf(state)) { say(it); clear(ui) }
+            ?: return
+        val dimension = target.dimensionId
+        val map = target.mapId
+        val layout = target.layout
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
         val area = JourneyMapMenus.areaOf(ui, state)

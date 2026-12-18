@@ -60,7 +60,7 @@ object MinimapOverlay {
             Outlines.drawFor(mapProcessor, overlayBuffer, matrix, originX, originZ, blocksPerUnit, minX, maxX, minZ, maxZ)
 
             // Why nothing is drawn is the world map's to say (`/mapexposer`); the minimap just leaves it out.
-            val target = Backfill.target(mapProcessor) { _, _ -> } ?: return
+            val target = Backfill.target(mapProcessor) ?: return
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
 
             val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, FrameBudget(FrameBudget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))

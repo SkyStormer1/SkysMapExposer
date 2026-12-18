@@ -23,7 +23,6 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.pins.MapPins
-import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -236,7 +235,7 @@ object JourneyMapAdapter : MapAdapter {
         say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
         if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
         fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
-        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked() && JourneyMapMinimap.working), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
+        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked()), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
     }
 
     /** The full-screen map's dimension while it is open; otherwise yours, which it opens on. */
@@ -245,22 +244,10 @@ object JourneyMapAdapter : MapAdapter {
         return shown?.identifier()?.toString()
     }
 
-    /** The dimension shown, while JourneyMap shows a layer BlueMap's picture does not belong in. */
-    override fun cavesShown(session: Session): String? {
-        val state = fullscreen() ?: return null
-        val dimension = state.dimension?.identifier()?.toString() ?: return null
-        val map = session.server.mapFor(dimension) ?: return null
-        return dimension.takeIf { !blueMapLayerShown(session, dimension, map, state) }
-    }
+    override fun shownLayer(): Int? = fullscreen()?.let(::layerOf)
 
-    /**
-     * Whether JourneyMap is showing the layer BlueMap's picture belongs in, by Xaero's rule
-     * ([MapLayers.blueMapLayer]): its day map is the surface and its cave map a cave layer.
-     */
-    fun blueMapLayerShown(session: Session, dimension: String, map: String, state: UIState): Boolean {
-        val shown = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
-        return MapLayers.blueMapLayer(shown, { SeaFloor.hasCeiling(dimension) }) { session.view(map) } != null
-    }
+    /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
+    fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
     override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
         JourneyMapMenus.goTo(dimension, x, z, from)

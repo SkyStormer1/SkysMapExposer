@@ -44,6 +44,14 @@ object MapLayers {
         }
     }
 
+    /** Why BlueMap map [mapId]'s picture is not drawn over the layer shown, when [blueMapLayer] gives none. */
+    fun notShownReason(mapId: String, hasCeiling: Boolean, view: View?): String = when {
+        !hasCeiling -> Ui.text("skysmapexposer.overlay.surface_only")
+        view == null -> Ui.text("skysmapexposer.overlay.checking_view", mapId)
+        view == View.ROOF -> Ui.text("skysmapexposer.overlay.shows_roof", mapId)
+        else -> Ui.text("skysmapexposer.overlay.shows_inside", mapId)
+    }
+
     /**
      * Where a download goes while Xaero shows [shownLayer]: the layer, and a note for the player.
      * A null layer means not at all, and the note says why.

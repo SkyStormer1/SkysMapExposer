@@ -79,7 +79,7 @@ object Overlay {
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
             val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true,
                 onScreen = { MapViewport.onScreen(matrix, cameraX, cameraZ) })
-                ?: return standDown("too-far", Ui.text("skysmapexposer.xaero.zoomed_out_too_far"))
+                ?: return standDown(Ui.text("skysmapexposer.xaero.zoomed_out_too_far"))
 
             var renderer: MultiTextureRenderTypeRenderer? = null
             // Handed back to Xaero even if a piece fails, so its renderer is never left half used.
@@ -120,7 +120,7 @@ object Overlay {
         }
     }
 
-    private fun standDown(key: String, reason: String) {
+    private fun standDown(reason: String) {
         lastSummary = Ui.text("skysmapexposer.xaero.not_drawing", reason)
     }
 
