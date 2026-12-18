@@ -2,6 +2,38 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.11.3
+
+**Fixed**
+- **Terrain Fill progress & bossbar completion:** Fixed the Terrain Fill progress bar jumping to `100%` (and all tiles marked done) as soon as each BlueMap tile was first touched rather than after all pieces covering that tile finished rebuilding and delivering, and ordered surface/horizon pieces per tile to stop the 16-tile surface cache from thrashing on large fills.
+- **Stuck "Stop filling" / bossbar on shutdown or slow targets:** Fixed `TerrainFill.work` failing to mark a job finished when `VoxySyncIndex.save()` threw `RejectedExecutionException` after a session closed, bounded the inter-batch `target.busy()` wait (and skipped it after the final piece), ensured `endedAt` is visible before `finished`, and made `TerrainFill.cancel()` immediately close active BlueMap HTTP requests and interrupt the worker thread.
+
+## 1.11.2
+
+**Progress Bossbar & Voxy Priority / Quality Sync**
+- **Detailed transfer progress in bossbar:** Forced updates (Terrain Fill, BlueMap downloads, and manual Prepare/Refresh) now show live tile and data transfer progress (`Tile XX/XX, XX GB / XX GB, XX%`), calibrated continuously from fetched tile sizes.
+- **Self-generated voxel priority vs BlueMap age:** Active and recently visited chunks (plus a 2-minute render-flush grace window) keep player-generated voxels protected from older BlueMap tiles, while genuinely newer BlueMap tiles can replace stale voxels even if their quality is lower.
+- **Immediate quality upgrade & downgrade:** Switching Voxy fill quality up (`Surface` → `Hybrid`/`3D`) or down (`3D` → `Surface`, or outside the 5,000-block Hybrid core) now immediately upgrades or downgrades all BlueMap-synced chunks with full vertical section clearing so no mixed-quality seams remain.
+
+## 1.11.1
+
+**Voxy Quality & Storage Balance**
+- **Hybrid 3D + Horizon mode (new default, VSS-like):** Streams and fills full 3D `.prbm` geometry (real trees, walls, builds, logs/axes, deep cave filtering + surface shell) up to a 5,000-block radius / 400k-chunk budget (~4–6 GB Voxy RocksDB on large worlds) and fills any farther terrain with a cleaner Surface horizon (leaf canopies capped cleanly over grass instead of solid leaf towers).
+- **Automatic Surface → 3D upgrade:** Travelling toward areas previously filled at Surface quality automatically upgrades them to full 3D in `VoxyLiveSync` or `TerrainFill`, and live BlueMap SSE events now also push live 3D `.prbm` updates.
+- **Full BlueMap option:** Added `Full BlueMap` (`0` blocks / `/mapexposer voxy radius full`) to both **Voxy live sync** and **Fill from BlueMap**, plus distributed `.prbm` sampling and gzip detection in size estimates.
+- **Progress bossbar:** Forced updates started from Settings or commands (**Fill from BlueMap**, **Prepare now**, and map downloads) now show live progress in a native top-of-screen Vanilla bossbar.
+
+## 1.11.0
+
+**Voxy & Far Terrain**
+- **Surface-first far terrain fill (`Surface (fast)`):** Fills Voxy, Bobby and Distant Horizons using BlueMap's 1:1 lowres tiles as a compact surface shell with cliff skirts and water beds instead of downloading tens of gigabytes of 3D `.prbm` meshes (~100–160 MB download and ~1–2.5 GB Voxy RocksDB for a 10,000-block diameter world). Added a **Full map** radius option and a **Fill source** switch (`Surface (fast)` / `3D models (heavy)`).
+- **Voxy live sync (client-only):** Streams BlueMap surface terrain spirally around you into Voxy in the background and incrementally updates changed chunks from BlueMap's live SSE tile notifications (debounced and chunk-diffed, never overwriting loaded or explored chunks, with clean shutdown on disconnect). Controlled on the Experimental tab or via `/mapexposer voxy [on|off|radius <blocks>]`.
+- **3D download & disk cleanup:** BlueMap 3D `.prbm` and `textures.json` requests now advertise `Accept-Encoding: gzip`, `CoarseScan` skips unrendered void when estimating/filling 3D areas, `ChunkRebuilder` uses a surface shell, and the unbounded `hires/` disk cache was replaced with a small in-memory LRU (existing `hires/` folders are cleaned up automatically).
+
+**Colors on Xaero & JourneyMap**
+- **JourneyMap shading:** JourneyMap overlays and imports now use JourneyMap's own `1.0×` base brightness and north/west slope shading instead of Xaero's `+17%` `xaeroLight()`, fixing washed-out colours on JourneyMap.
+- **Overlap colour calibration & richer palette:** Downloads into Xaero and JourneyMap learn a bounded Oklab colour alignment from already-explored flat terrain overlap pixels. Expanded `BlockPalette` with missing natural blocks (birch/dark oak/acacia/mangrove/azalea/pale oak leaves & logs, tuff, calcite, dirt path, farmland, packed mud, planks, terracotta tones), made water depth biome-aware, and wired hires biome tints through `DetailedBlueMap`.
+
 ## 1.10.3
 
 **New**

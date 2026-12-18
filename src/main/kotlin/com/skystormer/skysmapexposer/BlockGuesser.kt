@@ -79,6 +79,14 @@ open class BlockGuesser(
     private val keys = HashMap<String, ResourceKey<Biome>?>()
     private val biomes = HashMap<ResourceKey<Biome>, Biome?>()
 
+    /** Optional server/resource-pack colour alignment learned from explored overlap pixels. */
+    var calibration: ColorCalibration.Transform = ColorCalibration.Transform.IDENTITY
+        set(value) {
+            if (field == value) return
+            field = value
+            choices.values.forEach { it.answers.clear() }
+        }
+
     /** Block [id] coloured as the map colours it, or null if this game has no such block. */
     private fun candidate(id: String): Candidate? {
         val block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(id))
@@ -104,8 +112,8 @@ open class BlockGuesser(
             into.state = Blocks.MUD.defaultBlockState()
         } else {
             // BlueMap gives only the surface, so the depth is read off how dark its water is:
-            // sand in the shallows, gravel further out.
-            into.depth = waterDepth(colour)
+            // sand in the shallows, gravel further out, relative to the biome's own water brightness.
+            into.depth = waterDepth(colour, into.biome)
             into.state = (if (into.depth <= SHALLOW) Blocks.SAND else Blocks.GRAVEL).defaultBlockState()
         }
     }
@@ -126,7 +134,8 @@ open class BlockGuesser(
             )
         }
         here.answers[rgb]?.let { return it }
-        val index = BlockPalette.nearest(rgb, here.labs)
+        val target = calibration.applyLab(BlockPalette.toLab(rgb))
+        val index = BlockPalette.nearestLab(target, here.labs)
         val state = if (index >= 0) here.states[index] else Blocks.STONE.defaultBlockState()
         if (here.answers.size > MAX_ANSWERS) here.answers.clear()
         here.answers[rgb] = state
@@ -170,12 +179,19 @@ open class BlockGuesser(
     private fun isSwampy(biome: ResourceKey<Biome>?): Boolean = biome == Biomes.SWAMP || biome == Biomes.MANGROVE_SWAMP
 
     /**
-     * How deep BlueMap's water [colour] looks, 1 to 15 blocks. BlueMap draws the bed through the
-     * water, so shallows come out lighter and deep sea darker: on a real server from about 0.56
-     * lightness at the shore to 0.42 in open ocean. 15 is as deep as Xaero's water layer counts.
+     * How deep BlueMap's water [colour] looks, 1 to 15 blocks, scaled against [biome]'s water tint
+     * so bright warm oceans and dark cold oceans both get sensible shallow-to-deep gradients.
      */
-    private fun waterDepth(colour: Int): Int =
-        ((SHORE_LIGHT - BlockPalette.toLab(colour and 0xFFFFFF).l) / LIGHT_PER_BLOCK).toInt().coerceIn(1, 15)
+    private fun waterDepth(colour: Int, biome: ResourceKey<Biome>): Int {
+        val waterTint = biome(biome)?.waterColor ?: DEFAULT_WATER_TINT
+        val waterLab = BlockPalette.toLab(waterTint and 0xFFFFFF)
+        val shoreLight = (waterLab.l * 0.65f + 0.24f).coerceIn(0.44f, 0.72f)
+        val pixelLight = calibration.applyLab(BlockPalette.toLab(colour and 0xFFFFFF)).l
+        return ((shoreLight - pixelLight) / LIGHT_PER_BLOCK).toInt().coerceIn(1, 15)
+    }
+
+    /** [state]'s colour as the map draws it in [biome], tint included. */
+    fun drawnColorOf(state: BlockState, biome: ResourceKey<Biome>): Int = drawnColour(state, biome)
 
     /** The biome named [id], if this server has it; remembered, as the same few names repeat. */
     fun biomeKey(id: String): ResourceKey<Biome>? = keys.getOrPut(id) {
@@ -268,7 +284,7 @@ open class BlockGuesser(
         private const val SWAMP_DEPTH = 2
         /** Water this deep or shallower is written over sand, deeper over gravel. */
         private const val SHALLOW = 3
-        private const val SHORE_LIGHT = 0.56f
-        private const val LIGHT_PER_BLOCK = 0.01f
+        private const val DEFAULT_WATER_TINT = 0x3F76E4
+        private const val LIGHT_PER_BLOCK = 0.012f
     }
 }

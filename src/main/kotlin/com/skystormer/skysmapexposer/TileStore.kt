@@ -60,6 +60,7 @@ class TileStore(
     private val blueMap: BlueMap,
     private val folder: Path,
     private val workers: ExecutorService,
+    private val shading: TilePixels.Shading = TilePixels.Shading.XAERO,
 ) {
 
     data class Key(val map: String, val lod: Int, val x: Int, val z: Int)
@@ -259,6 +260,13 @@ class TileStore(
      */
     @Volatile
     var pictureChanged: ((key: Key, tileSize: Int, before: IntArray, after: IntArray) -> Unit)? = null
+
+    /**
+     * Told when a finest lowres PNG arrives from BlueMap (already decoded cleanly), so [VoxyLiveSync]
+     * can reuse the bytes without fetching the same tile twice. Called on a worker thread.
+     */
+    @Volatile
+    var rawLowresLoaded: ((key: Key, tileSize: Int, bytes: ByteArray, modifiedAtMs: Long) -> Unit)? = null
 
     val size: Int get() = tiles.size
 
@@ -570,6 +578,7 @@ class TileStore(
             try {
                 val (header, present) = TileFile.presence(file)
                 val hash = meta.getProperty("hash")
+                if (header.shading != shading.id) throw IOException("tile file made for shading ${header.shading}")
                 if (header.tileSize != tile.tileSize) throw IOException(Ui.text("skysmapexposer.core.made_for_block_tiles", header.tileSize, tile.tileSize))
                 if (hash != null && header.hash != hash) throw IOException(Ui.text("skysmapexposer.core.made_from_another_picture"))
                 tile.imageSize = header.imageSize
@@ -586,7 +595,8 @@ class TileStore(
         if (Files.exists(old)) {
             try {
                 val bytes = Files.readAllBytes(old)
-                build(tile, bytes, meta.getProperty("hash") ?: sha1(bytes), contentMinute)
+                val modifiedAtMs = BlueMap.parseModifiedAtMs(meta.getProperty("modified"), null)
+                build(tile, bytes, meta.getProperty("hash") ?: sha1(bytes), contentMinute, modifiedAtMs)
                 return true
             } catch (e: Exception) {
                 // Stopped on leaving, not a bad file: kept for next time.
@@ -604,20 +614,23 @@ class TileStore(
      * anything is saved: a junk reply (a proxy's page, a cut-off file) fails here, and nothing of
      * it is kept.
      */
-    private fun build(tile: Tile, bytes: ByteArray, hash: String, contentMinute: Int) {
-        val colours = TilePixels.decode(bytes, tile.tileSize, tile.blocksPerPixel)
+    private fun build(tile: Tile, bytes: ByteArray, hash: String, contentMinute: Int, modifiedAtMs: Long = 0L) {
+        val colours = TilePixels.decode(bytes, tile.tileSize, tile.blocksPerPixel, shading)
         val imageSize = tile.tileSize + 1
-        SafeFiles.write(tileFile(tile.key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize)))
+        SafeFiles.write(tileFile(tile.key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), shading = shading))
         tile.imageSize = imageSize
         ready(tile, TilePixels.presence(colours), contentMinute)
+        if (tile.key.lod == 1) rawLowresLoaded?.invoke(tile.key, tile.tileSize, bytes, modifiedAtMs)
     }
 
     /** A whole download, as for a tile not on disk. */
-    private fun download(tile: Tile, meta: Properties, now: Long, revalidate: Boolean = false) {
-        applyReply(tile, meta, fetch(tile.key, revalidate = revalidate), now, full = true, revalidate = revalidate)
+    private fun download(tile: Tile, meta: Properties, now: Long, revalidate: Boolean = false): ByteArray? {
+        val reply = fetch(tile.key, revalidate = revalidate)
+        applyReply(tile, meta, reply, now, full = true, revalidate = revalidate)
         tile.checkedAt = now
         tile.hardAt = now
         if (revalidate) tile.revalidatedAt = now
+        return (reply as? BlueMap.TileReply.Image)?.bytes
     }
 
     /**
@@ -632,7 +645,7 @@ class TileStore(
             if (hash != meta.getProperty("hash") || minute == 0) minute = Clock.nowMinutes()
             val listener = pictureChanged?.takeIf { tile.key.lod == 1 && tile.state == State.READY }
             val before = listener?.let { picture(tile) }
-            build(tile, reply.bytes, hash, minute)
+            build(tile, reply.bytes, hash, minute, reply.modifiedAtMs)
             if (listener != null && before != null) picture(tile)?.let { after -> listener(tile.key, tile.tileSize, before, after) }
         }
         meta.remove("empty")
@@ -716,7 +729,7 @@ class TileStore(
      * download is due, or a check is and the server can answer it without one. True if the server
      * was asked. Blocking.
      */
-    fun prepare(key: Key, blocksPerPixel: Int, tileSize: Int): Boolean = fileLock(key).withLock {
+    fun prepare(key: Key, blocksPerPixel: Int, tileSize: Int, onBytes: (Long) -> Unit = {}): Boolean = fileLock(key).withLock {
         if (tiles.containsKey(key)) return false
         val tile = Tile(key, blocksPerPixel, tileSize)
         return try {
@@ -727,7 +740,7 @@ class TileStore(
             val onDisk = empty || fromDisk(tile, meta, meta.getProperty("since")?.toIntOrNull() ?: 0)
             val now = System.currentTimeMillis()
             if (!onDisk) {
-                download(tile, meta, now)
+                download(tile, meta, now)?.let { onBytes(it.size.toLong()) }
                 return true
             }
             val cheap = meta.getProperty("etag") != null || meta.getProperty("modified") != null
@@ -740,7 +753,7 @@ class TileStore(
             if (empty) tile.state = State.EMPTY
             tile.checkedAt = fetchedAt
             tile.hardAt = hardAt
-            refresh(tile, due == Schedule.Due.DOWNLOAD)
+            refresh(tile, due == Schedule.Due.DOWNLOAD)?.let { onBytes(it.size.toLong()) }
             true
         } catch (e: Exception) {
             warnOnce(key, "Could not prepare BlueMap tile", e)

@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents
@@ -117,6 +118,8 @@ object MapExposerClient : ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register { _, client ->
             client.execute {
                 SetupPrompt.left()
+                leaving("Voxy live sync") { VoxyLiveSync.forget() }
+                leaving("progress boss bar") { ProgressBossBar.forget() }
                 leaving("the BlueMap session") { Session.end() }
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
@@ -133,7 +136,14 @@ object MapExposerClient : ClientModInitializer {
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
             val session = Session.current ?: return@register
             val dimension = dimensionOf(level)
-            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
+            session.visits.recordNow(dimension, chunk.pos.x(), chunk.pos.z())
+            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+        }
+        ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
+            val session = Session.current ?: return@register
+            val dimension = dimensionOf(level)
+            session.visits.recordNow(dimension, chunk.pos.x(), chunk.pos.z())
+            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
@@ -158,6 +168,9 @@ object MapExposerClient : ClientModInitializer {
             FramePacer.game.tick()
             PictureUploads.tick()
             MapPrep.tick(Session.current)
+            TerrainFill.tick(client)
+            VoxyLiveSync.tick(Session.current)
+            ProgressBossBar.tick(client)
             CaveNotice.tick(client)
             val session = Session.current ?: return@register
             session.tickLiveTiles(MapMods.adapter?.shownDimension())
@@ -187,13 +200,16 @@ object MapExposerClient : ClientModInitializer {
         val level = client.level ?: return
         val player = client.player ?: return
         val dimension = dimensionOf(level)
-        val now = Clock.nowMinutes()
+        val nowMs = System.currentTimeMillis()
         val radius = client.options.effectiveRenderDistance
         val centreX = player.chunkPosition().x()
         val centreZ = player.chunkPosition().z()
         for (chunkX in centreX - radius..centreX + radius) {
             for (chunkZ in centreZ - radius..centreZ + radius) {
-                if (level.chunkSource.hasChunk(chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
+                if (level.chunkSource.hasChunk(chunkX, chunkZ)) {
+                    session.visits.recordNow(dimension, chunkX, chunkZ, nowMs)
+                    VoxyLiveSync.onRealChunkLoaded(session, dimension, chunkX, chunkZ)
+                }
             }
         }
     }

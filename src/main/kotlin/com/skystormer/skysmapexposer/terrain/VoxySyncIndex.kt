@@ -1,0 +1,298 @@
+package com.skystormer.skysmapexposer.terrain
+
+import com.skystormer.skysmapexposer.BlueMap
+import com.skystormer.skysmapexposer.BlueMapPicture
+import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.chunkKey
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import java.nio.file.Path
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+
+/**
+ * Compact per-dimension index of chunks synced into Voxy from BlueMap, storing a 24-bit surface
+ * or 3D-tile content hash, quality flag (Surface vs 3D PRBM), and highest occupied section offset
+ * per chunk (4 bytes per chunk in memory).
+ *
+ * Entries in memory:
+ *  - `0`: unknown / not synced yet;
+ *  - `-1` ([EXTERNAL]): Voxy already holds real/external terrain here (kept in memory only, never saved);
+ *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
+ */
+class VoxySyncIndex(private val folder: Path, private val io: Executor) {
+
+    private val byDimension = HashMap<String, Long2IntOpenHashMap>()
+    private val changed = HashSet<String>()
+
+    @Synchronized
+    fun get(dimension: String, chunkX: Int, chunkZ: Int): Int =
+        entriesIn(dimension).get(chunkKey(chunkX, chunkZ))
+
+    @Synchronized
+    fun isExternal(dimension: String, chunkX: Int, chunkZ: Int): Boolean =
+        get(dimension, chunkX, chunkZ) == EXTERNAL
+
+    @Synchronized
+    fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
+        entriesIn(dimension).put(chunkKey(chunkX, chunkZ), EXTERNAL)
+    }
+
+    @Synchronized
+    fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false) {
+        val packed = pack(hash24, maxSectionOffset, hires3d)
+        val map = entriesIn(dimension)
+        if (map.put(chunkKey(chunkX, chunkZ), packed) != packed) changed.add(dimension)
+    }
+
+    @Synchronized
+    fun remove(dimension: String, chunkX: Int, chunkZ: Int) {
+        val removed = entriesIn(dimension).remove(chunkKey(chunkX, chunkZ))
+        if (removed > 0) changed.add(dimension)
+    }
+
+    @Synchronized
+    fun count(dimension: String): Int {
+        var total = 0
+        val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
+        while (iter.hasNext()) if (iter.next().intValue > 0) total++
+        return total
+    }
+
+    @Synchronized
+    fun countHires3d(dimension: String): Int {
+        var total = 0
+        val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
+        while (iter.hasNext()) if (isHires3d(iter.next().intValue)) total++
+        return total
+    }
+
+    @Synchronized
+    fun save() {
+        for (dimension in changed) {
+            val copy = Long2IntOpenHashMap(entriesIn(dimension))
+            val path = fileFor(dimension)
+            try {
+                io.execute { write(path, copy) }
+            } catch (_: RejectedExecutionException) {
+                break
+            }
+        }
+        changed.clear()
+    }
+
+    private fun entriesIn(dimension: String): Long2IntOpenHashMap =
+        byDimension.getOrPut(dimension) { read(fileFor(dimension)) }
+
+    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "voxy-sync", dimension)
+
+    private fun read(path: Path): Long2IntOpenHashMap {
+        val map = Long2IntOpenHashMap()
+        map.defaultReturnValue(0)
+        SafeFiles.readRecord(path, MAGIC, "Voxy sync") { input ->
+            repeat(input.readInt()) { map.put(input.readLong(), input.readInt()) }
+        }
+        return map
+    }
+
+    private fun write(path: Path, map: Long2IntOpenHashMap) = SafeFiles.writeRecord(path, MAGIC) { output ->
+        var synced = 0
+        val countIter = map.long2IntEntrySet().fastIterator()
+        while (countIter.hasNext()) if (countIter.next().intValue > 0) synced++
+        output.writeInt(synced)
+        val iter = map.long2IntEntrySet().fastIterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.intValue > 0) {
+                output.writeLong(entry.longKey)
+                output.writeInt(entry.intValue)
+            }
+        }
+    }
+
+    /** Coalesces rapid live SSE tile notifications per tile with debounce + max-wait bounds. */
+    class DebounceQueue {
+        private class Pending(val firstSeenAt: Long, var lastSeenAt: Long)
+
+        private val entries = LinkedHashMap<Pair<Int, Int>, Pending>()
+
+        @Synchronized
+        fun mark(tileX: Int, tileZ: Int, nowMs: Long) {
+            val key = tileX to tileZ
+            val existing = entries[key]
+            if (existing == null) entries[key] = Pending(nowMs, nowMs)
+            else existing.lastSeenAt = nowMs
+        }
+
+        @Synchronized
+        fun pollReady(nowMs: Long, debounceMs: Long, maxWaitMs: Long): Pair<Int, Int>? {
+            val iter = entries.entries.iterator()
+            while (iter.hasNext()) {
+                val (key, pending) = iter.next()
+                if (nowMs - pending.lastSeenAt >= debounceMs || nowMs - pending.firstSeenAt >= maxWaitMs) {
+                    iter.remove()
+                    return key
+                }
+            }
+            return null
+        }
+
+        @Synchronized
+        fun size(): Int = entries.size
+
+        @Synchronized
+        fun clear() = entries.clear()
+    }
+
+    companion object {
+        private const val MAGIC = 0x56585331 // "VXS1"
+        private const val EXTERNAL = -1
+        private const val SYNCED_BIT = 1 shl 30
+        private const val HIRES_BIT = 1 shl 29
+
+        fun pack(hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false): Int =
+            SYNCED_BIT or
+                (if (hires3d) HIRES_BIT else 0) or
+                ((maxSectionOffset.coerceIn(0, 31)) shl 24) or
+                (hash24 and 0xFFFFFF)
+
+        fun hashOf(packed: Int): Int = packed and 0xFFFFFF
+
+        fun maxSectionOffsetOf(packed: Int): Int = (packed ushr 24) and 0x1F
+
+        fun isHires3d(packed: Int): Boolean = packed > 0 && (packed and HIRES_BIT) != 0
+
+        /** Fast 24-bit FNV-1a hash of a `.prbm` payload (or any raw tile byte array). */
+        fun bytesHash24(bytes: ByteArray): Int {
+            var hash = 0x811C9DC5.toInt()
+            for (b in bytes) {
+                hash = (hash xor (b.toInt() and 0xFF)) * 0x01000193
+            }
+            return (hash xor (hash ushr 24)) and 0xFFFFFF
+        }
+
+        /** Fast 24-bit FNV-1a surface hash of chunk ([chunkX], [chunkZ]) inside [tile]. */
+        fun chunkHash24(tile: BlueMapPicture.Tile, chunkX: Int, chunkZ: Int): Int {
+            var hash = 0x811C9DC5.toInt()
+            val startX = chunkX * 16 - tile.originX
+            val startZ = chunkZ * 16 - tile.originZ
+            for (z in 0 until 16) {
+                val tz = startZ + z
+                if (tz !in 0 until tile.size) continue
+                val row = tz * tile.size
+                for (x in 0 until 16) {
+                    val tx = startX + x
+                    if (tx !in 0 until tile.size) continue
+                    val i = row + tx
+                    val c = tile.colour[i]
+                    val h = tile.height[i].toInt()
+                    val l = tile.light[i].toInt()
+                    hash = (hash xor c) * 0x01000193
+                    hash = (hash xor h) * 0x01000193
+                    hash = (hash xor l) * 0x01000193
+                }
+            }
+            return (hash xor (hash ushr 24)) and 0xFFFFFF
+        }
+    }
+}
+
+/**
+ * Pure decision rules for Voxy chunk priority (self-generated vs BlueMap voxels) and immediate
+ * quality upgrades/downgrades. Kept free of Minecraft classes so it can be unit-tested directly.
+ */
+object VoxySyncPolicy {
+
+    /**
+     * Grace window after a player visits a chunk so delayed BlueMap tile renders flushed after
+     * mining never overwrite freshly generated player voxels.
+     */
+    const val SELF_VOXEL_GRACE_MS = 2 * 60_000L
+    private const val IMS_SAFETY_MS = 60_000L
+
+    enum class ChunkAction {
+        SKIP,
+        FILL_EMPTY,
+        REPLACE,
+        REPLACE_IF_TILE_NEWER,
+    }
+
+    /**
+     * Stage 1 (pre-fetch) decision for a single chunk in Voxy:
+     * - Currently loaded chunks are never touched (`SKIP`).
+     * - BlueMap-owned chunks (`syncedPacked > 0`) immediately upgrade or downgrade when target
+     *   quality changes (downgrades only when [allowQualityDowngrade] is true).
+     * - Empty Voxy chunks are filled (`FILL_EMPTY`).
+     * - Self-generated / external chunks stay protected while recent (`visitSeenMs` within
+     *   [SELF_VOXEL_GRACE_MS]), and otherwise only get replaced if the BlueMap tile is proven newer
+     *   (`REPLACE_IF_TILE_NEWER`).
+     */
+    fun planChunk(
+        isLoadedNow: Boolean,
+        emptyInVoxy: Boolean,
+        syncedPacked: Int,
+        visitSeenMs: Long,
+        coverBeforeMs: Long,
+        targetHires3d: Boolean,
+        allowQualityDowngrade: Boolean,
+        isLiveSse: Boolean,
+        checkContentHash: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ChunkAction {
+        if (isLoadedNow) return ChunkAction.SKIP
+        if (emptyInVoxy) return ChunkAction.FILL_EMPTY
+        if (syncedPacked > 0) {
+            val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+            if (!existing3d && targetHires3d) return ChunkAction.REPLACE
+            if (existing3d && !targetHires3d) return if (allowQualityDowngrade) ChunkAction.REPLACE else ChunkAction.SKIP
+            return if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
+        }
+        if (coverBeforeMs > 0L && (visitSeenMs == 0L || visitSeenMs < coverBeforeMs)) return ChunkAction.REPLACE
+        if (visitSeenMs > 0L) {
+            if (nowMs - visitSeenMs <= SELF_VOXEL_GRACE_MS) return ChunkAction.SKIP
+            return ChunkAction.REPLACE_IF_TILE_NEWER
+        }
+        return if (isLiveSse) ChunkAction.REPLACE_IF_TILE_NEWER else ChunkAction.SKIP
+    }
+
+    /** Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known. */
+    fun shouldApplyTile(
+        action: ChunkAction,
+        syncedPacked: Int,
+        targetHires3d: Boolean,
+        visitSeenMs: Long,
+        tileModifiedMs: Long,
+        tileHash24: Int,
+        isLiveSse: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = when (action) {
+        ChunkAction.SKIP -> false
+        ChunkAction.FILL_EMPTY -> true
+        ChunkAction.REPLACE -> {
+            if (syncedPacked > 0) {
+                val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+                if (existing3d != targetHires3d) true
+                else VoxySyncIndex.hashOf(syncedPacked) != tileHash24
+            } else {
+                true
+            }
+        }
+        ChunkAction.REPLACE_IF_TILE_NEWER -> {
+            val effectiveTileMs = if (tileModifiedMs > 0L) tileModifiedMs else if (isLiveSse) nowMs else 0L
+            when {
+                effectiveTileMs <= 0L -> false
+                visitSeenMs <= 0L -> true
+                else -> effectiveTileMs > visitSeenMs + SELF_VOXEL_GRACE_MS
+            }
+        }
+    }
+
+    /**
+     * Conservative `If-Modified-Since` header when every wanted chunk under a tile is
+     * [ChunkAction.REPLACE_IF_TILE_NEWER] with a known visit timestamp.
+     */
+    fun ifModifiedSinceHeader(minVisitSeenMs: Long, serverClockOffsetMs: Long?): String? {
+        if (minVisitSeenMs <= 0L || serverClockOffsetMs == null) return null
+        val threshold = (minVisitSeenMs + SELF_VOXEL_GRACE_MS + serverClockOffsetMs - IMS_SAFETY_MS).coerceAtLeast(1_000L)
+        return BlueMap.formatHttpDate(threshold)
+    }
+}

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Backups
@@ -122,6 +123,7 @@ object BlueMapDownload {
         val saving = ArrayList<Pair<MapRegion, Long>>()
         var palette: XaeroPalette? = null
         val guide: BiomeGuide? by lazy { if (Config.guessBiomes) BiomeGuide.forDimension(dimensionId) else null }
+        val biomePicker: BiomePicker? = Minecraft.getInstance().level?.registryAccess()?.let { BiomePicker.build(it, dimensionId) }
         /** Season dates: a chunk mapped before the season began is written over like one never mapped. */
         val age: MapAge? = MapBackup.age(dimensionId, folder)
         /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
@@ -290,7 +292,7 @@ object BlueMapDownload {
         val blueMap = job.blueMap!!
         val map = job.mapId!!
         val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
-        val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map) { job.cancelled } else null
+        val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map, { job.cancelled }, job.biomePicker) else null
         job.total = found.regions.size
         if (found.regions.isEmpty()) return@findOff fail(job, Ui.text("skysmapexposer.download.bluemap_has_nothing_there"))
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
@@ -477,7 +479,10 @@ object BlueMapDownload {
         }
         active.region = region
         val palette = job.palette ?: Minecraft.getInstance().level?.let { XaeroPalette(it, job.dimensionId) }?.also { job.palette = it } ?: return
-        val pixels = active.pixels ?: pending.pixels(palette)?.also { active.pixels = it } ?: return
+        val pixels = active.pixels ?: pending.pixels(palette)?.also {
+            it.calibrate(palette, region)
+            active.pixels = it
+        } ?: return
         val tally = XaeroWriter.Tally()
         // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
         val deadline = System.nanoTime() + WRITE_BUDGET

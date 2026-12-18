@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.DownloadOffer
 import com.skystormer.skysmapexposer.SettingsCheck
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.AbstractSliderButton
 import net.minecraft.client.gui.components.Button
@@ -94,6 +95,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
 
     /** Switched live by the Experimental tab, so put back by Cancel. */
     private val fillOffBefore = Config.fillOff.toSet()
+    private val fillSourceBefore = Config.terrainFillSource
 
     /** The connected server's settings on opening: the session starts again only if they change. */
     private val serverBefore = connectedAddress?.let(Config::serverFor)?.let(::describeServer)
@@ -147,7 +149,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     }
 
     override fun content(top: Int) {
-        staleBox = null; coverBox = null; addressBox = null; urlBox = null; messageWidget = null; fillWidget = null; prepareWidget = null; cacheWidget = null
+        staleBox = null; coverBox = null; addressBox = null; urlBox = null; messageWidget = null; fillWidget = null; voxySyncWidget = null; prepareWidget = null; cacheWidget = null
         mapBoxes.clear()
         val left = width / 2 - WIDTH / 2
         var y = top
@@ -226,9 +228,22 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
                 }.also { it.active = !TerrainFill.running })
             }
             y += ROW + GAP
+            val source = CycleButton.builder<Config.TerrainFillSource>({ Component.literal(it.label) }, Config.terrainFillSource)
+                .withValues(Config.TerrainFillSource.entries.toList())
+                .create(left, y, WIDTH, ROW, Component.translatable("skysmapexposer.settings.fill_source")) { _, value ->
+                    Config.terrainFillSource = value
+                    rebuildWidgets()
+                }
+            source.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.fill_source_tip")))
+            source.active = chosen.isNotEmpty() && !TerrainFill.running
+            addRenderableWidget(source)
+            y += ROW + GAP
         }
         val halves = Columns(left, 2)
-        val size = CycleButton.builder<Int>({ Component.translatable("skysmapexposer.settings.blocks", it) }, TerrainFill.radius)
+        val size = CycleButton.builder<Int>({
+            if (it == 0) Component.translatable("skysmapexposer.settings.full_bluemap")
+            else Component.translatable("skysmapexposer.settings.blocks", it)
+        }, TerrainFill.radius)
             .withValues(TerrainFill.RADII)
             .create(left, y, halves.width(0), ROW, Component.translatable("skysmapexposer.settings.around_you")) { _, value -> TerrainFill.radius = value }
         size.setTooltip(SafeTooltip.of(
@@ -238,22 +253,47 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         val button = if (TerrainFill.running) {
             button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.stop_filling")) { TerrainFill.cancel(); rebuildWidgets() }
         } else {
-            // Known not to work here (no 3D tiles): greyed out, saying why.
+            // Known not to work here: greyed out, saying why.
             button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.fill_from_bluemap"), TerrainFill.knownProblem() ?: (
                 Ui.text("skysmapexposer.settings.rebuilds_chunks_around_you", chosen.joinToString(Ui.text("skysmapexposer.settings.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") }))) { askToFill() }
         }
         button.active = TerrainFill.running || (chosen.isNotEmpty() && TerrainFill.knownProblem() == null && !checkingFill)
         y += ROW + GAP
         fillWidget = status(left, y, TerrainFill.status() ?: fillStatus, 3)
+        y += font.lineHeight * 3 + GAP * 2
+        if ("Voxy" in installed) {
+            addRenderableWidget(toggle(halves.x(0), y, halves.width(0), Ui.text("skysmapexposer.settings.voxy_live_sync"), Config::voxyLiveSync,
+                Ui.text("skysmapexposer.settings.voxy_live_sync_tip")))
+            val syncRadiusBtn = CycleButton.builder<Int>({
+                if (it == 0) Component.translatable("skysmapexposer.settings.full_bluemap")
+                else Component.translatable("skysmapexposer.settings.blocks", it)
+            }, edits[Config::voxySyncRadius])
+                .withValues(Config.VOXY_SYNC_RADII)
+                .create(halves.x(1), y, halves.width(1), ROW, Component.translatable("skysmapexposer.settings.voxy_sync_radius")) { _, value ->
+                    edits[Config::voxySyncRadius] = value
+                }
+            syncRadiusBtn.setTooltip(SafeTooltip.of(Ui.text("skysmapexposer.settings.voxy_sync_radius_tip")))
+            addRenderableWidget(syncRadiusBtn)
+            y += ROW + GAP
+            voxySyncWidget = status(left, y, voxySyncLine(), 2)
+        }
     }
+
+    private fun voxySyncLine(): String =
+        VoxyLiveSync.status() ?: if (edits[Config::voxyLiveSync]) {
+            val r = edits[Config::voxySyncRadius]
+            if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full")
+            else Ui.text("skysmapexposer.voxy.sync_idle", r)
+        } else Ui.text("skysmapexposer.settings.voxy_sync_off")
 
     private var fillStatus = ""
     private var fillWidget: MultiLineTextWidget? = null
+    private var voxySyncWidget: MultiLineTextWidget? = null
     private var checkingFill = false
 
     /**
-     * "Fill from BlueMap": checks first that BlueMap has 3D tiles here, then shows how much it would
-     * download and that it cannot be undone, and starts only on **Start**.
+     * "Fill from BlueMap": checks first that BlueMap has usable tiles here, then shows how much it
+     * would download and that it cannot be undone, and starts only on **Start**.
      */
     private fun askToFill() {
         // Nothing to fill here: say so, rather than estimate and ask about a fill that cannot start.
@@ -263,7 +303,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             return
         }
         checkingFill = true
-        fillStatus = Ui.text("skysmapexposer.settings.checking_bluemaps_3d_tiles")
+        fillStatus = Ui.text("skysmapexposer.settings.checking_bluemap_tiles")
         rebuildWidgets()
         TerrainFill.check { problem, estimate ->
             checkingFill = false
@@ -302,6 +342,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     override fun tick() {
         super.tick()
         fillWidget?.setMessage(Component.literal(TerrainFill.status() ?: fillStatus))
+        voxySyncWidget?.setMessage(Component.literal(voxySyncLine()))
         prepareWidget?.setMessage(Component.literal(prepareLine()))
         cacheWidget?.setMessage(Component.literal(cacheLine))
         // The buttons turn back from Stop when the fill or the preparation ends.
@@ -338,7 +379,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
             button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.stop_preparing")) { MapPrep.cancel(); prepareSaid = Ui.text("skysmapexposer.settings.stopped_what_done_stays"); rebuildWidgets() }
         } else {
             button(halves.x(1), y, halves.width(1), Ui.text("skysmapexposer.settings.prepare_now"), Ui.text("skysmapexposer.settings.go_over_whole_map")) {
-                prepareSaid = session?.let { MapPrep.start(it, MapMods.adapter?.shownDimension()) } ?: ""
+                prepareSaid = session?.let { MapPrep.start(it, MapMods.adapter?.shownDimension(), manual = true) } ?: ""
                 rebuildWidgets()
             }
         }
@@ -736,7 +777,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
      * server list as it would be saved, so an untouched new entry is no change.
      */
     private fun state(): String = listOf(
-        edits, staleDays.trim(), Config.fillOff.sorted(),
+        edits, staleDays.trim(), Config.fillOff.sorted(), Config.terrainFillSource,
         drafts.filter { ServerFields.splitAddresses(it.addresses).isNotEmpty() || it.url.isNotBlank() }.map { d ->
             listOf(ServerFields.splitAddresses(d.addresses), d.url.trim(), d.maps.toSortedMap(), d.off.sorted(), d.coverOverworld.trim(), d.otherCover.toSortedMap())
         },
@@ -758,6 +799,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
     private fun leave() {
         Config.fillOff.clear()
         Config.fillOff.addAll(fillOffBefore)
+        Config.terrainFillSource = fillSourceBefore
         minecraft.setScreenAndShow(parent)
     }
 
@@ -788,6 +830,7 @@ class ConfigScreen(private val parent: Screen) : FramedScreen(Component.translat
         problemText = null
         if (Config.seaFloorHires && !edits[Config::seaFloorHires]) Session.current?.seaFloor?.clear()
         edits.apply()
+        if (!Config.voxyLiveSync) VoxyLiveSync.forget()
         staleDays.trim().toDoubleOrNull()?.takeIf { it >= 0 }?.let { Config.staleDays = it }
         Config.servers = drafts
             .filter { ServerFields.splitAddresses(it.addresses).isNotEmpty() && it.url.isNotBlank() }

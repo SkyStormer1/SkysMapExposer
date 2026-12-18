@@ -5,10 +5,12 @@ import com.skystormer.skysmapexposer.BackupCommands
 import com.skystormer.skysmapexposer.BiomeGuide
 import com.skystormer.skysmapexposer.BlockArea
 import com.skystormer.skysmapexposer.BlockGuesser
+import com.skystormer.skysmapexposer.BlockPalette
 import com.skystormer.skysmapexposer.BlueMap
 import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.ClearRules
+import com.skystormer.skysmapexposer.ColorCalibration
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAge
@@ -20,10 +22,12 @@ import com.skystormer.skysmapexposer.MapLayers
 import com.skystormer.skysmapexposer.RegionJob
 import com.skystormer.skysmapexposer.SeaFloor
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.TilePixels
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import java.nio.file.Files
 import java.nio.file.Path
@@ -143,7 +147,8 @@ internal object JourneyMapEdits {
     ) {
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
-        val detailed = if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, mapId) { job.cancelled } else null
+        val biomePicker = if (quality == Config.DownloadQuality.DETAILED) BiomePicker.build(registries, job.dimensionId) else null
+        val detailed = if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, mapId, { job.cancelled }, biomePicker) else null
         // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
@@ -152,11 +157,24 @@ internal object JourneyMapEdits {
         val gapsOf = if (!unexploredOnly) null else { rx: Int, rz: Int ->
             gaps(job.folder, rx, rz, blocks, oldChunks(job, age, rx, rz).also { olds[rx to rz] = it })
         }
+        var calibration = ColorCalibration.Transform.IDENTITY
+        var calibrated = false
         job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed) { region, detail ->
             val rx = region.regionX
             val rz = region.regionZ
+            if (!calibrated) {
+                val existing = JourneyMapFiles.read(JourneyMapFiles.regionFile(job.folder, rx, rz))
+                if (existing != null) {
+                    calibration = calibrateJourneyMap(region, existing, guesser)
+                    if (!calibration.isIdentity) {
+                        guesser.calibration = calibration
+                        calibrated = true
+                    }
+                }
+            }
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i ->
-                detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
+                detail?.picture(i, region, TilePixels.Shading.JOURNEYMAP, calibration)
+                    ?: calibration.applyRgb(region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION, TilePixels.Shading.JOURNEYMAP))
             }
             val guess = region.guess
             if (guess != null && biomes != null) {
@@ -258,6 +276,39 @@ internal object JourneyMapEdits {
             }
         }
         return region
+    }
+
+    /**
+     * Learns an Oklab colour alignment from up to 256 flat, non-water explored pixels in [existing]
+     * against JourneyMap-shaded BlueMap pixels in [region].
+     */
+    private fun calibrateJourneyMap(
+        region: BlueMapPicture.RegionPicture,
+        existing: IntArray,
+        guesser: BlockGuesser,
+    ): ColorCalibration.Transform {
+        val samples = ArrayList<ColorCalibration.Sample>(256)
+        for (pz in 1 until JourneyMapFiles.REGION step 3) {
+            for (px in 1 until JourneyMapFiles.REGION step 3) {
+                val i = pz * JourneyMapFiles.REGION + px
+                val target = existing[i]
+                if (target ushr 24 < 250) continue
+                val bm = region.colour[i]
+                if (bm == 0) continue
+                val h = region.height[i].toInt()
+                if (region.colour[i - 1] == 0 || region.colour[i - JourneyMapFiles.REGION] == 0) continue
+                if (region.height[i - 1].toInt() != h || region.height[i - JourneyMapFiles.REGION].toInt() != h) continue
+                if (guesser.isWater(bm, h)) continue
+                val targetLab = BlockPalette.toLab(target and 0xFFFFFF)
+                if (BlockPalette.isWater(targetLab.l, targetLab.a, targetLab.b, h, region.guess != null)) continue
+                val shaded = region.shaded(px, pz, TilePixels.Shading.JOURNEYMAP)
+                if (shaded == 0) continue
+                samples.add(ColorCalibration.Sample(shaded and 0xFFFFFF, target and 0xFFFFFF))
+                if (samples.size >= 256) break
+            }
+            if (samples.size >= 256) break
+        }
+        return ColorCalibration.fit(samples)
     }
 
     /**

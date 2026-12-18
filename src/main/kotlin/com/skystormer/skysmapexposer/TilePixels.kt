@@ -10,6 +10,12 @@ object TilePixels {
 
     const val OPAQUE = 0xFF shl 24
 
+    /** Which map mod's surface relief lighting is baked into a decoded BlueMap picture. */
+    enum class Shading(val id: Byte) {
+        XAERO(0),
+        JOURNEYMAP(1),
+    }
+
     private val FACTORS = listOf(1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 50, 100)
 
     /** Divisors of the tile size among the factors the maps zoom by, finest first. */
@@ -23,10 +29,11 @@ object TilePixels {
      * each pixel is lit the way Xaero lights its own map ([xaeroLight]), so BlueMap's part of the
      * map has the same relief and brightness as the part you explored.
      */
-    fun decode(bytes: ByteArray, tileSize: Int, blocksPerPixel: Int): IntArray = decode(read(bytes, tileSize), tileSize, blocksPerPixel)
+    fun decode(bytes: ByteArray, tileSize: Int, blocksPerPixel: Int, shading: Shading = Shading.XAERO): IntArray =
+        decode(read(bytes, tileSize), tileSize, blocksPerPixel, shading)
 
     /** [decode] from a tile already [read]. */
-    fun decode(source: IntArray, tileSize: Int, blocksPerPixel: Int): IntArray {
+    fun decode(source: IntArray, tileSize: Int, blocksPerPixel: Int, shading: Shading = Shading.XAERO): IntArray {
         val width = tileSize + 1
         val half = width
 
@@ -42,17 +49,39 @@ object TilePixels {
                 val colour = source[z * width + x]
                 if (colour ushr 24 == 0) continue
                 val here = height(x, z)
-                pixels[z * width + x] = shade(colour, here, heightOr(x, z - 1, here), heightOr(x - 1, z - 1, here), blocksPerPixel)
+                val north = heightOr(x, z - 1, here)
+                val diagonal = if (shading == Shading.JOURNEYMAP) heightOr(x - 1, z, here) else heightOr(x - 1, z - 1, here)
+                pixels[z * width + x] = shade(colour, here, north, diagonal, blocksPerPixel, shading)
             }
         }
         return pixels
     }
 
-    /** [colour] lit as [decode] lights it, with the ground at [here], [north] of it and [northWest] of it. */
-    fun shade(colour: Int, here: Int, north: Int, northWest: Int, blocksPerPixel: Int): Int {
-        val shade = xaeroLight(here, here - Math.floorDiv(here - north, blocksPerPixel), here - Math.floorDiv(here - northWest, blocksPerPixel))
+    /** [colour] lit as [decode] lights it, with the ground at [here], [north] of it and [diagonal] (north-west for Xaero, west for JourneyMap). */
+    fun shade(
+        colour: Int,
+        here: Int,
+        north: Int,
+        diagonal: Int,
+        blocksPerPixel: Int,
+        shading: Shading = Shading.XAERO,
+    ): Int {
+        val scaledNorth = here - Math.floorDiv(here - north, blocksPerPixel)
+        val scaledDiagonal = here - Math.floorDiv(here - diagonal, blocksPerPixel)
+        val shade = when (shading) {
+            Shading.XAERO -> xaeroLight(here, scaledNorth, scaledDiagonal)
+            Shading.JOURNEYMAP -> journeyMapLight(here, scaledNorth, scaledDiagonal)
+        }
         return OPAQUE or (channel(colour shr 16, shade) shl 16) or (channel(colour shr 8, shade) shl 8) or channel(colour, shade)
     }
+
+    /**
+     * How much JourneyMap brightens or darkens a block at [height], with the block north of it at
+     * [north] and west at [west]: flat ground stays at 1.0× (unlike Xaero's ~1.17×), with gentle
+     * north-west hillshading matching JourneyMap's day renderer.
+     */
+    fun journeyMapLight(height: Int, north: Int, west: Int): Float =
+        (1f + ((height - north) + (height - west)).coerceIn(-6, 6) * 0.055f).coerceIn(0.68f, 1.28f)
 
     /**
      * How much Xaero's World Map brightens or darkens a block at [height] on the surface, with the

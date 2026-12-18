@@ -222,6 +222,32 @@ object Config {
      */
     var seaFloorHires by bool(false)
 
+    /** Source used for filling Bobby, Voxy and Distant Horizons ([TerrainFill]) and [VoxyLiveSync]. */
+    enum class TerrainFillSource(private val key: String) {
+        HYBRID("skysmapexposer.settings.fill_source_hybrid"),
+        DETAILED_3D("skysmapexposer.settings.fill_source_models"),
+        SURFACE("skysmapexposer.settings.fill_source_surface"),
+        ;
+
+        val label: String get() = Ui.text(key)
+    }
+
+    var terrainFillSource by setting(
+        TerrainFillSource.HYBRID,
+        { element -> runCatching { TerrainFillSource.valueOf(element.asString) }.getOrDefault(TerrainFillSource.HYBRID) },
+        { JsonPrimitive(it.name) },
+    )
+
+    /** Experimental: stream BlueMap terrain and live SSE updates into Voxy in the background. */
+    var voxyLiveSync by bool(false)
+
+    /** Radius in blocks around the player for [voxyLiveSync] (`0` = Full BlueMap). */
+    var voxySyncRadius by setting(
+        4000,
+        { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },
+        ::JsonPrimitive,
+    )
+
     /** Whether picked biomes are tinted on Xaero's minimap too, when it is installed. */
     var minimapBiomes by bool(true)
 
@@ -501,6 +527,10 @@ object Config {
 
     const val MIN_SHRINK_CHUNKS = 4
     const val MAX_SHRINK_CHUNKS = 256
+
+    const val MIN_VOXY_SYNC_RADIUS = 250
+    const val MAX_VOXY_SYNC_RADIUS = 10_000
+    val VOXY_SYNC_RADII = listOf(500, 1000, 2000, 3000, 4000, 5000, 0)
 
     const val OVERWORLD = "minecraft:overworld"
     const val NETHER = "minecraft:the_nether"

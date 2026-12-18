@@ -32,13 +32,13 @@ import java.util.zip.Inflater
 object TileFile {
 
     const val MAGIC = 0x534D4554 // "SMET"
-    /** 2: shaded the way Xaero shades its map ([TilePixels.xaeroLight]); older files are fetched again. */
-    const val VERSION = 2
+    /** 3: records which map mod's [TilePixels.Shading] is baked into the file (Xaero vs JourneyMap). */
+    const val VERSION = 3
 
     /** The presence mask's section. */
     private const val PRESENCE = 0
 
-    class Header(val hash: String, val tileSize: Int, val imageSize: Int, val sections: Map<Int, LongArray>) {
+    class Header(val hash: String, val tileSize: Int, val imageSize: Int, val sections: Map<Int, LongArray>, val shading: Byte = TilePixels.Shading.XAERO.id) {
         val factors: Set<Int> get() = sections.keys - PRESENCE
     }
 
@@ -52,6 +52,7 @@ object TileFile {
     fun encode(
         hash: String, colours: IntArray, imageSize: Int, tileSize: Int, factors: List<Int>,
         level: Int = Deflater.DEFAULT_COMPRESSION, layout: Layout = Layout.PLAIN,
+        shading: TilePixels.Shading = TilePixels.Shading.XAERO,
     ): ByteArray {
         val deflater = Deflater(level)
         try {
@@ -65,6 +66,7 @@ object TileFile {
             DataOutputStream(head).use { out ->
                 out.writeInt(MAGIC)
                 out.writeInt(VERSION)
+                out.writeByte(shading.id.toInt())
                 out.writeUTF(hash)
                 out.writeInt(tileSize)
                 out.writeInt(imageSize)
@@ -117,6 +119,7 @@ object TileFile {
         if (input.readInt() != MAGIC) throw IOException("not a tile file")
         val version = input.readInt()
         if (version != VERSION) throw IOException("tile file version $version")
+        val shading = input.readByte()
         val hash = input.readUTF()
         val tileSize = input.readInt()
         val imageSize = input.readInt()
@@ -131,7 +134,7 @@ object TileFile {
             sections[factor] = longArrayOf(offset, length)
         }
         if (PRESENCE !in sections) throw IOException("damaged tile file")
-        return Header(hash, tileSize, imageSize, sections)
+        return Header(hash, tileSize, imageSize, sections, shading)
     }
 
     private fun section(channel: FileChannel, header: Header, id: Int, expected: Long): ByteArray {

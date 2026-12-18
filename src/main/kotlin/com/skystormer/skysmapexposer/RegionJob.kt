@@ -6,6 +6,7 @@ import net.minecraft.network.chat.Component
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * What every job that changes a map region by region has in common, a download, clear or shared
@@ -50,6 +51,7 @@ open class RegionJob<T>(
     val skipped = SkippedRegions()
     /** What BlueMap was asked ([findOnBlueMap]), and regions your map already had everywhere, for the log. */
     @Volatile var onBlueMap: Found? = null
+    @Volatile internal var detailedSource: DetailedBlueMap? = null
     @Volatile var alreadyMapped = 0
     @Volatile var downloadQualityNote = ""
         private set
@@ -95,6 +97,7 @@ open class RegionJob<T>(
     class Found(private val blueMap: BlueMap, private val mapId: String, val tileSize: Int, val finest: Set<Pair<Int, Int>>, val regions: List<Pair<Int, Int>>) {
         /** How many tiles [tile] has fetched from BlueMap, for the log. */
         val fetched = AtomicInteger()
+        val downloadedBytes = AtomicLong()
 
         /**
          * Tiles as BlueMap sent them, compressed, a few hundred KB each: a tile neighbouring regions
@@ -111,6 +114,7 @@ open class RegionJob<T>(
                 // An empty one stands for a tile BlueMap had nothing in, so that is not asked again either.
                 val fetchedNow = blueMap.tile(mapId, 1, tx, tz) ?: NOTHING
                 fetched.incrementAndGet()
+                if (fetchedNow.isNotEmpty()) downloadedBytes.addAndGet(fetchedNow.size.toLong())
                 synchronized(sent) { sent[key] = fetchedNow }
                 fetchedNow
             }
@@ -155,6 +159,7 @@ open class RegionJob<T>(
         detailed: DetailedBlueMap?, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
     ) {
         onBlueMap = found
+        detailedSource = detailed
         total = found.regions.size
         finding = false
         val size = found.tileSize
@@ -221,11 +226,51 @@ open class RegionJob<T>(
     companion object {
         /** BlueMap tiles kept as sent, per job: some tens of MB at most. */
         private const val KEEP_SENT = 96
+        private const val DEFAULT_SURFACE_BYTES = 64_000L
         private val NOTHING = ByteArray(0)
 
         /** The last job started in either map, for `/mapexposer skipped`; null after leaving a server. */
         @Volatile
         var last: RegionJob<*>? = null
+
+        fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+            val current = last ?: return null
+            val active = !current.cancelled && current.endedAt == 0L
+            val fraction = when {
+                !active && !current.cancelled -> 1f
+                current.finding || current.total <= 0 -> 0f
+                else -> current.done.get().toFloat() / current.total
+            }
+            val pct = (fraction.coerceIn(0f, 1f) * 100).toInt()
+            val found = current.onBlueMap
+            val title = when {
+                current.cancelled -> Ui.text("skysmapexposer.bossbar.region_stopped", current.title, current.name)
+                !active -> Ui.text("skysmapexposer.bossbar.region_done", current.title, current.name)
+                current.finding -> Ui.text("skysmapexposer.bossbar.region_finding", current.title, current.name)
+                found != null -> {
+                    val totalTiles = found.finest.size
+                    val fetchedTiles = found.fetched.get()
+                    val doneTiles = ((current.done.get().toLong() * totalTiles) / maxOf(1, current.total)).toInt()
+                        .coerceAtLeast(fetchedTiles)
+                        .coerceAtMost(totalTiles)
+                    val downloaded = found.downloadedBytes.get() + (current.detailedSource?.fetchedBytes?.get() ?: 0L)
+                    val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                        doneTiles, totalTiles, fetchedTiles, downloaded, DEFAULT_SURFACE_BYTES,
+                    )
+                    val transfer = ProgressBossBar.formatTransfer(downloaded, estTotal)
+                    Ui.text("skysmapexposer.bossbar.region_download_progress", current.title, current.name, doneTiles, totalTiles, transfer, pct)
+                }
+                else -> Ui.text("skysmapexposer.bossbar.region_progress", current.title, current.name, current.done.get(), current.total, pct)
+            }
+            return ProgressBossBar.Snapshot(
+                title = title,
+                fraction = fraction,
+                active = active,
+                done = !active && !current.cancelled,
+                failed = current.cancelled,
+                endedAt = current.endedAt,
+            )
+        }
     }
 }
 

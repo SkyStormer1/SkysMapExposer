@@ -1,0 +1,390 @@
+package com.skystormer.skysmapexposer
+
+import com.skystormer.skysmapexposer.terrain.FillTransferTracker
+import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
+import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
+import com.sun.net.httpserver.HttpServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
+import java.nio.file.Path
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPOutputStream
+import javax.imageio.ImageIO
+
+class VoxySyncTest {
+
+    private class Direct : AbstractExecutorService() {
+        override fun execute(command: Runnable) = command.run()
+        override fun shutdown() {}
+        override fun shutdownNow() = mutableListOf<Runnable>()
+        override fun isShutdown() = false
+        override fun isTerminated() = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
+    @Test
+    fun `SurfaceColumnMath creates thin shells on flat terrain and skirts cliffs without holes`() {
+        // Flat plains at Y=64 stay a 3-block shell (62..64), never filling down to minY=-64.
+        assertEquals(62, SurfaceColumnMath.shellBottom(64, 64, 64, 64, 64, minY = -64))
+        // Cliff at Y=80 next to Y=64 drops down to 63 to seal the vertical side wall.
+        assertEquals(63, SurfaceColumnMath.shellBottom(80, 64, 80, 80, 80, minY = -64))
+        // Near world bottom: clamped cleanly to minY.
+        assertEquals(-64, SurfaceColumnMath.shellBottom(-63, -63, -63, -63, -63, minY = -64))
+        // Occupied sections only cover sections containing actual blocks.
+        assertEquals(8..8, SurfaceColumnMath.occupiedSectionRange(minSectionY = -4, sectionCount = 24, minBlockY = 64, maxBlockY = 70))
+        assertTrue(SurfaceColumnMath.occupiedSectionRange(-4, 24, 10, 5).isEmpty())
+        // Leaves stay capped as a thin canopy rather than turning into tall columns.
+        assertEquals(78, SurfaceColumnMath.leafBottom(80, minY = -64))
+    }
+
+    @Test
+    fun `VoxySyncIndex persists synced chunk hashes, tracks 3D quality and section bounds, and keeps external flags in memory only`(@TempDir folder: Path) {
+        val index = VoxySyncIndex(folder, Direct())
+        index.put(Config.OVERWORLD, 3, -5, hash24 = 0x123456, maxSectionOffset = 9, hires3d = false)
+        index.put(Config.OVERWORLD, 3, -4, hash24 = 0x654321, maxSectionOffset = 12, hires3d = true)
+        index.markExternal(Config.OVERWORLD, 4, -5)
+        assertEquals(2, index.count(Config.OVERWORLD))
+        assertEquals(1, index.countHires3d(Config.OVERWORLD))
+        assertTrue(index.isExternal(Config.OVERWORLD, 4, -5))
+
+        val surfacePacked = index.get(Config.OVERWORLD, 3, -5)
+        val hiresPacked = index.get(Config.OVERWORLD, 3, -4)
+        assertEquals(0x123456, VoxySyncIndex.hashOf(surfacePacked))
+        assertEquals(9, VoxySyncIndex.maxSectionOffsetOf(surfacePacked))
+        assertFalse(VoxySyncIndex.isHires3d(surfacePacked))
+        assertEquals(0x654321, VoxySyncIndex.hashOf(hiresPacked))
+        assertEquals(12, VoxySyncIndex.maxSectionOffsetOf(hiresPacked))
+        assertTrue(VoxySyncIndex.isHires3d(hiresPacked))
+        index.save()
+
+        val reloaded = VoxySyncIndex(folder, Direct())
+        assertEquals(2, reloaded.count(Config.OVERWORLD))
+        assertEquals(1, reloaded.countHires3d(Config.OVERWORLD))
+        assertEquals(surfacePacked, reloaded.get(Config.OVERWORLD, 3, -5))
+        assertEquals(hiresPacked, reloaded.get(Config.OVERWORLD, 3, -4))
+        assertFalse(reloaded.isExternal(Config.OVERWORLD, 4, -5), "external markers are not persisted across sessions")
+    }
+
+    @Test
+    fun `ProgressBossBar chooses active forced jobs by priority and hides finished bars after timeout`() {
+        val terrainActive = ProgressBossBar.Snapshot("Fill 42%", 0.42f, active = true, done = false, failed = false, endedAt = 0L)
+        val prepActive = ProgressBossBar.Snapshot("Prep 10%", 0.1f, active = true, done = false, failed = false, endedAt = 0L)
+        val chosenActive = ProgressBossBar.choose(terrainActive, null, prepActive, nowMs = 10_000L)
+        assertEquals("Fill 42%", chosenActive?.title)
+        assertEquals(ProgressBossBar.Tone.ACTIVE, chosenActive?.tone)
+
+        val prepDone = ProgressBossBar.Snapshot("Map ready", 1f, active = false, done = true, failed = false, endedAt = 10_000L)
+        val shownRecently = ProgressBossBar.choose(null, null, prepDone, nowMs = 12_000L)
+        assertEquals(ProgressBossBar.Tone.DONE, shownRecently?.tone)
+        assertEquals(1f, shownRecently?.fraction)
+        assertNull(ProgressBossBar.choose(null, null, prepDone, nowMs = 15_000L))
+    }
+
+    @Test
+    fun `chunkHash24 detects single pixel colour or height changes`() {
+        fun tileWith(colour: Int, height: Int): BlueMapPicture.Tile {
+            val size = 32
+            val width = size + 1
+            val image = BufferedImage(width, width * 2, BufferedImage.TYPE_INT_ARGB)
+            for (z in 0 until width) for (x in 0 until width) {
+                val c = if (x == 5 && z == 7) colour else 0xFF558844.toInt()
+                val h = if (x == 5 && z == 7) height else 64
+                image.setRGB(x, z, c)
+                image.setRGB(x, width + z, (0xFF shl 24) or (h and 0xFFFF))
+            }
+            val png = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+            return BlueMapPicture.decode(0, 0, size, png)
+        }
+
+        val a = VoxySyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 64), 0, 0)
+        val same = VoxySyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 64), 0, 0)
+        val changedColor = VoxySyncIndex.chunkHash24(tileWith(0xFFAA4422.toInt(), 64), 0, 0)
+        val changedHeight = VoxySyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 65), 0, 0)
+
+        assertEquals(a, same)
+        assertTrue(a != changedColor)
+        assertTrue(a != changedHeight)
+    }
+
+    @Test
+    fun `DebounceQueue coalesces bursts and honors max wait`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        queue.mark(1, 2, 1_000L)
+        queue.mark(1, 2, 10_000L)
+        assertNull(queue.pollReady(20_000L, debounceMs = 15_000L, maxWaitMs = 30_000L))
+        assertEquals(1 to 2, queue.pollReady(25_000L, debounceMs = 15_000L, maxWaitMs = 30_000L))
+
+        queue.mark(3, 4, 1_000L)
+        queue.mark(3, 4, 28_000L)
+        assertEquals(3 to 4, queue.pollReady(31_500L, debounceMs = 15_000L, maxWaitMs = 30_000L))
+    }
+
+    @Test
+    fun `BlueMap fetchHires sends Accept-Encoding gzip, parses Last-Modified with clock skew, and handles 304`() {
+        val acceptEncoding = AtomicReference<String?>()
+        val ifModifiedSince = AtomicReference<String?>()
+        val payload = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(byteArrayOf(1, 2, 3, 4)) }
+        }.toByteArray()
+        val serverNow = System.currentTimeMillis()
+        val serverLastMod = serverNow - 120_000L
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/maps/world/tiles/0/x0/z0.prbm") { exchange ->
+            acceptEncoding.set(exchange.requestHeaders.getFirst("Accept-Encoding"))
+            val ims = exchange.requestHeaders.getFirst("If-Modified-Since")
+            ifModifiedSince.set(ims)
+            exchange.responseHeaders.set("Date", BlueMap.formatHttpDate(serverNow))
+            exchange.responseHeaders.set("Last-Modified", BlueMap.formatHttpDate(serverLastMod))
+            if (ims != null) {
+                exchange.sendResponseHeaders(304, -1)
+            } else {
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            exchange.close()
+        }
+        server.start()
+        try {
+            val blueMap = BlueMap("http://127.0.0.1:${server.address.port}/")
+            try {
+                val before = System.currentTimeMillis()
+                val reply = blueMap.fetchHires("world", 0, 0) as BlueMap.TileReply.Image
+                val after = System.currentTimeMillis()
+                assertEquals("gzip", acceptEncoding.get())
+                assertEquals(listOf<Byte>(1, 2, 3, 4), BlueMap.gunzipIfNeeded(reply.bytes, 1024).toList())
+                assertTrue(reply.modifiedAtMs in (before - 125_000L)..(after - 115_000L))
+                assertTrue(blueMap.serverClockOffsetMs != null)
+
+                val conditional = blueMap.fetchHires("world", 0, 0, lastModified = BlueMap.formatHttpDate(serverLastMod))
+                assertTrue(conditional is BlueMap.TileReply.NotModified)
+                assertEquals(BlueMap.formatHttpDate(serverLastMod), ifModifiedSince.get())
+            } finally {
+                blueMap.close()
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `ProgressBossBar formats KB, MB, and GB transfers and calibrates estimates cleanly`() {
+        assertEquals("0 KB / 0 KB", ProgressBossBar.formatTransfer(0L, 0L))
+        assertEquals("512 KB / 900 KB", ProgressBossBar.formatTransfer(512L * 1024, 900L * 1024))
+        assertEquals("12.5 MB / 50.0 MB", ProgressBossBar.formatTransfer(12_800L * 1024, 50L shl 20))
+        assertEquals("0.50 GB / 1.50 GB", ProgressBossBar.formatTransfer(512L shl 20, 1536L shl 20))
+        // Clamps total upward if actual download exceeds initial estimate.
+        assertEquals("2.00 GB / 2.00 GB", ProgressBossBar.formatTransfer(2L shl 30, 1L shl 30))
+
+        // Initial seed estimate: 10 hires @ 200k + 20 surface @ 50k = 3,000,000.
+        assertEquals(
+            3_000_000L,
+            ProgressBossBar.estimateTotalBytes(0, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
+        )
+        // Skipped tiles shrink remaining estimate cleanly.
+        assertEquals(
+            2_000_000L,
+            ProgressBossBar.estimateTotalBytes(5, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
+        )
+        // Calibrates using actual fetched average once tiles download.
+        assertEquals(
+            2_750_000L,
+            ProgressBossBar.estimateTotalBytes(5, 10, 2, 500_000L, 200_000L, 0, 20, 0, 0L, 50_000L),
+        )
+        // Converges exactly to downloaded bytes when 100% done.
+        assertEquals(
+            620_000L,
+            ProgressBossBar.estimateTotalBytes(10, 10, 2, 500_000L, 200_000L, 20, 20, 3, 120_000L, 50_000L),
+        )
+    }
+
+    @Test
+    fun `BlueMap parseModifiedAtMs normalizes server clock skew and VisitLog retains sub-minute precision`(@TempDir folder: Path) {
+        val clientNow = 1_750_000_000_000L
+        val skewedServerDate = BlueMap.formatHttpDate(clientNow + 3_600_000L)
+        val skewedLastMod = BlueMap.formatHttpDate(clientNow + 3_540_000L) // 60s old on server
+        assertEquals(clientNow - 60_000L, BlueMap.parseModifiedAtMs(skewedLastMod, skewedServerDate, clientNow))
+        assertEquals(BlueMap.parseHttpDateMillis(skewedLastMod), BlueMap.parseModifiedAtMs(skewedLastMod, null, clientNow))
+        assertEquals(0L, BlueMap.parseModifiedAtMs(null, skewedServerDate, clientNow))
+
+        val visits = VisitLog(folder, Direct())
+        val exactMs = 1_750_000_035_000L // 35s past a minute boundary
+        visits.recordNow(Config.OVERWORLD, 7, -9, exactMs)
+        assertEquals(exactMs, visits.lastSeenMillis(Config.OVERWORLD, 7, -9))
+        visits.save()
+
+        val reloaded = VisitLog(folder, Direct())
+        assertEquals(Clock.minutesOf(exactMs).toLong() * 60_000L, reloaded.lastSeenMillis(Config.OVERWORLD, 7, -9))
+    }
+
+    @Test
+    fun `VoxySyncPolicy prioritizes recent self voxels, allows newer BlueMap tiles to replace old voxels, and handles upgrades and downgrades`() {
+        val now = 10_000_000L
+        val recentVisit = now - 30_000L // within 2-minute grace
+        val oldVisit = now - 600_000L // 10 minutes ago
+        val surfacePacked = VoxySyncIndex.pack(hash24 = 0x112233, maxSectionOffset = 8, hires3d = false)
+        val hiresPacked = VoxySyncIndex.pack(hash24 = 0x445566, maxSectionOffset = 10, hires3d = true)
+
+        // 1. Currently loaded chunks are always skipped.
+        assertEquals(
+            VoxySyncPolicy.ChunkAction.SKIP,
+            VoxySyncPolicy.planChunk(true, emptyInVoxy = true, syncedPacked = 0, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = true, nowMs = now),
+        )
+
+        // 2. Recent self-generated voxels are protected from older or delayed BlueMap tiles.
+        assertEquals(
+            VoxySyncPolicy.ChunkAction.SKIP,
+            VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = recentVisit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
+        )
+
+        // 3. Old self-generated voxels: older BlueMap tile does NOT overwrite, newer BlueMap tile DOES replace even at Surface quality.
+        val planOld = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = oldVisit, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, planOld)
+        assertFalse(
+            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 30_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+        )
+        assertTrue(
+            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + VoxySyncPolicy.SELF_VOXEL_GRACE_MS + 1_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+        )
+
+        // 4. Quality upgrade (Surface -> 3D) happens immediately.
+        val upgrade = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = surfacePacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE, upgrade)
+        assertTrue(VoxySyncPolicy.shouldApplyTile(upgrade, surfacePacked, targetHires3d = true, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x112233, isLiveSse = false, nowMs = now))
+
+        // 5. Quality downgrade (3D -> Surface) happens immediately when allowed, and is blocked when disallowed (Hybrid core SSE).
+        val downgrade = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE, downgrade)
+        assertTrue(VoxySyncPolicy.shouldApplyTile(downgrade, hiresPacked, targetHires3d = false, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x445566, isLiveSse = false, nowMs = now))
+
+        assertEquals(
+            VoxySyncPolicy.ChunkAction.SKIP,
+            VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
+        )
+
+        // 6. If-Modified-Since helper requires clock offset and builds RFC-1123 date.
+        assertNull(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, null))
+        assertTrue(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
+    }
+
+    @Test
+    fun `FillTransferTracker waits for every piece before completing shared tiles and reaching 100 percent`() {
+        val tile = 0 to 0
+        val pieces = listOf(setOf(tile), setOf(tile), setOf(tile), setOf(tile))
+        val tracker = FillTransferTracker(
+            hiresPieceTiles = emptyList(),
+            surfacePieceTiles = pieces,
+            seedHiresAvg = 200_000L,
+            seedSurfaceAvg = 64_000L,
+        )
+        assertEquals(1, tracker.totalTiles)
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0f, tracker.progress)
+        assertEquals(64_000L, tracker.estimatedTotalBytes)
+
+        // Fetching the tile during the first piece updates downloaded bytes, not completion.
+        tracker.recordSurface(tile, 48_000L)
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(48_000L, tracker.downloadedBytes)
+        assertEquals(48_000L, tracker.estimatedTotalBytes)
+        assertEquals(0f, tracker.progress)
+
+        tracker.finishSurfacePiece(pieces[0])
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0.25f, tracker.progress, 0.0001f)
+
+        tracker.finishSurfacePiece(pieces[1])
+        tracker.finishSurfacePiece(pieces[2])
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0.75f, tracker.progress, 0.0001f)
+
+        tracker.finishSurfacePiece(pieces[3])
+        assertEquals(1, tracker.doneTiles)
+        assertEquals(1f, tracker.progress, 0.0001f)
+        assertEquals(48_000L, tracker.estimatedTotalBytes)
+    }
+
+    @Test
+    fun `FillTransferTracker tracks hybrid 3D and surface pieces monotonically without double-counting fetched tiles`() {
+        val h0 = 0 to 0
+        val h1 = 1 to 0
+        val s0 = 10 to 0
+        val tracker = FillTransferTracker(
+            hiresPieceTiles = listOf(setOf(h0), setOf(h0, h1)),
+            surfacePieceTiles = listOf(setOf(s0), setOf(s0)),
+            seedHiresAvg = 200_000L,
+            seedSurfaceAvg = 50_000L,
+        )
+        assertEquals(3, tracker.totalTiles)
+        assertEquals(450_000L, tracker.estimatedTotalBytes)
+
+        tracker.recordHires(h0, 150_000L)
+        assertEquals(350_000L, tracker.estimatedTotalBytes)
+        tracker.finishHiresPiece(setOf(h0))
+        assertEquals(0, tracker.doneTiles)
+        assertEquals(0.25f, tracker.progress, 0.0001f)
+        // h0 is already accounted for, so finishing it does not double-subtract from estimate.
+        assertEquals(350_000L, tracker.estimatedTotalBytes)
+
+        tracker.recordHires(h1, 250_000L)
+        tracker.finishHiresPiece(setOf(h0, h1))
+        assertEquals(2, tracker.doneTiles)
+        assertEquals(0.5f, tracker.progress, 0.0001f)
+        assertEquals(450_000L, tracker.estimatedTotalBytes)
+
+        tracker.recordSurface(s0, 30_000L)
+        tracker.finishSurfacePiece(setOf(s0))
+        assertEquals(2, tracker.doneTiles)
+        assertEquals(0.75f, tracker.progress, 0.0001f)
+
+        tracker.finishSurfacePiece(setOf(s0))
+        assertEquals(3, tracker.doneTiles)
+        assertEquals(1f, tracker.progress, 0.0001f)
+        assertEquals(430_000L, tracker.downloadedBytes)
+        assertEquals(430_000L, tracker.estimatedTotalBytes)
+    }
+
+    @Test
+    fun `orderSurfacePiecesByTile visits every piece once and keeps each surface tile contiguous`() {
+        val tileSize = 512 // 8 pieces of 4x4 chunks (=64 blocks) per tile side
+        val pieces = ArrayList<Pair<Int, Int>>()
+        for (bx in -8..7) for (bz in -8..7) pieces += bx to bz
+
+        val ordered = orderSurfacePiecesByTile(pieces, tileSize, centreChunkX = 0, centreChunkZ = 0)
+        assertEquals(pieces.size, ordered.size)
+        assertEquals(pieces.toSet(), ordered.toSet())
+
+        val seenTiles = HashSet<Pair<Int, Int>>()
+        var currentTile: Pair<Int, Int>? = null
+        for ((bx, bz) in ordered) {
+            val tx = Math.floorDiv(bx * 64 + 32, tileSize)
+            val tz = Math.floorDiv(bz * 64 + 32, tileSize)
+            val tile = tx to tz
+            if (tile != currentTile) {
+                assertTrue(seenTiles.add(tile), "Tile $tile appeared non-contiguously in surface piece order")
+                currentTile = tile
+            }
+        }
+    }
+
+    @Test
+    fun `VoxySyncIndex save ignores RejectedExecutionException when session IO executor is shut down`(@TempDir folder: Path) {
+        val executor = Executors.newSingleThreadExecutor()
+        val index = VoxySyncIndex(folder, executor)
+        index.put(Config.OVERWORLD, 1, 2, 0x123456, 10, hires3d = true)
+        executor.shutdownNow()
+        index.save()
+    }
+}

@@ -175,7 +175,7 @@ The settings are on four tabs. Hover over any setting in the game for an explana
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
 | **Ping sound** | Plays a bell when a ping from someone you trust arrives. Off, the beam still flashes and chat still says so. |
 | **Ping key: double-press up close** | While a block, a creature or a Litematica schematic block is within reach, the ping key pings only on a double press, so it can share the middle mouse button with pick block. |
-| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain using BlueMap's 1:1 surface tiles (compact surface shell, default) or 3D models; plus **Voxy live sync** (client-only spiral streaming + live SSE updates into Voxy); see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
 
 ![The Experimental tab: Sea floor, Ping sound, the ping key's double press, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -365,37 +365,24 @@ regions away or after a restart.
 ## Far terrain from BlueMap
 
 Bobby, Voxy and Distant Horizons can only show land you have loaded yourself, so the far view is
-patchy wherever you have never been. BlueMap's 3D map has that land. On the **Experimental** tab,
-**Fill from BlueMap** rebuilds the chunks around you from it and hands them to these mods:
+patchy wherever you have never been. On the **Experimental** tab, **Fill from BlueMap** rebuilds
+the chunks around you (500 to 5,000 blocks, or **Full map**) from BlueMap and hands them to these mods:
 
 - **Bobby** saves them as cached chunks, so they show inside your render distance where the server
   sends nothing.
 - **Voxy** and **Distant Horizons** take them as far-away terrain.
 
-The tab finds which of the three you have installed and gives each a switch, so you choose which
-get filled. Pick how far (250 to 4,000 blocks around you) and press the button; the line under it
-says how far it has got and how many chunks each mod was given. **Stop filling** stops it.
+Two **Fill source** modes are available:
 
-- **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it
-  has is left alone. When you load a chunk for real, the real one replaces the filled one as usual.
-- **What it looks like.** Every face BlueMap draws belongs to one block, so the visible surface is
-  rebuilt block by block: builds, trees, farms in the sky and the ground under them. Hidden ground
-  is filled in below, water down to its floor, light is the light BlueMap shows, and biomes are
-  guessed from the colour of grass, leaves and water. Stairs keep their default facing, and chests,
-  signs and other block entities are left out. Caves BlueMap leaves out stay solid.
-- **Light on memory and the server.** It works a few chunks at a time, nearest first, so memory use
-  stays the same however far you fill, and waits whenever a mod falls behind. BlueMap's 3D tiles
-  are downloaded two at a time, since BlueMap usually runs on the game server, and kept for a week,
-  so filling the same place again needs no downloading.
-- **Asks first.** Before anything is downloaded it checks that BlueMap has 3D tiles where you are
-  (a map the server draws flat only, as many do for the Nether, has none; the button then says so
-  and stays greyed out for that map until you rejoin), then shows roughly how many tiles and
-  megabytes the fill would download, and that it can't be undone: the mods keep the filled terrain
-  until you visit those places yourself or clear their data for the server. **Start** or **Cancel**.
-- **Carries on.** A tile that can't be downloaded or read is skipped and counted in the last line;
-  only if every tile fails at the start does the fill stop. Going through a portal, it carries on
-  in the dimension it started in for the mods that still can (Voxy usually), and says which
-  dropped out (Bobby and Distant Horizons close a dimension's storage when you leave it).
+- **Surface (fast)** *(default)*: uses BlueMap's 1:1 lowres tiles (~100–160 MB download for a 10,000-block
+  diameter world) and writes a compact surface shell with cliff skirts and water beds, keeping
+  Voxy's disk database well within a few gigabytes even across full worlds.
+- **3D models (heavy)**: uses BlueMap's 3D `.prbm` tiles (with gzip transfer and no unbounded disk
+  cache) for full 3D overhangs and builds on smaller radii.
+
+**Voxy live sync** (also on the Experimental tab, or `/mapexposer voxy on|off|radius <blocks>`):
+streams compact BlueMap surface terrain spirally around you into Voxy and incrementally applies
+live BlueMap SSE tile updates (diffed per chunk, never touching explored or loaded chunks).
 
 ## Sharing with other players
 
@@ -582,6 +569,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
 | `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
+| `voxy` · `voxy on` · `voxy off` · `voxy radius <blocks>` · `voxy radius full` | Shows Voxy live sync status, switches it on or off, or sets its radius (or the full BlueMap) |
 
 ## Limits
 

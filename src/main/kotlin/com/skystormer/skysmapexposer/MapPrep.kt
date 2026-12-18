@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer
 
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
 /**
  * Background preparation of the whole map: after joining, every tile BlueMap has is downloaded and
  * made ready to draw ([TileStore.prepare]), so the map is ready before it is opened. On unless
@@ -21,12 +24,15 @@ package com.skystormer.skysmapexposer
  */
 object MapPrep {
 
-    private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean) {
+    private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean, val manual: Boolean) {
         @Volatile var cancelled = false
+        @Volatile var failed = false
         @Volatile var map = ""
         @Volatile var finding = true
         @Volatile var done = 0
         @Volatile var total = 0
+        val downloadedBytes = AtomicLong()
+        val fetchedTiles = AtomicInteger()
         @Volatile var ended: String? = null
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
@@ -69,7 +75,7 @@ object MapPrep {
     }
 
     /** Starts (again) for [session], the map of [here] first. Returns what to tell the player. */
-    fun start(session: Session, here: String?, refresh: Boolean = false): String {
+    fun start(session: Session, here: String?, refresh: Boolean = false, manual: Boolean = false): String {
         statusAt = 0L
         if (running && job?.refresh == true) return Ui.text("skysmapexposer.prep.refresh_already_running")
         if (running && !refresh) return Ui.text("skysmapexposer.prep.already_preparing")
@@ -79,7 +85,7 @@ object MapPrep {
         if (maps.isEmpty()) return Ui.text("skysmapexposer.prep.no_terrain_used")
         if (running) cancel()
         if (refresh) startedFor = session
-        val started = Job(session, maps, refresh)
+        val started = Job(session, maps, refresh, manual || refresh)
         job = started
         started.thread = background("SkysMapExposer prepare") { work(started) }
         Log.info("{} BlueMap's maps in the background: {}", if (refresh) "Refreshing" else "Preparing", maps.joinToString { "'${it.second}'" })
@@ -127,6 +133,38 @@ object MapPrep {
         return statusLine
     }
 
+    fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+        val current = job ?: return null
+        if (!current.manual) return null
+        val active = current.ended == null && !current.cancelled
+        val fraction = when {
+            !active && !current.failed && !current.cancelled -> 1f
+            current.finding || current.total <= 0 -> 0f
+            else -> current.done.toFloat() / current.total
+        }
+        val title = current.ended ?: run {
+            val head = Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map)
+            if (current.finding) Ui.text("skysmapexposer.prep.finding_tiles", head)
+            else {
+                val pct = (fraction.coerceIn(0f, 1f) * 100).toInt()
+                val downloaded = current.downloadedBytes.get()
+                val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                    current.done, current.total, current.fetchedTiles.get(), downloaded, DEFAULT_SURFACE_BYTES,
+                )
+                val transfer = ProgressBossBar.formatTransfer(downloaded, estTotal)
+                Ui.text("skysmapexposer.bossbar.prep_progress", head, current.done, current.total, transfer, pct)
+            }
+        }
+        return ProgressBossBar.Snapshot(
+            title = title,
+            fraction = fraction,
+            active = active,
+            done = current.ended != null && !current.cancelled && !current.failed,
+            failed = current.failed || current.cancelled,
+            endedAt = current.endedAt,
+        )
+    }
+
     private fun makeStatus(): String? {
         val current = job ?: return null
         current.ended?.let { ended ->
@@ -164,11 +202,13 @@ object MapPrep {
             end(job, message)
         } catch (e: Exception) {
             if (job.cancelled) return
+            job.failed = true
             Log.warn("Map preparation stopped: {}", e.toString())
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
             end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
         } finally {
             if (job.cancelled && job.ended == null) {
+                job.failed = true
                 end(job, Ui.text(if (job.refresh) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.stopped"))
             }
         }
@@ -188,6 +228,8 @@ object MapPrep {
         job.map = map
         job.finding = true
         job.done = 0
+        job.downloadedBytes.set(0L)
+        job.fetchedTiles.set(0)
         val layout = blueMap.layout(map)
         val (startX, startZ) = runCatching { blueMap.startPosition(map) }.getOrNull() ?: (0 to 0)
         val store = job.session.tiles
@@ -225,7 +267,10 @@ object MapPrep {
             }
             if (job.cancelled) return true
             if (caveDimension == dimension) return false
-            val asked = store.prepare(key, 1, layout.tileSize)
+            val asked = store.prepare(key, 1, layout.tileSize) { bytes ->
+                job.downloadedBytes.addAndGet(bytes)
+                job.fetchedTiles.incrementAndGet()
+            }
             job.done++
             if (asked) {
                 val gap = 1000L / Config.prepareTilesPerSecond.coerceAtLeast(1)
@@ -250,6 +295,10 @@ object MapPrep {
         if (job.cancelled) return null
         return try {
             val bytes = job.session.tiles.refreshForPreparation(key, layout.blocksPerPixel(key.lod), layout.tileSize, cacheEmpty) { job.cancelled }
+            if (bytes != null) {
+                job.downloadedBytes.addAndGet(bytes.size.toLong())
+                job.fetchedTiles.incrementAndGet()
+            }
             job.consecutiveFailures = 0
             bytes
         } catch (e: Exception) {
@@ -271,4 +320,5 @@ object MapPrep {
     private const val SHOWN_AFTER = 10_000L
     private const val STATUS_EVERY_MS = 1_000L
     private const val MAX_CONSECUTIVE_FAILURES = 5
+    private const val DEFAULT_SURFACE_BYTES = 64_000L
 }
