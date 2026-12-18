@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer.download.xaero
 
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
-import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.Backups
@@ -202,7 +201,7 @@ object BlueMapDownload {
         val blueMap = job.blueMap!!
         val map = job.mapId!!
         val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
-        val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map) { job.cancelled } else null
+        val detailed = job.detailed(blueMap, map, job.quality)
         job.total = found.regions.size
         job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why -> return@findOff job.refuse(why) }
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)

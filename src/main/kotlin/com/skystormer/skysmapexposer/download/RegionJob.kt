@@ -222,6 +222,13 @@ open class RegionJob<T>(
      * Asks BlueMap what it has of map [mapId]: every finest tile under [area], or, with no area, the
      * tiles its coarsest level shows anything in. Null if cancelled part way. Finding thread.
      */
+    /**
+     * BlueMap's 3D tiles for [mapId], read alongside its pictures for a [Config.DownloadQuality.DETAILED]
+     * download; null otherwise. Set up the same way on every map; stops with the job. Finding thread.
+     */
+    internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? =
+        if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, session!!, mapId) { cancelled } else null
+
     fun findOnBlueMap(blueMap: BlueMap, mapId: String, area: BlockArea?): Found? {
         val layout = blueMap.layout(mapId)
         val size = layout.tileSize

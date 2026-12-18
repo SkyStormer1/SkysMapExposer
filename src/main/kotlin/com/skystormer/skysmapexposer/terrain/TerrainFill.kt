@@ -478,6 +478,7 @@ object TerrainFill {
             }
         } finally {
             job.progress.active.forEach { runCatching { it.afterBatch() } }
+            job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
             builders.shutdownNow()
             blueMap.close()
