@@ -113,9 +113,11 @@ object SettingsScreen {
             tilesTab()
             chatTab()
             experimentalTab()
-            if (notSetUp) config.setFallbackCategory(servers)
             config.setSavingRunnable { save() }
             screen = config.build()
+            // On the built screen: the builder's own setFallbackCategory hands it on as the tab's
+            // English text, which never equals a translated tab's name, so it opened on the first.
+            if (notSetUp) (screen as? AbstractConfigScreen)?.setFallbackCategory(servers.categoryKey)
             return screen
         }
 
