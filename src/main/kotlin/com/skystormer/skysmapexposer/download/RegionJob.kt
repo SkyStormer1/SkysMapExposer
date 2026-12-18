@@ -183,6 +183,16 @@ open class RegionJob<T>(
         closeBlueMap()
     }
 
+    /**
+     * Stopped by an error while writing ([TickGuard]), [why] said in its end line: cancelled, its
+     * connection to BlueMap closed so the finding thread is not left waiting on a tile. The same on
+     * every map; each then lets go of what it holds in its own way.
+     */
+    fun stopOnError(why: String) {
+        error = why
+        cancel()
+    }
+
     private fun closeBlueMap() {
         if (openedBlueMap.isInitialized()) runCatching { blueMap?.close() }
     }
@@ -219,16 +229,16 @@ open class RegionJob<T>(
     }
 
     /**
-     * Asks BlueMap what it has of map [mapId]: every finest tile under [area], or, with no area, the
-     * tiles its coarsest level shows anything in. Null if cancelled part way. Finding thread.
-     */
-    /**
      * BlueMap's 3D tiles for [mapId], read alongside its pictures for a [Config.DownloadQuality.DETAILED]
      * download; null otherwise. Set up the same way on every map; stops with the job. Finding thread.
      */
     internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? =
         if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, session!!, mapId) { cancelled } else null
 
+    /**
+     * Asks BlueMap what it has of map [mapId]: every finest tile under [area], or, with no area, the
+     * tiles its coarsest level shows anything in. Null if cancelled part way. Finding thread.
+     */
     fun findOnBlueMap(blueMap: BlueMap, mapId: String, area: BlockArea?): Found? {
         val layout = blueMap.layout(mapId)
         val size = layout.tileSize
@@ -331,13 +341,22 @@ open class RegionJob<T>(
             if (asking === this) asking = null
         }
         if (!cancelled) return null
-        declined = true
         return Ui.text("skysmapexposer.download.cancelled_before_writing", title)
     }
 
-    /** Turned down at its question, before anything was written: the answer to [Cancel] has said so already. */
+    /**
+     * Turned down by its question's own Cancel button ([decline]), before anything was written: the
+     * answer to it has said so already. Cancelled any other way while it asks (`download cancel`, the
+     * settings' Stop download), its end line still says nothing was written.
+     */
     @Volatile
     private var declined = false
+
+    /** Its question answered no: stopped, with no end line after the answer's own. */
+    fun decline() {
+        declined = true
+        cancel()
+    }
 
     /** Each region written: what it changed ([ChunkCount]), the same on every map. Client thread. */
     fun counted(region: ChunkCount) {
@@ -454,11 +473,16 @@ open class RegionJob<T>(
         var sinceRoomChecked = 0
         for ((rx, rz) in found.regions) {
             if (cancelled) break
-            // The drive filling up as it writes (with something else writing too): stopped before it is full.
+            // The drive filling up as it writes (with something else writing too): stopped before it is
+            // full. Said plainly at the end, as a reason rather than a failure: there is nothing more to log.
             if (++sinceRoomChecked >= ROOM_EVERY) {
                 sinceRoomChecked = 0
                 val free = DownloadCheck.room(writesTo).first
-                if (free != null && free < DownloadCheck.ROOM_SPARE) throw IllegalStateException(Ui.text("skysmapexposer.download.drive_nearly_full", SharedTerrain.size(free)))
+                if (free != null && free < DownloadCheck.ROOM_SPARE) {
+                    error = Ui.text("skysmapexposer.download.stopped_because", title, Ui.text("skysmapexposer.download.drive_nearly_full", SharedTerrain.size(free)))
+                    Log.warn("{}: stopped, {} free on the drive", title, SharedTerrain.size(free))
+                    break
+                }
             }
             val gaps = gapsOf?.invoke(rx, rz)
             if (cancelled) break

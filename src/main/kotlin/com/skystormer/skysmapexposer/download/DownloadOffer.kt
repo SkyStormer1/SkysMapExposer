@@ -99,7 +99,7 @@ object DownloadOffer {
             }))
             .then(ClientCommands.literal("no").then(ClientCommands.argument("question", IntegerArgumentType.integer()).executes {
                 val asking = asked(it)
-                asking?.cancel()
+                asking?.decline()
                 Ui.reply(it, if (asking != null) Ui.text("skysmapexposer.download.not_downloading") else Ui.text("skysmapexposer.download.nothing_asked"))
             }))
             .then(ClientCommands.literal("cancel").executes {

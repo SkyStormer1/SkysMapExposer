@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.download
 
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 
 /**
@@ -59,25 +58,6 @@ class SkippedRegions {
             is java.nio.file.NoSuchFileException -> Ui.text("skysmapexposer.skipped.file_went_away")
             is java.nio.file.FileSystemException -> e.reason?.takeIf { it.isNotBlank() } ?: Ui.text("skysmapexposer.skipped.drive_refused")
             else -> e.message?.takeIf { it.length <= 80 } ?: e.javaClass.simpleName
-        }
-    }
-}
-
-/** A region of a terrain file that could not be read: skipped and named at the end ([SkippedRegions.UNREADABLE]). */
-class UnreadableRegion(cause: Throwable) : Exception(cause)
-
-/** Runs a tick's work, turning an error into [stop] instead of a crash. */
-object TickGuard {
-    fun run(what: String, stop: (String) -> Unit, work: () -> Unit) {
-        try {
-            work()
-        } catch (e: Throwable) {
-            Log.error("$what hit an error and stopped", e)
-            try {
-                stop(Ui.text("skysmapexposer.skipped.stopped_after_error", what, e.message ?: e.javaClass.simpleName))
-            } catch (again: Throwable) {
-                Log.error("Could not stop $what cleanly", again)
-            }
         }
     }
 }

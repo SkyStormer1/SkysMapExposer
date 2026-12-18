@@ -12,6 +12,11 @@ import kotlin.math.pow
  * into Xaero's own map means picking, for each pixel, the block whose colour comes closest — and
  * then Xaero draws it natively, with its own shading, at every zoom, without this mod present.
  *
+ * The same palette chooses the blocks a download puts in JourneyMap's chunk cache, matched to
+ * JourneyMap's colours of them instead ([BlockGuesser] is given each map's colours), so terrain
+ * files saved from either map hold the same kind of blocks. Its Oklab tests for water also serve
+ * the biome guesses and the sea floor overlay.
+ *
  * The block identities are invented. That is the honest cost of the trade, and the reason a
  * download only ever runs when asked for: what you gain is terrain that persists and renders like
  * the rest of your map, and what you lose is any truth about what is actually there.

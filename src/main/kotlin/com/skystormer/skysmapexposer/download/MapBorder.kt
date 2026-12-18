@@ -7,8 +7,9 @@ import net.minecraft.client.Minecraft
 import kotlin.math.roundToLong
 
 /**
- * The world border of a dimension, for clearing what lies past it from either map: a square given
- * by hand ([Box]), else BlueMap's drawn "World Border" outline, else the game's own border.
+ * The world border of a dimension, on either map: for clearing what lies past it, and for telling
+ * whether a download of a whole map is bounded ([RegionJob.checkBeforeWriting]). A square given by
+ * hand ([Box]), else BlueMap's drawn "World Border" outline, else the game's own border.
  */
 object MapBorder {
 

@@ -46,12 +46,14 @@ import java.util.concurrent.atomic.AtomicInteger
  *    border, taken off it;
  *  - a shared map file ([addShared]), coloured as JourneyMap colours its own ([JourneyMapShared]).
  *
- * All run the same way ([RegionJob], as Xaero's do), and end with the same line. Regions are found off the client thread and
- * changed on it, one a tick. Each is copied aside into this edit's own batch of copies ([Backups])
- * before it changes, which `/mapexposer restore` puts back ([restore]), as on Xaero's map. A region JourneyMap holds in memory, and that this
- * JourneyMap won't let be changed there, is not written (it would write its own over it): it waits
- * until JourneyMap lets go, and the edit isn't over until it has, as Xaero's waits for its regions
- * to load and save, so a second edit can never start under it.
+ * All run the same way ([RegionJob], as Xaero's do), and end with the same line. Regions are found
+ * off the client thread, changed on the job's own writer thread, up to [MAX_WRITING] at once, and
+ * told to JourneyMap on the client thread. Each is copied aside into this edit's own batch of copies
+ * ([Backups]) before it changes, which `/mapexposer restore` puts back ([restore]), as on Xaero's
+ * map. A region JourneyMap holds in memory, and that this JourneyMap won't let be changed there, is
+ * not written (it would write its own over it): it waits until JourneyMap lets go, and the edit
+ * isn't over until it has, as Xaero's waits for its regions to load and save, so a second edit can
+ * never start under it.
  *
  * Only the day map: the night, topo and cave maps are JourneyMap's own to make as you explore.
  */
@@ -124,14 +126,18 @@ internal object JourneyMapEdits {
         val view = session.view(mapId)
         val (layer, why) = MapLayers.downloadLayer(MapLayers.SURFACE, SeaFloor.hasCeiling(dimension), view)
         if (layer == null) return if (view == null) why!! else Ui.text("skysmapexposer.edit.bluemaps_map_here_shows")
-        val job = begin(RegionJob.Kind.download(), session, dimension, keepInCache = true) ?: return busyOrMissing()
+        val (job, cannot) = begin(RegionJob.Kind.download(), session, dimension, keepInCache = true)
+        job ?: return cannot!!
         val biomes = JourneyMapImportedBiomes.folder(dimension)
         val registries = Minecraft.getInstance().level!!.registryAccess()
         val blocks = area?.let(BlockArea::ofChunks)
         // Season dates, made here on the client thread, where they are read.
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(dimension)?.let { JourneyMapFiles.age(dimension, it) } else null
+        // The chunk cache, when the download writes into it too, for the room check: asked here, on
+        // the client thread, as the day folder is.
+        val cacheFolder = if (job.cache != null) JourneyMapFiles.chunkCacheFolder(dimension) else null
         val quality = Config.downloadQuality
-        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, quality) }
+        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.download.downloading_with_note", "")
@@ -141,16 +147,14 @@ internal object JourneyMapEdits {
      * Finds what BlueMap has in [blocks], or everywhere, and hands each region's colours over. Only
      * unexplored: a region your map has everywhere is skipped, and only BlueMap's tiles over its
      * gaps are fetched for the rest, as for Xaero's map; chunks from before the season ([age]) count
-     * as gaps. Finding thread.
+     * as gaps. [cacheFolder] is JourneyMap's chunk cache when it is written to too. Finding thread.
      */
     private fun findDownload(
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
-        quality: Config.DownloadQuality,
+        cacheFolder: Path?, quality: Config.DownloadQuality,
     ) {
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
-        // The chunk cache beside the day pictures, when it is written to too.
-        val cacheFolder = if (job.cache != null) job.folder.parent?.resolve("chunk_cache") else null
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
         job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
         val detailed = job.detailed(blueMap, mapId, quality)
@@ -158,9 +162,12 @@ internal object JourneyMapEdits {
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
         val guesser = BlockGuesser(registries, job.dimensionId, JourneyMapShared::baseColour)
-        val olds = HashMap<Pair<Int, Int>, java.util.BitSet?>()
+        // Each region's chunks from before the season, until it is handed over; none kept for a region
+        // with no gaps, which is skipped before it gets there.
+        val olds = HashMap<Pair<Int, Int>, java.util.BitSet>()
         val gapsOf = if (!unexploredOnly) null else { rx: Int, rz: Int ->
-            gaps(job.folder, rx, rz, blocks, oldChunks(job, age, rx, rz).also { olds[rx to rz] = it })
+            val old = oldChunks(job, age, rx, rz)
+            gaps(job.folder, rx, rz, blocks, old).also { if (old != null && !it.isEmpty) olds[rx to rz] = old }
         }
         job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed) { region, detail ->
             val rx = region.regionX
@@ -288,7 +295,8 @@ internal object JourneyMapEdits {
         if (file.layer != MapLayers.SURFACE) {
             return Ui.text("skysmapexposer.edit.this_map_journeymaps_day", SharedTerrain.layerName(file.layer), name)
         }
-        val job = begin(RegionJob.Kind.adding(file.from), null, file.dimensionId, keepInCache = true) ?: return busyOrMissing()
+        val (job, cannot) = begin(RegionJob.Kind.adding(file.from), null, file.dimensionId, keepInCache = true)
+        job ?: return cannot!!
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { JourneyMapFiles.age(file.dimensionId, it) } else null
         job.findOff("SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
@@ -337,13 +345,15 @@ internal object JourneyMapEdits {
             if (pixels[i] ushr 24 != 0) had.set(chunk)
             val colour = picture[i]
             if (colour ushr 24 == 0) continue
-            val wasUnexplored = unexploredOnly && pixels[i] ushr 24 != 0
-            val wasTaken = wasUnexplored && old?.get(chunk) == true
+            // Your own explored pixel, which a fill of only unexplored chunks leaves as it is, unless
+            // its chunk is from before the season.
+            val yours = unexploredOnly && pixels[i] ushr 24 != 0
+            val wasTaken = yours && old?.get(chunk) == true
             if (pixels[i] == colour) {
-                if (!wasUnexplored || wasTaken) taken?.set(i)
+                if (!yours || wasTaken) taken?.set(i)
                 continue
             }
-            if (wasUnexplored && !wasTaken) continue
+            if (yours && !wasTaken) continue
             pixels[i] = colour
             taken?.set(i)
             changed.set(chunk)
@@ -367,7 +377,8 @@ internal object JourneyMapEdits {
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
     fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? {
-        val job = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId) ?: return busyOrMissing()
+        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId)
+        job ?: return cannot
         job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return null
     }
@@ -404,22 +415,31 @@ internal object JourneyMapEdits {
 
     // ---- running an edit ----
 
-    /** A job of [kind]; [session] for a download. Null while the map is busy ([RegionJob.busy]) or has no map folder. */
-    private fun begin(kind: RegionJob.Kind, session: Session?, dimension: String, keepInCache: Boolean = false): Job? {
-        if (job != null || RegionJob.busy() != null) return null
-        val folder = JourneyMapFiles.dayFolder(dimension) ?: return null
-        Minecraft.getInstance().player ?: return null
+    /**
+     * A job of [kind]; [session] for a download. Or, with no job, why it can't start, to tell you:
+     * the map busy ([RegionJob.busy]), no map folder, not in a world, or no folder for its copies.
+     */
+    private fun begin(kind: RegionJob.Kind, session: Session?, dimension: String, keepInCache: Boolean = false): Pair<Job?, String?> {
+        if (job != null || RegionJob.busy() != null) {
+            return null to (RegionJob.busy() ?: Ui.text("skysmapexposer.download.something_already_being_written"))
+        }
+        val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
+        Minecraft.getInstance().player ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
         val started = Job(kind, session, dimension, folder)
-        started.backups = Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server())) ?: return null
+        started.backups = try {
+            Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server()))
+        } catch (e: java.io.IOException) {
+            // Nothing is changed without its copy, so nothing is changed at all: said in a few words,
+            // the full error logged.
+            Log.warn("{}: could not make the folder for its copies: {}", started.title, e.toString())
+            return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
+        } ?: return null to Ui.text("skysmapexposer.edit.no_copies_folder")
         if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(started.backups))
         job = started.also { RegionJob.last = it }
-        return started
+        return started to null
     }
-
-    private fun busyOrMissing(): String =
-        RegionJob.busy() ?: Ui.text(if (job != null) "skysmapexposer.download.something_already_being_written" else "skysmapexposer.edit.journeymap_has_no_map")
 
     /** Hands [edit] to the client thread; false once cancelled. */
     private fun queue(job: Job, edit: Edit): Boolean {
@@ -450,9 +470,8 @@ internal object JourneyMapEdits {
         val running = job ?: return
         if (running.crashed) return drain(running)
         TickGuard.run(running.title, { why ->
-            running.error = why
             running.crashed = true
-            running.cancel()
+            running.stopOnError(why)
         }) { tick(running) }
     }
 

@@ -62,10 +62,11 @@ import java.util.concurrent.ConcurrentLinkedQueue
 object BlueMapDownload {
 
     /**
-     * One region to write, and how to make its pixels once there is a palette to make them with;
-     * null while they are still being made elsewhere (a shared map's, read off the client thread).
+     * One region to write, and how to make its pixels, from the job's palette when it has one
+     * ([Job.coloured]); null while they are still being made elsewhere (a shared map's, read off the
+     * client thread).
      */
-    private class Pending(val regionX: Int, val regionZ: Int, val pixels: (XaeroPalette) -> XaeroWriter.Pixels?)
+    private class Pending(val regionX: Int, val regionZ: Int, val pixels: (XaeroPalette?) -> XaeroWriter.Pixels?)
 
     /**
      * A region about to have BlueMap's tiles fetched for it, which the client thread looks at first:
@@ -112,6 +113,11 @@ object BlueMapDownload {
         var active: Active? = null
         val saving = ArrayList<Pair<MapRegion, Long>>()
         var palette: XaeroPalette? = null
+        /**
+         * Whether its pixels are coloured from Xaero's textures ([XaeroPalette]): a download's are; a
+         * shared map's come with their blocks, and a clear writes none, so neither waits for a palette.
+         */
+        val coloured: Boolean get() = mapId != null
         val guide: BiomeGuide? by lazy { if (Config.guessBiomes) BiomeGuide.forDimension(dimensionId) else null }
         /** Season dates: a chunk mapped before the season began is written over like one never mapped. */
         val age: MapAge? = MapBackup.age(dimensionId, folder)
@@ -216,7 +222,7 @@ object BlueMapDownload {
             answer(job, asked.removeFirst())
         }
         job.forEachBlueMapRegion(found, job.area, job.guide, gapsOf, detailed) { picture, detail ->
-            job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette, detail) })
+            job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette!!, detail) })
         }
     }
 
@@ -237,11 +243,16 @@ object BlueMapDownload {
         TickGuard.run(job.title, { why -> crashed(job, why) }) { tick(job) }
     }
 
+    /**
+     * Stopped by an error, as JourneyMap's are ([RegionJob.stopOnError]), and ended at once: Xaero's
+     * internals may be what failed, so nothing more is written or waited for. A region loaded and not
+     * yet written into is let go of; one written into part way stays marked, so Xaero saves what went in.
+     */
     private fun crashed(job: Job, why: String) {
-        job.error = why
-        job.cancelled = true
-        job.active = null
+        val unwritten = job.active?.takeIf { it.pixels == null }?.region
+        job.stopOnError(why)
         end(job)
+        unwritten?.let(XaeroWriter::release)
     }
 
     private fun tick(job: Job) {
@@ -306,7 +317,16 @@ object BlueMapDownload {
     /** Done with [probe] without an answer: everything is fetched, and Xaero need not keep its region in full. */
     private fun letGo(processor: MapProcessor?, job: Job, probe: Probe) {
         probe.answer.complete(null)
-        processor?.getLeafMapRegion(job.layer, probe.regionX, probe.regionZ, false)?.let(XaeroWriter::release)
+        release(processor, job, probe.regionX, probe.regionZ)
+    }
+
+    /**
+     * Region ([x], [z]) asked of Xaero ([XaeroWriter.loaded]) and given up on before it loaded: its
+     * "being written" mark taken back, so that if Xaero loads it later it neither keeps it in full
+     * nor saves it again for nothing.
+     */
+    private fun release(processor: MapProcessor?, job: Job, x: Int, z: Int) {
+        processor?.getLeafMapRegion(job.layer, x, z, false)?.let(XaeroWriter::release)
     }
 
     /** Why the job has to wait until the world map shows its map again, or null when it does. */
@@ -362,6 +382,7 @@ object BlueMapDownload {
                     Log.info("Download: Xaero has not loaded region {}_{} yet; trying it again at the end", pending.regionX, pending.regionZ)
                     return
                 }
+                release(processor, job, pending.regionX, pending.regionZ)
                 skip(job, pending, Ui.text("skysmapexposer.download.in", SkippedRegions.NOT_LOADED, LOAD_WAIT / 1000))
                 Log.warn("Download: Xaero did not load region {}_{} within {} s; skipped it", pending.regionX, pending.regionZ, LOAD_WAIT / 1000)
             }
@@ -369,11 +390,11 @@ object BlueMapDownload {
         }
         active.region = region
         // Made in one tick; its blocks' colours, read from Xaero's textures, in the next few: not all in one frame.
-        val palette = job.palette ?: run {
+        val palette = if (!job.coloured) null else job.palette ?: run {
             Minecraft.getInstance().level?.let { job.palette = XaeroPalette(it, job.dimensionId) }
             return
         }
-        if (!palette.prepare(System.nanoTime() + WRITE_BUDGET)) return
+        if (palette != null && !palette.prepare(System.nanoTime() + WRITE_BUDGET)) return
         val pixels = active.pixels ?: try {
             pending.pixels(palette)?.also { active.pixels = it } ?: return
         } catch (e: UnreadableRegion) {

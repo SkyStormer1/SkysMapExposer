@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.download
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -93,11 +94,8 @@ object DownloadCheck {
         val properties = java.util.Properties()
         for ((k, v) in known + (kind to (next to all.toInt()))) properties[k] = "${v.first} ${v.second}"
         try {
-            Files.createDirectories(LEARNED.parent)
             // Written aside and moved into place, so it is never read half written, nor lost to a crash part way.
-            val aside = LEARNED.resolveSibling("download-sizes.properties.new")
-            Files.newOutputStream(aside).use { properties.store(it, "Bytes a downloaded region took, and how many regions that was measured from") }
-            Files.move(aside, LEARNED, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            SafeFiles.writeProperties(LEARNED, properties, "Bytes a downloaded region took, and how many regions that was measured from")
             Log.info("Downloads into {}: {} regions measured at {} each, now reckoned at {}", kind, count, SharedTerrain.size(bytes / count), SharedTerrain.size(next))
         } catch (e: Exception) {
             Log.warn("Could not keep the size of downloaded regions in {}: {}", LEARNED, e.toString())
@@ -183,8 +181,6 @@ object DownloadCheck {
             pretendFree to null
         }
     }
-
-    /** JourneyMap's chunk cache files, `c.x.z.jmc`. */
 
     /** Kept free on the drive: a download that would leave less does not start. */
     const val ROOM_SPARE = 256L shl 20
