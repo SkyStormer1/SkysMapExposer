@@ -55,7 +55,7 @@ import java.nio.file.Path
  * - `biomecheck` logs how often [BiomeZoom] picks the biome the game shows, around you
  * - `click <text>` runs the newest chat button reading that, e.g. `click [Add waypoints]`
  * - `fill <blocks>` starts a terrain fill that far around you, as the settings button does
- * - `fillwait` waits for a terrain fill to finish, then logs how it went
+ * - `fillwait` waits for a terrain fill to finish, then logs how it went; `fillstop` stops it, as the settings button does
  * - `mapzoom <scale>` zooms the open world map to that many pixels a block (Xaero eases to it)
  * - `refresh` presses the map bar's Refresh button
  * - `goto <x> <z> [dimension]` sends the installed map's full-screen map there, as the player list's Go to does
@@ -69,15 +69,16 @@ import java.nio.file.Path
  * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
  * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
  * - `pingkey` logs what the ping key would do; `litematica <file> <x> <y> <z>` places a schematic (Litematica installed)
- * - `boxset <start>|<text>` puts <text> in the open screen's first text box whose text starts with <start>
+ * - `boxset <start>|<text>` puts <text> in the open screen's first text box whose text starts with <start>, nested ones too;
+ *   `boxes` logs every text box's text, `errors` what each settings row says is wrong; `pressall <text>|<text>…` presses
+ *   every button, nested ones too, reading one of those (the settings' Yes and No, say)
  * - `zoom in|out` zooms the open screen, as JourneyMap's full-screen map does
  * - `gotoplayer` centres the map on the first player BlueMap lists in your dimension
  * - `openmap <file>` opens a file from the shared maps folder; `download minX minZ maxX maxZ` and `downloadwait`
  *   download from BlueMap into Xaero's map; `mapdownload minX minZ maxX maxZ` into whichever map is installed, and
  *   `mapwait` waits for it or an added map file
-
  * - `addshared blank|all` adds the map file opened last, as its chat button would
- * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler
+ * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler; `wheel <clicks>` the wheel (negative: down)
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
  * - `join <world>` opens that singleplayer world, first making it (creative, peaceful) if needed
  * - `server <address>` joins that server
@@ -85,6 +86,7 @@ import java.nio.file.Path
  * - `waitworld` waits until you are in a world with no screen open
  * - `leave` saves and quits to the title screen, as the pause menu does
  * - `waittitle` waits until you are back on the title screen
+ * - `headlog on|off` logs, every frame, where each player head is drawn and where BlueMap last put them
  * - `heap` collects garbage and logs the memory in use, for checking that leaving frees it; `fps` logs the frame rate, `fpslog on|off` logs it every second
  * - `quit` closes the game
  *
@@ -102,7 +104,40 @@ object AutoTest {
     init {
         ClientTickEvents.END_CLIENT_TICK.register(::tick)
         MapExposerClient.tickTimer = ::tookTick
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(
+            net.minecraft.resources.Identifier.fromNamespaceAndPath("skysmapexposer", "autotest_heads"),
+            object : net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement {
+                override fun extractRenderState(graphics: net.minecraft.client.gui.GuiGraphicsExtractor, delta: net.minecraft.client.DeltaTracker) {
+                    if (headLogging) logHeads()
+                }
+            },
+        )
     }
+
+    // `headlog on|off`: every frame, each player head answered since the last frame: where it is drawn
+    // and where BlueMap last put them, by [PlayerMotion]'s own record of its answers.
+    private var headLogging = false
+    private val headsLogged = HashMap<Any, Long>()
+
+    private fun logHeads() {
+        val motion = com.skystormer.skysmapexposer.pins.PlayerMotion
+        val entries = motion.javaClass.getDeclaredField("entries").apply { isAccessible = true }.get(motion) as Map<*, *>
+        for ((key, entry) in entries) {
+            entry ?: continue
+            fun field(name: String) = entry.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(entry)
+            val at = field("askedAt") as Long
+            if (headsLogged.put(key!!, at) == at) continue
+            val reported = field("askedWith") as? com.skystormer.skysmapexposer.pins.Markers.Player ?: continue
+            val answer = field("answer") as DoubleArray
+            val dimension = key.javaClass.getDeclaredField("dimension").apply { isAccessible = true }.get(key)
+            Log.info("AutoTest: head {} {} {} {} {} rep {} {}", reported.label, dimension, System.currentTimeMillis(),
+                "%.3f".format(answer[0]), "%.3f".format(answer[2]), "%.3f".format(reported.x), "%.3f".format(reported.z))
+        }
+    }
+
+    /** Everything on [screen], and inside whatever holds more (a list's rows, a row's boxes), depth first. */
+    private fun nested(screen: net.minecraft.client.gui.components.events.ContainerEventHandler): List<net.minecraft.client.gui.components.events.GuiEventListener> =
+        screen.children().flatMap { child -> listOf(child) + ((child as? net.minecraft.client.gui.components.events.ContainerEventHandler)?.let(::nested) ?: emptyList()) }
 
     fun tick(client: Minecraft) {
         val file = file ?: return
@@ -265,6 +300,10 @@ object AutoTest {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.radius = rest.toInt()
                     Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.TerrainFill.start())
                 }
+                "fillstop" -> {
+                    com.skystormer.skysmapexposer.terrain.TerrainFill.cancel()
+                    Log.info("AutoTest: fill stop pressed")
+                }
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {
                         queue.addFirst(step)
@@ -351,6 +390,12 @@ object AutoTest {
                     }
                     Log.info("AutoTest: {} {}", verb, rest)
                 }
+                // `wheel <clicks>`: the mouse wheel where the mouse is, through Minecraft's own handler; negative scrolls down.
+                "wheel" -> {
+                    val handler = client.mouseHandler
+                    val scroll = handler.javaClass.declaredMethods.first { it.name == "onScroll" && it.parameterCount == 3 }.apply { isAccessible = true }
+                    scroll.invoke(handler, client.window.handle(), 0.0, rest.toDouble())
+                }
                 // The right mouse button on the screen open, where the mouse is: down, dragged to where
                 // the mouse is now, up; through the same hooks as a real one.
                 "rightdown", "rightdrag", "rightup" -> {
@@ -430,10 +475,28 @@ object AutoTest {
                 // `boxset <start>|<text>`: the open screen's first text box whose text starts with <start> gets <text>.
                 "boxset" -> {
                     val (start, text) = rest.split('|', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                    val box = client.gui.screen()?.children()?.filterIsInstance<net.minecraft.client.gui.components.EditBox>()
-                        ?.firstOrNull { it.value.startsWith(start) }
+                    // `#<n>` for the start: the n-th box (from 1), for one that is empty.
+                    val boxes = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.EditBox>().orEmpty()
+                    val box = start.removePrefix("#").toIntOrNull()?.takeIf { start.startsWith("#") }?.let { boxes.getOrNull(it - 1) }
+                        ?: boxes.firstOrNull { it.value.startsWith(start) }
                     if (box == null) Log.warn("AutoTest: no text box starting '{}'", start) else box.value = text
                 }
+                // `pressall <text>|<text>…`: presses every button on the open screen, nested ones too, that reads one of those, each once.
+                "pressall" -> {
+                    val texts = rest.split('|').map(String::trim).toSet()
+                    val buttons = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.AbstractButton>()
+                        ?.filter { it.active && it.message.string.trim() in texts }.orEmpty()
+                    buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)) }
+                    Log.info("AutoTest: pressed {} buttons reading {}", buttons.size, texts)
+                }
+                // `boxes`: every text box on the open screen, nested ones (the settings' rows) too, and what it holds.
+                "boxes" -> Log.info("AutoTest: boxes: {}", client.gui.screen()?.let(::nested)
+                    ?.filterIsInstance<net.minecraft.client.gui.components.EditBox>()?.joinToString(" | ") { it.value })
+                // `errors`: what each settings row says is wrong with it, as the settings screen shows in red.
+                "errors" -> Log.info("AutoTest: errors: {}", client.gui.screen()?.let(::nested)
+                    ?.filterIsInstance<me.shedaniel.clothconfig2.api.AbstractConfigEntry<*>>()
+                    ?.mapNotNull { entry -> entry.configError.orElse(null)?.let { "${entry.fieldName.string}: ${it.string}" } }
+                    ?.joinToString(" | ")?.ifEmpty { "none" })
                 // `pingkey`: what the ping key would do now, without needing a key bound: ping, or leave it to pick block.
                 "pingkey" -> Log.info("AutoTest: ping key: {}", PlayerPings.sendLookedAt() ?: "left to pick block")
                 // `litematica <file> <x> <y> <z>`: places schematics/<file> with its corner there, as Litematica's own menu would.
@@ -463,6 +526,11 @@ object AutoTest {
                         "$x,$z", tile?.state, tile?.contentVersion, tile?.liveAt, tile?.revalidatedAt)
                     com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames = 0
                     com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames = 0
+                }
+                "headlog" -> {
+                    headLogging = rest != "off"
+                    headsLogged.clear()
+                    Log.info("AutoTest: headlog {}", if (headLogging) "on" else "off")
                 }
                 "fpslog" -> {
                     fpsLogging = rest != "off"
