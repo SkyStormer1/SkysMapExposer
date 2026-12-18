@@ -100,8 +100,9 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     }
 
     /**
-     * The players in [map]'s dimension, as BlueMap last reported them. Asked for every couple of
-     * seconds, and only while something is showing them. Client thread.
+     * The players in [map]'s dimension, as BlueMap last reported them. Asked for every second, as
+     * BlueMap's own web map does, and only while something is showing them: a far head guesses
+     * ahead only until the next answer, so a player who stops is overrun by half as much. Client thread.
      */
     fun players(map: String): List<Player> {
         val now = System.currentTimeMillis()
@@ -325,7 +326,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     }
 
     private companion object {
-        const val PLAYER_REFRESH_MS = 2_000L
+        const val PLAYER_REFRESH_MS = 1_000L
         const val PLAYER_EXPIRY_NS = 10_000_000_000L
         const val HEAD_RETRY_MS = 60_000L
         const val STEVE = "assets/steve.png"
