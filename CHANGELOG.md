@@ -93,6 +93,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
 - Why nothing of BlueMap is drawn (in `/mapexposer` and the settings) is worded the same on Xaero's map and JourneyMap. JourneyMap no longer tells you to switch to the cave map while it is still checking whether a Nether map shows the roof or the inside.
 - The note that caves hide BlueMap's terrain no longer shows on Xaero's map in a dimension BlueMap does not map, as on JourneyMap.
+- JourneyMap: an error drawing BlueMap's terrain or the biome tint is told once in chat and listed in `/mapexposer`, as on Xaero's map, and turns off only the map it happened on (full-screen map or minimap) until you rejoin.
 
 ## 1.10.0
 

@@ -240,7 +240,7 @@ object JourneyMapAdapter : MapAdapter {
         say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
         if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
         fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
-        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked() && JourneyMapMinimap.working), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
+        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked()), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
     }
 
     /** The full-screen map's dimension while it is open; otherwise yours, which it opens on. */

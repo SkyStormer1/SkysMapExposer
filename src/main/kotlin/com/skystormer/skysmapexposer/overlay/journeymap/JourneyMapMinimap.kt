@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.overlay.journeymap
 
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.mojang.blaze3d.systems.RenderSystem
+import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Log
 import journeymap.api.v2.common.Context
 import journeymap.client.render.JmRenderRouter
@@ -41,11 +42,6 @@ internal object JourneyMapMinimap {
      * so not again before their outlines. One each: a flag shared by both could skip the wrong one.
      */
     private val drawnUnderGrid: MutableSet<Renderer> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
-
-    private var failed = false
-
-    /** False once drawing on the maps has failed, for `/mapexposer`. */
-    val working: Boolean get() = !failed
 
     /** One of [ui]'s pictures came, went or changed: JourneyMap draws that map's picture again. */
     fun changed(ui: Context.UI) {
@@ -87,15 +83,19 @@ internal object JourneyMapMinimap {
      * While JourneyMap draws a map into its own picture, just before its grid ([beforeGrid]) or, with
      * no grid, its outlines: the terrain and then the biome tint of [renderer]'s dimension, each
      * block's pixel taken from JourneyMap's grid and moved by [xOffset], [yOffset], with [pose].
-     * Render thread.
+     * An error switches that map's pictures off until you rejoin and is told once ([HookErrors]),
+     * as on Xaero's maps. Render thread.
      */
     @JvmStatic
     fun draw(graphics: GuiGraphicsExtractor, pose: Matrix3x2fStack, xOffset: Double, yOffset: Double, renderer: Renderer, beforeGrid: Boolean) {
         if (beforeGrid) drawnUnderGrid.add(renderer) else if (drawnUnderGrid.remove(renderer)) return
-        if (failed) return
-        try {
-            val ui = renderer.context ?: return
-            if (ui != Context.UI.Minimap && ui != Context.UI.Fullscreen) return
+        val ui = renderer.context
+        val feature = when (ui) {
+            Context.UI.Minimap -> HookErrors.MINIMAP
+            Context.UI.Fullscreen -> HookErrors.WORLD_MAP
+            else -> return
+        }
+        HookErrors.guard(feature) {
             renderers[ui] = renderer
             if (ui == Context.UI.Minimap) measure(renderer)
             val dimension = renderer.uiState?.dimension?.identifier()?.toString() ?: return
@@ -114,10 +114,6 @@ internal object JourneyMapMinimap {
                     0f, 1f, 0f, 1f, -1, null,
                 ))
             }
-        } catch (e: Throwable) {
-            // Something of JourneyMap's has changed shape: stop trying, once, rather than every frame.
-            failed = true
-            Log.error("Could not draw on JourneyMap's maps; BlueMap's terrain and biome tint are off there", e)
         }
     }
 }

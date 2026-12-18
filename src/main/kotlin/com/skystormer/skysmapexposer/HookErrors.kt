@@ -3,10 +3,10 @@ package com.skystormer.skysmapexposer
 import net.minecraft.network.chat.Component
 
 /**
- * The hooks into Xaero's drawing run every frame, the minimap's all through normal play, so an
- * error in one would crash the game, possibly straight after every join. Each hook catches it and
- * hands it here: the feature is switched off until you rejoin, the full error goes to the log once,
- * and you are told once in chat. Other features keep going.
+ * The hooks into the maps' drawing (Xaero's and JourneyMap's) run every frame, the minimap's all
+ * through normal play, so an error in one would crash the game, possibly straight after every join.
+ * Each hook catches it and hands it here: the feature is switched off until you rejoin, the full
+ * error goes to the log once, and you are told once in chat. Other features keep going.
  */
 object HookErrors {
 
