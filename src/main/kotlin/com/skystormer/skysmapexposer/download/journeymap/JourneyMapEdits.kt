@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
-import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
+import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.overlay.journeymap.RegionPicture
@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Changing JourneyMap's own map ([JourneyMapFiles]), as Download and Clear change Xaero's, in the
- * dimension its map shows ([shown]):
+ * dimension its map shows ([JourneyMapAdapter.shownDimension]) or the one asked for:
  *  - download ([download]): BlueMap's shaded colours (what BlueMap's terrain shows on JourneyMap)
  *    into JourneyMap's day map, for a region or everything, only where it has nothing or over it;
  *  - clear ([clearTarget], [startClear], asked as on Xaero's by [ClearRules]): chunks from before the season began, or wholly past the world
@@ -110,10 +110,13 @@ internal object JourneyMapEdits {
 
     // ---- download ----
 
-    /** Downloads BlueMap into the dimension JourneyMap's map shows ([shown]); [area] (chunks, inclusive) for those chunks only. What to tell you. */
-    fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String {
+    /**
+     * Downloads BlueMap into [into]'s map, else the one JourneyMap's map shows; [area] (chunks,
+     * inclusive) for those chunks only. What to tell you.
+     */
+    fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, into: String?): String {
         val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
-        val dimension = shown() ?: return Ui.text("skysmapexposer.edit.not_in_world")
+        val dimension = into ?: JourneyMapAdapter.shownDimension() ?: return Ui.text("skysmapexposer.edit.not_in_world")
         val mapId = session.server.markersFor(dimension)
             ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimension))
         // The day map is the surface; in the Nether only a map of the roof belongs in it.
@@ -360,9 +363,9 @@ internal object JourneyMapEdits {
 
     // ---- clear ----
 
-    /** The map JourneyMap shows ([shown]), the surface, or why it can't be cleared. */
-    fun clearTarget(): Pair<ClearRules.Target?, String?> {
-        val dimension = shown() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
+    /** [asked]'s map, else the one JourneyMap shows, the surface; or why it can't be cleared. */
+    fun clearTarget(asked: String?): Pair<ClearRules.Target?, String?> {
+        val dimension = asked ?: JourneyMapAdapter.shownDimension() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         return ClearRules.Target(dimension, MapLayers.SURFACE, folder) { JourneyMapFiles.age(dimension, folder) } to null
     }
@@ -662,12 +665,6 @@ internal object JourneyMapEdits {
     /** This mod's folder for the server you are on, whether or not it has a BlueMap, where backups go. */
     fun serverFolder(): Path? = Session.current?.folder
         ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor)
-
-    /**
-     * The dimension JourneyMap's map shows ([JourneyMapDimension.chosen]), else the one you are in:
-     * what a download, clear or copy works on, as on Xaero's map, which works on the map it shows.
-     */
-    internal fun shown(): String? = Minecraft.getInstance().level?.let { (JourneyMapDimension.chosen ?: it.dimension()).identifier().toString() }
 
     private const val CHUNKS = JourneyMapFiles.REGION / 16
     private val UNREADABLE get() = Ui.text("skysmapexposer.edit.unreadable")

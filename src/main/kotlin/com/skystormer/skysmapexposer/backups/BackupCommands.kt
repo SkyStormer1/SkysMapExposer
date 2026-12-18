@@ -43,7 +43,7 @@ object BackupCommands {
             .then(ClientCommands.literal("backup").executes { context ->
                 val adapter = MapMods.adapter ?: return@executes Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
                 // Not while anything is being written into the map, the same check on every map.
-                val now = RegionJob.busy() ?: adapter.backUpWholeMap { done -> Ui.tell(Component.literal(done)) }
+                val now = RegionJob.busy() ?: adapter.backUpWholeMap()
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
             })
             .then(ClientCommands.literal("backups").executes(::list))

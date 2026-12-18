@@ -9,6 +9,8 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.brigadier.arguments.IntegerArgumentType
+import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.ArgumentBuilder
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
@@ -24,28 +26,31 @@ import net.minecraft.network.chat.Component
 object DownloadOffer {
 
     /**
-     * Asks in chat what to download, after a right-click at block ([x], [z]): [picked], the chunks
-     * dragged over, when there are any, else the 512-block region there ([region] says which); or everything.
+     * Asks in chat what to download, after a right-click at block ([x], [z]) of [dimension]'s map
+     * (null for the one shown): [picked], the chunks dragged over, when there are any, else the
+     * 512-block region there ([region] says which); or everything. The buttons name [dimension], as
+     * the map that was clicked on may be closed by then and show another (JourneyMap's goes back to yours).
      */
-    fun offer(x: Int, z: Int, picked: ShareFormat.Area?, region: String = Ui.text("skysmapexposer.chat.512_block_region_you")) {
+    fun offer(x: Int, z: Int, picked: ShareFormat.Area?, dimension: String?, region: String = Ui.text("skysmapexposer.chat.512_block_region_you")) {
         Ui.open(null)
+        val download = "/mapexposer download" + (dimension?.let { " in \"$it\"" } ?: "")
         val here = if (picked != null) {
             val blocks = "${picked.left * 16} ${picked.top * 16} ${picked.right * 16 + 15} ${picked.bottom * 16 + 15}"
             val size = Ui.text("skysmapexposer.chat.chunks_you_picked", picked.width, picked.height)
-            ChatButton.of(Ui.text("skysmapexposer.chat.picked_area_unexplored"), "/mapexposer download area $blocks", Ui.text("skysmapexposer.chat.only_where_your_map", size))
+            ChatButton.of(Ui.text("skysmapexposer.chat.picked_area_unexplored"), "$download area $blocks", Ui.text("skysmapexposer.chat.only_where_your_map", size))
                 .copy().append(" ")
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.picked_area"), "/mapexposer download area $blocks all", Ui.text("skysmapexposer.chat.all_over_your_own", size)))
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.picked_area"), "$download area $blocks all", Ui.text("skysmapexposer.chat.all_over_your_own", size)))
         } else {
-            ChatButton.of(Ui.text("skysmapexposer.chat.this_region_unexplored"), "/mapexposer download region $x $z", Ui.text("skysmapexposer.chat.only_where_your_map", region))
+            ChatButton.of(Ui.text("skysmapexposer.chat.this_region_unexplored"), "$download region $x $z", Ui.text("skysmapexposer.chat.only_where_your_map", region))
                 .copy().append(" ")
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.this_region"), "/mapexposer download region $x $z all", Ui.text("skysmapexposer.chat.all_over_your_own", region)))
+                .append(ChatButton.of(Ui.text("skysmapexposer.chat.this_region"), "$download region $x $z all", Ui.text("skysmapexposer.chat.all_over_your_own", region)))
         }
         val message = Component.translatable("skysmapexposer.chat.download_bluemap_into_your")
             .append(here)
             .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", everythingTip("skysmapexposer.chat.download_unexplored_tip")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "$download unexplored", everythingTip("skysmapexposer.chat.download_unexplored_tip")))
             .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "/mapexposer download all", everythingTip("skysmapexposer.chat.everywhere_bluemap_has_map")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "$download all", everythingTip("skysmapexposer.chat.everywhere_bluemap_has_map")))
         Ui.tell(message)
     }
 
@@ -56,28 +61,35 @@ object DownloadOffer {
 
     /**
      * `download all|unexplored`, `download region <x> <z> [all]`, `download area <x1> <z1> <x2> <z2> [all]`
-     * and `download cancel`; without `all`, only where your map has nothing.
+     * and `download cancel`; without `all`, only where your map has nothing. After `in "<dimension>"`,
+     * as [offer]'s buttons send it, for that dimension's map rather than the one shown.
      */
     fun command(): LiteralArgumentBuilder<FabricClientCommandSource> {
-        fun start(context: CommandContext<FabricClientCommandSource>, unexploredOnly: Boolean, area: ShareFormat.Area?): Int =
-            Ui.reply(context, MapMods.adapter?.download(unexploredOnly, area) ?: Ui.text("skysmapexposer.chat.no_map_mod_download"))
-        return ClientCommands.literal("download")
-            .then(ClientCommands.literal("all").executes { start(it, false, null) })
-            .then(ClientCommands.literal("unexplored").executes { start(it, true, null) })
-            .then(ClientCommands.literal("region").then(
-                ClientCommands.argument("x", IntegerArgumentType.integer()).then(
-                    ClientCommands.argument("z", IntegerArgumentType.integer())
-                        .executes { start(it, true, regionOf(it)) }
-                        .then(ClientCommands.literal("all").executes { start(it, false, regionOf(it)) })
-                )
-            ))
-            // The chunks between two block positions: the area picked on the map.
-            .then(ClientCommands.literal("area").then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                    .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                            .executes { start(it, true, SharedTerrain.areaOf(it)) }
-                            .then(ClientCommands.literal("all").executes { start(it, false, SharedTerrain.areaOf(it)) }))))))
+        val download = ClientCommands.literal("download")
+        val inDimension = ClientCommands.argument("dimension", StringArgumentType.string())
+        val choices: List<Pair<ArgumentBuilder<FabricClientCommandSource, *>, (CommandContext<FabricClientCommandSource>) -> String?>> =
+            listOf(download to { _ -> null }, inDimension to { c -> StringArgumentType.getString(c, "dimension") })
+        for ((node, dimension) in choices) {
+            fun start(context: CommandContext<FabricClientCommandSource>, unexploredOnly: Boolean, area: ShareFormat.Area?): Int =
+                Ui.reply(context, MapMods.adapter?.download(unexploredOnly, area, dimension(context)) ?: Ui.text("skysmapexposer.chat.no_map_mod_download"))
+            node.then(ClientCommands.literal("all").executes { start(it, false, null) })
+                .then(ClientCommands.literal("unexplored").executes { start(it, true, null) })
+                .then(ClientCommands.literal("region").then(
+                    ClientCommands.argument("x", IntegerArgumentType.integer()).then(
+                        ClientCommands.argument("z", IntegerArgumentType.integer())
+                            .executes { start(it, true, regionOf(it)) }
+                            .then(ClientCommands.literal("all").executes { start(it, false, regionOf(it)) })
+                    )
+                ))
+                // The chunks between two block positions: the area picked on the map.
+                .then(ClientCommands.literal("area").then(ClientCommands.argument("x1", IntegerArgumentType.integer())
+                    .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
+                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
+                            .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
+                                .executes { start(it, true, SharedTerrain.areaOf(it)) }
+                                .then(ClientCommands.literal("all").executes { start(it, false, SharedTerrain.areaOf(it)) }))))))
+        }
+        return download.then(ClientCommands.literal("in").then(inDimension))
             // The answer to a download's question in chat ([RegionJob.checkBeforeWriting]).
             // Each with the question's number, so an old button in chat answers nothing else.
             .then(ClientCommands.literal("go").then(ClientCommands.argument("question", IntegerArgumentType.integer()).executes {

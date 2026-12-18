@@ -97,6 +97,9 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap: saving a terrain file says how far it has got above the hotbar and on the map's line, and its result stays on the map's line for a while, as on Xaero's map.
 - **Stop saving** says one line, the same on both maps and from `/mapexposer terrain cancel`: the file is dropped at once, with nothing more said later.
 - `/mapexposer backup`, `restore`, `undo` and `redo` refused while the map is busy say what holds it (a job, a restore or a copy), in the same words on both maps.
+- `/mapexposer backup` reads the same on both maps: "Copying 40 regions of the Overworld…" as it starts, then "Copied 40 regions of the Overworld as …".
+- JourneyMap: Download BlueMap… and Clear … from the right-click menu of another dimension's map work on that dimension, as on Xaero's map. The download went into your own dimension, and the clear's button always refused, as the map goes back to your dimension when it closes for chat.
+- JourneyMap: a shared waypoint sent without a height goes in at sea level, as JourneyMap's other waypoints with no known height do, rather than at whatever height the sender's map had stored.
 - Why nothing of BlueMap is drawn (in `/mapexposer` and the settings) is worded the same on Xaero's map and JourneyMap. JourneyMap no longer tells you to switch to the cave map while it is still checking whether a Nether map shows the roof or the inside.
 - The note that caves hide BlueMap's terrain no longer shows on Xaero's map in a dimension BlueMap does not map, as on JourneyMap.
 - JourneyMap: an error drawing BlueMap's terrain or the biome tint is told once in chat and listed in `/mapexposer`, as on Xaero's map, and turns off BlueMap's pictures on JourneyMap's maps until you rejoin; with Xaero's map installed too, Xaero's keep theirs.

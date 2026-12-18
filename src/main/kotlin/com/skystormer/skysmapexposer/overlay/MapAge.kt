@@ -148,9 +148,9 @@ object ClearRules {
 
     private class Plan(val target: Target, val rule: Rule, val regions: List<Pair<Int, Int>>)
 
-    /** What clearing [kind] takes off the map shown, and the regions that may hold any; or why not. */
-    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter): Pair<Plan?, String?> {
-        val (target, notShown) = map.clearTarget()
+    /** What clearing [kind] takes off [dimension]'s map (null: the one shown), and the regions that may hold any; or why not. */
+    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter, dimension: String?): Pair<Plan?, String?> {
+        val (target, notShown) = map.clearTarget(dimension)
         target ?: return null to notShown
         val name = Ui.dimensionName(target.dimensionId) ?: target.dimensionId
         val (rule, why) = of(kind, box, target.dimensionId, name, target.age)
@@ -161,14 +161,17 @@ object ClearRules {
         return Plan(target, rule, regions) to null
     }
 
-    /** What clearing [kind] would take off the map shown, with a button to go ahead; or why it can't. The same on every map. */
-    fun preview(kind: Kind, box: MapBorder.Box? = null): Component {
+    /**
+     * What clearing [kind] would take off [dimension]'s map (null: the one shown), with a button to
+     * go ahead for that map; or why it can't. The same on every map.
+     */
+    fun preview(kind: Kind, box: MapBorder.Box? = null, dimension: String? = null): Component {
         val map = MapMods.adapter ?: return Component.translatable("skysmapexposer.chat.no_map_mod")
-        val (plan, why) = plan(kind, box, map)
+        val (plan, why) = plan(kind, box, map, dimension)
         plan ?: return Component.literal(why!!)
         val rule = plan.rule
         if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
-        // The button is for this map: clicked while the map shows another, it refuses ([mismatch]).
+        // The button is for this map: a map that clears only the one it shows refuses it there once it shows another ([mismatch]).
         val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"${plan.target.dimensionId}\" ${plan.target.layer}"
         return Component.translatable("skysmapexposer.edit.clear_up_regions_are", rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: "", plan.regions.size)
             .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
@@ -176,12 +179,13 @@ object ClearRules {
 
     /**
      * Starts clearing [kind] off the map shown, through the map's own [MapAdapter.startClear].
-     * [previewed] is the dimension and layer the preview's button was for; if the map now shows
-     * another, nothing is cleared. What to tell you. The same on every map.
+     * [previewed] is the dimension and layer the preview's button was for, which is cleared; if the
+     * map can only clear the one it shows, and that is another now, nothing is. What to tell you.
+     * The same on every map.
      */
     fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String {
         val map = MapMods.adapter ?: return Ui.text("skysmapexposer.chat.no_map_mod")
-        val (plan, why) = plan(kind, box, map)
+        val (plan, why) = plan(kind, box, map, previewed?.first)
         plan ?: return why!!
         val target = plan.target
         if (previewed != null) {

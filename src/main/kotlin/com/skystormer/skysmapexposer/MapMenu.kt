@@ -104,11 +104,11 @@ object MapMenu {
             entries += Entry("players", Ui.text("skysmapexposer.menu.players_item")) { parent -> Ui.open(PlayerListScreen(parent)) }
             val what = click.picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region")
             entries += Entry("download", Ui.text("skysmapexposer.menu.download_bluemap_item"), Ui.text("skysmapexposer.menu.download_tip", what), busy) {
-                DownloadOffer.offer(x, z, click.picked)
+                DownloadOffer.offer(x, z, click.picked, where)
             }
-            entries += clearEntry(ClearRules.Kind.OLD_SEASON, "season", Ui.text("skysmapexposer.menu.clear_old_season"), Ui.text("skysmapexposer.menu.takes_your_map_from"), busy)
+            entries += clearEntry(ClearRules.Kind.OLD_SEASON, "season", Ui.text("skysmapexposer.menu.clear_old_season"), Ui.text("skysmapexposer.menu.takes_your_map_from"), busy, where)
         }
-        entries += clearEntry(ClearRules.Kind.BORDER, "border", Ui.text("skysmapexposer.menu.clear_past_border"), Ui.text("skysmapexposer.menu.takes_your_map_beyond"), busy)
+        entries += clearEntry(ClearRules.Kind.BORDER, "border", Ui.text("skysmapexposer.menu.clear_past_border"), Ui.text("skysmapexposer.menu.takes_your_map_beyond"), busy, where)
         return entries
     }
 
@@ -131,10 +131,13 @@ object MapMenu {
         ) { parent -> SharedTerrain.confirmSave(parent ?: return@Entry) { confirmed -> map.saveTerrain(picked, confirmed) } }
     }
 
-    /** "Clear …": closes the map and says in chat what would go, with the button to go ahead. Nothing is taken off the map from here. */
-    private fun clearEntry(kind: ClearRules.Kind, id: String, label: String, tip: String, busy: String?) = Entry(id, label, tip, busy) {
+    /**
+     * "Clear …": closes the map and says in chat what would go off [dimension]'s map, the one clicked
+     * on, with the button to go ahead. Nothing is taken off the map from here.
+     */
+    private fun clearEntry(kind: ClearRules.Kind, id: String, label: String, tip: String, busy: String?, dimension: String?) = Entry(id, label, tip, busy) {
         Ui.open(null)
-        Ui.tell(ClearRules.preview(kind))
+        Ui.tell(ClearRules.preview(kind, dimension = dimension))
     }
 
     /** A marker's, ping's or player's menu, [pin] being in [dimension]'s coordinates. */

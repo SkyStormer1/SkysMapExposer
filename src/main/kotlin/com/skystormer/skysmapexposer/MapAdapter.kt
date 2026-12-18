@@ -93,7 +93,9 @@ interface MapAdapter {
     /**
      * A temporary waypoint called [name] (where the map lets one be named) at ([x], [y], [z]) of
      * [dimension], in that dimension's own waypoints wherever you are, gone when you leave; [y] null
-     * when not known. What to tell you.
+     * when not known. One rule on every map, from a pin too: it looks as the map's own temporary
+     * waypoints do (Xaero names and colours them itself), never in a pin's colour, which only Save
+     * as waypoint keeps. What to tell you.
      */
     fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
         Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
@@ -130,9 +132,10 @@ interface MapAdapter {
 
     /**
      * Downloads BlueMap into this map, the chunks of [area] or everywhere BlueMap has the map, all of
-     * it or only where the map has nothing ([DownloadOffer]); what to tell you.
+     * it or only where the map has nothing ([DownloadOffer]), into [dimension]'s map (null: the one
+     * shown; a map that writes only the one it shows refuses another); what to tell you.
      */
-    fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String = Ui.text("skysmapexposer.chat.map_cant_download")
+    fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null, dimension: String? = null): String = Ui.text("skysmapexposer.chat.map_cant_download")
 
     /** The ending of this map's region files (`.zip`, `.png`), so a copy of another map's is never put back into it ([Backups]). */
     val regionExtension: String get() = ""
@@ -148,8 +151,8 @@ interface MapAdapter {
     fun mappedFolder(dimensionId: String): java.nio.file.Path? =
         backupTarget()?.takeIf { it.dimensionId == dimensionId && it.layer == MapLayers.SURFACE }?.folder
 
-    /** Copies the whole map on screen ([Backups]), once nothing is being written into it; [done] is told the outcome. What to say now. */
-    fun backUpWholeMap(done: (String) -> Unit): String
+    /** Copies the whole map on screen ([Backups.copyWholeMap]), once nothing is being written into it; how it went is told in chat. What to say now. */
+    fun backUpWholeMap(): String
 
     /**
      * Puts copy [preview] back into this map, off the game thread ([Backups.putBackInBackground]), and
@@ -158,8 +161,12 @@ interface MapAdapter {
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String?
 
-    /** The map on screen, which a clear works on ([ClearRules.preview], [ClearRules.confirm]); or why it can't be cleared. */
-    fun clearTarget(): Pair<ClearRules.Target?, String?>
+    /**
+     * The map a clear works on ([ClearRules.preview], [ClearRules.confirm]): [dimension]'s, where it
+     * was asked for, else the one on screen; or why it can't be cleared. A map that clears only the
+     * one it shows gives that one, and [ClearRules.confirm] refuses another.
+     */
+    fun clearTarget(dimension: String? = null): Pair<ClearRules.Target?, String?>
 
     /** Starts taking [rule]'s chunks off [regions] of [target], as a job of this map's; null once started, else why not. */
     fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String?

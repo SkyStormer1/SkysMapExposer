@@ -15,7 +15,6 @@ import kotlin.math.abs
 import net.minecraft.client.Minecraft
 import net.minecraft.world.level.block.Blocks
 import xaero.map.MapProcessor
-import xaero.map.world.MapDimension
 import xaero.map.WorldMapSession
 import xaero.map.region.MapBlock
 import xaero.map.region.MapRegion
@@ -72,7 +71,6 @@ object XaeroWriter {
     /** The map the world map is showing: its dimension, and the folder of the layer on screen. */
     class Shown(
         val processor: MapProcessor,
-        val dimension: MapDimension,
         val dimensionId: String,
         /** The dimension's map folder, which has the surface's regions and the cave layers' folders. */
         val base: Path,
@@ -81,18 +79,21 @@ object XaeroWriter {
     ) {
         /** The regions of [layer]. */
         val folder: Path get() = layerFolder(base, layer)
-        val name: String get() = Ui.dimensionName(dimensionId) ?: dimensionId
     }
 
-    /** The map the world map is showing, or why there is none to work on yet. */
-    fun shown(): Pair<Shown?, String?> {
+    /** The map the world map is showing, or why there is none to work on yet, or it is not [wanted]'s. */
+    fun shown(wanted: String? = null): Pair<Shown?, String?> {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
             ?: return null to Ui.text("skysmapexposer.xaero.xaeros_world_map_not")
         val dimension = processor.mapWorld?.currentDimension ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")
         val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")
+        if (wanted != null && wanted != dimensionId) {
+            val name = Ui.dimensionName(wanted) ?: wanted
+            return null to Ui.text("skysmapexposer.download.that_map_switch_world", name, name)
+        }
         val multiworld = dimension.currentMultiworld ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
         val base = dimension.mainFolderPath?.resolve(multiworld) ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
-        return Shown(processor, dimension, dimensionId, base, processor.currentCaveLayer) to null
+        return Shown(processor, dimensionId, base, processor.currentCaveLayer) to null
     }
 
     /** What a region write came to, for the log and the progress line. */

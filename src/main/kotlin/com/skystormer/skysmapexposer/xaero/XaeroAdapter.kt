@@ -154,7 +154,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
 
-    override fun backUpWholeMap(done: (String) -> Unit): String = MapBackup.snapshot(done)
+    override fun backUpWholeMap(): String = MapBackup.snapshot()
 
     override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
 
@@ -239,7 +239,7 @@ object XaeroAdapter : MapAdapter {
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
-    override fun clearTarget(): Pair<ClearRules.Target?, String?> = MapClear.target()
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = MapClear.target()
 
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = MapClear.start(target, rule, regions)
 
@@ -317,6 +317,6 @@ object XaeroAdapter : MapAdapter {
 
     override val canDownload: Boolean get() = true
 
-    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String =
-        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String =
+        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)
 }

@@ -183,11 +183,11 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun mappedFolder(dimensionId: String): java.nio.file.Path? = JourneyMapFiles.dayFolder(dimensionId)
 
-    override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapBackups.backUpWholeMap(done)
+    override fun backUpWholeMap(): String = JourneyMapBackups.backUpWholeMap()
 
     override fun restore(preview: com.skystormer.skysmapexposer.backups.Backups.Preview, done: (com.skystormer.skysmapexposer.backups.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
-    override fun clearTarget(): Pair<ClearRules.Target?, String?> = JourneyMapEdits.clearTarget()
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = JourneyMapEdits.clearTarget(dimension)
 
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
         JourneyMapEdits.startClear(target, rule, regions)
@@ -204,11 +204,8 @@ object JourneyMapAdapter : MapAdapter {
         say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked()), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
     }
 
-    /** The full-screen map's dimension while it is open; otherwise yours, which it opens on. */
-    override fun shownDimension(): String? {
-        val shown = fullscreen()?.dimension ?: Minecraft.getInstance().level?.dimension()
-        return shown?.identifier()?.toString()
-    }
+    /** The full-screen map's dimension ([JourneyMapDimension.shown]). */
+    override fun shownDimension(): String? = JourneyMapDimension.shown()?.identifier()?.toString()
 
     override fun shownLayer(): Int? = fullscreen()?.let(::layerOf)
 
@@ -243,7 +240,7 @@ object JourneyMapAdapter : MapAdapter {
 
     override val canDownload: Boolean get() = true
 
-    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String = JourneyMapEdits.download(unexploredOnly, area)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapEdits.download(unexploredOnly, area, dimension)
 
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? = api?.let { JourneyMapWaypoints.mine(it, dimension) }
 

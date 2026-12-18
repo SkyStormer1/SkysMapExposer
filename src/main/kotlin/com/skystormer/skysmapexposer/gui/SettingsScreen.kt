@@ -445,7 +445,7 @@ object SettingsScreen {
             screen.saveAll(false)
             minecraft.gui.setScreen(parent)
             val player = minecraft.player ?: return
-            DownloadOffer.offer(player.blockX, player.blockZ, null, Ui.text("skysmapexposer.settings.512_block_region_you"))
+            DownloadOffer.offer(player.blockX, player.blockZ, null, null, Ui.text("skysmapexposer.settings.512_block_region_you"))
         }
 
         // ---- Tiles ----

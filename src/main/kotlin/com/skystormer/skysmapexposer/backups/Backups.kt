@@ -196,39 +196,41 @@ object Backups {
 
     /**
      * Whether a whole map is being copied: waiting for the map to save what it holds (Xaero's), or
-     * written ([copyInBackground]). Nothing writes into a map meanwhile, so the copy is of one moment.
+     * written ([copyWholeMap]). Nothing writes into a map meanwhile, so the copy is of one moment.
      */
     @Volatile
     var copying = false
         internal set
 
     /**
-     * A whole map's copy, made off the game thread so a big map never freezes it, for both maps:
-     * [regions] (file names) copied from [from], except those in [pictures], which are written from
-     * the pixels a map holds in memory with [writePicture]; then [origin]'s note. [done] is told on
-     * the game thread how many regions went in, or why it failed.
+     * A whole map's copy (`/mapexposer backup`), the same for both maps, into a folder named by the
+     * time and [origin]'s map, made off the game thread so a big map never freezes it: [regions]
+     * (file names) copied from [origin]'s folder, except those in [pictures], which are written from
+     * the pixels a map holds in memory with [writePicture]; then [origin]'s note. How it went is told
+     * in chat; returns what to say now.
      */
-    fun copyInBackground(
-        from: Path, into: Path, regions: List<String>, origin: Origin,
-        pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> },
-        done: (copied: Int?, error: String?) -> Unit,
-    ) {
+    fun copyWholeMap(origin: Origin, regions: List<String>, pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> }): String {
+        val shown = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
+        val name = LocalDateTime.now().format(STAMP) + "-full-" + SafeFiles.name(label(shown, origin.layer))
+        val into = backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         copying = true
         background("SkysMapExposer map copy") {
-            val outcome: Pair<Int?, String?> = try {
+            val said = try {
                 Files.createDirectories(into)
                 for (region in regions) {
                     val held = pictures[region]
-                    if (held != null) writePicture(into.resolve(region), held) else copyAside(from, into, region)
+                    if (held != null) writePicture(into.resolve(region), held) else copyAside(origin.folder, into, region)
                 }
                 origin.write(into)
-                regions.size to null
+                Ui.text("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
+                    if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)
             } catch (e: Exception) {
                 Log.error("Could not copy the map", e)
-                null to Ui.text("skysmapexposer.backup.could_not_copy_map")
+                Ui.text("skysmapexposer.backup.could_not_copy_map")
             }
-            Minecraft.getInstance().execute { copying = false; done(outcome.first, outcome.second) }
+            Minecraft.getInstance().execute { copying = false; Ui.tell(said) }
         }
+        return Ui.text("skysmapexposer.edit.copying_regions", regions.size, shown)
     }
 
     /**

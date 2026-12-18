@@ -329,7 +329,7 @@ object AutoTest {
                 "openmap" -> SharedTerrain.open(SharedTerrain.folder.resolve(rest.trim()))
                 // `download <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into Xaero's map; `downloadwait` waits for it.
                 "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
-                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.start(BlockArea(a, b, c, d)))
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.start(BlockArea(a, b, c, d), false, null))
                 }
                 // `mapdownload <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into whichever map is installed, by its own
                 // menu's path; `mapwait` waits for it, or for an added map file, to finish.

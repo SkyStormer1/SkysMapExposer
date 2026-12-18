@@ -133,7 +133,11 @@ internal object JourneyMapMenus {
         }
     }
 
-    /** Right-click on the map: the block clicked on top, copied when clicked ([MenuLayout]'s "coords"), then [MapMenu]'s entries. */
+    /**
+     * Right-click on the map: the block clicked on top, copied when clicked ([MenuLayout]'s "coords"),
+     * then [MapMenu]'s entries. Without JourneyMap's block under the mouse ([blockAtMouse]) only the
+     * top line is left out: each entry is made again for the block JourneyMap hands it when picked.
+     */
     private fun menu(event: PopupMenuEvent) {
         if (event.layer != PopupMenuEvent.Layer.FULLSCREEN) return
         val map = event.fullscreen ?: return
@@ -141,13 +145,15 @@ internal object JourneyMapMenus {
         val dimension = map.uiState?.dimension?.identifier()?.toString()
         val menu = event.popupMenu
         JourneyMapMenuLayout.begin(map.screen)
-        val at = blockAtMouse(map) ?: return
-        // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
-        val y = mappedHeight(at)
-        JourneyMapMenuLayout.item(menu, "coords", "§6X ${at.x}  Y ${y ?: "?"}  Z ${at.z}") { Ui.copy(at.x, y, at.z, dimension) }
         // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), and the biome JourneyMap knows under the click.
-        val click = MapMenu.Click(at.x, y, at.z, dimension, JourneyMapSelection.area, JourneyMapBiomes.biomeAt(map.uiState, at.x, at.z))
-        JourneyMapMenuLayout.add(menu, MapMenu.forMap(click), laidOut = true) { map.screen }
+        // Where JourneyMap has mapped nothing its height is a stand-in, so none is shown or copied there.
+        fun clickAt(at: BlockPos?) = MapMenu.Click(
+            at?.x ?: 0, at?.let(::mappedHeight), at?.z ?: 0, dimension, JourneyMapSelection.area, at?.let { JourneyMapBiomes.biomeAt(map.uiState, it.x, it.z) },
+        )
+        val at = blockAtMouse(map)
+        val click = clickAt(at)
+        if (at != null) JourneyMapMenuLayout.item(menu, "coords", "§6X ${at.x}  Y ${click.y ?: "?"}  Z ${at.z}") { Ui.copy(at.x, click.y, at.z, dimension) }
+        JourneyMapMenuLayout.add(menu, MapMenu.forMap(click), laidOut = true, again = if (at == null) { block -> MapMenu.forMap(clickAt(block)) } else null) { map.screen }
     }
 
     private fun render(event: FullscreenRenderEvent) {

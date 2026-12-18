@@ -128,26 +128,23 @@ object BlueMapDownload {
 
     /**
      * Starts a download of [area], or of everything BlueMap has when [area] is null, into the
-     * dimension the world map is showing; with [unexploredOnly], only into chunks you have never
-     * mapped. Returns what to tell the player.
+     * dimension the world map is showing, which has to be [dimension] when given; with
+     * [unexploredOnly], only into chunks you have never mapped. Returns what to tell the player.
      */
-    fun start(area: BlockArea?, unexploredOnly: Boolean = false): String {
+    fun start(area: BlockArea?, unexploredOnly: Boolean, dimension: String?): String {
         RegionJob.busy()?.let { return it }
         if (Minecraft.getInstance().hasSingleplayerServer()) return SINGLE_PLAYER
         val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor
-            ?: return Ui.text("skysmapexposer.download.xaeros_world_map_not")
-        val dimension = processor.mapWorld?.currentDimension ?: return Ui.text("skysmapexposer.download.xaero_has_no_dimension")
-        val dimensionId = dimension.dimId?.identifier()?.toString() ?: return Ui.text("skysmapexposer.download.xaeros_dimension_has_no")
+        val (shown, why) = XaeroWriter.shown(dimension)
+        shown ?: return why!!
+        val dimensionId = shown.dimensionId
         val mapId = session.server.markersFor(dimensionId)
             ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimensionId))
-        val multiworld = dimension.currentMultiworld ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
-        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return Ui.text("skysmapexposer.download.xaero_has_not_chosen")
         // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
         val ceiling = SeaFloor.hasCeiling(dimensionId)
-        val (into, note) = MapLayers.downloadLayer(processor.currentCaveLayer, ceiling, if (ceiling) XaeroWriter.viewOf(mapId) else null)
+        val (into, note) = MapLayers.downloadLayer(shown.layer, ceiling, if (ceiling) XaeroWriter.viewOf(mapId) else null)
         val layer = into ?: return note!!
-        val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
+        val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(shown.base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
         // Each download backs up into a folder of its own, so it can be put back in one go.
         MapBackup.forget()
         job = started.also { RegionJob.last = it }
@@ -176,10 +173,8 @@ object BlueMapDownload {
      */
     fun startLocal(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean, kind: RegionJob.Kind): String? {
         RegionJob.busy()?.let { return it }
-        val (shown, why) = XaeroWriter.shown()
+        val (shown, why) = XaeroWriter.shown(dimensionId)
         shown ?: return why!!
-        val name = Ui.dimensionName(dimensionId) ?: dimensionId
-        if (shown.dimensionId != dimensionId) return Ui.text("skysmapexposer.download.that_map_switch_world", name, name)
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             kind = kind, capacity = Int.MAX_VALUE, layer = layer,
@@ -190,7 +185,7 @@ object BlueMapDownload {
         started.found = true
         MapBackup.forget()
         job = started.also { RegionJob.last = it }
-        Log.info("{} in the {} (cave layer {}): {} regions{}", kind.title, name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
+        Log.info("{} in the {} (cave layer {}): {} regions{}", kind.title, started.name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
         return null
     }
 

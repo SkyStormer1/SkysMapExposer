@@ -23,6 +23,13 @@ object JourneyMapDimension {
     var chosen: ResourceKey<Level>? = null
         private set
 
+    /**
+     * The dimension the full-screen map shows: the one picked ([chosen]), else yours, which it opens
+     * on. The one way it is worked out everywhere: unlike JourneyMap's own account of the map, it
+     * holds while the map is closed for a moment (its right-click menu, the player list).
+     */
+    fun shown(): ResourceKey<Level>? = chosen ?: Minecraft.getInstance().level?.dimension()
+
     /** For `MapStateMixin`: the dimension JourneyMap's full-screen map should keep showing. */
     @JvmStatic
     fun keep(actual: ResourceKey<Level>): ResourceKey<Level> = chosen ?: actual

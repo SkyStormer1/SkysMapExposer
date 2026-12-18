@@ -9,6 +9,7 @@ import journeymap.api.client.impl.ModPopupMenuImpl
 import journeymap.api.v2.client.fullscreen.ModPopupMenu
 import journeymap.client.Constants
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.core.BlockPos
 
 /**
  * JourneyMap's right-click menu on the full-screen map in your layout ([MenuLayout]): every item,
@@ -41,14 +42,18 @@ internal object JourneyMapMenuLayout {
     /**
      * This mod's [entries] on [menu] (the map's own, in your layout by their ids, when [laidOut]), over
      * [parent]. One that can't do anything just now is left out: JourneyMap's menu can't grey it out
-     * or say why. [after] runs once one has been picked.
+     * or say why. With [again], an entry picked is made again for the block JourneyMap hands it.
+     * [after] runs once one has been picked.
      */
-    fun add(menu: ModPopupMenu, entries: List<MapMenu.Entry>, laidOut: Boolean = false, after: () -> Unit = {}, parent: () -> Screen?) {
+    fun add(
+        menu: ModPopupMenu, entries: List<MapMenu.Entry>, laidOut: Boolean = false, after: () -> Unit = {},
+        again: ((BlockPos) -> List<MapMenu.Entry>)? = null, parent: () -> Screen?,
+    ) {
         for (entry in entries) {
             if (entry.why != null) continue
             if (laidOut) ids[entry.bare] = entry.id
-            menu.addMenuItem(entry.bare) {
-                entry.action(parent())
+            menu.addMenuItem(entry.bare) { block ->
+                (again?.invoke(block)?.firstOrNull { it.id == entry.id } ?: entry).action(parent())
                 after()
             }
         }
@@ -96,9 +101,9 @@ internal object JourneyMapMenuLayout {
             list.clear()
             arranged.header.forEach { list += it.item }
             put(impl, arranged.menu)
-            if (arranged.more.isNotEmpty()) put(impl.createSubItemList(Ui.text("skysmapexposer.jm.more")) as ModPopupMenuImpl, arranged.more)
+            if (arranged.more.isNotEmpty()) put(impl.createSubItemList(Ui.text("skysmapexposer.menu.more")) as ModPopupMenuImpl, arranged.more)
             val over = parent
-            impl.addMenuItem(Ui.text("skysmapexposer.jm.edit_menu_item")) { Ui.open(MenuEditScreen(over, MenuLayout.JOURNEYMAP)) }
+            impl.addMenuItem(Ui.text("skysmapexposer.menu.edit_menu_item")) { Ui.open(MenuEditScreen(over, MenuLayout.JOURNEYMAP)) }
         } catch (e: Throwable) {
             Log.warn("Could not lay out JourneyMap's right-click menu: {}", e.toString())
         }

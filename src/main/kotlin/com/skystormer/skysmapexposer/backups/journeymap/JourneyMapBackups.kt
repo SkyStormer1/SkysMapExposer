@@ -2,17 +2,16 @@ package com.skystormer.skysmapexposer.backups.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.download.MapLayers
-import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.LocalDateTime
 
 /**
  * Copies of JourneyMap's map, made and put back the same way as Xaero's ([Backups]): a whole-map
@@ -21,26 +20,19 @@ import java.time.LocalDateTime
  */
 object JourneyMapBackups {
 
-    /** The map JourneyMap shows ([JourneyMapEdits.shown]), where a copy that does not say where it came from goes. */
+    /** The map JourneyMap shows ([JourneyMapAdapter.shownDimension]), where a copy that does not say where it came from goes. */
     fun backupTarget(): Backups.Target? {
-        val dimension = JourneyMapEdits.shown() ?: return null
+        val dimension = JourneyMapAdapter.shownDimension() ?: return null
         return Backups.Target(dimension, MapLayers.SURFACE, JourneyMapFiles.dayFolder(dimension) ?: return null)
     }
 
     /**
-     * Copies a region of JourneyMap's map as it is now: the picture JourneyMap holds in memory, which
-     * may be newer than its file, else the file.
+     * Copies JourneyMap's map of the dimension it shows (`/mapexposer backup`), as Xaero's is copied
+     * ([Backups.copyWholeMap]): the regions JourneyMap holds are read from its memory here, on the
+     * game thread, and everything is written off it. Returns what to say now.
      */
-
-    /**
-     * Copies JourneyMap's map of the dimension it shows (`/mapexposer backup`), as Xaero's is copied: the regions
-     * JourneyMap holds are read from its memory here, on the game thread, and everything is written
-     * off it. [done] is told the outcome; returns what to say now.
-     */
-    fun backUpWholeMap(done: (String) -> Unit): String {
+    fun backUpWholeMap(): String {
         val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
-        val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
         val regions = Backups.regionsIn(target.folder)
         val held = HashMap<String, IntArray>()
         for ((rx, rz) in regions) {
@@ -50,11 +42,7 @@ object JourneyMapBackups {
             JourneyMapFiles.pixelsOf(holder)?.let { held[JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString()] = it.copyOf() }
         }
         val files = regions.map { (rx, rz) -> JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString() }
-        val origin = Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server())
-        Backups.copyInBackground(target.folder, root.resolve(name), files, origin, held, JourneyMapFiles::write) { copied, error ->
-            done(error ?: Ui.text("skysmapexposer.edit.copied_regions_journeymaps_map", copied, Ui.dimensionName(target.dimensionId) ?: target.dimensionId, name))
-        }
-        return Ui.text("skysmapexposer.edit.copying_regions_journeymaps_map", files.size)
+        return Backups.copyWholeMap(Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server()), files, held, JourneyMapFiles::write)
     }
 
     /**

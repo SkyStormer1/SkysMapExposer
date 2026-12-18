@@ -6,7 +6,6 @@ import com.skystormer.skysmapexposer.backups.Backups.Origin
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
-import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import xaero.map.WorldMapSession
@@ -14,7 +13,6 @@ import xaero.map.region.MapRegion
 import xaero.map.world.MapDimension
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.LocalDateTime
 
 /**
  * What of [Backups] is Xaero's own: its `x_z.zip` region files; asking Xaero to save what it holds
@@ -126,7 +124,7 @@ object MapBackup {
 
     // ---- /mapexposer backup ----
 
-    private class Snapshot(val origin: Origin, val name: String, val into: Path, val waiting: MutableList<Pair<Int, Int>>, val done: (String) -> Unit)
+    private class Snapshot(var origin: Origin, val waiting: MutableList<Pair<Int, Int>>)
 
     /** A whole-map copy waiting for Xaero to save; [Backups.copying] meanwhile, so nothing else writes. */
     @Volatile private var snapshot: Snapshot? = null
@@ -134,56 +132,51 @@ object MapBackup {
     /**
      * Copies every region of the layer on screen (in the Nether usually a cave layer, not the
      * roof), once Xaero has saved what it holds of them in memory. The other layers and the
-     * derived caches are left out: they are the great bulk of the folder. [done] is told the
-     * outcome. Returns what to say now.
+     * derived caches are left out: they are the great bulk of the folder. Copied as JourneyMap's
+     * is ([Backups.copyWholeMap]). Returns what to say now.
      */
-    fun snapshot(done: (String) -> Unit): String {
+    fun snapshot(): String {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
-            val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(shown.name, shown.layer))
-            val into = Backups.backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
-            val regions = Backups.regionsIn(shown.folder)
-            val waiting = regions.filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
-            snapshot = Snapshot(origin, name, into, waiting, done)
+            val waiting = Backups.regionsIn(shown.folder).filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
+            snapshot = Snapshot(origin, waiting)
             Backups.copying = true
-            tick()
-            if (snapshot == null) "" else Ui.text("skysmapexposer.edit.having_xaero_save_region", waiting.size)
+            step() ?: Ui.text("skysmapexposer.edit.having_xaero_save_region", waiting.size)
         } catch (e: Throwable) {
             Log.error("Could not take a copy of the map", e)
-            Ui.text("skysmapexposer.edit.could_not_copy_map")
+            Ui.text("skysmapexposer.backup.could_not_copy_map")
         }
     }
 
     /** Each client tick: carries on with a copy of the map waiting for Xaero to save. */
     fun tick() {
-        val taking = snapshot ?: return
-        try {
-            val unsaved = ArrayList<String>()
+        step()
+    }
+
+    /** What to say once the copy starts (empty if it failed, which is told in chat); null while Xaero still has regions to save. */
+    private fun step(): String? {
+        val taking = snapshot ?: return null
+        return try {
             taking.waiting.removeAll { (x, z) ->
                 when (fileIsCurrent(taking.origin, x, z)) {
                     true -> true
-                    false -> true.also { unsaved.add(regionFile(x, z)) }
+                    false -> true.also { taking.origin = taking.origin.withUnsaved(regionFile(x, z)) }
                     null -> false
                 }
             }
-            var origin = taking.origin
-            for (region in unsaved) origin = origin.withUnsaved(region)
-            snapshot = Snapshot(origin, taking.name, taking.into, taking.waiting, taking.done)
-            if (taking.waiting.isNotEmpty()) return
+            if (taking.waiting.isNotEmpty()) return null
             snapshot = null
             // Everything Xaero holds is saved by now: the files are copied off the game thread.
-            val regions = Backups.regionsIn(origin.folder).map { (x, z) -> regionFile(x, z) }
-            Backups.copyInBackground(origin.folder, taking.into, regions, origin) { copied, error ->
-                taking.done(error ?: (Ui.text("skysmapexposer.edit.copied_regions_as", copied, Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId, taking.name) +
-                    if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)))
-            }
+            Backups.copying = false
+            Backups.copyWholeMap(taking.origin, Backups.regionsIn(taking.origin.folder).map { (x, z) -> regionFile(x, z) })
         } catch (e: Throwable) {
             snapshot = null
             Backups.copying = false
             Log.error("Could not take a copy of the map", e)
-            taking.done(Ui.text("skysmapexposer.edit.could_not_copy_map"))
+            Ui.tell(Ui.text("skysmapexposer.backup.could_not_copy_map"))
+            ""
         }
     }
 

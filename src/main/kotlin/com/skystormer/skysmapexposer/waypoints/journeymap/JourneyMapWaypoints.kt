@@ -51,7 +51,7 @@ internal object JourneyMapWaypoints {
         WaypointRules.addMissing(
             from, waypoints, Ui.text("skysmapexposer.waypoint.into_group", Ui.dimensionName(dimension) ?: dimension, GROUP),
             has = { w -> has(api, dimension, w.name, w.x, w.z) },
-            add = { w -> add(api, dimension, w.name, w.x, w.y, w.z, WaypointRules.RGB[w.color.coerceIn(0, WaypointRules.RGB.lastIndex)], temporary = false) },
+            add = { w -> add(api, dimension, w.name, w.x, w.y.takeIf { w.yIncluded }, w.z, WaypointRules.RGB[w.color.coerceIn(0, WaypointRules.RGB.lastIndex)], temporary = false) },
         )
 
     /**
@@ -62,17 +62,17 @@ internal object JourneyMapWaypoints {
         val other = WaypointRules.counterpartName(dimension) ?: return@attempt Ui.text("skysmapexposer.jm.only_overworld_nether_have")
         val target = if (dimension == Config.OVERWORLD) Config.NETHER else Config.OVERWORLD
         val (cx, cy, cz) = WaypointRules.counterpart(x, z, dimension)
-        // JourneyMap needs a height; the Overworld has no rule for one, so it is sea level there.
-        add(api, target, Ui.text("skysmapexposer.jm.from", Ui.dimensionName(dimension)), cx, cy ?: SEA_LEVEL, cz, WHITE, temporary = true)
+        // The Overworld has no rule for a height ([add]).
+        add(api, target, Ui.text("skysmapexposer.jm.from", Ui.dimensionName(dimension)), cx, cy, cz, WHITE, temporary = true)
         Ui.text("skysmapexposer.waypoint.temporary_waypoint_set_in", other, WaypointRules.counterpartCoordinates(x, z, dimension))
     }
 
     /**
-     * A temporary waypoint called [name] at ([x], [y], [z]) of [dimension], for a [Go to] in chat.
-     * JourneyMap needs a height, so sea level where none is known.
+     * A temporary waypoint called [name] at ([x], [y], [z]) of [dimension], for a [Go to] in chat or
+     * a pin ([MapAdapter.setTemporary]): white, JourneyMap's own colour for one.
      */
     fun temporaryAt(api: IClientAPI, dimension: String, name: String, x: Int, y: Int?, z: Int): String = WaypointRules.attempt(Ui.text("skysmapexposer.waypoint.set_temporary_on", name)) {
-        add(api, dimension, name, x, y ?: SEA_LEVEL, z, WHITE, temporary = true)
+        add(api, dimension, name, x, y, z, WHITE, temporary = true)
         Ui.text("skysmapexposer.waypoint.temporary_waypoint_set_on", name)
     }
 
@@ -117,9 +117,11 @@ internal object JourneyMapWaypoints {
      * Adds a waypoint. Every one is handed to JourneyMap as kept: JourneyMap drops the ones it is
      * told not to keep whenever you change dimension, and a temporary one is meant to last until you
      * delete it or leave the world. Those carry [TEMPORARY], by which they go on leaving ([tidy]).
+     * Where the height is not known ([y] null), as for a shared waypoint without one, Xaero's map keeps
+     * it unknown; JourneyMap needs one, so sea level stands in, for every waypoint the same.
      */
-    private fun add(api: IClientAPI, dimension: String, name: String, x: Int, y: Int, z: Int, rgb: Int, temporary: Boolean) {
-        val waypoint = WaypointFactory.createWaypoint(JourneyMapAdapter.MOD_ID, BlockPos(x, y, z), name, levelKey(dimension), true)
+    private fun add(api: IClientAPI, dimension: String, name: String, x: Int, y: Int?, z: Int, rgb: Int, temporary: Boolean) {
+        val waypoint = WaypointFactory.createWaypoint(JourneyMapAdapter.MOD_ID, BlockPos(x, y ?: SEA_LEVEL, z), name, levelKey(dimension), true)
         waypoint.setColor(rgb)
         if (temporary) waypoint.setCustomData(TEMPORARY, "1")
         group(api).addWaypoint(waypoint)
