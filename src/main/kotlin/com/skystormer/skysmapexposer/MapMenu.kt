@@ -67,7 +67,7 @@ object MapMenu {
         val where = click.dimension
         val entries = ArrayList<Entry>()
         entries += Entry("copy", Ui.text("skysmapexposer.menu.copy_coordinates")) { Ui.copy(x, click.y, z, where) }
-        entries += saveEntry(map, click.picked)
+        entries += saveEntry(map, click.picked, click.dimension)
         entries += Entry(
             "sharewp", Ui.text("skysmapexposer.menu.share_waypoints"), Ui.text("skysmapexposer.menu.share_waypoints_tip"),
             map.waypointsUnavailable() ?: if (ChatShare.sending) Ui.text("skysmapexposer.menu.busy_sharing") else null,
@@ -116,7 +116,7 @@ object MapMenu {
      * "Save terrain file": the chunks [picked], or all of the dimension's map after a plain click;
      * every block, to send however you like. While one is saving, "Stop saving" in its place.
      */
-    private fun saveEntry(map: MapAdapter, picked: ShareFormat.Area?): Entry {
+    private fun saveEntry(map: MapAdapter, picked: ShareFormat.Area?, dimension: String?): Entry {
         if (TerrainSave.busy) {
             return Entry("save", Ui.text("skysmapexposer.menu.stop_saving"), Ui.text("skysmapexposer.menu.nothing_kept"), title = Ui.text("skysmapexposer.menu.stop_saving_terrain_file")) {
                 Ui.tell(TerrainSave.cancel())
@@ -128,7 +128,7 @@ object MapMenu {
             "save", Ui.text("skysmapexposer.menu.save_terrain_file_item"), Ui.text("skysmapexposer.menu.save_terrain_tip", what),
             title = Ui.text("skysmapexposer.menu.save_terrain_file"),
             bare = Ui.text(if (picked != null) "skysmapexposer.menu.save_terrain_file_area" else "skysmapexposer.menu.save_terrain_file_whole"),
-        ) { parent -> SharedTerrain.confirmSave(parent ?: return@Entry) { confirmed -> map.saveTerrain(picked, confirmed) } }
+        ) { parent -> SharedTerrain.confirmSave(parent ?: return@Entry) { confirmed -> map.saveTerrain(picked, confirmed, dimension) } }
     }
 
     /**

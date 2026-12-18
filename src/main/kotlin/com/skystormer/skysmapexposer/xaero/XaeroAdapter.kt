@@ -246,7 +246,7 @@ object XaeroAdapter : MapAdapter {
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
-            .then(SharedTerrain.command(::saveTerrain))
+            .then(SharedTerrain.command { area, confirmed -> saveTerrain(area, confirmed) })
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
                 Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
@@ -311,7 +311,8 @@ object XaeroAdapter : MapAdapter {
 
     override val takesShapes: Boolean get() = true
 
-    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainFiles.save(area, confirmed)
+    // Xaero's world map keeps the dimension it shows while a question screen is open: nothing to carry.
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed)
 
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
 

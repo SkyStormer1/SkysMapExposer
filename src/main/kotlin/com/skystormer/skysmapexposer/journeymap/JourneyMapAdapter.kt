@@ -194,7 +194,7 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         // The same as Xaero's: the chunks between two block positions, from the map shown.
-        root.then(SharedTerrain.command(::saveTerrain))
+        root.then(SharedTerrain.command { area, confirmed -> saveTerrain(area, confirmed) })
     }
 
     override fun status(say: (String) -> Unit) {
@@ -258,8 +258,8 @@ object JourneyMapAdapter : MapAdapter {
     override fun setCounterpart(x: Int, z: Int, dimension: String): String =
         api?.let { JourneyMapWaypoints.counterpart(it, x, z, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
 
-    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer =
-        shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.edit.not_in_world"))
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer =
+        (dimension ?: shownDimension())?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.edit.not_in_world"))
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L
 

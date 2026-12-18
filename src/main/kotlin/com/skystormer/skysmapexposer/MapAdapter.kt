@@ -116,8 +116,13 @@ interface MapAdapter {
     /** Whether Sky's Map Shapes draws on this map, so a pin's menu offers to add a shape there ([MapShapes]). */
     val takesShapes: Boolean get() = false
 
-    /** Starts saving the terrain of the chunks of [area], or of all the map shown when null, to a file ([com.skystormer.skysmapexposer.sharing.TerrainSave]). */
-    fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer =
+    /**
+     * Starts saving the terrain of the chunks of [area], or of all the map shown when null, to a file
+     * ([com.skystormer.skysmapexposer.sharing.TerrainSave]). [dimension] is the one the menu was opened
+     * on (null: the one shown now): a save that asks first is answered from a question screen, and a
+     * map that forgets what it showed once closed (JourneyMap's) must still save what was asked about.
+     */
+    fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String? = null): SharedTerrain.Answer =
         SharedTerrain.Answer(Ui.text("skysmapexposer.chat.this_map_mod_cannot"))
 
     /**
