@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.download.RegionJob
-import com.skystormer.skysmapexposer.download.xaero.MapClear
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
 import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
@@ -96,7 +95,7 @@ object MapMenus {
         )
         return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
-            Ui.tell(MapClear.preview(kind))
+            Ui.tell(ClearRules.preview(kind))
         }.also { it.setActive(busy == null) }
     }
 

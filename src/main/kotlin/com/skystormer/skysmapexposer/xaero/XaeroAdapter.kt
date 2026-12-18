@@ -18,7 +18,6 @@ import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.skystormer.skysmapexposer.overlay.CaveNotice
@@ -46,7 +45,6 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.network.chat.Component
 import xaero.map.WorldMapSession
 
 /**
@@ -251,9 +249,9 @@ object XaeroAdapter : MapAdapter {
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
-    override fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component = MapClear.preview(kind, box)
+    override fun clearTarget(): Pair<ClearRules.Target?, String?> = MapClear.target()
 
-    override fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = MapClear.confirm(kind, box, previewed)
+    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = MapClear.start(target, rule, regions)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root

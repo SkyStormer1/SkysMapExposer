@@ -13,7 +13,6 @@ import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
-import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -21,7 +20,6 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
-import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
@@ -31,7 +29,6 @@ import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
-import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import java.nio.file.Path
@@ -45,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * dimension its map shows ([shown]):
  *  - download ([download]): BlueMap's shaded colours (what BlueMap's terrain shows on JourneyMap)
  *    into JourneyMap's day map, for a region or everything, only where it has nothing or over it;
- *  - clear ([clearPreview], [clear]): chunks from before the season began, or wholly past the world
+ *  - clear ([clearTarget], [startClear], asked as on Xaero's by [ClearRules]): chunks from before the season began, or wholly past the world
  *    border, taken off it;
  *  - a shared map file ([addShared]), coloured as JourneyMap colours its own ([JourneyMapShared]).
  *
@@ -359,41 +356,18 @@ internal object JourneyMapEdits {
 
     // ---- clear ----
 
-    /** What clearing [kind] would take off JourneyMap's map, with a button to go ahead; or why it can't. */
-    fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component {
-        val (plan, why) = clearPlan(kind, box)
-        plan ?: return Component.literal(why!!)
-        val (dimension, rule, regions) = plan
-        if (regions.isEmpty()) return Component.literal(rule.nothing)
-        val command = ClearRules.confirmCommand(kind, box, dimension, MapLayers.SURFACE)
-        return Component.translatable("skysmapexposer.edit.clear_from_journeymaps_map", rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: "", regions.size)
-            .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_journeymaps_map")))
-    }
-
-    /** Starts clearing [kind]; [previewed] is the dimension the preview's button was for, refused if you are elsewhere now. */
-    fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String {
-        val (plan, why) = clearPlan(kind, box)
-        plan ?: return why!!
-        val (dimension, rule, regions) = plan
-        if (previewed != null) {
-            ClearRules.mismatch(previewed.first, previewed.second, dimension, MapLayers.SURFACE) { Ui.dimensionName(it) ?: it }?.let { return it }
-        }
-        if (regions.isEmpty()) return rule.nothing
-        Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
-        val job = begin(RegionJob.Kind.clearing(rule), null, dimension) ?: return busyOrMissing()
-        job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
-        return Ui.text("skysmapexposer.edit.clearing_started", rule.what)
-    }
-
-    /** The dimension JourneyMap's map shows ([shown]), what [kind] takes off its map, and the regions that may hold any; or why not. */
-    private fun clearPlan(kind: ClearRules.Kind, box: MapBorder.Box?): Pair<Triple<String, ClearRules.Rule, List<Pair<Int, Int>>>?, String?> {
+    /** The map JourneyMap shows ([shown]), the surface, or why it can't be cleared. */
+    fun clearTarget(): Pair<ClearRules.Target?, String?> {
         val dimension = shown() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        val name = Ui.dimensionName(dimension) ?: dimension
-        val (rule, why) = ClearRules.of(kind, box, dimension, name) { JourneyMapFiles.age(dimension, folder) }
-        rule ?: return null to why
-        val regions = Backups.regionsIn(folder).filter { (x, z) -> rule.mayHold(x, z) }
-        return Triple(dimension, rule, regions) to null
+        return ClearRules.Target(dimension, MapLayers.SURFACE, folder) { JourneyMapFiles.age(dimension, folder) } to null
+    }
+
+    /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
+    fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? {
+        val job = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId) ?: return busyOrMissing()
+        job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
+        return null
     }
 
     private fun findClear(job: Job, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>) {

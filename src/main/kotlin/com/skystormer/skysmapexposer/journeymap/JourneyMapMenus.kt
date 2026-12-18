@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
@@ -9,6 +8,7 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Log
@@ -182,16 +182,18 @@ internal object JourneyMapMenus {
             item(menu, "highlight", if (BiomePicks.isPicked(biome)) Ui.text("skysmapexposer.menu.stop_highlighting", name) else Ui.text("skysmapexposer.menu.highlight_named", name)) { BiomePicks.toggle(biome) }
         }
         if (BiomePicks.any) item(menu, "clearhighlights", Ui.text("skysmapexposer.menu.clear_biome_highlights")) { BiomePicks.clear() }
-        // The list and downloads read BlueMap, so they are only worth offering on a server that has one.
+        // The list, downloads and the season's dates come with a BlueMap, so they are only worth
+        // offering on a server that has one; past the border, as on Xaero's map, on any.
+        val free = RegionJob.busy() == null
         if (Session.current != null) {
             item(menu, "players", Ui.text("skysmapexposer.menu.players_item")) { Ui.open(PlayerListScreen(map.screen)) }
-            if (RegionJob.busy() == null) {
+            if (free) {
                 item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_item")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
                 // As on Xaero's map: what would go is said in chat, with the button to go ahead.
-                item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.OLD_SEASON) }
-                item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.BORDER) }
+                item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(ClearRules.Kind.OLD_SEASON) }
             }
         }
+        if (free) item(menu, "border", Ui.text("skysmapexposer.menu.clear_past_border")) { offerClear(ClearRules.Kind.BORDER) }
     }
 
     private fun render(event: FullscreenRenderEvent) {
@@ -284,9 +286,9 @@ internal object JourneyMapMenus {
     }
 
     /** "Clear old season…", "Clear past border…": closes the map and says in chat what would go, with the button to clear it. */
-    private fun offerClear(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind) {
+    private fun offerClear(kind: ClearRules.Kind) {
         Ui.open(null)
-        Ui.tell(JourneyMapEdits.clearPreview(kind, null))
+        Ui.tell(ClearRules.preview(kind))
     }
 
     /**

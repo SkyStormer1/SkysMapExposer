@@ -18,12 +18,11 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
-import com.skystormer.skysmapexposer.download.MapBorder
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.pins.MapPins
-import net.minecraft.network.chat.Component
 import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -194,10 +193,10 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun restore(preview: com.skystormer.skysmapexposer.backups.Backups.Preview, done: (com.skystormer.skysmapexposer.backups.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
-    override fun clearPreview(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
+    override fun clearTarget(): Pair<ClearRules.Target?, String?> = JourneyMapEdits.clearTarget()
 
-    override fun clear(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
-        JourneyMapEdits.clear(kind, box, previewed)
+    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
+        JourneyMapEdits.startClear(target, rule, regions)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root.then(biomeCommand())

@@ -1,11 +1,15 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -15,6 +19,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
+import net.minecraft.network.chat.Component
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -135,9 +140,57 @@ object ClearRules {
         }
     }
 
-    /** The command a preview's [Clear] button runs: for this map, so it refuses once the map shows another. */
-    fun confirmCommand(kind: Kind, box: MapBorder.Box?, dimensionId: String, layer: Int): String =
-        "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"$dimensionId\" $layer"
+    /**
+     * The map a clear works on, as the map gives it ([MapAdapter.clearTarget]): the dimension and
+     * layer it shows, the folder of its region files, and the dates of its chunks ([age]).
+     */
+    class Target(val dimensionId: String, val layer: Int, val folder: Path, val age: () -> MapAge?)
+
+    private class Plan(val target: Target, val rule: Rule, val regions: List<Pair<Int, Int>>)
+
+    /** What clearing [kind] takes off the map shown, and the regions that may hold any; or why not. */
+    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter): Pair<Plan?, String?> {
+        val (target, notShown) = map.clearTarget()
+        target ?: return null to notShown
+        val name = Ui.dimensionName(target.dimensionId) ?: target.dimensionId
+        val (rule, why) = of(kind, box, target.dimensionId, name, target.age)
+        rule ?: return null to why
+        val all = Backups.regionsIn(target.folder)
+        val regions = all.filter { (x, z) -> rule.mayHold(x, z) }
+        Log.info("Clear of {} in the {}: {} of {} regions may hold any", kind.word, name, regions.size, all.size)
+        return Plan(target, rule, regions) to null
+    }
+
+    /** What clearing [kind] would take off the map shown, with a button to go ahead; or why it can't. The same on every map. */
+    fun preview(kind: Kind, box: MapBorder.Box? = null): Component {
+        val map = MapMods.adapter ?: return Component.translatable("skysmapexposer.chat.no_map_mod")
+        val (plan, why) = plan(kind, box, map)
+        plan ?: return Component.literal(why!!)
+        val rule = plan.rule
+        if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
+        // The button is for this map: clicked while the map shows another, it refuses ([mismatch]).
+        val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"${plan.target.dimensionId}\" ${plan.target.layer}"
+        return Component.translatable("skysmapexposer.edit.clear_up_regions_are", rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: "", plan.regions.size)
+            .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
+    }
+
+    /**
+     * Starts clearing [kind] off the map shown, through the map's own [MapAdapter.startClear].
+     * [previewed] is the dimension and layer the preview's button was for; if the map now shows
+     * another, nothing is cleared. What to tell you. The same on every map.
+     */
+    fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String {
+        val map = MapMods.adapter ?: return Ui.text("skysmapexposer.chat.no_map_mod")
+        val (plan, why) = plan(kind, box, map)
+        plan ?: return why!!
+        val target = plan.target
+        if (previewed != null) {
+            mismatch(previewed.first, previewed.second, target.dimensionId, target.layer) { Ui.dimensionName(it) ?: it }?.let { return it }
+        }
+        if (plan.regions.isEmpty()) return plan.rule.nothing
+        map.startClear(target, plan.rule, plan.regions)?.let { return it }
+        return Ui.text("skysmapexposer.edit.clearing_started", plan.rule.what)
+    }
 
     /**
      * Why a clear previewed for [dimensionId]'s [layer] cannot go ahead while the map shows
@@ -163,31 +216,31 @@ object ClearRules {
             if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
             if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
         )
-        fun preview(context: CommandContext<FabricClientCommandSource>, kind: Kind, box: MapBorder.Box?): Int {
-            MapMods.adapter?.let { context.source.sendFeedback(it.clearPreview(kind, box)) }
+        fun show(context: CommandContext<FabricClientCommandSource>, kind: Kind, box: MapBorder.Box?): Int {
+            context.source.sendFeedback(preview(kind, box))
             return 1
         }
-        fun confirm(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) =
+        fun confirmNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) =
             ClientCommands.literal("confirm")
-                .executes { Ui.reply(it, MapMods.adapter?.clear(kind, box(it), null) ?: Ui.text("skysmapexposer.chat.no_map_mod")) }
+                .executes { Ui.reply(it, confirm(kind, box(it), null)) }
                 .then(ClientCommands.argument("dimension", StringArgumentType.string())
                     .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).executes {
                         val previewed = StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer")
-                        Ui.reply(it, MapMods.adapter?.clear(kind, box(it), previewed) ?: Ui.text("skysmapexposer.chat.no_map_mod"))
+                        Ui.reply(it, confirm(kind, box(it), previewed))
                     }))
         val clear = ClientCommands.literal("clear")
         for (kind in Kind.entries) {
             val node = ClientCommands.literal(kind.word)
-                .executes { preview(it, kind, null) }
-                .then(confirm(kind) { null })
+                .executes { show(it, kind, null) }
+                .then(confirmNode(kind) { null })
             if (kind == Kind.BORDER) {
                 node.then(ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-                    .executes { preview(it, kind, box(it, false)) }
-                    .then(confirm(kind) { box(it, false) })
+                    .executes { show(it, kind, box(it, false)) }
+                    .then(confirmNode(kind) { box(it, false) })
                     .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
                         .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                            .executes { preview(it, kind, box(it, true)) }
-                            .then(confirm(kind) { box(it, true) }))))
+                            .executes { show(it, kind, box(it, true)) }
+                            .then(confirmNode(kind) { box(it, true) }))))
             }
             clear.then(node)
         }

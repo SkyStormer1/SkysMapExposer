@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadOffer
-import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -137,13 +136,9 @@ interface MapAdapter {
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = Ui.text("skysmapexposer.chat.map_cant_restore")
 
-    /** What clearing [kind] would take off this map, with a button to go ahead ([ClearRules.command]); or why it can't. */
-    fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): net.minecraft.network.chat.Component =
-        net.minecraft.network.chat.Component.translatable("skysmapexposer.chat.map_cant_clear")
+    /** The map on screen, which a clear works on ([ClearRules.preview], [ClearRules.confirm]); or why it can't be cleared. */
+    fun clearTarget(): Pair<ClearRules.Target?, String?>
 
-    /**
-     * Starts clearing [kind] off this map; [previewed] is the dimension and layer the preview's button
-     * was for, refused if the map has moved on since. What to tell you.
-     */
-    fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = Ui.text("skysmapexposer.chat.map_cant_clear")
+    /** Starts taking [rule]'s chunks off [regions] of [target], as a job of this map's; null once started, else why not. */
+    fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String?
 }

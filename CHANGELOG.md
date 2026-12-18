@@ -91,6 +91,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap: a region whose copy or file cannot be written is listed as skipped with the reason, as on Xaero's map, rather than left out without a word; regions still held open when an edit is stopped are listed too. An error while writing stops the job instead of the game. BlueMap having nothing in the area picked is said before anything starts.
 - Xaero's map: a region of a terrain file that cannot be read is listed as skipped with the reason, as on JourneyMap, rather than counted in a note.
 - On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
+- JourneyMap: **Clear past border…** is offered, and `/mapexposer clear border` works, on a server without BlueMap too, as on Xaero's map (the game's world border, or one given by hand).
+- Clearing asks the same question on Xaero's map and JourneyMap.
 
 ## 1.10.0
 
