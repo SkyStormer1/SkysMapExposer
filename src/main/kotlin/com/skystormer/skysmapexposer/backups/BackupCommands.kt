@@ -36,7 +36,8 @@ object BackupCommands {
     /**
      * `backup` copies the whole map on screen; `backups` lists the copies; `restore [name]` says what
      * putting a copy back (the newest, without a name) would do, with a button, and `restore <name>
-     * confirm` does it; `undo` is `restore` of the newest.
+     * confirm` does it; `undo` takes back the last change to this map and `redo` puts back the last
+     * one undone, walking the history of changes ([UndoHistory]).
      */
     fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
@@ -144,6 +145,7 @@ object BackupCommands {
                 return@restore
             }
             changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), restored.before)
+            if (restored.failed != null) return@restore stoppedPartWay(context, restored, note)
             context.source.sendFeedback(
                 Component.translatable("skysmapexposer.backup.put_back_regions", restored.regions.size, where, name)
                     .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_button"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map")))
@@ -156,6 +158,18 @@ object BackupCommands {
         }
         context.source.sendFeedback(Component.literal(Ui.plural("skysmapexposer.backup.putting_back", count, where)))
         return 1
+    }
+
+    /**
+     * A restore, undo or redo stopped part way ([Backups.Restored.failed]), the same for all three:
+     * what it put back stays, and is the newest change in the history, so `undo` takes it back.
+     */
+    private fun stoppedPartWay(context: CommandContext<FabricClientCommandSource>, restored: Backups.Restored, note: String?) {
+        context.source.sendError(
+            Component.literal(Ui.text("skysmapexposer.backup.stopped_part_way", restored.regions.size, restored.of, restored.failed))
+                .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_button"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map"))),
+        )
+        note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
     }
 
     // ---- undo and redo ----
@@ -186,7 +200,7 @@ object BackupCommands {
         val root = backupRoot() ?: return
         val history = history(root)
         // With its time, so two of the same kind can be told apart.
-        history.changed(extension, "$what at ${java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}", batch)
+        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch)
         save(root, history)
     }
 
@@ -214,6 +228,12 @@ object BackupCommands {
             context.source.sendError(Component.literal(why!!))
             return 0
         }
+        // Every copy in the history says which map it is of; one that no longer does is damaged, and
+        // never goes into whatever map is on screen. `restore` by name can still, with its warning.
+        if (preview.origin == null) {
+            context.source.sendError(Component.literal(Ui.text("skysmapexposer.backup.history_copy_no_origin", name, name)))
+            return 0
+        }
         val count = preview.regions.size
         val regions = Ui.plural("skysmapexposer.backup.regions_of", count, Ui.dimensionName(preview.target.dimensionId) ?: preview.target.dimensionId)
         val title = Ui.text(if (redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")
@@ -229,6 +249,11 @@ object BackupCommands {
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
+            }
+            if (restored.failed != null) {
+                // Not undone or redone after all: what it did put back is a change of its own, undone first.
+                changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_unfinished", word, step.what), restored.before)
+                return@restore stoppedPartWay(context, restored, note)
             }
             if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)
             save(root, history)

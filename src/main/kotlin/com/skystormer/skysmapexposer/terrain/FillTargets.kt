@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.seibel.distanthorizons.api.DhApi
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.skystormer.skysmapexposer.Ui
 import de.johni0702.minecraft.bobby.FakeChunkManager
@@ -34,7 +35,11 @@ import java.util.concurrent.TimeUnit
 interface FillTarget {
     val name: String
 
-    /** Whether this chunk should be built for this mod: never over real data. Called off the client thread. */
+    /**
+     * Whether this chunk should be built for this mod: never over real data. Throws when the mod
+     * cannot say what it has (the fill then drops it, with the reason); not knowing is never "nothing".
+     * Called off the client thread.
+     */
     fun wants(pos: ChunkPos): Boolean
 
     /** Of [positions], the ones [wants] says yes to; a mod may ask about them all at once. Called off the client thread. */
@@ -178,7 +183,9 @@ class VoxyTarget private constructor(
     override val name = "Voxy"
 
     override fun wants(pos: ChunkPos): Boolean {
-        val engine = world.nullable ?: return true
+        // Voxy's world not loaded is not knowing what it has, never "nothing": the fill drops Voxy
+        // and says why, rather than building over what Voxy has saved.
+        val engine = world.nullable ?: throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
         val offsetX = (pos.x() and 1) * 16
         val offsetZ = (pos.z() and 1) * 16
         for (cubeY in Math.floorDiv(minY, 32)..Math.floorDiv(minY + height - 1, 32)) {
@@ -242,8 +249,16 @@ class DhTarget private constructor(
         // Found in game: just after joining, the chunks around you were filled over.
         if (level.chunkSource.hasChunk(pos.x(), pos.z())) return false
         val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
+        if (!result.success) {
+            // DH's own answer for ground it has nothing of. Any other failure (no world loaded yet,
+            // cancelled, an error of DH's) is not knowing, never "nothing": the fill drops DH and
+            // says why, rather than building over terrain DH may have.
+            if (result.message?.startsWith(DH_HAS_NOTHING) == true) return true
+            Log.warn("Distant Horizons could not say what it has at chunk {}, {}: {}", pos.x(), pos.z(), result.message)
+            throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
+        }
+        // Succeeding with no columns is DH's other way of saying it has nothing there ("No data found.").
         val columns = result.payload ?: return true
-        if (!result.success) return true
         for (row in columns) for (column in row ?: continue) for (point in column ?: continue) {
             if (point != null && !point.blockStateWrapper.isAir) return false
         }
@@ -266,6 +281,9 @@ class DhTarget private constructor(
     }
 
     companion object {
+        /** How DH 3.3 begins its failure for a place it has no data of, found in its own code. */
+        private const val DH_HAS_NOTHING = "Unable to find/generate any data"
+
         fun create(level: ClientLevel): Result<FillTarget> {
             val proxy = DhApi.Delayed.worldProxy
             if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))

@@ -166,8 +166,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     /** Deletes the sea floor kept on disk too ("Clear tile cache"), after [clear]. Blocking. */
     fun clearDisk() {
-        if (!Files.isDirectory(folder)) return
-        Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+        if (Files.isDirectory(folder)) SafeFiles.deleteTree(folder)
     }
 
     /** Leaves BlueMap's flat picture everywhere again: the setting was switched off. Client thread. */

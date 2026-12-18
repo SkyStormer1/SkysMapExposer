@@ -72,7 +72,7 @@ object JourneyMapBackups {
                 JourneyMapFiles.write(into.resolve(region), pixels)
             }
         }
-        return Backups.putBackInBackground(preview, current, after = { afterRestore(preview, it) }, done = done)
+        return Backups.putBackInBackground(preview, current = current, after = { afterRestore(preview, it) }, done = done)
     }
 
     /** Client thread: JourneyMap told about the regions a restore put back; the note for the player, if any. */

@@ -8,15 +8,16 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import net.minecraft.client.Minecraft
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -206,8 +207,10 @@ object Backups {
      * A whole map's copy (`/mapexposer backup`), the same for both maps, into a folder named by the
      * time and [origin]'s map, made off the game thread so a big map never freezes it: [regions]
      * (file names) copied from [origin]'s folder, except those in [pictures], which are written from
-     * the pixels a map holds in memory with [writePicture]; then [origin]'s note. How it went is told
-     * in chat; returns what to say now.
+     * the pixels a map holds in memory with [writePicture]. Not when the drive has too little room
+     * for it ([roomFor]). [origin]'s note is written first, so a copy cut short by a crash still says
+     * which map it is of; one that fails is deleted, never left looking like a copy. How it went is
+     * told in chat; returns what to say now.
      */
     fun copyWholeMap(origin: Origin, regions: List<String>, pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> }): String {
         val shown = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
@@ -216,21 +219,39 @@ object Backups {
         copying = true
         background("SkysMapExposer map copy") {
             val said = try {
-                Files.createDirectories(into)
-                for (region in regions) {
-                    val held = pictures[region]
-                    if (held != null) writePicture(into.resolve(region), held) else copyAside(origin.folder, into, region)
+                val noRoom = roomFor(into, origin.folder, regions)
+                if (noRoom != null) {
+                    noRoom
+                } else {
+                    Files.createDirectories(into)
+                    origin.write(into)
+                    for (region in regions) {
+                        val held = pictures[region]
+                        if (held != null) writePicture(into.resolve(region), held) else copyAside(origin.folder, into, region)
+                    }
+                    Ui.text("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
+                        if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)
                 }
-                origin.write(into)
-                Ui.text("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
-                    if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)
             } catch (e: Exception) {
                 Log.error("Could not copy the map", e)
+                runCatching { SafeFiles.deleteTree(into) }.onFailure { Log.error("Could not take away the unfinished copy $into", it) }
                 Ui.text("skysmapexposer.backup.could_not_copy_map")
             }
             Minecraft.getInstance().execute { copying = false; Ui.tell(said) }
         }
         return Ui.text("skysmapexposer.edit.copying_regions", regions.size, shown)
+    }
+
+    /**
+     * Why [regions] of folder [from] cannot be copied into [into] — too little room on that drive,
+     * by the rule every write of this mod's keeps ([DownloadCheck.noRoom]) — or null if they can.
+     * Their files' sizes are what the copy takes; a region with no file takes nothing.
+     */
+    private fun roomFor(into: Path, from: Path, regions: List<String>): String? {
+        val needed = regions.sumOf { region -> from.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+        val free = DownloadCheck.room(into).first
+        if (!DownloadCheck.noRoom(needed, free)) return null
+        return Ui.text("skysmapexposer.backup.no_room", SharedTerrain.size(needed), SharedTerrain.size(free!!))
     }
 
     /**
@@ -348,8 +369,12 @@ object Backups {
         return Preview(name, batch, origin, target, regions) to null
     }
 
-    /** What [putBack] did: the regions put back, and the copy of what they were before. */
-    class Restored(val regions: List<Pair<Int, Int>>, val before: String)
+    /**
+     * What [putBack] did: the regions put back, and the copy of what they were before. [failed]:
+     * why it stopped part way, after those and before the rest of the [of] it had; null when it
+     * put them all back.
+     */
+    class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size)
 
     /** Whether a restore, undo or redo is putting files back off the game thread; nothing else writes into a map meanwhile. */
     @Volatile
@@ -365,10 +390,12 @@ object Backups {
      * not while anything is being written into the map ([RegionJob.busy]), only one at a time
      * ([restoring]). Then, on the game thread, the map's [after] (it has the map read the regions
      * again; the note for you, if any), and [done] is told what was put back and that note, or
-     * nothing and why it failed. Returns why it cannot start, or null once it has.
+     * nothing and why it failed. [unsaved] are regions the map had newer exploring of that it did not
+     * save in time, noted in the copy of before. Returns why it cannot start, or null once it has.
      */
     fun putBackInBackground(
         preview: Preview,
+        unsaved: Set<String> = emptySet(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
         after: (Restored) -> String?,
@@ -379,7 +406,7 @@ object Backups {
         val server = server()
         restoring = true
         background("SkysMapExposer map restore") {
-            val result = runCatching { putBack(root, preview, server, current = current, putBackOne = putBackOne) }
+            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne) }
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
@@ -396,13 +423,18 @@ object Backups {
 
     /**
      * Puts [preview]'s regions back, keeping their file dates, after copying what is there now into
-     * a new folder of [root] (with its own [INFO]) to undo it with; nothing is changed if that copy
-     * cannot be made. [current] copies one region as it is now (by default its file; a map holding
-     * newer of it in memory copies that); [putBackOne] puts one back (by default the file, or no
-     * file for an [ABSENT] one).
+     * a new folder of [root] (with its own [INFO], noting [unsaved]) to undo it with; nothing is
+     * changed if that copy cannot be made, or the drive has no room for it. [current] copies one
+     * region as it is now (by default its file; a map holding newer of it in memory copies that);
+     * [putBackOne] puts one back (by default the file, or no file for an [ABSENT] one).
+     *
+     * If putting one back fails, it stops there: what it put back is told ([Restored.failed]), so
+     * the map reads those again and the copy of before can undo them. If it failed on the first,
+     * nothing changed, and it throws.
      */
     fun putBack(
         root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
+        unsaved: Set<String> = emptySet(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
     ): Restored {
@@ -417,26 +449,44 @@ object Backups {
         while (Files.exists(root.resolve(before))) before = "${now.format(STAMP)}-$BEFORE_RESTORE$label-${n++}"
         val aside = root.resolve(before)
         val files = preview.regions.map { it.removeSuffix(ABSENT) }
+        roomFor(aside, target.folder, files)?.let { throw IOException(it) }
         try {
-            for (region in files) current(target.folder, aside, region)
-            Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+            // Its note first, as a whole-map copy's: a copy cut short still says where it goes.
+            Files.createDirectories(aside)
+            Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), unsaved)
                 .write(aside)
+            for (region in files) current(target.folder, aside, region)
         } catch (e: Throwable) {
+            runCatching { SafeFiles.deleteTree(aside) }.onFailure { Log.error("Could not take away the unfinished copy $aside", it) }
             throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
         }
         val restored = ArrayList<Pair<Int, Int>>()
         for (entry in preview.regions) {
-            putBackOne(preview.batch, target.folder, entry)
+            try {
+                putBackOne(preview.batch, target.folder, entry)
+            } catch (e: Exception) {
+                Log.error("Could not put back $entry of '${preview.name}'; stopped after ${restored.size} of ${preview.regions.size}", e)
+                // Nothing changed yet: the copy of before is not needed.
+                if (restored.isEmpty()) {
+                    runCatching { SafeFiles.deleteTree(aside) }
+                    throw e
+                }
+                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size)
+            }
             regionOf(entry.removeSuffix(ABSENT))?.let(restored::add)
         }
         return Restored(restored, before)
     }
 
-    /** Puts one region back into [target] from [batch]: its copy, or no file for an [ABSENT] one. */
+    /**
+     * Puts one region back into [target] from [batch]: its copy, or no file for an [ABSENT] one. The
+     * copy goes in whole, as every file of this mod's does ([SafeFiles.copyWhole]): never a region
+     * file cut short, and tried again while the map is just then reading the file.
+     */
     fun putBackFile(batch: Path, target: Path, entry: String) {
         val region = entry.removeSuffix(ABSENT)
         if (entry.endsWith(ABSENT)) Files.deleteIfExists(target.resolve(region))
-        else Files.copy(batch.resolve(entry), target.resolve(region), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+        else SafeFiles.copyWhole(batch.resolve(entry), target.resolve(region)) { IOException(Ui.text("skysmapexposer.backup.copy_came_out_different", region)) }
     }
 
     // ---- the commands, for both maps ----

@@ -86,6 +86,12 @@ object SafeFiles {
 
     fun writeString(path: Path, text: String) = write(path, text.toByteArray(Charsets.UTF_8))
 
+    /** Deletes [folder] and everything in it; nothing if it is not there. Blocking. */
+    fun deleteTree(folder: Path) {
+        if (Files.notExists(folder)) return
+        Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+    }
+
     /** [properties] as a properties file, with [comment] at the top if there is one. */
     fun writeProperties(path: Path, properties: Properties, comment: String? = null) =
         writeString(path, StringWriter().also { properties.store(it, comment) }.toString())

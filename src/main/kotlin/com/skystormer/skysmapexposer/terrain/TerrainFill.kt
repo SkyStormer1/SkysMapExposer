@@ -266,22 +266,31 @@ object TerrainFill {
 
     /**
      * Why a fill cannot start now (none of the mods chosen is installed or active here, no BlueMap
-     * map for this dimension…), or null when it can: asked before offering one, and by [start].
+     * map for this dimension…), or null when it can: asked before offering one. Each mod is asked
+     * whether it is ready here, then let go ([FillTarget.finished]): [start] sets them up afresh.
      */
     fun cannotStart(): String? {
+        whyNot()?.let { return it }
+        val level = Minecraft.getInstance().level!!
+        val (targets, notes) = FillTarget.ready(level, PalettedContainerFactory.create(level.registryAccess()))
+        targets.forEach { runCatching { it.finished() } }
+        return if (targets.isEmpty()) Ui.text("skysmapexposer.fill.nothing_fill", notes.joinToString("; ")) else null
+    }
+
+    /** What [cannotStart] and [start] both check before any mod is set up. */
+    private fun whyNot(): String? {
         if (running) return Ui.text("skysmapexposer.fill.terrain_fill_already_running")
         val level = Minecraft.getInstance().level ?: return Ui.text("skysmapexposer.fill.join_world_first")
         val session = Session.current ?: return Ui.text("skysmapexposer.fill.this_server_has_no")
         session.server.markersFor(level.dimension().identifier().toString()) ?: return Ui.text("skysmapexposer.fill.no_bluemap_map_set")
         if (FillTarget.installed().isEmpty()) return Ui.text("skysmapexposer.fill.install_bobby_voxy_distant")
         if (FillTarget.chosen().isEmpty()) return Ui.text("skysmapexposer.fill.switch_on_at_least")
-        val (targets, notes) = FillTarget.ready(level, PalettedContainerFactory.create(level.registryAccess()))
-        return if (targets.isEmpty()) Ui.text("skysmapexposer.fill.nothing_fill", notes.joinToString("; ")) else null
+        return null
     }
 
-    /** Starts a fill around you. Call on the client thread; returns what to tell the player. */
+    /** Starts a fill around you, setting up each mod once. Call on the client thread; returns what to tell the player. */
     fun start(): String {
-        cannotStart()?.let { return it }
+        whyNot()?.let { return it }
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level!!
         val player = minecraft.player ?: return Ui.text("skysmapexposer.fill.join_world_first")

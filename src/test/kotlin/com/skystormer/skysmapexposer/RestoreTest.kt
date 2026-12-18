@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -235,5 +236,61 @@ class RestoreTest {
         assertTrue(MapBackup.reaches(500, 5, 1, 0, reach), "12 blocks from its edge")
         assertTrue(MapBackup.reaches(-100, -100, -1, -1, reach))
         assertFalse(MapBackup.reaches(1000, 1000, -1, -1, reach))
+    }
+
+    @Test
+    fun `a restore that fails part way says how far it got, and its copy of before can undo that`(@TempDir root: Path) {
+        val world = World(root)
+        file(world.overworld, "0_0.zip", "a now")
+        file(world.overworld, "1_0.zip", "b now")
+        file(world.overworld, "2_0.zip", "c now")
+        batch(
+            world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server),
+            "0_0.zip" to "a then", "1_0.zip" to "b then", "2_0.zip" to "c then",
+        )
+        val before = contents(world.overworld)
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val restored = Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 12, 18, 11, 0, 0)) { batch, target, entry ->
+            if (entry == "1_0.zip") throw java.io.IOException("in use")
+            Backups.putBackFile(batch, target, entry)
+        }
+        assertEquals("in use", restored.failed)
+        assertEquals(listOf(0 to 0), restored.regions)
+        assertEquals(3, restored.of)
+        assertEquals("a then", Files.readString(world.overworld.resolve("0_0.zip")))
+        assertEquals("b now", Files.readString(world.overworld.resolve("1_0.zip")))
+
+        val undo = Backups.preview(world.backups, restored.before, false, server, null).first!!
+        Backups.putBack(world.backups, undo, server, LocalDateTime.of(2026, 12, 18, 11, 1, 0))
+        assertEquals(before, contents(world.overworld))
+    }
+
+    @Test
+    fun `a restore that fails on its first region changes nothing and leaves no copy of before`(@TempDir root: Path) {
+        val world = World(root)
+        file(world.overworld, "0_0.zip", "now")
+        batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "then")
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        assertThrows(java.io.IOException::class.java) {
+            Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 12, 18, 11, 0, 0)) { _, _, _ -> throw java.io.IOException("in use") }
+        }
+        assertEquals("now", Files.readString(world.overworld.resolve("0_0.zip")))
+        assertFalse(Files.exists(world.backups.resolve("2026-12-18_11-00-00-before-restore-Overworld")))
+    }
+
+    @Test
+    fun `a restore with no room for its copy of before changes nothing`(@TempDir root: Path) {
+        val world = World(root)
+        file(world.overworld, "0_0.zip", "now")
+        batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "then")
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        com.skystormer.skysmapexposer.download.DownloadCheck.pretendFree = 0L
+        try {
+            assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 12, 18, 11, 0, 0)) }
+        } finally {
+            com.skystormer.skysmapexposer.download.DownloadCheck.pretendFree = null
+        }
+        assertEquals("now", Files.readString(world.overworld.resolve("0_0.zip")))
+        assertFalse(Files.exists(world.backups.resolve("2026-12-18_11-00-00-before-restore-Overworld")))
     }
 }
