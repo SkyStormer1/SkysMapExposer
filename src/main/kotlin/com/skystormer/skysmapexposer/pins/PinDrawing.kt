@@ -63,17 +63,19 @@ object PinDrawing {
         buffer.addVertex(matrix, -halfW, -halfH, 0f).setColor(1f, 1f, 1f, 1f).setUv(icon.u1, icon.v1)
     }
 
+    /** [picture] as a quad's texture and corners ([quad]). Client thread. */
+    fun icon(picture: MapPins.Picture): Icon {
+        val view = Minecraft.getInstance().textureManager.getTexture(picture.texture).textureView
+        val w = picture.textureWidth.toFloat()
+        val h = picture.textureHeight.toFloat()
+        return Icon(view, picture.x / w, picture.y / h, (picture.x + picture.width) / w, (picture.y + picture.height) / h, picture.width, picture.height)
+    }
+
     /**
      * A player's face from their skin, as the tab list has it: the 8×8 face at (8, 8) of the 64×64
      * skin. Null for a player the client has no skin for.
      */
-    fun face(uuid: java.util.UUID): Icon? {
-        val minecraft = Minecraft.getInstance()
-        val info = minecraft.connection?.getPlayerInfo(uuid) ?: return null
-        val path = info.skin.body().texturePath()
-        val view = minecraft.textureManager.getTexture(path).textureView
-        return Icon(view, 8f / 64f, 8f / 64f, 16f / 64f, 16f / 64f, 8, 8)
-    }
+    fun face(uuid: java.util.UUID): MapPins.Picture? = skin(uuid)?.let { MapPins.Picture(it, 8, 8, 8, 8, 64, 64) }
 
     /** Where a player's skin lives, or null while the client is still fetching it. */
     fun skin(uuid: java.util.UUID): Identifier? =

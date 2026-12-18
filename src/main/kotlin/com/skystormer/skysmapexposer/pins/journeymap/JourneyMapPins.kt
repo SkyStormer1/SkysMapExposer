@@ -13,7 +13,6 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.display.IOverlayListener
@@ -42,27 +41,54 @@ import kotlin.math.abs
  * Nothing is rebuilt per frame or per tick. Each overlay is kept under a key made from its
  * dimension and what it shows, so a marker that comes back unchanged from BlueMap's next refresh is
  * left alone, and a player who moves keeps their overlay and only gets a new position. Overlays only
- * change when their data does; everything is dropped on leaving a world ([forget]).
+ * change when their data does: each remembers its [Look], and is given a new picture, size or words
+ * only when those differ. Everything is dropped on leaving a world ([forget]).
+ *
+ * What a pin is drawn with, and what hovering it says, are every map's ([MapPins.picture],
+ * [MapPins.describe]); this only turns them into JourneyMap's.
  */
 internal object JourneyMapPins {
 
-    private class Shown(val overlay: Overlay, var player: Markers.Player? = null)
+    /** An overlay shown; a player's or ring's with the newest report of the [player], for [movePlayers]. */
+    private class Shown(val overlay: Overlay, var player: Markers.Player? = null, var look: Look? = null)
+
+    /**
+     * What a marker overlay is dressed in: its picture, or the [placeholder] colour's square while
+     * there is none, at [size], with its [title] on hover and, for a player, the [label] by the head.
+     */
+    private data class Look(
+        val picture: MapPins.Picture?,
+        val placeholder: Int,
+        val size: Double,
+        val title: String = "",
+        val label: String? = null,
+    ) {
+        /** Whether [other] draws the same image: JourneyMap takes a new one only when the overlay is shown again. */
+        fun sameImage(other: Look?) = other != null && picture == other.picture && placeholder == other.placeholder && size == other.size
+    }
 
     private val shown = HashMap<String, Shown>()
 
-    /** Markers shown with the dot while their icon loads, by key and icon path. */
-    private val awaitingIcon = HashMap<String, String>()
+    /** Markers shown with the placeholder while their icon loads, by key. */
+    private val awaitingIcon = HashMap<String, Markers.Point>()
 
     private class Input(val dimension: String?, val pins: List<Markers.Pin>, val outlines: List<Markers.Outline>?) {
         fun matches(previous: Input?) =
             previous != null && dimension == previous.dimension && pins === previous.pins && outlines === previous.outlines
     }
 
-    private data class PlayerStyle(val minimapPlayers: Config.MinimapPlayers, val worldScale: Float, val minimapScale: Float, val goneTo: java.util.UUID?)
+    /** The settings the overlays are drawn by: when one changes, every overlay is looked at again at once. */
+    private data class Style(
+        val minimapPlayers: Config.MinimapPlayers,
+        val markerScale: Float,
+        val worldScale: Float,
+        val minimapScale: Float,
+        val goneTo: java.util.UUID?,
+    )
 
     private var lastWorld: Input? = null
     private var lastMinimap: Input? = null
-    private var lastPlayerStyle: PlayerStyle? = null
+    private var lastStyle: Style? = null
 
     /**
      * Client thread, every tick: brings the overlays up to date with whatever changed. Players only
@@ -76,8 +102,8 @@ internal object JourneyMapPins {
         val world = Input(worldDimension, MapPins.pinsFor(worldDimension, mapHeads || same && minimapHeads), MapPins.outlinesFor(worldDimension))
         val minimap = if (same) world
         else Input(minimapDimension, MapPins.pinsFor(minimapDimension, minimapHeads), MapPins.outlinesFor(minimapDimension))
-        val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
-        if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || playerStyle != lastPlayerStyle) {
+        val style = Style(Config.minimapPlayers, Config.worldMapMarkerScale, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
+        if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || style != lastStyle) {
             val wanted = HashSet<String>()
             update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
             if (minimap !== world) update(api, wanted, minimap, MINIMAP)
@@ -87,7 +113,7 @@ internal object JourneyMapPins {
             }
             lastWorld = world
             lastMinimap = minimap
-            lastPlayerStyle = playerStyle
+            lastStyle = style
         }
         movePlayers()
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
@@ -131,7 +157,7 @@ internal object JourneyMapPins {
         awaitingIcon.clear()
         lastWorld = null
         lastMinimap = null
-        lastPlayerStyle = null
+        lastStyle = null
     }
 
     /** "12 markers, 1 outline, 3 players, 0 pings" on JourneyMap for the dimension it shows, for `/mapexposer`. */
@@ -139,8 +165,12 @@ internal object JourneyMapPins {
         val counts = shown.filter { (key, entry) ->
             dimensionOf(key) == lastWorld?.dimension && Context.UI.Fullscreen in entry.overlay.activeUIs
         }.keys.groupingBy { it.substringBefore('|') }.eachCount()
-        return listOf("point" to "marker", "outline" to "outline", "player" to "player", "ping" to "ping")
-            .joinToString { (kind, name) -> (counts[kind] ?: 0).let { "$it $name" + if (it == 1) "" else "s" } }
+        return listOf(
+            Ui.plural("skysmapexposer.jm.markers_count", counts["point"] ?: 0),
+            Ui.plural("skysmapexposer.jm.outlines_count", counts["outline"] ?: 0),
+            Ui.plural("skysmapexposer.jm.players_count", counts["player"] ?: 0),
+            Ui.plural("skysmapexposer.jm.pings_count", counts["ping"] ?: 0),
+        ).joinToString()
     }
 
     private fun update(api: IClientAPI, wanted: MutableSet<String>, input: Input, uis: Array<Context.UI>) {
@@ -155,20 +185,63 @@ internal object JourneyMapPins {
                         player(api, wanted, dimension, key, pin, Context.UI.Minimap)
                     }
                 }
-                else -> keep(api, wanted, pinKey(dimension, pin), uis) { pinOverlay(dimension, key, pin) }
+                else -> {
+                    val pinKey = pinKey(dimension, pin)
+                    val look = lookOf(pin, sizeOf(pin, Context.UI.Fullscreen))
+                    keep(api, wanted, pinKey, uis, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
+                    if (pin is Markers.Point && look.picture == null && pin.icon?.endsWith(".png", ignoreCase = true) == true) awaitingIcon[pinKey] = pin
+                }
             }
         }
     }
 
-    /** Shows the overlay for [key] unless it already is; either way it is [wanted]. */
-    private inline fun keep(api: IClientAPI, wanted: MutableSet<String>, key: String, uis: Array<Context.UI>, make: () -> Overlay) {
+    /**
+     * Shows the overlay for [key], made by [make] (already wearing [look]'s image) the first time;
+     * either way it is [wanted]. One already shown is only given what changed ([restyle]), and a
+     * player's keeps their newest report ([player]).
+     */
+    private inline fun keep(
+        api: IClientAPI, wanted: MutableSet<String>, key: String, uis: Array<Context.UI>,
+        look: Look? = null, player: Markers.Player? = null, make: () -> Overlay,
+    ) {
         wanted.add(key)
         val existing = shown[key]
-        if (existing != null && existing.overlay.activeUIs.size == uis.size &&
-            uis.all { it in existing.overlay.activeUIs }
-        ) return
-        val overlay = (existing?.overlay ?: make()).setActiveUIs(*uis)
-        if (show(api, overlay)) shown[key] = Shown(overlay)
+        if (existing == null) {
+            val overlay = make().setActiveUIs(*uis)
+            if (look != null && overlay is MarkerOverlay) dress(overlay, look, iconSet = true)
+            if (show(api, overlay)) shown[key] = Shown(overlay, player, look)
+            return
+        }
+        if (player != null) existing.player = player
+        val active = existing.overlay.activeUIs
+        val sameUis = active.size == uis.size && uis.all { it in active }
+        if (!sameUis) existing.overlay.setActiveUIs(*uis)
+        restyle(api, existing, look, reshow = !sameUis)
+    }
+
+    /**
+     * Gives [entry] [look] where it differs from what it wears. A new picture or size, or [reshow],
+     * shows it again, which is how JourneyMap takes one; new words only need drawing again.
+     */
+    private fun restyle(api: IClientAPI, entry: Shown, look: Look?, reshow: Boolean = false) {
+        val before = entry.look
+        val overlay = entry.overlay
+        if (look != null && look != before && overlay is MarkerOverlay) {
+            dress(overlay, look, iconSet = look.sameImage(before))
+            entry.look = look
+        }
+        if (reshow || look != null && !look.sameImage(before)) show(api, overlay)
+        else if (look != before) overlay.flagForRerender()
+    }
+
+    /** Puts [look] on [overlay]: its image unless that is [iconSet] already, its title, and a player's label above the head. */
+    private fun dress(overlay: MarkerOverlay, look: Look, iconSet: Boolean) {
+        if (!iconSet) overlay.setIcon(imageOf(look))
+        overlay.setTitle(look.title)
+        look.label?.let {
+            overlay.setLabel(it)
+            overlay.textProperties.setOffsetY((look.size / 2).toInt() + LABEL_GAP)
+        }
     }
 
     /** A player has an overlay per surface so each map can use its own head scale. */
@@ -177,16 +250,10 @@ internal object JourneyMapPins {
         player: Markers.Player, ui: Context.UI,
     ) {
         val key = "player|$dimensionId|${player.uuid}|$ui"
-        wanted.add(key)
-        val existing = shown[key]
-        val size = HEAD_SIZE * if (ui == Context.UI.Minimap) Config.minimapHeadScale else Config.playerHeadScale
-        val icon = faceOf(player).setDisplayWidth(size).setDisplayHeight(size).centerAnchors()
-        val overlay = existing?.overlay as? MarkerOverlay ?: playerOverlay(key, dimensionId, dimension, player, ui, icon)
-        overlay.setPoint(blockOf(player)).setIcon(icon)
-        overlay.setTitle(player.label)
-        overlay.setLabel(if (LockedPlayers.isLocked(player.uuid)) player.label else "")
-        overlay.textProperties.setOffsetY((size / 2).toInt() + LABEL_GAP)
-        if (show(api, overlay)) shown[key] = Shown(overlay, player)
+        val size = sizeOf(player, ui)
+        // Their name shows by the head only while you are locked on to them.
+        val look = lookOf(player, size, label = if (LockedPlayers.isLocked(player.uuid)) player.label else "")
+        keep(api, wanted, key, arrayOf(ui), look, player) { playerOverlay(key, dimensionId, dimension, player, imageOf(look)) }
         if (ui == Context.UI.Fullscreen && player.uuid == MapPins.goneTo) ring(api, wanted, dimensionId, dimension, player, size)
     }
 
@@ -196,16 +263,13 @@ internal object JourneyMapPins {
      */
     private fun ring(api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player, size: Double) {
         val key = "$RING_KIND$dimensionId|${player.uuid}"
-        wanted.add(key)
-        val across = size * RING / (RING - 2 * RING_EDGE)
-        val image = MapImage(ringTexture, RING, RING).setDisplayWidth(across).setDisplayHeight(across).centerAnchors()
-        val overlay = shown[key]?.overlay as? MarkerOverlay ?: MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(player), image).also {
-            it.setDimension(dimension)
-            it.setDisplayOrder(PLAYER_ORDER - 1)
-            it.setActiveUIs(Context.UI.Fullscreen)
+        val look = Look(MapPins.Picture(ringTexture, 0, 0, RING, RING, RING, RING), 0, size * RING / (RING - 2 * RING_EDGE))
+        keep(api, wanted, key, FULLSCREEN, look, player) {
+            MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(player), imageOf(look)).also {
+                it.setDimension(dimension)
+                it.setDisplayOrder(PLAYER_ORDER - 1)
+            }
         }
-        overlay.setIcon(image)
-        if (show(api, overlay)) shown[key] = Shown(overlay, player)
     }
 
     private fun show(api: IClientAPI, overlay: Overlay): Boolean = try {
@@ -218,25 +282,17 @@ internal object JourneyMapPins {
 
     // ---- making overlays ----
 
-    private fun pinOverlay(dimensionId: String, dimension: ResourceKey<Level>, pin: Markers.Pin): Overlay {
-        // Players have overlays of their own ([playerOverlay]); a ping shows its sender's face.
-        val image = if (pin is Markers.Point) {
-            iconOf(pin) ?: dot(POINT_COLOUR).also {
-                if (pin.icon?.endsWith(".png", ignoreCase = true) == true) awaitingIcon[pinKey(dimensionId, pin)] = pin.icon
-            }
-        } else faceOf((pin as Markers.Ping).uuid)
-        val size = if (pin is Markers.Point) MARKER_SIZE * Config.worldMapMarkerScale else HEAD_SIZE * Config.playerHeadScale
-        image.setDisplayWidth(size).setDisplayHeight(size).centerAnchors()
+    /** A marker's or ping's overlay, wearing [image]; players have overlays of their own ([playerOverlay]). */
+    private fun pinOverlay(dimensionId: String, dimension: ResourceKey<Level>, pin: Markers.Pin, image: MapImage): Overlay {
         val overlay = MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(pin), image)
         overlay.setDimension(dimension)
-        overlay.setTitle(if (pin is Markers.Ping) Ui.text("skysmapexposer.jm.pinged_here", pin.label) else pin.label)
         overlay.setDisplayOrder(if (pin is Markers.Ping) PING_ORDER else POINT_ORDER)
         overlay.setOverlayListener(PinMenu(pinKey(dimensionId, pin), pin, dimensionId))
         return overlay
     }
 
     private fun playerOverlay(
-        key: String, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player, ui: Context.UI, image: MapImage,
+        key: String, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player, image: MapImage,
     ): MarkerOverlay {
         val overlay = MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(player), image)
         overlay.setDimension(dimension)
@@ -249,7 +305,6 @@ internal object JourneyMapPins {
             .setFontShadow(true)
             .setScale(1f)
         overlay.setDisplayOrder(PLAYER_ORDER)
-        overlay.setActiveUIs(ui)
         overlay.setOverlayListener(PinMenu(key, player, dimensionId))
         return overlay
     }
@@ -286,36 +341,37 @@ internal object JourneyMapPins {
 
     // ---- pictures ----
 
-    private fun iconOf(point: Markers.Point): MapImage? {
-        val (location, width, height) = Session.current?.markers?.iconLocation(point.icon) ?: return null
-        return MapImage(location, width, height)
+    /** [pin]'s [Look] at [size]: its picture ([MapPins.picture]) and what hovering it says ([MapPins.describe]). */
+    private fun lookOf(pin: Markers.Pin, size: Double, label: String? = null) =
+        Look(MapPins.picture(pin), MapPins.placeholder(pin), size, MapPins.describe(pin), label)
+
+    /** [look]'s picture as JourneyMap's image, or its placeholder's square, [Look.size] across and centred. */
+    private fun imageOf(look: Look): MapImage =
+        (look.picture?.let { MapImage(it.texture, it.x, it.y, it.width, it.height, 0xFFFFFF, 1f) } ?: dot(look.placeholder and 0xFFFFFF))
+            .setDisplayWidth(look.size).setDisplayHeight(look.size).centerAnchors()
+
+    /**
+     * How big [pin] is drawn on [ui], in JourneyMap's units: a marker by the world map's marker size,
+     * a head by that map's head size, a ping by the world map's head size.
+     */
+    private fun sizeOf(pin: Markers.Pin, ui: Context.UI): Double = when {
+        pin is Markers.Point -> MARKER_SIZE * Config.worldMapMarkerScale
+        pin is Markers.Player && ui == Context.UI.Minimap -> HEAD_SIZE * Config.minimapHeadScale
+        else -> HEAD_SIZE * Config.playerHeadScale
     }
 
-    /** Markers whose icon has loaded since they were shown get it now. */
+    /** Markers whose icon has loaded since they were shown get it now, not at BlueMap's next refresh. */
     private fun giveIcons(api: IClientAPI) {
-        val markers = Session.current?.markers ?: return
         val iterator = awaitingIcon.entries.iterator()
         while (iterator.hasNext()) {
-            val (key, path) = iterator.next()
-            val overlay = shown[key]?.overlay as? MarkerOverlay
-            if (overlay == null) { iterator.remove(); continue }
-            val (location, width, height) = markers.iconLocation(path) ?: continue
-            val size = MARKER_SIZE * Config.worldMapMarkerScale
-            overlay.setIcon(MapImage(location, width, height).setDisplayWidth(size).setDisplayHeight(size).centerAnchors())
-            // JourneyMap takes a changed picture only when the overlay is shown again; until then it
-            // goes on drawing the placeholder it set up first.
-            show(api, overlay)
+            val (key, point) = iterator.next()
+            val entry = shown[key]
+            val look = entry?.look
+            if (look == null) { iterator.remove(); continue }
+            val picture = MapPins.picture(point) ?: continue
+            restyle(api, entry, look.copy(picture = picture))
             iterator.remove()
         }
-    }
-
-    /** A player's face from their skin (the patch the tab list uses), or a plain dot until it arrives. */
-    private fun faceOf(uuid: java.util.UUID): MapImage =
-        PinDrawing.skin(uuid)?.let { MapImage(it, 8, 8, 8, 8, 0xFFFFFF, 1f) } ?: dot(PLAYER_COLOUR)
-
-    private fun faceOf(player: Markers.Player): MapImage {
-        val (location, width, height) = Session.current?.markers?.playerIconLocation(player) ?: return faceOf(player.uuid)
-        return MapImage(location, width, height)
     }
 
     /** The Go to ring's picture: a dark edge, then the rainbow ([PinDrawing.rainbow]), see-through inside. Painted again each tick, so it flows. */
@@ -391,8 +447,6 @@ internal object JourneyMapPins {
     /** Between the top of a player's head and the middle of their name above it. */
     private const val LABEL_GAP = 7
     private const val MAX_STROKE = 8f
-    private const val POINT_COLOUR = 0x55FFFF
-    private const val PLAYER_COLOUR = 0xFFFFFF
 
     private const val OUTLINE_ORDER = 100
     private const val POINT_ORDER = 200

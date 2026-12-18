@@ -3,14 +3,11 @@ package com.skystormer.skysmapexposer.pins.xaero
 import com.skystormer.skysmapexposer.xaero.MapMenus
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.pins.PlayerMotion
 import com.skystormer.skysmapexposer.pins.PlayerPings
-import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import xaero.lib.client.graphics.XaeroBufferProvider
@@ -247,37 +244,14 @@ object MarkerElements {
         return true
     }
 
-    fun describe(pin: Markers.Pin): Component = when (pin) {
-        is Markers.Point -> Component.literal(pin.label).append(
-            Component.translatable("skysmapexposer.xaero.right_click_save_as", pin.set, pin.x.toInt(), pin.y.toInt(), pin.z.toInt())
-                .withStyle { it.withColor(0xAAAAAA) }
-        )
-        is Markers.Player -> Component.literal(pin.label).append(
-            Component.literal(
-                Ui.text("skysmapexposer.xaero.player", pin.x.toInt(), pin.y.toInt(), pin.z.toInt()) +
-                    if (LockedPlayers.isLocked(pin.uuid)) Ui.text("skysmapexposer.xaero.locked_on_right_click") else Ui.text("skysmapexposer.xaero.right_click_lock_on")
-            ).withStyle { it.withColor(0xAAAAAA) }
-        )
-        is Markers.Ping -> Component.literal(pin.label).append(
-            // A ping's pin stands on the block pinged, which is the height chat gave.
-            Component.translatable("skysmapexposer.xaero.ping_right_click_save", pin.x.toInt(), pin.y.toInt() - 1, pin.z.toInt())
-                .withStyle { it.withColor(0xAAAAAA) }
-        )
-    }
+    /** What hovering [pin] says ([MapPins.details]): its label, and the rest in grey. */
+    fun describe(pin: Markers.Pin): Component =
+        Component.literal(pin.label).append(Component.literal(MapPins.details(pin)).withStyle { it.withColor(0xAAAAAA) })
 
-    /** A pin's picture: the BlueMap icon for a marker, the face from the skin for a player. */
-    fun iconFor(pin: Markers.Pin): PinDrawing.Icon? = when (pin) {
-        is Markers.Point -> Session.current?.markers?.icon(pin.icon)?.let { (view, width, height) ->
-            PinDrawing.Icon(view, 0f, 0f, 1f, 1f, width, height)
-        }
-        is Markers.Player -> Session.current?.markers?.playerIconDrawing(pin) ?: PinDrawing.face(pin.uuid)
-        is Markers.Ping -> PinDrawing.face(pin.uuid)
-    }
+    /** [pin]'s picture ([MapPins.picture]) for Xaero's renderers; null for a plain square of [dotColour]. */
+    fun iconFor(pin: Markers.Pin): PinDrawing.Icon? = MapPins.picture(pin)?.let(PinDrawing::icon)
 
-    fun dotColour(pin: Markers.Pin): Int = when (pin) {
-        is Markers.Player, is Markers.Ping -> 0xFFFFFFFF.toInt()
-        is Markers.Point -> 0xFF55FFFF.toInt()
-    }
+    fun dotColour(pin: Markers.Pin): Int = MapPins.placeholder(pin)
 
     /**
      * How big a pin is drawn on the world map, in the element's units: players' faces start at 20,

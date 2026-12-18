@@ -124,6 +124,7 @@ object MapExposerClient : ClientModInitializer {
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
+                PlayerBeacon.reset()
             }
         }
         // In single player Fabric calls this on the network thread, where textures can't be freed,

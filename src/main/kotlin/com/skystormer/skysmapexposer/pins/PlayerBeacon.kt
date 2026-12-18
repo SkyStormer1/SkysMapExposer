@@ -9,6 +9,7 @@ import net.minecraft.client.DeltaTracker
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
+import net.minecraft.util.Util
 import net.minecraft.world.phys.Vec3
 import java.util.UUID
 import kotlin.math.atan2
@@ -20,8 +21,8 @@ import kotlin.math.roundToInt
  * What floats over a spot in the world, the way one of Xaero's waypoints floats over its own:
  *
  * - The head of every player you have locked on to, following them. It shows only while you are
- *   looking their way and cannot already see them: once the player is loaded, lit and unobscured
- *   in front of you ([LockedPlayers.inSight]), the head goes, because you are looking at the real
+ *   looking their way and cannot already see them: once the player is loaded, visible and
+ *   unobscured in front of you ([LockedPlayers.inSight]), the head goes, because you are looking at the real
  *   thing. Behind a hill, through a wall, or far past your render distance, the head stays, where
  *   the maps draw it ([PlayerMotion]): moving smoothly between reports when your game has none.
  * - A flashing beam and the sender's head over each ping ([PlayerPings]).
@@ -60,22 +61,42 @@ object PlayerBeacon : HudElement {
      */
     val DRAWN_BEFORE: Identifier = VanillaHudElements.MISC_OVERLAYS
 
+    /** Failures to draw, each within [FAILURE_WINDOW_MS] of the one before, and when the last was. */
+    private var failures = 0
+    private var failedAt = 0L
     private var complained = false
+    /** Given up after [MAX_FAILURES]; until a world is joined ([reset]). */
+    private var off = false
+
+    /** Joining a world: whatever kept failing may have been that world's, so try again. */
+    fun reset() {
+        failures = 0
+        complained = false
+        off = false
+    }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, delta: DeltaTracker) {
+        if (off) return
         try {
             draw(graphics, delta.getGameTimeDeltaPartialTick(true))
         } catch (e: Throwable) {
-            // Every frame comes through here, so this is said once and then left alone.
+            // Every frame comes through here: said once, and given up only if it keeps happening,
+            // not for one bad frame.
+            val now = Util.getMillis()
+            failures = if (now - failedAt <= FAILURE_WINDOW_MS) failures + 1 else 1
+            failedAt = now
             if (!complained) {
                 complained = true
-                Log.error("Could not draw the locked players' heads and pings; they are off for the rest of this game", e)
+                Log.error("Could not draw the locked players' heads and pings", e)
+            }
+            if (failures >= MAX_FAILURES) {
+                off = true
+                Log.warn("The locked players' heads and pings failed to draw {} times running; they are off until you join a world", failures)
             }
         }
     }
 
     private fun draw(graphics: GuiGraphicsExtractor, partialTick: Float) {
-        if (complained) return
         val minecraft = Minecraft.getInstance()
         if (minecraft.gui.hud.isHidden) return
         val level = minecraft.level ?: return
@@ -187,6 +208,10 @@ object PlayerBeacon : HudElement {
         PinDrawing.face(graphics, uuid, -half, -half, SIZE)
         pose.popMatrix()
     }
+
+    /** Failures this close together are one run; [MAX_FAILURES] of them turn the heads and pings off. */
+    private const val FAILURE_WINDOW_MS = 5_000L
+    private const val MAX_FAILURES = 5
 
     private const val BACKDROP = 0xA0000000.toInt()
     private const val LABEL = 0xFFFFFFFF.toInt()

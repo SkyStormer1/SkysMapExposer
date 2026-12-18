@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Ui
 import net.fabricmc.loader.api.FabricLoader
-import kotlin.math.floor
 
 /**
  * Sky's Map Shapes, when installed: its add-a-shape window, for a shape centred on a pin. Found by
@@ -17,16 +16,26 @@ object MapShapes {
     /** Whether a shape can be added on [map]: Map Shapes is installed and draws on it ([MapAdapter.takesShapes]). */
     fun canAddOn(map: MapAdapter): Boolean = installed && map.takesShapes
 
-    /** Opens Map Shapes' add window for a shape on [pin] of [dimension], named after it. */
+    /**
+     * Opens Map Shapes' add window for a shape on [pin]'s block of [dimension], named after it. An
+     * older Map Shapes without that window is expected, so it is only noted in the log; anything
+     * else going wrong is logged in full.
+     */
     fun addOn(pin: Markers.Pin, dimension: String) {
-        try {
-            val opened = Class.forName("com.skystormer.skysmapshapes.ShapesApi")
+        val method = try {
+            Class.forName("com.skystormer.skysmapshapes.ShapesApi")
                 .getMethod("openNewShape", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
-                .invoke(null, dimension, floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt(), pin.label) as Boolean
-            if (!opened) Ui.say(Ui.text("skysmapexposer.pin.skys_map_shapes_could"))
+        } catch (e: ReflectiveOperationException) {
+            Log.warn("Sky's Map Shapes has no add window to open for {}: {}", pin.label, e.toString())
+            Ui.tell(Ui.text("skysmapexposer.pin.this_needs_newer_skys"))
+            return
+        }
+        try {
+            val opened = method.invoke(null, dimension, pin.blockX, pin.blockY, pin.blockZ, pin.label) as Boolean
+            if (!opened) Ui.tell(Ui.text("skysmapexposer.pin.skys_map_shapes_could"))
         } catch (e: Throwable) {
             Log.error("Could not open Sky's Map Shapes for ${pin.label}", e)
-            Ui.say(Ui.text("skysmapexposer.pin.this_needs_newer_skys"))
+            Ui.tell(Ui.text("skysmapexposer.pin.skys_map_shapes_could"))
         }
     }
 }

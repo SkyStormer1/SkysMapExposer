@@ -25,7 +25,7 @@ object LockedPlayers {
 
     fun count(): Int = locks.size
 
-    /** Locks or unlocks [player], and says which on the action bar. */
+    /** Locks or unlocks [player], and says which ([Ui.say]: above the hotbar, or in chat while a screen such as a map is open). */
     fun set(player: Markers.Player, on: Boolean): Boolean {
         locks.set(player.uuid, on)
         Ui.say(
@@ -44,8 +44,10 @@ object LockedPlayers {
      * some part of them — feet, middle or eyes — has a clear line from the camera. Blocks in the
      * way, so not seen; nothing in the way, so no need to draw a marker for them.
      *
-     * Only block shapes are tested, so glass counts as in the way. Erring that way shows a marker
-     * that was not needed, rather than hiding one that was.
+     * Blocks are tested by the shape you see them by ([ClipContext.Block.VISUAL]): glass, glass
+     * panes and iron bars have none, so you are seen through them, as in the game. Other blocks
+     * you can partly see through, such as leaves or ice, count as in the way, and fluids do not.
+     * Erring that way shows a marker that was not needed, rather than hiding one that was.
      */
     fun inSight(entity: net.minecraft.world.entity.player.Player): Boolean {
         val minecraft = Minecraft.getInstance()

@@ -36,13 +36,12 @@ internal object JourneyMapWaypoints {
     /** The mark on this mod's temporary waypoints, kept by JourneyMap with the waypoint. */
     private const val TEMPORARY = "skysmapexposer.temporary"
 
-    /** [pin] of [dimension] as a kept waypoint. */
-    fun save(api: IClientAPI, pin: Markers.Pin, dimension: String): String = WaypointRules.attempt(Ui.text("skysmapexposer.waypoint.save", pin.label)) {
-        val w = WaypointRules.waypointOf(pin)
-        if (has(api, dimension, w.name, w.x, w.z)) return@attempt Ui.text("skysmapexposer.waypoint.already_waypoint", pin.label)
-        add(api, dimension, w.name, w.x, w.y, w.z, WaypointRules.RGB[w.color], temporary = false)
-        Ui.text("skysmapexposer.waypoint.saved_as_waypoint", pin.label)
-    }
+    /** [pin] of [dimension] as a kept waypoint ([WaypointRules.savePin]). */
+    fun save(api: IClientAPI, pin: Markers.Pin, dimension: String): String = WaypointRules.savePin(
+        pin,
+        has = { w -> has(api, dimension, w.name, w.x, w.z) },
+        add = { w -> add(api, dimension, w.name, w.x, w.y, w.z, WaypointRules.RGB[w.color], temporary = false) },
+    )
 
     /** Waypoints [from] someone else, added to [dimension]'s, leaving out any you already have ([WaypointRules.addMissing]). */
     fun addShared(api: IClientAPI, dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =

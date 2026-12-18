@@ -6,7 +6,6 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
-import kotlin.math.floor
 
 /**
  * What a waypoint made by this mod looks like, whichever map keeps it: its colour, its initials,
@@ -34,12 +33,29 @@ object WaypointRules {
     private const val AQUA = 11
 
     /**
-     * [pin] as a waypoint: its block, its label and initials, and its colour ([colourFor]). The one
-     * way a pin becomes a waypoint, whether saved on either map or shared, so all three agree.
+     * [pin] as a waypoint: its block ([Markers.Pin.blockX]), its label and initials, and its colour
+     * ([colourFor]). The one way a pin becomes a waypoint, whether saved on either map or shared, so
+     * all three agree.
      */
     fun waypointOf(pin: Markers.Pin): ShareFormat.SharedWaypoint = ShareFormat.SharedWaypoint(
-        pin.label, initials(pin.label), floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt(), true, colourFor(pin),
+        pin.label, initials(pin.label), pin.blockX, pin.blockY, pin.blockZ, true, colourFor(pin),
     )
+
+    /**
+     * Saves [pin] as a waypoint ([waypointOf]), the same on every map: unless [has] says you already
+     * have it (same name and place), it goes in through [add]. What to tell you; a failure is logged
+     * and said ([attempt]).
+     */
+    inline fun savePin(pin: Markers.Pin, has: (ShareFormat.SharedWaypoint) -> Boolean, add: (ShareFormat.SharedWaypoint) -> Unit): String =
+        attempt(Ui.text("skysmapexposer.waypoint.save", pin.label)) {
+            val w = waypointOf(pin)
+            if (has(w)) {
+                Ui.text("skysmapexposer.waypoint.already_waypoint", pin.label)
+            } else {
+                add(w)
+                Ui.text("skysmapexposer.waypoint.saved_as_waypoint", pin.label)
+            }
+        }
 
     /** A marker's colour: banners in the banner's colour, shops gold, everything else aqua. */
     fun colourFor(pin: Markers.Pin): Int {
@@ -57,23 +73,35 @@ object WaypointRules {
     }
 
     /**
-     * Two letters for [label]. Xaero shows `§` colour codes in waypoint names and initials (checked
-     * in game), so the name keeps them and the initials take the colour the label starts with; the
-     * codes themselves are never taken for letters (`§cShop` is a red "SH", not "CS").
+     * Two letters for [label]: the first of its first two words, or the first two of a one-word
+     * label, as capitals. Words are letters and digits of any script ("Ärger Höhle" is "ÄH", "Дом"
+     * is "ДО"); each letter is capitalised alone, the same in every language, so it stays one letter.
+     * A label with no letter or digit at all (only symbols) gets "B", for BlueMap, whose markers
+     * were the only waypoints this mod made when the rule was written.
+     *
+     * Xaero shows `§` colour codes in waypoint names and initials (checked in game), so the name
+     * keeps them and the initials take the colour the label starts with; the codes themselves are
+     * never taken for letters (`§cShop` is a red "SH", not "CS").
      */
     fun initials(label: String): String {
         val leading = FORMAT_CODE_AT_START.find(label)?.value ?: ""
         val words = label.replace(FORMAT_CODE, "").split(NOT_LETTERS).filter { it.isNotEmpty() }
         return leading + when {
-            words.size >= 2 -> "${words[0][0]}${words[1][0]}".uppercase()
-            words.size == 1 -> words[0].take(2).uppercase()
+            words.size >= 2 -> capitals(words[0], 1) + capitals(words[1], 1)
+            words.size == 1 -> capitals(words[0], 2)
             else -> "B"
         }
     }
 
+    /** The first [count] letters of [word] as capitals, by code point, so a letter outside the basic plane stays whole. */
+    private fun capitals(word: String, count: Int): String {
+        val points = word.codePoints().limit(count.toLong()).map(Character::toUpperCase).toArray()
+        return String(points, 0, points.size)
+    }
+
     private val FORMAT_CODE = Regex("§.")
     private val FORMAT_CODE_AT_START = Regex("^(§.)+")
-    private val NOT_LETTERS = Regex("[^A-Za-z0-9]+")
+    private val NOT_LETTERS = Regex("[^\\p{L}\\p{N}]+")
 
     /**
      * How far out your arrow goes on the full-screen map of [shown] while you are in [here], where

@@ -23,7 +23,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
-import kotlin.math.floor
 
 /**
  * What this mod adds to the full-screen map, made once for every map: the entries on its right-click
@@ -159,7 +158,7 @@ object MapMenu {
             val noWaypoints = map.waypointsUnavailable()
             entries += Entry("wp", Ui.text("skysmapexposer.pin.save_as_waypoint"), why = noWaypoints) { Ui.say(map.saveWaypoint(pin, dimension)) }
             entries += Entry("tmp", Ui.text("skysmapexposer.pin.set_temporary_waypoint"), why = noWaypoints) {
-                Ui.say(map.setTemporary(dimension, pin.label, floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt()))
+                Ui.say(map.setTemporary(dimension, pin.label, pin.blockX, pin.blockY, pin.blockZ))
             }
         }
         entries += Entry("copy", Ui.text("skysmapexposer.menu.copy_coordinates")) { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }

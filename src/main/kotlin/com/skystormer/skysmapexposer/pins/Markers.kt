@@ -7,34 +7,43 @@ import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import com.google.gson.JsonObject
 import com.mojang.blaze3d.platform.NativeImage
-//? if >=26.3 {
-import com.mojang.renderpearl.api.textures.GpuTextureView
-//?} else {
-/*import com.mojang.blaze3d.textures.GpuTextureView
-*///?}
 import net.minecraft.client.renderer.texture.DynamicTexture
 import java.awt.image.BufferedImage
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * BlueMap's markers for one server, read from each map's `live/markers.json` every
- * [Config.markerRefreshSeconds], so new shops and banners appear without rejoining.
+ * What BlueMap has for one server's maps, besides terrain: its markers, its players, and the
+ * pictures both are drawn with.
  *
- * Two kinds are used:
+ * Markers are read from each map's `live/markers.json` every [Config.markerRefreshSeconds], so new
+ * shops and banners appear without rejoining. Two kinds are used:
  *  - points ("poi" markers): shops, banners, spawn. Shown as icons on the world map and minimap
  *    only, never in the world, and can be saved as waypoints.
  *  - outlines ("shape", "extrude" and "line" markers): the world border, zones. Drawn into the map
  *    itself, in the marker's own colour and line width.
- *
  * Other marker types (html, BlueMap's own player list) have no place on the map and are skipped.
+ *
+ * Players are read every second while a map shows them ([players]). Pictures are downloaded once
+ * and uploaded as textures any map can draw ([MapPins.Picture]): a point's icon ([icon]), a
+ * player's head as BlueMap draws it, once per player whichever map reported them ([head]), and
+ * BlueMap's Steve for a player with neither a head nor a skin yet ([steve]).
  */
 class Markers(private val blueMap: BlueMap, private val workers: ExecutorService) {
 
-    /** Something drawn as a pin on the map: a marker or a player. */
-    sealed class Pin(val label: String, val x: Double, val y: Double, val z: Double)
+    /** Something drawn as a pin on the map: a marker, a player or a ping. */
+    sealed class Pin(val label: String, val x: Double, val y: Double, val z: Double) {
+        /**
+         * The block the pin is in: each coordinate rounded down, as chat, waypoints and Map Shapes
+         * all give it. Rounding towards zero put a pin at -12.5 on block -12 rather than -13.
+         */
+        val blockX: Int get() = floor(x).toInt()
+        val blockY: Int get() = floor(y).toInt()
+        val blockZ: Int get() = floor(z).toInt()
+    }
 
     class Point(
         val set: String,
@@ -46,7 +55,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         val icon: String?,
     ) : Pin(label, x, y, z)
 
-    /** A player BlueMap reports in this map's dimension. */
+    /**
+     * A player on the map: one BlueMap reports in this map's dimension, [map] being the BlueMap map
+     * that did; or a friend Sky's Map Sync shares ([MapSyncPlayers]), with no [map].
+     */
     class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val map: String? = null) : Pin(label, x, y, z)
 
     /** A spot a trusted player pinged ([PlayerPings]): their face under a flashing beam. */
@@ -71,7 +83,8 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     private val playersAskedAt = HashMap<String, Long>()
     private val playerRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val icons = ConcurrentHashMap<String, IconSlot>()
-    private val playerIcons = ConcurrentHashMap<Pair<String, UUID>, IconSlot>()
+    /** By player alone: the same face is the same picture on every BlueMap map. */
+    private val heads = ConcurrentHashMap<UUID, IconSlot>()
 
     @Volatile
     private var closed = false
@@ -79,13 +92,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     private class IconSlot {
         @Volatile
         var image: NativeImage? = null
-        var texture: DynamicTexture? = null
-        /** Where the texture is registered, so other maps (JourneyMap) can draw the same one. */
-        var location: Identifier? = null
+        /** The uploaded texture, under the name it is registered by, so every map draws the same one. */
+        var picture: MapPins.Picture? = null
         @Volatile
         var retryAt = Long.MAX_VALUE
-        var width = 0
-        var height = 0
     }
 
     /** The markers of [map], as last read. Asks again when due. Client thread. */
@@ -134,7 +144,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                     val x = position.get("x").asDouble
                     val y = position.get("y").asDouble
                     val z = position.get("z").asDouble
-                    if (!onMap(x) || !onMap(y) || !onMap(z)) return@mapNotNull null
+                    if (!PinBounds.onMap(x) || !PinBounds.onMap(y) || !PinBounds.onMap(z)) return@mapNotNull null
                     Player(
                         uuid = UUID.fromString(player.get("uuid").asString),
                         label = player.get("name")?.asString?.take(MAX_NAME) ?: "?",
@@ -156,37 +166,45 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     }
 
     /**
-     * The texture of a marker icon and its size, or null if it is not loaded (yet) or cannot be
-     * (BlueMap's default icon is an SVG, which Minecraft cannot draw). Client thread.
+     * BlueMap's icon [path], or null if it is not loaded (yet) or cannot be (BlueMap's default icon
+     * is an SVG, which Minecraft cannot draw). Client thread.
      */
-    fun icon(path: String?): Triple<GpuTextureView, Int, Int>? {
+    fun icon(path: String?): MapPins.Picture? {
         if (path == null || !path.endsWith(".png", ignoreCase = true)) return null
         if (!icons.containsKey(path) && icons.size >= MAX_ICONS) return null
         val slot = icons.getOrPut(path) {
             IconSlot().also { slot -> workers.execute { loadIcon(path, slot) } }
         }
-        return upload(slot, path)?.let { Triple(it.textureView, slot.width, slot.height) }
+        return upload(slot, path)
     }
 
-    private fun upload(slot: IconSlot, path: String): DynamicTexture? {
-        slot.texture?.let { return it }
+    /** BlueMap's Steve, for a player with no head and no skin to draw ([MapPins.picture]). Client thread. */
+    fun steve(): MapPins.Picture? = icon(STEVE)
+
+    /** [slot]'s picture, uploaded first if it has only just been downloaded; null until then. Client thread. */
+    private fun upload(slot: IconSlot, path: String): MapPins.Picture? {
+        slot.picture?.let { return it }
         val image = synchronized(slot) { slot.image.also { slot.image = null } } ?: return null
-        slot.width = image.width
-        slot.height = image.height
-        val texture = DynamicTexture({ "skysmapexposer icon $path" }, image)
+        val width = image.width
+        val height = image.height
         val location = Identifier.fromNamespaceAndPath("skysmapexposer", "marker_icon/${nextIcon++}")
-        Minecraft.getInstance().textureManager.register(location, texture)
-        slot.texture = texture
-        slot.location = location
-        return texture
+        Minecraft.getInstance().textureManager.register(location, DynamicTexture({ "skysmapexposer icon $path" }, image))
+        return MapPins.Picture(location, 0, 0, width, height, width, height).also { slot.picture = it }
     }
 
-    private fun playerIcon(player: Player): IconSlot? {
-        val map = player.map ?: return null
-        val key = map to player.uuid
-        if (!playerIcons.containsKey(key) && playerIcons.size >= MAX_ICONS) return null
-        val slot = playerIcons.getOrPut(key) { IconSlot().apply { retryAt = 0 } }
-        if (System.currentTimeMillis() >= slot.retryAt) {
+    /**
+     * [player]'s head as BlueMap draws it, or null until it has downloaded. Kept by player, so a
+     * face is fetched once however many BlueMap maps list them, from the map that reported them;
+     * a Map Sync friend ([Player.map] null) gets one only if BlueMap has listed them too. Tried
+     * again a while after a failed download. Client thread.
+     */
+    fun head(player: Player): MapPins.Picture? {
+        val map = player.map
+        val slot = heads[player.uuid] ?: run {
+            if (map == null || heads.size >= MAX_ICONS) return null
+            heads.getOrPut(player.uuid) { IconSlot().apply { retryAt = 0 } }
+        }
+        if (map != null && System.currentTimeMillis() >= slot.retryAt) {
             slot.retryAt = Long.MAX_VALUE
             workers.execute {
                 try {
@@ -197,26 +215,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                 }
             }
         }
-        return upload(slot, player.uuid.toString())?.let { slot }
-    }
-
-    fun playerIconDrawing(player: Player): PinDrawing.Icon? {
-        val (view, width, height) = playerIcon(player)?.let { slot ->
-            slot.texture?.let { Triple(it.textureView, slot.width, slot.height) }
-        } ?: icon(STEVE) ?: return null
-        return PinDrawing.Icon(view, 0f, 0f, 1f, 1f, width, height)
-    }
-
-    fun playerIconLocation(player: Player): Triple<Identifier, Int, Int>? {
-        return playerIcon(player)?.let { slot -> slot.location?.let { Triple(it, slot.width, slot.height) } }
-            ?: iconLocation(STEVE)
-    }
-
-    /** Where icon [path] is registered as a texture, with its size, once it is loaded. Client thread. */
-    fun iconLocation(path: String?): Triple<Identifier, Int, Int>? {
-        icon(path) ?: return null
-        val slot = icons[path] ?: return null
-        return slot.location?.let { Triple(it, slot.width, slot.height) }
+        return upload(slot, player.uuid.toString())
     }
 
     /** Numbers the icons' texture names; client thread only. */
@@ -225,16 +224,16 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     /** Frees every icon: uploaded textures, and pictures downloaded but not yet uploaded. */
     fun close() {
         closed = true
-        (icons.values.asSequence() + playerIcons.values.asSequence()).forEach { slot ->
+        (icons.values.asSequence() + heads.values.asSequence()).forEach { slot ->
             // Releasing the registered name closes the texture too.
-            slot.location?.let { Minecraft.getInstance().textureManager.release(it) } ?: slot.texture?.close()
+            slot.picture?.let { Minecraft.getInstance().textureManager.release(it.texture) }
             synchronized(slot) {
                 slot.image?.close()
                 slot.image = null
             }
         }
         icons.clear()
-        playerIcons.clear()
+        heads.clear()
     }
 
     private fun loadIcon(path: String, slot: IconSlot) {
@@ -261,11 +260,16 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
             val outlines = ArrayList<Outline>()
             var skipped = 0
             for ((setId, setElement) in json.entrySet()) {
-                val set = setElement.asJsonObject
-                val setLabel = set.get("label")?.asString ?: setId
-                val markers = set.getAsJsonObject("markers") ?: continue
+                // A set the server got wrong costs only that set, and one marker only that marker.
+                val (setLabel, markers) = try {
+                    val set = setElement.asJsonObject
+                    val label = set.string("label") ?: setId
+                    label to (set.getAsJsonObject("markers") ?: continue)
+                } catch (e: RuntimeException) {
+                    skipped++
+                    continue
+                }
                 for ((_, markerElement) in markers.entrySet()) {
-                    // One marker the server got wrong costs only that marker.
                     try {
                         val marker = markerElement.asJsonObject
                         when (marker.get("type")?.asString) {
@@ -291,15 +295,15 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         val x = position.get("x").asDouble
         val y = position.get("y").asDouble
         val z = position.get("z").asDouble
-        if (!onMap(x) || !onMap(y) || !onMap(z)) return null
+        if (!PinBounds.onMap(x) || !PinBounds.onMap(y) || !PinBounds.onMap(z)) return null
         return Point(
             set = set,
-            label = text(marker.get("label")?.asString ?: return null),
-            detail = text(marker.get("detail")?.asString ?: ""),
+            label = text(marker.string("label") ?: return null),
+            detail = text(marker.string("detail") ?: ""),
             x = x,
             y = y,
             z = z,
-            icon = marker.get("icon")?.takeIf { !it.isJsonNull }?.asString,
+            icon = marker.string("icon"),
         )
     }
 
@@ -311,14 +315,14 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
             val corner = element.asJsonObject
             val x = corner.get("x").asFloat
             val z = corner.get("z").asFloat
-            if (!onMap(x.toDouble()) || !onMap(z.toDouble())) return null
+            if (!PinBounds.onMap(x.toDouble()) || !PinBounds.onMap(z.toDouble())) return null
             points[index * 2] = x
             points[index * 2 + 1] = z
         }
         val colour = lineColour(marker.getAsJsonObject("lineColor"))
         if (colour ushr 24 == 0) return null
         return Outline(
-            label = text(marker.get("label")?.asString ?: ""),
+            label = text(marker.string("label") ?: ""),
             points = points,
             closed = closed,
             colour = colour,
@@ -341,8 +345,8 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         /** Read for every marker on every refresh, so made once. */
         val HTML_TAG = Regex("<[^>]*>")
 
-        /** Within Minecraft's world border, with room to spare, and a real number. */
-        fun onMap(value: Double) = value.isFinite() && value in -40_000_000.0..40_000_000.0
+        /** Field [name] as text; null if it is missing or `null`, as BlueMap writes a label it has not got. */
+        fun JsonObject.string(name: String): String? = get(name)?.takeIf { !it.isJsonNull }?.asString
     }
 
     /** Maps whose markers could not be read, so it is said once rather than every refresh. */
@@ -350,11 +354,13 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     /**
      * Marker text as a person would read it: BlueMap labels may carry HTML, and some servers' labels
-     * arrive encoded twice ("TomÂ´s"), which this undoes.
+     * arrive encoded twice ("TomÂ´s"), which this undoes. `&amp;` is decoded last, so a label that
+     * means "&lt;" keeps it. Text encoded twice has nothing past U+00FF in it, so a label that has
+     * (a "★") is left as it is: undoing it would turn that into "?".
      */
     private fun text(raw: String): String {
-        var text = raw.replace(HTML_TAG, "").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").trim()
-        if (text.contains('Ã') || text.contains('Â')) {
+        var text = raw.replace(HTML_TAG, "").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").trim()
+        if ((text.contains('Ã') || text.contains('Â')) && text.all { it.code <= 0xFF }) {
             val repaired = String(text.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
             if (!repaired.contains('�')) text = repaired
         }

@@ -158,7 +158,8 @@ object PlayerPings {
 
     /**
      * Tells each player online whom you trust that you do, and each you stopped trusting that you
-     * no longer do, once ([Config.toldTrust]): the note that lets them send you pings.
+     * no longer do, once ([Config.toldTrust]): the note that lets them send you pings. Recorded
+     * only once the note is sent, so one still waiting when you leave is sent next time.
      */
     private fun tellTrust() {
         val minecraft = Minecraft.getInstance()
@@ -168,8 +169,7 @@ object PlayerPings {
             if (uuid == me) continue
             val trusted = isTrusted(uuid)
             if (trusted == isIn(Config.toldTrust, uuid)) continue
-            ChatShare.trustNote(info.profile.name(), trusted)
-            setIn(Config.toldTrust, uuid, trusted)
+            ChatShare.trustNote(info.profile.name(), trusted) { setIn(Config.toldTrust, uuid, trusted) }
         }
     }
 
@@ -204,29 +204,30 @@ object PlayerPings {
 
     // ---- sending ----
 
-    /** What to tell the player after a ping: a [refusal] (nothing was sent) or a note. */
-    class Reply(val text: String, val refusal: Boolean) {
-        /** Shows it where the message rule puts it: a refusal in chat ([Ui.tell]), a note with [Ui.say]. Client thread. */
-        fun show() = if (refusal) Ui.tell(text) else Ui.say(text)
+    /** What to tell the player after a ping: a result or refusal ([inChat]), or a note on the way. */
+    class Reply(val text: String, private val inChat: Boolean) {
+        /** Shows it where the message rule puts it: a result or refusal in chat ([Ui.tell]), a note with [Ui.say]. Client thread. */
+        fun show() = if (inChat) Ui.tell(text) else Ui.say(text)
 
         override fun toString() = text
     }
 
-    private fun note(key: String, vararg args: Any?) = Reply(Ui.text(key, *args), refusal = false)
-    private fun refusal(key: String, vararg args: Any?) = Reply(Ui.text(key, *args), refusal = true)
+    private fun note(key: String, vararg args: Any?) = Reply(Ui.text(key, *args), inChat = false)
+    /** A result, or a refusal (nothing was sent). */
+    private fun told(key: String, vararg args: Any?) = Reply(Ui.text(key, *args), inChat = true)
 
     /** Pings block ([x], [z]) of [dimension]; [y] is a guess from what is loaded unless given. Returns what to tell the player. */
     fun send(dimension: String, x: Int, z: Int, y: Int): Reply {
-        val me = Minecraft.getInstance().player ?: return refusal("skysmapexposer.chat.not_in_world")
+        val me = Minecraft.getInstance().player ?: return told("skysmapexposer.chat.not_in_world")
         val to = recipients()
         if (to.isEmpty()) {
             val waiting = pickedNotTrustingMe()
-            return if (waiting.isEmpty()) refusal("skysmapexposer.chat.nobody_you_ping_online")
-            else refusal("skysmapexposer.chat.have_not_trusted_you", waiting.joinToString())
+            return if (waiting.isEmpty()) told("skysmapexposer.chat.nobody_you_ping_online")
+            else told("skysmapexposer.chat.have_not_trusted_you", waiting.joinToString())
         }
-        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return refusal("skysmapexposer.chat.still_sending_your_last")
+        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return told("skysmapexposer.chat.still_sending_your_last")
         show(me.gameProfile.name(), me.uuid, dimension, x, y, z)
-        return note("skysmapexposer.chat.pinged", to.joinToString())
+        return told("skysmapexposer.chat.pinged", to.joinToString())
     }
 
     /**
@@ -237,7 +238,7 @@ object PlayerPings {
      */
     fun sendLookedAt(byKey: Boolean = true): Reply? {
         val minecraft = Minecraft.getInstance()
-        val me = minecraft.player ?: return refusal("skysmapexposer.chat.not_in_world")
+        val me = minecraft.player ?: return told("skysmapexposer.chat.not_in_world")
         if (byKey && Config.pingDoublePressNear && pickableInReach(minecraft, me)) {
             val now = Util.getMillis()
             val second = now - lastNearPress <= DOUBLE_PRESS_MILLIS
@@ -245,7 +246,7 @@ object PlayerPings {
             if (!second) return null
         }
         val hit = me.pick(KEY_REACH, 1f, false)
-        if (hit.type != HitResult.Type.BLOCK) return refusal("skysmapexposer.chat.nothing_ping_there_look")
+        if (hit.type != HitResult.Type.BLOCK) return told("skysmapexposer.chat.nothing_ping_there_look")
         val pos = (hit as BlockHitResult).blockPos
         return send(me.level().dimension().identifier().toString(), pos.x, pos.z, pos.y)
     }
@@ -287,7 +288,8 @@ object PlayerPings {
      * there is to go on: [mapY], the height the map shows there (in the Nether the roof on a map of
      * the roof, the floor on a cave map); else the ground, where you are in that dimension with the
      * chunk loaded ([loadedGround]); else BlueMap's height there, fetched first, as when the map has
-     * nothing drawn; else where you stand, or [UNKNOWN_Y]. Returns what to tell the player now.
+     * nothing drawn; else where you stand, or [UNKNOWN_Y]. Returns what to tell the player now;
+     * after a fetch the result is shown when it comes, unless you left or changed server meanwhile.
      */
     fun sendFromMap(dimension: String, x: Int, z: Int, mapY: Int?): Reply {
         mapY?.takeIf { Minecraft.getInstance().level?.isOutsideBuildHeight(it) == false }?.let { return send(dimension, x, z, it) }
@@ -301,7 +303,10 @@ object PlayerPings {
                 Log.warn("Could not read BlueMap's height for a ping at {}, {}: {}", x, z, e.toString())
                 null
             }
-            Minecraft.getInstance().execute { send(dimension, x, z, y ?: guessedY(dimension)).show() }
+            Minecraft.getInstance().execute {
+                // Not to another server's players, from what was clicked on this one's map.
+                if (Session.current === session) send(dimension, x, z, y ?: guessedY(dimension)).show()
+            }
         }
         return note("skysmapexposer.chat.finding_height_there_on")
     }

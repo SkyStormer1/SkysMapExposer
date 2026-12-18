@@ -54,11 +54,14 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
     /** Seconds past [anchoredAt] the head keeps moving at [vx], [vy], [vz]. */
     private var horizon = 0.0
 
-    /** Where the head was drawn last, and when: what the next change eases from. */
+    /**
+     * Where the head was drawn last, and when: what the next change eases from. [NEVER] until it
+     * is first drawn, so a head that starts out on a stale report does not ease from there.
+     */
     private var drawnX = x
     private var drawnY = y
     private var drawnZ = z
-    private var drawnAt = at
+    private var drawnAt = NEVER
 
     /** What is eased away: drawn = followed + offset, the offset shrinking from [easedFrom]. */
     private var ox = 0.0
@@ -120,8 +123,11 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
             when {
                 // Too soon after the last known position to tell a direction: the same way on from here.
                 since < MIN_GAP_S -> anchor(x, y, z, at, vx, vy, vz, reportedHorizon())
-                // A speed no player runs at is a teleport within range: there, and still.
-                sqrt(dx * dx + dy * dy + dz * dz) / since > MAX_SPEED -> anchor(x, y, z, at, 0.0, 0.0, 0.0, 0.0)
+                // Long after the last known position (the map was closed, or they were out of range
+                // a long time) the way between says little about where they are heading; and a speed
+                // no player runs at is a teleport within range. Either way: there, and still.
+                since > MAX_HEADING_S || sqrt(dx * dx + dy * dy + dz * dz) / since > MAX_SPEED ->
+                    anchor(x, y, z, at, 0.0, 0.0, 0.0, 0.0)
                 else -> anchor(x, y, z, at, dx / since, dy / since, dz / since, reportedHorizon())
             }
         }
@@ -168,7 +174,7 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
 
     /** Changes what is followed, easing from where the head was drawn (unless that was long ago or far). */
     private inline fun follow(now: Long, change: () -> Unit) {
-        val recent = now - drawnAt <= nanos(EASE_MEMORY_S)
+        val recent = drawnAt != NEVER && now - drawnAt <= nanos(EASE_MEMORY_S)
         val fromX = drawnX
         val fromY = drawnY
         val fromZ = drawnZ
@@ -250,6 +256,12 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
         private const val EASE_MEMORY_S = 4.0
         /** Faster than this between reports (blocks a second) is a teleport within range, not running. */
         const val MAX_SPEED = 80.0
+        /**
+         * Longer than this between two known positions, the way from one to the other is not taken
+         * as the way the player is going: over a few reports they may have turned, stopped or gone
+         * round a corner, and the head would be pushed on along an average of all that.
+         */
+        private const val MAX_HEADING_S = 4.0
         private const val MIN_GAP_S = 0.2
         private const val MAX_GAP_S = 10.0
         /** Until learned from the reports, the gap BlueMap's are asked at. */
@@ -265,6 +277,8 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
         private const val SPEED_SPAN_S = 0.4
         private const val MIN_LEARN_SPEED = 2.0
         private const val MATCH_BLOCKS = 1.5
+        /** [drawnAt] before the head is first drawn. */
+        private const val NEVER = Long.MIN_VALUE
 
         private fun seconds(nanos: Long) = nanos / 1e9
         private fun nanos(seconds: Double) = (seconds * 1e9).toLong()

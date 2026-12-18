@@ -13,8 +13,10 @@ import java.util.concurrent.ExecutorService
  * The players you have locked on to on this server: the ones whose pin follows them like a waypoint
  * that moves, and who get a head over them in the world.
  *
- * Kept in `<game>/skysmapexposer/<server>/locks.json` so a lock survives a relog — you unlock
- * someone when you mean to, not by leaving. Read on the client thread, written on the session's IO
+ * Kept in a file so a lock survives a relog — you unlock someone when you mean to, not by leaving:
+ * `<game>/skysmapexposer/<server>/locks.json` for a server with BlueMap set up, and
+ * `config/skysmapexposer/map-sync-locks.json` for Sky's Map Sync friends anywhere else, one file
+ * shared by all those servers ([MapSyncPlayers.locks]). Read on the client thread, written on the session's IO
  * thread like the visit log.
  */
 class Locks(private val file: Path, private val io: ExecutorService) {

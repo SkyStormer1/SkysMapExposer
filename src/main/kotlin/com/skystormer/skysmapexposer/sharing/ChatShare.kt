@@ -78,8 +78,10 @@ object ChatShare {
     /** Pings waiting for their turn: who to, and the message. */
     private val pings = ArrayDeque<Pair<String, String>>()
 
-    /** Trust notes waiting for their turn ([trustNote]): who to, and the message. */
-    private val notes = ArrayDeque<Pair<String, String>>()
+    /** A trust note waiting for its turn ([trustNote]): who to, the message, and what to do once it is sent. */
+    private class Note(val to: String, val body: String, val sent: () -> Unit)
+
+    private val notes = ArrayDeque<Note>()
 
     /** Xaero's waypoint lines waiting for their turn: who to (null for everyone, in chat), and the line. */
     private val plain = ArrayDeque<Pair<String?, String>>()
@@ -138,9 +140,14 @@ object ChatShare {
 
     private fun busy() = Ui.text("skysmapexposer.chat.already_sharing_with_someone")
 
-    /** Tells [to] by private message that you now trust them for pings, or no longer do. */
-    fun trustNote(to: String, trusts: Boolean) {
-        notes.addLast(to to ShareInbox.trustBody(me(), trusts))
+    /**
+     * Tells [to] by private message that you now trust them for pings, or no longer do, then calls
+     * [sent]. Not called if the note never goes: you left first, or they did. The same note to
+     * the same player while one is already waiting is not queued twice.
+     */
+    fun trustNote(to: String, trusts: Boolean, sent: () -> Unit = {}) {
+        val body = ShareInbox.trustBody(me(), trusts)
+        if (notes.none { it.to == to && it.body == body }) notes.addLast(Note(to, body, sent))
     }
 
     /** Queues ping [body] for each of [to]; false if the last ping is still going out. */
@@ -229,13 +236,15 @@ object ChatShare {
         if (plain.isEmpty()) Ui.tell(if (to != null) Ui.plural("skysmapexposer.chat.shared_with", plainSent, to) else Ui.plural("skysmapexposer.chat.shared_in_chat", plainSent))
     }
 
-    /** The next trust note, else the next ping. */
+    /** The next trust note, else the next ping; each only to someone still online. */
     private fun tickPings() {
-        val queue = if (notes.isNotEmpty()) notes else pings
-        if (queue.isEmpty() || !mayTalk()) return
+        if (notes.isEmpty() && pings.isEmpty() || !mayTalk()) return
         val connection = Minecraft.getInstance().player?.connection ?: return
-        val (to, body) = queue.removeFirst()
-        if (others().any { it == to }) whisper(to, body, connection)
+        val note = notes.removeFirstOrNull()
+        val (to, body) = note?.let { it.to to it.body } ?: pings.removeFirst()
+        if (others().none { it == to }) return
+        whisper(to, body, connection)
+        note?.sent?.invoke()
     }
 
     private fun tickOutgoing(out: Outgoing) {

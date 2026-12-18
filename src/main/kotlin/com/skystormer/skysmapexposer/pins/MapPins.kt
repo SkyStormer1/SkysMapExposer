@@ -2,7 +2,9 @@ package com.skystormer.skysmapexposer.pins
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
+import net.minecraft.resources.Identifier
 import java.util.UUID
 
 /** What every map shows as pins: BlueMap's markers and players, and pings, by the settings. */
@@ -80,6 +82,59 @@ object MapPins {
 
     /** By dimension, and whether with players: a map without them does not undo the one with them each frame. */
     private val byDimension = HashMap<Pair<String, Boolean>, CachedPins>()
+
+    /**
+     * A picture a pin is drawn with, whichever map draws it: the [width]×[height] patch at ([x], [y])
+     * of [texture], which is [textureWidth]×[textureHeight] in all. Each map only turns it into its
+     * own kind of image.
+     */
+    data class Picture(
+        val texture: Identifier,
+        val x: Int,
+        val y: Int,
+        val width: Int,
+        val height: Int,
+        val textureWidth: Int,
+        val textureHeight: Int,
+    )
+
+    /**
+     * What [pin] is drawn with, or null while there is nothing yet: then each map draws a plain
+     * square of [placeholder]'s colour. A marker has its BlueMap icon. A player has their head as
+     * BlueMap draws it; until that has downloaded, or for a Map Sync friend BlueMap has not listed,
+     * the face from the skin the game has for them; failing that, BlueMap's Steve. A ping has its
+     * sender's face from their skin. Client thread.
+     */
+    fun picture(pin: Markers.Pin): Picture? {
+        val markers = Session.current?.markers
+        return when (pin) {
+            is Markers.Point -> markers?.icon(pin.icon)
+            is Markers.Player -> markers?.head(pin) ?: PinDrawing.face(pin.uuid) ?: markers?.steve()
+            is Markers.Ping -> PinDrawing.face(pin.uuid)
+        }
+    }
+
+    /** The colour (ARGB) of the square a pin with no [picture] is drawn as: aqua for a marker, white for a player or ping. */
+    fun placeholder(pin: Markers.Pin): Int = when (pin) {
+        is Markers.Point -> 0xFF55FFFF.toInt()
+        is Markers.Player, is Markers.Ping -> 0xFFFFFFFF.toInt()
+    }
+
+    /** [pin]'s label and [details]: what hovering it says, on a map that takes plain text. */
+    fun describe(pin: Markers.Pin): String = pin.label + details(pin)
+
+    /**
+     * What hovering [pin] says under its label, each line starting a new one: what it is, the block
+     * it is in, and what right-clicking it offers. Xaero's map and JourneyMap's both open the same
+     * menu there ([com.skystormer.skysmapexposer.MapMenu.forPin]), so the hint holds on either.
+     */
+    fun details(pin: Markers.Pin): String = when (pin) {
+        is Markers.Point -> Ui.text("skysmapexposer.xaero.right_click_save_as", pin.set, pin.blockX, pin.blockY, pin.blockZ)
+        is Markers.Player -> Ui.text("skysmapexposer.xaero.player", pin.blockX, pin.blockY, pin.blockZ) +
+            Ui.text(if (LockedPlayers.isLocked(pin.uuid)) "skysmapexposer.xaero.locked_on_right_click" else "skysmapexposer.xaero.right_click_lock_on")
+        // A ping's pin stands on the block pinged, which is the height chat gave.
+        is Markers.Ping -> Ui.text("skysmapexposer.xaero.ping_right_click_save", pin.blockX, pin.blockY - 1, pin.blockZ)
+    }
 
     fun forget() {
         byDimension.clear()
