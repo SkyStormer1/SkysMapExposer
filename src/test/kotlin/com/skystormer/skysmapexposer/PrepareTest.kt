@@ -1,5 +1,10 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.CoarseScan
+import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -54,6 +59,23 @@ class PrepareTest {
     }
 
     @Test
+    fun `a download box typed as the whole world finds the world, not one empty corner`() {
+        // The world: coarsest tiles -3..3 each way (about ±350 blocks).
+        val has = { x: Int, z: Int -> maxOf(Math.abs(x), Math.abs(z)) <= 3 }
+        val whole = CoarseScan.over(layout, -10_000_000, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!
+        assertEquals(49 * 25 * 25, whole.finest.size)
+        assertFalse(whole.limited)
+        // A box off to one side of the world: only what lies in it.
+        val east = CoarseScan.over(layout, 0, -10_000_000, 10_000_000, 10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!
+        assertTrue(east.finest.all { (tx, _) -> tx >= 0 })
+        assertEquals(4 * 7 * 25 * 25, east.finest.size)
+        // A small box is read tile by tile, as before.
+        assertEquals(25 * 25, CoarseScan.over(layout, 0, 0, 99, 99, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.size)
+        // A huge box given corners backwards: nothing in it, and no error.
+        assertTrue(CoarseScan.over(layout, 10_000_000, 10_000_000, -10_000_000, -10_000_000, { false }) { x, z -> if (has(x, z)) png() else null }!!.finest.isEmpty())
+    }
+
+    @Test
     fun `preparation goes from the middle outwards`() {
         val tiles = listOf(5 to 5, 0 to 0, -1 to 0, 3 to -2, 10 to 0, 1 to 1)
         assertEquals(listOf(0 to 0, -1 to 0, 1 to 1, 3 to -2, 5 to 5, 10 to 0), MapPrep.order(tiles, 0, 0))
@@ -62,12 +84,18 @@ class PrepareTest {
 
     private lateinit var server: HttpServer
     private val tileRequests = AtomicInteger()
+    @Volatile private var down = false
 
     @BeforeEach
     fun start() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val path = exchange.requestURI.path
+            if (down && path.contains("/tiles/")) {
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+                return@createContext
+            }
             val body = when {
                 path.endsWith("settings.json") -> """{"lowres":{"tileSize":[4,4],"lodFactor":5,"lodCount":3}}""".toByteArray()
                 path.contains("/tiles/1/") -> png().also { tileRequests.incrementAndGet() }
@@ -89,17 +117,32 @@ class PrepareTest {
     private fun blueMap() = BlueMap("http://127.0.0.1:${server.address.port}/")
 
     @Test
+    fun `preparing says when BlueMap is not answering, so it can wait`(@TempDir folder: Path) {
+        val workers = Executors.newSingleThreadExecutor()
+        try {
+            val store = TileStore(blueMap(), folder, workers)
+            down = true
+            assertEquals(TileStore.Prepared.FAILED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+            down = false
+            assertEquals(TileStore.Prepared.ASKED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+            assertEquals(TileStore.Prepared.NOT_ASKED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+        } finally {
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
     fun `preparing skips what is on disk, and carries on after a restart`(@TempDir folder: Path) {
         val workers = Executors.newSingleThreadExecutor()
         try {
             val keys = (0 until 6).map { TileStore.Key("world", 1, it, 0) }
             val first = TileStore(blueMap(), folder, workers)
-            keys.take(3).forEach { assertTrue(first.prepare(it, 1, 4)) }
+            keys.take(3).forEach { assertEquals(TileStore.Prepared.ASKED, first.prepare(it, 1, 4)) }
             assertEquals(3, tileRequests.get())
 
             // Joined again: the first three are on disk and up to date.
             val again = TileStore(blueMap(), folder, workers)
-            assertEquals(listOf(false, false, false, true, true, true), keys.map { again.prepare(it, 1, 4) })
+            assertEquals(listOf(false, false, false, true, true, true), keys.map { again.prepare(it, 1, 4) == TileStore.Prepared.ASKED })
             assertEquals(6, tileRequests.get())
             assertTrue(Files.exists(folder.resolve("world/1/5_0.smet")))
         } finally {
@@ -131,5 +174,15 @@ class PrepareTest {
         assertFalse(Files.exists(here))
         assertEquals(0, TileCache.measure(here).tiles)
         assertEquals(1, TileCache.measureAll(folder).tiles)
+    }
+
+    @Test
+    fun `map ready says how many tiles BlueMap did not give`() {
+        assertEquals("Map ready", MapPrep.finished(refresh = false, failures = 0, leftOut = ""))
+        assertEquals("Map ready, except 3 tiles BlueMap did not give; they load when you look at them", MapPrep.finished(refresh = false, failures = 3, leftOut = ""))
+        val leftOut = Ui.text("skysmapexposer.prep.left_out_cave_mode", "Nether")
+        assertTrue(MapPrep.finished(refresh = false, failures = 2, leftOut = leftOut).let { it.startsWith("Map ready (left out") && it.endsWith("except 2 tiles BlueMap did not give; they load when you look at them") })
+        assertEquals("BlueMap terrain refresh finished with 4 tile requests failing.", MapPrep.finished(refresh = true, failures = 4, leftOut = ""))
+        assertEquals("BlueMap terrain refreshed.", MapPrep.finished(refresh = true, failures = 0, leftOut = ""))
     }
 }

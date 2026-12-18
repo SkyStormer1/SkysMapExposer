@@ -1,14 +1,32 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.DownloadOffer
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.SkippedRegions
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.overlay.ClearRules
+import com.skystormer.skysmapexposer.pins.LockedPlayers
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.mojang.brigadier.arguments.DoubleArgumentType
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
+import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
 import java.nio.file.Files
 
@@ -78,6 +96,7 @@ object Commands {
                                 .then(ClientCommands.literal("confirm").executes { addShared(it, unexploredOnly = false, confirmed = true) }))
                     )
                 )
+                .then(biomeCommand())
                 .then(
                     ClientCommands.literal("season")
                         .executes { Ui.reply(it, Seasons.list()) }
@@ -205,7 +224,7 @@ object Commands {
     private fun setSeason(text: String?): String = Seasons.set(
         text,
         MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString(),
-        busy = MapMods.adapter?.downloadStatus() != null,
+        busy = RegionJob.busy() != null,
     )
 
     /** Whether chat says why BlueMap's terrain is missing in cave mode ([CaveNotice]). */
@@ -272,6 +291,33 @@ object Commands {
         if (on && !PlayerPings.isTrusted(uuid)) return Ui.reply(context, Ui.text("skysmapexposer.cmd.trust_first_mapexposer_trust", name, name))
         PlayerPings.setPingedTo(uuid, on)
         return Ui.reply(context, if (on) Ui.text("skysmapexposer.cmd.your_pings_go_once", name) else Ui.text("skysmapexposer.cmd.no_longer_pinging", name))
+    }
+
+    /**
+     * `biome` lists the biomes highlighted, `biome <name or id>` highlights one or stops, `biome clear`
+     * stops them all, as the map bar and the map's right-click menu do.
+     */
+    private fun biomeCommand(): LiteralArgumentBuilder<FabricClientCommandSource> {
+        fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
+        return ClientCommands.literal("biome")
+            .executes {
+                Ui.reply(it, if (!BiomePicks.any) Ui.text("skysmapexposer.map.no_biomes_are_highlighted") else BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { key -> BiomePicks.nameOf(key) })
+            }
+            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
+            .then(ClientCommands.argument("biome", StringArgumentType.greedyString())
+                .suggests { _, builder ->
+                    val typed = builder.remaining.lowercase()
+                    biomes().map { it.identifier().toString() }.filter { it.contains(typed) }.sorted().forEach(builder::suggest)
+                    builder.buildFuture()
+                }
+                .executes {
+                    val typed = StringArgumentType.getString(it, "biome").trim()
+                    val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
+                        ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
+                        ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
+                    BiomePicks.toggle(biome)
+                    Ui.reply(it, Ui.text(if (BiomePicks.isPicked(biome)) "skysmapexposer.map.highlighting" else "skysmapexposer.map.no_longer_highlighting", BiomePicks.nameOf(biome)))
+                })
     }
 
     /** Every waypoint of the dimension you are in, to one player; the map's menu picks some. */

@@ -1,10 +1,13 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.WaypointRules
+import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapCamera
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
+import com.skystormer.skysmapexposer.pins.MapPins
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.ResourceKey
@@ -34,16 +37,6 @@ object MapView {
     /** How long to wait for Xaero to finish switching dimension before giving up on the move. */
     private const val GIVE_UP = 100
 
-    /** How far "Go to" zooms in: close enough to pick one player out of a crowd. A closer zoom is kept. */
-    const val GO_TO_ZOOM = 3.0
-
-    /**
-     * The player the last "Go to" was for. Their head on the world map gets a moving rainbow
-     * outline until you leave the map, so they stand out from everyone around them.
-     */
-    var highlighted: UUID? = null
-        private set
-
     /**
      * Where to send the camera once the map is showing [dimension]. [toPlayer] means "back onto
      * you", which is what returning to your own dimension wants.
@@ -72,7 +65,7 @@ object MapView {
      * map is moved rather than a second one opened. Returns whether anything could be done.
      */
     fun goTo(dimension: String, x: Int, z: Int, screen: Screen?, player: UUID? = null): Boolean {
-        highlighted = player
+        MapPins.goneTo = player
         if (dimension == MarkerElements.worldMapDimension()) {
             move = null
             return MapMenus.goTo(screen, x, z)
@@ -96,7 +89,7 @@ object MapView {
 
     /** The outline is for this look at the map, so it goes once you leave it. */
     private fun clearHighlightIfLeft(minecraft: Minecraft) {
-        if (highlighted != null && move == null && !stillOnTheMap(minecraft.gui.screen())) highlighted = null
+        if (MapPins.goneTo != null && move == null && !stillOnTheMap(minecraft.gui.screen())) MapPins.goneTo = null
     }
 
     /**
@@ -168,7 +161,6 @@ object MapView {
     /** Nothing survives leaving the server: the next one has its own map and dimensions. */
     fun forget() {
         move = null
-        highlighted = null
         restoreTo = null
         owesRestore = false
         lastViewed = null
@@ -190,7 +182,7 @@ object MapView {
         // tells Xaero the camera is already in this dimension, so it does not shift it afterwards
         // (see skysmapexposerJumpTo), and Xaero's own reset to you skips that shift by itself.
         if (wanted.toPlayer) screen.skysmapexposerFollowPlayer() else screen.skysmapexposerJumpTo(wanted.x, wanted.z)
-        if (wanted.fromGoTo) screen.skysmapexposerZoomIn(GO_TO_ZOOM)
+        if (wanted.fromGoTo) screen.skysmapexposerZoomIn(MapAdapter.GO_TO_ZOOM)
         move = null
     }
 

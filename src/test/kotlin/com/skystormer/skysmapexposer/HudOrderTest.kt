@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test

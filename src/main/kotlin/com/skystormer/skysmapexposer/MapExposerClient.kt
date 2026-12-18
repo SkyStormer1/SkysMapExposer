@@ -1,5 +1,19 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.pins.MapSyncPlayers
+import com.skystormer.skysmapexposer.pins.PlayerBeacon
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
+import com.skystormer.skysmapexposer.tiles.FramePacer
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import net.fabricmc.api.ClientModInitializer
@@ -89,7 +103,6 @@ object MapExposerClient : ClientModInitializer {
 
     override fun onInitializeClient() {
         SharedPlayers.register()
-        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("xaeroworldmap")) com.skystormer.skysmapexposer.xaero.GroupMapShare.register()
         MapSyncPlayers.register()
         Config.load()
         KeyMappingHelper.registerKeyMapping(pingKey)
@@ -124,9 +137,11 @@ object MapExposerClient : ClientModInitializer {
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
                 leaving("shared map files") { SharedTerrain.forget() }
+                leaving("the terrain file being saved") { TerrainSave.forget() }
                 leaving("pings") { PlayerPings.forget() }
                 leaving("the cave mode note") { CaveNotice.forget() }
                 leaving("the map") { MapMods.adapter?.leave() }
+                leaving("unknown biomes") { BiomePicks.forgetUnknown() }
                 leaving("hook errors") { HookErrors.forget() }
             }
         }
@@ -163,14 +178,16 @@ object MapExposerClient : ClientModInitializer {
             if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
         }
         client.player?.let { player ->
-            Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
+            Config.takeLoadProblem()?.let { Ui.tell(Component.literal("§e$it")) }
             UpdateChecker.notifyPlayer(player)
             if (!noMapSaid && !MapMods.any) {
                 noMapSaid = true
-                player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
+                Ui.tell(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
             }
         }
         MapMods.adapter?.tick(client, Session.current)
+        RegionJob.tick()
+        TerrainSave.tick()
         ChatShare.tick()
         ChatCoords.tick()
         PlayerPings.tick()

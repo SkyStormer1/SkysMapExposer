@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.mixin.minimap;
 
 import com.skystormer.skysmapexposer.xaero.MapView;
-import com.skystormer.skysmapexposer.xaero.MinimapMarkerElements;
+import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;

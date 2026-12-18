@@ -1,30 +1,41 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.OverlayBiomes
+import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
+import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
+import com.skystormer.skysmapexposer.download.xaero.MapClear
+import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.Overlay
+import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
+import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
+import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
+import com.skystormer.skysmapexposer.waypoints.xaero.WaypointScope
+import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
-import com.skystormer.skysmapexposer.Backups
-import com.skystormer.skysmapexposer.ClearRules
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.MapBorder
-import com.skystormer.skysmapexposer.ShareableWaypoint
+import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.skystormer.skysmapexposer.CaveNotice
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapPrep
+import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.SharedTerrain
-import com.skystormer.skysmapexposer.BlockArea
-import com.skystormer.skysmapexposer.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
 import java.util.UUID
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
-import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.minecraft.client.DeltaTracker
@@ -32,7 +43,6 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.network.chat.Component
 import xaero.map.WorldMapSession
 
 /**
@@ -43,7 +53,7 @@ object XaeroAdapter : MapAdapter {
 
     private var ticks = 0L
 
-    /** Where the download and preparation line goes on the world map: below Xaero's three lines, which are 10 apart from 2. */
+    /** Where this mod's lines go on the world map: below Xaero's three lines, which are 10 apart from 2. */
     private const val STATUS_TOP = 34
 
     private var worldMapPinsAdded = false
@@ -81,20 +91,12 @@ object XaeroAdapter : MapAdapter {
     }
 
     /**
-     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: a line at the top of
-     * the map saying how a download, a map file or the map's preparation is going, or why there is
-     * no BlueMap terrain in cave mode. Under Xaero's own lines at the top (the block under the mouse,
-     * its biome, and the other dimension's coordinates), never over them.
+     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: the lines at the top of
+     * the map ([MapMenu.lines]), under Xaero's own (the block under the mouse, its biome, and the
+     * other dimension's coordinates), never over them.
      */
     @JvmStatic
-    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) {
-        val status = BlueMapDownload.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
-        val font = Screens.getMinecraft(screen).font
-        val half = font.width(status) / 2 + 4
-        val middle = screen.width / 2
-        graphics.fill(middle - half, STATUS_TOP, middle + half, STATUS_TOP + 12, 0xA0000000.toInt())
-        graphics.centeredText(font, status, middle, STATUS_TOP + 2, 0xFFFFFFFF.toInt())
-    }
+    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) = MapMenu.draw(graphics, MapMenu.lines(), screen.width / 2, STATUS_TOP)
 
     /**
      * Registers the marker pins with Xaero's world map and minimap, once each has started. A
@@ -152,7 +154,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
 
-    override fun backUpWholeMap(done: (String) -> Unit): String = MapBackup.snapshot(done)
+    override fun backUpWholeMap(): String = MapBackup.snapshot()
 
     override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
 
@@ -207,7 +209,6 @@ object XaeroAdapter : MapAdapter {
         OptionalHook("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
         OptionalHook("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
         OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
-        OptionalHook("xaero.map.file.MapSaveLoad", "writeAway", "friends' chunks for another dimension will wait until you are there"),
     )
 
     private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")
@@ -226,7 +227,6 @@ object XaeroAdapter : MapAdapter {
         MapBackup.leave()
         BiomeHighlight.forget()
         OverlayBiomes.forget()
-        GroupMapShare.leave()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
@@ -236,20 +236,17 @@ object XaeroAdapter : MapAdapter {
         BlueMapDownload.tick()
         MapBackup.tick()
         TerrainFiles.tick()
-        GroupMapShare.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
-    override fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component = MapClear.preview(kind, box)
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = MapClear.target()
 
-    override fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = MapClear.confirm(kind, box, previewed)
+    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = MapClear.start(target, rule, regions)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
-            .then(SharedTerrain.command(TerrainFiles::save) {
-                if (TerrainFiles.cancel()) Ui.text("skysmapexposer.map.stopped_saving_map_file") else Ui.text("skysmapexposer.map.no_map_file_being")
-            })
+            .then(SharedTerrain.command { area, confirmed -> saveTerrain(area, confirmed) })
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
                 Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
@@ -271,18 +268,9 @@ object XaeroAdapter : MapAdapter {
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()
 
-    override fun unknownBiomes(dimension: String?) = BiomeHighlight.unknownIn(dimension)
-
     override val tintsMinimap: Boolean get() = MapMods.xaeroMinimap
 
-    override val unknownBiomesVersion: Int get() = BiomeHighlight.unknownVersion
-
-    override fun cavesShown(session: Session): String? {
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
-        val dimension = processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return null
-        // Only caves the overlay does not draw over: the Nether's usual cave layer is drawn over.
-        return dimension.takeIf { XaeroWriter.blueMapLayer(it, session.server.mapFor(it), processor.currentCaveLayer) == null }
-    }
+    override fun shownLayer(): Int? = WorldMapSession.getCurrentSession()?.mapProcessor?.currentCaveLayer
 
     override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
         MapView.goTo(dimension, x, z, from, player)
@@ -315,15 +303,21 @@ object XaeroAdapter : MapAdapter {
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         WaypointShare.add(dimension, from, waypoints)
 
+    override fun waypointsUnavailable(): String? = if (Waypoints.available()) null else Ui.text("skysmapexposer.xaero.waypoints_need_minimap")
+
+    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String = Waypoints.save(pin, dimension)
+
+    override fun setCounterpart(x: Int, z: Int, dimension: String): String = Waypoints.setCounterpart(x, z, dimension)
+
+    override val takesShapes: Boolean get() = true
+
+    // Xaero's world map keeps the dimension it shows while a question screen is open: nothing to carry.
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed)
+
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
-
-    override fun downloadStatus(): String? =
-        BlueMapDownload.busyElsewhere() ?: if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
-
-    override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
     override val canDownload: Boolean get() = true
 
-    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String =
-        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String =
+        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)
 }

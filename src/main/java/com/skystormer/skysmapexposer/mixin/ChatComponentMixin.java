@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.mixin;
 
-import com.skystormer.skysmapexposer.ChatCoords;
+import com.skystormer.skysmapexposer.sharing.ChatCoords;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;

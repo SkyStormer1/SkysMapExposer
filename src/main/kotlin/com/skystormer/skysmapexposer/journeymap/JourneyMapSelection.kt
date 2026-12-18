@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.ShareFormat
+import com.skystormer.skysmapexposer.sharing.ShareFormat
 import journeymap.api.v2.client.event.FullscreenMapEvent
 import journeymap.api.v2.client.fullscreen.IFullscreen
 import journeymap.api.v2.common.event.FullscreenEventRegistry

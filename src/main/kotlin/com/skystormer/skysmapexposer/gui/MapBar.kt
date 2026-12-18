@@ -1,10 +1,10 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.mojang.blaze3d.platform.InputConstants
-import com.skystormer.skysmapexposer.BiomePicks
+import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapRefresh
+import com.skystormer.skysmapexposer.tiles.MapRefresh
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
@@ -295,12 +295,12 @@ object MapBar {
         /**
          * The biomes that belong to the dimension the map is showing, by the game's own tags, by
          * name; every biome for a dimension without a tag. Biomes the map has that this game version
-         * does not know are added as they are noticed (the map adapter's `unknownBiomes`). Worked out again
+         * does not know are added as they are noticed ([BiomePicks.unknownIn]). Worked out again
          * when the map changes dimension or another of those turns up.
          */
         private fun allBiomes(): List<Pair<ResourceKey<Biome>, String>> {
             val shown = MapMods.adapter?.shownDimension()
-            val version = (MapMods.adapter?.unknownBiomesVersion ?: 0)
+            val version = BiomePicks.unknownVersion
             if (shown == biomes.dimension && version == biomes.unknownVersion && biomes.all.isNotEmpty()) return biomes.all
             val registry = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME) ?: return emptyList()
             val tag = when (shown) {
@@ -311,7 +311,7 @@ object MapBar {
             }
             val holders = registry.listElements().toList()
             val inDimension = tag?.let { t -> holders.filter { it.`is`(t) } }?.ifEmpty { null } ?: holders
-            val all = (inDimension.map { it.key() } + MapMods.adapter?.unknownBiomes(shown).orEmpty()).distinct()
+            val all = (inDimension.map { it.key() } + BiomePicks.unknownIn(shown)).distinct()
                 .map { it to BiomePicks.nameOf(it) }.sortedBy { it.second.lowercase() }
             if (shown != biomes.dimension) offset = 0
             biomes = Biomes(shown, version, all)

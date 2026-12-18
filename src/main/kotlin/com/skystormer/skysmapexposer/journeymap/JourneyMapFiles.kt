@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.MapAge
+import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.SafeFiles
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
@@ -113,7 +113,7 @@ internal object JourneyMapFiles {
 
     /** Writes [pixels] into [backup] as a held region's picture before it is changed, unless it already has one. */
     fun backUpHeld(pixels: IntArray, backup: Path) {
-        if (Files.exists(backup) || Files.exists(absentMark(backup))) return
+        if (com.skystormer.skysmapexposer.backups.Backups.hasFirstCopy(backup.parent, backup.fileName.toString())) return
         Files.createDirectories(backup.parent)
         write(backup, pixels)
     }
@@ -169,9 +169,4 @@ internal object JourneyMapFiles {
 
     /** JourneyMap's levels of zoomed-out copies, as its own regions invalidate them. */
     private const val MAX_LOD = 7
-
-    /** Beside a backup: there was no file before, as [Backups] marks it. */
-    private const val ABSENT = com.skystormer.skysmapexposer.Backups.ABSENT
-
-    private fun absentMark(backup: Path): Path = backup.resolveSibling(backup.fileName.toString() + ABSENT)
 }

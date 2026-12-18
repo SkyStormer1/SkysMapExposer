@@ -55,6 +55,9 @@ interface FillTarget {
     /** After each small area. */
     fun afterBatch() {}
 
+    /** Once the fill is over, however it ended, dropped or not: let go of what it held for the fill. */
+    fun finished() {}
+
     companion object {
         fun isInstalled(mod: String): Boolean = FabricLoader.getInstance().isModLoaded(mod)
 
@@ -226,19 +229,29 @@ class DhTarget private constructor(
     override val name = "Distant Horizons"
 
     /**
+     * DH's own cache of what it has, for this fill. DH answers no question about its terrain without
+     * one ("Missing cache"), so without it every chunk looked empty and was built again on each run.
+     */
+    private val cache = DhApi.Delayed.terrainRepo.createSoftCache()
+
+    /**
      * Only where DH has nothing but air for the chunk, and never a chunk you have loaded: DH takes
      * those in itself, but not at once, and until then it has nothing for them either.
      */
     override fun wants(pos: ChunkPos): Boolean {
         // Found in game: just after joining, the chunks around you were filled over.
         if (level.chunkSource.hasChunk(pos.x(), pos.z())) return false
-        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), null)
+        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
         val columns = result.payload ?: return true
         if (!result.success) return true
         for (row in columns) for (column in row ?: continue) for (point in column ?: continue) {
             if (point != null && !point.blockStateWrapper.isAir) return false
         }
         return true
+    }
+
+    override fun finished() {
+        cache.close()
     }
 
     /** DH keeps the chunk it is given, so it gets its own copy of the sections, made on a rebuilding thread. */

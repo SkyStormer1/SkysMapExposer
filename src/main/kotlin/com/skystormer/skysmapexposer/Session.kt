@@ -1,5 +1,22 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
+import com.skystormer.skysmapexposer.bluemap.CoarseScan
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.RegionAges
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.overlay.UnshowableRegions
+import com.skystormer.skysmapexposer.overlay.VisitLog
+import com.skystormer.skysmapexposer.pins.Locks
+import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import com.skystormer.skysmapexposer.tiles.TileStore
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.client.Minecraft
 import java.nio.file.Files
@@ -28,7 +45,18 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
-    private val liveTiles = BlueMapLiveTiles(blueMap, workers, tiles::invalidate, seaFloor::invalidateHires)
+
+    init {
+        tiles.lowresChanged = { key, tileSize -> OverlayBiomes.tileChanged(this, key, tileSize) }
+        tiles.pictureArrived = { key, bytes -> OverlayBiomes.pictureArrived(this, key, bytes) }
+    }
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
+        tiles.invalidate(key)
+        // A finest tile BlueMap rendered, anywhere: regions it had nothing in there are guessed now, not on the next join.
+        if (key.lod == 1) OverlayBiomes.rendered(this, key)
+    }, seaFloor::invalidateHires).apply {
+        missed = { tiles.refreshVisible(System.currentTimeMillis()) }
+    }
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)

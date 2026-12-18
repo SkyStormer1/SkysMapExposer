@@ -1,7 +1,11 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.xaero.MapBackup
-import com.skystormer.skysmapexposer.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.download.SkippedRegions
+import com.skystormer.skysmapexposer.download.TickGuard
+import com.skystormer.skysmapexposer.overlay.ClearRules
+import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

@@ -1,9 +1,9 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.BlockGuesser
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.BlueMapPicture
-import com.skystormer.skysmapexposer.BlueMapPicture.REGION
+import com.skystormer.skysmapexposer.download.BlockGuesser
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
@@ -49,8 +49,8 @@ internal class DetailedBlueMap(
         loaded?.let { return it }
         if (!failures.mayTry()) return null
         return runCatching {
-            val layout = blueMap.hiresLayout(map)
-            Source(layout, blueMap.textureColours(map).map { (path, colour) -> FloorColumns.Texture(path, colour) })
+            val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
+            Source(layout, textures)
         }.onSuccess {
             loaded = it
             failures.succeeded()
@@ -189,15 +189,15 @@ internal class DetailedBlueMap(
             val originX = lowres.regionX * REGION
             val originZ = lowres.regionZ * REGION
             val size = layout.tileSize
-            val firstX = layout.tileOf(originX, layout.offsetX)
-            val lastX = layout.tileOf(originX + REGION - 1, layout.offsetX)
-            val firstZ = layout.tileOf(originZ, layout.offsetZ)
-            val lastZ = layout.tileOf(originZ + REGION - 1, layout.offsetZ)
+            val firstX = layout.tileX(originX)
+            val lastX = layout.tileX(originX + REGION - 1)
+            val firstZ = layout.tileZ(originZ)
+            val lastZ = layout.tileZ(originZ + REGION - 1)
             fun wanted(x: Int, z: Int) = lowres.has(x, z) && (gaps == null || gaps[(z shr 4) * 32 + (x shr 4)])
             for (tz in firstZ..lastZ) for (tx in firstX..lastX) {
                 if (cancelled()) return null
-                val tileX = tx * size + layout.offsetX - originX
-                val tileZ = tz * size + layout.offsetZ - originZ
+                val tileX = layout.blockX(tx) - originX
+                val tileZ = layout.blockZ(tz) - originZ
                 var left = REGION
                 var top = REGION
                 var right = -1

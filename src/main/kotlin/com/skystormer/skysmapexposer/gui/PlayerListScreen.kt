@@ -3,10 +3,10 @@ package com.skystormer.skysmapexposer.gui
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.LockedPlayers
+import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.MapCamera
-import com.skystormer.skysmapexposer.Markers
-import com.skystormer.skysmapexposer.PlayerPings
+import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
@@ -122,7 +122,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /**
      * Asks BlueMap again while the list is open, so people move and join without reopening it.
-     * BlueMap is only read every couple of seconds anyway, so once a second is often enough.
+     * Once a second, as often as BlueMap is asked ([com.skystormer.skysmapexposer.pins.PlayerMotion.BLUEMAP_EVERY_MS]).
      */
     override fun tick() {
         super.tick()
@@ -138,7 +138,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         val dimensions = if (allDimensions) (session?.server?.maps?.keys.orEmpty() + setOfNotNull(here)) else setOfNotNull(here)
         val found = ArrayList<Row>()
         for (dimension in dimensions) {
-            val players = com.skystormer.skysmapexposer.MapSyncPlayers.orBlueMap(session, dimension)
+            val players = com.skystormer.skysmapexposer.pins.MapSyncPlayers.orBlueMap(session, dimension)
             for (player in players) {
                 if (player.uuid == me) continue
                 if (words.isNotEmpty() && !player.label.lowercase().contains(words)) continue

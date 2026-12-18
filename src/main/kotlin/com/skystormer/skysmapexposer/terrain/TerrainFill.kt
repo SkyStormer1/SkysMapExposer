@@ -1,16 +1,17 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.CoarseScan
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.client.Minecraft
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
@@ -26,6 +27,18 @@ import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
+
+/**
+ * Tiles being fetched and read, or lately read (the last [keep]), so pieces side by side share
+ * them. A tile that failed is asked for again by the next piece, not shared as a hole. One thread.
+ */
+internal class SharedTiles<T>(keep: Int) {
+    private val tiles = lruMap<Long, CompletableFuture<T>>(keep)
+
+    /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
+    fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
+        tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also { tiles[key] = it }
+}
 
 /**
  * Experimental: fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap's 3D
@@ -140,10 +153,11 @@ object TerrainFill {
     private class Checked(val problem: String?, val averageBytes: Long)
 
     /** Answers of [check] per map, for the session they were found in; asked again next session. */
-    private val checked = HashMap<String, Checked>()
+    /** Read on the check's own thread too: one that any thread may read. */
+    private val checked = java.util.concurrent.ConcurrentHashMap<String, Checked>()
     private var checkedFor: Session? = null
 
-    private fun checkedHere(session: Session): HashMap<String, Checked> {
+    private fun checkedHere(session: Session): MutableMap<String, Checked> {
         if (checkedFor !== session) {
             checked.clear()
             checkedFor = session
@@ -160,7 +174,7 @@ object TerrainFill {
     }
 
     /** What a fill around you would download, and that it cannot be undone, for the confirm screen. */
-    class Estimate(val text: String)
+    class Estimate(val text: String, val problem: String? = null)
 
     /**
      * Before a fill: off the client thread, checks that BlueMap has 3D tiles around you, then works
@@ -185,7 +199,7 @@ object TerrainFill {
             val estimate = if (answer.problem != null) null else estimate(session, map, x, z, blocks, answer.averageBytes, chosen)
             minecraft.execute {
                 if (checkedFor === session) known[map] = answer
-                done(answer.problem, estimate)
+                done(answer.problem ?: estimate?.problem, estimate?.takeIf { it.problem == null })
             }
         }
     }
@@ -198,8 +212,8 @@ object TerrainFill {
         return try {
             val layout = session.blueMap.hiresLayout(map)
             val cache = cacheOf(session, map)
-            val cx = layout.tileOf(x, layout.offsetX)
-            val cz = layout.tileOf(z, layout.offsetZ)
+            val cx = layout.tileX(x)
+            val cz = layout.tileZ(z)
             val sizes = ArrayList<Int>()
             for (ring in 0..CHECK_RINGS) {
                 for ((dx, dz) in CoarseScan.ring(ring)) {
@@ -224,15 +238,21 @@ object TerrainFill {
         val cache = cacheOf(session, map)
         var missing = 0
         val now = System.currentTimeMillis()
-        for (tx in layout.tileOf(x - blocks, layout.offsetX)..layout.tileOf(x + blocks, layout.offsetX)) {
-            for (tz in layout.tileOf(z - blocks, layout.offsetZ)..layout.tileOf(z + blocks, layout.offsetZ)) {
+        for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
+            for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
                 if (!fresh(cache, tx, tz, now)) missing++
             }
         }
         val size = missing * averageBytes
         val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
         else Ui.text("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
-        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning))
+        // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
+        val free = DownloadCheck.room(cache).first
+        if (free != null && DownloadCheck.noRoom(size, free)) {
+            return Estimate("", Ui.text("skysmapexposer.fill.no_room", SharedTerrain.size(size), SharedTerrain.size(free)))
+        }
+        val little = if (free != null && DownloadCheck.leavesLittle(size, free)) "\n\n" + Ui.text("skysmapexposer.fill.leaves_little", SharedTerrain.size(free - size)) else ""
+        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning) + little)
     }
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
@@ -320,13 +340,12 @@ object TerrainFill {
             pieces.sortWith(compareBy<Pair<Int, Int>> { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
                 .thenBy { (bx, bz) -> atan2((bz * BATCH + BATCH / 2 - c.z()).toDouble(), (bx * BATCH + BATCH / 2 - c.x()).toDouble()) })
 
-            // Tiles being fetched and read, or lately read, so pieces side by side share them.
-            val tiles = lruMap<Long, CompletableFuture<ChunkRebuilder.Tile?>>(KEPT_TILES)
-            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.getOrPut(packXZ(tx, tz)) {
+            val tiles = SharedTiles<ChunkRebuilder.Tile?>(KEPT_TILES)
+            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.get(packXZ(tx, tz)) {
                 CompletableFuture.supplyAsync({
                     val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
                     val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
-                    ChunkRebuilder.Tile(faces, tx * layout.tileSize + layout.offsetX, tz * layout.tileSize + layout.offsetZ)
+                    ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
                 }, downloads)
             }
 
@@ -404,8 +423,8 @@ object TerrainFill {
                 val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
                 val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
                 val fetches = ArrayList<CompletableFuture<ChunkRebuilder.Tile?>>()
-                for (tx in layout.tileOf(minX, layout.offsetX)..layout.tileOf(maxX, layout.offsetX)) {
-                    for (tz in layout.tileOf(minZ, layout.offsetZ)..layout.tileOf(maxZ, layout.offsetZ)) fetches += tile(tx, tz)
+                for (tx in layout.tileX(minX)..layout.tileX(maxX)) {
+                    for (tz in layout.tileZ(minZ)..layout.tileZ(maxZ)) fetches += tile(tx, tz)
                 }
                 val targetsHere = wanted.values.flatten().distinct()
                 // Rebuilt on a rebuilding thread once its tiles are in; the mods' own forms made there too.
@@ -459,6 +478,7 @@ object TerrainFill {
             }
         } finally {
             job.progress.active.forEach { runCatching { it.afterBatch() } }
+            job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
             builders.shutdownNow()
             blueMap.close()

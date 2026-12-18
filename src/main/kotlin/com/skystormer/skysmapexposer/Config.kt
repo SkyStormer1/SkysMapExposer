@@ -1,5 +1,14 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -287,7 +296,7 @@ object Config {
     /** Whether joining a server not set up yet says so in chat, with a button to set it up ([SetupPrompt]). */
     var setupPrompt by bool(true)
 
-    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.sayProgress]). */
+    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.tick]). */
     var progressLines by bool(true)
 
     /** Whether Map Exposer asks GitHub, once a game launch, if there is a newer release ([UpdateChecker]). */
@@ -314,6 +323,20 @@ object Config {
         val off: Set<String> = emptySet(),
         val coverBefore: Map<String, Long> = emptyMap(),
     ) {
+        /** Whether [address] is one of this server's ([normalise]d, so the port and case may differ). */
+        fun answers(address: String?): Boolean {
+            val wanted = address?.let(::normalise) ?: return false
+            return addresses.any { normalise(it) == wanted }
+        }
+
+        companion object {
+            /**
+             * A new server's dimensions whose terrain starts off, however it is set up: the Nether,
+             * as many servers draw its BlueMap from above the roof.
+             */
+            val OFF_AT_FIRST: Set<String> = setOf(NETHER)
+        }
+
         /** The BlueMap map whose terrain fills in [dimension], or null if none or switched off. */
         fun mapFor(dimension: String): String? =
             maps[dimension]?.takeIf { it.isNotBlank() && dimension !in off }
@@ -330,8 +353,7 @@ object Config {
 
     fun serverFor(address: String?): Server? {
         if (address == null) return null
-        val wanted = normalise(address)
-        return servers.firstOrNull { server -> server.addresses.any { normalise(it) == wanted } }
+        return servers.firstOrNull { it.answers(address) }
     }
 
     /** `Play.Example.com:25565` and `play.example.com` are the same server. */
@@ -520,6 +542,12 @@ object Config {
     const val OVERWORLD = "minecraft:overworld"
     const val NETHER = "minecraft:the_nether"
     const val END = "minecraft:the_end"
+
+    /** The three dimensions every server has, in the order they are listed and cycled through. */
+    val DIMENSIONS = listOf(OVERWORLD, NETHER, END)
+
+    /** The dimension after [dimension] in [DIMENSIONS], back to the Overworld after the End (or from any other). */
+    fun nextDimension(dimension: String?): String = DIMENSIONS[(DIMENSIONS.indexOf(dimension) + 1) % DIMENSIONS.size]
 
     /** Overworld blocks to one Nether block. */
     const val NETHER_SCALE = 8

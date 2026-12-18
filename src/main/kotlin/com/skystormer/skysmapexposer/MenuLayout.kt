@@ -119,6 +119,7 @@ object MenuLayout {
             listOf(
                 Entry.Item("copy"), Entry.Item("x_share"), Entry.Item("x_png"), Entry.Item("x_settings"),
                 Entry.Group("g3", Ui.text("skysmapexposer.menu.map_clean_up"), listOf("season", "border")),
+                Entry.Group("g4", Ui.text("skysmapexposer.menu.biomes"), listOf("highlight", "clearhighlights")),
             ),
         )
     } else {

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.VisitLog
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -34,6 +36,19 @@ fun background(name: String, priority: Int = Thread.MIN_PRIORITY, work: () -> Un
         this.priority = priority
         start()
     }
+
+/**
+ * Lets go of entries, first put first, until at most [max] are left, but never of one whose key is
+ * in any of [keep], which may leave more than [max]. Not thread safe.
+ */
+fun <K, V> MutableMap<K, V>.trimTo(max: Int, keep: Collection<Set<K>>) {
+    if (size <= max) return
+    val entries = entries.iterator()
+    while (size > max && entries.hasNext()) {
+        val key = entries.next().key
+        if (keep.none { key in it }) entries.remove()
+    }
+}
 
 /** A map that keeps only the [keep] entries used most lately, letting go of the rest. Not thread safe. */
 fun <K, V> lruMap(keep: Int): LinkedHashMap<K, V> = object : LinkedHashMap<K, V>(16, 0.75f, true) {

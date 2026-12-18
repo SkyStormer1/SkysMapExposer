@@ -1,18 +1,20 @@
 package com.skystormer.skysmapexposer
 
-import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 
 /**
- * The hooks into Xaero's drawing run every frame, the minimap's all through normal play, so an
- * error in one would crash the game, possibly straight after every join. Each hook catches it and
- * hands it here: the feature is switched off until you rejoin, the full error goes to the log once,
- * and you are told once in chat. Other features keep going.
+ * The hooks into the maps' drawing (Xaero's and JourneyMap's) run every frame, the minimap's all
+ * through normal play, so an error in one would crash the game, possibly straight after every join.
+ * Each hook catches it and hands it here: the feature is switched off until you rejoin, the full
+ * error goes to the log once, and you are told once in chat. Other features keep going.
  */
 object HookErrors {
 
+    /** Xaero's world map and minimap. */
     const val WORLD_MAP = "world map overlay"
     const val MINIMAP = "minimap overlay"
+    /** JourneyMap's maps, kept apart from Xaero's: with both map mods installed, an error in one's drawing leaves the other's on. */
+    const val JOURNEYMAP = "JourneyMap overlay"
     const val OTHER_DIMENSION = "other dimension's coordinates"
 
     private val off = LinkedHashSet<String>()
@@ -34,7 +36,7 @@ object HookErrors {
     fun failed(feature: String, e: Throwable) {
         if (!off.add(feature)) return
         Log.error("The $feature hit an error and is off until you rejoin", e)
-        Minecraft.getInstance().player?.sendSystemMessage(
+        Ui.tell(
             Component.translatable("skysmapexposer.chat.hook_error", label(feature))
         )
     }
@@ -46,6 +48,7 @@ object HookErrors {
     private fun label(feature: String): String = when (feature) {
         WORLD_MAP -> Ui.text("skysmapexposer.hook.world_map")
         MINIMAP -> Ui.text("skysmapexposer.hook.minimap")
+        JOURNEYMAP -> Ui.text("skysmapexposer.hook.journeymap")
         OTHER_DIMENSION -> Ui.text("skysmapexposer.hook.other_dimension")
         else -> feature
     }

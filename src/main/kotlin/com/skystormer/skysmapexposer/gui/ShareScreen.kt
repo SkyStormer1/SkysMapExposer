@@ -1,10 +1,10 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.ChatShare
-import com.skystormer.skysmapexposer.Markers
-import com.skystormer.skysmapexposer.ShareFormat
-import com.skystormer.skysmapexposer.WaypointRules
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import kotlin.math.floor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
@@ -103,7 +103,7 @@ class ShareScreen(
 
     private fun done(said: String) {
         Ui.open(after)
-        Ui.say(said)
+        Ui.tell(said)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.google.gson.JsonParser
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
@@ -13,7 +14,7 @@ import kotlin.math.floor
 /** Small things every part of the mod says or shows, whichever map is installed. */
 object Ui {
 
-    /** True while [say] is showing a line, which passes through the same chat events as the server's. */
+    /** True while [tell], [say] or [progress] is showing a line, which passes through the same chat events as the server's. */
     var saying = false
         private set
 
@@ -51,11 +52,37 @@ object Ui {
         return 1
     }
 
-    /** A message on the action bar, which only this client sees. */
+    // Where a line goes, the same on every map: one rule, here.
+    //  - [tell]: a result, refusal or error. Chat, where it stays to be read after a map screen closes.
+    //  - [say]: a short note on something just done. Above the hotbar in the world; in chat while a
+    //    screen (a map) hides the hotbar, as it would otherwise go unseen.
+    //  - [progress]: how a long job is going. Above the hotbar only, and not while a screen covers it.
+
+    /** A result, refusal or error, in chat, which only this client sees. Any thread. */
+    fun tell(message: String) = tell(Component.literal(message))
+
+    /** [tell] for a line with buttons or styles. Any thread. */
+    fun tell(message: Component) {
+        val minecraft = Minecraft.getInstance()
+        minecraft.execute { shown { minecraft.player?.sendSystemMessage(message) } }
+    }
+
+    /** A short note on something just done: above the hotbar, or in chat while a screen hides the hotbar. Client thread. */
     fun say(message: String) {
+        if (Minecraft.getInstance().gui.screen() != null) return tell(message)
+        shown { Minecraft.getInstance().player?.sendOverlayMessage(Component.literal(message)) }
+    }
+
+    /** How a long job is going, above the hotbar; nothing while a screen covers it. Client thread. */
+    fun progress(line: String) {
+        if (Minecraft.getInstance().gui.screen() != null) return
+        shown { Minecraft.getInstance().player?.sendOverlayMessage(Component.literal(line)) }
+    }
+
+    private inline fun shown(show: () -> Unit) {
         saying = true
         try {
-            Minecraft.getInstance().player?.sendOverlayMessage(Component.literal(message))
+            show()
         } finally {
             saying = false
         }
