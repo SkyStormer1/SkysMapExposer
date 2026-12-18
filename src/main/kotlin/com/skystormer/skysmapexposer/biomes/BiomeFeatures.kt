@@ -22,6 +22,20 @@ object BiomeFeatures {
     const val NEAR = 12
     const val FAR = 64
 
+    /**
+     * The offsets looked at around a block within [radius]: every [radius] / 6 blocks from -[radius]
+     * (so for [FAR], -64 to 56 by 10, which passes beside the block itself); then the block alone,
+     * looked at only when no point of the grid had anything, as a lone patch under 10 blocks wide
+     * can fall between them. The grid is what the guide was trained on: changing it means training again.
+     */
+    private fun pointsWithin(radius: Int): Array<IntArray> {
+        val step = maxOf(1, radius / 6)
+        return arrayOf(IntArray((radius * 2) / step + 1) { -radius + it * step }, intArrayOf(0))
+    }
+
+    private val NEAR_POINTS = pointsWithin(NEAR)
+    private val FAR_POINTS = pointsWithin(FAR)
+
     /** Numbers per block: its own five, then nine for each of the two surroundings. */
     const val SIZE = 5 + 9 * 2
 
@@ -39,18 +53,18 @@ object BiomeFeatures {
         out[2] = b
         out[3] = scratch[3]
         out[4] = scratch[4]
-        surroundings(ground, x, z, NEAR, l, a, b, out, 5, scratch)
-        surroundings(ground, x, z, FAR, l, a, b, out, 14, scratch)
+        surroundings(ground, x, z, NEAR_POINTS, l, a, b, out, 5, scratch)
+        surroundings(ground, x, z, FAR_POINTS, l, a, b, out, 14, scratch)
         return true
     }
 
     /**
-     * The ground within [radius] of a block, looked at on a grid of about 13 by 13 points: mean
+     * The ground around a block, looked at on a grid of about 13 by 13 points ([points]): mean
      * land colour (the block's own if there is no land), share of water, mean and spread of the
      * height, mean water colour (0 if there is none).
      */
     private fun surroundings(
-        ground: Ground, x: Int, z: Int, radius: Int,
+        ground: Ground, x: Int, z: Int, points: Array<IntArray>,
         l: Float, a: Float, b: Float, out: FloatArray, at: Int, scratch: FloatArray,
     ) {
         var landL = 0.0
@@ -64,11 +78,10 @@ object BiomeFeatures {
         var land = 0
         var water = 0
         var n = 0
-        val step = maxOf(1, radius / 6)
-        var dz = -radius
-        while (dz <= radius) {
-            var dx = -radius
-            while (dx <= radius) {
+        // The grid's points; only if none of them has anything, the block itself ([points]).
+        for (offsets in points) {
+            if (n > 0) break
+            for (dz in offsets) for (dx in offsets) {
                 if (ground.sample(x + dx, z + dz, scratch)) {
                     if (scratch[4] != 0f) {
                         waterL += scratch[0]; waterA += scratch[1]; waterB += scratch[2]; water++
@@ -80,11 +93,9 @@ object BiomeFeatures {
                     heightsSquared += h * h
                     n++
                 }
-                dx += step
             }
-            dz += step
         }
-        // n is at least 1: the block itself is on the grid.
+        // n is at least 1: the block has ground ([describe]), and is looked at when no point has.
         val mean = heights / n
         out[at] = if (land == 0) l else (landL / land).toFloat()
         out[at + 1] = if (land == 0) a else (landA / land).toFloat()

@@ -353,22 +353,26 @@ object OverlayBiomes {
         val ordered = unmapped.sortedBy {
             Squares.distance((it shr 32).toInt(), it.toInt(), BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
         }
-        // Left already: not swept for a server no longer on.
-        if (Session.current !== session) return
-        val source = sourceOf(session, dimensionId, mapId, tileSize)
-        borders[source.folder] = limits
-        withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(inside) }
-        sources[source.folder] = source
         val index = LongOpenHashSet(finest.size).apply { for ((x, z) in finest) add(packXZ(x, z)) }
-        discovered[source.folder] = index
         // The edge of BlueMap's map, where it may have been part way through rendering, or render more:
         // tiles with a side neighbour it has nothing in, watched from the start ([rendered]).
-        partial[source.folder] = LongOpenHashSet().apply {
+        val edges = LongOpenHashSet().apply {
             for ((x, z) in finest) {
                 if (packXZ(x + 1, z) !in index || packXZ(x - 1, z) !in index || packXZ(x, z + 1) !in index || packXZ(x, z - 1) !in index) add(packXZ(x, z))
             }
         }
-        sweeping = Wanted(source, ordered)
+        // Checked and put in place under the lock [forget] takes: leaving (the session ended first,
+        // then [forget]) can't come between them, so a server you left is never swept.
+        synchronized(sweepLock) {
+            if (Session.current !== session) return
+            val source = sourceOf(session, dimensionId, mapId, tileSize)
+            borders[source.folder] = limits
+            withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(inside) }
+            sources[source.folder] = source
+            discovered[source.folder] = index
+            partial[source.folder] = edges
+            sweeping = Wanted(source, ordered)
+        }
         Log.info(
             "Looking over the biome guesses of {} regions of BlueMap map '{}' in the background: of its {}, {} past the world border ({}), {} that your map has",
             ordered.size, mapId, regions.size, regions.size - inside.size, limits.border?.from ?: "none known", inside.size - unmapped.size,
@@ -477,6 +481,7 @@ object OverlayBiomes {
         if (key.lod != 1) return
         val folder = folder(session, key.map)
         val source = sources[folder] ?: return
+        if (!guesses(source.dimensionId)) return
         val limits = borders[folder] ?: return
         val index = discovered[folder] ?: return
         val tile = packXZ(key.x, key.z)
@@ -508,6 +513,10 @@ object OverlayBiomes {
         // A finest tile's first picture too, not only a change: a region guessed while BlueMap had
         // nothing here, then zoomed in on once it has, is guessed again without rejoining.
         if (key.lod == 1 && layout != null) holeFilled(folder, key.x, key.z, layout.tileSize)
+        // And the tiles held for guessing let go of: they may hold this one as empty (a hole the tile
+        // cache never had on disk, so [tileChanged] is not called), and a guess made again from them
+        // would take the hole for land and never be made again.
+        if (key.lod == 1) tilesChanged = true
         val index = discovered[folder] ?: return
         if (key.lod == 1) {
             rendered(session, key)
@@ -538,7 +547,8 @@ object OverlayBiomes {
         }
         val (folder, tile) = ready.key
         val source = sources[folder]
-        if (source == null) {
+        if (source == null || !guesses(source.dimensionId)) {
+            // Its map no longer swept, or guessing turned off meanwhile.
             settling.remove(ready.key)
             return true
         }
@@ -724,6 +734,8 @@ object OverlayBiomes {
     /** Reads the regions on screen, then guesses one that needs it. False once none is left to guess. */
     private fun onScreen(): Boolean {
         val job = wanted.get() ?: return false
+        // Guessing turned off meanwhile ([guesses]): what was asked for is dropped.
+        if (!guesses(job.source.dimensionId)) return false.also { wanted.compareAndSet(job, null) }
         for (region in job.regions) {
             if (wanted.get() !== job) return true
             keptOf(job.source, file(job.source.folder, (region shr 32).toInt(), region.toInt()))
@@ -780,6 +792,8 @@ object OverlayBiomes {
     /** Guesses the next region of the map being swept that needs it. False once there is none, or the sweep stopped. */
     private fun sweepOne(): Boolean {
         val job = sweeping ?: return false
+        // Guessing turned off meanwhile: the sweep stops, and starts again on the next join if it is on.
+        if (!guesses(job.source.dimensionId)) return false.also { if (sweeping === job) sweeping = null }
         if (sweptOf !== job) {
             sweptOf = job
             swept = 0
@@ -826,7 +840,12 @@ object OverlayBiomes {
     private fun guess(job: Source, regionX: Int, regionZ: Int, keep: Boolean): Boolean {
         val path = file(job.folder, regionX, regionZ)
         return try {
-            val guide = BiomeGuide.forDimension(job.dimensionId) ?: return false
+            // No guide (it could not be read): never asked again, as [guesses] says no from now on,
+            // and this region waits like one that failed, so nothing asks for it over and over.
+            val guide = BiomeGuide.forDimension(job.dimensionId) ?: run {
+                failedAt[path] = System.currentTimeMillis()
+                return false
+            }
             // The tile cache's pictures as the guess starts, to tell a change during it; before the
             // look at [tilesChanged], which a change sets before its picture is written, so a change
             // either lets go of the held tiles here or shows as another picture after.
@@ -902,6 +921,10 @@ object OverlayBiomes {
 
     /** Leaving a server: its guesses are in its own folder, and nothing more is guessed from its BlueMap. */
     fun forget() {
+        synchronized(sweepLock) { clearAll() }
+    }
+
+    private fun clearAll() {
         lastNamed = null
         wanted.set(null)
         sweeping = null
@@ -919,6 +942,9 @@ object OverlayBiomes {
         failedAt.clear()
         version++
     }
+
+    /** Held while a sweep is put in place and while [forget] clears, so the one never lands after the other. */
+    private val sweepLock = Any()
 
     private val MISSING = Kept(null, 0L)
     private const val FROM = ".from"

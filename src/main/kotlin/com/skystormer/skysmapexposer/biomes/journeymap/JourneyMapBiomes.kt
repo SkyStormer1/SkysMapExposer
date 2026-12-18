@@ -531,7 +531,11 @@ internal object JourneyMapBiomes {
                 val filePart = fileStamp(folder, importFolder, guessFolder, area)
                 val (guesses, guessedAt) = if (guessFolder != null) OverlayBiomes.read(guessFolder, area.x, area.z) else null to 0L
                 val fileTime = if (area.layer != null) filePart else filePart * 31 + guessedAt
-                (loadSaved(savedFile, fileTime) ?: run {
+                // Nothing at all here (no cache file of JourneyMap's, no shared biomes, no guesses):
+                // the one shared empty grid, with no file of this mod's for it (one an older version
+                // wrote is taken away).
+                if (fileTime == 0L) savedFile?.let(Files::deleteIfExists)
+                (if (fileTime == 0L) NOTHING_HERE else loadSaved(savedFile, fileTime) ?: run {
                     val own = gridOf(JourneyMapChunkCache.readRegion(cacheFile(folder, area), registries), area.layer, fileTime)
                     // JourneyMap's own biomes first, then a shared file's, then the overlay's guesses, each only where none is yet.
                     val withShared = importFolder?.let { JourneyMapImportedBiomes.read(it, area.x, area.z) }?.let { withImported(own, it) } ?: own
@@ -777,10 +781,16 @@ internal object JourneyMapBiomes {
 
     private fun cellIndex(x: Int, z: Int) = z * CELLS + x
 
+    /** Every region with nothing to read (no cache file, shared biomes or guesses): one grid for all, no biome and no height. */
+    private val NOTHING_HERE by lazy { Grid(BiomeGrids.blank(), null, 0L) }
+
     private const val CHUNKS = REGION / 16
     private const val CELLS = REGION / 4
 
-    /** About 32 KB each: as many regions on screen as the overlay's guesses are kept fine for. */
+    /**
+     * As many regions on screen as the overlay's guesses are kept fine for. 32 KB each for the
+     * biomes, and on the surface 32 KB more for the heights; a region with nothing shares [NOTHING_HERE].
+     */
     private const val MAX_GRIDS = OverlayBiomes.MAX_ON_SCREEN
     /** Regions kept coarse beyond the nearest [MAX_GRIDS] ([coarseGrids]), as many as the overlay's far guesses: 4 KB each. */
     private const val MAX_COARSE = OverlayBiomes.MAX_FAR

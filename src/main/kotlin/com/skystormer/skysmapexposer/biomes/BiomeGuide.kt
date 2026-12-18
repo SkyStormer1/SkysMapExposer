@@ -274,7 +274,7 @@ class BiomeGuide private constructor(
         }.orElse(null)
 
         /** Whether [dimensionId] has a guide, without reading it (the first [forDimension] reads it: a few milliseconds). */
-        fun has(dimensionId: String): Boolean = fileFor(dimensionId) != null
+        fun has(dimensionId: String): Boolean = fileFor(dimensionId) != null && loaded[dimensionId]?.isPresent != false
 
         /** Only the overworld so far; the nether and the end keep their placeholder biome. */
         private fun fileFor(dimensionId: String): String? = if (dimensionId == Config.OVERWORLD) "overworld" else null
