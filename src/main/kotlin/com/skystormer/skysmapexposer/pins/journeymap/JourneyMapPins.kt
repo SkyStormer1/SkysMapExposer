@@ -1,7 +1,8 @@
 package com.skystormer.skysmapexposer.pins.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
-import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.pins.PlayerMotion
 import com.skystormer.skysmapexposer.levelKey
 import com.mojang.blaze3d.platform.NativeImage
@@ -11,7 +12,6 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
-import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
@@ -25,7 +25,6 @@ import journeymap.api.v2.client.model.MapPolygon
 import journeymap.api.v2.client.model.ShapeProperties
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
-import com.skystormer.skysmapexposer.gui.ShareScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.core.BlockPos
@@ -58,7 +57,7 @@ internal object JourneyMapPins {
             previous != null && dimension == previous.dimension && pins === previous.pins && outlines === previous.outlines
     }
 
-    private data class PlayerStyle(val minimapPlayers: Config.MinimapPlayers, val worldScale: Float, val minimapScale: Float)
+    private data class PlayerStyle(val minimapPlayers: Config.MinimapPlayers, val worldScale: Float, val minimapScale: Float, val goneTo: java.util.UUID?)
 
     private var lastWorld: Input? = null
     private var lastMinimap: Input? = null
@@ -69,7 +68,7 @@ internal object JourneyMapPins {
         val world = Input(worldDimension, MapPins.pinsFor(worldDimension), MapPins.outlinesFor(worldDimension))
         val minimap = if (minimapDimension == worldDimension) world
         else Input(minimapDimension, MapPins.pinsFor(minimapDimension), MapPins.outlinesFor(minimapDimension))
-        val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale)
+        val playerStyle = PlayerStyle(Config.minimapPlayers, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
         if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || playerStyle != lastPlayerStyle) {
             val wanted = HashSet<String>()
             update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
@@ -84,6 +83,7 @@ internal object JourneyMapPins {
         }
         movePlayers()
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
+        if (MapPins.goneTo != null && shown.keys.any { it.startsWith(RING_KIND) }) paintRing()
     }
 
     /**
@@ -179,6 +179,25 @@ internal object JourneyMapPins {
         overlay.setLabel(if (LockedPlayers.isLocked(player.uuid)) player.label else "")
         overlay.textProperties.setOffsetY((size / 2).toInt() + LABEL_GAP)
         if (show(api, overlay)) shown[key] = Shown(overlay, player)
+        if (ui == Context.UI.Fullscreen && player.uuid == MapPins.goneTo) ring(api, wanted, dimensionId, dimension, player, size)
+    }
+
+    /**
+     * The Go to outline round [player]'s head ([MapPins.goneTo]), as on Xaero's map: a ring just
+     * outside a head [size] across, under it, following them as the head does ([movePlayers]).
+     */
+    private fun ring(api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>, player: Markers.Player, size: Double) {
+        val key = "$RING_KIND$dimensionId|${player.uuid}"
+        wanted.add(key)
+        val across = size * RING / (RING - 2 * RING_EDGE)
+        val image = MapImage(ringTexture, RING, RING).setDisplayWidth(across).setDisplayHeight(across).centerAnchors()
+        val overlay = shown[key]?.overlay as? MarkerOverlay ?: MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(player), image).also {
+            it.setDimension(dimension)
+            it.setDisplayOrder(PLAYER_ORDER - 1)
+            it.setActiveUIs(Context.UI.Fullscreen)
+        }
+        overlay.setIcon(image)
+        if (show(api, overlay)) shown[key] = Shown(overlay, player)
     }
 
     private fun show(api: IClientAPI, overlay: Overlay): Boolean = try {
@@ -204,7 +223,7 @@ internal object JourneyMapPins {
         overlay.setDimension(dimension)
         overlay.setTitle(if (pin is Markers.Ping) Ui.text("skysmapexposer.jm.pinged_here", pin.label) else pin.label)
         overlay.setDisplayOrder(if (pin is Markers.Ping) PING_ORDER else POINT_ORDER)
-        overlay.setOverlayListener(PinMenu(pin, dimensionId))
+        overlay.setOverlayListener(PinMenu(pinKey(dimensionId, pin), pin, dimensionId))
         return overlay
     }
 
@@ -223,7 +242,7 @@ internal object JourneyMapPins {
             .setScale(1f)
         overlay.setDisplayOrder(PLAYER_ORDER)
         overlay.setActiveUIs(ui)
-        overlay.setOverlayListener(PlayerMenu(key, player.uuid, dimensionId))
+        overlay.setOverlayListener(PinMenu(key, player, dimensionId))
         return overlay
     }
 
@@ -248,38 +267,13 @@ internal object JourneyMapPins {
         return overlay
     }
 
-    /** Right-clicking a marker or ping: the same entries as on Xaero's map. */
-    private class PinMenu(private val pin: Markers.Pin, private val dimension: String) : IOverlayListener {
+    /** Right-clicking a marker, ping or player ([key]): [MapMenu]'s entries, for the player as they are now. */
+    private class PinMenu(private val key: String, private val pin: Markers.Pin, private val dimension: String) : IOverlayListener {
         override fun onOverlayMenuPopup(state: UIState, mouse: Point2D.Double, block: BlockPos, menu: ModPopupMenu) {
-            waypointEntries(menu, pin, dimension)
+            val now = shown[key]?.player ?: pin
+            // A player's label shows whether they are locked on, so the overlays are looked at again.
+            JourneyMapMenuLayout.add(menu, MapMenu.forPin(now, dimension), after = { lastWorld = null }) { Minecraft.getInstance().gui.screen() }
         }
-    }
-
-    /** Right-clicking a player: lock on, trust, pings, then the same entries as a marker's, as on Xaero's map. */
-    private class PlayerMenu(private val key: String, private val uuid: java.util.UUID, private val dimension: String) : IOverlayListener {
-        override fun onOverlayMenuPopup(state: UIState, mouse: Point2D.Double, block: BlockPos, menu: ModPopupMenu) {
-            val player = shown[key]?.player ?: return
-            val locked = LockedPlayers.isLocked(uuid)
-            menu.addMenuItem(if (locked) Ui.text("skysmapexposer.jm.unlock", player.label) else Ui.text("skysmapexposer.jm.lock_on", player.label)) {
-                LockedPlayers.set(player, !locked)
-                lastWorld = null // the label shows whether they are locked
-            }
-            val trusted = PlayerPings.isTrusted(uuid)
-            menu.addMenuItem(if (trusted) Ui.text("skysmapexposer.jm.stop_trusting") else Ui.text("skysmapexposer.jm.trust_for_pings")) { PlayerPings.setTrusted(uuid, !trusted) }
-            if (trusted) {
-                val pinged = PlayerPings.isPingedTo(uuid)
-                menu.addMenuItem(if (pinged) Ui.text("skysmapexposer.jm.stop_sending_pings") else Ui.text("skysmapexposer.jm.send_my_pings")) { PlayerPings.setPingedTo(uuid, !pinged) }
-            }
-            waypointEntries(menu, player, dimension)
-        }
-    }
-
-    private fun waypointEntries(menu: ModPopupMenu, pin: Markers.Pin, dimension: String) {
-        val api = JourneyMapAdapter.api ?: return
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.save_as_waypoint")) { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = false)) }
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.set_temporary_waypoint")) { Ui.say(JourneyMapWaypoints.save(api, pin, dimension, temporary = true)) }
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.copy_coordinates")) { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }
-        menu.addMenuItem(Ui.text("skysmapexposer.jm.share")) { Ui.open(ShareScreen.forPin(Minecraft.getInstance().gui.screen(), dimension, pin)) }
     }
 
     // ---- pictures ----
@@ -314,6 +308,32 @@ internal object JourneyMapPins {
     private fun faceOf(player: Markers.Player): MapImage {
         val (location, width, height) = Session.current?.markers?.playerIconLocation(player) ?: return faceOf(player.uuid)
         return MapImage(location, width, height)
+    }
+
+    /** The Go to ring's picture: a dark edge, then the rainbow ([PinDrawing.rainbow]), see-through inside. Painted again each tick, so it flows. */
+    private val ring: DynamicTexture by lazy {
+        DynamicTexture({ "skysmapexposer go to ring" }, NativeImage(RING, RING, true)).also {
+            Minecraft.getInstance().textureManager.register(RING_ID, it)
+        }
+    }
+
+    private val ringTexture: Identifier get() = ring.let { RING_ID }
+
+    private fun paintRing() {
+        val image = ring.pixels
+        val last = RING - 1f
+        for (y in 0 until RING) for (x in 0 until RING) {
+            val edge = minOf(x, y, RING - 1 - x, RING - 1 - y)
+            // Clockwise from the top-left corner, a quarter of the way round the colours a side, as on Xaero's map.
+            val around = when (edge) {
+                y -> x / last
+                RING - 1 - x -> 1 + y / last
+                RING - 1 - y -> 2 + (last - x) / last
+                else -> 3 + (last - y) / last
+            } / 4f
+            image.setPixel(x, y, if (edge == 0) 0xFF000000.toInt() else if (edge < RING_EDGE) PinDrawing.rainbow(around) else 0)
+        }
+        ring.upload()
     }
 
     /** A square with a dark edge, tinted [colour]: what Xaero's map draws for a pin with no picture. */
@@ -351,6 +371,11 @@ internal object JourneyMapPins {
     private val BOTH = arrayOf(Context.UI.Fullscreen, Context.UI.Minimap)
 
     private const val DOT = 8
+    /** The Go to ring's picture, pixels a side, and its edge and colour band together, so its hole is [RING] - 2 × [RING_EDGE]. */
+    private const val RING = 22
+    private const val RING_EDGE = 3
+    private const val RING_KIND = "ring|"
+    private val RING_ID: Identifier = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_go_to_ring")
     private const val MARKER_SIZE = 16.0
     private const val HEAD_SIZE = 16.0
     /** Moved less than this since the last tick (blocks): not drawn again. */

@@ -26,8 +26,6 @@ object LockedPlayers {
     fun count(): Int = locks.size
 
     /** Locks or unlocks [player], and says which on the action bar. */
-    fun toggle(player: Markers.Player): Boolean = set(player, !isLocked(player.uuid))
-
     fun set(player: Markers.Player, on: Boolean): Boolean {
         locks.set(player.uuid, on)
         Ui.say(

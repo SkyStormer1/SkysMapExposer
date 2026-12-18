@@ -8,6 +8,13 @@ import java.util.UUID
 /** What every map shows as pins: BlueMap's markers and players, and pings, by the settings. */
 object MapPins {
 
+    /**
+     * The player the last Go to was for ([com.skystormer.skysmapexposer.MapAdapter.goTo]). Their head on
+     * the full-screen map has a moving rainbow outline ([PinDrawing.rainbow]) until you leave the map,
+     * so they stand out from everyone around them.
+     */
+    var goneTo: UUID? = null
+
     /** BlueMap's outlines for [dimension], if they are shown; null if none. */
     fun outlinesFor(dimension: String?): List<Markers.Outline>? {
         if (dimension == null || !Config.showOutlines) return null
@@ -72,6 +79,7 @@ object MapPins {
 
     fun forget() {
         byDimension.clear()
+        goneTo = null
         PlayerMotion.forget()
     }
 }

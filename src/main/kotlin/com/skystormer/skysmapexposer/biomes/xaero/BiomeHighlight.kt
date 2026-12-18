@@ -218,6 +218,20 @@ object BiomeHighlight {
     }
 
     /**
+     * The biome Xaero's world map shows at block ([x], [z]), for its right-click menu: Xaero's own
+     * where it has the region in memory, else the guess the tint uses; null where there is neither.
+     */
+    fun biomeAt(x: Int, z: Int): ResourceKey<Biome>? = try {
+        val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor
+        val texture = processor?.getLeveledRegion(processor.currentCaveLayer, x shr 9, z shr 9, 0)?.takeIf { it.hasTextures() }
+            ?.getTexture((x shr 6) and 7, (z shr 6) and 7)
+        texture?.getBiome(x and (SIDE - 1), z and (SIDE - 1)) ?: processor?.let(::guessesFor)?.at(x, z)
+    } catch (e: RuntimeException) {
+        // Xaero's threads may be rebuilding it.
+        null
+    }
+
+    /**
      * Remembered squares: one map per level of the world map, since each level has its own
      * squares, and one more for the minimap, which reads the finest level at its own zoom.
      */

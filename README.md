@@ -616,7 +616,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `skipped` | Lists the regions the last download, clear or import left out, and why |
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
-| `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
+| `biome <name>` · `biome clear` | Highlights a biome on the map, or clears the highlight |
 
 ## Limits
 

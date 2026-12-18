@@ -13,15 +13,14 @@ import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
-import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -31,11 +30,9 @@ import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.core.registries.Registries
 import java.util.UUID
 
 /**
@@ -196,39 +193,8 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapEdits.startClear(target, rule, regions)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
-        root.then(biomeCommand())
         // The same as Xaero's: the chunks between two block positions, from the map shown.
-        root.then(SharedTerrain.command { area, confirmed ->
-            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.edit.not_in_world"))
-        })
-    }
-
-    /**
-     * `biome` lists the biomes highlighted, `biome <name or id>` highlights one or stops, `biome clear`
-     * stops them all; on Xaero's map the map bar does this, and JourneyMap's right-click menu offers
-     * the biome under the click.
-     */
-    private fun biomeCommand(): LiteralArgumentBuilder<FabricClientCommandSource> {
-        fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
-        return ClientCommands.literal("biome")
-            .executes {
-                Ui.reply(it, if (!BiomePicks.any) Ui.text("skysmapexposer.map.no_biomes_are_highlighted") else BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { key -> BiomePicks.nameOf(key) })
-            }
-            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
-            .then(ClientCommands.argument("biome", StringArgumentType.greedyString())
-                .suggests { _, builder ->
-                    val typed = builder.remaining.lowercase()
-                    biomes().map { it.identifier().toString() }.filter { it.contains(typed) }.sorted().forEach(builder::suggest)
-                    builder.buildFuture()
-                }
-                .executes {
-                    val typed = StringArgumentType.getString(it, "biome").trim()
-                    val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
-                        ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
-                        ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
-                    BiomePicks.toggle(biome)
-                    Ui.reply(it, Ui.text(if (BiomePicks.isPicked(biome)) "skysmapexposer.map.highlighting" else "skysmapexposer.map.no_longer_highlighting", BiomePicks.nameOf(biome)))
-                })
+        root.then(SharedTerrain.command(::saveTerrain))
     }
 
     override fun status(say: (String) -> Unit) {
@@ -249,8 +215,10 @@ object JourneyMapAdapter : MapAdapter {
     /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
     fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
-        JourneyMapMenus.goTo(dimension, x, z, from)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean {
+        MapPins.goneTo = player
+        return JourneyMapMenus.goTo(dimension, x, z, from)
+    }
 
     override fun fullMapOpen(screen: Screen?): Boolean = screen is journeymap.client.ui.fullscreen.Fullscreen
 
@@ -285,6 +253,16 @@ object JourneyMapAdapter : MapAdapter {
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
         api?.let { JourneyMapWaypoints.temporaryAt(it, dimension, name, x, y, z) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
 
+    override fun waypointsUnavailable(): String? = if (api != null) null else Ui.text("skysmapexposer.map.plugin_not_started")
+
+    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String =
+        api?.let { JourneyMapWaypoints.save(it, pin, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
+
+    override fun setCounterpart(x: Int, z: Int, dimension: String): String =
+        api?.let { JourneyMapWaypoints.counterpart(it, x, z, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
+
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer =
+        shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.edit.not_in_world"))
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L
 

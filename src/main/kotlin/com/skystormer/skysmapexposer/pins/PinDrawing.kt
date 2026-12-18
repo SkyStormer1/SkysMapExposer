@@ -10,7 +10,9 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.resources.Identifier
+import net.minecraft.util.Util
 import org.joml.Matrix4f
+import java.awt.Color
 
 /** Quads for pin pictures, shared by the world map and minimap renderers. */
 object PinDrawing {
@@ -36,6 +38,19 @@ object PinDrawing {
 
     const val BEAM_STEPS = 8
     const val BEAM_HALF = 3
+
+    /**
+     * The colour [around] (0 to 1) the way round a Go to outline ([MapPins.goneTo]): the rainbow,
+     * drifting with time so the ring looks like it is flowing.
+     */
+    fun rainbow(around: Float): Int {
+        val shift = (Util.getMillis() % WAVE_MILLIS) / WAVE_MILLIS.toFloat()
+        return Color.HSBtoRGB((around - shift + 1f) % 1f, OUTLINE_SATURATION, 1f)
+    }
+
+    /** How long the rainbow takes to go once round the outline. */
+    private const val WAVE_MILLIS = 1500L
+    private const val OUTLINE_SATURATION = 0.8f
 
     /** Draws [icon] centred on the pose's origin, [size] units along its longer side. */
     fun quad(buffer: BufferBuilder, matrix: Matrix4f, icon: Icon, size: Float) {
