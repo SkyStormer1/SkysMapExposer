@@ -6,15 +6,19 @@ import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** A download, clear or terrain file ends and goes the same way on Xaero's map and JourneyMap: one line, counted the same. */
 class RegionJobEndTest {
 
     private val nothing = "BlueMap had nothing new there: your map already matches it"
 
-    private fun end(changed: ChunkCount, regions: Int, clears: Boolean = false, cancelled: Boolean = false, error: String? = null) =
-        RegionJob.endLine("Download from BlueMap", "4.2s", changed, regions, clears, cancelled, error, nothing)
+    private fun end(changed: ChunkCount, regions: Int, clears: Boolean = false, cancelled: Boolean = false, error: String? = null, skipped: Int = 0) =
+        RegionJob.endLine("Download from BlueMap", "4.2s", changed, regions, clears, cancelled, error, nothing, skipped)
 
     @Test
     fun `a download that changed something counts chunks and regions`() {
@@ -36,6 +40,30 @@ class RegionJobEndTest {
     fun `nothing changed says so, unless it was stopped`() {
         assertEquals(nothing, end(ChunkCount(), 0))
         assertEquals("Download from BlueMap: stopped after 4.2s. 0 chunks in 0 regions (0 new, 0 updated)", end(ChunkCount(), 0, cancelled = true))
+    }
+
+    @Test
+    fun `nothing changed with regions skipped does not say the map already matches`() {
+        // The skipped regions are listed under it: they were not matched, only left out.
+        assertEquals("Download from BlueMap: done in 4.2s. 0 chunks in 0 regions (0 new, 0 updated)", end(ChunkCount(), 0, skipped = 12))
+    }
+
+    @Test
+    fun `Undo only for a batch something was copied into, the same on both maps`(@TempDir root: Path) {
+        val batch = Files.createDirectories(root.resolve("2026-12-18_10-00-00-Overworld"))
+        Files.writeString(batch.resolve("backup.json"), "{}")
+        Files.writeString(batch.resolve("journeymap-cache.txt"), "")
+        // JourneyMap makes its batch up front: one that holds no copy changed nothing, and is deleted.
+        assertNull(RegionJob.undoable(root, batch.fileName.toString()))
+        // Xaero's has no name until its first copy; neither has a job that never started writing.
+        assertNull(RegionJob.undoable(root, null))
+        assertNull(RegionJob.undoable(root, "gone"))
+        Files.writeString(batch.resolve("0,-1.png"), "")
+        assertEquals(batch.fileName.toString(), RegionJob.undoable(root, batch.fileName.toString()))
+        // A region that had no file is a copy too: putting it back removes what was written.
+        val absent = Files.createDirectories(root.resolve("2026-12-18_10-00-01-Nether"))
+        Files.writeString(absent.resolve("3_4.zip.absent"), "")
+        assertEquals(absent.fileName.toString(), RegionJob.undoable(root, absent.fileName.toString()))
     }
 
     @Test

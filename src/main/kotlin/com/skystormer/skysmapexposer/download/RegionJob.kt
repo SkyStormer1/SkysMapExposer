@@ -349,7 +349,7 @@ open class RegionJob<T>(
         endLine = why
         endedAt = System.currentTimeMillis()
         Log.warn("{}: {}", title, why)
-        announce(why, false)
+        announce(why)
     }
 
     /**
@@ -362,23 +362,24 @@ open class RegionJob<T>(
         endedAt = System.currentTimeMillis()
         measureWrites()
         failed = error != null
-        val line = endLine(title, took(), changed, regionsChanged, kind.clears, cancelled, error, kind.nothing) + downloadQualityNote
+        val line = endLine(title, took(), changed, regionsChanged, kind.clears, cancelled, error, kind.nothing, skipped.size) + downloadQualityNote
         endLine = line
         Log.info(
             "{} {} in {}: {} chunks new, {} updated, {} cleared, in {} regions; {} regions skipped{}{}{}",
             title, if (cancelled || error != null) "stopped" else "finished", took(), changed.new, changed.updated, changed.cleared, regionsChanged,
             skipped.size, if (skipped.size > 0) ": " + skipped.all().joinToString("; ") else "", details, fetchNote(),
         )
-        announce(line, changed.any || error != null)
+        announce(line)
     }
 
     /**
      * One line in chat, where it stays to be read after a map screen closes, with what was skipped
-     * and, when it changed anything, [Undo]. Nothing more for a job turned down at its question.
+     * and, when anything was copied aside before being changed ([undoable]), [Undo]. Nothing more
+     * for a job turned down at its question.
      */
-    private fun announce(line: String, changedAny: Boolean) {
+    private fun announce(line: String) {
         if (declined) return
-        val batch = if (changedAny) Backups.batchName(label) else null
+        val batch = undoable(Backups.backupRoot(), Backups.batchName(label))
         batch?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it) }
         Ui.tell(chatLine(line, batch?.let { BackupCommands.undoButton() }))
     }
@@ -476,6 +477,8 @@ open class RegionJob<T>(
     }
 
     private var progressTicks = 0
+    /** What [tick] last said above the hotbar. */
+    private var saidAbove: String? = null
 
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */
     fun took(): String {
@@ -551,11 +554,27 @@ open class RegionJob<T>(
         /** Stops the job under way after its region; false if there is none. */
         fun cancelRunning(): Boolean = running?.cancel() != null
 
-        /** Each client tick: away from the map, the job under way says how it goes above the hotbar every 2 s, whatever it is doing. */
+        /**
+         * Each client tick: away from the map, the job under way says how it goes above the hotbar
+         * every 2 s; what it waits for (a download paused while Xaero's map shows another dimension)
+         * only once, not again and again for as long as it waits. The map's status line has it all along.
+         */
         fun tick() {
             val job = running ?: return
-            if (++job.progressTicks % 40 == 0 && Config.progressLines) job.status()?.let(Ui::progress)
+            if (++job.progressTicks % 40 != 0 || !Config.progressLines) return
+            val line = job.status() ?: return
+            if (line == job.waitingFor && line == job.saidAbove) return
+            job.saidAbove = line
+            Ui.progress(line)
         }
+
+        /**
+         * Batch [name] of [root], to undo a job with, if anything was copied into it: a region is only
+         * ever changed once its copy is made, so a batch with none ([Backups.hasCopies]) means nothing
+         * was changed, and is no undo (on JourneyMap it is deleted at the end). The same on every map.
+         */
+        internal fun undoable(root: Path?, name: String?): String? =
+            name?.takeIf { root != null && Backups.hasCopies(root.resolve(it)) }
 
         /** "Download from BlueMap: region 3 of 10 (512 chunks so far)", or that it is still finding its regions. */
         internal fun progressLine(title: String, finding: Boolean, at: Int, total: Int, changed: ChunkCount): String =
@@ -564,10 +583,12 @@ open class RegionJob<T>(
 
         /**
          * A job's end line, the same on every map: done or stopped, how long it took and what it
-         * changed in chunks and regions; or [nothing] when it changed nothing; or [error] and what
-         * was written before it.
+         * changed in chunks and regions; or [nothing] when it changed nothing and [skipped] no region
+         * (one skipped is not one that already matched); or [error] and what was written before it.
          */
-        internal fun endLine(title: String, took: String, changed: ChunkCount, regions: Int, clears: Boolean, cancelled: Boolean, error: String?, nothing: String): String {
+        internal fun endLine(
+            title: String, took: String, changed: ChunkCount, regions: Int, clears: Boolean, cancelled: Boolean, error: String?, nothing: String, skipped: Int = 0,
+        ): String {
             val counted = if (clears || changed.cleared > 0) {
                 Ui.text("skysmapexposer.download.chunks_cleared", Ui.plural("skysmapexposer.download.chunks", changed.cleared), Ui.plural("skysmapexposer.download.regions", regions))
             } else {
@@ -576,7 +597,7 @@ open class RegionJob<T>(
             return when {
                 error != null -> Ui.text("skysmapexposer.download.written_before_stopped", error, counted)
                 cancelled -> Ui.text("skysmapexposer.download.stopped_after", title, took, counted)
-                !changed.any -> nothing
+                !changed.any && skipped == 0 -> nothing
                 else -> Ui.text("skysmapexposer.download.done_in", title, took, counted)
             }
         }

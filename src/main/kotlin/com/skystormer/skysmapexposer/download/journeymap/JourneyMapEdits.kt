@@ -82,8 +82,12 @@ internal object JourneyMapEdits {
         val before: IntArray? = null, val native: IntArray? = null,
     )
 
-    private class Job(kind: RegionJob.Kind, session: Session?, dimension: String, val folder: Path, val backups: Path) :
+    private class Job(kind: RegionJob.Kind, session: Session?, dimension: String, val folder: Path) :
         RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
+        /** Its batch of copies, named by its [label] as its [Undo] is. */
+        lateinit var backups: Path
+        /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
+        var crashed = false
         /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
         var cache: JourneyMapCacheWrites.Batch? = null
         /** Edits for regions JourneyMap held when their turn came, by region, and since when. */
@@ -409,10 +413,9 @@ internal object JourneyMapEdits {
         Minecraft.getInstance().player ?: return null
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
-        val label = Backups.label(Ui.dimensionName(dimension) ?: dimension, MapLayers.SURFACE)
-        val backups = Backups.batchFolder(label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server())) ?: return null
-        val started = Job(kind, session, dimension, folder, backups)
-        if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(backups))
+        val started = Job(kind, session, dimension, folder)
+        started.backups = Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server())) ?: return null
+        if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(started.backups))
         job = started.also { RegionJob.last = it }
         return started
     }
@@ -447,30 +450,54 @@ internal object JourneyMapEdits {
      */
     fun tick() {
         val running = job ?: return
+        if (running.crashed) return drain(running)
         TickGuard.run(running.title, { why ->
             running.error = why
+            running.crashed = true
             running.cancel()
-            finish(running)
         }) { tick(running) }
+    }
+
+    /**
+     * Stopped by an error: nothing more is handed over, nor told to JourneyMap (its internals may be
+     * what failed), but the job only ends once the writer is done, so nothing else writes alongside
+     * it. What the writer still finishes is in the files, backed up, and counted.
+     */
+    private fun drain(running: Job) {
+        running.ready.clear()
+        running.waiting.clear()
+        // Looked at first: a result is added before the count drops, so none is left behind.
+        val idle = running.writing.get() == 0
+        while (true) {
+            val done = running.written.poll() ?: break
+            done.failed?.let { running.skipped.add(done.edit.regionX, done.edit.regionZ, it) }
+            // A region JourneyMap held is only changed by handing it to JourneyMap, which is not done now.
+            if (done.before == null) running.counted(done.changed)
+        }
+        if (idle) finish(running)
     }
 
     private fun tick(running: Job) {
         while (true) afterWrite(running, running.written.poll() ?: break)
-        if (running.writing.get() < MAX_WRITING) running.ready.poll()?.let { change(running, it) }
         val now = System.currentTimeMillis()
         if (running.cancelled) {
-            for ((edit, _) in running.waiting.values) running.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
+            // It stops after what the writer has, as Xaero's map stops after the region it is on:
+            // regions handed over but not begun, and those waiting for JourneyMap, are let go.
+            running.ready.clear()
             running.waiting.clear()
-        } else if (running.waiting.isNotEmpty() && now - running.retriedAt > RETRY_MS) {
-            running.retriedAt = now
-            for ((at, waited) in running.waiting.entries.toList()) {
-                val (edit, since) = waited
-                if (!JourneyMapFiles.held(running.folder.parent, edit.regionX, edit.regionZ)) {
-                    running.waiting.remove(at)
-                    write(running, edit)
-                } else if (now - since > WAIT_MS) {
-                    running.waiting.remove(at)
-                    running.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
+        } else {
+            if (running.writing.get() < MAX_WRITING) running.ready.poll()?.let { change(running, it) }
+            if (running.waiting.isNotEmpty() && now - running.retriedAt > RETRY_MS) {
+                running.retriedAt = now
+                for ((at, waited) in running.waiting.entries.toList()) {
+                    val (edit, since) = waited
+                    if (!JourneyMapFiles.held(running.folder.parent, edit.regionX, edit.regionZ)) {
+                        running.waiting.remove(at)
+                        write(running, edit)
+                    } else if (now - since > WAIT_MS) {
+                        running.waiting.remove(at)
+                        running.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
+                    }
                 }
             }
         }
