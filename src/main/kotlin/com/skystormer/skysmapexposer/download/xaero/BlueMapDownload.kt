@@ -6,7 +6,6 @@ import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.Backups
-import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.bluemap.BlueMap
@@ -284,6 +283,7 @@ object BlueMapDownload {
                 job.phase = Phase.CANCELLED
                 job.message = Ui.text("skysmapexposer.download.download_from_bluemap_cancelled")
                 job.endedAt = System.currentTimeMillis()
+                job.announceEnd(job.message, job.label, ".zip", changed = false)
             }
         },
     ) {
@@ -324,6 +324,8 @@ object BlueMapDownload {
         job.message = why
         job.endedAt = System.currentTimeMillis()
         Log.warn("Download: {}", why)
+        // In chat as on JourneyMap, not only on the map's line, which nobody sees with the map closed.
+        job.announceEnd(why, job.label, ".zip", changed = false)
     }
 
     // ---- the client thread ----
@@ -549,16 +551,8 @@ object BlueMapDownload {
             t.cleared, skipped, if (skipped > 0) ": " + job.skipped.all().joinToString("; ") else "",
             job.fetchNote(),
         )
-        val batch = Backups.batchName(job.label)?.takeIf { chunks > 0 || t.cleared > 0 || job.error != null }
-        batch?.let { BackupCommands.changed(".zip", job.title.replaceFirstChar(Char::lowercase), it) }
-        Ui.say(job.message)
-        // The action bar is gone in seconds: what was skipped, and the copies to undo it with, go to chat.
         // A clear offers its own [Undo] in its summary.
-        val restore = batch?.takeIf { job.summary == null || job.error != null }
-        if (skipped > 0 || restore != null || job.error != null) {
-            val button = restore?.let { BackupCommands.undoButton() }
-            Minecraft.getInstance().player?.sendSystemMessage(job.endLine(if (job.error != null) job.message else head, button))
-        }
+        job.announceEnd(job.message, job.label, ".zip", chunks > 0 || t.cleared > 0 || job.error != null, undo = job.summary == null || job.error != null)
     }
 
     private const val TILE_CHUNKS = 64

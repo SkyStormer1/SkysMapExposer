@@ -165,9 +165,9 @@ internal object JourneyMapMenus {
             // whole map. JourneyMap's menu has no tooltips, so the entry says which.
             val picked = JourneyMapSelection.area
             if (dimension != null && JourneyMapTerrainSave.busy) {
-                item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.say(if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.menu.stopping_terrain_file_save") else Ui.text("skysmapexposer.menu.no_terrain_file_being")) }
+                item(menu, "save", Ui.text("skysmapexposer.menu.stop_saving")) { Ui.tell(if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.menu.stopping_terrain_file_save") else Ui.text("skysmapexposer.menu.no_terrain_file_being")) }
             } else if (dimension != null) {
-                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { SharedTerrain.confirmSave(map.screen, Ui::say) { confirmed -> JourneyMapTerrainSave.save(dimension, picked, confirmed) } }
+                item(menu, "save", if (picked != null) Ui.text("skysmapexposer.menu.save_terrain_file_area") else Ui.text("skysmapexposer.menu.save_terrain_file_whole")) { SharedTerrain.confirmSave(map.screen, Ui::tell) { confirmed -> JourneyMapTerrainSave.save(dimension, picked, confirmed) } }
             }
             val other = dimension?.let(WaypointRules::counterpartName)
             if (other != null) {
@@ -285,7 +285,7 @@ internal object JourneyMapMenus {
     /** "Clear old season…", "Clear past border…": closes the map and says in chat what would go, with the button to clear it. */
     private fun offerClear(kind: com.skystormer.skysmapexposer.overlay.ClearRules.Kind) {
         Ui.open(null)
-        Minecraft.getInstance().player?.sendSystemMessage(JourneyMapEdits.clearPreview(kind, null))
+        Ui.tell(JourneyMapEdits.clearPreview(kind, null))
     }
 
     /**

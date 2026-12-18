@@ -96,7 +96,7 @@ object MapMenus {
         )
         return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
-            Minecraft.getInstance().player?.sendSystemMessage(MapClear.preview(kind))
+            Ui.tell(MapClear.preview(kind))
         }.also { it.setActive(!busy) }
     }
 

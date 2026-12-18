@@ -56,7 +56,7 @@ object MapClear {
             else {
                 val batch = com.skystormer.skysmapexposer.backups.Backups.batchName(label)
                 // The action bar is gone in seconds, and the batch name is needed to undo this.
-                Minecraft.getInstance().player?.sendSystemMessage(
+                Ui.tell(
                     Component.translatable("skysmapexposer.edit.cleared_chunks", tally.cleared, rule.what).let { message ->
                         if (batch == null) message
                         else message.append(com.skystormer.skysmapexposer.backups.BackupCommands.undoButton())

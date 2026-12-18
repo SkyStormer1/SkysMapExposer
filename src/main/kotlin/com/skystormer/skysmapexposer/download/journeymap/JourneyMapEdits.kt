@@ -2,13 +2,13 @@ package com.skystormer.skysmapexposer.download.journeymap
 
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
+import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.overlay.journeymap.RegionPicture
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.backups.Backups
-import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.BlockGuesser
@@ -126,10 +126,10 @@ internal object JourneyMapEdits {
 
     // ---- download ----
 
-    /** Downloads BlueMap into the dimension you are in; [area] (chunks, inclusive) for those chunks only. What to tell you. */
+    /** Downloads BlueMap into the dimension JourneyMap's map shows ([shown]); [area] (chunks, inclusive) for those chunks only. What to tell you. */
     fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String {
         val session = Session.current ?: return Ui.text("skysmapexposer.edit.no_bluemap_set_up")
-        val dimension = here() ?: return Ui.text("skysmapexposer.edit.not_in_world")
+        val dimension = shown() ?: return Ui.text("skysmapexposer.edit.not_in_world")
         val mapId = session.server.markersFor(dimension)
             ?: return Ui.text("skysmapexposer.edit.no_bluemap_map_set", Ui.dimensionName(dimension))
         // The day map is the surface; in the Nether only a map of the roof belongs in it.
@@ -400,9 +400,9 @@ internal object JourneyMapEdits {
         return Ui.text("skysmapexposer.edit.clearing_from_journeymaps_map", rule.what)
     }
 
-    /** The dimension you are in, what [kind] takes off its map, and the regions that may hold any; or why not. */
+    /** The dimension JourneyMap's map shows ([shown]), what [kind] takes off its map, and the regions that may hold any; or why not. */
     private fun clearPlan(kind: ClearRules.Kind, box: MapBorder.Box?): Pair<Triple<String, ClearRules.Rule, List<Pair<Int, Int>>>?, String?> {
-        val dimension = here() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
+        val dimension = shown() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val name = Ui.dimensionName(dimension) ?: dimension
         val (rule, why) = ClearRules.of(kind, box, dimension, name) { JourneyMapFiles.age(dimension, folder) }
@@ -679,17 +679,18 @@ internal object JourneyMapEdits {
             ?: Ui.text("skysmapexposer.edit.region_changed", job.title, if (job.cancelled) Ui.text("skysmapexposer.edit.word_stopped") else Ui.text("skysmapexposer.edit.word_done"), job.changed, leftNote)
         Log.info("{} {} in {}: {} regions changed, {} skipped{}", job.title, if (job.cancelled || job.error != null) "stopped" else "finished", job.took(), job.changed, job.skipped.size,
             job.fetchNote())
-        val batch = if (job.changed > 0) Backups.batchName(job.label) else null
-        batch?.let { BackupCommands.changed(".png", job.title.replaceFirstChar(Char::lowercase), it) }
-        val restore = batch?.let { BackupCommands.undoButton() }
-        Minecraft.getInstance().player?.sendSystemMessage(job.endLine(head + job.downloadQualityNote, restore))
+        job.announceEnd(head + job.downloadQualityNote, job.label, ".png", job.changed > 0)
     }
 
     /** This mod's folder for the server you are on, whether or not it has a BlueMap, where backups go. */
     fun serverFolder(): Path? = Session.current?.folder
         ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(Session::folderFor)
 
-    internal fun here(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()
+    /**
+     * The dimension JourneyMap's map shows ([JourneyMapDimension.chosen]), else the one you are in:
+     * what a download, clear or copy works on, as on Xaero's map, which works on the map it shows.
+     */
+    internal fun shown(): String? = Minecraft.getInstance().level?.let { (JourneyMapDimension.chosen ?: it.dimension()).identifier().toString() }
 
     private const val CHUNKS = JourneyMapFiles.REGION / 16
     private val UNREADABLE get() = Ui.text("skysmapexposer.edit.unreadable")

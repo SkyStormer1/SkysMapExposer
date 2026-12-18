@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -252,7 +254,7 @@ open class RegionJob<T>(
             .append(ChatButton.of(Ui.text("skysmapexposer.download.go_button"), "/mapexposer download go $questionId", Ui.text("skysmapexposer.download.go_tip")))
             .append("  ")
             .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", Ui.text("skysmapexposer.download.cancel_tip")))
-        Minecraft.getInstance().execute { Minecraft.getInstance().player?.sendSystemMessage(message) }
+        Ui.tell(message)
         question = Ui.text("skysmapexposer.download.waiting_for_answer", title)
         asking = this
         try {
@@ -265,7 +267,26 @@ open class RegionJob<T>(
             question = null
             if (asking === this) asking = null
         }
-        return if (cancelled) Ui.text("skysmapexposer.download.download_from_bluemap_cancelled") else null
+        if (!cancelled) return null
+        declined = true
+        return Ui.text("skysmapexposer.download.download_from_bluemap_cancelled")
+    }
+
+    /** Turned down at its question, before anything was written: the answer to [Cancel] has said so already. */
+    @Volatile
+    var declined = false
+        private set
+
+    /**
+     * The end of a job, the same on every map: one line in chat, where it stays to be read after a
+     * map screen closes, with what was skipped and, when it changed anything, [Undo] ([undo] false
+     * for a line that offers its own; [label] names its copies). Nothing more for a job turned down at its question.
+     */
+    fun announceEnd(head: String, label: String, extension: String, changed: Boolean, undo: Boolean = true) {
+        if (declined) return
+        val batch = if (changed) Backups.batchName(label) else null
+        batch?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it) }
+        Ui.tell(endLine(head, batch?.takeIf { undo }?.let { BackupCommands.undoButton() }))
     }
 
     /**
@@ -358,7 +379,7 @@ open class RegionJob<T>(
 
     /** Client thread, each tick the job works: away from the map (no screen open), the action bar says [line] every 2 s. */
     fun sayProgress(line: String) {
-        if (++progressTicks % 40 == 0 && Config.progressLines && Minecraft.getInstance().gui.screen() == null) Ui.say(line)
+        if (++progressTicks % 40 == 0 && Config.progressLines) Ui.progress(line)
     }
 
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */
@@ -373,7 +394,7 @@ open class RegionJob<T>(
     }
 
     /** The end message for chat: [head], the regions skipped and a button to list them all, then [button]. */
-    fun endLine(head: String, button: Component?): Component {
+    private fun endLine(head: String, button: Component?): Component {
         val line = Component.literal(head).append("  ")
         val count = skipped.size
         if (count > 0) {

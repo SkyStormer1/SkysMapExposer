@@ -21,9 +21,9 @@ import java.time.LocalDateTime
  */
 object JourneyMapBackups {
 
-    /** The map you are in, where a copy that does not say where it came from goes. */
+    /** The map JourneyMap shows ([JourneyMapEdits.shown]), where a copy that does not say where it came from goes. */
     fun backupTarget(): Backups.Target? {
-        val dimension = JourneyMapEdits.here() ?: return null
+        val dimension = JourneyMapEdits.shown() ?: return null
         return Backups.Target(dimension, MapLayers.SURFACE, JourneyMapFiles.dayFolder(dimension) ?: return null)
     }
 

@@ -13,7 +13,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
-import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 
 /**
@@ -47,7 +46,7 @@ object DownloadOffer {
             .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "/mapexposer download unexplored", everythingTip("skysmapexposer.chat.download_unexplored_tip")))
             .append(" ")
             .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "/mapexposer download all", everythingTip("skysmapexposer.chat.everywhere_bluemap_has_map")))
-        Minecraft.getInstance().player?.sendSystemMessage(message)
+        Ui.tell(message)
     }
 
     private fun everythingTip(key: String): String {

@@ -25,7 +25,6 @@ import java.nio.file.Path
 import java.time.format.DateTimeFormatter
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
-import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 
 /**
@@ -42,7 +41,7 @@ object BackupCommands {
         root
             .then(ClientCommands.literal("backup").executes { context ->
                 val adapter = MapMods.adapter ?: return@executes Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
-                val now = adapter.backUpWholeMap { done -> Minecraft.getInstance().player?.sendSystemMessage(Component.literal(done)) }
+                val now = adapter.backUpWholeMap { done -> Ui.tell(Component.literal(done)) }
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
             })
             .then(ClientCommands.literal("backups").executes(::list))

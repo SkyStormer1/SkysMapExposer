@@ -92,7 +92,7 @@ object TerrainFiles {
     fun tell(message: String) {
         notice = message
         noticeUntil = System.currentTimeMillis() + NOTICE_MILLIS
-        Ui.say(message)
+        Ui.tell(message)
     }
 
     /** The line on the world map: how a save is going, else what was last said about one, for a while. */
@@ -150,7 +150,7 @@ object TerrainFiles {
             Log.error("Could not save terrain to ${current.part}", e)
             return fail(current, Ui.text("skysmapexposer.edit.could_not_write_file", e.message ?: e.javaClass.simpleName))
         }
-        if (current.ticks % 40 == 0) Ui.say(Ui.text("skysmapexposer.edit.saving_terrain", current.reader.progress))
+        if (current.ticks % 40 == 0) Ui.progress(Ui.text("skysmapexposer.edit.saving_terrain", current.reader.progress))
         if (System.nanoTime() - framedAt > FRAMES_GONE) advance(current, TICK_BUDGET)
     }
 
@@ -218,7 +218,7 @@ object TerrainFiles {
         noticeUntil = System.currentTimeMillis() + NOTICE_MILLIS
         Log.info("Saved the terrain of {} chunks ({} regions, {} bytes, {} old-season chunks left out) to {}", chunks, current.regions.get(), size, old, current.file)
         val skippedNote = if (skipped > 0) Ui.text("skysmapexposer.edit.regions_xaero_did_not", skipped) else ""
-        Minecraft.getInstance().player?.sendSystemMessage(SharedTerrain.savedMessage(chunks, current.file, size, old, skippedNote))
+        Ui.tell(SharedTerrain.savedMessage(chunks, current.file, size, old, skippedNote))
     }
 
     // ---- adding ----
@@ -236,7 +236,7 @@ object TerrainFiles {
         if (!confirmed && shown != null && shown.dimensionId == file.dimensionId && shown.layer != file.layer) {
             val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
             val command = "/mapexposer shared $id ${if (unexploredOnly) "blank" else "all"} confirm"
-            Minecraft.getInstance().player?.sendSystemMessage(
+            Ui.tell(
                 Component.translatable("skysmapexposer.edit.layer_mismatch", SharedTerrain.layerName(file.layer), name, SharedTerrain.layerName(shown.layer), SharedTerrain.layerName(file.layer))
                     .append(ChatButton.of(Ui.text("skysmapexposer.edit.add_anyway"), command, Ui.text("skysmapexposer.edit.adds", SharedTerrain.layerName(file.layer))))
             )

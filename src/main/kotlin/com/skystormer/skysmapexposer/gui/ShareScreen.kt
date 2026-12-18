@@ -103,7 +103,7 @@ class ShareScreen(
 
     private fun done(said: String) {
         Ui.open(after)
-        Ui.say(said)
+        Ui.tell(said)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {

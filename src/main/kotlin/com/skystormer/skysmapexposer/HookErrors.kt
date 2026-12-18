@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer
 
-import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 
 /**
@@ -34,7 +33,7 @@ object HookErrors {
     fun failed(feature: String, e: Throwable) {
         if (!off.add(feature)) return
         Log.error("The $feature hit an error and is off until you rejoin", e)
-        Minecraft.getInstance().player?.sendSystemMessage(
+        Ui.tell(
             Component.translatable("skysmapexposer.chat.hook_error", label(feature))
         )
     }

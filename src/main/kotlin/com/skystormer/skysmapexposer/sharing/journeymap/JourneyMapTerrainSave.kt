@@ -78,7 +78,7 @@ internal object JourneyMapTerrainSave {
             } finally {
                 saving = false
             }
-            Minecraft.getInstance().execute { Minecraft.getInstance().player?.sendSystemMessage(message) }
+            Ui.tell(message)
         }
         return SharedTerrain.Answer(Ui.text("skysmapexposer.jm.saving_terrain_chunks_file", area.width, area.height))
     }

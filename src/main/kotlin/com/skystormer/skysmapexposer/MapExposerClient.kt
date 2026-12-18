@@ -173,11 +173,11 @@ object MapExposerClient : ClientModInitializer {
             if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
         }
         client.player?.let { player ->
-            Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
+            Config.takeLoadProblem()?.let { Ui.tell(Component.literal("§e$it")) }
             UpdateChecker.notifyPlayer(player)
             if (!noMapSaid && !MapMods.any) {
                 noMapSaid = true
-                player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
+                Ui.tell(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
             }
         }
         MapMods.adapter?.tick(client, Session.current)

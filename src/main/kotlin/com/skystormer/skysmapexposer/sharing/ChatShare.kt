@@ -192,7 +192,7 @@ object ChatShare {
     private fun stop(message: String) {
         outgoing = null
         pings.clear()
-        Ui.say(message)
+        Ui.tell(message)
         Log.info("Sharing: {}", message)
     }
 
@@ -226,7 +226,7 @@ object ChatShare {
         else return stop(Ui.text("skysmapexposer.chat.sharing_stopped_left_server", to)).also { plain.clear() }
         talked()
         plainSent++
-        if (plain.isEmpty()) Ui.say(if (to != null) Ui.plural("skysmapexposer.chat.shared_with", plainSent, to) else Ui.plural("skysmapexposer.chat.shared_in_chat", plainSent))
+        if (plain.isEmpty()) Ui.tell(if (to != null) Ui.plural("skysmapexposer.chat.shared_with", plainSent, to) else Ui.plural("skysmapexposer.chat.shared_in_chat", plainSent))
     }
 
     /** The next trust note, else the next ping. */
@@ -262,7 +262,7 @@ object ChatShare {
                 outgoing = null
                 lines.mapTo(plain) { out.to to it }
                 plainSent = 0
-                Ui.say(Ui.text("skysmapexposer.chat.has_no_skys_map", out.to))
+                Ui.tell(Ui.text("skysmapexposer.chat.has_no_skys_map", out.to))
             }
             return
         }
@@ -290,7 +290,7 @@ object ChatShare {
         out.sent++
         if (out.next < messages.size) {
             if (minecraft.gui.screen() == null || out.next % 4 == 0) {
-                Ui.say(Ui.text("skysmapexposer.chat.sharing_with_message", source.shown, out.to, out.next, messages.size))
+                Ui.progress(Ui.text("skysmapexposer.chat.sharing_with_message", source.shown, out.to, out.next, messages.size))
             }
             return
         }
@@ -314,7 +314,7 @@ object ChatShare {
         arrived = ::waypointsArrived,
         failed = { e ->
             Log.error("Could not read a batch shared in chat", e)
-            Minecraft.getInstance().player?.sendSystemMessage(Component.translatable("skysmapexposer.chat.part_unreadable"))
+            Ui.tell(Component.translatable("skysmapexposer.chat.part_unreadable"))
         },
         decode = unpacking,
         onClient = { Minecraft.getInstance().execute(it) },
@@ -385,7 +385,7 @@ object ChatShare {
         // One waypoint gets Temp waypoint too; Go to shows the first, the rest listed on the Add button's tip.
         waypoints.singleOrNull()?.let { line.append(" ").append(ChatCoords.temporaryButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
         waypoints.firstOrNull()?.let { line.append(" ").append(ChatCoords.goToButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
-        Minecraft.getInstance().player?.sendSystemMessage(line)
+        Ui.tell(line)
     }
 
     /** Adds shared waypoints [id] to yours. Returns what to tell the player. */

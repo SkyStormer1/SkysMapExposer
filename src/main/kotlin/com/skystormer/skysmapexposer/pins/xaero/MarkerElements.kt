@@ -193,7 +193,7 @@ object MarkerElements {
      * dimension the map is showing. Found by name, so that mod is never needed to build or run this one.
      */
     private fun addShape(pin: Markers.Pin) {
-        val say = { message: String -> Minecraft.getInstance().player?.sendOverlayMessage(Component.literal(message)) }
+        val say = Ui::say
         try {
             val dimension = worldMapDimension() ?: return
             val opened = Class.forName("com.skystormer.skysmapshapes.ShapesApi")
