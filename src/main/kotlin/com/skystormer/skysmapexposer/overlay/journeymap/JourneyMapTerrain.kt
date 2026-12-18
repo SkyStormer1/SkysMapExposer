@@ -68,10 +68,12 @@ import java.util.concurrent.Executors
  *    twice the room. So zooming out shows it at once, as Xaero's map has its tiles ready at every
  *    size, and zooming in shows the coarser pictures until the sharper ones are up.
  *
- * Pictures come from the tiles [TileStore] keeps on disk; nothing is cached here but the pictures on
- * screen, which stay within the texture budget ([Config.textureBudgetMb]) and are let go once off
- * screen or once you leave. Pictures of the last zoom stay up until the new ones over them are
- * ready, so zooming never blanks the map.
+ * Pictures come from the tiles [TileStore] keeps on disk. Kept here: the pictures on screen, within
+ * the texture budget ([Config.textureBudgetMb]); those kept aside or built ahead, off the map, up to
+ * half of it, the longest unwanted let go first; and, by region, what JourneyMap was showing and
+ * when you last saw each chunk ([mapped], [seen]), read again as they go out of date. All of it is
+ * let go once you leave. Pictures of the last zoom stay up until the new ones over them are ready,
+ * so zooming never blanks the map.
  */
 internal object JourneyMapTerrain {
 
@@ -107,6 +109,12 @@ internal object JourneyMapTerrain {
 
     /** Squares whose picture is being worked out. */
     private val building = HashMap<Square, Job>()
+
+    /**
+     * The pictures up on each map, by dimension: kept as they go up and come down ([unhide], [hide],
+     * [remove]), so drawing them every frame ([pictures]) never looks through every square.
+     */
+    private val shown = java.util.EnumMap<Context.UI, HashMap<String, LinkedHashSet<RegionPicture>>>(Context.UI::class.java)
 
     /** One map of JourneyMap's: a dimension's day map, or one of its cave slices. */
     private data class Folder(val dimension: String, val type: Context.MapType, val slice: Int?)
@@ -211,7 +219,7 @@ internal object JourneyMapTerrain {
             held.lastWanted = now
             if (!held.hidden) continue
             held.hidden = false
-            held.picture?.unhide()
+            held.picture?.let { unhide(square, it) }
         }
         if (fullscreen) letGoOfKept()
 
@@ -225,6 +233,13 @@ internal object JourneyMapTerrain {
         val playerRegionX = player?.let { Math.floorDiv(it.blockX, REGION) } ?: 0
         val playerRegionZ = player?.let { Math.floorDiv(it.blockZ, REGION) } ?: 0
         fun isNear(regionX: Int, regionZ: Int) = near && Math.abs(regionX - playerRegionX) <= 1 && Math.abs(regionZ - playerRegionZ) <= 1
+        // Whether any region of the square [isNear]: its regions and the three by three around you overlap.
+        fun isNearSquare(square: Square): Boolean {
+            val firstX = square.x * square.group
+            val firstZ = square.z * square.group
+            return near && firstX <= playerRegionX + 1 && firstX + square.group - 1 >= playerRegionX - 1 &&
+                firstZ <= playerRegionZ + 1 && firstZ + square.group - 1 >= playerRegionZ - 1
+        }
 
         val refresh = session.tiles.visibleRefresh(fullscreen, map) {
             layout.tilesUnder(minX, maxX) to layout.tilesUnder(minZ, maxZ)
@@ -240,9 +255,7 @@ internal object JourneyMapTerrain {
         for (square in wanted) {
             val held = squares[square]
             if (square in building) { waiting++; continue }
-            val nearYou = (square.x * group until (square.x + 1) * group).any { rx ->
-                (square.z * group until (square.z + 1) * group).any { rz -> isNear(rx, rz) }
-            }
+            val nearYou = isNearSquare(square)
             val due = held == null || held.scale != scale || held.refreshBefore != (refresh?.before ?: 0L) ||
                 held.preferBlueMap != pass.preferBlueMap ||
                 (!held.complete && now - held.checkedAt > INCOMPLETE_MS) ||
@@ -494,9 +507,29 @@ internal object JourneyMapTerrain {
     private fun keepAside(square: Square, held: State, dimension: String) {
         val picture = held.picture
         if (square.ui != Context.UI.Fullscreen || square.dimension != dimension || picture == null) return forget(square)
-        building.remove(square)
-        picture.hide()
+        // A picture being made again is cancelled: what was decided for it is forgotten too, or coming
+        // back it would look decided already and the old picture would stay up until rechecked.
+        if (building.remove(square) != null) held.fingerprint = 0L
+        hide(square, picture)
         held.hidden = true
+    }
+
+    /** Puts [square]'s [picture] on the map, and among those [pictures] draws. */
+    private fun unhide(square: Square, picture: RegionPicture) {
+        picture.unhide()
+        shown.getOrPut(square.ui) { HashMap() }.getOrPut(square.dimension) { LinkedHashSet() }.add(picture)
+    }
+
+    /** Takes [square]'s [picture] off the map, keeping its texture. */
+    private fun hide(square: Square, picture: RegionPicture) {
+        picture.hide()
+        shown[square.ui]?.get(square.dimension)?.remove(picture)
+    }
+
+    /** Takes [square]'s [picture] off the map and frees it. */
+    private fun remove(square: Square, picture: RegionPicture) {
+        picture.remove()
+        shown[square.ui]?.get(square.dimension)?.remove(picture)
     }
 
     /** Kept-aside pictures beyond half the texture budget are let go, those wanted longest ago first. */
@@ -545,6 +578,7 @@ internal object JourneyMapTerrain {
         generation++
         squares.values.forEach { it.picture?.release() }
         squares.clear()
+        shown.clear()
         building.clear()
         mapped.clear()
         seen.clear()
@@ -557,7 +591,7 @@ internal object JourneyMapTerrain {
     private fun forget(square: Square) {
         val gone = squares.remove(square) ?: return
         building.remove(square)
-        gone.picture?.remove()
+        gone.picture?.let { remove(square, it) }
     }
 
     /**
@@ -568,20 +602,21 @@ internal object JourneyMapTerrain {
      */
     private fun build(session: Session, job: Job) {
         val square = job.square
-        val wanted = TerrainPicture.wanted(job)
-        val made = Made(wanted, job.scale, job.sources.versions)
-        if (wanted.isEmpty || job.old?.matches(made) == true) {
-            Minecraft.getInstance().execute { settle(job, made, keep = !wanted.isEmpty) }
-            return
-        }
-        val image = try {
-            TerrainPicture.paint(job, wanted, session.tiles)
-        } catch (e: Exception) {
+        // Anything thrown, out of memory for the picture included, still finishes the job: one left
+        // in [building] would keep the square "filling in" and stop building ahead until you zoom.
+        try {
+            val wanted = TerrainPicture.wanted(job)
+            val made = Made(wanted, job.scale, job.sources.versions)
+            if (wanted.isEmpty || job.old?.matches(made) == true) {
+                Minecraft.getInstance().execute { settle(job, made, keep = !wanted.isEmpty) }
+                return
+            }
+            val image = TerrainPicture.paint(job, wanted, session.tiles)
+            PictureUploads.add { show(job, image, made) }
+        } catch (e: Throwable) {
             Minecraft.getInstance().execute { finish(job) }
             if (job.sources.current()) Log.warn("Could not build BlueMap's picture at {}, {} for JourneyMap: {}", square.westX, square.northZ, e.toString())
-            return
         }
-        PictureUploads.add { show(job, image, made) }
     }
 
     private fun finish(job: Job): State? {
@@ -599,7 +634,7 @@ internal object JourneyMapTerrain {
         val held = finish(job) ?: return
         held.made = made
         if (!keep) {
-            held.picture?.remove()
+            held.picture?.let { remove(job.square, it) }
             held.picture = null
         }
     }
@@ -612,8 +647,9 @@ internal object JourneyMapTerrain {
             return
         }
         val square = job.square
-        val picture = RegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = !held.hidden)
-        held.picture?.remove()
+        val picture = RegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = false)
+        if (!held.hidden) unhide(square, picture)
+        held.picture?.let { remove(square, it) }
         held.picture = picture
         held.made = made
     }
@@ -630,9 +666,8 @@ internal object JourneyMapTerrain {
             Ui.text("skysmapexposer.jm.on_the_minimap", mini) + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
     }
 
-    /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapMinimap] to draw. */
-    fun pictures(ui: Context.UI, dimension: String): List<RegionPicture> =
-        squares.mapNotNull { (square, held) -> held.picture.takeIf { square.ui == ui && square.dimension == dimension && it?.shown == true } }
+    /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapMinimap] to draw every frame: kept, not gathered. */
+    fun pictures(ui: Context.UI, dimension: String): Collection<RegionPicture> = shown[ui]?.get(dimension) ?: emptySet()
 
     /**
      * Regions a picture covers along each side at [scale] blocks a pixel: about half as many as

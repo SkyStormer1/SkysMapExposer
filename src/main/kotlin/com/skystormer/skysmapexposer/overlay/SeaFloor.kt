@@ -21,6 +21,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -66,6 +67,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val arrived = ConcurrentLinkedQueue<Pair<Hires, FloorColumns>>()
 
         @Volatile var started = false
+        /** Not started again before this, after a start that failed ([start]). */
+        @Volatile var retryAt = 0L
         @Volatile var composing = false
         var composedAt = 0L
         var queuedAt = 0L
@@ -102,6 +105,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      * (AccessDeniedException on the temporary file).
      */
     private val fetching: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
+
+    /** 3D tiles whose download failed, and when they may be asked for again. */
+    private val hiresRetryAt = ConcurrentHashMap<Hires, Long>()
     // A Java object, which Kotlin's Any is not: the downloaders wait on it.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val lock = Object()
@@ -121,7 +127,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     private val restartHires: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
 
     init {
-        tiles.pictureChanged = { key, size, before, after -> if (!closed) worker.execute { changedUnder(key, size, before, after) } }
+        tiles.pictureChanged = { key, size, before, after -> afterwards { changedUnder(key, size, before, after) } }
         // A map with no sea floor kept, nor being made: no old picture decoded for it. One that has
         // some kept is followed with the setting off too, so turning it on again draws no old floor.
         tiles.picturesWatched = ::keeps
@@ -156,6 +162,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         build.wantedAt = now
         build.view = doubleArrayOf(minX - MARGIN, minZ - MARGIN, maxX + MARGIN, maxZ + MARGIN)
         if (!build.started) {
+            // A start that failed (BlueMap out of reach, the picture not read yet) is tried again a little later.
+            if (now < build.retryAt) return
             build.started = true
             val starting = build
             worker.execute { start(starting) }
@@ -212,6 +220,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     /** Finds the 3D tiles under water in the tile, takes the ones already on disk and asks for the rest. */
     private fun start(build: Build) {
+        var done = false
         try {
             val source = source(build.map) ?: return
             val picture = tiles.picture(build.tile) ?: return
@@ -237,8 +246,15 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             // and the old sea floor would stay drawn over the new land.
             if (!wet && !build.ahead) build.tile.floor = null
             queue(build)
+            done = true
         } catch (e: Exception) {
             if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
+        } finally {
+            // Not started: started again once it is next drawn, after a while, not left without its floor for good.
+            if (!done) {
+                build.retryAt = System.currentTimeMillis() + START_RETRY_MS
+                build.started = false
+            }
         }
     }
 
@@ -267,8 +283,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     private fun queue(build: Build) {
         var added = false
         val view = build.view
+        val now = System.currentTimeMillis()
         for (hires in build.waiting) {
-            if (hires in fetching || !onScreen(hires, view)) continue
+            if (hires in fetching || !onScreen(hires, view) || (hiresRetryAt[hires] ?: 0L) > now) continue
             queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
             added = true
         }
@@ -301,20 +318,26 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             if (still.isEmpty()) continue
             // Null: unchanged, or it could not be had this time; what is on disk stays.
             if (!fetching.add(hires)) continue
+            var failed = false
             val columns = try {
-                fetch(hires)
+                fetch(hires).also { hiresRetryAt.remove(hires) }
             } catch (e: Exception) {
                 // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
                 // not a failure, so it neither warns nor uses up one of the few failures that are logged.
                 val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
                 if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                // Failed (BlueMap out of reach a moment): still waited for, and asked again after a while ([queue]).
+                if (!cancelled) {
+                    failed = true
+                    hiresRetryAt[hires] = System.currentTimeMillis() + FETCH_RETRY_MS
+                }
                 null
             }
             try {
                 for (build in waiting) {
                     // In before it is no longer waited for, so a build never looks finished with it still to come.
                     if (columns != null && !build.ahead) build.arrived.add(hires to columns)
-                    build.waiting.remove(hires)
+                    if (!failed) build.waiting.remove(hires)
                 }
             } finally {
                 // Only once no build waits for it: a request coming in between would queue it again.
@@ -461,10 +484,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     /** Marks a 3D tile stale when BlueMap reports an update directly for `lod 0`. */
     fun invalidateHires(map: String, x: Int, z: Int) {
-        if (closed) return
-        worker.execute {
+        afterwards {
             try {
-                if (sources[map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(map)))) return@execute
+                if (sources[map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(map)))) return@afterwards
                 val hires = Hires(map, x, z)
                 if (follows(hires)) {
                     SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
@@ -475,6 +497,20 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                     Log.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
                 }
             }
+        }
+    }
+
+    /**
+     * Runs [task] on [worker] unless closed. Called from other threads (TileStore's, BlueMap's live
+     * events), so [close] can still shut the worker between the check and the hand-over: the task is
+     * then dropped rather than thrown back at the caller.
+     */
+    private fun afterwards(task: () -> Unit) {
+        if (closed) return
+        try {
+            worker.execute { task() }
+        } catch (e: RejectedExecutionException) {
+            // Closed meanwhile: nothing is wanted of it any more.
         }
     }
 
@@ -600,6 +636,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         /** A build not drawn for this long is let go of ([want]), looked for every [PRUNE_EVERY_MS]. */
         private const val IDLE_MS = 30_000L
         private const val PRUNE_EVERY_MS = 2_000L
+        /** After a start or a download that failed, how long before it is tried again. */
+        private const val START_RETRY_MS = 30_000L
+        private const val FETCH_RETRY_MS = 30_000L
         private const val SOURCE_RETRY_MS = 10 * 60_000L
         /** How long "no sea floor here" is believed before BlueMap is asked again. */
         private const val KEEP_NONE_MS = 24L * 60 * 60 * 1000

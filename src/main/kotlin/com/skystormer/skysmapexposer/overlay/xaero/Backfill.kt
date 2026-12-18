@@ -289,7 +289,7 @@ object Backfill {
             coarse, (chunkX shl 4) + 8, (chunkZ shl 4) + 8, standIn = true, preferBlueMap = false,
             dates = NO_DATES, seen = 0, regionMinute = null,
         ) {
-            isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
+            isXaeroGap(remembered, chunkX, chunkZ, xaeroHasNothing(mapProcessor, chunkX, chunkZ)) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
                 regionsKnown && session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) == 0
         }
         return rectanglesOf(originX, originZ, tileSize, coarse.contentVersion, 0, ::wanted) { x, z ->
@@ -348,8 +348,9 @@ object Backfill {
                 // No file for the region, and Xaero not holding it open: Xaero has nothing to show there,
                 // whatever the visit record says (found in game: a map folder emptied while the record
                 // remembered being there drew black). Xaero has never mapped the region.
-                val gap = isXaeroGap(mapProcessor, remembered, chunkX, chunkZ) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
-                    regionMinute == 0 && xaeroHasNothing(mapProcessor, chunkX, chunkZ) == null
+                val live = xaeroHasNothing(mapProcessor, chunkX, chunkZ)
+                val gap = isXaeroGap(remembered, chunkX, chunkZ, live) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
+                    regionMinute == 0 && live == null
                 if (gap) gapCount++
                 gap
             }
@@ -441,10 +442,13 @@ object Backfill {
      * is only ever changed by asking Xaero again, here or in [learnGapsAround]: a chunk being
      * loaded is no proof, because Xaero leaves the outermost ring of loaded chunks unmapped until
      * the chunks beyond them arrive.
+     *
+     * [live] is what Xaero says just now ([xaeroHasNothing]), asked by the caller so it can use the
+     * same answer again rather than look the region up twice.
      */
-    private fun isXaeroGap(mapProcessor: MapProcessor, remembered: LongOpenHashSet, chunkX: Int, chunkZ: Int): Boolean {
+    private fun isXaeroGap(remembered: LongOpenHashSet, chunkX: Int, chunkZ: Int, live: Boolean?): Boolean {
         val key = chunkKey(chunkX, chunkZ)
-        val live = xaeroHasNothing(mapProcessor, chunkX, chunkZ) ?: return remembered.contains(key)
+        if (live == null) return remembered.contains(key)
         if (live) remembered.add(key) else remembered.remove(key)
         return live
     }

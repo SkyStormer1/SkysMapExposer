@@ -113,8 +113,9 @@ internal object TerrainPicture {
         val side = (square.span + scale - 1) / scale
         val cells = if (byPixel) side else square.span / 16
         val image = NativeImage(side, side, true)
-        // Each tile's picture as read for this one: (pixels, blocks a pixel), or null if it has none.
-        val pictures = HashMap<TileStore.Tile, Pair<IntArray, Int>?>()
+        // Each tile's picture as read for this one: (pixels, blocks a pixel), or [NO_PICTURE] if it has
+        // none, so a tile without one is read once rather than again for every pixel over it.
+        val pictures = HashMap<TileStore.Tile, Pair<IntArray, Int>>()
         try {
             for (py in 0 until side) {
                 val blockZ = square.northZ + py * scale
@@ -130,12 +131,14 @@ internal object TerrainPicture {
                     val inX = Math.floorDiv(blockX - tile.key.x * reach, per)
                     val inZ = Math.floorDiv(blockZ - tile.key.z * reach, per)
                     if (inX !in 0 until tile.tileSize || inZ !in 0 until tile.tileSize || !tile.hasDataAt(inX, inZ)) continue
-                    val (pixels, factor) = pictures.getOrPut(tile) {
+                    val picture = pictures.getOrPut(tile) {
                         // The finest tile's own smaller copy when it has one at this scale, else its
                         // full one, sampled; a coarsest tile standing in, as it is. Sea floor in, either way.
                         val smaller = if (sources.standIn[slot] || scale == 1) null else tiles.drawnPicture(tile, scale)
-                        smaller?.let { it to scale } ?: tiles.drawnPicture(tile, 1)?.let { it to 1 }
-                    } ?: continue
+                        smaller?.let { it to scale } ?: tiles.drawnPicture(tile, 1)?.let { it to 1 } ?: NO_PICTURE
+                    }
+                    if (picture === NO_PICTURE) continue
+                    val (pixels, factor) = picture
                     val pictureSide = tile.tileSize / factor
                     val colour = pixels[(inZ / factor).coerceAtMost(pictureSide - 1) * pictureSide + (inX / factor).coerceAtMost(pictureSide - 1)]
                     if (colour != 0) image.setPixel(px, py, colour or OPAQUE)
@@ -149,4 +152,7 @@ internal object TerrainPicture {
     }
 
     private const val OPAQUE = 0xFF000000.toInt()
+
+    /** Stands for a tile with no picture in [paint]'s table, which a stored null would not: it reads as absent. */
+    private val NO_PICTURE: Pair<IntArray, Int> = IntArray(0) to 0
 }

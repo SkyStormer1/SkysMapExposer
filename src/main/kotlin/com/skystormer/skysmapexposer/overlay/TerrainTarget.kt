@@ -31,7 +31,8 @@ open class TerrainTarget(val session: Session, val dimensionId: String, val mapI
         fun of(session: Session?, dimensionId: String?, shownLayer: Int, notDrawing: (String) -> Unit): TerrainTarget? {
             fun no(reason: String): TerrainTarget? = null.also { notDrawing(reason) }
             offReason(session)?.let { return no(it) }
-            if (session == null) return null
+            // offReason has already answered for a missing session; this only tells the compiler so.
+            checkNotNull(session)
             if (dimensionId == null) return no(Ui.text("skysmapexposer.overlay.no_dimension"))
             val mapId = session.server.mapFor(dimensionId) ?: return no(Ui.text("skysmapexposer.overlay.not_used_for", dimensionId))
             // In the Nether, BlueMap's map of the roof goes over the surface, and a map of the inside over the cave map.

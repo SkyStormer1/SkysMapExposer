@@ -95,11 +95,13 @@ internal object JourneyMapMinimap {
             renderers[ui] = renderer
             if (ui == Context.UI.Minimap) measure(renderer)
             val dimension = renderer.uiState?.dimension?.identifier()?.toString() ?: return
-            val pictures = JourneyMapTerrain.pictures(ui, dimension) + JourneyMapBiomes.pictures(ui, dimension)
-            if (pictures.isEmpty()) return
+            // Terrain first, the tint over it; each list as kept, not joined into a new one every frame.
+            val terrain = JourneyMapTerrain.pictures(ui, dimension)
+            val tint = JourneyMapBiomes.pictures(ui, dimension)
+            if (terrain.isEmpty() && tint.isEmpty()) return
             val textures = Minecraft.getInstance().textureManager
             val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
-            for (picture in pictures) {
+            for (pictures in arrayOf(terrain, tint)) for (picture in pictures) {
                 val view = textures.getTexture(picture.texture).textureView
                 val northWest = renderer.getBlockPixelInGridExact(BlockPos(picture.westX, 0, picture.northZ))
                 val southEast = renderer.getBlockPixelInGridExact(BlockPos(picture.westX + picture.reach, 0, picture.northZ + picture.reach))
