@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.download.BlockArea
-import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
+import com.skystormer.skysmapexposer.download.UnreadableRegion
 import net.minecraft.client.Minecraft
 import xaero.map.MapProcessor
 import xaero.map.WorldMapSession
@@ -43,8 +44,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * It runs on its own connection to BlueMap and on client ticks, so it carries on while you play,
  * walk about and open and close screens; only leaving the server stops it.
  *
- * The map screen and the settings show how far it has got ([status]); `/mapexposer download
- * cancel` or the settings' button stops it after the region it is on.
+ * The map screen and the settings show how far it has got ([RegionJob.status]); `/mapexposer
+ * download cancel` or the settings' button stops it after the region it is on.
  *
  * A terrain file someone sent you ([TerrainFiles]) is written the same way, region by region with
  * a backup of each first ([startShared]); only where the pixels come from differs.
@@ -54,12 +55,11 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * tiles over its gaps are fetched for the rest, so starting a cancelled download again does not
  * fetch what it already wrote.
  *
- * What it shares with JourneyMap's edits (finding, ordering, handing over, skipped regions) is
- * [RegionJob]'s; what is here is how Xaero's regions are backed up, loaded, written and saved.
+ * What it shares with JourneyMap's edits (finding, ordering, handing over, skipped regions, how
+ * it ends and what it says) is [RegionJob]'s; what is here is how Xaero's regions are backed up,
+ * loaded, written and saved.
  */
 object BlueMapDownload {
-
-    private enum class Phase { FINDING, WRITING, FINISHING, DONE, FAILED, CANCELLED }
 
     /**
      * One region to write, and how to make its pixels once there is a palette to make them with;
@@ -85,11 +85,13 @@ object BlueMapDownload {
         var retried = false
         /** Whether its file has been copied aside, which comes before anything is written to it. */
         var backedUp = false
+        /** What has been written into it so far. */
+        var changed = ChunkCount()
     }
 
     private class Job(
-        /** Null for a shared map, which needs no BlueMap. */
-        val session: Session?,
+        /** Null for a shared map or a clear, which need no BlueMap. */
+        session: Session?,
         dimensionId: String,
         val mapId: String?,
         /** The region folder of [layer]. */
@@ -99,24 +101,16 @@ object BlueMapDownload {
         val unexploredOnly: Boolean,
         /** "Download from BlueMap", or what else is being written, for the messages. */
         title: String = Ui.text("skysmapexposer.download.download_from_bluemap"),
-        val doing: String = Ui.text("skysmapexposer.download.downloading_from_bluemap"),
-        val source: String = Ui.text("skysmapexposer.download.bluemap"),
+        nothing: String = Ui.text("skysmapexposer.download.had_nothing_new_there", Ui.text("skysmapexposer.download.bluemap")),
         capacity: Int = 2,
         /** Xaero's cave layer written into: the surface, except for a shared map read from a cave layer. */
         val layer: Int = MapLayers.SURFACE,
-        /** Says what is said at the end, for a job that is not a download ([MapClear]); null for the usual. */
-        val summary: ((XaeroWriter.Tally) -> String)? = null,
-        /** Added to the end of what is said at the end, e.g. how many regions of a file could not be read. */
-        val afterword: () -> String = { "" },
+        clears: Boolean = false,
         val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
-    ) : RegionJob<Pending>(title, dimensionId, capacity) {
-        // Its own client: the session's is closed and replaced whenever the settings are saved.
-        val blueMap = session?.let { BlueMap(it.server.url) }
-        @Volatile var phase = Phase.FINDING
-        @Volatile var message = ""
-        @Volatile var error: String? = null
+    ) : RegionJob<Pending>(title, dimensionId, capacity, layer, ".zip", nothing, session, clears) {
         // Regions Xaero was slow to load, tried once more at the end.
         val later = ArrayDeque<Active>()
+        /** Everything written, for the log. */
         val tally = XaeroWriter.Tally()
         var active: Active? = null
         val saving = ArrayList<Pair<MapRegion, Long>>()
@@ -127,31 +121,12 @@ object BlueMapDownload {
         /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
         val probes = ConcurrentLinkedQueue<Probe>()
         val probing = ArrayList<Probe>()
-        /** Where its copies come from and go back to, and the name of their folder. */
+        /** Where its copies come from and go back to. */
         val origin = Backups.Origin(dimensionId, layer, folder, Backups.server())
-        val label = Backups.label(name, layer)
     }
 
     @Volatile
     private var job: Job? = null
-
-    /** Whether a job of this file's is under way: it has not yet finished, failed or been cancelled. */
-    private val writing: Boolean
-        get() = job?.phase?.let { it != Phase.DONE && it != Phase.FAILED && it != Phase.CANCELLED } ?: false
-
-    /** Whether the job under way is a download from BlueMap, not a clear or a shared map's import. */
-    val downloading: Boolean
-        get() = writing && job?.mapId != null
-
-    /** Whether a download is under way, or a restore or a whole-map copy is running: nothing else may write into the map. */
-    val running: Boolean
-        get() = writing || busyElsewhere() != null
-
-    /**
-     * Why nothing may be written into the map when it is a restore or a whole-map copy that holds it,
-     * not a download, so the player is told what is really going on; null otherwise.
-     */
-    fun busyElsewhere(): String? = Backups.busyReason() ?: Ui.text("skysmapexposer.edit.copy_map_being_made").takeIf { MapBackup.taking }
 
     /**
      * Starts a download of [area], or of everything BlueMap has when [area] is null, into the
@@ -159,7 +134,7 @@ object BlueMapDownload {
      * mapped. Returns what to tell the player.
      */
     fun start(area: BlockArea?, unexploredOnly: Boolean = false): String {
-        if (running) return busyElsewhere() ?: Ui.text("skysmapexposer.download.download_from_bluemap_already")
+        RegionJob.busy()?.let { return it }
         if (Minecraft.getInstance().hasSingleplayerServer()) return SINGLE_PLAYER
         val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
@@ -177,7 +152,7 @@ object BlueMapDownload {
         val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
         // Each download backs up into a folder of its own, so it can be put back in one go.
         MapBackup.forget()
-        job = started
+        job = started.also { RegionJob.last = it }
         find(started)
         Log.info(
             "Download from BlueMap map '{}' into the {} started: {}{}", mapId, started.name,
@@ -192,115 +167,58 @@ object BlueMapDownload {
      * turn comes — into [dimensionId], which the world map has to be showing; with
      * [unexploredOnly], only into chunks you have never mapped. Returns what to tell the player.
      */
-    fun startShared(
-        regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, from: String, unexploredOnly: Boolean,
-        afterword: () -> String = { "" },
-    ): String =
+    fun startShared(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, from: String, unexploredOnly: Boolean): String =
         if (Minecraft.getInstance().hasSingleplayerServer()) SINGLE_PLAYER
-        else startLocal(regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), afterword, summary = null)
-            ?.let { Ui.text("skysmapexposer.download.adding_players_map", from) }
-            ?: lastRefusal
-
-    /** Why [startLocal] last said no. */
-    var lastRefusal = ""
-        private set
+        else startLocal(
+            regions, dimensionId, layer, unexploredOnly, Ui.text("skysmapexposer.download.adding_map", from),
+            Ui.text("skysmapexposer.download.had_nothing_new_there", Ui.text("skysmapexposer.download.map", from)),
+        ) ?: Ui.text("skysmapexposer.download.adding_players_map", from)
 
     /**
      * Writes [regions], whose pixels come from this computer rather than BlueMap — a shared map,
-     * or [MapClear]'s nothing — into [dimensionId]'s cave [layer], which the world map has to be
-     * showing. Returns the job's backup label once it has started, or null with [lastRefusal] set.
+     * or [MapClear]'s nothing ([clears]) — into [dimensionId]'s cave [layer], which the world map
+     * has to be showing. Null once it has started, else why not.
      */
     fun startLocal(
-        regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>,
-        dimensionId: String,
-        layer: Int,
-        unexploredOnly: Boolean,
-        title: String,
-        doing: String,
-        source: String,
-        afterword: () -> String = { "" },
-        summary: ((XaeroWriter.Tally) -> String)?,
+        regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean,
+        title: String, nothing: String, clears: Boolean = false,
     ): String? {
-        fun no(why: String): String? = null.also { lastRefusal = why }
-        if (running) return no(busyElsewhere() ?: Ui.text("skysmapexposer.download.something_already_being_written"))
+        RegionJob.busy()?.let { return it }
         val (shown, why) = XaeroWriter.shown()
-        shown ?: return no(why!!)
+        shown ?: return why!!
         val name = Ui.dimensionName(dimensionId) ?: dimensionId
-        if (shown.dimensionId != dimensionId) return no(Ui.text("skysmapexposer.download.that_map_switch_world", name, name))
+        if (shown.dimensionId != dimensionId) return Ui.text("skysmapexposer.download.that_map_switch_world", name, name)
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
-            title = title, doing = doing, source = source, capacity = Int.MAX_VALUE,
-            layer = layer, summary = summary, afterword = afterword,
+            title = title, nothing = nothing, capacity = Int.MAX_VALUE, layer = layer, clears = clears,
         )
         for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
         started.total = regions.size
         started.finding = false
         started.found = true
-        started.phase = Phase.WRITING
         MapBackup.forget()
-        job = started
+        job = started.also { RegionJob.last = it }
         Log.info("{} in the {} (cave layer {}): {} regions{}", title, name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
-        return started.label
-    }
-
-    /** Stops after the region being written, which is finished rather than left half done. */
-    fun cancel(): Boolean {
-        val current = job ?: return false
-        if (!writing) return false
-        current.cancelled = true
-        current.blueMap?.close()
-        return true
+        return null
     }
 
     /** Leaving the server: nothing more can be written, and Xaero saves what it holds itself. */
     fun forget() {
-        job?.cancelled = true
-        job?.blueMap?.close()
+        job?.cancel()
         job = null
         RegionJob.last = null
     }
 
-    /**
-     * One line on how the download is going, or null when there is nothing to say. A finished
-     * download is reported for a while afterwards, a failed one for longer.
-     */
-    fun status(): String? {
-        val current = job ?: return null
-        val shownFor = if (current.phase == Phase.FAILED) 60_000L else 20_000L
-        if (current.endedAt != 0L && System.currentTimeMillis() - current.endedAt > shownFor) return null
-        return current.question ?: current.message
-    }
-
     // ---- the download thread ----
 
-    private fun find(job: Job) = job.findOff(
-        "SkysMapExposer download",
-        // Once writing has begun, what is already queued is finished and saved as usual.
-        failed = { why -> if (job.phase == Phase.WRITING) job.error = why else fail(job, why) },
-        after = {
-            job.blueMap?.close()
-            if (job.cancelled && job.phase == Phase.FINDING) {
-                job.phase = Phase.CANCELLED
-                job.message = Ui.text("skysmapexposer.download.download_from_bluemap_cancelled")
-                job.endedAt = System.currentTimeMillis()
-                job.announceEnd(job.message, job.label, ".zip", changed = false)
-            }
-        },
-    ) {
-        job.message = Ui.text("skysmapexposer.download.asking_bluemap_what_has")
+    private fun find(job: Job) = job.findOff("SkysMapExposer download") {
         val blueMap = job.blueMap!!
         val map = job.mapId!!
         val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
         val detailed = if (job.quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, job.session!!, map) { job.cancelled } else null
         job.total = found.regions.size
-        if (found.regions.isEmpty()) return@findOff fail(job, Ui.text("skysmapexposer.download.bluemap_has_nothing_there"))
-        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why ->
-            // Cancelled: said as it ends ([find]'s after).
-            if (!job.cancelled) fail(job, why)
-            return@findOff
-        }
+        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why -> return@findOff job.refuse(why) }
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
-        job.phase = Phase.WRITING
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
         val asked = ArrayDeque<Probe>()
         var nextAsked = 0
@@ -319,15 +237,6 @@ object BlueMapDownload {
     /** What the client thread found of [probe]'s region; null if cancelled first. Download thread. */
     private fun answer(job: Job, probe: Probe): BitSet? = job.await(probe.answer)
 
-    private fun fail(job: Job, why: String) {
-        job.phase = Phase.FAILED
-        job.message = why
-        job.endedAt = System.currentTimeMillis()
-        Log.warn("Download: {}", why)
-        // In chat as on JourneyMap, not only on the map's line, which nobody sees with the map closed.
-        job.announceEnd(why, job.label, ".zip", changed = false)
-    }
-
     // ---- the client thread ----
 
     /**
@@ -337,7 +246,8 @@ object BlueMapDownload {
      */
     fun tick() {
         val job = job ?: return
-        if (job.phase != Phase.WRITING && job.phase != Phase.FINISHING) return
+        // Still finding its regions (or asking you), or ended.
+        if (job.finding || job.endedAt != 0L) return
         TickGuard.run(job.title, { why -> crashed(job, why) }) { tick(job) }
     }
 
@@ -362,7 +272,7 @@ object BlueMapDownload {
 
         // A job cancelled between regions has nothing left to write, so it ends whatever the map shows.
         if (!(job.cancelled && job.active == null)) {
-            pausedFor(job, processor)?.let { job.message = it; return }
+            pausedFor(job, processor)?.let { job.waitingFor = it; return }
         }
         probe(job, processor, now)
 
@@ -374,17 +284,12 @@ object BlueMapDownload {
         if (active != null && backUp(job, active)) write(job, processor, active, now)
 
         val finished = job.found && job.ready.isEmpty() && job.later.isEmpty() && job.active == null
-        if (finished || (job.cancelled && job.active == null)) {
-            job.phase = Phase.FINISHING
-            if (job.saving.isEmpty()) end(job)
-            else job.message = Ui.text("skysmapexposer.download.waiting_for_xaero_save", job.title, job.saving.size)
-        } else if (job.active?.backedUp == false) {
-            job.message = Ui.text("skysmapexposer.download.having_xaero_save_region", job.doing, job.done.get() + 1, job.total)
-        } else {
-            job.message = Ui.text("skysmapexposer.download.region_chunks_so_far", job.doing, job.done.get() + 1, job.total, job.tally.newChunks + job.tally.replacedChunks)
+        job.waitingFor = when {
+            finished || (job.cancelled && job.active == null) ->
+                if (job.saving.isEmpty()) return end(job) else Ui.text("skysmapexposer.download.waiting_for_xaero_save", job.title, job.saving.size)
+            job.active?.backedUp == false -> Ui.text("skysmapexposer.download.having_xaero_save_region", job.title, job.done.get() + 1, job.total)
+            else -> null
         }
-        // Away from the map, the action bar says how it is going.
-        job.sayProgress(job.message)
     }
 
     private fun begin(job: Job, pending: Pending): Active = Active(pending).also { job.active = it }
@@ -445,14 +350,18 @@ object BlueMapDownload {
         return when (val kept = MapBackup.keep(job.origin, job.label, pending.regionX, pending.regionZ)) {
             MapBackup.Kept.Yes -> true.also { active.backedUp = true }
             MapBackup.Kept.Wait -> false
-            is MapBackup.Kept.No -> {
-                job.skipped.add(pending.regionX, pending.regionZ, SkippedRegions.notBackedUp(kept.why))
-                job.done.incrementAndGet()
-                job.active = null
+            is MapBackup.Kept.No -> false.also {
+                skip(job, pending, SkippedRegions.notBackedUp(kept.why))
                 Log.warn("Download: skipped region {}_{} because it could not be backed up first", pending.regionX, pending.regionZ)
-                false
             }
         }
+    }
+
+    /** Region [pending] left as it was, and named at the end. */
+    private fun skip(job: Job, pending: Pending, why: String) {
+        job.skipped.add(pending.regionX, pending.regionZ, why)
+        job.done.incrementAndGet()
+        job.active = null
     }
 
     private fun write(job: Job, processor: MapProcessor, active: Active, now: Long) {
@@ -467,9 +376,7 @@ object BlueMapDownload {
                     Log.info("Download: Xaero has not loaded region {}_{} yet; trying it again at the end", pending.regionX, pending.regionZ)
                     return
                 }
-                job.skipped.add(pending.regionX, pending.regionZ, Ui.text("skysmapexposer.download.in", SkippedRegions.NOT_LOADED, LOAD_WAIT / 1000))
-                job.done.incrementAndGet()
-                job.active = null
+                skip(job, pending, Ui.text("skysmapexposer.download.in", SkippedRegions.NOT_LOADED, LOAD_WAIT / 1000))
                 Log.warn("Download: Xaero did not load region {}_{} within {} s; skipped it", pending.regionX, pending.regionZ, LOAD_WAIT / 1000)
             }
             return
@@ -481,7 +388,13 @@ object BlueMapDownload {
             return
         }
         if (!palette.prepare(System.nanoTime() + WRITE_BUDGET)) return
-        val pixels = active.pixels ?: pending.pixels(palette)?.also { active.pixels = it } ?: return
+        val pixels = active.pixels ?: try {
+            pending.pixels(palette)?.also { active.pixels = it } ?: return
+        } catch (e: UnreadableRegion) {
+            // Nothing written: Xaero need not save it, nor keep it in full.
+            XaeroWriter.release(region)
+            return skip(job, pending, SkippedRegions.UNREADABLE)
+        }
         val tally = XaeroWriter.Tally()
         // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
         val deadline = System.nanoTime() + WRITE_BUDGET
@@ -498,6 +411,7 @@ object BlueMapDownload {
             started = at
         }
         job.tally.add(tally)
+        active.changed += ChunkCount(tally.newChunks, tally.replacedChunks, tally.cleared)
         when {
             next < 0 -> {
                 // Xaero let go of the region part way; load it again and go over it once more.
@@ -508,6 +422,7 @@ object BlueMapDownload {
             next >= TILE_CHUNKS -> {
                 XaeroWriter.finish(processor, region)
                 job.saving.add(region to now)
+                job.counted(active.changed)
                 job.done.incrementAndGet()
                 job.active = null
             }
@@ -516,14 +431,6 @@ object BlueMapDownload {
     }
 
     private fun end(job: Job) {
-        val t = job.tally
-        job.measureWrites()
-        job.phase = when {
-            job.error != null -> Phase.FAILED
-            job.cancelled -> Phase.CANCELLED
-            else -> Phase.DONE
-        }
-        job.endedAt = System.currentTimeMillis()
         // The job stays for its status line; regions it never got to (a cancelled job's, read
         // ahead from a file) would otherwise stay in memory with it until the next one.
         job.ready.clear()
@@ -533,26 +440,8 @@ object BlueMapDownload {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         job.probing.forEach { letGo(processor, job, it) }
         job.probing.clear()
-        val chunks = t.newChunks + t.replacedChunks
-        val took = job.took()
-        val head = if (job.cancelled) Ui.text("skysmapexposer.download.stopped_after", job.title, took) else if (job.session == null) Ui.text("skysmapexposer.download.done_in", job.title, took) else Ui.text("skysmapexposer.download.downloaded_from_bluemap_in", took)
-        val skipped = job.skipped.size
-        val skippedNote = if (skipped > 0) Ui.plural("skysmapexposer.download.skipped_note", skipped) else ""
-        job.message = when {
-            job.error != null -> Ui.text("skysmapexposer.download.written_before_stopped_chunks", job.error, chunks)
-            job.summary != null -> (if (job.cancelled) "$head: " else "") + job.summary.invoke(t) + skippedNote
-            chunks == 0 && !job.cancelled -> Ui.text("skysmapexposer.download.had_nothing_new_there", job.source, skippedNote)
-            else -> Ui.text("skysmapexposer.download.chunks_new_updated", head, chunks, t.newChunks, t.replacedChunks, skippedNote)
-        } + job.afterword() + job.downloadQualityNote
-        Log.info(
-            "{} finished{} in {}: {} new chunks, {} updated, {} pixels written, {} of yours kept as they matched, " +
-                "{} unmapped chunks skipped for being only partly on BlueMap, {} cleared, {} regions skipped{}{}",
-            job.title, if (job.cancelled) " (cancelled)" else "", took, t.newChunks, t.replacedChunks, t.written, t.kept, t.partialSkipped,
-            t.cleared, skipped, if (skipped > 0) ": " + job.skipped.all().joinToString("; ") else "",
-            job.fetchNote(),
-        )
-        // A clear offers its own [Undo] in its summary.
-        job.announceEnd(job.message, job.label, ".zip", chunks > 0 || t.cleared > 0 || job.error != null, undo = job.summary == null || job.error != null)
+        val t = job.tally
+        job.end("; ${t.written} pixels written, ${t.kept} of yours kept as they matched, ${t.partialSkipped} unmapped chunks skipped for being only partly on BlueMap")
     }
 
     private const val TILE_CHUNKS = 64

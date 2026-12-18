@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.xaero.MapClear
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
@@ -89,15 +89,15 @@ object MapMenus {
      * taken off the map from here.
      */
     private fun clearOption(target: IRightClickableElement, kind: ClearRules.Kind, name: String, tip: String): RightClickOption {
-        val busy = BlueMapDownload.running
+        val busy = RegionJob.busy()
         val tooltip = listOf(
             Component.literal(name.removeSuffix("…")),
-            Component.literal(if (busy) Ui.text("skysmapexposer.menu.busy_writing") else "§7$tip"),
+            Component.literal("§7" + (busy ?: tip)),
         )
         return MenuTooltips.Option(name, target, tooltip) {
             Ui.open(null)
             Ui.tell(MapClear.preview(kind))
-        }.also { it.setActive(!busy) }
+        }.also { it.setActive(busy == null) }
     }
 
     /**
@@ -121,17 +121,17 @@ object MapMenus {
      * block ([x], [z]); or everything.
      */
     private fun downloadOption(target: IRightClickableElement, x: Int, z: Int, selection: MapTileSelection): RightClickOption {
-        val busy = BlueMapDownload.running
+        val busy = RegionJob.busy()
         val picked = ShareFormat.Area(selection.left, selection.top, selection.right, selection.bottom).takeIf { it.width > 1 || it.height > 1 }
         val tooltip = listOf(
             Component.translatable("skysmapexposer.menu.download_bluemap"),
             Component.literal(
-                if (busy) Ui.text("skysmapexposer.menu.download_running")
-                else Ui.text("skysmapexposer.menu.download_tip", picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region"))
+                busy?.let { "§7$it" }
+                    ?: Ui.text("skysmapexposer.menu.download_tip", picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region"))
             ),
         )
         return MenuTooltips.Option(Ui.text("skysmapexposer.menu.download_bluemap_item"), target, tooltip) { DownloadOffer.offer(x, z, picked) }
-            .also { it.setActive(!busy) }
+            .also { it.setActive(busy == null) }
     }
 
     private fun sizeOf(selection: MapTileSelection): String {

@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.download.DownloadOffer
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
@@ -246,15 +247,15 @@ object SettingsScreen {
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.download_into_map"),
                     RowButton(
-                        text = { Ui.text(if (MapMods.adapter?.downloading == true) "skysmapexposer.settings.stop_download" else "skysmapexposer.settings.download") },
-                        tip = { MapMods.adapter?.downloadStatus() ?: Ui.text("skysmapexposer.settings.saves_your_changes_asks") },
+                        text = { Ui.text(if (RegionJob.downloading) "skysmapexposer.settings.stop_download" else "skysmapexposer.settings.download") },
+                        tip = { RegionJob.busyStatus() ?: Ui.text("skysmapexposer.settings.saves_your_changes_asks") },
                         // Downloads write into the map's own files: Xaero's World Map or JourneyMap.
-                        active = { MapMods.adapter?.downloadStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
+                        active = { RegionJob.busyStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
                     ) {
-                        val status = MapMods.adapter?.downloadStatus()
-                        when (DownloadPress.of(MapMods.adapter?.downloading == true, status)) {
+                        val status = RegionJob.busyStatus()
+                        when (DownloadPress.of(RegionJob.downloading, status)) {
                             DownloadPress.STOP -> serversNote =
-                                if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status.orEmpty()
+                                if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status.orEmpty()
                             DownloadPress.SAY_WHAT_HOLDS_THE_MAP -> serversNote = status.orEmpty()
                             DownloadPress.OFFER -> saveAndOfferDownload()
                         }

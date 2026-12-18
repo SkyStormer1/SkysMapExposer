@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -32,15 +33,27 @@ import java.util.concurrent.atomic.AtomicInteger
  *    file, and put in order nearest to you first ([nearestFirst]);
  *  - they are handed over a few at a time ([hand]) to be written on the client thread, in whatever
  *    way that map writes ([T] is one region's work, as that map needs it);
- *  - it can be cancelled, counts the regions done, keeps those it had to leave out ([skipped]) and
- *    names them at the end ([endLine]).
+ *  - it can be cancelled ([cancel]), counts the regions done and what it changed ([counted]), keeps
+ *    those it had to leave out ([skipped]), and ends the same way on every map ([refuse], [end]):
+ *    one line in chat, also kept on the map's status line ([status]);
+ *  - how it is going is said above the hotbar ([tick]), and only one job writes at a time ([busy]).
  */
 open class RegionJob<T>(
-    /** "Download from BlueMap", "Clear of JourneyMap's map", for the messages and the log. */
+    /** "Download from BlueMap", "Adding X's map", "Clearing …": the same on every map, for the messages and the log. */
     val title: String,
     val dimensionId: String,
     /** How many regions may wait for the client thread at once: a region's pixels take memory. */
     capacity: Int,
+    /** The cave layer written into, which names its copies ([label]). */
+    layer: Int,
+    /** The map's region files' extension, `.zip` or `.png`, for the undo history. */
+    private val extension: String,
+    /** What it says at the end when it changed nothing. */
+    private val nothing: String,
+    /** The server's BlueMap, for a download; null for a terrain file or a clear. */
+    val session: Session? = null,
+    /** Whether it takes chunks off the map rather than writing them: counted as cleared. */
+    private val clears: Boolean = false,
 ) {
     /** Where you were when it started, which the regions are ordered around. */
     val centreX: Int
@@ -50,10 +63,11 @@ open class RegionJob<T>(
         val player = Minecraft.getInstance().player
         centreX = player?.blockX ?: 0
         centreZ = player?.blockZ ?: 0
-        last = this
     }
 
     val name: String = Ui.dimensionName(dimensionId) ?: dimensionId
+    /** Names its batch of copies. */
+    val label = Backups.label(name, layer)
     val startedAt = System.currentTimeMillis()
     @Volatile var cancelled = false
     @Volatile var total = 0
@@ -61,9 +75,26 @@ open class RegionJob<T>(
     @Volatile var finding = true
     /** Set once the finding thread has handed over every region it will, or stopped. */
     @Volatile var found = false
-    /** Set by the finding thread too, when it fails or is cancelled before writing. */
+    /** Set once it has ended ([refuse], [end]), by the finding thread or the client thread. */
     @Volatile var endedAt = 0L
+        private set
+    /** Why it stopped part way, said in its end line. */
+    @Volatile var error: String? = null
+    /** Its end line, kept on the map's status line for a while ([status]). */
+    @Volatile private var endLine: String? = null
+    @Volatile private var failed = false
+    /** What the map's own way of writing waits for (the map showing it again, a region saved): said instead of how far it has got. */
+    @Volatile var waitingFor: String? = null
     val done = AtomicInteger()
+    /** What it changed, counted the same on every map ([counted]). Client thread. */
+    var changed = ChunkCount()
+        private set
+    var regionsChanged = 0
+        private set
+
+    /** Its own connection to BlueMap: the session's is closed and replaced whenever the settings are saved. */
+    private val openedBlueMap = lazy { session?.let { BlueMap(it.server.url) } }
+    val blueMap: BlueMap? by openedBlueMap
     val ready = LinkedBlockingQueue<T>(capacity)
     val skipped = SkippedRegions()
     /** What BlueMap was asked ([findOnBlueMap]), and regions your map already had everywhere, for the log. */
@@ -110,10 +141,11 @@ open class RegionJob<T>(
     }
 
     /**
-     * Runs [find] on a thread of its own. If it throws, [failed] is told what to say; either way
-     * [found] is set at the end, then [after] runs.
+     * Runs [find] on a thread of its own. If it throws before writing, or is cancelled then, the job
+     * ends there ([refuse]); once writing, what is already handed over is finished, and the error
+     * said at the end. Either way [found] is set, and its connection to BlueMap closed.
      */
-    fun findOff(thread: String, failed: (String) -> Unit, after: () -> Unit = {}, find: () -> Unit) = background(thread) {
+    fun findOff(thread: String, find: () -> Unit) = background(thread) {
         try {
             find()
         } catch (e: Throwable) {
@@ -121,13 +153,25 @@ open class RegionJob<T>(
             if (cancelled) Log.info("{} stopped part way: {}", title, e.toString())
             else {
                 Log.error("$title failed", e)
-                failed(Ui.text("skysmapexposer.chat.stopped_log_says_more", title, e.message ?: e.javaClass.simpleName))
+                val why = Ui.text("skysmapexposer.chat.stopped_log_says_more", title, e.message ?: e.javaClass.simpleName)
+                if (finding) refuse(why) else error = why
             }
         } finally {
+            if (cancelled && finding) refuse(Ui.text("skysmapexposer.download.cancelled_before_writing", title))
             finding = false
             found = true
-            after()
+            closeBlueMap()
         }
+    }
+
+    /** Stops it after the region being written. */
+    fun cancel() {
+        cancelled = true
+        closeBlueMap()
+    }
+
+    private fun closeBlueMap() {
+        if (openedBlueMap.isInitialized()) runCatching { blueMap?.close() }
     }
 
     /** What [findOnBlueMap] found: BlueMap's finest tiles worth reading, and the regions over them, nearest first. */
@@ -211,14 +255,13 @@ open class RegionJob<T>(
      * the drive has room; stops when the drive has too little; otherwise asks in chat, with the
      * size, the room left and why it asks — no world border for a whole map ([area] null), or more
      * map than was looked at — and waits for `/mapexposer download go` or `cancel`. Null to go on,
-     * else what to say as it stops ([cancelled] when you said no). Finding thread.
+     * else why it stops ([cancelled] when you said no), for [refuse]. Finding thread.
      */
     fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality): String? {
         // Detailed quality writes more a region than standard: measured apart.
         val kind = if (quality == Config.DownloadQuality.DETAILED) "$mapKind-detailed" else mapKind
         writesTo = folders.firstOrNull()
-        // Nothing to write: nothing to ask about either; said as the job ends.
-        if (found.regions.isEmpty()) return null
+        if (found.regions.isEmpty()) return Ui.text("skysmapexposer.download.bluemap_has_nothing_there")
         val (free, total) = DownloadCheck.room(writesTo)
         val copied = HashMap<Long, Long>()
         val sizes = DownloadCheck.sizesIn(folders, copied)
@@ -269,24 +312,68 @@ open class RegionJob<T>(
         }
         if (!cancelled) return null
         declined = true
-        return Ui.text("skysmapexposer.download.download_from_bluemap_cancelled")
+        return Ui.text("skysmapexposer.download.cancelled_before_writing", title)
     }
 
     /** Turned down at its question, before anything was written: the answer to [Cancel] has said so already. */
     @Volatile
-    var declined = false
-        private set
+    private var declined = false
+
+    /** Each region written: what it changed ([ChunkCount]), the same on every map. Client thread. */
+    fun counted(region: ChunkCount) {
+        if (!region.any) return
+        changed += region
+        regionsChanged++
+    }
 
     /**
-     * The end of a job, the same on every map: one line in chat, where it stays to be read after a
-     * map screen closes, with what was skipped and, when it changed anything, [Undo] ([undo] false
-     * for a line that offers its own; [label] names its copies). Nothing more for a job turned down at its question.
+     * Stopped before anything was written: not enough room, no answer, nothing there, cancelled, or
+     * a failure while finding. Said as its end ([announce]). Any thread.
      */
-    fun announceEnd(head: String, label: String, extension: String, changed: Boolean, undo: Boolean = true) {
+    fun refuse(why: String) {
+        if (endedAt != 0L) return
+        failed = !cancelled
+        endLine = why
+        endedAt = System.currentTimeMillis()
+        Log.warn("{}: {}", title, why)
+        announce(why, false)
+    }
+
+    /**
+     * The end of a job that got to writing, the same on every map: what it changed, counted
+     * ([endLine]); measured for the next estimate ([measureWrites]); said once ([announce]). [details]
+     * is for the log: what this map counted besides. Client thread.
+     */
+    fun end(details: String = "") {
+        if (endedAt != 0L) return
+        endedAt = System.currentTimeMillis()
+        measureWrites()
+        failed = error != null
+        val line = endLine(title, took(), changed, regionsChanged, clears, cancelled, error, nothing) + downloadQualityNote
+        endLine = line
+        Log.info(
+            "{} {} in {}: {} chunks new, {} updated, {} cleared, in {} regions; {} regions skipped{}{}{}",
+            title, if (cancelled || error != null) "stopped" else "finished", took(), changed.new, changed.updated, changed.cleared, regionsChanged,
+            skipped.size, if (skipped.size > 0) ": " + skipped.all().joinToString("; ") else "", details, fetchNote(),
+        )
+        announce(line, changed.any || error != null)
+    }
+
+    /**
+     * One line in chat, where it stays to be read after a map screen closes, with what was skipped
+     * and, when it changed anything, [Undo]. Nothing more for a job turned down at its question.
+     */
+    private fun announce(line: String, changedAny: Boolean) {
         if (declined) return
-        val batch = if (changed) Backups.batchName(label) else null
+        val batch = if (changedAny) Backups.batchName(label) else null
         batch?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it) }
-        Ui.tell(endLine(head, batch?.takeIf { undo }?.let { BackupCommands.undoButton() }))
+        Ui.tell(chatLine(line, batch?.let { BackupCommands.undoButton() }))
+    }
+
+    /** What the map's status line says of it: its question, what it waits for, how far it has got; its end line for a while after. */
+    fun status(): String? {
+        endLine?.let { line -> return line.takeIf { System.currentTimeMillis() - endedAt <= if (failed) FAILED_SHOWN else ENDED_SHOWN } }
+        return question ?: waitingFor ?: progressLine(title, finding, minOf(done.get() + 1, total), total, changed)
     }
 
     /**
@@ -377,11 +464,6 @@ open class RegionJob<T>(
 
     private var progressTicks = 0
 
-    /** Client thread, each tick the job works: away from the map (no screen open), the action bar says [line] every 2 s. */
-    fun sayProgress(line: String) {
-        if (++progressTicks % 40 == 0 && Config.progressLines) Ui.progress(line)
-    }
-
     /** [endedAt] less [startedAt], as "4.2s", "3m 10s" or "1h 5m". */
     fun took(): String {
         val millis = endedAt - startedAt
@@ -394,7 +476,7 @@ open class RegionJob<T>(
     }
 
     /** The end message for chat: [head], the regions skipped and a button to list them all, then [button]. */
-    private fun endLine(head: String, button: Component?): Component {
+    private fun chatLine(head: String, button: Component?): Component {
         val line = Component.literal(head).append("  ")
         val count = skipped.size
         if (count > 0) {
@@ -423,14 +505,76 @@ open class RegionJob<T>(
         /** Every so many regions, the drive's free room is looked at again. */
         private const val ROOM_EVERY = 16
 
-        /** The last job started in either map, for `/mapexposer skipped`; null after leaving a server. */
+        /** The last job started in either map (set by the map once it has made it), for `/mapexposer skipped` and [status]; null after leaving a server. */
         @Volatile
         var last: RegionJob<*>? = null
 
         /** The job waiting for your answer in chat ([checkBeforeWriting]), if any. */
         @Volatile
         var asking: RegionJob<*>? = null
+
+        /** How long a job's end line stays on the map's status line; one that failed, longer. */
+        private const val ENDED_SHOWN = 20_000L
+        private const val FAILED_SHOWN = 60_000L
+
+        /** The job under way in either map, if any: one that has not ended. */
+        val running: RegionJob<*>? get() = last?.takeIf { it.endedAt == 0L }
+
+        /** Whether the job under way is a download from BlueMap, which the settings' Stop download stops. */
+        val downloading: Boolean get() = running?.session != null
+
+        /**
+         * Why nothing more may be written into the map now: a job under way, a restore or a
+         * whole-map copy; null when nothing holds it. The same check on every map.
+         */
+        fun busy(): String? = Backups.busyReason() ?: running?.let { Ui.text("skysmapexposer.download.something_already_being_written") }
+
+        /** What holds the map and how it goes, for the settings' Download button; null when nothing does. */
+        fun busyStatus(): String? = Backups.busyReason() ?: running?.status()
+
+        /** What the map's status line says of the last job: how it goes, or how it ended, for a while. */
+        fun status(): String? = last?.status()
+
+        /** Stops the job under way after its region; false if there is none. */
+        fun cancelRunning(): Boolean = running?.cancel() != null
+
+        /** Each client tick: away from the map, the job under way says how it goes above the hotbar every 2 s, whatever it is doing. */
+        fun tick() {
+            val job = running ?: return
+            if (++job.progressTicks % 40 == 0 && Config.progressLines) job.status()?.let(Ui::progress)
+        }
+
+        /** "Download from BlueMap: region 3 of 10 (512 chunks so far)", or that it is still finding its regions. */
+        internal fun progressLine(title: String, finding: Boolean, at: Int, total: Int, changed: ChunkCount): String =
+            if (finding) Ui.text("skysmapexposer.download.finding_regions", title)
+            else Ui.text("skysmapexposer.download.region_chunks_so_far", title, at, total, changed.new + changed.updated + changed.cleared)
+
+        /**
+         * A job's end line, the same on every map: done or stopped, how long it took and what it
+         * changed in chunks and regions; or [nothing] when it changed nothing; or [error] and what
+         * was written before it.
+         */
+        internal fun endLine(title: String, took: String, changed: ChunkCount, regions: Int, clears: Boolean, cancelled: Boolean, error: String?, nothing: String): String {
+            val counted = if (clears || changed.cleared > 0) {
+                Ui.text("skysmapexposer.download.chunks_cleared", Ui.plural("skysmapexposer.download.chunks", changed.cleared), Ui.plural("skysmapexposer.download.regions", regions))
+            } else {
+                Ui.text("skysmapexposer.download.chunks_new_updated", Ui.plural("skysmapexposer.download.chunks", changed.new + changed.updated), Ui.plural("skysmapexposer.download.regions", regions), changed.new, changed.updated)
+            }
+            return when {
+                error != null -> Ui.text("skysmapexposer.download.written_before_stopped", error, counted)
+                cancelled -> Ui.text("skysmapexposer.download.stopped_after", title, took, counted)
+                !changed.any -> nothing
+                else -> Ui.text("skysmapexposer.download.done_in", title, took, counted)
+            }
+        }
     }
+}
+
+/** Chunks a job changed: new (your map had nothing there), updated, and taken off; counted the same on every map. */
+data class ChunkCount(val new: Int = 0, val updated: Int = 0, val cleared: Int = 0) {
+    val any: Boolean get() = new + updated + cleared > 0
+
+    operator fun plus(other: ChunkCount) = ChunkCount(new + other.new, updated + other.updated, cleared + other.cleared)
 }
 
 /** A block rectangle, inclusive at both ends. */

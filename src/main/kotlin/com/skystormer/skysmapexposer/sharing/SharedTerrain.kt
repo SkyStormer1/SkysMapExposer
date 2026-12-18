@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.UnreadableRegion
 import com.skystormer.skysmapexposer.sharing.ShareFormat.unzigzag
 import com.skystormer.skysmapexposer.sharing.ShareFormat.varint
 import com.mojang.brigadier.arguments.IntegerArgumentType
@@ -436,14 +437,20 @@ object SharedTerrain {
         return out.size()
     }
 
-    /** One region of [file], read from disk when it is about to be written; throws if it cannot be read. Any thread. */
-    fun region(file: Opened, entry: Entry): Region {
+    /**
+     * One region of [file], read from disk when it is about to be written; [UnreadableRegion] (and
+     * the log says why) if it cannot be read, which every map skips and names at the end. Any thread.
+     */
+    fun region(file: Opened, entry: Entry): Region = try {
         val bytes = ByteArray(entry.length)
         RandomAccessFile(file.path.toFile(), "r").use { input ->
             input.seek(entry.offset)
             input.readFully(bytes)
         }
-        return regionOf(bytes, entry.regionX, entry.regionZ)
+        regionOf(bytes, entry.regionX, entry.regionZ)
+    } catch (e: Exception) {
+        Log.error("Could not read region ${entry.regionX}_${entry.regionZ} of ${file.path}; left it out", e)
+        throw UnreadableRegion(e)
     }
 
     /**

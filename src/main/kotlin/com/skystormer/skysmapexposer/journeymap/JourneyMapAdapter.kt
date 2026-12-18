@@ -291,12 +291,6 @@ object JourneyMapAdapter : MapAdapter {
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String =
         JourneyMapEdits.addShared(file, unexploredOnly)
 
-    override fun downloadStatus(): String? = JourneyMapEdits.status()?.takeIf { JourneyMapEdits.running }
-
-    override val downloading: Boolean get() = JourneyMapEdits.downloading
-
-    override fun cancelDownload(): Boolean = JourneyMapEdits.cancel()
-
     override val canDownload: Boolean get() = true
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String = JourneyMapEdits.download(unexploredOnly, area)

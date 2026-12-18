@@ -220,7 +220,7 @@ object Commands {
     private fun setSeason(text: String?): String = Seasons.set(
         text,
         MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString(),
-        busy = MapMods.adapter?.downloadStatus() != null,
+        busy = RegionJob.busy() != null,
     )
 
     /** Whether chat says why BlueMap's terrain is missing in cave mode ([CaveNotice]). */

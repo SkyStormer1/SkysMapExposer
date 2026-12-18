@@ -296,7 +296,7 @@ object Config {
     /** Whether joining a server not set up yet says so in chat, with a button to set it up ([SetupPrompt]). */
     var setupPrompt by bool(true)
 
-    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.sayProgress]). */
+    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.tick]). */
     var progressLines by bool(true)
 
     /** Whether Map Exposer asks GitHub, once a game launch, if there is a newer release ([UpdateChecker]). */

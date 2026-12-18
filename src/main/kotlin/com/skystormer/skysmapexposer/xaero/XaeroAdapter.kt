@@ -30,6 +30,7 @@ import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
@@ -101,7 +102,7 @@ object XaeroAdapter : MapAdapter {
      */
     @JvmStatic
     fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) {
-        val status = BlueMapDownload.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
+        val status = RegionJob.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
         val font = Screens.getMinecraft(screen).font
         val half = font.width(status) / 2 + 4
         val middle = screen.width / 2
@@ -326,13 +327,6 @@ object XaeroAdapter : MapAdapter {
         WaypointShare.add(dimension, from, waypoints)
 
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
-
-    override fun downloadStatus(): String? =
-        BlueMapDownload.busyElsewhere() ?: if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
-
-    override val downloading: Boolean get() = BlueMapDownload.downloading
-
-    override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
     override val canDownload: Boolean get() = true
 

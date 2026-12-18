@@ -47,25 +47,8 @@ object MapClear {
         }
         if (plan.regions.isEmpty()) return rule.nothing
         val regions = plan.regions.map { (x, z) -> Triple(x, z) { Clearing(x, z, rule.clears) as XaeroWriter.Pixels? } }
-        var label = ""
-        label = BlueMapDownload.startLocal(
-            regions, plan.dimensionId, plan.layer, false,
-            title = Ui.text("skysmapexposer.edit.clearing", rule.what), doing = Ui.text("skysmapexposer.edit.clearing", rule.what), source = "",
-        ) { tally ->
-            if (tally.cleared == 0) Ui.text("skysmapexposer.edit.nothing_clear_you_have", rule.what)
-            else {
-                val batch = com.skystormer.skysmapexposer.backups.Backups.batchName(label)
-                // The action bar is gone in seconds, and the batch name is needed to undo this.
-                Ui.tell(
-                    Component.translatable("skysmapexposer.edit.cleared_chunks", tally.cleared, rule.what).let { message ->
-                        if (batch == null) message
-                        else message.append(com.skystormer.skysmapexposer.backups.BackupCommands.undoButton())
-                    }
-                )
-                Ui.text("skysmapexposer.edit.xaero_cleared_chunks", tally.cleared, rule.what, if (batch != null) Ui.text("skysmapexposer.edit.mapexposer_undo_puts_them") else "")
-            }
-        } ?: return BlueMapDownload.lastRefusal
-        return Ui.text("skysmapexposer.edit.xaero_clearing", rule.what)
+        BlueMapDownload.startLocal(regions, plan.dimensionId, plan.layer, false, Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true)?.let { return it }
+        return Ui.text("skysmapexposer.edit.clearing_started", rule.what)
     }
 
     private class Plan(val dimensionId: String, val layer: Int, val regions: List<Pair<Int, Int>>, val rule: ClearRules.Rule)

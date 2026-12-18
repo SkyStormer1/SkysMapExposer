@@ -104,12 +104,6 @@ interface MapAdapter {
     fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String? =
         Ui.text("skysmapexposer.chat.this_map_mod_cannot")
 
-    /** What is writing into the map or holding it (a download, clear, import, restore or copy) and how it goes; null when nothing is. */
-    fun downloadStatus(): String? = null
-
-    /** Whether what [downloadStatus] reports is a download from BlueMap, which the settings' Stop download stops. */
-    val downloading: Boolean get() = false
-
     /** Whether BlueMap can be downloaded into this map ([download]). */
     val canDownload: Boolean get() = false
 
@@ -118,9 +112,6 @@ interface MapAdapter {
      * it or only where the map has nothing ([DownloadOffer]); what to tell you.
      */
     fun download(unexploredOnly: Boolean, area: ShareFormat.Area? = null): String = Ui.text("skysmapexposer.chat.map_cant_download")
-
-    /** Stops whatever is writing into the map (a download, clear or import) after its region; false if nothing was. */
-    fun cancelDownload(): Boolean = false
 
     /** The ending of this map's region files (`.zip`, `.png`), so a copy of another map's is never put back into it ([Backups]). */
     val regionExtension: String get() = ""

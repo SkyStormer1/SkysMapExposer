@@ -5,14 +5,16 @@ import com.skystormer.skysmapexposer.Ui
 
 /**
  * The regions a download, clear or terrain file import left out, and why, so the end message can
- * name them rather than point at the log. Each region is named once, with its last reason.
+ * name them rather than point at the log. Each region is named once, with its last reason. Added
+ * to from the finding and writing threads too.
  */
 class SkippedRegions {
 
     private val regions = LinkedHashMap<Pair<Int, Int>, String>()
 
-    val size get() = regions.size
+    val size: Int @Synchronized get() = regions.size
 
+    @Synchronized
     fun add(x: Int, z: Int, why: String) {
         regions.remove(x to z)
         regions[x to z] = why
@@ -23,6 +25,7 @@ class SkippedRegions {
         "${region.first},${region.second} at ${region.first * 512}, ${region.second * 512} ($why)"
 
     /** "2 regions skipped: -3,5 at -1536, 2560 (…), …", the first [SHOWN] of them; empty for none. */
+    @Synchronized
     fun summary(): String {
         if (regions.isEmpty()) return ""
         val named = regions.entries.take(SHOWN).joinToString(", ") { line(it.key, it.value) }
@@ -33,6 +36,7 @@ class SkippedRegions {
     }
 
     /** Every one, a line each. */
+    @Synchronized
     fun all(): List<String> = regions.entries.map { line(it.key, it.value) }
 
     companion object {
@@ -40,7 +44,13 @@ class SkippedRegions {
         val NOT_LOADED get() = Ui.text("skysmapexposer.skipped.xaero_did_not_load")
         val ADVICE get() = Ui.text("skysmapexposer.skipped.advice")
 
+        /** A region of a terrain file that could not be read, on every map ([UnreadableRegion]). */
+        val UNREADABLE get() = Ui.text("skysmapexposer.skipped.couldnt_read_from_file")
+
         fun notBackedUp(why: String) = Ui.text("skysmapexposer.skipped.couldnt_back_up", why)
+
+        /** A region that could not be changed, after an error the log has in full. */
+        fun notChanged(e: Throwable) = Ui.text("skysmapexposer.skipped.couldnt_change", e.message?.takeIf { it.length <= 80 } ?: e.javaClass.simpleName)
 
         /** Why a copy could not be made, in a few words; the full error, file names and all, is in the log. */
         fun whyNotCopied(e: Throwable): String = when (e) {
@@ -52,6 +62,9 @@ class SkippedRegions {
         }
     }
 }
+
+/** A region of a terrain file that could not be read: skipped and named at the end ([SkippedRegions.UNREADABLE]). */
+class UnreadableRegion(cause: Throwable) : Exception(cause)
 
 /** Runs a tick's work, turning an error into [stop] instead of a crash. */
 object TickGuard {

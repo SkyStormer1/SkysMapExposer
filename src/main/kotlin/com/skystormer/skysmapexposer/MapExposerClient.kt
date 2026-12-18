@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
@@ -181,6 +182,7 @@ object MapExposerClient : ClientModInitializer {
             }
         }
         MapMods.adapter?.tick(client, Session.current)
+        RegionJob.tick()
         ChatShare.tick()
         ChatCoords.tick()
         PlayerPings.tick()

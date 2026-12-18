@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.download.DownloadOffer
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.OtherDimensionCoords
@@ -184,7 +185,7 @@ internal object JourneyMapMenus {
         // The list and downloads read BlueMap, so they are only worth offering on a server that has one.
         if (Session.current != null) {
             item(menu, "players", Ui.text("skysmapexposer.menu.players_item")) { Ui.open(PlayerListScreen(map.screen)) }
-            if (!JourneyMapEdits.running) {
+            if (RegionJob.busy() == null) {
                 item(menu, "download", Ui.text("skysmapexposer.menu.download_bluemap_item")) { block -> DownloadOffer.offer(block.x, block.z, JourneyMapSelection.area) }
                 // As on Xaero's map: what would go is said in chat, with the button to go ahead.
                 item(menu, "season", Ui.text("skysmapexposer.menu.clear_old_season")) { offerClear(com.skystormer.skysmapexposer.overlay.ClearRules.Kind.OLD_SEASON) }
@@ -211,7 +212,7 @@ internal object JourneyMapMenus {
         }
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
         val above = listOfNotNull(
-            JourneyMapEdits.status() ?: MapPrep.status() ?: CaveNotice.line(),
+            RegionJob.status() ?: MapPrep.status() ?: CaveNotice.line(),
             BiomePicks.all.keys.takeIf { it.isNotEmpty() }?.joinToString(", ", Ui.text("skysmapexposer.menu.highlighted")) { BiomePicks.nameOf(it) },
         ).filter { it.isNotBlank() }
         JourneyMapSelection.draw(map, event.graphics)

@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.biomes.BiomeZoom
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -335,15 +336,15 @@ object AutoTest {
                 "mapdownload" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
                     Log.info("AutoTest: map download: {}", MapMods.adapter?.download(false, ShareFormat.Area(a shr 4, b shr 4, c shr 4, d shr 4)))
                 }
-                "mapwait" -> MapMods.adapter?.downloadStatus()?.let {
+                "mapwait" -> RegionJob.busyStatus()?.let {
                     queue.addFirst(step)
                     waitUntil = now + 1_000L
                 } ?: Log.info("AutoTest: map job done")
-                "downloadwait" -> if (com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.running) {
+                "downloadwait" -> if (RegionJob.running != null) {
                     queue.addFirst(step)
                     waitUntil = now + 1_000L
                 } else {
-                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.status())
+                    Log.info("AutoTest: download: {}", RegionJob.status())
                 }
                 "addshared" -> {
                     val id = SharedTerrain.lastOpened() ?: return Log.info("AutoTest: no map file open")
@@ -577,7 +578,7 @@ object AutoTest {
         val dip = fps < 60 || worstMs > 50.0
         if (dip) fpsDips++
         val jobs = listOfNotNull(
-            MapMods.adapter?.downloadStatus()?.let { "map: $it" },
+            RegionJob.busyStatus()?.let { "map: $it" },
             com.skystormer.skysmapexposer.terrain.TerrainFill.status().takeIf { com.skystormer.skysmapexposer.terrain.TerrainFill.running }?.let { "fill: $it" },
         ).joinToString("; ").ifEmpty { "-" }
         Log.info(

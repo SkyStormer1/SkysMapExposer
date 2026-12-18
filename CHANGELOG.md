@@ -87,6 +87,10 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap: a region it holds open and will not take BlueMap's picture for is listed as kept open, rather than left out without a word.
 - Biome guesses of land BlueMap renders while you play fetch each tile once, not once per region under it, and stop after 5 failed tries rather than trying every minute all session.
 - The sea floor no longer downloads a 3D tile a second time when asked for just as the first download ends. A sea floor turned off and on again draws no old floor where BlueMap changed meanwhile.
+- Downloads, clears and added terrain files end the same way on Xaero's map and JourneyMap: one line in chat with the time taken, the chunks changed (new and updated, or cleared) and the regions they are in, the regions skipped, and **[Undo]**. The same line stays on the map's status line for 20 seconds, or a minute if it failed. The jobs have the same names on both maps (Download from BlueMap, Adding X's map, Clearing ...), and how far they have got shows above the hotbar at the same moments, also while finding the regions, waiting for your answer or paused.
+- JourneyMap: a region whose copy or file cannot be written is listed as skipped with the reason, as on Xaero's map, rather than left out without a word; regions still held open when an edit is stopped are listed too. An error while writing stops the job instead of the game. BlueMap having nothing in the area picked is said before anything starts.
+- Xaero's map: a region of a terrain file that cannot be read is listed as skipped with the reason, as on JourneyMap, rather than counted in a note.
+- On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
 
 ## 1.10.0
 

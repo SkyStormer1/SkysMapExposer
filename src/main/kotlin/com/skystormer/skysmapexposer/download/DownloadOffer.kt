@@ -87,11 +87,11 @@ object DownloadOffer {
             }))
             .then(ClientCommands.literal("no").then(ClientCommands.argument("question", IntegerArgumentType.integer()).executes {
                 val asking = asked(it)
-                if (asking != null) MapMods.adapter?.cancelDownload()
+                asking?.cancel()
                 Ui.reply(it, if (asking != null) Ui.text("skysmapexposer.download.not_downloading") else Ui.text("skysmapexposer.download.nothing_asked"))
             }))
             .then(ClientCommands.literal("cancel").executes {
-                Ui.reply(it, if (MapMods.adapter?.cancelDownload() == true) Ui.text("skysmapexposer.chat.stopping_after_region_on") else Ui.text("skysmapexposer.chat.nothing_being_written_into"))
+                Ui.reply(it, if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.chat.stopping_after_region_on") else Ui.text("skysmapexposer.chat.nothing_being_written_into"))
             })
     }
 

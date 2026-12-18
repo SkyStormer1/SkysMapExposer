@@ -193,10 +193,13 @@ object Backups {
         runCatching { noted.write(into) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
     }
 
-    /** Whether a whole map is being copied ([copyInBackground]): nothing writes into a map meanwhile, so the copy is of one moment. */
+    /**
+     * Whether a whole map is being copied: waiting for the map to save what it holds (Xaero's), or
+     * written ([copyInBackground]). Nothing writes into a map meanwhile, so the copy is of one moment.
+     */
     @Volatile
     var copying = false
-        private set
+        internal set
 
     /**
      * A whole map's copy, made off the game thread so a big map never freezes it, for both maps:
@@ -254,7 +257,7 @@ object Backups {
 
     /** Why nothing may be written into a map while a restore or a whole-map copy holds it; null if neither does. */
     fun busyReason(): String? = when {
-        restoring -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
+        restoring || withdrawing -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
         copying -> Ui.text("skysmapexposer.edit.copy_map_being_made")
         else -> null
     }
@@ -349,6 +352,10 @@ object Backups {
     @Volatile
     var restoring = false
         private set
+
+    /** While a restore still takes its chunks back out of a map's own cache (JourneyMap's chunk cache) off the game thread: as [restoring]. */
+    @Volatile
+    var withdrawing = false
 
     /**
      * [putBack] off the game thread, so a big copy never freezes the game; [done] is told on the game

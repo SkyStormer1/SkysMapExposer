@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.backups.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.background
@@ -39,7 +40,7 @@ object JourneyMapBackups {
      * off it. [done] is told the outcome; returns what to say now.
      */
     fun backUpWholeMap(done: (String) -> Unit): String {
-        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return Ui.text("skysmapexposer.edit.wait_for_what_being")
+        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.wait_for_what_being")
         val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
@@ -65,7 +66,7 @@ object JourneyMapBackups {
      * chunk cache are taken back out. What was done and a note, or why not.
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (JourneyMapEdits.running || JourneyMapEdits.withdrawing || Backups.restoring || Backups.copying) return Ui.text("skysmapexposer.edit.wait_for_what_being")
+        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.wait_for_what_being")
         val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
@@ -121,13 +122,13 @@ object JourneyMapBackups {
             val ledger = JourneyMapCacheWrites.ledgerIn(preview.batch)
             if (Files.isRegularFile(ledger)) {
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
-                JourneyMapEdits.withdrawing = true
+                Backups.withdrawing = true
                 background("SkysMapExposer JourneyMap cache restore") {
                     try {
                         val taken = JourneyMapCacheWrites.withdraw(dimension, ledger)
                         if (taken > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache", taken)
                     } finally {
-                        JourneyMapEdits.withdrawing = false
+                        Backups.withdrawing = false
                     }
                 }
             }

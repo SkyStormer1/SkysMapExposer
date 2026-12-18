@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.Ui
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
@@ -242,41 +243,32 @@ object TerrainFiles {
             )
             return null
         }
-        val unreadable = AtomicInteger()
-        val ahead = ReadAhead(file, unreadable)
+        val ahead = ReadAhead(file)
         val regions = file.entries.mapIndexed { index, entry -> Triple(entry.regionX, entry.regionZ) { ahead.get(index) } }
-        return BlueMapDownload.startShared(regions, file.dimensionId, file.layer, file.from, unexploredOnly) {
-            val count = unreadable.get()
-            if (count == 0) "" else Ui.plural("skysmapexposer.edit.unreadable_regions", count)
-        }
+        return BlueMapDownload.startShared(regions, file.dimensionId, file.layer, file.from, unexploredOnly)
     }
 
     /**
      * Reads [file]'s regions on [worker], a few ahead of the one being written, so that the
      * client thread only ever picks up a region that is ready. Used on the client thread only.
      */
-    private class ReadAhead(val file: SharedTerrain.Opened, val unreadable: AtomicInteger) {
+    private class ReadAhead(val file: SharedTerrain.Opened) {
         private val reads = HashMap<Int, Future<XaeroWriter.Pixels>>()
 
-        /** Region [index], or null while it is still being read. */
+        /** Region [index], or null while it is still being read; [UnreadableRegion] if it cannot be. */
         fun get(index: Int): XaeroWriter.Pixels? {
             for (i in index..minOf(index + AHEAD, file.entries.lastIndex)) {
-                reads.getOrPut(i) { worker.submit(Callable { region(file, file.entries[i], unreadable) }) }
+                reads.getOrPut(i) { worker.submit(Callable { TerrainFormat.SharedRegion(SharedTerrain.region(file, file.entries[i])) }) }
             }
             val read = reads.getValue(index)
             if (!read.isDone) return null
             reads.remove(index)
-            return read.get()
+            return try {
+                read.get()
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            }
         }
-    }
-
-    /** One region of [file], read when it is about to be written; nothing if it cannot be read, counted in [unreadable]. */
-    private fun region(file: SharedTerrain.Opened, entry: SharedTerrain.Entry, unreadable: AtomicInteger): XaeroWriter.Pixels = try {
-        TerrainFormat.SharedRegion(SharedTerrain.region(file, entry))
-    } catch (e: Exception) {
-        Log.error("Could not read region ${entry.regionX}_${entry.regionZ} of ${file.path}; left it out", e)
-        unreadable.incrementAndGet()
-        TerrainFormat.SharedRegion(SharedTerrain.Region(entry.regionX, entry.regionZ))
     }
 
     /** Leaving the server: a half-saved file is no use, and files opened there were for its map. */

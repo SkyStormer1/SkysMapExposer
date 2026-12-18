@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.backups.xaero
 
-import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
@@ -129,10 +129,8 @@ object MapBackup {
 
     private class Snapshot(val origin: Origin, val name: String, val into: Path, val waiting: MutableList<Pair<Int, Int>>, val done: (String) -> Unit)
 
+    /** A whole-map copy waiting for Xaero to save; [Backups.copying] meanwhile, so nothing else writes. */
     @Volatile private var snapshot: Snapshot? = null
-
-    /** Whether a whole-map copy is waiting for Xaero to save or being written: no download starts meanwhile. */
-    val taking: Boolean get() = snapshot != null
 
     /**
      * Copies every region of the layer on screen (in the Nether usually a cave layer, not the
@@ -142,7 +140,7 @@ object MapBackup {
      */
     fun snapshot(done: (String) -> Unit): String {
         if (snapshot != null) return Ui.text("skysmapexposer.edit.copy_map_already_being")
-        if (BlueMapDownload.running) return Ui.text("skysmapexposer.edit.something_being_written_into")
+        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.something_being_written_into")
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         return try {
@@ -152,6 +150,7 @@ object MapBackup {
             val regions = Backups.regionsIn(shown.folder)
             val waiting = regions.filter { (x, z) -> fileIsCurrent(origin, x, z) == null }.toMutableList()
             snapshot = Snapshot(origin, name, into, waiting, done)
+            Backups.copying = true
             tick()
             if (snapshot == null) "" else Ui.text("skysmapexposer.edit.having_xaero_save_region", waiting.size)
         } catch (e: Throwable) {
@@ -185,6 +184,7 @@ object MapBackup {
             }
         } catch (e: Throwable) {
             snapshot = null
+            Backups.copying = false
             Log.error("Could not take a copy of the map", e)
             taking.done(Ui.text("skysmapexposer.edit.could_not_copy_map"))
         }
@@ -204,7 +204,7 @@ object MapBackup {
      * regions around you; or why not.
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (BlueMapDownload.running) return Ui.text("skysmapexposer.edit.something_being_written_into")
+        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.something_being_written_into")
         val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         // The files go back off the game thread; Xaero is told on it once they are in.
         Backups.putBackInBackground(root, preview, Backups.server(), putBackOne = { batch, target, entry ->
@@ -298,6 +298,7 @@ object MapBackup {
     /** Leaving the server: a copy waiting for Xaero is not taken. */
     fun leave() {
         forget()
+        if (snapshot != null) Backups.copying = false
         snapshot = null
     }
 

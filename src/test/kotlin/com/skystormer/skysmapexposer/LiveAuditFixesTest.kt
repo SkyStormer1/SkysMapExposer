@@ -236,7 +236,7 @@ class LiveAuditFixesTest {
         val old = BitSet(32 * 32).apply { set(0) } // chunk (0, 0) was taken; chunk (1, 0) at pixel 16 is player-explored
         val taken = BitSet(pixels.size)
         val changed = JourneyMapEdits.merge(pixels, picture, unexploredOnly = true, old = old, taken = taken)
-        assertFalse(changed)
+        assertFalse(changed.any)
         assertTrue(taken.get(0), "previously BlueMap-owned matching pixel should retain ownership")
         assertFalse(taken.get(16), "player-explored matching pixel should not be claimed")
     }
