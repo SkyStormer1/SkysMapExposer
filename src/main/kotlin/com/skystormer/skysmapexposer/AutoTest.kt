@@ -327,6 +327,12 @@ object AutoTest {
                 // `addshared blank|all`: the map file opened last, added to the map in use, as its chat button would.
                 // `openmap <file>`: a file in the shared maps folder opened, as `/mapexposer terrain open` does.
                 "openmap" -> SharedTerrain.open(SharedTerrain.folder.resolve(rest.trim()))
+                // `pretendfree <MB>|off`: every check of room on the drive is told it has that much free, so running short
+                // is tested without filling a drive; `off` goes back to the drive's own.
+                "pretendfree" -> {
+                    com.skystormer.skysmapexposer.download.DownloadCheck.pretendFree = rest.trim().takeIf { it != "off" }?.toLong()?.shl(20)
+                    Log.info("AutoTest: pretend free: {}", rest.trim())
+                }
                 // `download <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into Xaero's map; `downloadwait` waits for it.
                 "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
                     Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.start(BlockArea(a, b, c, d), false, null))

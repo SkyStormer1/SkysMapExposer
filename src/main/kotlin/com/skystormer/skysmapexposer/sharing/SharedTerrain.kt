@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.UnreadableRegion
 import com.skystormer.skysmapexposer.sharing.ShareFormat.unzigzag
@@ -71,7 +72,6 @@ object SharedTerrain {
     /** Saving more chunks a side than this asks first ([bigWarning]); the same as a share in chat. */
     const val WARN_SIDE = ShareFormat.MAX_SIDE
     /** Room kept free on the drive: a save does not start, or stops, rather than leave less. */
-    private const val ROOM_SPARE = 256L shl 20
     private const val MAX_OVERLAYS = 16
     private const val KEEP_OPENED = 5
     private val FILE_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss")
@@ -218,12 +218,13 @@ object SharedTerrain {
 
     /**
      * Before a save of [regions] regions: why it cannot go ahead, if the
-     * drive the shared maps folder is on has too little room for it ([ROOM_SPARE] kept free besides).
+     * drive the shared maps folder is on has too little room for it, by the same rule as a download
+     * ([DownloadCheck.noRoom]: [DownloadCheck.ROOM_SPARE] kept free besides).
      */
     fun noRoom(regions: Int): String? {
         val free = freeSpace() ?: return null
         val needed = estimate(regions)
-        if (free >= needed + ROOM_SPARE) return null
+        if (!DownloadCheck.noRoom(needed, free)) return null
         return Ui.text("skysmapexposer.shared.not_enough_room_on", size(needed), size(free))
     }
 
@@ -238,14 +239,10 @@ object SharedTerrain {
     }
 
     /** True once the drive is so full that a save going on should stop rather than fill it. */
-    fun nearlyFull(): Boolean = (freeSpace() ?: Long.MAX_VALUE) < ROOM_SPARE
+    fun nearlyFull(): Boolean = (freeSpace() ?: Long.MAX_VALUE) < DownloadCheck.ROOM_SPARE
 
-    private fun freeSpace(): Long? = try {
-        Files.createDirectories(folder)
-        Files.getFileStore(folder).usableSpace
-    } catch (e: Exception) {
-        null
-    }
+    /** The room on the shared maps folder's drive, asked as a download asks ([DownloadCheck.room]). */
+    private fun freeSpace(): Long? = DownloadCheck.room(folder).first
 
     /** About how big a file of [regions] full regions comes out (saves so far: 200 to 330 bytes a chunk). */
     private fun estimate(regions: Int): Long = regions * 1024L * 330

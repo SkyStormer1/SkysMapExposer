@@ -159,16 +159,28 @@ object DownloadCheck {
      */
     fun leavesLittle(bytes: Long, free: Long?): Boolean = free != null && (free - bytes < LOW_FREE || bytes > free / 4)
 
-    /** The free and total bytes of the drive [folder] is on (or would be: its nearest folder that exists); nulls if they cannot be told. */
+    /**
+     * For the test driver only (`pretendfree` in AutoTest, which plain builds leave out): the free
+     * bytes every check here is told the drive has, so running short of room is tested without
+     * filling a real drive. Null: the drive's own.
+     */
+    @Volatile
+    internal var pretendFree: Long? = null
+
+    /**
+     * The free and total bytes of the drive [folder] is on (or would be: its nearest folder that
+     * exists); nulls if they cannot be told. Every check of room asks here: downloads, far fills and
+     * terrain files alike.
+     */
     fun room(folder: Path?): Pair<Long?, Long?> {
         var at: Path? = folder?.toAbsolutePath()
         while (at != null && !Files.exists(at)) at = at.parent
-        if (at == null) return null to null
+        if (at == null) return pretendFree to null
         return try {
             val store = Files.getFileStore(at)
-            store.usableSpace to store.totalSpace
+            (pretendFree ?: store.usableSpace) to store.totalSpace
         } catch (e: Exception) {
-            null to null
+            pretendFree to null
         }
     }
 
