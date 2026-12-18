@@ -95,6 +95,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Clearing asks the same question on Xaero's map and JourneyMap.
 - JourneyMap: saving a terrain file says how far it has got above the hotbar and on the map's line, and its result stays on the map's line for a while, as on Xaero's map.
 - **Stop saving** says one line, the same on both maps and from `/mapexposer terrain cancel`: the file is dropped at once, with nothing more said later.
+- `/mapexposer backup`, `restore`, `undo` and `redo` refused while the map is busy say what holds it (a job, a restore or a copy), in the same words on both maps.
 
 ## 1.10.0
 

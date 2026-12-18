@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer.backups.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
-import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.background
@@ -33,14 +32,12 @@ object JourneyMapBackups {
      * may be newer than its file, else the file.
      */
 
-    /** Copies JourneyMap's whole day map of the dimension you are in (`/mapexposer backup`). What to say. */
     /**
-     * Copies JourneyMap's map of the dimension you are in, as Xaero's is copied: the regions
+     * Copies JourneyMap's map of the dimension it shows (`/mapexposer backup`), as Xaero's is copied: the regions
      * JourneyMap holds are read from its memory here, on the game thread, and everything is written
      * off it. [done] is told the outcome; returns what to say now.
      */
     fun backUpWholeMap(done: (String) -> Unit): String {
-        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.wait_for_what_being")
         val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         val name = LocalDateTime.now().format(Backups.STAMP) + "-full-" + SafeFiles.name(Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, MapLayers.SURFACE))
@@ -66,8 +63,6 @@ object JourneyMapBackups {
      * chunk cache are taken back out. What was done and a note, or why not.
      */
     fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.wait_for_what_being")
-        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
         // What JourneyMap holds of the regions is read here, on the game thread; the files are copied
@@ -89,15 +84,7 @@ object JourneyMapBackups {
                 JourneyMapFiles.write(into.resolve(region), pixels)
             }
         }
-        Backups.putBackInBackground(root, preview, Backups.server(), current) { restored, error ->
-            if (restored == null) {
-                Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
-                done(null, Ui.text("skysmapexposer.edit.could_not_put_back", error?.message ?: error?.javaClass?.simpleName))
-            } else {
-                done(restored, afterRestore(preview, restored))
-            }
-        }
-        return null
+        return Backups.putBackInBackground(preview, current, after = { afterRestore(preview, it) }, done = done)
     }
 
     /** Client thread: JourneyMap told about the regions a restore put back; the note for the player, if any. */
@@ -132,7 +119,6 @@ object JourneyMapBackups {
                     }
                 }
             }
-            Log.info("Put back {} regions of {} into JourneyMap's {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
             if (held > 0) Ui.text("skysmapexposer.edit.are_open_in_journeymap", held) else null
         } catch (e: Throwable) {
             Log.error("Could not tell JourneyMap about the restored regions of '${preview.name}'", e)

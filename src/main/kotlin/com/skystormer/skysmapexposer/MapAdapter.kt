@@ -126,15 +126,15 @@ interface MapAdapter {
     fun mappedFolder(dimensionId: String): java.nio.file.Path? =
         backupTarget()?.takeIf { it.dimensionId == dimensionId && it.layer == MapLayers.SURFACE }?.folder
 
-    /** Copies the whole map on screen ([Backups]); [done] is told the outcome. What to say now. */
-    fun backUpWholeMap(done: (String) -> Unit): String = Ui.text("skysmapexposer.chat.map_cant_copy")
+    /** Copies the whole map on screen ([Backups]), once nothing is being written into it; [done] is told the outcome. What to say now. */
+    fun backUpWholeMap(done: (String) -> Unit): String
 
     /**
      * Puts copy [preview] back into this map, off the game thread ([Backups.putBackInBackground]), and
      * has it read the regions again; [done] is told on the game thread what was done and a note, or
      * why not. Returns why it cannot start, or null once it has.
      */
-    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = Ui.text("skysmapexposer.chat.map_cant_restore")
+    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String?
 
     /** The map on screen, which a clear works on ([ClearRules.preview], [ClearRules.confirm]); or why it can't be cleared. */
     fun clearTarget(): Pair<ClearRules.Target?, String?>

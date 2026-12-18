@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
@@ -41,7 +42,8 @@ object BackupCommands {
         root
             .then(ClientCommands.literal("backup").executes { context ->
                 val adapter = MapMods.adapter ?: return@executes Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
-                val now = adapter.backUpWholeMap { done -> Ui.tell(Component.literal(done)) }
+                // Not while anything is being written into the map, the same check on every map.
+                val now = RegionJob.busy() ?: adapter.backUpWholeMap { done -> Ui.tell(Component.literal(done)) }
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
             })
             .then(ClientCommands.literal("backups").executes(::list))

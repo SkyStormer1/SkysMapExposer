@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.backups.xaero
 
-import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
@@ -139,8 +138,6 @@ object MapBackup {
      * outcome. Returns what to say now.
      */
     fun snapshot(done: (String) -> Unit): String {
-        if (snapshot != null) return Ui.text("skysmapexposer.edit.copy_map_already_being")
-        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.something_being_written_into")
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         return try {
@@ -203,23 +200,12 @@ object MapBackup {
      * Restores [preview] and has Xaero read its regions again. Returns what was done, and a note on
      * regions around you; or why not.
      */
-    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? {
-        if (RegionJob.busy() != null) return Ui.text("skysmapexposer.edit.something_being_written_into")
-        val root = Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
+    fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? =
         // The files go back off the game thread; Xaero is told on it once they are in.
-        Backups.putBackInBackground(root, preview, Backups.server(), putBackOne = { batch, target, entry ->
+        Backups.putBackInBackground(preview, putBackOne = { batch, target, entry ->
             Backups.putBackFile(batch, target, entry)
             forgetPicture(target, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
-        }) { restored, error ->
-            if (restored == null) {
-                Log.error("Could not put the copy '${preview.name}' back", error ?: IllegalStateException("no reason given"))
-                done(null, Ui.text("skysmapexposer.edit.could_not_put_back", error?.message ?: error?.javaClass?.simpleName))
-            } else {
-                done(restored, reread(preview, restored))
-            }
-        }
-        return null
-    }
+        }, after = { reread(preview, it) }, done = done)
 
     /** Client thread: has Xaero read the restored regions again; the note for the player. */
     private fun reread(preview: Backups.Preview, restored: Backups.Restored): String {
@@ -235,7 +221,6 @@ object MapBackup {
                 dimension?.let { reread(it, x, z, preview.target.layer) }
                 if (here && player != null && reaches(player.blockX, player.blockZ, x, z, reach)) nearYou++
             }
-            Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
             Ui.text("skysmapexposer.edit.zoom_in_over_them", if (nearYou > 0) Ui.text("skysmapexposer.edit.them_are_right_around", nearYou) else "")
         } catch (e: Throwable) {
             Log.error("Could not have Xaero read the restored regions of '${preview.name}' again", e)

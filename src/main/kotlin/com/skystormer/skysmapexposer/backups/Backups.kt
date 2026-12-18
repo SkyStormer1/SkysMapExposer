@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import net.minecraft.client.Minecraft
@@ -358,23 +359,37 @@ object Backups {
     var withdrawing = false
 
     /**
-     * [putBack] off the game thread, so a big copy never freezes the game; [done] is told on the game
-     * thread what was put back, or what went wrong. Only one at a time ([restoring]).
+     * [putBack] off the game thread, so a big copy never freezes the game, the same for every map:
+     * not while anything is being written into the map ([RegionJob.busy]), only one at a time
+     * ([restoring]). Then, on the game thread, the map's [after] (it has the map read the regions
+     * again; the note for you, if any), and [done] is told what was put back and that note, or
+     * nothing and why it failed. Returns why it cannot start, or null once it has.
      */
     fun putBackInBackground(
-        root: Path, preview: Preview, server: String,
+        preview: Preview,
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
-        done: (Restored?, Throwable?) -> Unit,
-    ) {
+        after: (Restored) -> String?,
+        done: (Restored?, String?) -> Unit,
+    ): String? {
+        RegionJob.busy()?.let { return it }
+        val root = backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
+        val server = server()
         restoring = true
         background("SkysMapExposer map restore") {
             val result = runCatching { putBack(root, preview, server, current = current, putBackOne = putBackOne) }
             Minecraft.getInstance().execute {
                 restoring = false
-                done(result.getOrNull(), result.exceptionOrNull())
+                result.onSuccess { restored ->
+                    Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
+                    done(restored, after(restored))
+                }.onFailure { e ->
+                    Log.error("Could not put the copy '${preview.name}' back", e)
+                    done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName))
+                }
             }
         }
+        return null
     }
 
     /**
