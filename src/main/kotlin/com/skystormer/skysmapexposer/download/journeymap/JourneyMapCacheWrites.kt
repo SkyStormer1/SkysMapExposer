@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
@@ -209,7 +210,7 @@ internal object JourneyMapCacheWrites {
          * trip through a portal during a job changes it, and its files must never have two writers.
          */
         private val open: Boolean
-            get() = Minecraft.getInstance().level?.dimension()?.identifier()?.toString() == dimension
+            get() = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) == dimension
 
         private val factory = PalettedContainerFactory.create(registries)
         private val biomes = registries.lookupOrThrow(Registries.BIOME)

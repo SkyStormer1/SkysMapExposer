@@ -191,7 +191,7 @@ object MapExposerClient : ClientModInitializer {
         ChatShare.tick()
         ChatCoords.tick()
         PlayerPings.tick()
-        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
+        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show()
         FramePacer.game.tick()
         PictureUploads.tick()
         MapPrep.tick(Session.current)

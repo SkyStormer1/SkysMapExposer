@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.sharing
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
@@ -233,7 +234,7 @@ object ChatCoords {
             "the_nether", "the-nether" -> Config.NETHER
             "the_end", "the-end" -> Config.END
             else -> where.replace('$', ':').takeIf { ':' in it }
-        } ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: return null
+        } ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
         return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull() ?: UNKNOWN_Y, z, dimension)
     }
 
@@ -252,7 +253,7 @@ object ChatCoords {
         val z = values["z"]?.toIntOrNull() ?: return null
         val y = values["y"]?.toIntOrNull() ?: UNKNOWN_Y
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
-            ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: return null
+            ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
         val name = values["name"]?.trim('"', '\'')?.takeIf { it.isNotBlank() }
         return Position(name, x, y, z, if (':' in dimension) dimension else "minecraft:$dimension")
     }

@@ -112,14 +112,14 @@ object Ui {
         copy(floor(x).toInt(), y?.let { floor(it).toInt() }, floor(z).toInt(), dimension, name)
 
     fun copy(x: Int, y: Int?, z: Int, dimension: String?, name: String? = null) {
-        val where = dimension ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: Config.OVERWORLD
+        val where = dimension ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: Config.OVERWORLD
         val text = ChatCoords.format(name, x, y, z, where)
         try {
             Minecraft.getInstance().keyboardHandler.setClipboard(text)
             say(Ui.text("skysmapexposer.chat.copied_in_paste_in", name?.let { "$it, " } ?: "", x, y ?: "~", z, dimensionName(where)))
         } catch (e: Throwable) {
             Log.error("Could not copy $text to the clipboard", e)
-            say(Ui.text("skysmapexposer.chat.could_not_copy_clipboard", text))
+            tell(Ui.text("skysmapexposer.chat.could_not_copy_clipboard", text))
         }
     }
 }

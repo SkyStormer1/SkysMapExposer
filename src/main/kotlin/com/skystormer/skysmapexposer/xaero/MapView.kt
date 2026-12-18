@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
@@ -118,7 +119,7 @@ object MapView {
         // at a translated position that means nothing in the dimension now being shown. Coming back
         // to your own dimension goes to you; going elsewhere goes to the origin. Both ride the same
         // held move, so that they survive that shift.
-        val here = minecraft.level?.dimension()?.identifier()?.toString()
+        val here = minecraft.level?.let(MapExposerClient::dimensionOf)
         move = Move(viewed, 0, 0, toPlayer = viewed == here)
         waited = 0
     }
@@ -130,7 +131,7 @@ object MapView {
      */
     @JvmStatic
     fun hideArrow(): Boolean = viewingAnotherDimension() &&
-        WaypointRules.arrowScale(Minecraft.getInstance().level?.dimension()?.identifier()?.toString(), MarkerElements.worldMapDimension()) == null
+        WaypointRules.arrowScale(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf), MarkerElements.worldMapDimension()) == null
 
     /** For `RadarRendererMixin`: hide Xaero's entity radar on the world map. */
     @JvmStatic
@@ -154,7 +155,7 @@ object MapView {
     @JvmStatic
     fun viewingAnotherDimension(): Boolean {
         val viewed = MarkerElements.worldMapDimension() ?: return false
-        val here = Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: return false
+        val here = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return false
         return viewed != here
     }
 

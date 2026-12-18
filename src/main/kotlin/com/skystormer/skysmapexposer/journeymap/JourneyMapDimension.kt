@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
@@ -49,7 +50,7 @@ object JourneyMapDimension {
     @JvmStatic
     fun arrowScale(): Double? {
         val shown = chosen ?: return null
-        return WaypointRules.arrowScale(Minecraft.getInstance().level?.dimension()?.identifier()?.toString(), shown.identifier().toString())
+        return WaypointRules.arrowScale(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf), shown.identifier().toString())
     }
 
     /** How deep the render thread is in JourneyMap's work for the full-screen map: drawing it, its Chat Position key. */

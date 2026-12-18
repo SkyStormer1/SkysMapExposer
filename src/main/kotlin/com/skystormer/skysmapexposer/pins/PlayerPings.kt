@@ -204,18 +204,29 @@ object PlayerPings {
 
     // ---- sending ----
 
+    /** What to tell the player after a ping: a [refusal] (nothing was sent) or a note. */
+    class Reply(val text: String, val refusal: Boolean) {
+        /** Shows it where the message rule puts it: a refusal in chat ([Ui.tell]), a note with [Ui.say]. Client thread. */
+        fun show() = if (refusal) Ui.tell(text) else Ui.say(text)
+
+        override fun toString() = text
+    }
+
+    private fun note(key: String, vararg args: Any?) = Reply(Ui.text(key, *args), refusal = false)
+    private fun refusal(key: String, vararg args: Any?) = Reply(Ui.text(key, *args), refusal = true)
+
     /** Pings block ([x], [z]) of [dimension]; [y] is a guess from what is loaded unless given. Returns what to tell the player. */
-    fun send(dimension: String, x: Int, z: Int, y: Int): String {
-        val me = Minecraft.getInstance().player ?: return Ui.text("skysmapexposer.chat.not_in_world")
+    fun send(dimension: String, x: Int, z: Int, y: Int): Reply {
+        val me = Minecraft.getInstance().player ?: return refusal("skysmapexposer.chat.not_in_world")
         val to = recipients()
         if (to.isEmpty()) {
             val waiting = pickedNotTrustingMe()
-            return if (waiting.isEmpty()) Ui.text("skysmapexposer.chat.nobody_you_ping_online")
-            else Ui.text("skysmapexposer.chat.have_not_trusted_you", waiting.joinToString())
+            return if (waiting.isEmpty()) refusal("skysmapexposer.chat.nobody_you_ping_online")
+            else refusal("skysmapexposer.chat.have_not_trusted_you", waiting.joinToString())
         }
-        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return Ui.text("skysmapexposer.chat.still_sending_your_last")
+        if (!ChatShare.ping(to, ShareInbox.pingBody(x, y, z, dimension))) return refusal("skysmapexposer.chat.still_sending_your_last")
         show(me.gameProfile.name(), me.uuid, dimension, x, y, z)
-        return Ui.text("skysmapexposer.chat.pinged", to.joinToString())
+        return note("skysmapexposer.chat.pinged", to.joinToString())
     }
 
     /**
@@ -224,9 +235,9 @@ object PlayerPings {
      * the second press within [DOUBLE_PRESS_MILLIS]; not for a command typed ([byKey] false), which
      * always pings.
      */
-    fun sendLookedAt(byKey: Boolean = true): String? {
+    fun sendLookedAt(byKey: Boolean = true): Reply? {
         val minecraft = Minecraft.getInstance()
-        val me = minecraft.player ?: return Ui.text("skysmapexposer.chat.not_in_world")
+        val me = minecraft.player ?: return refusal("skysmapexposer.chat.not_in_world")
         if (byKey && Config.pingDoublePressNear && pickableInReach(minecraft, me)) {
             val now = Util.getMillis()
             val second = now - lastNearPress <= DOUBLE_PRESS_MILLIS
@@ -234,7 +245,7 @@ object PlayerPings {
             if (!second) return null
         }
         val hit = me.pick(KEY_REACH, 1f, false)
-        if (hit.type != HitResult.Type.BLOCK) return Ui.text("skysmapexposer.chat.nothing_ping_there_look")
+        if (hit.type != HitResult.Type.BLOCK) return refusal("skysmapexposer.chat.nothing_ping_there_look")
         val pos = (hit as BlockHitResult).blockPos
         return send(me.level().dimension().identifier().toString(), pos.x, pos.z, pos.y)
     }
@@ -278,7 +289,7 @@ object PlayerPings {
      * chunk loaded ([loadedGround]); else BlueMap's height there, fetched first, as when the map has
      * nothing drawn; else where you stand, or [UNKNOWN_Y]. Returns what to tell the player now.
      */
-    fun sendFromMap(dimension: String, x: Int, z: Int, mapY: Int?): String {
+    fun sendFromMap(dimension: String, x: Int, z: Int, mapY: Int?): Reply {
         mapY?.takeIf { Minecraft.getInstance().level?.isOutsideBuildHeight(it) == false }?.let { return send(dimension, x, z, it) }
         loadedGround(dimension, x, z)?.let { return send(dimension, x, z, it) }
         val session = Session.current
@@ -290,9 +301,9 @@ object PlayerPings {
                 Log.warn("Could not read BlueMap's height for a ping at {}, {}: {}", x, z, e.toString())
                 null
             }
-            Minecraft.getInstance().execute { Ui.say(send(dimension, x, z, y ?: guessedY(dimension))) }
+            Minecraft.getInstance().execute { send(dimension, x, z, y ?: guessedY(dimension)).show() }
         }
-        return Ui.text("skysmapexposer.chat.finding_height_there_on")
+        return note("skysmapexposer.chat.finding_height_there_on")
     }
 
     /** BlueMap's ground height at block ([x], [z]) of map [mapId], from its finest tile; null where it has nothing. Off the client thread. */
@@ -327,7 +338,7 @@ object PlayerPings {
     /** With nothing to go on: what you stand on, in [dimension]; from another dimension [UNKNOWN_Y]. */
     private fun guessedY(dimension: String): Int {
         val minecraft = Minecraft.getInstance()
-        val here = minecraft.level?.dimension()?.identifier()?.toString() == dimension
+        val here = minecraft.level?.let(MapExposerClient::dimensionOf) == dimension
         return minecraft.player?.blockY?.minus(1)?.takeIf { here } ?: UNKNOWN_Y
     }
 

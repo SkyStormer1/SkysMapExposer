@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
@@ -341,7 +342,7 @@ object TerrainFill {
             val progress = job.progress
             // The fill keeps to the dimension it started in, wherever you go; the mods that can no
             // longer take its chunks drop out ([FillProgress.use]).
-            fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
+            fun nowIn(): String? = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf)?.let(Ui::dimensionName)
 
             // Small square pieces, nearest first, going round each ring in turn so that one piece
             // follows the next beside it: neighbours share tiles, which are then read only once.

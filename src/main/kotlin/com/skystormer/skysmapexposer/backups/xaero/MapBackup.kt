@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups.xaero
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
@@ -245,7 +246,7 @@ object MapBackup {
             var nearYou = 0
             val minecraft = Minecraft.getInstance()
             val player = minecraft.player
-            val here = minecraft.level?.dimension()?.identifier()?.toString() == preview.target.dimensionId
+            val here = minecraft.level?.let(MapExposerClient::dimensionOf) == preview.target.dimensionId
             val dimension = dimensionOf(preview.target.dimensionId)
             // Xaero maps what is within your render distance, so only regions that reaches count.
             val reach = (minecraft.options.renderDistance().get() + 1) * 16

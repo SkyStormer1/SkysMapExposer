@@ -79,6 +79,10 @@ import java.nio.file.Path
  *   download from BlueMap into Xaero's map; `mapdownload minX minZ maxX maxZ` into whichever map is installed, and
  *   `mapwait` waits for it or an added map file
  * - `addshared blank|all` adds the map file opened last, as its chat button would
+ * - `pretendfree <MB>|off` tells every check of room on the drive it has that much free, to test running short; `off` goes back to the drive's own
+ * - `pickbiome <biome>` picks that biome for the highlight, as the map bar would
+ * - `guessat <x> <z>` logs the overlay's guess at the biome of that block, as the line under the mouse names it
+ * - `overlaycounts <map> <tileX> <tileZ>` logs the Xaero overlay's kept and blank tile frames since last asked, and that finest tile's state
  * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler; `wheel <clicks>` the wheel (negative: down)
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
  * - `join <world>` opens that singleplayer world, first making it (creative, peaceful) if needed
@@ -195,7 +199,7 @@ object AutoTest {
                     val parts = rest.split(' ', limit = 4)
                     val (x, y, z) = parts.take(3).map { it.toInt() }
                     val name = parts.getOrElse(3) { "Test" }
-                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(dimension, "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0)))?.said)
                 }
                 "waypointin" -> {
@@ -319,7 +323,7 @@ object AutoTest {
                 "zoom" -> client.gui.screen()?.let { it.javaClass.getMethod(if (rest == "in") "zoomIn" else "zoomOut").invoke(it) }
                 // `gotoplayer`: the map centred on the first player BlueMap lists in your dimension.
                 "gotoplayer" -> {
-                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     val session = Session.current ?: return
                     val player = session.server.mapFor(dimension)?.let(session.markers::players)?.firstOrNull() ?: return Log.info("AutoTest: no players listed")
                     Log.info("AutoTest: go to {}: {}", player.label, MapMods.adapter?.goTo(dimension, player.x.toInt(), player.z.toInt(), client.gui.screen(), player.uuid))
@@ -362,7 +366,7 @@ object AutoTest {
                 // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it.
                 "guessat" -> {
                     val (x, z) = rest.split(' ').map { it.toInt() }
-                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     val session = Session.current ?: return
                     val guess = session.server.mapFor(dimension)?.let { OverlayBiomes.biomeAt(OverlayBiomes.folder(session, it), x, z) }
                     Log.info("AutoTest: guess at {} {}: {}", x, z, guess?.identifier())
@@ -370,7 +374,7 @@ object AutoTest {
                 "goto" -> {
                     val parts = rest.split(' ')
                     val (x, z) = parts.take(2).map { it.toInt() }
-                    val dimension = parts.getOrNull(2) ?: client.level?.dimension()?.identifier()?.toString() ?: return
+                    val dimension = parts.getOrNull(2) ?: client.level?.let(MapExposerClient::dimensionOf) ?: return
                     Log.info("AutoTest: go to: {}", MapMods.adapter?.goTo(dimension, x, z, client.gui.screen(), null))
                 }
                 "mouse" -> {
@@ -505,7 +509,7 @@ object AutoTest {
                     ?.mapNotNull { entry -> entry.configError.orElse(null)?.let { "${entry.fieldName.string}: ${it.string}" } }
                     ?.joinToString(" | ")?.ifEmpty { "none" })
                 // `pingkey`: what the ping key would do now, without needing a key bound: ping, or leave it to pick block.
-                "pingkey" -> Log.info("AutoTest: ping key: {}", PlayerPings.sendLookedAt() ?: "left to pick block")
+                "pingkey" -> Log.info("AutoTest: ping key: {}", PlayerPings.sendLookedAt()?.text ?: "left to pick block")
                 // `litematica <file> <x> <y> <z>`: places schematics/<file> with its corner there, as Litematica's own menu would.
                 "litematica" -> {
                     val parts = rest.split(' ')

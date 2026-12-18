@@ -74,7 +74,7 @@ object MapMenu {
             title = Ui.text("skysmapexposer.menu.share_waypoints_with_player"),
         ) { parent ->
             // The picker starts on the dimension you are in and goes on to the others, so it opens even with none here.
-            val (dimension, mine) = map.myWaypoints() ?: return@Entry Ui.say(Ui.text("skysmapexposer.cmd.no_waypoints_share_your"))
+            val (dimension, mine) = map.myWaypoints() ?: return@Entry Ui.tell(Ui.text("skysmapexposer.cmd.no_waypoints_share_your"))
             Ui.open(WaypointShareScreen(parent, dimension, mine))
         }
         if (where != null) {
@@ -82,7 +82,7 @@ object MapMenu {
             entries += Entry(
                 "ping", Ui.text("skysmapexposer.menu.ping_here"), Ui.text("skysmapexposer.menu.ping_tip", to.joinToString()),
                 if (to.isEmpty()) Ui.text("skysmapexposer.menu.nobody_to_ping") else null, title = Ui.text("skysmapexposer.menu.ping_this_spot"),
-            ) { Ui.say(PlayerPings.sendFromMap(where, x, z, click.y)) }
+            ) { PlayerPings.sendFromMap(where, x, z, click.y).show() }
             // Xaero's menu is 150 wide at every GUI scale and cuts off anything longer, so the name is short and the tooltip says the rest.
             WaypointRules.counterpartName(where)?.let { other ->
                 entries += Entry(
@@ -176,7 +176,7 @@ object MapMenu {
      */
     fun lines(): List<String> = listOfNotNull(
         RegionJob.status() ?: TerrainSave.status() ?: MapPrep.status() ?: CaveNotice.line(),
-        if (BiomePicks.any) BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { BiomePicks.nameOf(it) } else null,
+        BiomePicks.highlightedLine(),
     ).filter { it.isNotBlank() }
 
     /** [lines] down from [top], centred on [middle], each on a dark strip: for a map with no style of its own for them. */

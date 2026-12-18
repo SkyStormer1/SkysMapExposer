@@ -711,6 +711,7 @@
   "skysmapexposer.map.cave_mode_off_on": "Cave mode is off on Xaero's world map of the %s, so BlueMap's terrain shows; the cave button on the map turns it back on",
   "skysmapexposer.map.no_biomes_are_highlighted": "No biomes are highlighted",
   "skysmapexposer.map.highlighted": "Highlighted: ",
+  "skysmapexposer.map.other_dimension_xz": "%s X: %s Z: %s",
   "skysmapexposer.map.biome_highlights_cleared": "Biome highlights cleared",
   "skysmapexposer.map.no_biome_called_here": "No biome called '%s' here",
   "skysmapexposer.map.journeymap_plugin": "JourneyMap plugin: ",

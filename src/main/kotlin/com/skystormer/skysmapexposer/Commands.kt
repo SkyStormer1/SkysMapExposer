@@ -21,6 +21,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import com.mojang.brigadier.suggestion.SuggestionProvider
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
@@ -42,7 +43,7 @@ object Commands {
                 .then(ClientCommands.literal("players").executes(::players))
                 .then(
                     ClientCommands.literal("ping")
-                        .executes { Ui.reply(it, PlayerPings.sendLookedAt(byKey = false) ?: "") }
+                        .executes { Ui.reply(it, PlayerPings.sendLookedAt(byKey = false)?.text ?: "") }
                         .then(ClientCommands.argument("x", IntegerArgumentType.integer())
                             .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(::ping)))
                 )
@@ -50,13 +51,13 @@ object Commands {
                     ClientCommands.literal("trust")
                         .executes(::trusted)
                         .then(ClientCommands.argument("player", StringArgumentType.word())
-                            .suggests { _, builder -> ChatShare.others().forEach(builder::suggest); builder.buildFuture() }
+                            .suggests(suggesting(ChatShare::others))
                             .executes { setTrusted(it, true) })
                 )
                 .then(
                     ClientCommands.literal("untrust").then(
                         ClientCommands.argument("player", StringArgumentType.word())
-                            .suggests { _, builder -> PlayerPings.trustedOnline().forEach(builder::suggest); builder.buildFuture() }
+                            .suggests(suggesting(PlayerPings::trustedOnline))
                             .executes { setTrusted(it, false) }
                     )
                 )
@@ -65,12 +66,12 @@ object Commands {
                         .executes(::pingTo)
                         .then(ClientCommands.literal("add").then(
                             ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests { _, builder -> PlayerPings.trustedOnline().forEach(builder::suggest); builder.buildFuture() }
+                                .suggests(suggesting(PlayerPings::trustedOnline))
                                 .executes { setPingedTo(it, true) }
                         ))
                         .then(ClientCommands.literal("remove").then(
                             ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests { _, builder -> PlayerPings.recipients().forEach(builder::suggest); builder.buildFuture() }
+                                .suggests(suggesting(PlayerPings::recipients))
                                 .executes { setPingedTo(it, false) }
                         ))
                 )
@@ -79,7 +80,7 @@ object Commands {
                         .then(ClientCommands.literal("cancel").executes(::cancelShare))
                         .then(
                             ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests { _, builder -> ChatShare.others().forEach(builder::suggest); builder.buildFuture() }
+                                .suggests(suggesting(ChatShare::others))
                                 .then(ClientCommands.literal("waypoints").executes(::shareWaypoints))
                         )
                 )
@@ -108,7 +109,7 @@ object Commands {
                 .then(
                     ClientCommands.literal("terrain").then(ClientCommands.literal("open")
                         .then(ClientCommands.argument("file", StringArgumentType.greedyString())
-                            .suggests { _, builder -> SharedTerrain.list().forEach(builder::suggest); builder.buildFuture() }
+                            .suggests(suggesting(SharedTerrain::list))
                             .executes(::openTerrain)))
                 )
                 .then(ClientCommands.literal("refresh").executes(::refresh)
@@ -170,6 +171,12 @@ object Commands {
         dispatcher.register(root)
     }
 
+    /** Suggests, for an argument being typed, what [names] gives at the time. */
+    private fun suggesting(names: () -> List<String>) = SuggestionProvider<FabricClientCommandSource> { _, builder ->
+        names().forEach(builder::suggest)
+        builder.buildFuture()
+    }
+
     /** Every region the last download, clear or import into either map skipped, and why. */
     private fun skipped(context: CommandContext<FabricClientCommandSource>): Int {
         val all = RegionJob.last?.skipped?.all().orEmpty()
@@ -197,7 +204,8 @@ object Commands {
         } else {
             val level = Minecraft.getInstance().level
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0
-            source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, session.server.maps))
+            val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.dimensionName(dimension) ?: dimension}: $map" }
+            source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, maps))
             source.sendFeedback(
                 Component.translatable("skysmapexposer.cmd.chunks_recorded_here_tiles", visited, session.tiles.size, session.tiles.countIn(TileStore.State.FAILED))
             )
@@ -223,7 +231,7 @@ object Commands {
     /** The season start of the dimension the map shows, or else the one you are in; not while the map is being written. */
     private fun setSeason(text: String?): String = Seasons.set(
         text,
-        MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString(),
+        MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf),
         busy = RegionJob.busy() != null,
     )
 
@@ -263,7 +271,7 @@ object Commands {
     /** Pings a block of the dimension you are in. */
     private fun ping(context: CommandContext<FabricClientCommandSource>): Int {
         val dimension = MapExposerClient.dimensionOf(context.source.level)
-        return Ui.reply(context, PlayerPings.sendFromMap(dimension, IntegerArgumentType.getInteger(context, "x"), IntegerArgumentType.getInteger(context, "z"), null))
+        return Ui.reply(context, PlayerPings.sendFromMap(dimension, IntegerArgumentType.getInteger(context, "x"), IntegerArgumentType.getInteger(context, "z"), null).text)
     }
 
     /** Who you trust among those online. Anyone else stays trusted, but only shows here once they are on. */
@@ -301,7 +309,7 @@ object Commands {
         fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
         return ClientCommands.literal("biome")
             .executes {
-                Ui.reply(it, if (!BiomePicks.any) Ui.text("skysmapexposer.map.no_biomes_are_highlighted") else BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { key -> BiomePicks.nameOf(key) })
+                Ui.reply(it, BiomePicks.highlightedLine() ?: Ui.text("skysmapexposer.map.no_biomes_are_highlighted"))
             }
             .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
             .then(ClientCommands.argument("biome", StringArgumentType.greedyString())

@@ -20,6 +20,6 @@ object OtherDimensionCoords {
         val shown = MapMods.adapter?.shownDimension() ?: return null
         val other = WaypointRules.counterpartName(shown) ?: return null
         val (otherX, _, otherZ) = WaypointRules.counterpart(x, z, shown)
-        return "$other X: $otherX Z: $otherZ"
+        return Ui.text("skysmapexposer.map.other_dimension_xz", other, otherX, otherZ)
     }
 }

@@ -60,8 +60,11 @@ object Config {
         PropertyDelegateProvider<Any?, Setting<T>> { _, property -> Setting(property.name, default, read, write).also { settings += it } }
     private fun bool(default: Boolean) = setting(default, { it.asBoolean }, ::JsonPrimitive)
     private fun int(default: Int, min: Int = Int.MIN_VALUE, max: Int = Int.MAX_VALUE) = setting(default, { it.asInt.coerceIn(min, max) }, ::JsonPrimitive)
-    private fun float(default: Float, min: Float, max: Float) = setting(default, { it.asFloat.coerceIn(min, max) }, ::JsonPrimitive)
-    private fun double(default: Double, max: Double = Double.MAX_VALUE) = setting(default, { it.asDouble.coerceAtMost(max) }, ::JsonPrimitive)
+    private fun float(default: Float, min: Float, max: Float) = setting(default, { finite(it.asDouble).toFloat().coerceIn(min, max) }, ::JsonPrimitive)
+    private fun double(default: Double, max: Double = Double.MAX_VALUE) = setting(default, { finite(it.asDouble).coerceAtMost(max) }, ::JsonPrimitive)
+
+    /** Gson reads `NaN` and `Infinity`, which no setting can use: unreadable, like any typo. */
+    private fun finite(value: Double): Double = value.also { require(it.isFinite()) { "not a number: $it" } }
     private fun string(default: String) = setting(default, { it.asString }, ::JsonPrimitive)
 
     private fun settingOf(name: String): Setting<*> = settings.firstOrNull { it.key == name } ?: error("No setting called $name")
@@ -144,7 +147,7 @@ object Config {
      */
     var otherDimensionArrow by bool(true)
 
-    /** Which of those players the minimap shows. */
+    /** Which of BlueMap's players ([showPlayers]) the minimap shows too. */
     var minimapPlayers by setting(MinimapPlayers.ALWAYS, { element ->
         val saved = element.asString
         if (saved == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(saved)
@@ -408,16 +411,8 @@ object Config {
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }
             read("toldTrust") { readPlayers(it, toldTrust) }
-            read("fillOff") { element ->
-                val names = element.asJsonArray.map { it.asString }
-                fillOff.clear()
-                fillOff.addAll(names)
-            }
-            read("setupDeclined") { element ->
-                val names = element.asJsonArray.map { it.asString }
-                setupDeclined.clear()
-                setupDeclined.addAll(names)
-            }
+            read("fillOff") { readNames(it, fillOff) }
+            read("setupDeclined") { readNames(it, setupDeclined) }
             // The old "tileRefreshSeconds" and "tileHardRefreshHours" are ignored: they asked and
             // downloaded far too often ([tileCheckMinutes] and [fullDownloadHours] took over).
             read("servers") { element ->
@@ -451,6 +446,12 @@ object Config {
     )
 
     /** Player lists by server, as [trusted] and [pingTo] are saved. */
+    private fun readNames(element: JsonElement, into: MutableSet<String>) {
+        val names = element.asJsonArray.map { it.asString }
+        into.clear()
+        into.addAll(names)
+    }
+
     private fun readPlayers(element: JsonElement, into: MutableMap<String, MutableSet<UUID>>) {
         val read = element.asJsonObject.entrySet().associate { (server, players) ->
             server to players.asJsonArray.mapTo(LinkedHashSet()) { UUID.fromString(it.asString) }

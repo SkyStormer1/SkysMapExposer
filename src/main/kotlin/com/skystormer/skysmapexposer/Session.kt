@@ -33,8 +33,9 @@ import java.util.concurrent.TimeUnit
  * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
  * tiles, and the threads that fetch and save them.
  *
- * Exists only while connected to a server listed in the config; everywhere else [current] is null
- * and the mod does nothing but say so once.
+ * Exists only while connected to a server listed in the config; everywhere else [current] is null.
+ * Only what comes from BlueMap needs one: its tiles, the overlays, markers, the sea floor and map
+ * prep. Pings, chat positions, terrain files, the map menu, backups and clears work without.
  */
 class Session private constructor(server: Config.Server, val folder: Path) {
 
@@ -133,7 +134,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         gaps.gapsIn(if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer")
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
-    private val layoutAskedAt = HashMap<String, Long>()
+    private val layoutAsked = AskOnce()
 
     /** Follows the part of BlueMap whose terrain the installed map is showing. Client thread. */
     fun tickLiveTiles(dimension: String?) {
@@ -144,10 +145,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** How [map] lays out its tiles, or null while that is still being asked (retried each minute). */
     fun layout(map: String): BlueMap.MapLayout? {
         layouts[map]?.let { return it }
-        val now = System.currentTimeMillis()
-        val asked = layoutAskedAt[map]
-        if (asked == null || now - asked > 60_000L) {
-            layoutAskedAt[map] = now
+        if (layoutAsked.mayAsk(map)) {
             work {
                 try {
                     layouts[map] = blueMap.layout(map)
@@ -162,7 +160,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** What maps of a dimension with a ceiling show ([MapLayers.View]), remembered from last time until BlueMap is asked again. */
     private val views = ConcurrentHashMap<String, MapLayers.View>()
     private val viewsFile = folder.resolve("map-views.properties")
-    private val viewAskedAt = HashMap<String, Long>()
+    private val viewAsked = AskOnce()
 
     init {
         try {
@@ -184,11 +182,8 @@ class Session private constructor(server: Config.Server, val folder: Path) {
      * answers.
      */
     fun view(map: String): MapLayers.View? {
-        val now = System.currentTimeMillis()
-        val asked = viewAskedAt[map]
         val known = views[map]
-        if (asked == null || (known == null && now - asked > 60_000L)) {
-            viewAskedAt[map] = now
+        if (viewAsked.mayAsk(map, retry = known == null)) {
             work { askView(map, known) }
         }
         return known
@@ -324,6 +319,34 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             current = null
             MapPins.forget()
             previous?.close(restarting)
+        }
+    }
+
+    /**
+     * When each map was last asked something of BlueMap, so it is asked once and then, while
+     * unanswered, again at most each [RETRY]. Safe from any thread: only one of two threads asking
+     * at once gets a yes.
+     */
+    private class AskOnce {
+        private val askedAt = ConcurrentHashMap<String, Long>()
+
+        /** Whether to ask about [map] now (never asked, or with [retry] last asked over [RETRY] ago); if so, marks it asked. */
+        fun mayAsk(map: String, retry: Boolean = true): Boolean {
+            val now = System.currentTimeMillis()
+            var yes = false
+            askedAt.compute(map) { _, asked ->
+                if (asked == null || (retry && now - asked > RETRY)) {
+                    yes = true
+                    now
+                } else {
+                    asked
+                }
+            }
+            return yes
+        }
+
+        companion object {
+            const val RETRY = 60_000L
         }
     }
 }

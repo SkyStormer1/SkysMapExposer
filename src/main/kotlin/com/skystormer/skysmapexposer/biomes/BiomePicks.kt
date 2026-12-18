@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.biomes
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.Registries
 import net.minecraft.locale.Language
@@ -25,6 +26,9 @@ object BiomePicks {
 
     /** The picks and their colours, in the order they were picked. */
     val all: Map<ResourceKey<Biome>, Int> get() = picked
+
+    /** "Highlighted: …" and the biomes picked, by name; null while none are. */
+    fun highlightedLine(): String? = if (any) picked.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted"), transform = ::nameOf) else null
 
     fun isPicked(biome: ResourceKey<Biome>): Boolean = biome in picked
 
