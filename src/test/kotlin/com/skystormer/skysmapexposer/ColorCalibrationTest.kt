@@ -1,5 +1,11 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.BlockPalette
+import com.skystormer.skysmapexposer.download.ColorCalibration
+import com.skystormer.skysmapexposer.tiles.TileFile
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -68,7 +74,7 @@ class ColorCalibrationTest {
     }
 
     @Test
-    fun `JourneyMap shading keeps flat terrain at 1_0x and shades slopes gently`() {
+    fun `JourneyMap shading keeps flat terrain at 1_0x, shades slopes gently, and relights seams with Rim`() {
         assertEquals(1.0f, TilePixels.journeyMapLight(64, 64, 64), 0.0001f)
         assertTrue(TilePixels.xaeroLight(64, 64, 64) > 1.15f)
         assertTrue(TilePixels.journeyMapLight(66, 64, 64) > 1.0f)
@@ -76,10 +82,23 @@ class ColorCalibrationTest {
 
         val flatJm = TilePixels.shade(0xFF808080.toInt(), 64, 64, 64, 1, TilePixels.Shading.JOURNEYMAP)
         assertEquals(0xFF808080.toInt(), flatJm)
+
+        val size = 4
+        val width = size + 1
+        val source = IntArray(width * width * 2)
+        for (z in 0 until width) for (x in 0 until width) {
+            source[z * width + x] = 0xFF808080.toInt()
+            source[(z + width) * width + x] = 0xFF000040.toInt()
+        }
+        val alone = TilePixels.decode(source, size, 1, shading = TilePixels.Shading.JOURNEYMAP)
+        val northEdge = IntArray(width) { 68 }
+        val rim = TilePixels.Rim(north = northEdge, west = null, northWest = TilePixels.NONE)
+        val relit = TilePixels.relit(alone, TilePixels.presence(alone), size, TilePixels.Edges.of(source, size, 1), rim, TilePixels.Shading.JOURNEYMAP)
+        assertTrue((relit[0] and 0xFF) < (alone[0] and 0xFF), "Expected north border pixel to darken under taller neighbor with JourneyMap shading")
     }
 
     @Test
-    fun `TileFile stores shading byte and TileStore rebuilds when shading mode changes`(@TempDir folder: Path) {
+    fun `TileFile v4 stores shading byte and TileStore rebuilds when shading mode changes`(@TempDir folder: Path) {
         val image = BufferedImage(5, 10, BufferedImage.TYPE_INT_ARGB)
         for (z in 0 until 5) for (x in 0 until 5) image.setRGB(x, z, 0xFF80A060.toInt())
         for (z in 5 until 10) for (x in 0 until 5) image.setRGB(x, z, 0xFF000040.toInt())
@@ -105,6 +124,7 @@ class ColorCalibrationTest {
 
                 val xaeroStore = TileStore(blueMap, folder, Direct(), TilePixels.Shading.XAERO)
                 xaeroStore.get(key, 1, 4)
+                assertEquals(4, TileFile.VERSION)
                 assertEquals(TilePixels.Shading.XAERO.id, TileFile.header(smet).shading)
                 val xaeroPixel = TileFile.pixels(smet, 1)!![0] and 0xFFFFFF
 

@@ -1,4 +1,5 @@
 {
+  "minVersion": "0.8",
   "required": false,
   "plugin": "com.skystormer.skysmapexposer.plugin.MapMixinPlugin",
   "package": "com.skystormer.skysmapexposer.mixin.journeymap",
@@ -12,6 +13,7 @@
     "FullscreenShownMixin",
     "FullscreenToolbarMixin",
     "GridPassMixin",
+    "HeadPointMixin",
     "ImageHolderAccessor",
     "MapStateMixin",
     "OutlinePassMixin",

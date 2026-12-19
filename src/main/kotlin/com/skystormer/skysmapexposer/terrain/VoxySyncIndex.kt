@@ -1,8 +1,8 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.BlueMapPicture
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.chunkKey
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import java.nio.file.Path
@@ -10,9 +10,9 @@ import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * Compact per-dimension index of chunks synced into Voxy from BlueMap, storing a 24-bit surface
- * or 3D-tile content hash, quality flag (Surface vs 3D PRBM), and highest occupied section offset
- * per chunk (4 bytes per chunk in memory).
+ * Compact per-dimension index of chunks synced into Voxy (or worldmap) from BlueMap, storing a
+ * 24-bit surface or combined 3D-tile content hash, quality flag (Surface vs 3D PRBM), and highest
+ * occupied section offset per chunk (4 bytes per chunk in memory).
  *
  * Entries in memory:
  *  - `0`: unknown / not synced yet;
@@ -26,6 +26,7 @@ class VoxySyncIndex(
 ) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
+    private val hires3dCounts = HashMap<String, Int>()
     private val changed = HashSet<String>()
 
     @Synchronized
@@ -38,20 +39,35 @@ class VoxySyncIndex(
 
     @Synchronized
     fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
-        entriesIn(dimension).put(chunkKey(chunkX, chunkZ), EXTERNAL)
+        val map = entriesIn(dimension)
+        val prev = map.put(chunkKey(chunkX, chunkZ), EXTERNAL)
+        if (isHires3d(prev)) hires3dCounts[dimension] = (hires3dCounts[dimension] ?: 1) - 1
     }
 
     @Synchronized
     fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false) {
         val packed = pack(hash24, maxSectionOffset, hires3d)
         val map = entriesIn(dimension)
-        if (map.put(chunkKey(chunkX, chunkZ), packed) != packed) changed.add(dimension)
+        val prev = map.put(chunkKey(chunkX, chunkZ), packed)
+        if (prev != packed) {
+            changed.add(dimension)
+            val prev3d = isHires3d(prev)
+            if (prev3d != hires3d) {
+                val delta = if (hires3d) 1 else -1
+                hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 0) + delta).coerceAtLeast(0)
+            }
+        }
     }
 
     @Synchronized
     fun remove(dimension: String, chunkX: Int, chunkZ: Int) {
         val removed = entriesIn(dimension).remove(chunkKey(chunkX, chunkZ))
-        if (removed > 0) changed.add(dimension)
+        if (removed > 0) {
+            changed.add(dimension)
+            if (isHires3d(removed)) {
+                hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
+            }
+        }
     }
 
     @Synchronized
@@ -62,12 +78,11 @@ class VoxySyncIndex(
         return total
     }
 
+    /** O(1) count of 3D PRBM-synced chunks in [dimension] (maintained incrementally). */
     @Synchronized
     fun countHires3d(dimension: String): Int {
-        var total = 0
-        val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
-        while (iter.hasNext()) if (isHires3d(iter.next().intValue)) total++
-        return total
+        entriesIn(dimension)
+        return hires3dCounts[dimension] ?: 0
     }
 
     @Synchronized
@@ -85,7 +100,14 @@ class VoxySyncIndex(
     }
 
     private fun entriesIn(dimension: String): Long2IntOpenHashMap =
-        byDimension.getOrPut(dimension) { read(fileFor(dimension)) }
+        byDimension.getOrPut(dimension) {
+            read(fileFor(dimension)).also { map ->
+                var hires = 0
+                val iter = map.long2IntEntrySet().fastIterator()
+                while (iter.hasNext()) if (isHires3d(iter.next().intValue)) hires++
+                hires3dCounts[dimension] = hires
+            }
+        }
 
     private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
 
@@ -174,6 +196,23 @@ class VoxySyncIndex(
             return (hash xor (hash ushr 24)) and 0xFFFFFF
         }
 
+        /**
+         * Deterministically combines the 24-bit hashes of all overlapping hires tiles covering a
+         * chunk (pass them in sorted `(tx, tz)` order) so the chunk's hash never depends on which
+         * tile triggered the rebuild.
+         */
+        fun combineHashes24(hashes: IntArray): Int {
+            if (hashes.isEmpty()) return 0
+            if (hashes.size == 1) return hashes[0] and 0xFFFFFF
+            val sorted = IntArray(hashes.size) { hashes[it] and 0xFFFFFF }
+            sorted.sort()
+            var hash = 0x811C9DC5.toInt()
+            for (h in sorted) {
+                hash = (hash xor h) * 0x01000193
+            }
+            return (hash xor (hash ushr 24)) and 0xFFFFFF
+        }
+
         /** Fast 24-bit FNV-1a surface hash of chunk ([chunkX], [chunkZ]) inside [tile]. */
         fun chunkHash24(tile: BlueMapPicture.Tile, chunkX: Int, chunkZ: Int): Int {
             var hash = 0x811C9DC5.toInt()
@@ -258,7 +297,11 @@ object VoxySyncPolicy {
         return if (isLiveSse) ChunkAction.REPLACE_IF_TILE_NEWER else ChunkAction.SKIP
     }
 
-    /** Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known. */
+    /**
+     * Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known.
+     * Never fabricates a `nowMs` timestamp for player-visited chunks (`visitSeenMs > 0L`) when the
+     * server omits `Last-Modified` (`review-1.11.md` P2 #8).
+     */
     fun shouldApplyTile(
         action: ChunkAction,
         syncedPacked: Int,
@@ -267,7 +310,7 @@ object VoxySyncPolicy {
         tileModifiedMs: Long,
         tileHash24: Int,
         isLiveSse: Boolean,
-        nowMs: Long = System.currentTimeMillis(),
+        @Suppress("UNUSED_PARAMETER") nowMs: Long = System.currentTimeMillis(),
     ): Boolean = when (action) {
         ChunkAction.SKIP -> false
         ChunkAction.FILL_EMPTY -> true
@@ -281,11 +324,10 @@ object VoxySyncPolicy {
             }
         }
         ChunkAction.REPLACE_IF_TILE_NEWER -> {
-            val effectiveTileMs = if (tileModifiedMs > 0L) tileModifiedMs else if (isLiveSse) nowMs else 0L
             when {
-                effectiveTileMs <= 0L -> false
-                visitSeenMs <= 0L -> true
-                else -> effectiveTileMs > visitSeenMs + SELF_VOXEL_GRACE_MS
+                tileModifiedMs > 0L -> visitSeenMs <= 0L || tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS
+                visitSeenMs > 0L -> false
+                else -> isLiveSse
             }
         }
     }

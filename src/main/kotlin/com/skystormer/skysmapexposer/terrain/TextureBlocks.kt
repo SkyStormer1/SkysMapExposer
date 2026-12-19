@@ -22,17 +22,18 @@ class TextureBlocks private constructor(
     private val textures: Map<Block, Set<String>>,
     private val byTexture: Map<String, List<Block>>,
 ) {
-    private val names = HashMap<Block, String>()
-    private val picked = HashMap<String, Block?>()
+    // Filled as the fill goes, by the rebuilders on several threads at once.
+    private val names = java.util.concurrent.ConcurrentHashMap<Block, String>()
+    private val picked = java.util.concurrent.ConcurrentHashMap<Pair<Set<String>, Boolean>, java.util.Optional<Block>>()
 
     /** The block whose textures best match [faces] (texture names such as `minecraft:block/stone`), or null. */
     fun pick(faces: Set<String>, half: Boolean): Block? {
         var seen = faces
         // Something standing in water: the water is not the block.
         if (seen.size > 1 && WATER in seen) seen = seen - WATER - WATER_FLOW
-        val key = seen.sorted().joinToString(",") + if (half) "|h" else ""
-        picked[key]?.let { return it }
-        if (picked.containsKey(key)) return null
+        // Looked up by the set itself (no sorting or joining for every block); kept as a copy.
+        picked[seen to half]?.let { return it.orElse(null) }
+        val key = HashSet(seen) to half
         val candidates = HashSet<Block>()
         for (texture in seen) byTexture[texture]?.let(candidates::addAll)
         val stems = seen.map(::stem).toSet() + seen.map(::short)
@@ -44,11 +45,11 @@ class TextureBlocks private constructor(
                 .thenBy { block -> -textures[block]!!.size }
                 .thenBy { block -> name(block) }
         )
-        picked[key] = best
+        picked[key] = java.util.Optional.ofNullable(best)
         return best
     }
 
-    private fun name(block: Block): String = names.getOrPut(block) { BuiltInRegistries.BLOCK.getKey(block).path }
+    private fun name(block: Block): String = names.computeIfAbsent(block) { BuiltInRegistries.BLOCK.getKey(it).path }
 
     companion object {
         const val WATER = "minecraft:block/water_still"

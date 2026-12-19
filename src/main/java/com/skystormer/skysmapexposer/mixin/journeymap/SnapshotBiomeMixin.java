@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.mixin.journeymap;
 
-import com.skystormer.skysmapexposer.journeymap.JourneyMapImportedBiomes;
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes;
 import journeymap.client.model.map.MapType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.biome.Biome;

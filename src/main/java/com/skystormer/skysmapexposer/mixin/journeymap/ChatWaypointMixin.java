@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.mixin.journeymap;
 
-import com.skystormer.skysmapexposer.journeymap.JourneyMapChat;
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapChat;
 import net.minecraft.client.player.LocalPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

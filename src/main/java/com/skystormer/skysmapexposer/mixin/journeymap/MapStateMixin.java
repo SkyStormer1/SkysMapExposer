@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.skystormer.skysmapexposer.HookErrors;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension;
 import journeymap.client.model.entity.EntityDTO;
@@ -29,7 +30,9 @@ import org.spongepowered.asm.mixin.injection.At;
  * left alone. Optional (require = 0): a JourneyMap that has moved this costs the toggle, not the game.
  *
  * And while that map shows another dimension than yours, its radar (the animals, mobs, villagers and
- * players around you) is left off it, as on Xaero's map: they are not in the dimension shown.
+ * players around you) is left off it, as on Xaero's map: they are not in the dimension shown. An
+ * error in this mod's part of that is caught ({@link HookErrors#skipped}): JourneyMap gets its radar
+ * as it was for that refresh, and the next one tries again.
  */
 @Mixin(targets = "journeymap.client.model.map.MapState", remap = false)
 public abstract class MapStateMixin {
@@ -71,17 +74,24 @@ public abstract class MapStateMixin {
         RadarDrawStepFactory factory, List<EntityDTO> entities, Renderer renderer,
         InGameMapProperties properties, Operation<List<DrawStep>> original
     ) {
-        boolean fullscreen = (Object) this == Fullscreen.state();
-        if (fullscreen && JourneyMapDimension.showingOther()) return new ArrayList<>();
-        Minecraft client = Minecraft.getInstance();
-        if (JourneyMapAdapter.mirrorsPlayers(client, !fullscreen)) {
-            List<EntityDTO> remaining = new ArrayList<>(entities.size());
-            for (EntityDTO entry : entities) {
-                var entity = entry.getEntityRef().get();
-                if (!(entity instanceof Player) || entity == client.player) remaining.add(entry);
+        List<EntityDTO> remaining = null;
+        try {
+            boolean fullscreen = (Object) this == Fullscreen.state();
+            if (fullscreen && JourneyMapDimension.showingOther()) return new ArrayList<>();
+            Minecraft client = Minecraft.getInstance();
+            // One icon per player: those this mod draws a head for are left off JourneyMap's radar.
+            for (int i = 0; i < entities.size(); i++) {
+                var entity = entities.get(i).getEntityRef().get();
+                boolean drawn = entity instanceof Player && entity != client.player
+                    && JourneyMapAdapter.drawsPlayer(client, !fullscreen, entity.getUUID());
+                if (drawn && remaining == null) remaining = new ArrayList<>(entities.subList(0, i));
+                else if (!drawn && remaining != null) remaining.add(entities.get(i));
             }
-            return original.call(factory, remaining, renderer, properties);
+        } catch (Throwable e) {
+            HookErrors.skipped("JourneyMap radar hook", e);
+            remaining = null;
         }
-        return original.call(factory, entities, renderer, properties);
+        // Outside the catch: an error of JourneyMap's own is JourneyMap's, as without this mod.
+        return original.call(factory, remaining != null ? remaining : entities, renderer, properties);
     }
 }

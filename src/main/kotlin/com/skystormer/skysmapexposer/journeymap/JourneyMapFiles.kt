@@ -1,7 +1,10 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.levelKey
+import com.skystormer.skysmapexposer.overlay.MapAge
+import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
@@ -15,10 +18,8 @@ import journeymap.client.model.region.RegionImageCache
 import net.minecraft.client.Minecraft
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import javax.imageio.ImageIO
 
 /**
@@ -34,18 +35,35 @@ internal object JourneyMapFiles {
     const val REGION = 512
 
     /** JourneyMap's folder for [dimension]'s day map in the world you are in, or null before it has one. */
-    fun dayFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("day")
+    fun dayFolder(dimension: String): Path? = dimensionFolder(dimension)?.let { mapFolder(it, null) }
+
+    /**
+     * JourneyMap's folder, inside its [dimensionFolder], for the day map, or with [slice] for that
+     * cave slice's map, which JourneyMap names by the slice's number.
+     */
+    fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
+
+    /** How JourneyMap names its region pictures ([regionFile]), to date them by ([RegionAges]). */
+    val REGION_NAMES = RegionAges.Names("*.png", Regex("(-?\\d+),(-?\\d+)\\.png"))
 
     /** JourneyMap's chunk cache of [dimension] in the world you are in: one file per region, `c.x.z.jmc`. */
     fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("chunk_cache")
 
-    /** JourneyMap's folder for [dimension] in the world you are in: its map types' folders are inside. */
-    fun dimensionFolder(dimension: String): Path? {
-        val world = FileHandler.getJMWorldDir(Minecraft.getInstance()) ?: return null
-        return FileHandler.getDimPath(world, levelKey(dimension))
+    /**
+     * JourneyMap's folder for [dimension] in the world you are in: its map types' folders are inside.
+     * Null before it has one, or if this JourneyMap has moved the methods it is asked of
+     * ([JourneyMapAdapter.missingInternals] names which).
+     */
+    fun dimensionFolder(dimension: String): Path? = try {
+        FileHandler.getJMWorldDir(Minecraft.getInstance())?.let { FileHandler.getDimPath(it, levelKey(dimension)) }
+    } catch (e: LinkageError) {
+        null
     }
 
     fun regionFile(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.png")
+
+    /** Season dates for [dimension]'s day map, whose regions are in [folder] ([MapAge]). */
+    fun age(dimension: String, folder: Path): MapAge? = MapAge.of(dimension) { x, z -> regionFile(folder, x, z) }
 
     /** Whether JourneyMap holds region ([regionX], [regionZ]) of the dimension folder [dimensionFolder] in memory. Client thread. */
     fun held(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean = heldSet(dimensionFolder, regionX, regionZ) != null
@@ -68,20 +86,34 @@ internal object JourneyMapFiles {
     fun pixelsOf(holder: ImageHolder): IntArray? {
         val image = holder.image ?: return null
         if (image.width != REGION || image.height != REGION) return null
+        // All at once where it can be: a pixel at a time is some milliseconds of a frame.
+        if (image.format() == NativeImage.Format.RGBA) return image.pixels
         val pixels = IntArray(REGION * REGION)
         for (z in 0 until REGION) for (x in 0 until REGION) pixels[z * REGION + x] = image.getPixel(x, z)
         return pixels
     }
 
+    /** [pixels] (ARGB) in the order the game's pictures hold them in memory, ABGR: to make off the game thread. */
+    fun toNative(pixels: IntArray): IntArray = IntArray(pixels.size) { i ->
+        val p = pixels[i]
+        (p and 0xFF00FF00.toInt()) or ((p shr 16) and 0xFF) or ((p and 0xFF) shl 16)
+    }
+
+    /** Whether [replaceHeld] can hand [holder] a picture: false if this JourneyMap is not one the hook fits. */
+    fun canReplace(holder: ImageHolder): Boolean = (holder as Any) is ImageHolderAccessor
+
     /**
      * Hands [holder] [pixels] as its new picture, shown at once and saved by JourneyMap
-     * ([ImageHolderAccessor]); false if this JourneyMap does not take it. Client thread.
+     * ([ImageHolderAccessor]); false if this JourneyMap does not take it. [native], if given, is the
+     * same picture already as [toNative] makes it, copied in whole. Client thread.
      */
-    fun replaceHeld(holder: ImageHolder, pixels: IntArray): Boolean {
-        val accessor = (holder as Any) as? ImageHolderAccessor ?: return false
+    fun replaceHeld(holder: ImageHolder, pixels: IntArray, native: IntArray? = null): Boolean {
+        if (!canReplace(holder)) return false
+        val accessor = (holder as Any) as ImageHolderAccessor
         val image = NativeImage(REGION, REGION, false)
         return try {
-            for (z in 0 until REGION) for (x in 0 until REGION) image.setPixel(x, z, pixels[z * REGION + x])
+            // Straight into the picture's memory, as setPixel puts each.
+            org.lwjgl.system.MemoryUtil.memIntBuffer(image.pointer, REGION * REGION).put(0, native ?: toNative(pixels))
             accessor.`skysmapexposer$setImage`(image)
             true
         } catch (e: LinkageError) {
@@ -96,20 +128,24 @@ internal object JourneyMapFiles {
 
     /** Writes [pixels] into [backup] as a held region's picture before it is changed, unless it already has one. */
     fun backUpHeld(pixels: IntArray, backup: Path) {
-        if (Files.exists(backup) || Files.exists(absentMark(backup))) return
+        if (com.skystormer.skysmapexposer.backups.Backups.hasFirstCopy(backup.parent, backup.fileName.toString())) return
         Files.createDirectories(backup.parent)
         write(backup, pixels)
     }
 
     /**
      * A region's picture, `REGION` square, ARGB; empty (all see-through) if there is no file yet;
-     * null if the file is not a region picture this can read, which is then never touched.
+     * null if the file is not a region picture this can read, which is then never touched. Its size
+     * is read from its header before any pixel is decoded ([BlueMap.readImage]), so a broken file
+     * claiming a huge picture is refused too; whatever a broken file makes the decoder throw costs
+     * that one region, never the job it is part of.
      */
     fun read(file: Path): IntArray? {
         if (!Files.exists(file)) return IntArray(REGION * REGION)
         val image = try {
-            Files.newInputStream(file).use { ImageIO.read(it) }
-        } catch (e: IOException) {
+            BlueMap.readImage(Files.readAllBytes(file), REGION)
+        } catch (e: Exception) {
+            Log.warn("Could not read JourneyMap's region picture {}, so it is left alone: {}", file.fileName, e.toString())
             null
         } ?: return null
         if (image.width != REGION || image.height != REGION) return null
@@ -121,28 +157,6 @@ internal object JourneyMapFiles {
         image.setRGB(0, 0, REGION, REGION, pixels, 0, REGION)
         val bytes = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
         SafeFiles.write(file, bytes)
-    }
-
-    /**
-     * Copies [file] into [backup] before it is changed, or notes there was none, so putting it back
-     * can remove what was written. Never copies over an earlier backup of the same file: the first
-     * one is the region as it was before any of this.
-     */
-    fun backUp(file: Path, backup: Path) {
-        val absent = absentMark(backup)
-        if (Files.exists(backup) || Files.exists(absent)) return
-        Files.createDirectories(backup.parent)
-        if (Files.exists(file)) Files.copy(file, backup, StandardCopyOption.COPY_ATTRIBUTES)
-        else Files.createFile(absent)
-    }
-
-    /** Puts [file] back from [backup]: the copy, or no file if there was none. False if there is no backup of it. */
-    fun restore(file: Path, backup: Path): Boolean {
-        return when {
-            Files.exists(backup) -> { SafeFiles.write(file, Files.readAllBytes(backup)); true }
-            Files.exists(absentMark(backup)) -> { Files.deleteIfExists(file); true }
-            else -> false
-        }
     }
 
     /**
@@ -174,9 +188,4 @@ internal object JourneyMapFiles {
 
     /** JourneyMap's levels of zoomed-out copies, as its own regions invalidate them. */
     private const val MAX_LOD = 7
-
-    /** Beside a backup: there was no file before, as [Backups] marks it. */
-    private const val ABSENT = com.skystormer.skysmapexposer.Backups.ABSENT
-
-    private fun absentMark(backup: Path): Path = backup.resolveSibling(backup.fileName.toString() + ABSENT)
 }

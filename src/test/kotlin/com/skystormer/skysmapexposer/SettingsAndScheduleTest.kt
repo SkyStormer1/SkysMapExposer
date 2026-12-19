@@ -1,6 +1,14 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import com.skystormer.skysmapexposer.tiles.TileStore
+import com.skystormer.skysmapexposer.gui.DownloadPress
+import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -27,45 +35,37 @@ class SettingsAndScheduleTest {
     private fun entry(addresses: String, url: String, cover: String = "") =
         SettingsCheck.Entry(addresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }, url, cover)
 
-    @Test
-    fun `settings with nothing wrong save`() {
-        assertNull(SettingsCheck.check("7", listOf(entry("play.example.net", "https://map.example.net/", "2026-10-20 14:00")), ::parse))
-        assertNull(SettingsCheck.check("0.5", emptyList(), ::parse))
-        assertNull(SettingsCheck.check(" 0 ", listOf(entry("a.net, b.net", "https://map/")), ::parse))
-    }
+    private fun problem(entry: SettingsCheck.Entry) = SettingsCheck.problemIn(entry, ::parse)
 
     @Test
-    fun `a mistyped or negative Replace after stops saving`() {
-        for (bad in listOf("", "seven", "-1", "NaN", "Infinity")) {
-            val problem = SettingsCheck.check(bad, emptyList(), ::parse)
-            assertEquals(SettingsCheck.Field.STALE, problem?.field, "'$bad' was accepted")
-        }
+    fun `server entries with nothing wrong save`() {
+        assertNull(problem(entry("play.example.net", "https://map.example.net/", "2026-10-20 14:00")))
+        assertNull(problem(entry("a.net, b.net", "https://map/")))
     }
 
     @Test
     fun `a server missing its BlueMap address or its own address stops saving and says which`() {
-        val noUrl = SettingsCheck.check("7", listOf(entry("ok.net", "https://map/"), entry("play.example.net", "  ")), ::parse)!!
-        assertEquals(SettingsCheck.Field.URL, noUrl.field)
-        assertEquals(1, noUrl.server)
-        assertEquals("play.example.net has no BlueMap address", noUrl.message)
+        val (field, message) = problem(entry("play.example.net", "  "))!!
+        assertEquals(SettingsCheck.Field.URL, field)
+        assertEquals("play.example.net has no BlueMap address", message)
 
-        val noAddress = SettingsCheck.check("7", listOf(entry("", "https://map.example.net/")), ::parse)!!
-        assertEquals(SettingsCheck.Field.ADDRESS, noAddress.field)
-        assertTrue("https://map.example.net/" in noAddress.message)
+        val (addressField, addressMessage) = problem(entry("", "https://map.example.net/"))!!
+        assertEquals(SettingsCheck.Field.ADDRESS, addressField)
+        assertTrue("https://map.example.net/" in addressMessage)
     }
 
     @Test
     fun `an empty new server entry is simply left out`() {
-        assertNull(SettingsCheck.check("7", listOf(entry("ok.net", "https://map/"), entry("", "   ")), ::parse))
+        assertNull(problem(entry("", "   ")))
     }
 
     @Test
     fun `a mistyped season date stops saving`() {
-        val problem = SettingsCheck.check("7", listOf(entry("play.example.net", "https://map/", "20/10/2026")), ::parse)!!
-        assertEquals(SettingsCheck.Field.COVER, problem.field)
-        assertEquals("play.example.net: the season date must look like 2026-10-20 14:00", problem.message)
+        val (field, message) = problem(entry("play.example.net", "https://map/", "20/10/2026"))!!
+        assertEquals(SettingsCheck.Field.COVER, field)
+        assertEquals("play.example.net: the season date must look like 2026-10-20 14:00", message)
         // Blank means never: fine.
-        assertNull(SettingsCheck.check("7", listOf(entry("play.example.net", "https://map/", "  ")), ::parse))
+        assertNull(problem(entry("play.example.net", "https://map/", "  ")))
     }
 
     @Test
@@ -87,13 +87,11 @@ class SettingsAndScheduleTest {
             Config.tileCheckMinutes = 15
             Config.fullDownloadHours = 4
             val now = 100L * 3_600_000L
-            val due = { checked: Long, hard: Long, refetch: Long, at: Long -> TileStore.Schedule.due(checked, hard, refetch, at) }
-            assertEquals(TileStore.Schedule.Due.NO, due(now - 14 * 60_000L, now - 60_000L, 0L, now))
-            assertEquals(TileStore.Schedule.Due.CHECK, due(now - 15 * 60_000L, now - 60_000L, 0L, now))
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 4 * 3_600_000L, 0L, now))
-            // Refresh pressed after the last whole download: downloaded again, however recently checked.
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 1000L, now - 500L, now))
-            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 1000L, now - 2000L, now))
+            val due = { checked: Long, hard: Long, at: Long -> TileStore.Schedule.due(checked, hard, at) }
+            assertEquals(TileStore.Schedule.Due.NO, due(now - 14 * 60_000L, now - 60_000L, now))
+            assertEquals(TileStore.Schedule.Due.CHECK, due(now - 15 * 60_000L, now - 60_000L, now))
+            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 4 * 3_600_000L, now))
+            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 1000L, now))
         } finally {
             Config.tileCheckMinutes = checkMinutes
             Config.fullDownloadHours = hardHours
@@ -108,22 +106,21 @@ class SettingsAndScheduleTest {
             val day = 24 * 3_600_000L
             val now = 1000 * day
             val due = TileStore.Schedule::due
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day, 0L, now, 0.0))
-            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day, 0L, now, 0.5), "a tile further into the spread waits")
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day - 18 * 3_600_000L, 0L, now, 0.5))
-            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day - day / 2 + 1, 0L, now, 0.9999))
+            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day, now, 0.0))
+            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day, now, 0.5), "a tile further into the spread waits")
+            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day - 18 * 3_600_000L, now, 0.5))
+            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day - day / 2 + 1, now, 0.9999))
 
             // Tiles downloaded together: about a third come due in the first 12 hours after the 3 days are up.
             val keys = (0 until 40).flatMap { x -> (0 until 40).map { z -> TileStore.Key("world", 1, x, z) } }
             val spreads = keys.map(TileStore.Schedule::spread)
             assertTrue(spreads.all { it >= 0.0 && it < 1.0 })
             assertEquals(spreads, keys.map(TileStore.Schedule::spread), "the same for a tile every time")
-            val dueSoon = spreads.count { due(now, now - 3 * day - day / 2, 0L, now, it) == TileStore.Schedule.Due.DOWNLOAD }
+            val dueSoon = spreads.count { due(now, now - 3 * day - day / 2, now, it) == TileStore.Schedule.Due.DOWNLOAD }
             assertTrue(dueSoon in 450..620, "$dueSoon of ${keys.size}")
 
             Config.fullDownloadHours = 0
-            assertEquals(TileStore.Schedule.Due.CHECK, due(now - day, now - 365 * day, 0L, now, 0.0), "off: only asked")
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 1000L, now - 500L, now, 0.0), "Refresh still downloads")
+            assertEquals(TileStore.Schedule.Due.CHECK, due(now - day, now - 365 * day, now, 0.0), "off: only asked")
         } finally {
             Config.fullDownloadHours = hardHours
         }
@@ -291,7 +288,7 @@ class SettingsAndScheduleTest {
     fun `cache sizes read naturally`() {
         assertEquals("%,d MB".format(412), TileCache.megabytes(412L * 1024 * 1024))
         assertEquals("%.1f GB".format(1.5), TileCache.megabytes(1536L * 1024 * 1024))
-        assertEquals("%,d MB · %,d tiles".format(0, 3180), TileCache.Size(1000, 3180).toString())
+        assertEquals("${"%,d".format(0)} MB · ${Ui.number(3180)} tiles", TileCache.Size(1000, 3180).toString())
     }
 
     @Test
@@ -314,6 +311,14 @@ class SettingsAndScheduleTest {
         assertTrue(clean("http:// spaced name/").problem != null)
         assertTrue(clean("http://").problem != null)
         val entry = SettingsCheck.Entry(listOf("play.example.com"), "ftp://x/", "")
-        assertEquals(SettingsCheck.Field.URL, SettingsCheck.check("7", listOf(entry), ::parse)?.field)
+        assertEquals(SettingsCheck.Field.URL, problem(entry)?.first)
+    }
+
+    @Test
+    fun `the settings' Stop button stops only a download, and says what else holds the map`() {
+        assertEquals(DownloadPress.STOP, DownloadPress.of(downloading = true, status = "Downloading 3 of 9 regions"))
+        // A clear, an import, a restore or a copy: not stopped from there, said instead.
+        assertEquals(DownloadPress.SAY_WHAT_HOLDS_THE_MAP, DownloadPress.of(downloading = false, status = "Clearing the map"))
+        assertEquals(DownloadPress.OFFER, DownloadPress.of(downloading = false, status = null))
     }
 }

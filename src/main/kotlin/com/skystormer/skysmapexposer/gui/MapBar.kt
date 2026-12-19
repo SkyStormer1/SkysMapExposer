@@ -1,10 +1,10 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.mojang.blaze3d.platform.InputConstants
-import com.skystormer.skysmapexposer.BiomePicks
+import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapRefresh
+import com.skystormer.skysmapexposer.tiles.MapRefresh
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
@@ -54,9 +54,6 @@ object MapBar {
     private val SET get() = Ui.text("skysmapexposer.bar.set")
     private val REFRESH get() = Ui.text("skysmapexposer.bar.refresh")
     private val CLEAR get() = Ui.text("skysmapexposer.bar.clear")
-
-    /** How wide a tooltip may be before it wraps onto another line. */
-    private const val TOOLTIP_WIDTH = 190
 
     /**
      * One button of the bar's row, its words looked up when drawn so they follow the game's language.
@@ -134,7 +131,13 @@ object MapBar {
                     search.mouseClicked(event, false)
                     false
                 }
-                panel.mouseClicked(event, false) -> false
+                // Any button over the bar is the bar's, as on Xaero's map ([PanelClicks]), so a
+                // right-click there does not open JourneyMap's menu for the spot under it. Only the
+                // left button does anything in the bar.
+                panel.visible && panel.isMouseOver(event.x(), event.y()) -> {
+                    panel.mouseClicked(event, false)
+                    false
+                }
                 else -> {
                     search.isFocused = false
                     true
@@ -143,7 +146,7 @@ object MapBar {
         }
         ScreenMouseEvents.allowMouseDrag(screen).register { _, event, dragX, dragY -> !panel.mouseDragged(event, dragX, dragY) }
         ScreenMouseEvents.allowMouseRelease(screen).register { _, event -> !panel.mouseReleased(event) }
-        ScreenMouseEvents.allowMouseScroll(screen).register { _, mouseX, mouseY, _, vertical -> !scrolled(mouseX, mouseY, vertical) }
+        ScreenMouseEvents.allowMouseScroll(screen).register { _, mouseX, mouseY, _, vertical -> !scrolled(panel, mouseX, mouseY, vertical) }
         // While the search box has the focus, typing is the box's, not the map's keys.
         ScreenKeyboardEvents.allowKeyPress(screen).register { _, event ->
             if (!search.isFocused) return@register true
@@ -177,10 +180,21 @@ object MapBar {
         panel.extractRenderState(graphics, -10_000, -10_000, partialTick)
     }
 
-    /** Called before Xaero zooms the map: true when the wheel was over the bar and scrolled it. */
+    /**
+     * Called before Xaero zooms the map, for the bar of the map open now: true when the wheel was
+     * over the bar and scrolled it.
+     */
     @JvmStatic
     fun scrolled(mouseX: Double, mouseY: Double, amount: Double): Boolean {
         val panel = current.get() ?: return false
+        return scrolled(panel, mouseX, mouseY, amount)
+    }
+
+    /**
+     * Called before the map zooms, Xaero's through the hook above or JourneyMap's through
+     * [attachTo]: true when the wheel was over [panel] and scrolled it.
+     */
+    private fun scrolled(panel: Panel, mouseX: Double, mouseY: Double, amount: Double): Boolean {
         if (!panel.visible || !panel.isMouseOver(mouseX, mouseY)) return false
         panel.scroll(amount)
         return true
@@ -295,12 +309,12 @@ object MapBar {
         /**
          * The biomes that belong to the dimension the map is showing, by the game's own tags, by
          * name; every biome for a dimension without a tag. Biomes the map has that this game version
-         * does not know are added as they are noticed (the map adapter's `unknownBiomes`). Worked out again
+         * does not know are added as they are noticed ([BiomePicks.unknownIn]). Worked out again
          * when the map changes dimension or another of those turns up.
          */
         private fun allBiomes(): List<Pair<ResourceKey<Biome>, String>> {
             val shown = MapMods.adapter?.shownDimension()
-            val version = (MapMods.adapter?.unknownBiomesVersion ?: 0)
+            val version = BiomePicks.unknownVersion
             if (shown == biomes.dimension && version == biomes.unknownVersion && biomes.all.isNotEmpty()) return biomes.all
             val registry = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME) ?: return emptyList()
             val tag = when (shown) {
@@ -311,7 +325,7 @@ object MapBar {
             }
             val holders = registry.listElements().toList()
             val inDimension = tag?.let { t -> holders.filter { it.`is`(t) } }?.ifEmpty { null } ?: holders
-            val all = (inDimension.map { it.key() } + MapMods.adapter?.unknownBiomes(shown).orEmpty()).distinct()
+            val all = (inDimension.map { it.key() } + BiomePicks.unknownIn(shown)).distinct()
                 .map { it to BiomePicks.nameOf(it) }.sortedBy { it.second.lowercase() }
             if (shown != biomes.dimension) offset = 0
             biomes = Biomes(shown, version, all)
@@ -465,18 +479,10 @@ object MapBar {
             graphics.text(font, label, left + 2, top + 2, if (lit) WHITE else OFF, false)
         }
 
-        /**
-         * A tooltip wrapped onto several lines, and never above the top of the screen: the game
-         * puts tooltips a little above the mouse, which near the top edge ran them off screen.
-         */
-        private fun tooltip(graphics: GuiGraphicsExtractor, text: String, mouseX: Int, mouseY: Int) {
-            DockPanel.tooltip(graphics, text, mouseX, mouseY, TOOLTIP_WIDTH)
-        }
-
         override fun clickLocal(lx: Double, ly: Double): Click {
             when {
                 ly < ROW -> if (lx >= setLeft) {
-                    Minecraft.getInstance().gui.setScreen(ConfigScreen(screen))
+                    Minecraft.getInstance().gui.setScreen(SettingsScreen.create(screen))
                     return Click.DONE
                 } else if (lx >= refreshLeft) {
                     MapRefresh.press()

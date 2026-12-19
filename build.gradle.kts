@@ -8,11 +8,11 @@ plugins {
     // own; this supplies the official Mojang mappings for it.
     id("dev.kikugie.loom-back-compat")
     id("org.jetbrains.kotlin.jvm")
-    id("org.jlleitschuh.gradle.ktlint") version "13.0.0"
+    id("org.jlleitschuh.gradle.ktlint")
 }
 
 version = "${property("mod_version")}+${property("minecraft_version")}"
-group = property("maven_group")!!
+group = property("maven_group") as String
 
 base {
     archivesName = property("archives_base_name") as String
@@ -27,6 +27,10 @@ repositories {
     maven("https://api.modrinth.com/maven") {
         name = "Modrinth"
         content { includeGroup("maven.modrinth") }
+    }
+    maven("https://maven.shedaniel.me/") {
+        name = "Shedaniel"
+        content { includeGroupAndSubgroups("me.shedaniel") }
     }
 }
 
@@ -58,6 +62,12 @@ dependencies {
 
     modCompileOnly("com.terraformersmc:modmenu:${property("modmenu_version")}")
 
+    // The settings screen is built with Cloth Config, which players install beside the mod (it is
+    // required in fabric.mod.json) rather than carried inside the jar.
+    modImplementation("me.shedaniel.cloth:cloth-config-fabric:${property("cloth_config_version")}") {
+        exclude(group = "net.fabricmc.fabric-api")
+    }
+
     // Experimental terrain fill hands chunks to whichever of these is installed. Compiled against
     // only, and only touched when the mod is loaded; never bundled.
     modCompileOnly("maven.modrinth:bobby:${property("bobby_version")}")
@@ -82,7 +92,7 @@ dependencies {
 
     compileOnly(files(nestedJar("maven.modrinth:xaeros-world-map:${property("xaero_worldmap_version")}", "META-INF/jars/xaerolib-", "xaerolib")))
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:${property("junit_version")}")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -130,16 +140,16 @@ kotlin {
 
 java {
     withSourcesJar()
-    sourceCompatibility = javaVersion
-    targetCompatibility = javaVersion
 }
 
 val resourceProperties = mapOf(
     "version" to version,
     "minecraft_version" to property("minecraft_version"),
     "loader_min" to property("loader_min"),
+    "fabric_api_min" to property("fabric_api_min"),
     "xaero_worldmap_min" to property("xaero_worldmap_min"),
     "kotlin_min" to property("kotlin_min"),
+    "cloth_config_version" to property("cloth_config_version"),
     "java_version" to javaVersion.majorVersion,
 )
 

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -15,7 +16,7 @@ class CommandsDocTest {
         .first { Files.isRegularFile(it.resolve("README.md")) && Files.isDirectory(it.resolve("src/main/kotlin")) }
 
     /** Words only buttons and the mod itself use: confirmations, clickable chat positions, debugging. */
-    private val notForTyping = setOf("mapexposer", "confirm", "chatpos", "temp", "debug", "regions", "link")
+    private val notForTyping = setOf("mapexposer", "confirm", "chatpos", "temp", "debug", "regions", "link", "find")
 
     @Test
     fun `every command word is in the README's Commands table`() {

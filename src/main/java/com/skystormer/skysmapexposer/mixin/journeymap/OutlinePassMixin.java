@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.mixin.journeymap;
 
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMinimap;
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap;
 import journeymap.client.render.map.Renderer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import org.joml.Matrix3x2fStack;

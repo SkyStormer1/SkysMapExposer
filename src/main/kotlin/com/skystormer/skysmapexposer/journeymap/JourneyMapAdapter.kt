@@ -1,39 +1,46 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
+import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
+import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
-import com.mojang.brigadier.arguments.StringArgumentType
-import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.skystormer.skysmapexposer.BiomePicks
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
-import com.skystormer.skysmapexposer.MapBorder
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.MapExposerClient
-import com.skystormer.skysmapexposer.MapLayers
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapPins
-import net.minecraft.network.chat.Component
-import com.skystormer.skysmapexposer.SeaFloor
+import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.ShareFormat
-import com.skystormer.skysmapexposer.SharedTerrain
-import com.skystormer.skysmapexposer.ShareableWaypoint
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.core.registries.Registries
 import java.util.UUID
 
 /**
  * JourneyMap for the rest of the mod ([MapAdapter]), through its API. Only reached through
  * [com.skystormer.skysmapexposer.MapMods.adapter], so its classes load only with JourneyMap
- * installed. It keeps nothing but the API handle: everything it shows on JourneyMap is removed on
- * leaving a world.
+ * installed. Of its own it keeps the API handle and two small notes (whether the missing plugin was
+ * said, when to tidy leftover waypoints); everything it shows on JourneyMap is removed on leaving a
+ * world.
  */
 object JourneyMapAdapter : MapAdapter {
 
@@ -76,6 +83,7 @@ object JourneyMapAdapter : MapAdapter {
         OptionalHook("journeymap.client.waypoint.ClientWaypointImpl", "waypointsOfShown", "another dimension's map will show your own dimension's waypoints"),
         OptionalHook("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
         OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
+        OptionalHook("journeymap.client.render.draw.DrawMarkerStep", "exactHead", "players' heads will move a block at a time"),
         OptionalHook("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
         OptionalHook("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
         OptionalHook("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
@@ -90,9 +98,10 @@ object JourneyMapAdapter : MapAdapter {
     )
 
     /**
-     * JourneyMap's own classes and methods this mod calls beyond its API, each with what goes without
-     * it; those this JourneyMap lacks. Looked up once: a JourneyMap update that renames one costs
-     * that part, says so, and never crashes the game.
+     * The internals of JourneyMap (beyond its API) whose loss costs a whole feature, each with what
+     * goes without it; those this JourneyMap lacks, looked up once, for the log and `/mapexposer`.
+     * This mod calls more of them than these; each call is caught where it is made, so a JourneyMap
+     * update that renames one costs that part and never crashes the game.
      */
     val missingInternals: List<Pair<String, String>> by lazy {
         listOf(
@@ -101,6 +110,7 @@ object JourneyMapAdapter : MapAdapter {
             Triple("journeymap.client.ui.UIManager", "getOrOpenFullscreenMap", "Go to from the player list"),
             Triple("journeymap.client.render.draw.DrawUtil", "drawLabel", "Map Exposer's lines beside JourneyMap's own on its map (they go at the top instead)"),
             Triple("journeymap.client.io.FileHandler", "getJMWorldDir", "downloads, clearing, imports, saving and the biome tint (its folders)"),
+            Triple("journeymap.client.io.FileHandler", "getDimPath", "downloads, clearing, imports, saving and the biome tint (its folders)"),
             Triple("journeymap.client.model.region.RegionImageCache", "getRegionImageSets", "downloads, clearing and imports (which regions it holds)"),
             Triple("journeymap.client.model.block.BlockMD", "get", "shared terrain added in its colours"),
             Triple("journeymap.client.render.JmRenderRouter", "addGuiElement", "BlueMap's terrain and the biome tint on the minimap"),
@@ -136,10 +146,8 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun leave() {
-        JourneyMapLiveSync.forget()
         JourneyMapEdits.forget()
-        // A terrain file being saved stops, as Xaero's does: it reads this world's files.
-        JourneyMapTerrainSave.cancel()
+        JourneyMapLiveSync.forget()
         api?.let(JourneyMapWaypoints::forget)
         api?.removeAll(MOD_ID)
         JourneyMapPins.forget()
@@ -147,18 +155,21 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapBiomes.forget()
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
+        OverlayBiomes.forget()
         JourneyMapMinimap.forget()
         JourneyMapMenus.forget()
+        JourneyMapChunkCache.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
+        // First, and even without the plugin: a Go to opens JourneyMap's map itself, and must still be given up in time.
+        JourneyMapMenus.tick(client)
         val api = api ?: return
         val level = client.level ?: return
         if (tidyAfter != 0L && System.currentTimeMillis() >= tidyAfter) {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
-        JourneyMapMenus.tick(client)
         JourneyMapEdits.tick()
         JourneyMapLiveSync.tick()
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
@@ -167,96 +178,51 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.tick(api)
     }
 
+    /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
     @JvmStatic
-    fun mirrorsPlayers(client: Minecraft, minimap: Boolean): Boolean =
+    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: UUID): Boolean =
         api != null && MapMods.adapter === this &&
-            MapPins.mirrorsPlayers(client.level?.let(MapExposerClient::dimensionOf), minimap)
+            MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
 
     override val regionExtension get() = ".png"
 
-    override fun backupTarget(): com.skystormer.skysmapexposer.Backups.Target? = JourneyMapBackups.backupTarget()
+    override fun backupTarget(): com.skystormer.skysmapexposer.backups.Backups.Target? = JourneyMapBackups.backupTarget()
 
-    override fun backUpWholeMap(done: (String) -> Unit): String = JourneyMapBackups.backUpWholeMap(done)
+    override fun mappedFolder(dimensionId: String): java.nio.file.Path? = JourneyMapFiles.dayFolder(dimensionId)
 
-    override fun restore(preview: com.skystormer.skysmapexposer.Backups.Preview, done: (com.skystormer.skysmapexposer.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
+    override fun backUpWholeMap(): String = JourneyMapBackups.backUpWholeMap()
 
-    override fun clearPreview(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?): Component = JourneyMapEdits.clearPreview(kind, box)
+    override fun restore(preview: com.skystormer.skysmapexposer.backups.Backups.Preview, done: (com.skystormer.skysmapexposer.backups.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
-    override fun clear(kind: com.skystormer.skysmapexposer.ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String =
-        JourneyMapEdits.clear(kind, box, previewed)
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = JourneyMapEdits.clearTarget(dimension)
 
-    override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
-        root.then(biomeCommand())
-        // The same as Xaero's: the chunks between two block positions, from the map shown.
-        root.then(SharedTerrain.command({ area, confirmed ->
-            shownDimension()?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.map.not_in_world"))
-        }) {
-            if (JourneyMapTerrainSave.cancel()) Ui.text("skysmapexposer.map.stopping_terrain_file_save") else Ui.text("skysmapexposer.map.no_map_file_being")
-        })
-    }
-
-    /**
-     * `biome` lists the biomes highlighted, `biome <name or id>` highlights one or stops, `biome clear`
-     * stops them all; on Xaero's map the map bar does this, and JourneyMap's right-click menu offers
-     * the biome under the click.
-     */
-    private fun biomeCommand(): LiteralArgumentBuilder<FabricClientCommandSource> {
-        fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
-        return ClientCommands.literal("biome")
-            .executes {
-                Ui.reply(it, if (!BiomePicks.any) Ui.text("skysmapexposer.map.no_biomes_are_highlighted") else BiomePicks.all.keys.joinToString(", ", Ui.text("skysmapexposer.map.highlighted")) { key -> BiomePicks.nameOf(key) })
-            }
-            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
-            .then(ClientCommands.argument("biome", StringArgumentType.greedyString())
-                .suggests { _, builder ->
-                    val typed = builder.remaining.lowercase()
-                    biomes().map { it.identifier().toString() }.filter { it.contains(typed) }.sorted().forEach(builder::suggest)
-                    builder.buildFuture()
-                }
-                .executes {
-                    val typed = StringArgumentType.getString(it, "biome").trim()
-                    val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
-                        ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
-                        ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
-                    BiomePicks.toggle(biome)
-                    Ui.reply(it, Ui.text(if (BiomePicks.isPicked(biome)) "skysmapexposer.map.highlighting" else "skysmapexposer.map.no_longer_highlighting", BiomePicks.nameOf(biome)))
-                })
-    }
+    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
+        JourneyMapEdits.startClear(target, rule, regions)
 
     override fun status(say: (String) -> Unit) {
         say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
         if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
         fun mark(ok: Boolean) = if (ok) Ui.text("skysmapexposer.map.mark_ok") else Ui.text("skysmapexposer.map.mark_missing")
-        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked() && JourneyMapMinimap.working), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
+        say(Ui.text("skysmapexposer.map.journeymap_hooks_dimension_minimap", mark(dimensionHooked()), mark(minimapHooked()), mark(JourneyMapChunkCache.knownFormat)) + if (missingInternals.isEmpty()) mark(true) else Ui.text("skysmapexposer.map.internals_missing", missingInternals.joinToString { it.first }))
     }
 
-    /** The full-screen map's dimension while it is open; otherwise yours, which it opens on. */
-    override fun shownDimension(): String? {
-        val shown = fullscreen()?.dimension ?: Minecraft.getInstance().level?.dimension()
-        return shown?.identifier()?.toString()
-    }
+    /** The full-screen map's dimension ([JourneyMapDimension.shown]). */
+    override fun shownDimension(): String? = JourneyMapDimension.shown()?.identifier()?.toString()
 
-    /** The dimension shown, while JourneyMap shows a layer BlueMap's picture does not belong in. */
-    override fun cavesShown(session: Session): String? {
-        val state = fullscreen() ?: return null
-        val dimension = state.dimension?.identifier()?.toString() ?: return null
-        val map = session.server.mapFor(dimension) ?: return null
-        return dimension.takeIf { !blueMapLayerShown(session, dimension, map, state) }
-    }
+    override fun shownLayer(): Int? = fullscreen()?.let(::layerOf)
 
-    /**
-     * Whether JourneyMap is showing the layer BlueMap's picture belongs in, by Xaero's rule
-     * ([MapLayers.blueMapLayer]): its day map is the surface and its cave map a cave layer.
-     */
-    fun blueMapLayerShown(session: Session, dimension: String, map: String, state: UIState): Boolean {
-        val shown = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
-        return MapLayers.blueMapLayer(shown, { SeaFloor.hasCeiling(dimension) }) { session.view(map) } != null
-    }
+    /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
+    fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
-        JourneyMapMenus.goTo(dimension, x, z, from)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = JourneyMapMenus.goTo(dimension, x, z, from)
+
+    override val goToUnderWay: Boolean get() = JourneyMapMenus.goingTo
 
     override fun fullMapOpen(screen: Screen?): Boolean = screen is journeymap.client.ui.fullscreen.Fullscreen
+
+    /** Also JourneyMap's own screens opened from the map (its right-click menu, waypoint editor, pickers), which close it for a moment. */
+    override fun onTheMap(screen: Screen?): Boolean =
+        super.onTheMap(screen) || screen?.javaClass?.name?.startsWith("journeymap.client.ui.") == true
 
     /**
      * Switches off JourneyMap's "show caves" for the full-screen map, which takes it to the cave map
@@ -277,22 +243,17 @@ object JourneyMapAdapter : MapAdapter {
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String =
         JourneyMapEdits.addShared(file, unexploredOnly)
 
-    override fun downloadStatus(): String? = JourneyMapEdits.status()?.takeIf { JourneyMapEdits.running }
-
-    override fun cancelDownload(): Boolean = JourneyMapEdits.cancel()
-
     override val canDownload: Boolean get() = true
 
     override val canLiveSync: Boolean get() = api != null
 
     override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
 
-    override fun enqueueLiveSync(patch: com.skystormer.skysmapexposer.WorldMapLivePatch): Boolean =
-        JourneyMapLiveSync.enqueue(patch)
+    override fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = JourneyMapLiveSync.enqueue(patch)
 
     override fun forgetLiveSync() = JourneyMapLiveSync.forget()
 
-    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String = JourneyMapEdits.download(unexploredOnly, area)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapEdits.download(unexploredOnly, area, dimension)
 
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? = api?.let { JourneyMapWaypoints.mine(it, dimension) }
 
@@ -302,6 +263,16 @@ object JourneyMapAdapter : MapAdapter {
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
         api?.let { JourneyMapWaypoints.temporaryAt(it, dimension, name, x, y, z) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
 
+    override fun waypointsUnavailable(): String? = if (api != null) null else Ui.text("skysmapexposer.map.plugin_not_started")
+
+    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String =
+        api?.let { JourneyMapWaypoints.save(it, pin, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
+
+    override fun setCounterpart(x: Int, z: Int, dimension: String): String =
+        api?.let { JourneyMapWaypoints.counterpart(it, x, z, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
+
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer =
+        (dimension ?: shownDimension())?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.common.not_in_world"))
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L
 

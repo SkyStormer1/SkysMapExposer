@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ShareFormat
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -32,8 +34,14 @@ class ChatCoordsTest {
     fun xaeroLineFromXaeroWithUnknownHeightAndOtherDimension() {
         val position = ChatCoords.read("<Sky> xaero-waypoint:Farm:F:-368:~:544:2:false:0:Internal-myserver\$creative")!!
         assertEquals(-368, position.x)
+        assertNull(position.y)
         assertEquals(544, position.z)
         assertEquals("myserver:creative", position.dimension)
+    }
+
+    @Test
+    fun journeyMapFormWithoutAHeightHasNone() {
+        assertNull(ChatCoords.read("[x:1, z:2, dim:minecraft:overworld]")!!.y)
     }
 
     @Test

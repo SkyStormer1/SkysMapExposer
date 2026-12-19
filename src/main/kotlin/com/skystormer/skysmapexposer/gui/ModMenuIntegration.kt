@@ -10,5 +10,5 @@ import com.terraformersmc.modmenu.api.ModMenuApi
  * Menu asks for it, so this class is never touched on an install without it.
  */
 class ModMenuIntegration : ModMenuApi {
-    override fun getModConfigScreenFactory(): ConfigScreenFactory<*> = ConfigScreenFactory(::ConfigScreen)
+    override fun getModConfigScreenFactory(): ConfigScreenFactory<*> = ConfigScreenFactory { parent -> SettingsScreen.create(parent) }
 }

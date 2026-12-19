@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * draw, the same for both maps: once [sliceNanos] have gone by since it was made the rest wait,
  * though at least one of each goes in so a slow game still fills in. Never more than [maxUploads]
  * and [maxMasks] at once, since an upload's cost on the graphics card comes later than the call
- * that starts it. Xaero's map uses it each frame ([com.skystormer.skysmapexposer.xaero.Backfill]),
+ * that starts it. Xaero's map uses it each frame ([com.skystormer.skysmapexposer.overlay.xaero.Backfill]),
  * JourneyMap's pictures each tick ([PictureUploads]).
  */
 class FrameBudget(
@@ -31,9 +31,9 @@ class FrameBudget(
     fun mask(): Boolean = (masks < maxMasks && (masks == 0 || inTime())).also { if (it) masks++ }
 
     companion object {
-        /** The world map: as long as JourneyMap's terrain gets. */
+        /** The full-screen map, on both maps: Xaero's each frame, JourneyMap's terrain gathering its squares each tick. */
         const val WORLD_MAP_SLICE_NS = 4_000_000L
-        /** The minimap is drawn all through play, so it gets less. */
+        /** The minimap, on both maps, is drawn all through play, so it gets less. */
         const val MINIMAP_SLICE_NS = 1_000_000L
     }
 }

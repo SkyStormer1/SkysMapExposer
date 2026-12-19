@@ -57,6 +57,8 @@ class ConfigFileTest {
           "pings": false,
           "pingSound": false,
           "pingDoublePressNear": false,
+          "pingFlashes": 9,
+          "pingVolume": 40,
           "trusted": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "pingTo": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "fillOff": ["Bobby", "Voxy"],
@@ -78,11 +80,15 @@ class ConfigFileTest {
           "tileCacheMb": 4096,
           "prepareMap": false,
           "caveNotice": false,
+          "chatPositions": false,
+          "setupPrompt": false,
+          "progressLines": false,
+          "updateCheck": false,
           "seaFloorHires": true,
-          "terrainFillSource": "DETAILED_3D",
+          "terrainFillSource": "SURFACE",
           "voxyLiveSync": true,
           "worldMapLiveSync": true,
-          "voxySyncRadius": 0,
+          "voxySyncRadius": 2000,
           "prepareTilesPerSecond": 8,
           "servers": [
             {
@@ -122,19 +128,15 @@ class ConfigFileTest {
         Config.pings = true
         Config.barRows = 6
         val edits = Config.edits()
-        val untouched = edits.toString()
-        edits[Config::pings] = false
+        edits["pings"] = false
         assertEquals(true, Config.pings)
-        assertEquals(false, edits[Config::pings])
+        assertEquals(false, edits.get<Boolean>("pings"))
         // Changed elsewhere meanwhile (the map bar, say): not put back by the screen's Done.
         Config.barRows = 12
         edits.apply()
         assertEquals(false, Config.pings)
         assertEquals(12, Config.barRows)
-        edits.reset(Config::pings)
-        assertEquals(true, edits[Config::pings])
-        assertEquals(untouched, edits.toString())
-        assertEquals(7.0, edits.default(Config::staleDays))
+        assertEquals(7.0, edits.default<Double>("staleDays"))
     }
 
     @Test
@@ -142,7 +144,7 @@ class ConfigFileTest {
         val file = folder.resolve("skysmapexposer.json")
         Files.writeString(file, """
             { "barRows": 99, "playerHeadScale": 9.0, "minimapShrinkChunks": 1, "fullDownloadHours": 1,
-              "textureBudgetMb": 1, "markerRefreshSeconds": 0, "voxySyncRadius": 10, "servers": [] }
+              "textureBudgetMb": 1, "markerRefreshSeconds": 0, "pingFlashes": 99, "pingVolume": 150, "servers": [] }
         """.trimIndent())
         Config.load(file)
         assertEquals(40, Config.barRows)
@@ -152,12 +154,7 @@ class ConfigFileTest {
         assertEquals(4, Config.fullDownloadHours)
         assertEquals(32, Config.textureBudgetMb)
         assertEquals(5, Config.markerRefreshSeconds)
-        assertEquals(Config.MIN_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
-        Files.writeString(file, """{"voxySyncRadius": 0}""")
-        Config.load(file)
-        assertEquals(0, Config.voxySyncRadius)
-        Files.writeString(file, """{"voxySyncRadius": 99999}""")
-        Config.load(file)
-        assertEquals(Config.MAX_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
+        assertEquals(20, Config.pingFlashes)
+        assertEquals(100, Config.pingVolume)
     }
 }

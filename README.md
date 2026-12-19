@@ -33,8 +33,9 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
   left over from a previous season. While BlueMap's detailed pictures download, a blurry one
   from BlueMap's coarser tiles stands in, with a small spinner, so nothing waits on a blank map.
 - **Finds biomes.** Search for a biome in the bar on the world map and click it: every place your
-  map recorded it is tinted in its own colour, on the minimap too if you like. Pick several to
-  see them side by side.
+  map recorded it is tinted in its own colour, on the minimap too if you like, and in the overworld
+  places you have never been are tinted by a guess from BlueMap's colours. Pick several to see them
+  side by side.
 - **Shows the world border and zones.** BlueMap's outlines are drawn on both maps in their own
   colours, and update when the server changes them.
 - **Shows BlueMap's markers.** Shops, banners and the like appear as icons on the world map and
@@ -87,104 +88,127 @@ was, and wherever you go, Xaero maps the area again and your own map takes over 
 You need:
 
 - Minecraft **26.2** (Fabric Loader 0.18.4 or newer) or **26.3** (Fabric Loader 0.19.3 or newer), with the jar made for it
-- **Fabric API** and **Fabric Language Kotlin**
+- **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
 - One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer
   ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
-- Recommended: **Mod Menu** (for the settings screen)
+- Recommended: **Mod Menu** (to open the settings from the Mods list)
 
 Then **[download the latest `.jar`](https://github.com/SkyStormer1/SkysMapExposer/releases/latest)**
 and put it in your `mods` folder with the others.
 
 ## Setting up a server
 
-When you join an unconfigured server, the mod checks its address for BlueMap on ports 8100, 25566,
-25567, 443 (HTTPS), 80, 8080 and 8123. If it finds one, chat shows the host and port.
-**Connect** links the available Overworld, Nether and End maps. **Don't link** dismisses the
-offer for that server.
+When you join a server that isn't set up, one line in chat (once per game) offers three buttons:
 
-For a map hosted at a different address or path, use the manual setup.
+- **Find it** looks for the server's BlueMap: links the server sends (Minecraft's server links), the
+  ports next to the server's own, `map.` and `bluemap.` web addresses on its domain, `/map/` and
+  `/bluemap/` paths, and BlueMap's usual ports 8100 and 8123. If it finds one, chat shows the full
+  address, and **Connect** links the available Overworld, Nether and End maps. Nothing is checked
+  until you press it, and private network addresses are only checked when the server itself is on one.
+- **Set up** opens the settings for the server, for the manual setup below.
+- **Not this server** stops the line for that server.
+
+For a map it can't find, use the manual setup.
 
 1. **Find the server's BlueMap.** It is a website, usually linked from the server's Discord or
    website, and often at the server's address on port 8100. Open it in your browser and copy the
    address from the address bar, for example `http://play.example.com:8100/`.
 2. **Join the server**, then open the settings: press Esc, click **Mods**, find
    **Sky's Map Exposer** and click the cog.
-3. The screen opens on the server you are on, with **Server address** already filled in.
-   Paste the address from step 1 into **BlueMap address**. When BlueMap runs on the server's own
-   address, its port alone is enough (`8100`, say): it becomes `http://<server>:8100/`.
-4. The maps are looked up on their own (or press **Find maps**): the line above the buttons lists
-   the maps that BlueMap has, and each dimension's box is filled in with the map named for it. Fix
-   any it got wrong. Leave a box blank to not use BlueMap there.
-5. Press **Done**. Open the world map (M). Unexplored areas now show BlueMap's terrain.
+3. The screen opens on the **Servers** tab, at the server you are on, with **Server address**
+   already filled in. Paste the address from step 1 into **BlueMap address**. When BlueMap runs on
+   the server's own address, its port alone is enough (`8100`, say): it becomes `http://<server>:8100/`.
+4. Press **Find maps**: the line under it lists the maps that BlueMap has, and each dimension's box
+   left blank is filled in with the map named for it. Fix any it got wrong. Leave a box blank to
+   not use BlueMap there.
+5. Press **Save & Quit**. Open the world map (M). Unexplored areas now show BlueMap's terrain.
 
-![The settings screen's Map and Server tabs, filled in for play.example.com with its BlueMap at http://play.example.com:8100/](docs/settings.png)
+![The settings screen's Map and Servers tabs, with play.example.com set up and its BlueMap at http://play.example.com:8100/](docs/settings.png)
 
 ### The settings
 
-Use `/mapexposer setup` in the in-game chat to open the full settings screen in singleplayer or
-multiplayer, including on servers without a linked BlueMap.
+The settings are on six tabs, with a search box at the top. Hover over any setting in the game for
+an explanation; **Reset** beside it puts it back as the mod comes.
 
-The settings are on four tabs. Hover over any setting in the game for an explanation.
-
-**Map**
+**Map**: what the maps show.
 
 | Setting | What it does |
 |:--|:--|
-| **Terrain / Markers / Borders / Players** | Switch each part on or off, for every server. |
-| **Prefer BlueMap terrain** | Draws BlueMap over recently explored terrain too, wherever BlueMap has a picture for the map layer on screen. Off by default. |
+| **Terrain / Markers / Borders** | Switch each part on or off, for every server. |
+| **Replace after (days)** | How old your own map must be before BlueMap's newer picture replaces it. |
+| **Minimap tint** | The biomes picked in the bar are tinted on the minimap as well as the world map. |
 | **Other dimension XZ** | Under the coordinates of the block under the mouse, the same block in the other dimension; see [Looking at another dimension](#looking-at-another-dimension). |
 | **Other dimension arrow** | Your arrow on the Nether's world map while you are in the Overworld, and the other way round, where you are in that dimension's terms. Never on the End's map. |
-| **Minimap tint** | The biomes picked in the bar are tinted on the minimap as well as the world map. |
-| **Pings** | Shows the spots players you trust ping; see [Pinging a spot](#pinging-a-spot). |
-| **Waypoints follow map** | The world map shows the waypoints of the dimension it is showing, not the one you are in; see [Looking at another dimension](#looking-at-another-dimension). |
-| **Minimap players** | Mirrors all players reported by BlueMap on the minimap, or hands the display back to the minimap's own radar. |
-| **Replace after … days** | How old your own map must be before BlueMap's newer picture replaces it. |
-| **Markers within … chunks** | How far away BlueMap markers show on the minimap. |
-| **Map icons / Map heads / Minimap icons / Minimap heads** | How big markers and players' heads are drawn, each on its own. **Map heads** also sizes the head over a player you've locked on to, which stays the same size on screen at any GUI scale. |
-| **Players…** | Opens the player list. |
-| **Edit right-click menu…** | Lays the map's right-click menu out your way; see [The right-click menu](#the-right-click-menu). |
+| **Waypoints follow map** | The world map shows the waypoints of the dimension it is showing, not the one you are in; see [Looking at another dimension](#looking-at-another-dimension). Xaero's only. |
+| **Marker sizes** | How big BlueMap's markers are drawn on the world map and on the minimap, and how far away they show on the minimap. |
+| **Map bar** | How many biome rows the bar lists before it scrolls, how big the bar is drawn, and the biggest the map's panels may be made. |
+| **Right-click menu: Edit…** | Lays the map's right-click menu out your way; see [The right-click menu](#the-right-click-menu). |
 
-**Server**
+**Players & pings**
 
 | Setting | What it does |
 |:--|:--|
-| **Server** | Which server you are editing. Click through to switch, or to add one. |
+| **Players** | Shows BlueMap's players, for every server. |
+| **Minimap players** | Which players the minimap shows: none, only the ones out of your render distance (so Xaero's radar handles the rest and nobody is drawn twice), or all of them. |
+| **Map heads / Minimap heads** | How big players' heads are drawn, each on its own. **Map heads** also sizes the head over a player you've locked on to, which stays the same size on screen at any GUI scale. |
+| **Player list: Open…** | Opens the player list. |
+| **Pings** | Shows the spots players you trust ping; see [Pinging a spot](#pinging-a-spot). |
+| **Ping sound / Ping volume** | A bell when a ping from someone you trust arrives, and how loud. Off, the beam still flashes and chat still says so. |
+| **Ping length** | How long a ping's beam flashes before it goes (6 seconds as the mod comes). |
+| **Ping key: double-press up close** | While a block, a creature or a Litematica schematic block is within reach, the ping key pings only on a double press, so it can share the middle mouse button with pick block. |
+
+**Servers**: every server you have set up, each in a group that folds away, and an **Add a server** group.
+
+| Setting | What it does |
+|:--|:--|
 | **Server address** | Every name you join this server by, separated by commas, e.g. `play.example.com, 203.0.113.7`. |
 | **BlueMap address** | The web page of the server's BlueMap. |
-| **Overworld / Nether / End map** | Which BlueMap map to use for each dimension (BlueMap names them `world`, `nether` and `end` unless the server changed them). The **ON/OFF** button beside it switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
-| **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **Now** fills in the current time. Leave blank for never. |
-| **Downloads guess biomes** | When downloading, guesses the biome of places you have never been from BlueMap's colours, so grass, leaves and water come out the right shade. Overworld only. |
-| **Download quality** | **Standard** uses the flat tiles, and is the default. **Detailed** also reads BlueMap's 3D tiles where available. Applies to downloads into your own map. |
-| **Find maps** | Asks the BlueMap which maps it has, and fills each empty map box with the one named for that dimension. |
-| **Remove server** | Forgets the server shown. |
-| **Download…** | Downloads BlueMap into your own map; see below. While a download runs, this button stops it. |
+| **Maps on this BlueMap: Find maps** | Asks the BlueMap which maps it has, and fills each empty map box with the one named for that dimension. |
+| **Overworld / Nether / End map** | Which BlueMap map to use for each dimension (BlueMap names them `world`, `nether` and `end` unless the server changed them). |
+| **Overworld / Nether / End terrain** | Switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
+| **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **New season: Cover until now** fills in the current time. Leave blank for never. |
+| **Remove server** | Forgets the server when you save. |
+| **Guess biomes** | Guesses the biome of places you have never been from BlueMap's colours: downloads use it so grass, leaves and water come out the right shade, and the biome finder and the line under the mouse use it where BlueMap's terrain shows. Overworld only. |
+| **Download into your map: Download…** | Downloads BlueMap into your own map; see [Downloading into your own map](#downloading-into-your-own-map). While a download runs, this button stops it. |
 
-**Tiles**
+**Tiles**: how BlueMap's pictures are fetched and kept.
 
 | Setting | What it does |
 |:--|:--|
-| **Prepare map** | After you join, downloads every tile BlueMap has, a few a second, and makes it ready to draw, so the map is ready before you open it. On as the mod comes. It starts from the middle of the map and works outwards, the dimension you are in first; tiles you are looking at always come first, and it pauses while the game is busy. **Stop preparing** / **Prepare now** stop it or go over the map again (`/mapexposer prepare` and `/mapexposer prepare cancel` too). How far it has got shows at the top of the world map. |
-| **Full download** | When tiles start coming due for a whole download, even if BlueMap says they have not changed. The default is 3 days, with settings from 4 hours to a week, or off. |
-| **Clear tile cache** | Deletes this server's BlueMap tiles kept on disk; they download again as needed. The tab also shows how much the cache takes, here and for all servers, and the video memory tiles hold. Your own map is not touched. Each server's cache is kept under 2 GB on its own: past `tileCacheMb` in `config/skysmapexposer.json` (2048 by default, 0 for no limit), the tiles changed longest ago go when you join. |
+| **Prepare map** | After you join, downloads every tile BlueMap has, a few a second, and makes it ready to draw, so the map is ready before you open it. On as the mod comes. It starts from the middle of the map and works outwards, the dimension you are in first; tiles you are looking at always come first, and it pauses while the game is busy. How far it has got shows at the top of the world map. |
+| **Preparing speed** | The most tiles preparing downloads a second (4 as the mod comes). |
+| **Prepare the whole map: Prepare now** | Goes over the map again, or stops (`/mapexposer prepare` and `/mapexposer prepare cancel` too). |
+| **Check tiles on screen** | How often a tile on screen is asked whether it changed (every 15 minutes as the mod comes). It is downloaded only if it has. |
+| **Full download** | How often each tile is downloaded whole, even if BlueMap says it has not changed: 4 hours to a week, or off. Every 3 days as the mod comes. |
+| **Read markers again** | How often BlueMap's markers and outlines are read again (every 30 seconds as the mod comes). |
+| **Video memory for tiles** | How much video memory BlueMap's tiles may hold (256 MB as the mod comes). Past it, tiles are drawn coarser rather than dropped. |
+| **Tile cache limit** | How much disk space each server's tile cache may use (2 GB as the mod comes, or no limit). Past it, the tiles changed longest ago go when you join. |
+| **Tile cache: Clear** | Deletes this server's BlueMap tiles kept on disk; they download again as needed. The tab also shows how much the cache takes, here and for all servers, and the video memory tiles hold. Your own map is not touched. |
+
+**Chat**: the lines the mod adds to chat and above the hotbar.
+
+| Setting | What it does |
+|:--|:--|
+| **Clickable positions** | Positions written in chat can be clicked to see them on Xaero's world map, with **[+]** to save them; see [Copying coordinates](#copying-coordinates). |
+| **Cave mode notice** | Says why BlueMap's terrain was missing while the map showed caves, once a visit. |
+| **Progress above the hotbar** | How downloads and clears are going, while the map is closed. |
+| **Ask to set up servers** | Joining a server that is not set up yet says so in chat, with a **Set up** button. **Ask again** asks once more on the servers you turned down. |
 
 **Experimental**: settings that may get you warned, muted or kicked on some servers, so use them where you know the rules.
 
 | Setting | What it does |
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
-| **Ping sound** | Plays a bell when a ping from someone you trust arrives. Off, the beam still flashes and chat still says so. |
-| **Ping key: double-press up close** | While a block, a creature or a Litematica schematic block is within reach, the ping key pings only on a double press, so it can share the middle mouse button with pick block. |
-| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain using BlueMap's 1:1 surface tiles (compact surface shell, default) or 3D models; plus **Voxy live sync** and **Worldmap live sync** (shared BlueMap spiral + live SSE updates into Voxy, Xaero's World Map or JourneyMap); see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill source** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and a radius up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated without overwriting freshly explored chunks. **Sync radius** sets the range or **Full BlueMap**. |
 
-![The Experimental tab: Sea floor, Ping sound, the ping key's double press, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
+![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
-**On every tab**
-
-| Button | What it does |
-|:--|:--|
-| **Reset to defaults** | Puts the Map tab's switches and sizes, **Replace after**, **Downloads guess biomes** and **Download quality** back as the mod comes, leaving your servers alone. Click it twice. |
-| **Done** / **Cancel** | **Done** (or Escape) saves, once everything checks out: a server without a BlueMap address, a mistyped season date or a "Replace after" that is not a number is pointed out instead, and nothing is saved until it is fixed. **Cancel** leaves without saving, asking first if anything was changed. Only changing the server you are on starts the map over; everything else takes effect as it is. |
+**Save & Quit** saves once everything checks out: a server without a BlueMap address or a mistyped
+season date turns red, and nothing is saved until it is fixed. **Cancel** leaves without saving,
+asking first if anything was changed. Only changing the server you are on starts the map over;
+everything else takes effect as it is.
 
 **The nether:** many servers render their nether BlueMap from above the roof, which looks nothing
 like Xaero's nether map. So nether terrain starts **OFF**. Its world border, markers and players
@@ -206,8 +230,12 @@ A small see-through panel on the world map holds the mod's switches and the biom
   stops it.
 - **The biome finder** lists the biomes of the dimension the map is showing. Type to search and
   click a biome to tint it; click again to stop, or **Clear** to stop them all. The tint shows
-  wherever Xaero recorded that biome, so it covers the parts of the map Xaero has, not BlueMap's
-  terrain.
+  wherever Xaero recorded that biome. In the overworld, where you have never been and BlueMap's
+  terrain shows, it shows the biome guessed from BlueMap's colours, as a download guesses it, and the
+  line under the mouse names it "(guessed)". Guesses are made in the background: first where you
+  look, then over the whole of BlueMap's map after you join (while it is being prepared). They are
+  kept in this mod's folder until BlueMap's picture there changes, show at any zoom, and are never
+  written into Xaero's map or sent to anyone.
 - **Moving and folding:** drag the title to move the bar, click it to fold the bar down to its
   title.
 - **Sizing:** drag the bottom edge for more or fewer lines, the right edge to widen it, and the
@@ -240,7 +268,7 @@ same as Xaero's "Set Temporary Waypoint": handy for walking to a shop, and gone 
 
 The mod adds its own entries to the map's right-click menu: **Ping here**, **Players…**, and groups
 of entries such as **Waypoints**, **BlueMap** and **More**. **Edit menu…** at the bottom of the
-menu, or **Edit right-click menu…** on the settings' Map tab, lays it out your way, one layout for
+menu, or **Right-click menu: Edit…** on the settings' Map tab, lays it out your way, one layout for
 Xaero's map and one for JourneyMap:
 
 - the lines at the top of the menu (title, chunk, coordinates and distance) switch on or off;
@@ -256,8 +284,11 @@ Every change is saved at once and shows the next time the menu opens.
 ## Players
 
 Xaero and JourneyMap show all other players BlueMap reports for the displayed dimension, including
-sneaking players and players beyond render distance. Both maps use BlueMap's positions and prefer
-the player head images it serves. **Minimap players** switches mirroring on the minimap.
+sneaking players and players beyond render distance, with the head images BlueMap serves. Near you,
+a head moves with the game's own position for that player, as quickly as the map's radar, and takes
+the radar's place, so nobody is drawn twice. Further away, heads glide between BlueMap's updates
+instead of jumping. Players BlueMap doesn't list keep the radar's own icon. **Minimap players**
+switches heads on the minimap.
 
 ### Locking on
 
@@ -278,7 +309,7 @@ use **Unlock all** in the player list.
 ### The player list
 
 Open it with **List** in the bar on the world map, from the map's
-right-click menu, from the **Players…** button in the settings, or with `/mapexposer players`.
+right-click menu, from **Player list: Open…** in the settings, or with `/mapexposer players`.
 Search by name, switch between your dimension and all of them, and for anyone: **Go to** (jumps the
 world map to them), **Lock** / **Unlock**, and **Trust** and **Ping** (see
 [Pinging a spot](#pinging-a-spot)). Locked players sort to the top, then the nearest.
@@ -323,15 +354,17 @@ terrain stays in those files until you explore, edit or download that area again
   updates what you mapped wherever BlueMap shows something different).
 - Or type `/mapexposer download all`, `/mapexposer download unexplored`, or
   `/mapexposer download cancel`.
+- Before writing, a download works out how much room it may take on your drive. It asks in chat first when the map has no world border, goes further than it looked, is over 1 GB, or would leave the drive close to full; it does not start when the drive has too little room.
 
 You can close the map and keep playing while it runs; its progress shows at the top of the world
 map and in the action bar.
 
-**Download quality** on the settings' **Server** tab applies to both Xaero and JourneyMap.
+**Download quality** on the settings' **Experimental** tab applies to both Xaero and JourneyMap.
 **Standard** uses BlueMap's flat pictures. **Detailed** also reads its 3D tiles for surface colours,
 lighting, and details such as water depth where the map format can show them. The 3D tiles use more
 bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
-be read, the download uses Standard and says so when it finishes.
+be read, the download uses Standard and says so when it finishes. The quality only changes what is
+written into your map: BlueMap's terrain shown under unexplored areas always uses its flat pictures.
 
 **What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws
@@ -365,24 +398,37 @@ regions away or after a restart.
 ## Far terrain from BlueMap
 
 Bobby, Voxy and Distant Horizons can only show land you have loaded yourself, so the far view is
-patchy wherever you have never been. On the **Experimental** tab, **Fill from BlueMap** rebuilds
-the chunks around you (500 to 5,000 blocks, or **Full map**) from BlueMap and hands them to these mods:
+patchy wherever you have never been. BlueMap's 3D map has that land. On the **Experimental** tab,
+**Fill from BlueMap** rebuilds the chunks around you from it and hands them to these mods:
 
 - **Bobby** saves them as cached chunks, so they show inside your render distance where the server
   sends nothing.
 - **Voxy** and **Distant Horizons** take them as far-away terrain.
 
-Two **Fill source** modes are available:
+The tab finds which of the three you have installed and gives each a switch, so you choose which
+get filled. Pick how far (250 to 4,000 blocks around you) and press the button; the line under it
+says how far it has got and how many chunks each mod was given. **Stop filling** stops it.
 
-- **Surface (fast)** *(default)*: uses BlueMap's 1:1 lowres tiles (~100–160 MB download for a 10,000-block
-  diameter world) and writes a compact surface shell with cliff skirts and water beds, keeping
-  Voxy's disk database well within a few gigabytes even across full worlds.
-- **3D models (heavy)**: uses BlueMap's 3D `.prbm` tiles (with gzip transfer and no unbounded disk
-  cache) for full 3D overhangs and builds on smaller radii.
-
-**Voxy live sync** (also on the Experimental tab, or `/mapexposer voxy on|off|radius <blocks>`):
-streams compact BlueMap surface terrain spirally around you into Voxy and incrementally applies
-live BlueMap SSE tile updates (diffed per chunk, never touching explored or loaded chunks).
+- **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it
+  has is left alone. When you load a chunk for real, the real one replaces the filled one as usual.
+- **What it looks like.** Every face BlueMap draws belongs to one block, so the visible surface is
+  rebuilt block by block: builds, trees, farms in the sky and the ground under them. Hidden ground
+  is filled in below, water down to its floor, light is the light BlueMap shows, and biomes are
+  guessed from the colour of grass, leaves and water. Stairs keep their default facing, and chests,
+  signs and other block entities are left out. Caves BlueMap leaves out stay solid.
+- **Light on memory and the server.** It works a few chunks at a time, nearest first, so memory use
+  stays the same however far you fill, and waits whenever a mod falls behind. BlueMap's 3D tiles
+  are downloaded two at a time, since BlueMap usually runs on the game server, and kept for a week,
+  so filling the same place again needs no downloading.
+- **Asks first.** Before anything is downloaded it checks that BlueMap has 3D tiles where you are
+  (a map the server draws flat only, as many do for the Nether, has none; the button then says so
+  and stays greyed out for that map until you rejoin), then shows roughly how many tiles and
+  megabytes the fill would download, and that it can't be undone: the mods keep the filled terrain
+  until you visit those places yourself or clear their data for the server. **Start** or **Cancel**.
+- **Carries on.** A tile that can't be downloaded or read is skipped and counted in the last line;
+  only if every tile fails at the start does the fill stop. Going through a portal, it carries on
+  in the dimension it started in for the mods that still can (Voxy usually), and says which
+  dropped out (Bobby and Distant Horizons close a dimension's storage when you leave it).
 
 ## Sharing with other players
 
@@ -430,7 +476,7 @@ alone lets you see their pings without sending them yours.
 To ping, right-click the world map and choose **Ping here**, press the ping key (unbound until you
 pick one in Controls) to ping the block you are looking at, or use `/mapexposer ping <x> <z>`.
 
-A beam flashes five times from the spot up into the sky and goes: on your screen, however far away it is, on the
+A beam flashes from the spot up into the sky, five times unless **Ping length** in the settings says otherwise, and goes: on your screen, however far away it is, on the
 world map and on the minimap, with the sender's head. An Overworld ping shows at the matching spot
 when you are in the Nether, and the other way round. Chat keeps a line with an **[Add waypoint]**
 button, a **[Temp waypoint]** button for a temporary one that goes when you leave, and a **[Go to]** button that opens the map on the spot (in its own dimension). The **Pings** setting turns them off. On servers where the game cannot check who sent a
@@ -489,7 +535,8 @@ sends nothing to the Minecraft server or anywhere else. The one exception is sha
 share waypoints with a player or ping a spot, it goes to that player as private messages through
 the server. Waypoints shared with you are only taken from a private message sent by the player they
 name; on servers whose chat plugin delivers `/msg` as a server message, the game cannot check who
-sent it, so the share is marked "(unverified)". Its data is kept in `skysmapexposer/` in
+sent it, so the share is marked "(unverified)". Once each time the game starts, the mod asks GitHub
+whether a newer version is out (**Tell me about updates** on the Chat tab turns this off). Its data is kept in `skysmapexposer/` in
 your game folder, and its settings in `config/skysmapexposer.json`.
 
 ## With JourneyMap
@@ -526,7 +573,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
 - **Biome highlight:** pick biomes in the bar, right-click the map to highlight the biome under the
   click, or `/mapexposer biome <name>` / `/mapexposer biome clear`; on the full-screen map and, by
   the bar's Minimap switch, the minimap. Biomes are read from JourneyMap's own chunk cache, so they
-  show where JourneyMap has mapped, in whichever dimension the map shows.
+  show where JourneyMap has mapped, in whichever dimension the map shows; in the overworld, where it
+  has not, from a guess from BlueMap's colours, kept apart from JourneyMap's files.
 - **Shared terrain files:** drop a `.smemap` file onto the game and it goes into JourneyMap's day
   map, coloured with JourneyMap's own block colours and shading so it looks like the rest of your
   map, with the same backups and undo. Save one from JourneyMap with "Save terrain file" on
@@ -554,6 +602,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `share <player> waypoints` · `share cancel` | Sends your waypoints to a player in chat, or stops a share |
 | `shared <id> waypoints` · `shared <id> blank` · `shared <id> all` | Takes what was shared with you: its waypoints, or a map file into the unexplored parts or over everything |
 | `download unexplored` · `download all` · `download cancel` | Downloads BlueMap into your map where you have nothing, or everywhere, or stops |
+| `download go <n>` · `download no <n>` | Answers a download's question in chat (its buttons type these) |
 | `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
 | `backup` · `backups` | Copies the map on screen, or lists the copies |
 | `undo` · `redo` · `restore [<name>]` | Takes back the last change, puts it back, or puts back a named copy |
@@ -568,9 +617,9 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `skipped` | Lists the regions the last download, clear or import left out, and why |
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
-| `biome <name>` · `biome clear` | Highlights a biome on JourneyMap's map, or clears the highlight |
-| `voxy` · `voxy on` · `voxy off` · `voxy radius <blocks>` · `voxy radius full` | Shows Voxy live sync status, switches it on or off, or sets its radius (or the full BlueMap) |
-| `worldmap` · `worldmap on` · `worldmap off` | Shows Worldmap live sync status or switches continuous live updating into Xaero's World Map or JourneyMap on or off |
+| `biome <name>` · `biome clear` | Highlights a biome on the map, or clears the highlight |
+| `voxy [on|off|radius <blocks>|full]` | Shows status, toggles Voxy live sync, or sets its sync radius (or full BlueMap) |
+| `worldmap [on|off]` | Shows status or toggles continuous live sync into Xaero's World Map or JourneyMap |
 
 ## Limits
 
@@ -596,6 +645,9 @@ language, in a resource pack or sent as a pull request, translates the mod, and 
 as it likes. The map bar, settings tabs and menu editor follow a change of language without a
 restart.
 
+A German translation (`de_de.json`) covers the setup line, the update notice, the minimap
+players setting, and the live sync and far-terrain options, thanks to SkyExit.
+
 ## Building
 
 ```
@@ -611,7 +663,8 @@ the test's comment says how to run it. It holds colours, heights and biome names
 
 ## Originality
 
-Written from scratch; no code was copied from any other project.
+Written from scratch; no code was copied from any other project. Contributions are welcome and
+credited below.
 
 - [MapLink](https://github.com/thebuildcraft/MapLink) (GPL-3.0) does similar things. It was looked
   at only to see what it does, not how.
@@ -632,6 +685,14 @@ Written from scratch; no code was copied from any other project.
 
 The picture at the top and the minimap one are illustrations drawn for this page. The rest are real
 screenshots; those of 1.10.0 come from a test world with made-up players.
+
+## Thanks
+
+- **[SkyExit](https://github.com/SkyExit)** contributed live BlueMap updates on Folia servers
+  (the tile feed BlueMap 5.23 added), the **Detailed** download quality from BlueMap's 3D tiles,
+  finding a server's BlueMap by itself, player heads on Xaero's and JourneyMap's minimaps,
+  **Prefer BlueMap terrain**, the update notice, the German translation, and the
+  release workflow, in [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
 
 ## License
 

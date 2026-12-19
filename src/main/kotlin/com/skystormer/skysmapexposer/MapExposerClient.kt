@@ -1,8 +1,23 @@
 package com.skystormer.skysmapexposer
 
-import com.mojang.blaze3d.platform.InputConstants
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.MapSyncPlayers
+import com.skystormer.skysmapexposer.pins.PlayerBeacon
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.tiles.FramePacer
+import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.mojang.blaze3d.platform.InputConstants
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents
@@ -13,7 +28,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
-import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 
 object MapExposerClient : ClientModInitializer {
@@ -64,7 +78,7 @@ object MapExposerClient : ClientModInitializer {
         val pacer = FramePacer.game
         val mb = 1024 * 1024
         val notes = listOfNotNull(
-            Ui.text("skysmapexposer.chat.drawn_step_coarser_fit", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
+            Ui.plural("skysmapexposer.chat.drawn_steps_coarser", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
             Ui.text("skysmapexposer.chat.budget_halved_java_memory").takeIf { pacer.heapLow },
             Ui.text("skysmapexposer.chat.map_preparing_waits_game").takeIf { pacer.slow },
         )
@@ -89,6 +103,8 @@ object MapExposerClient : ClientModInitializer {
     }
 
     override fun onInitializeClient() {
+        SharedPlayers.register()
+        MapSyncPlayers.register()
         Config.load()
         KeyMappingHelper.registerKeyMapping(pingKey)
 
@@ -109,6 +125,7 @@ object MapExposerClient : ClientModInitializer {
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
+                PlayerBeacon.reset()
             }
         }
         // In single player Fabric calls this on the network thread, where textures can't be freed,
@@ -118,15 +135,17 @@ object MapExposerClient : ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register { _, client ->
             client.execute {
                 SetupPrompt.left()
-                leaving("Voxy live sync") { VoxyLiveSync.forget() }
-                leaving("progress boss bar") { ProgressBossBar.forget() }
                 leaving("the BlueMap session") { Session.end() }
+                leaving("live sync") { VoxyLiveSync.forget() }
                 leaving("terrain fill") { TerrainFill.forget() }
+                leaving("progress bossbar") { ProgressBossBar.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
                 leaving("shared map files") { SharedTerrain.forget() }
+                leaving("the terrain file being saved") { TerrainSave.forget() }
                 leaving("pings") { PlayerPings.forget() }
                 leaving("the cave mode note") { CaveNotice.forget() }
                 leaving("the map") { MapMods.adapter?.leave() }
+                leaving("unknown biomes") { BiomePicks.forgetUnknown() }
                 leaving("hook errors") { HookErrors.forget() }
             }
         }
@@ -136,55 +155,68 @@ object MapExposerClient : ClientModInitializer {
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
             val session = Session.current ?: return@register
             val dimension = dimensionOf(level)
-            session.visits.recordNow(dimension, chunk.pos.x(), chunk.pos.z())
+            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
             VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
         }
         ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
             val session = Session.current ?: return@register
             val dimension = dimensionOf(level)
-            session.visits.recordNow(dimension, chunk.pos.x(), chunk.pos.z())
+            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
             VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
-            if (!hookChecked) {
-                hookChecked = true
-                MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
-                if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
-            }
-            client.player?.let { player ->
-                Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
-                UpdateChecker.notifyPlayer(player)
-                if (!noMapSaid && !MapMods.any) {
-                    noMapSaid = true
-                    player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
-                }
-            }
-            MapMods.adapter?.tick(client, Session.current)
-            ChatShare.tick()
-            ChatCoords.tick()
-            PlayerPings.tick()
-            while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
-            FramePacer.game.tick()
-            PictureUploads.tick()
-            MapPrep.tick(Session.current)
-            TerrainFill.tick(client)
-            VoxyLiveSync.tick(Session.current)
-            ProgressBossBar.tick(client)
-            CaveNotice.tick(client)
-            val session = Session.current ?: return@register
-            session.tickLiveTiles(MapMods.adapter?.shownDimension())
-            ticks++
-            // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
-            if (ticks % 400 == 0L) recordLoadedChunks(client, session)
-            if (ticks % 6000 == 0L) {
-                session.visits.save()
-                session.gaps.save()
-                session.unshowable.save()
+            val timer = tickTimer ?: return@register tick(client)
+            val started = System.nanoTime()
+            try {
+                tick(client)
+            } finally {
+                timer(System.nanoTime() - started)
             }
         }
 
         Commands.register()
+    }
+
+    /** Told how long each tick's work took, in nanoseconds: set by the test driver while it runs, null otherwise. */
+    @Volatile var tickTimer: ((Long) -> Unit)? = null
+
+    /** This mod's work each client tick. */
+    private fun tick(client: Minecraft) {
+        if (!hookChecked) {
+            hookChecked = true
+            MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
+            if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
+        }
+        client.player?.let { player ->
+            Config.takeLoadProblem()?.let { Ui.notice("§e$it") }
+            UpdateChecker.notifyPlayer(player)
+            if (!noMapSaid && !MapMods.any) {
+                noMapSaid = true
+                Ui.notice("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
+            }
+        }
+        MapMods.adapter?.tick(client, Session.current)
+        MapPins.tick(client.gui.screen())
+        RegionJob.tick()
+        TerrainSave.tick()
+        ChatShare.tick()
+        ChatCoords.tick()
+        PlayerPings.tick()
+        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show()
+        FramePacer.game.tick()
+        PictureUploads.tick()
+        MapPrep.tick(Session.current)
+        TerrainFill.tick(client)
+        VoxyLiveSync.tick(Session.current)
+        ProgressBossBar.tick(client)
+        CaveNotice.tick(client)
+        val session = Session.current ?: return
+        session.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
+        ticks++
+        // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
+        if (ticks % 400 == 0L) recordLoadedChunks(client, session)
+        if (ticks % 6000 == 0L) session.saveRecords()
     }
 
     /**
@@ -192,7 +224,10 @@ object MapExposerClient : ClientModInitializer {
      * single player, on its own local web server, and can be listed in the config under that name.
      */
     fun addressOf(client: Minecraft): String? =
-        client.currentServer?.ip ?: if (client.hasSingleplayerServer()) "singleplayer" else null
+        client.currentServer?.ip ?: if (client.hasSingleplayerServer()) SINGLE_PLAYER else null
+
+    /** What every world on this computer is called, to the config and [addressOf]. */
+    const val SINGLE_PLAYER = "singleplayer"
 
     fun dimensionOf(level: ClientLevel): String = level.dimension().identifier().toString()
 
@@ -200,16 +235,13 @@ object MapExposerClient : ClientModInitializer {
         val level = client.level ?: return
         val player = client.player ?: return
         val dimension = dimensionOf(level)
-        val nowMs = System.currentTimeMillis()
+        val now = Clock.nowMinutes()
         val radius = client.options.effectiveRenderDistance
         val centreX = player.chunkPosition().x()
         val centreZ = player.chunkPosition().z()
         for (chunkX in centreX - radius..centreX + radius) {
             for (chunkZ in centreZ - radius..centreZ + radius) {
-                if (level.chunkSource.hasChunk(chunkX, chunkZ)) {
-                    session.visits.recordNow(dimension, chunkX, chunkZ, nowMs)
-                    VoxyLiveSync.onRealChunkLoaded(session, dimension, chunkX, chunkZ)
-                }
+                if (level.chunkSource.hasChunk(chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
             }
         }
     }

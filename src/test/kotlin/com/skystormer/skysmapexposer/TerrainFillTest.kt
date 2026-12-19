@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.SharedTiles
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.FillProgress
 import com.skystormer.skysmapexposer.terrain.FillTarget
@@ -20,7 +21,7 @@ class TerrainFillTest {
             if (closed) throw IllegalStateException("storage closed")
             return true
         }
-        override fun accept(chunk: BuiltChunk) {
+        override fun accept(chunk: BuiltChunk, prepared: Any?) {
             if (closed) throw IllegalStateException("storage closed")
             taken++
         }
@@ -35,7 +36,7 @@ class TerrainFillTest {
         progress.batch(4, emptyList())
         assertFalse(progress.hopeless)
         assertEquals(1, progress.unreadable)
-        assertEquals(", 1 tile couldn't be read (see the log)", progress.afterword())
+        assertEquals(", 1 tile could not be read (see the log)", progress.afterword())
     }
 
     @Test
@@ -69,5 +70,27 @@ class TerrainFillTest {
         // A dropped mod is not asked again.
         assertEquals(null, progress.use(bobby, "Nether") { bobby.wants(pos) })
         assertTrue(progress.afterword().contains("Bobby: stopped when you left the Overworld"))
+    }
+
+    @Test
+    fun `a fill tile that failed is fetched again by the next piece, not shared as a hole`() {
+        val tiles = SharedTiles<String?>(8)
+        var fetched = 0
+        fun fetch(result: () -> String?) = { fetched++; java.util.concurrent.CompletableFuture.supplyAsync(result, Runnable::run) }
+        // Read once, shared after: also a tile BlueMap has nothing for (null).
+        assertEquals("tile", tiles.get(1L, fetch { "tile" }).join())
+        assertEquals("tile", tiles.get(1L, fetch { "other" }).join())
+        assertEquals(null, tiles.get(2L, fetch { null }).join())
+        assertEquals(null, tiles.get(2L, fetch { "other" }).join())
+        assertEquals(2, fetched)
+        // Failed: the next piece asks for it again, and then shares the good one.
+        assertTrue(tiles.get(3L, fetch { throw java.io.IOException("BlueMap down") }).isCompletedExceptionally)
+        assertEquals("tile", tiles.get(3L, fetch { "tile" }).join())
+        assertEquals("tile", tiles.get(3L, fetch { "other" }).join())
+        assertEquals(4, fetched)
+        // Still being fetched is shared, not asked for twice.
+        val pending = java.util.concurrent.CompletableFuture<String?>()
+        assertTrue(tiles.get(4L) { fetched++; pending } === tiles.get(4L) { fetched++; pending })
+        assertEquals(5, fetched)
     }
 }

@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.network.chat.Component

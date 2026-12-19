@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.VisitLog
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -35,15 +37,43 @@ fun background(name: String, priority: Int = Thread.MIN_PRIORITY, work: () -> Un
         start()
     }
 
+/**
+ * Lets go of entries, first put first, until at most [max] are left, but never of one whose key is
+ * in any of [keep], which may leave more than [max]. Not thread safe.
+ */
+fun <K, V> MutableMap<K, V>.trimTo(max: Int, keep: Collection<Set<K>>) {
+    if (size <= max) return
+    val entries = entries.iterator()
+    while (size > max && entries.hasNext()) {
+        val key = entries.next().key
+        if (keep.none { key in it }) entries.remove()
+    }
+}
+
 /** A map that keeps only the [keep] entries used most lately, letting go of the rest. Not thread safe. */
 fun <K, V> lruMap(keep: Int): LinkedHashMap<K, V> = object : LinkedHashMap<K, V>(16, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>) = size > keep
 }
 
+/** A set that keeps only the [keep] entries added most lately ([lruMap]), letting go of the rest. Not thread safe. */
+fun <T> lruSet(keep: Int): MutableSet<T> = java.util.Collections.newSetFromMap(lruMap(keep))
+
 /** [colour] (0xAARRGGBB) times [tint] (0xRRGGBB), channel by channel as the maps tint, keeping [colour]'s alpha. */
 fun multiplyColour(colour: Int, tint: Int): Int {
     fun channel(shift: Int) = ((colour shr shift) and 0xFF) * ((tint shr shift) and 0xFF) / 255
     return (colour and -0x1000000) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+}
+
+/** [colour] with each channel times [factor], keeping its alpha. */
+fun shadeColour(colour: Int, factor: Float): Int {
+    fun channel(shift: Int) = (((colour ushr shift) and 255) * factor).toInt().coerceIn(0, 255)
+    return (colour and -0x1000000) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+}
+
+/** [top] over opaque [base] at an alpha of [alpha], from 0 to 255; the result is opaque. */
+fun overColour(base: Int, top: Int, alpha: Int): Int {
+    fun mix(shift: Int) = (((base ushr shift) and 255) * (255 - alpha) + ((top ushr shift) and 255) * alpha + 127) / 255
+    return -0x1000000 or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
 }
 
 /** The game's key for dimension [id] ("minecraft:the_nether"). */

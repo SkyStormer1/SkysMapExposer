@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.mixin.minimap;
 
 import com.skystormer.skysmapexposer.xaero.MapView;
-import com.skystormer.skysmapexposer.xaero.MinimapMarkerElements;
+import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -28,7 +28,7 @@ import xaero.lib.client.graphics.XaeroBufferProvider;
  * that reaches it can slip past. Whichever runs first, the answer is the same, and the second costs
  * a comparison per entity.
  *
- * <p>BlueMap replaces the radar's remote players on each map where player mirroring is active.
+ * <p>Players this mod draws a head for ({@code MapPins.drawsPlayer}) are left off the radar, so each player has one icon.
  *
  * <p>In the minimap's mixin config, which is not required, so this costs nothing without Xaero's
  * Minimap installed or on a version that has moved this class.
@@ -63,7 +63,7 @@ public abstract class RadarRendererMixin {
     ) {
         if (skysmapexposer$onAnotherDimensionsMap(info.location)
                 || (entity instanceof Player && entity != Minecraft.getInstance().player
-                    && MinimapMarkerElements.mirrorsPlayerOn(info.location))) {
+                    && MinimapMarkerElements.drawsPlayerOn(info.location, entity.getUUID()))) {
             cir.setReturnValue(false);
         }
     }

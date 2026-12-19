@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.ShareFormat
+import com.skystormer.skysmapexposer.sharing.ShareFormat
 import journeymap.api.v2.client.event.FullscreenMapEvent
 import journeymap.api.v2.client.fullscreen.IFullscreen
 import journeymap.api.v2.common.event.FullscreenEventRegistry
@@ -151,7 +151,7 @@ internal object JourneyMapSelection {
         val area = (if (holding && moved) current() else picked) ?: return
         if (area.width <= 1 && area.height <= 1) return
         val state = map.uiState ?: return
-        if (pickedIn != null && state.dimension?.identifier()?.toString() != pickedIn) return
+        if (pickedIn != null && JourneyMapDimension.of(state) != pickedIn) return
         val window = Minecraft.getInstance().window
         val perBlock = JourneyMapMenus.pixelsPerBlock(state) / window.guiScale
         if (perBlock <= 0) return

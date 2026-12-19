@@ -1,7 +1,9 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.TilePixels.OPAQUE
+import com.skystormer.skysmapexposer.tiles.TilePixels.OPAQUE
 import com.skystormer.skysmapexposer.multiplyColour
+import com.skystormer.skysmapexposer.overColour
+import com.skystormer.skysmapexposer.shadeColour
 import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -9,9 +11,6 @@ import kotlin.math.floor
 
 /** Projects the visible faces of a BlueMap model onto a flat map at one pixel per block. */
 internal object HiresSurface {
-    class Texture(val path: String, val colour: Int) {
-        val water = path == TextureBlocks.WATER || path == TextureBlocks.WATER_FLOW
-    }
 
     /** A rectangle of terrain. [colour] includes coverage, and 0 is an unrendered pixel. */
     class Columns(size: Int) {
@@ -39,24 +38,50 @@ internal object HiresSurface {
         }
     }
 
-    private class Samples(size: Int) {
-        val y = FloatArray(size) { Float.NEGATIVE_INFINITY }
-        val material = IntArray(size) { -1 }
-        val raw = IntArray(size)
-        val lit = IntArray(size)
-        val light = ByteArray(size)
-        val tint = IntArray(size)
-        val tintKind = ByteArray(size)
+    /**
+     * A tile's samples. Kept per thread and used again for each tile ([samples]), rather than made
+     * anew: a download goes through thousands of tiles, and each would otherwise leave its arrays
+     * for the garbage collector. Only the first [reset] samples are cleared and used.
+     */
+    private class Samples(val capacity: Int) {
+        val y = FloatArray(capacity)
+        val material = IntArray(capacity)
+        val raw = IntArray(capacity)
+        val lit = IntArray(capacity)
+        val light = ByteArray(capacity)
+        val tint = IntArray(capacity)
+        val tintKind = ByteArray(capacity)
+
+        fun reset(size: Int): Samples {
+            y.fill(Float.NEGATIVE_INFINITY, 0, size)
+            material.fill(-1, 0, size)
+            raw.fill(0, 0, size)
+            lit.fill(0, 0, size)
+            light.fill(0, 0, size)
+            tint.fill(0, 0, size)
+            tintKind.fill(0, 0, size)
+            return this
+        }
+    }
+
+    private val kept = ThreadLocal<Array<Samples>>()
+
+    /** Two cleared sets of [size] samples, solid and overlay, this thread's own. */
+    private fun samples(size: Int): Array<Samples> {
+        val have = kept.get()?.takeIf { it[0].capacity >= size }
+            ?: Array(2) { Samples(size) }.also { kept.set(it) }
+        have[0].reset(size)
+        have[1].reset(size)
+        return have
     }
 
     /** Four samples per block keep narrow roofs, slabs and other partial faces visible in the flat map. */
     fun render(
-        tile: HiresTile, textures: List<Texture>, x: Int, z: Int, width: Int, height: Int,
+        tile: HiresTile, textures: List<FloorColumns.Texture>, x: Int, z: Int, width: Int, height: Int,
         cancelled: () -> Boolean,
     ): Columns {
         val samplesWide = width * 2
-        val solid = Samples(width * height * 4)
-        val overlay = Samples(width * height * 4)
+        val (solid, overlay) = samples(width * height * 4)
         var left = MAX_SAMPLES
         for (t in 0 until tile.triangles) {
             if (t % 1024 == 0 && cancelled()) break
@@ -96,12 +121,12 @@ internal object HiresSurface {
             val rawTint = tile.color(t)
             val shortName = TextureBlocks.short(texture.path)
             val kind: Byte = when {
-                texture.water -> 3
+                texture.plainWater -> 3
                 shortName in GRASS_TINTS -> 1
                 shortName in FOLIAGE_TINTS -> 2
                 else -> 0
             }
-            val layer = if (texture.water || alpha < 255) overlay else solid
+            val layer = if (texture.plainWater || alpha < 255) overlay else solid
             for (sz in minZ until maxZ) for (sx in minX until maxX) {
                 val dx = sx * 0.5f + 0.25f - x0
                 val dz = sz * 0.5f + 0.25f - z0
@@ -118,7 +143,7 @@ internal object HiresSurface {
                 layer.tint[i] = rawTint
                 layer.tintKind[i] = kind
                 val ao = ao0 + (ao1 - ao0) * b + (ao2 - ao0) * c
-                layer.lit[i] = shade(raw, brightness * (0.78f + 0.22f * ao))
+                layer.lit[i] = shadeColour(raw, brightness * (0.78f + 0.22f * ao))
             }
         }
 
@@ -132,7 +157,7 @@ internal object HiresSurface {
         return out
     }
 
-    private fun resolve(out: Columns, i: Int, first: Int, stride: Int, solid: Samples, overlay: Samples, textures: List<Texture>) {
+    private fun resolve(out: Columns, i: Int, first: Int, stride: Int, solid: Samples, overlay: Samples, textures: List<FloorColumns.Texture>) {
         var coverage = 0
         var red = 0
         var green = 0
@@ -146,18 +171,18 @@ internal object HiresSurface {
             val top = if (overlay.y[s] > solid.y[s] + EPSILON) overlay else solid
             val id = top.material[s]
             if (id < 0) continue
-            val wet = textures[id].water
+            val wet = textures[id].plainWater
             var colour = top.lit[s]
             if (wet) {
                 waterSamples++
                 if (water < 0 || !hasBed(solid, overlay, water) && hasBed(solid, overlay, s)) water = s
                 val depth = if (hasGround) (overlay.y[s] - solid.y[s]).coerceAtLeast(0f) else WATER_DARK_DEPTH
-                val bed = shade(if (hasGround) solid.lit[s] else colour, 1f / (1f + 0.18f * depth))
+                val bed = shadeColour(if (hasGround) solid.lit[s] else colour, 1f / (1f + 0.18f * depth))
                 val opacity = maxOf(colour ushr 24, (90 + depth * 4).toInt()).coerceAtMost(242)
-                colour = over(bed or OPAQUE, colour, opacity)
+                colour = overColour(bed or OPAQUE, colour, opacity)
             } else {
                 if (land < 0 || top.y[s] > maxOf(solid.y[land], overlay.y[land])) land = s
-                if (top === overlay && hasGround) colour = over(solid.lit[s], colour, colour ushr 24)
+                if (top === overlay && hasGround) colour = overColour(solid.lit[s], colour, colour ushr 24)
             }
             val alpha = colour ushr 24
             coverage += alpha
@@ -188,17 +213,6 @@ internal object HiresSurface {
         solid.material[i] >= 0 && columnY(water.y[i]) > columnY(solid.y[i])
 
     private fun columnY(faceY: Float): Int = ceil(faceY.coerceIn(-2047f, 2048f) - EPSILON).toInt() - 1
-
-    /** [top] over opaque [base] at an alpha of [alpha], from 0 to 255. */
-    fun over(base: Int, top: Int, alpha: Int): Int {
-        fun mix(shift: Int) = (((base ushr shift) and 255) * (255 - alpha) + ((top ushr shift) and 255) * alpha + 127) / 255
-        return OPAQUE or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
-    }
-
-    fun shade(colour: Int, factor: Float): Int {
-        fun channel(shift: Int) = (((colour ushr shift) and 255) * factor).toInt().coerceIn(0, 255)
-        return (colour and OPAQUE) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
-    }
 
     private const val EPSILON = 0.0001f
     private const val WATER_DARK_DEPTH = 10f

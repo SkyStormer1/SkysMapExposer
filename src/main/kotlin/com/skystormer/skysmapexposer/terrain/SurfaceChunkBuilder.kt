@@ -1,8 +1,8 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.BiomeGuide
-import com.skystormer.skysmapexposer.BlockGuesser
-import com.skystormer.skysmapexposer.LowresSource
+import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.biomes.LowresSource
+import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.client.Minecraft
@@ -154,6 +154,17 @@ class SurfaceChunkBuilder(
     private val regionGuesses = lruMap<Long, BiomeGuide.Guess?>(KEEP_GUESSES)
     private val pixel = BlockGuesser.Pixel()
 
+    /** Invalidates any cached region biome guess overlapping lowres tile ([tileX], [tileZ]). */
+    fun invalidateTile(tileX: Int, tileZ: Int) {
+        val minRx = Math.floorDiv(tileX * tileSize, 512)
+        val maxRx = Math.floorDiv((tileX + 1) * tileSize - 1, 512)
+        val minRz = Math.floorDiv(tileZ * tileSize, 512)
+        val maxRz = Math.floorDiv((tileZ + 1) * tileSize - 1, 512)
+        for (rx in minRx..maxRx) for (rz in minRz..maxRz) {
+            regionGuesses.remove(packXZ(rx, rz))
+        }
+    }
+
     fun build(chunks: List<ChunkPos>, source: LowresSource): List<BuiltChunk> {
         if (chunks.isEmpty()) return emptyList()
         return chunks.mapNotNull { buildChunk(it, source) }
@@ -224,7 +235,7 @@ class SurfaceChunkBuilder(
                 if (canopyBottom < minPlacedY) minPlacedY = canopyBottom
                 if (topY > maxPlacedY) maxPlacedY = topY
                 if (minNeighbor < canopyBottom) {
-                    val groundTop = (minNeighbor).coerceIn(minY, canopyBottom - 1)
+                    val groundTop = minNeighbor.coerceIn(minY, canopyBottom - 1)
                     val groundBottom = (groundTop - 1).coerceAtLeast(minY)
                     states[index(x, groundTop, z)] = Blocks.GRASS_BLOCK.defaultBlockState()
                     if (groundBottom < groundTop) states[index(x, groundBottom, z)] = Blocks.DIRT.defaultBlockState()

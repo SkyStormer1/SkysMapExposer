@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.seibel.distanthorizons.api.DhApi
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.skystormer.skysmapexposer.Ui
 import de.johni0702.minecraft.bobby.FakeChunkManager
@@ -36,11 +37,24 @@ import java.util.concurrent.TimeUnit
 interface FillTarget {
     val name: String
 
-    /** Whether this chunk should be built for this mod: never over real data. Called off the client thread. */
+    /**
+     * Whether this chunk should be built for this mod: never over real data. Throws when the mod
+     * cannot say what it has (the fill then drops it, with the reason); not knowing is never "nothing".
+     * Called off the client thread.
+     */
     fun wants(pos: ChunkPos): Boolean
 
-    /** Hands one chunk over. Called off the client thread. */
-    fun accept(chunk: BuiltChunk)
+    /** Of [positions], the ones [wants] says yes to; a mod may ask about them all at once. Called off the client thread. */
+    fun wanted(positions: List<ChunkPos>): Set<ChunkPos> = positions.filterTo(HashSet()) { wants(it) }
+
+    /**
+     * The work on a chunk that needs nothing of the mod's (turning it into the mod's own form), done
+     * on a rebuilding thread, several at once, before [accept]. Must not touch the mod itself.
+     */
+    fun prepare(chunk: BuiltChunk): Any? = null
+
+    /** Hands one chunk over, with what [prepare] made of it. Called off the client thread, one chunk at a time. */
+    fun accept(chunk: BuiltChunk, prepared: Any?)
 
     /** Whether the mod is still working through what it was given, so the fill should wait. */
     fun busy(): Boolean = false
@@ -48,8 +62,8 @@ interface FillTarget {
     /** After each small area. */
     fun afterBatch() {}
 
-    /** Stops accepting further chunks cleanly when leaving a world. */
-    fun close() {}
+    /** Once the fill is over, however it ended, dropped or not: let go of what it held for the fill. */
+    fun finished() {}
 
     companion object {
         fun isInstalled(mod: String): Boolean = FabricLoader.getInstance().isModLoaded(mod)
@@ -86,6 +100,7 @@ interface FillTarget {
  * chunk you later load for real replaces ours as usual. Chunks carry a [MARKER] tag.
  */
 class BobbyTarget private constructor(
+    private val level: ClientLevel,
     private val manager: FakeChunkManager,
     private val storage: FakeChunkStorage,
     private val factory: PalettedContainerFactory,
@@ -93,17 +108,26 @@ class BobbyTarget private constructor(
     override val name = "Bobby"
     private var lastReload = 0L
 
-    override fun wants(pos: ChunkPos): Boolean =
-        storage.loadTag(pos).get(30, TimeUnit.SECONDS).isEmpty
+    override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
-    override fun accept(chunk: BuiltChunk) = storage.save(chunk.pos, tag(chunk))
+    /** Every chunk's saved copy asked for at once: Bobby reads them on its own thread. */
+    override fun wanted(positions: List<ChunkPos>): Set<ChunkPos> {
+        val asked = positions.map { it to storage.loadTag(it) }
+        return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).isEmpty }.mapTo(HashSet()) { it.first }
+    }
+
+    override fun prepare(chunk: BuiltChunk): Any = tag(chunk)
+
+    override fun accept(chunk: BuiltChunk, prepared: Any?) = storage.save(chunk.pos, prepared as CompoundTag)
 
     override fun afterBatch() {
         // Shows what was just written, near you, without waiting for you to move.
         val now = System.currentTimeMillis()
         if (now - lastReload < 5_000L) return
         lastReload = now
-        Minecraft.getInstance().execute { manager.loadMissingChunksFromCache() }
+        // Only into the level this was made for: by the time the task runs, you may have left it
+        // or changed dimension, and its manager would load into a world that is gone.
+        Minecraft.getInstance().execute { if (Minecraft.getInstance().level === level) manager.loadMissingChunksFromCache() }
     }
 
     private fun tag(chunk: BuiltChunk): CompoundTag {
@@ -146,7 +170,7 @@ class BobbyTarget private constructor(
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
             val storage = manager.storage
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
-            return Result.success(BobbyTarget(manager, storage, factory))
+            return Result.success(BobbyTarget(level, manager, storage, factory))
         }
     }
 }
@@ -162,149 +186,112 @@ class VoxyTarget private constructor(
     private val height: Int,
 ) : FillTarget {
     override val name = "Voxy"
-    private val ingestLock = Any()
     @Volatile private var closed = false
 
-    override fun close() {
-        synchronized(ingestLock) { closed = true }
+    fun close() {
+        closed = true
     }
 
     override fun wants(pos: ChunkPos): Boolean {
-        val mask = wantsSectionColumn(pos.x() shr 1, pos.z() shr 1)
+        if (closed) return false
         val bit = ((pos.z() and 1) shl 1) or (pos.x() and 1)
-        return (mask and (1 shl bit)) != 0
+        return (wantsSectionColumn(pos.x() shr 1, pos.z() shr 1) and (1 shl bit)) != 0
     }
 
     /**
-     * Checks Voxy's 32×32 column ([sectionX], [sectionZ]) once per Y-cube and returns a 4-bit mask
-     * (`(dz shl 1) or dx`) of sub-chunks that contain only air. Four times fewer RocksDB lookups
-     * than [wants] per chunk.
+     * Returns a 4-bit mask (`bit = ((z and 1) shl 1) or (x and 1)`) of the chunks inside the 2×2
+     * Voxy section column ([sectionX], [sectionZ]) that are completely air. Acquires each 32-block
+     * cube once instead of four times.
      */
     fun wantsSectionColumn(sectionX: Int, sectionZ: Int): Int {
-        val engine = world.nullable ?: return ALL_FOUR
-        var mask = ALL_FOUR
+        if (closed) return 0
+        // Voxy's world not loaded is not knowing what it has, never "nothing".
+        val engine = world.nullable ?: throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
+        var emptyMask = ALL_FOUR
         for (cubeY in Math.floorDiv(minY, 32)..Math.floorDiv(minY + height - 1, 32)) {
-            if (mask == 0) return 0
+            if (closed) return 0
             val cube = engine.acquireIfExists(0, sectionX, cubeY, sectionZ) ?: continue
             try {
                 if (cube.nonEmptyBlockCount == 0) continue
                 val data = cube._unsafeGetRawDataArray()
-                for (dz in 0..1) for (dx in 0..1) {
-                    val bit = (dz shl 1) or dx
-                    if ((mask and (1 shl bit)) == 0) continue
-                    val ox = dx * 16
-                    val oz = dz * 16
-                    var foundSolid = false
-                    for (y in 0 until 32) {
-                        for (z in oz until oz + 16) for (x in ox until ox + 16) {
-                            if (!Mapper.isAir(data[WorldSection.getIndex(x, y, z)])) {
-                                foundSolid = true
-                                break
-                            }
+                for (q in 0 until 4) {
+                    val bit = 1 shl q
+                    if ((emptyMask and bit) == 0) continue
+                    val offsetX = (q and 1) * 16
+                    val offsetZ = (q shr 1) * 16
+                    loop@ for (y in 0 until 32) for (z in offsetZ until offsetZ + 16) for (x in offsetX until offsetX + 16) {
+                        if (!Mapper.isAir(data[WorldSection.getIndex(x, y, z)])) {
+                            emptyMask = emptyMask and bit.inv()
+                            break@loop
                         }
-                        if (foundSolid) break
                     }
-                    if (foundSolid) mask = mask and (1 shl bit).inv()
                 }
+                if (emptyMask == 0) return 0
             } finally {
                 cube.release()
             }
         }
-        return mask
+        return emptyMask
     }
 
-    override fun accept(chunk: BuiltChunk) = accept(chunk, null, null)
-
-    /**
-     * Checks which 16×16×16 sections of chunk ([cx], [cz]) currently contain any non-air voxels in
-     * Voxy's 32-block cubes, so [accept] can clear every obsolete section when replacing terrain.
-     */
-    private fun existingNonAirSections(cx: Int, cz: Int, minSectionY: Int, sectionCount: Int): BooleanArray {
-        val occupied = BooleanArray(sectionCount)
-        val engine = world.nullable ?: return occupied
-        val sectionX = cx shr 1
-        val sectionZ = cz shr 1
-        val ox = (cx and 1) * 16
-        val oz = (cz and 1) * 16
-        val minCubeY = Math.floorDiv(minSectionY, 2)
-        val maxCubeY = Math.floorDiv(minSectionY + sectionCount - 1, 2)
-        for (cubeY in minCubeY..maxCubeY) {
-            val cube = engine.acquireIfExists(0, sectionX, cubeY, sectionZ) ?: continue
-            try {
-                if (cube.nonEmptyBlockCount == 0) continue
-                val data = cube._unsafeGetRawDataArray()
-                for (dy in 0..1) {
-                    val sy = cubeY * 2 + dy
-                    val idx = sy - minSectionY
-                    if (idx !in 0 until sectionCount) continue
-                    val oy = dy * 16
-                    var found = false
-                    for (y in oy until oy + 16) {
-                        for (z in oz until oz + 16) for (x in ox until ox + 16) {
-                            if (!Mapper.isAir(data[WorldSection.getIndex(x, y, z)])) {
-                                found = true
-                                break
-                            }
-                        }
-                        if (found) break
-                    }
-                    if (found) occupied[idx] = true
-                }
-            } finally {
-                cube.release()
-            }
-        }
-        return occupied
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
+        accept(chunk, clearAboveMaxSectionY = null, emptySection = null, replaceExisting = false)
     }
 
     /**
-     * Ingests occupied sections of [chunk] into Voxy, optionally clearing sections up to
-     * [clearAboveMaxSectionY] or clearing every previously occupied section when [replaceExisting]
-     * is true (used for quality upgrades, downgrades, and replacing stale voxels).
+     * Ingests [chunk] into Voxy, returning `true` only if the target is still open and every
+     * required section (including any clearing sections when upgrading/downgrading quality) was
+     * accepted by [VoxelIngestService.rawIngest].
      */
     fun accept(
         chunk: BuiltChunk,
-        clearAboveMaxSectionY: Int?,
-        emptySection: LevelChunkSection?,
+        clearAboveMaxSectionY: Int? = null,
+        emptySection: LevelChunkSection? = null,
         replaceExisting: Boolean = false,
-    ) {
-        synchronized(ingestLock) {
-            if (closed) return
-            val from = chunk.minOccupiedSection.coerceAtLeast(0)
-            val to = chunk.maxOccupiedSection.coerceAtMost(chunk.sections.lastIndex)
-            if (replaceExisting && emptySection != null) {
-                val existingOccupied = existingNonAirSections(chunk.pos.x(), chunk.pos.z(), chunk.minSectionY, chunk.sections.size)
-                val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
-                for (i in chunk.sections.indices) {
-                    val section = chunk.sections[i]
-                    val hasNew = i in from..to && !(section.hasOnlyAir() && chunk.blockLight[i].isEmpty)
-                    val sy = chunk.minSectionY + i
-                    if (hasNew) {
-                        VoxelIngestService.rawIngest(
-                            world, section, chunk.pos.x(), sy, chunk.pos.z(),
-                            chunk.blockLight[i], chunk.skyLight[i],
-                        )
-                    } else if (existingOccupied[i] || (clearAboveMaxSectionY != null && sy in (newMaxSy + 1)..clearAboveMaxSectionY)) {
-                        VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)
+    ): Boolean {
+        if (closed || world.nullable == null) return false
+        var ok = true
+        if (replaceExisting && emptySection != null) {
+            val sectionCount = height / 16
+            val minSy = chunk.minSectionY
+            val maxSy = maxOf(minSy + sectionCount - 1, clearAboveMaxSectionY ?: Int.MIN_VALUE)
+            for (sy in minSy..maxSy) {
+                if (closed) return false
+                val idx = sy - minSy
+                if (idx in chunk.sections.indices && (!chunk.sections[idx].hasOnlyAir() || !chunk.blockLight[idx].isEmpty)) {
+                    if (!VoxelIngestService.rawIngest(world, chunk.sections[idx], chunk.pos.x(), sy, chunk.pos.z(), chunk.blockLight[idx], chunk.skyLight[idx])) {
+                        ok = false
+                    }
+                } else {
+                    if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
+                        ok = false
                     }
                 }
-                return
             }
-            for (i in from..to) {
-                val section = chunk.sections[i]
-                if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue
-                VoxelIngestService.rawIngest(
+            return ok
+        }
+        for (i in chunk.sections.indices) {
+            if (closed) return false
+            val section = chunk.sections[i]
+            if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue
+            if (!VoxelIngestService.rawIngest(
                     world, section, chunk.pos.x(), chunk.minSectionY + i, chunk.pos.z(),
                     chunk.blockLight[i], chunk.skyLight[i],
                 )
+            ) {
+                ok = false
             }
-            if (clearAboveMaxSectionY != null && emptySection != null) {
-                val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
-                for (sy in (newMaxSy + 1)..clearAboveMaxSectionY) {
-                    VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)
+        }
+        if (clearAboveMaxSectionY != null && emptySection != null) {
+            val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
+            for (sy in (newMaxSy + 1)..clearAboveMaxSectionY) {
+                if (closed) return false
+                if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
+                    ok = false
                 }
             }
         }
+        return ok
     }
 
     override fun busy(): Boolean = ingestQueueSize() > 2_000
@@ -337,29 +324,54 @@ class DhTarget private constructor(
     override val name = "Distant Horizons"
 
     /**
+     * DH's own cache of what it has, for this fill. DH answers no question about its terrain without
+     * one ("Missing cache"), so without it every chunk looked empty and was built again on each run.
+     */
+    private val cache = DhApi.Delayed.terrainRepo.createSoftCache()
+
+    /**
      * Only where DH has nothing but air for the chunk, and never a chunk you have loaded: DH takes
      * those in itself, but not at once, and until then it has nothing for them either.
      */
     override fun wants(pos: ChunkPos): Boolean {
         // Found in game: just after joining, the chunks around you were filled over.
         if (level.chunkSource.hasChunk(pos.x(), pos.z())) return false
-        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), null)
+        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
+        if (!result.success) {
+            // DH's own answer for ground it has nothing of. Any other failure (no world loaded yet,
+            // cancelled, an error of DH's) is not knowing, never "nothing": the fill drops DH and
+            // says why, rather than building over terrain DH may have.
+            if (result.message?.startsWith(DH_HAS_NOTHING) == true) return true
+            Log.warn("Distant Horizons could not say what it has at chunk {}, {}: {}", pos.x(), pos.z(), result.message)
+            throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
+        }
+        // Succeeding with no columns is DH's other way of saying it has nothing there ("No data found.").
         val columns = result.payload ?: return true
-        if (!result.success) return true
         for (row in columns) for (column in row ?: continue) for (point in column ?: continue) {
             if (point != null && !point.blockStateWrapper.isAir) return false
         }
         return true
     }
 
-    override fun accept(chunk: BuiltChunk) {
+    override fun finished() {
+        cache.close()
+    }
+
+    /** DH keeps the chunk it is given, so it gets its own copy of the sections, made on a rebuilding thread. */
+    override fun prepare(chunk: BuiltChunk): Any {
         val sections = Array(chunk.sections.size) { chunk.sections[it].copy() }
-        val levelChunk = LevelChunk(level, chunk.pos, UpgradeData.EMPTY, LevelChunkTicks(), LevelChunkTicks(), 0L, sections, null, null)
-        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(levelChunk, level))
+        return LevelChunk(level, chunk.pos, UpgradeData.EMPTY, LevelChunkTicks(), LevelChunkTicks(), 0L, sections, null, null)
+    }
+
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
+        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(prepared as LevelChunk, level))
         if (!result.success) throw IllegalStateException(result.message)
     }
 
     companion object {
+        /** How DH 3.3 begins its failure for a place it has no data of, found in its own code. */
+        private const val DH_HAS_NOTHING = "Unable to find/generate any data"
+
         fun create(level: ClientLevel): Result<FillTarget> {
             val proxy = DhApi.Delayed.worldProxy
             if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))

@@ -1,29 +1,42 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
+import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
+import com.skystormer.skysmapexposer.download.xaero.MapClear
+import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
+import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.Overlay
+import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
+import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
+import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
+import com.skystormer.skysmapexposer.waypoints.xaero.WaypointScope
+import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
-import com.skystormer.skysmapexposer.Backups
-import com.skystormer.skysmapexposer.ClearRules
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.MapBorder
-import com.skystormer.skysmapexposer.ShareableWaypoint
+import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.skystormer.skysmapexposer.CaveNotice
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapPrep
+import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.SharedTerrain
-import com.skystormer.skysmapexposer.BlockArea
-import com.skystormer.skysmapexposer.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
-import java.util.UUID
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
-import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.minecraft.client.DeltaTracker
@@ -31,7 +44,6 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.network.chat.Component
 import xaero.map.WorldMapSession
 
 /**
@@ -42,7 +54,7 @@ object XaeroAdapter : MapAdapter {
 
     private var ticks = 0L
 
-    /** Where the download and preparation line goes on the world map: below Xaero's three lines, which are 10 apart from 2. */
+    /** Where this mod's lines go on the world map: below Xaero's three lines, which are 10 apart from 2. */
     private const val STATUS_TOP = 34
 
     private var worldMapPinsAdded = false
@@ -50,27 +62,18 @@ object XaeroAdapter : MapAdapter {
     private var minimapPinsAdded = false
 
     /**
-     * Whether the mixin made it into Xaero's map screen. It is optional, so that an unsupported
+     * Whether `GuiMapMixin` made it into Xaero's map screen. It is optional, so that an unsupported
      * Xaero version costs the backfill and not the game; this is how that case gets noticed.
      * Loading the class is harmless: Xaero's own screen code does nothing until it is opened.
      */
-    fun hookInstalled(): Boolean = try {
-        Class.forName("xaero.map.gui.GuiMap").declaredMethods.any { it.name.contains("drawBackfill") }
-    } catch (e: Throwable) {
-        Log.error("Could not look for the Xaero hook", e)
-        false
-    }
+    private fun hookInstalled(): Boolean = MapExposerClient.injected(GUI_MAP, "drawBackfill")
 
-    fun minimapHookInstalled(): Boolean = try {
-        Class.forName("xaero.common.mods.SupportXaeroWorldmap").declaredMethods.any { it.name.contains("drawBackfill") }
-    } catch (e: Throwable) {
-        false
-    }
+    private fun minimapHookInstalled(): Boolean = MapExposerClient.injected("xaero.common.mods.SupportXaeroWorldmap", "drawBackfill")
 
     /** This mod's bar ([MapBar]) on Xaero's world map. */
     private fun addToMapScreen() {
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
-            if (screen.javaClass.name != "xaero.map.gui.GuiMap") return@register
+            if (!fullMapOpen(screen)) return@register
             try {
                 MapBar.addTo(screen)
             } catch (e: Throwable) {
@@ -80,20 +83,12 @@ object XaeroAdapter : MapAdapter {
     }
 
     /**
-     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: a line at the top of
-     * the map saying how a download, a map file or the map's preparation is going, or why there is
-     * no BlueMap terrain in cave mode. Under Xaero's own lines at the top (the block under the mouse,
-     * its biome, and the other dimension's coordinates), never over them.
+     * For `GuiMapMixin`, before the screen's widgets, so the panels cover it: the lines at the top of
+     * the map ([MapMenu.lines]), under Xaero's own (the block under the mouse, its biome, and the
+     * other dimension's coordinates), never over them.
      */
     @JvmStatic
-    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) {
-        val status = BlueMapDownload.status() ?: TerrainFiles.status() ?: MapPrep.status() ?: CaveNotice.line() ?: return
-        val font = Screens.getMinecraft(screen).font
-        val half = font.width(status) / 2 + 4
-        val middle = screen.width / 2
-        graphics.fill(middle - half, STATUS_TOP, middle + half, STATUS_TOP + 12, 0xA0000000.toInt())
-        graphics.centeredText(font, status, middle, STATUS_TOP + 2, 0xFFFFFFFF.toInt())
-    }
+    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) = MapMenu.draw(graphics, MapMenu.lines(), screen.width / 2, STATUS_TOP)
 
     /**
      * Registers the marker pins with Xaero's world map and minimap, once each has started. A
@@ -135,10 +130,11 @@ object XaeroAdapter : MapAdapter {
         // Only while Xaero is mapping the dimension you are in: its open regions are around you.
         val mapped = mapProcessor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return
         if (mapped != dimension) return
-        // Only from the layer the overlay draws over, so cave gaps never count as surface gaps.
-        XaeroWriter.blueMapLayer(dimension, session.server.mapFor(dimension), mapProcessor.currentCaveLayer) ?: return
+        // Only from the layer the overlay draws over, and kept for that layer alone: one cave layer's
+        // gaps are not another's, nor the surface's.
+        val layer = XaeroWriter.blueMapLayer(dimension, session.server.mapFor(dimension), mapProcessor.currentCaveLayer) ?: return
         Backfill.learnGapsAround(
-            mapProcessor, session.xaeroGapsIn(dimension),
+            mapProcessor, session.xaeroGapsIn(dimension, layer),
             player.chunkPosition().x(), player.chunkPosition().z(),
             client.options.effectiveRenderDistance + 2,
         )
@@ -151,7 +147,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
 
-    override fun backUpWholeMap(done: (String) -> Unit): String = MapBackup.snapshot(done)
+    override fun backUpWholeMap(): String = MapBackup.snapshot()
 
     override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
 
@@ -204,26 +200,38 @@ object XaeroAdapter : MapAdapter {
         OptionalHook("xaero.map.gui.GuiMap", "addMenuOptions", "this mod's lines will be missing from the map's right-click menu"),
         OptionalHook("xaero.map.gui.GuiMap", "beforeWidgets", "the other dimension's coordinates and the download line will not show at the top of the map"),
         OptionalHook("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        // `GuiMapExtrasMixin`, apart from `GuiMapMixin` so that a rename among these few fields costs only this.
+        OptionalHook("xaero.map.gui.GuiMap", "skysmapexposerStopGlide", "the guessed biome and the other dimension's coordinates will not show under the mouse, and a Go to may be carried a little way after it lands"),
         OptionalHook("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
         OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
     )
 
-    private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")
-    private fun elementsHooked() = MapExposerClient.injected("xaero.map.mods.minimap.element.MinimapElementRendererWrapper", "hideMinimapElementsInOtherDimension")
+    private fun arrowHooked() = MapExposerClient.injected(GUI_MAP, "hideArrowInOtherDimension")
+
+    /**
+     * `MinimapElementWrapperMixin`, which is left out whole if its field is not in this Xaero, so the
+     * method it adds is missing then. Without the minimap it never applies, and there is nothing of
+     * the minimap's to hide.
+     */
+    private fun elementsHooked() = !MapMods.xaeroMinimap ||
+        MapExposerClient.injected("xaero.map.mods.minimap.element.MinimapElementRendererWrapper", "hideMinimapElementsInOtherDimension")
     private fun radarHooked() = MapExposerClient.injected(RADAR, "hideRadarDot")
     private fun trackerHooked() = MapExposerClient.injected("xaero.hud.minimap.player.tracker.PlayerTrackerMinimapElementRenderer", "hideTrackerDot")
     private const val RADAR = "xaero.hud.minimap.radar.render.element.RadarRenderer"
+    private const val GUI_MAP = "xaero.map.gui.GuiMap"
 
     // Xaero's config is up by now; this is a one-off nudge to one of its own options.
     override fun join() = WaypointScope.matchToMapDimension()
 
     override fun leave() {
-        XaeroLiveSync.forget()
         BlueMapDownload.forget()
+        XaeroLiveSync.forget()
         TerrainFiles.forget()
         MapView.forget()
+        XaeroMenus.forget()
         MapBackup.leave()
         BiomeHighlight.forget()
+        OverlayBiomes.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
@@ -237,16 +245,12 @@ object XaeroAdapter : MapAdapter {
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
-    override fun clearPreview(kind: ClearRules.Kind, box: MapBorder.Box?): Component = MapClear.preview(kind, box)
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = MapClear.target()
 
-    override fun clear(kind: ClearRules.Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String = MapClear.confirm(kind, box, previewed)
+    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = MapClear.start(target, rule, regions)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
-            // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
-            .then(SharedTerrain.command(TerrainFiles::save) {
-                if (TerrainFiles.cancel()) Ui.text("skysmapexposer.map.stopped_saving_map_file") else Ui.text("skysmapexposer.map.no_map_file_being")
-            })
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
                 Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
@@ -263,28 +267,25 @@ object XaeroAdapter : MapAdapter {
         val session = Session.current ?: return
         say(if (Minecraft.getInstance().hasSingleplayerServer()) Ui.text("skysmapexposer.map.xaeros_map_built_from") else Ui.text("skysmapexposer.map.xaero_region_files", session.regionAges.count()))
         val unshowable = session.unshowable.count
-        if (unshowable > 0) say(Ui.text("skysmapexposer.map.unshowable_regions", unshowable))
+        if (unshowable > 0) say(Ui.plural("skysmapexposer.map.unshowable_regions", unshowable))
     }
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()
 
-    override fun unknownBiomes(dimension: String?) = BiomeHighlight.unknownIn(dimension)
-
     override val tintsMinimap: Boolean get() = MapMods.xaeroMinimap
 
-    override val unknownBiomesVersion: Int get() = BiomeHighlight.unknownVersion
+    override fun shownLayer(): Int? = WorldMapSession.getCurrentSession()?.mapProcessor?.currentCaveLayer
 
-    override fun cavesShown(session: Session): String? {
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
-        val dimension = processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return null
-        // Only caves the overlay does not draw over: the Nether's usual cave layer is drawn over.
-        return dimension.takeIf { XaeroWriter.blueMapLayer(it, session.server.mapFor(it), processor.currentCaveLayer) == null }
-    }
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = MapView.goTo(dimension, x, z, from)
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
-        MapView.goTo(dimension, x, z, from, player)
+    override val goToUnderWay: Boolean get() = MapView.moving
 
-    override fun fullMapOpen(screen: Screen?): Boolean = screen?.javaClass?.name == "xaero.map.gui.GuiMap"
+    /**
+     * By the class's name, not by `MapCamera`: that is only there while this mod's mixin applied, and
+     * without it an unsupported Xaero would look like leaving the map and switch the dimension back
+     * underneath someone still looking at it.
+     */
+    override fun fullMapOpen(screen: Screen?): Boolean = screen?.javaClass?.name == GUI_MAP
 
     /**
      * Sets [dimension]'s cave mode type to Off, as the cave mode button on Xaero's world map does:
@@ -312,12 +313,18 @@ object XaeroAdapter : MapAdapter {
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         WaypointShare.add(dimension, from, waypoints)
 
+    override fun waypointsUnavailable(): String? = if (Waypoints.available()) null else Ui.text("skysmapexposer.xaero.waypoints_need_minimap")
+
+    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String = Waypoints.save(pin, dimension)
+
+    override fun setCounterpart(x: Int, z: Int, dimension: String): String = Waypoints.setCounterpart(x, z, dimension)
+
+    override val takesShapes: Boolean get() = true
+
+    // Xaero's world map keeps the dimension it shows while a question screen is open: nothing to carry.
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed)
+
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
-
-    override fun downloadStatus(): String? =
-        BlueMapDownload.busyElsewhere() ?: if (BlueMapDownload.running) BlueMapDownload.status() ?: Ui.text("skysmapexposer.map.download_from_bluemap_running") else null
-
-    override fun cancelDownload(): Boolean = BlueMapDownload.cancel()
 
     override val canDownload: Boolean get() = true
 
@@ -325,11 +332,10 @@ object XaeroAdapter : MapAdapter {
 
     override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
 
-    override fun enqueueLiveSync(patch: com.skystormer.skysmapexposer.WorldMapLivePatch): Boolean =
-        XaeroLiveSync.enqueue(patch)
+    override fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = XaeroLiveSync.enqueue(patch)
 
     override fun forgetLiveSync() = XaeroLiveSync.forget()
 
-    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?): String =
-        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String =
+        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)
 }

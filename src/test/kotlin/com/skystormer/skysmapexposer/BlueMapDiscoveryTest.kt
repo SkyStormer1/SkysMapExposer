@@ -1,9 +1,12 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapDiscovery
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.net.URI
@@ -13,13 +16,63 @@ import java.util.concurrent.atomic.AtomicInteger
 class BlueMapDiscoveryTest {
 
     @Test
-    fun `only the configured web ports on the Minecraft host are checked`() {
-        val addresses = BlueMapDiscovery.candidates(" [2001:db8::1]:25595 ")
-        assertEquals(listOf(8100, 25566, 25567, 443, 80, 8080, 8123), addresses.map(URI::getPort))
-        assertEquals(listOf("[2001:db8::1]"), addresses.map(URI::getHost).distinct())
-        assertEquals("https", addresses.single { it.port == 443 }.scheme)
-        assertEquals("play.example.com", BlueMapDiscovery.candidates("play.example.com:25595").first().host)
-        assertEquals(emptyList<URI>(), BlueMapDiscovery.candidates("http://play.example.com/path"))
+    fun `server links first, then ports next to the game port, then map names, then the usual ports`() {
+        val where = BlueMapDiscovery.Where(
+            "mc.example.com", 25464,
+            listOf(URI("https://maps.example.net/world"), URI("ftp://nope.example.com/"), URI("https://user@sneaky.example.com/")),
+        )
+        val urls = BlueMapDiscovery.candidates(where).map(URI::toString)
+        assertEquals("https://maps.example.net/world/", urls[0])
+        assertEquals("https://maps.example.net/", urls[1])
+        assertEquals((1..5).flatMap { listOf("http://mc.example.com:${25464 + it}/", "http://mc.example.com:${25464 - it}/") }, urls.subList(2, 12))
+        assertEquals("https://map.example.com/", urls[12])
+        assertTrue("https://bluemap.mc.example.com/" in urls)
+        assertTrue("https://example.com/map/" in urls)
+        assertEquals(listOf("http://mc.example.com:8100/", "http://mc.example.com:8123/"), urls.takeLast(2))
+        assertTrue(urls.none { "nope" in it || "sneaky" in it })
+        assertEquals(urls.distinct(), urls)
+    }
+
+    @Test
+    fun `an address with no name gets no map names, and an IPv6 one stays bracketed`() {
+        val urls = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("[2001:db8::1]", 25565)).map(URI::toString)
+        assertEquals(12, urls.size)
+        assertTrue(urls.all { it.startsWith("http://[2001:db8::1]:") })
+        assertEquals(25595, BlueMapDiscovery.portOf("play.example.com:25595"))
+        assertEquals(25565, BlueMapDiscovery.portOf("play.example.com"))
+    }
+
+    @Test
+    fun `an SRV-only name also gets the nearby ports on the address the game is on`() {
+        val urls = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("play.example.com", 25577, connectedTo = "203.0.113.7")).map(URI::toString)
+        val near = (1..5).flatMap { listOf(25577 + it, 25577 - it) }
+        assertEquals(near.map { "http://play.example.com:$it/" } + near.map { "http://203.0.113.7:$it/" }, urls.subList(0, 20))
+        assertTrue("https://map.example.com/" in urls)
+        assertEquals(listOf("http://play.example.com:8100/", "http://play.example.com:8123/", "http://203.0.113.7:8100/", "http://203.0.113.7:8123/"), urls.takeLast(4))
+        // Where the name leads to the same address, it is asked once.
+        val once = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("203.0.113.7", 25565, connectedTo = "203.0.113.7"))
+        assertEquals(12, once.size)
+    }
+
+    @Test
+    fun `an IP address gets map names beside its owner's name, never beside a host's machine name`() {
+        val owned = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("203.0.113.7", 25565, ownName = "mc.example.com")).map(URI::toString)
+        assertTrue("https://map.example.com/" in owned && "https://bluemap.example.com/" in owned && "https://example.com/map/" in owned)
+        assertTrue(owned.filter { it.startsWith("http://") && ":" in it.removePrefix("http://") }.all { "203.0.113.7" in it || "example.com" !in it })
+        val hosts = BlueMapDiscovery.candidates(BlueMapDiscovery.Where("203.0.113.7", 25565, ownName = "ns1234.ip-203-0-113.host.net")).map(URI::toString)
+        assertEquals(12, hosts.size)
+        assertTrue(hosts.none { "host.net" in it })
+    }
+
+    @Test
+    fun `addresses on this computer are only asked when the game server is there too`() = serve { server, base ->
+        for ((id, title) in listOf("world" to "World")) {
+            server.serve("/maps/$id/settings.json", """{"name":"$title","lowres":{"tileSize":[32,32],"lodFactor":4,"lodCount":3}}""")
+        }
+        server.serve("/settings.json", """{"maps":["world"]}""")
+        assertTrue(BlueMapDiscovery.isPrivate("127.0.0.1"))
+        assertNull(BlueMapDiscovery.find(listOf(base), allowPrivate = false))
+        assertEquals(base, BlueMapDiscovery.find(listOf(base), allowPrivate = true)?.url)
     }
 
     @Test
@@ -74,6 +127,55 @@ class BlueMapDiscoveryTest {
             assertArrayEquals("face bytes".toByteArray(), blueMap.playerHead("world", player))
             assertNull(blueMap.players("world"))
         }
+    }
+
+    @Test
+    fun `a found BlueMap is checked against its own player list before it is offered as yours`() = serve { server, base ->
+        val me = UUID.fromString("93ec2d75-eeb7-4a55-bbcc-15d7e3dd801e")
+        val someoneElse = UUID.fromString("0f0c2d75-eeb7-4a55-bbcc-15d7e3dd8000")
+        // Yours: lists you, here only on the second map (marked foreign on others does not matter).
+        server.serve("/mine/maps/world/live/players.json", """{"players":[{"uuid":"$someoneElse","name":"A"}]}""")
+        server.serve("/mine/maps/world_nether/live/players.json", """{"players":[{"uuid":"$me","name":"Me","foreign":true}]}""")
+        // A neighbour's on shared hosting: lists players, not you.
+        server.serve("/next/maps/world/live/players.json", """{"players":[{"uuid":"$someoneElse","name":"A"},{"uuid":"not a uuid"}]}""")
+        // One with no live data at all: nothing can be told.
+        val mine = BlueMapDiscovery.Found(base.resolve("mine/"), mapOf(Config.OVERWORLD to "world", Config.NETHER to "world_nether"))
+        val next = BlueMapDiscovery.Found(base.resolve("next/"), mapOf(Config.OVERWORLD to "world"))
+        val silent = BlueMapDiscovery.Found(base.resolve("silent/"), mapOf(Config.OVERWORLD to "world"))
+        assertEquals(true, BlueMapDiscovery.listsPlayer(mine, me))
+        assertEquals(false, BlueMapDiscovery.listsPlayer(next, me))
+        assertNull(BlueMapDiscovery.listsPlayer(silent, me))
+        // Out of time before the lists say anything: nothing can be told.
+        assertNull(BlueMapDiscovery.listsPlayer(mine, me, deadlineMs = 0))
+    }
+
+    @Test
+    fun `the player list is not asked while BlueMap may be hiding you, and the warning sends you to the browser`() {
+        // Invisible, spectating or sneaking: BlueMap may leave you off, so not being listed says nothing.
+        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = true, spectator = false, sneaking = false))
+        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = false, spectator = true, sneaking = false))
+        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = false, spectator = false, sneaking = true))
+        assertEquals(false, BlueMapDiscovery.hiddenFromList(invisible = false, spectator = false, sneaking = false))
+        // Hidden with /bluemap toggle or vanished cannot be seen from the game, so the warning only says it may be
+        // another server's and to check it in the browser first.
+        val text = javaClass.getResourceAsStream("/assets/skysmapexposer/lang/en_us.json")!!.use { String(it.readBytes(), Charsets.UTF_8) }
+        val line = com.google.gson.JsonParser.parseString(text).asJsonObject.get("skysmapexposer.chat.bluemap_found_unconfirmed").asString
+        assertTrue("browser" in line, line)
+    }
+
+    @Test
+    fun `a player list still on its way when Find it's time is up is given up on then`() = serve { server, base ->
+        // Answers after 1.2 s: within each reply's own 1.5 s, but past the 0.3 s given in all.
+        server.createContext("/slow/maps/world/live/players.json") { exchange ->
+            Thread.sleep(1_200)
+            val bytes = """{"players":[]}""".toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val slow = BlueMapDiscovery.Found(base.resolve("slow/"), mapOf(Config.OVERWORLD to "world"))
+        val started = System.nanoTime()
+        assertNull(BlueMapDiscovery.listsPlayer(slow, UUID.randomUUID(), deadlineMs = 300))
+        assertTrue(System.nanoTime() - started < 1_000_000_000L, "given up on at the deadline, not when the reply came")
     }
 
     private fun serve(test: (HttpServer, URI) -> Unit) {

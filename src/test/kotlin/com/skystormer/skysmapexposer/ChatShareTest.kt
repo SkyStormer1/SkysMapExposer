@@ -1,7 +1,9 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.ShareInbox.Companion.MARKER
-import com.skystormer.skysmapexposer.ShareInbox.Kind
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.ShareInbox
+import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MARKER
+import com.skystormer.skysmapexposer.sharing.ShareInbox.Kind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull

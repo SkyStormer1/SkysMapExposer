@@ -1,5 +1,18 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomeGrids
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.biomes.BiomeZoom
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.mojang.blaze3d.platform.InputConstants
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.minecraft.client.KeyMapping
@@ -44,7 +57,7 @@ import java.nio.file.Path
  * - `biomecheck` logs how often [BiomeZoom] picks the biome the game shows, around you
  * - `click <text>` runs the newest chat button reading that, e.g. `click [Add waypoints]`
  * - `fill <blocks>` starts a terrain fill that far around you, as the settings button does
- * - `fillwait` waits for a terrain fill to finish, then logs how it went
+ * - `fillwait` waits for a terrain fill to finish, then logs how it went; `fillstop` stops it, as the settings button does
  * - `mapzoom <scale>` zooms the open world map to that many pixels a block (Xaero eases to it)
  * - `refresh` presses the map bar's Refresh button
  * - `goto <x> <z> [dimension]` sends the installed map's full-screen map there, as the player list's Go to does
@@ -58,11 +71,20 @@ import java.nio.file.Path
  * - `settings` opens the settings screen; `settingslog` logs the settings as they would be saved (servers left out)
  * - `widgets` logs what every widget on the open screen says; `bounds` where each is; `press <text>` clicks the first one starting with that
  * - `pingkey` logs what the ping key would do; `litematica <file> <x> <y> <z>` places a schematic (Litematica installed)
- * - `boxset <start>|<text>` puts <text> in the open screen's first text box whose text starts with <start>
+ * - `boxset <start>|<text>` puts <text> in the open screen's first text box whose text starts with <start>, nested ones too;
+ *   `boxes` logs every text box's text, `errors` what each settings row says is wrong; `pressall <text>|<text>…` presses
+ *   every button, nested ones too, reading one of those (the settings' Yes and No, say)
  * - `zoom in|out` zooms the open screen, as JourneyMap's full-screen map does
  * - `gotoplayer` centres the map on the first player BlueMap lists in your dimension
+ * - `openmap <file>` opens a file from the shared maps folder; `download minX minZ maxX maxZ` and `downloadwait`
+ *   download from BlueMap into Xaero's map; `mapdownload minX minZ maxX maxZ` into whichever map is installed, and
+ *   `mapwait` waits for it or an added map file
  * - `addshared blank|all` adds the map file opened last, as its chat button would
- * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler
+ * - `pretendfree <MB>|off` tells every check of room on the drive it has that much free, to test running short; `off` goes back to the drive's own
+ * - `pickbiome <biome>` picks that biome for the highlight, as the map bar would
+ * - `guessat <x> <z>` logs the overlay's guess at the biome of that block, as the line under the mouse names it
+ * - `overlaycounts <map> <tileX> <tileZ>` logs the Xaero overlay's kept and blank tile frames since last asked, and that finest tile's state
+ * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler; `wheel <clicks>` the wheel (negative: down)
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
  * - `join <world>` opens that singleplayer world, first making it (creative, peaceful) if needed
  * - `server <address>` joins that server
@@ -70,6 +92,7 @@ import java.nio.file.Path
  * - `waitworld` waits until you are in a world with no screen open
  * - `leave` saves and quits to the title screen, as the pause menu does
  * - `waittitle` waits until you are back on the title screen
+ * - `headlog on|off` logs, every frame, where each player head is drawn and where BlueMap last put them
  * - `heap` collects garbage and logs the memory in use, for checking that leaving frees it; `fps` logs the frame rate, `fpslog on|off` logs it every second
  * - `quit` closes the game
  *
@@ -86,7 +109,41 @@ object AutoTest {
     // Loaded by name from MapExposerClient, only in jars built with the test driver.
     init {
         ClientTickEvents.END_CLIENT_TICK.register(::tick)
+        MapExposerClient.tickTimer = ::tookTick
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(
+            net.minecraft.resources.Identifier.fromNamespaceAndPath("skysmapexposer", "autotest_heads"),
+            object : net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement {
+                override fun extractRenderState(graphics: net.minecraft.client.gui.GuiGraphicsExtractor, delta: net.minecraft.client.DeltaTracker) {
+                    if (headLogging) logHeads()
+                }
+            },
+        )
     }
+
+    // `headlog on|off`: every frame, each player head answered since the last frame: where it is drawn
+    // and where BlueMap last put them, by [PlayerMotion]'s own record of its answers.
+    private var headLogging = false
+    private val headsLogged = HashMap<Any, Long>()
+
+    private fun logHeads() {
+        val motion = com.skystormer.skysmapexposer.pins.PlayerMotion
+        val entries = motion.javaClass.getDeclaredField("entries").apply { isAccessible = true }.get(motion) as Map<*, *>
+        for ((key, entry) in entries) {
+            entry ?: continue
+            fun field(name: String) = entry.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(entry)
+            val at = field("askedAt") as Long
+            if (headsLogged.put(key!!, at) == at) continue
+            val reported = field("askedWith") as? com.skystormer.skysmapexposer.pins.Markers.Player ?: continue
+            val answer = field("answer") as DoubleArray
+            val dimension = key.javaClass.getDeclaredField("dimension").apply { isAccessible = true }.get(key)
+            Log.info("AutoTest: head {} {} {} {} {} rep {} {}", reported.label, dimension, System.currentTimeMillis(),
+                "%.3f".format(answer[0]), "%.3f".format(answer[2]), "%.3f".format(reported.x), "%.3f".format(reported.z))
+        }
+    }
+
+    /** Everything on [screen], and inside whatever holds more (a list's rows, a row's boxes), depth first. */
+    private fun nested(screen: net.minecraft.client.gui.components.events.ContainerEventHandler): List<net.minecraft.client.gui.components.events.GuiEventListener> =
+        screen.children().flatMap { child -> listOf(child) + ((child as? net.minecraft.client.gui.components.events.ContainerEventHandler)?.let(::nested) ?: emptyList()) }
 
     fun tick(client: Minecraft) {
         val file = file ?: return
@@ -143,7 +200,7 @@ object AutoTest {
                     val parts = rest.split(' ', limit = 4)
                     val (x, y, z) = parts.take(3).map { it.toInt() }
                     val name = parts.getOrElse(3) { "Test" }
-                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     Log.info("AutoTest: {}", MapMods.adapter?.addWaypoints(dimension, "AutoTest", listOf(ShareFormat.SharedWaypoint(name, name.take(1), x, y, z, true, 0)))?.said)
                 }
                 "waypointin" -> {
@@ -202,7 +259,7 @@ object AutoTest {
                         if (i >= 0) menu.javaClass.getMethod("selectId", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(menu, i, false)
                     }
                 }
-                "settings" -> Ui.open(com.skystormer.skysmapexposer.gui.ConfigScreen(
+                "settings" -> Ui.open(com.skystormer.skysmapexposer.gui.SettingsScreen.create(
                     client.gui.screen() ?: if (client.level != null) net.minecraft.client.gui.screens.PauseScreen(true) else TitleScreen()))
                 "settingslog" -> Log.info("AutoTest: settings: {}", Config.toJson().apply { remove("servers") })
                 // `widgets`: every widget on the screen open, by what it says; `press <text>`: a left click in the
@@ -227,7 +284,7 @@ object AutoTest {
                 "mywaypoints" -> Log.info("AutoTest: my waypoints: {}", MapMods.adapter?.myWaypoints()?.let { (d, w) -> "$d: " + w.joinToString { it.label + " [" + it.set + "]" } })
                 "clipboard" -> Log.info("AutoTest: clipboard: {}", client.keyboardHandler.clipboard)
                 // `xaerolayer`: the dimension and cave layer Xaero's world map is on, as the writers see it.
-                "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
+                "xaerolayer" -> Log.info("AutoTest: xaero layer: {}", com.skystormer.skysmapexposer.download.xaero.XaeroWriter.shown().let { (s, why) -> s?.let { "${it.dimensionId} layer ${it.layer}" } ?: why })
                 // `filehash <path under the game folder>`: a file's first bytes of MD5, to see it change and go back.
                 "filehash" -> {
                     val file = client.gameDirectory.toPath().resolve(rest)
@@ -249,6 +306,10 @@ object AutoTest {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.radius = rest.toInt()
                     Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.TerrainFill.start())
                 }
+                "fillstop" -> {
+                    com.skystormer.skysmapexposer.terrain.TerrainFill.cancel()
+                    Log.info("AutoTest: fill stop pressed")
+                }
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {
                         queue.addFirst(step)
@@ -263,22 +324,59 @@ object AutoTest {
                 "zoom" -> client.gui.screen()?.let { it.javaClass.getMethod(if (rest == "in") "zoomIn" else "zoomOut").invoke(it) }
                 // `gotoplayer`: the map centred on the first player BlueMap lists in your dimension.
                 "gotoplayer" -> {
-                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     val session = Session.current ?: return
                     val player = session.server.mapFor(dimension)?.let(session.markers::players)?.firstOrNull() ?: return Log.info("AutoTest: no players listed")
-                    Log.info("AutoTest: go to {}: {}", player.label, MapMods.adapter?.goTo(dimension, player.x.toInt(), player.z.toInt(), client.gui.screen(), player.uuid))
+                    Log.info("AutoTest: go to {}: {}", player.label, MapPins.goTo(dimension, player.x.toInt(), player.z.toInt(), client.gui.screen(), player.uuid))
                 }
                 // `addshared blank|all`: the map file opened last, added to the map in use, as its chat button would.
+                // `openmap <file>`: a file in the shared maps folder opened, as `/mapexposer terrain open` does.
+                "openmap" -> SharedTerrain.open(SharedTerrain.folder.resolve(rest.trim()))
+                // `pretendfree <MB>|off`: every check of room on the drive is told it has that much free, so running short
+                // is tested without filling a drive; `off` goes back to the drive's own.
+                "pretendfree" -> {
+                    com.skystormer.skysmapexposer.download.DownloadCheck.pretendFree = rest.trim().takeIf { it != "off" }?.toLong()?.shl(20)
+                    Log.info("AutoTest: pretend free: {}", rest.trim())
+                }
+                // `download <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into Xaero's map; `downloadwait` waits for it.
+                "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.start(BlockArea(a, b, c, d), false, null))
+                }
+                // `mapdownload <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into whichever map is installed, by its own
+                // menu's path; `mapwait` waits for it, or for an added map file, to finish.
+                "mapdownload" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
+                    Log.info("AutoTest: map download: {}", MapMods.adapter?.download(false, ShareFormat.Area(a shr 4, b shr 4, c shr 4, d shr 4)))
+                }
+                "mapwait" -> RegionJob.busyStatus()?.let {
+                    queue.addFirst(step)
+                    waitUntil = now + 1_000L
+                } ?: Log.info("AutoTest: map job done")
+                "downloadwait" -> if (RegionJob.running != null) {
+                    queue.addFirst(step)
+                    waitUntil = now + 1_000L
+                } else {
+                    Log.info("AutoTest: download: {}", RegionJob.status())
+                }
                 "addshared" -> {
                     val id = SharedTerrain.lastOpened() ?: return Log.info("AutoTest: no map file open")
                     val file = SharedTerrain.opened(id) ?: return
                     Log.info("AutoTest: add shared: {}", MapMods.adapter?.addSharedTerrain(file, id, rest != "all", true))
                 }
+                // `pickbiome minecraft:plains`: the biome picked for the highlight, as the map bar would.
+                "pickbiome" -> BiomeGrids.keyOf(rest)?.let { if (!BiomePicks.isPicked(it)) BiomePicks.toggle(it) }
+                // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it.
+                "guessat" -> {
+                    val (x, z) = rest.split(' ').map { it.toInt() }
+                    val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
+                    val session = Session.current ?: return
+                    val guess = session.server.mapFor(dimension)?.let { OverlayBiomes.biomeAt(OverlayBiomes.folder(session, it), x, z) }
+                    Log.info("AutoTest: guess at {} {}: {}", x, z, guess?.identifier())
+                }
                 "goto" -> {
                     val parts = rest.split(' ')
                     val (x, z) = parts.take(2).map { it.toInt() }
-                    val dimension = parts.getOrNull(2) ?: client.level?.dimension()?.identifier()?.toString() ?: return
-                    Log.info("AutoTest: go to: {}", MapMods.adapter?.goTo(dimension, x, z, client.gui.screen(), null))
+                    val dimension = parts.getOrNull(2) ?: client.level?.let(MapExposerClient::dimensionOf) ?: return
+                    Log.info("AutoTest: go to: {}", MapPins.goTo(dimension, x, z, client.gui.screen(), null))
                 }
                 "mouse" -> {
                     val (x, y) = rest.split(' ').map { it.toDouble() }
@@ -303,6 +401,12 @@ object AutoTest {
                         press.invoke(handler, window, net.minecraft.client.input.MouseButtonInfo(if (which == "right") com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT else com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0), if (how == "down") 1 else 0)
                     }
                     Log.info("AutoTest: {} {}", verb, rest)
+                }
+                // `wheel <clicks>`: the mouse wheel where the mouse is, through Minecraft's own handler; negative scrolls down.
+                "wheel" -> {
+                    val handler = client.mouseHandler
+                    val scroll = handler.javaClass.declaredMethods.first { it.name == "onScroll" && it.parameterCount == 3 }.apply { isAccessible = true }
+                    scroll.invoke(handler, client.window.handle(), 0.0, rest.toDouble())
                 }
                 // The right mouse button on the screen open, where the mouse is: down, dragged to where
                 // the mouse is now, up; through the same hooks as a real one.
@@ -383,12 +487,30 @@ object AutoTest {
                 // `boxset <start>|<text>`: the open screen's first text box whose text starts with <start> gets <text>.
                 "boxset" -> {
                     val (start, text) = rest.split('|', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                    val box = client.gui.screen()?.children()?.filterIsInstance<net.minecraft.client.gui.components.EditBox>()
-                        ?.firstOrNull { it.value.startsWith(start) }
+                    // `#<n>` for the start: the n-th box (from 1), for one that is empty.
+                    val boxes = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.EditBox>().orEmpty()
+                    val box = start.removePrefix("#").toIntOrNull()?.takeIf { start.startsWith("#") }?.let { boxes.getOrNull(it - 1) }
+                        ?: boxes.firstOrNull { it.value.startsWith(start) }
                     if (box == null) Log.warn("AutoTest: no text box starting '{}'", start) else box.value = text
                 }
+                // `pressall <text>|<text>…`: presses every button on the open screen, nested ones too, that reads one of those, each once.
+                "pressall" -> {
+                    val texts = rest.split('|').map(String::trim).toSet()
+                    val buttons = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.AbstractButton>()
+                        ?.filter { it.active && it.message.string.trim() in texts }.orEmpty()
+                    buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)) }
+                    Log.info("AutoTest: pressed {} buttons reading {}", buttons.size, texts)
+                }
+                // `boxes`: every text box on the open screen, nested ones (the settings' rows) too, and what it holds.
+                "boxes" -> Log.info("AutoTest: boxes: {}", client.gui.screen()?.let(::nested)
+                    ?.filterIsInstance<net.minecraft.client.gui.components.EditBox>()?.joinToString(" | ") { it.value })
+                // `errors`: what each settings row says is wrong with it, as the settings screen shows in red.
+                "errors" -> Log.info("AutoTest: errors: {}", client.gui.screen()?.let(::nested)
+                    ?.filterIsInstance<me.shedaniel.clothconfig2.api.AbstractConfigEntry<*>>()
+                    ?.mapNotNull { entry -> entry.configError.orElse(null)?.let { "${entry.fieldName.string}: ${it.string}" } }
+                    ?.joinToString(" | ")?.ifEmpty { "none" })
                 // `pingkey`: what the ping key would do now, without needing a key bound: ping, or leave it to pick block.
-                "pingkey" -> Log.info("AutoTest: ping key: {}", PlayerPings.sendLookedAt() ?: "left to pick block")
+                "pingkey" -> Log.info("AutoTest: ping key: {}", PlayerPings.sendLookedAt()?.text ?: "left to pick block")
                 // `litematica <file> <x> <y> <z>`: places schematics/<file> with its corner there, as Litematica's own menu would.
                 "litematica" -> {
                     val parts = rest.split(' ')
@@ -407,6 +529,21 @@ object AutoTest {
                     Log.info("AutoTest: placed {} at {}, {}, {}", name, x, y, z)
                 }
                 "fps" -> Log.info("AutoTest: fps {}", client.fps)
+                // overlaycounts <map> <tileX> <tileZ>: the Xaero overlay's kept and blank tile frames since last asked, and that finest tile.
+                "overlaycounts" -> {
+                    val (map, x, z) = rest.trim().split(' ').let { Triple(it[0], it[1].toInt(), it[2].toInt()) }
+                    val tile = Session.current?.let { session -> session.layout(map)?.let { session.tiles.get(TileStore.Key(map, 1, x, z), 1, it.tileSize) } }
+                    Log.info("AutoTest: overlay counts: kept {} blank {}; tile {} state {} contentVersion {} liveAt {} revalidatedAt {}",
+                        com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames, com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames,
+                        "$x,$z", tile?.state, tile?.contentVersion, tile?.liveAt, tile?.revalidatedAt)
+                    com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames = 0
+                    com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames = 0
+                }
+                "headlog" -> {
+                    headLogging = rest != "off"
+                    headsLogged.clear()
+                    Log.info("AutoTest: headlog {}", if (headLogging) "on" else "off")
+                }
                 "fpslog" -> {
                     fpsLogging = rest != "off"
                     fpsSecondStart = now
@@ -430,6 +567,15 @@ object AutoTest {
     private var fpsSecondStart = 0L
     private var fpsWorstNs = 0L
     private var fpsDips = 0
+    private var tickWorstNs = 0L
+    private var tickTotalNs = 0L
+
+    /** How long this mod's work took in one client tick, for `fpslog`. */
+    fun tookTick(ns: Long) {
+        if (!fpsLogging) return
+        tickWorstNs = maxOf(tickWorstNs, ns)
+        tickTotalNs += ns
+    }
 
     private fun fpsSample(client: Minecraft, now: Long) {
         if (!fpsLogging) return
@@ -443,17 +589,19 @@ object AutoTest {
         val dip = fps < 60 || worstMs > 50.0
         if (dip) fpsDips++
         val jobs = listOfNotNull(
-            MapMods.adapter?.downloadStatus()?.let { "map: $it" },
+            RegionJob.busyStatus()?.let { "map: $it" },
             com.skystormer.skysmapexposer.terrain.TerrainFill.status().takeIf { com.skystormer.skysmapexposer.terrain.TerrainFill.running }?.let { "fill: $it" },
         ).joinToString("; ").ifEmpty { "-" }
         Log.info(
-            "AutoTest: fpslog {} fps, worst frame {} ms, {} (limit {}, {}), screen {}, jobs {}{}",
-            fps, "%.1f".format(worstMs), if (client.isWindowActive) "focused" else "NOT focused",
+            "AutoTest: fpslog {} fps, worst frame {} ms, mod tick worst {} ms, {} ms in all, {} (limit {}, {}), screen {}, jobs {}{}",
+            fps, "%.1f".format(worstMs), "%.2f".format(tickWorstNs / 1_000_000.0), "%.1f".format(tickTotalNs / 1_000_000.0), if (client.isWindowActive) "focused" else "NOT focused",
             client.framerateLimitTracker.framerateLimit, client.framerateLimitTracker.throttleReason,
             client.gui.screen()?.javaClass?.simpleName ?: "none", jobs, if (dip) "  << DIP ($fpsDips so far)" else "",
         )
         fpsSecondStart = now
         fpsWorstNs = 0L
+        tickWorstNs = 0L
+        tickTotalNs = 0L
     }
 
     /** Whether any chat line on record contains [text]. */

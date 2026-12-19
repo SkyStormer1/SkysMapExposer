@@ -1,0 +1,501 @@
+package com.skystormer.skysmapexposer.backups
+
+import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapAdapter
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.download.DownloadCheck
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import net.minecraft.client.Minecraft
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/**
+ * Copies of your map, kept before anything of this mod's writes over it, the same on both maps.
+ *
+ * A download, clear or shared map writes into the map's own files, which has no undo of its own:
+ * get the colours wrong, or write over somewhere you had really explored, and the only way back is
+ * a copy made beforehand. So one is made beforehand, region by region, each file copied just before
+ * it is first written, and the copy checked. One job's copies sit together in one folder, a batch
+ * ([batchFolder]), to put back at once; `/mapexposer backup` takes the whole map on screen. Copies
+ * keep their file dates, which the mod dates your map by.
+ *
+ * Each batch has an [INFO] saying exactly where its copies came from ([Origin]), so they go back
+ * there whatever the map shows. Restoring is asked for in two steps ([BackupCommands]: a preview, then
+ * `confirm`), and first copies aside what it is about to change, so a restore can be undone like
+ * anything else.
+ *
+ * What differs between the maps — Xaero's `x_z.zip` and JourneyMap's `x,z.png` files, saving what
+ * the map holds in memory before copying it, and having the map read a region again after it is
+ * put back — is each map's own ([MapAdapter.restore], [MapAdapter.backUpWholeMap]).
+ */
+object Backups {
+
+    val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
+    private val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+    /** In each folder of copies: where they came from. */
+    const val INFO = "backup.json"
+    const val BEFORE_RESTORE = "before-restore-"
+    /** Beside a region's name in a batch: it had no file, so putting it back removes what was written. */
+    const val ABSENT = ".absent"
+
+    /**
+     * Where a folder of copies came from, and so where it goes back to: the dimension, Xaero's cave
+     * layer (the surface for JourneyMap), the exact folder of that layer's regions, and the server.
+     */
+    class Origin(
+        val dimensionId: String,
+        val layer: Int,
+        val folder: Path,
+        /** The server's address, as [Config.normalise] writes it. */
+        val server: String,
+        val created: Long = System.currentTimeMillis(),
+        /** Regions copied while the map still had newer exploring of them that it did not save in time. */
+        val unsaved: Set<String> = emptySet(),
+    ) {
+        fun withUnsaved(region: String) = Origin(dimensionId, layer, folder, server, created, unsaved + region)
+
+        fun write(batch: Path) {
+            val json = JsonObject()
+            json.addProperty("dimension", dimensionId)
+            json.addProperty("layer", layer)
+            json.addProperty("folder", folder.toAbsolutePath().toString())
+            json.addProperty("server", server)
+            json.addProperty("created", created)
+            json.add("unsaved", com.google.gson.JsonArray().also { array -> unsaved.sorted().forEach(array::add) })
+            SafeFiles.writeString(batch.resolve(INFO), json.toString())
+        }
+
+        companion object {
+            /** [batch]'s origin; null for a folder from before 1.9.2, or one whose [INFO] is damaged. */
+            fun read(batch: Path): Origin? = try {
+                val file = batch.resolve(INFO)
+                if (Files.notExists(file)) null
+                else {
+                    val json = JsonParser.parseString(Files.readString(file)).asJsonObject
+                    Origin(
+                        json.get("dimension").asString, json.get("layer").asInt, Path.of(json.get("folder").asString),
+                        json.get("server").asString, json.get("created").asLong,
+                        json.getAsJsonArray("unsaved")?.map { it.asString }?.toSet().orEmpty(),
+                    )
+                }
+            } catch (e: Exception) {
+                Log.error("Could not read $INFO of $batch", e)
+                null
+            }
+        }
+    }
+
+    /** Where to restore a copy that does not say where it came from: the map on screen. */
+    class Target(val dimensionId: String, val layer: Int, val folder: Path)
+
+    /** The name a batch's folder carries for [dimension]'s cave [layer]: just the dimension for the surface. */
+    fun label(dimension: String, layer: Int): String = if (layer == MapLayers.SURFACE) dimension else "$dimension$LAYER$layer"
+
+    private const val LAYER = "_cave_layer_"
+
+    /** This server's address as [Origin.server] keeps it; empty when not on one. */
+    fun server(): String = MapExposerClient.addressOf(Minecraft.getInstance())?.let(Config::normalise).orEmpty()
+
+    /**
+     * Where this mod keeps its copies for the server you are on — also on one with no BlueMap,
+     * where a map shared in chat can still be added.
+     */
+    fun backupRoot(): Path? = Session.folderHere()?.resolve("backups")
+
+    /** The region a map's file name is for — Xaero's `0_-2.zip` or JourneyMap's `0,-2.png` — or null if it is not one. */
+    fun regionOf(fileName: String, pattern: Regex = REGION): Pair<Int, Int>? {
+        val match = pattern.matchEntire(fileName) ?: return null
+        val x = match.groupValues[1].toIntOrNull() ?: return null
+        val z = match.groupValues[2].toIntOrNull() ?: return null
+        return x to z
+    }
+
+    private val REGION = Regex("""(-?\d{1,8})[_,](-?\d{1,8})\.(?:zip|png)""")
+
+    /**
+     * The files in [folder] whose names [pattern] reads as a region (x and z its first two groups),
+     * each with its region: for both maps' regions, shared map files and JourneyMap's chunk cache.
+     * A name with a number too long to be one is skipped, never the whole folder. Throws if the
+     * folder cannot be listed.
+     */
+    fun regionFilesIn(folder: Path, pattern: Regex = REGION): List<Pair<Pair<Int, Int>, Path>> =
+        if (Files.notExists(folder)) emptyList()
+        else Files.list(folder).use { files -> files.toList().mapNotNull { f -> regionOf(f.fileName.toString(), pattern)?.let { it to f } } }
+
+    /** The map's regions with a file in [folder]. */
+    fun regionsIn(folder: Path): List<Pair<Int, Int>> = try {
+        regionFilesIn(folder).filter { Files.isRegularFile(it.second) }.map { it.first }
+    } catch (e: Exception) {
+        Log.error("Could not list the map's regions in $folder", e)
+        emptyList()
+    }
+
+    /**
+     * Whether batch folder [batch] has anything to put back: a region's copy, or the note that a
+     * region had no file ([ABSENT]), which putting back removes. A download into new ground copies
+     * only such notes.
+     */
+    fun hasCopies(batch: Path): Boolean = try {
+        Files.isDirectory(batch) && Files.list(batch).use { files -> files.anyMatch { regionOf(it.fileName.toString().removeSuffix(ABSENT)) != null } }
+    } catch (e: Exception) {
+        true
+    }
+
+    // ---- this job's batch ----
+
+    /** This batch's time stamp, taken once its first copy is needed. */
+    private var launch: String? = null
+
+    /** Where each label's folder of this batch came from, once it has been written. */
+    private val origins = HashMap<String, Origin>()
+
+    /** Starts a new batch: the next write to any region copies it again, into a new folder. */
+    fun forget() {
+        launch = null
+        origins.clear()
+    }
+
+    /** The name of this batch's copies for [label], to put them back with; null if none were made. */
+    fun batchName(label: String): String? = launch?.let { "$it-${SafeFiles.name(label)}" }
+
+    /** This batch's folder for [label] of [origin], made with its [INFO] the first time; null with no server folder. */
+    fun batchFolder(label: String, origin: Origin): Path? {
+        val root = backupRoot() ?: return null
+        if (launch == null) launch = LocalDateTime.now().format(STAMP)
+        val folder = root.resolve(batchName(label)!!)
+        if (label !in origins) {
+            Files.createDirectories(folder)
+            origin.write(folder)
+            origins[label] = origin
+        }
+        return folder
+    }
+
+    /** Notes in [label]'s [INFO] that [region] was copied without the map's newest exploring. */
+    fun noteUnsaved(origin: Origin, label: String, region: String) {
+        val into = batchFolder(label, origin) ?: return
+        val noted = (origins[label] ?: origin).withUnsaved(region)
+        origins[label] = noted
+        runCatching { noted.write(into) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
+    }
+
+    /**
+     * Whether a whole map is being copied: waiting for the map to save what it holds (Xaero's), or
+     * written ([copyWholeMap]). Nothing writes into a map meanwhile, so the copy is of one moment.
+     */
+    @Volatile
+    var copying = false
+        internal set
+
+    /**
+     * A whole map's copy (`/mapexposer backup`), the same for both maps, into a folder named by the
+     * time and [origin]'s map, made off the game thread so a big map never freezes it: [regions]
+     * (file names) copied from [origin]'s folder, except those in [pictures], which are written from
+     * the pixels a map holds in memory with [writePicture]. Not when the drive has too little room
+     * for it ([roomFor]). [origin]'s note is written first, so a copy cut short by a crash still says
+     * which map it is of; one that fails is deleted, never left looking like a copy. How it went is
+     * told in chat; returns what to say now.
+     */
+    fun copyWholeMap(origin: Origin, regions: List<String>, pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> }): String {
+        val shown = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
+        val name = LocalDateTime.now().format(STAMP) + "-full-" + SafeFiles.name(label(shown, origin.layer))
+        val into = backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.common.no_copies_folder")
+        copying = true
+        background("SkysMapExposer map copy") {
+            val said = try {
+                val noRoom = roomFor(into, origin.folder, regions)
+                if (noRoom != null) {
+                    noRoom
+                } else {
+                    Files.createDirectories(into)
+                    origin.write(into)
+                    for (region in regions) {
+                        val held = pictures[region]
+                        if (held != null) writePicture(into.resolve(region), held) else copyAside(origin.folder, into, region)
+                    }
+                    Ui.plural("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
+                        if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)
+                }
+            } catch (e: Exception) {
+                Log.error("Could not copy the map", e)
+                runCatching { SafeFiles.deleteTree(into) }.onFailure { Log.error("Could not take away the unfinished copy $into", it) }
+                Ui.text("skysmapexposer.backup.could_not_copy_map")
+            }
+            Minecraft.getInstance().execute { copying = false; Ui.tell(said) }
+        }
+        return Ui.plural("skysmapexposer.edit.copying_regions", regions.size, shown)
+    }
+
+    /** [roomFor]'s answer, thrown by [putBack]: a refusal said to you as it is, not a failure. */
+    class NoRoom(why: String) : IOException(why)
+
+    /**
+     * Why [regions] of folder [from] cannot be copied into [into] — too little room on that drive,
+     * by the rule every write of this mod's keeps ([DownloadCheck.noRoom]) — or null if they can.
+     * Their files' sizes are what the copy takes; a region with no file takes nothing.
+     */
+    private fun roomFor(into: Path, from: Path, regions: List<String>): String? {
+        val needed = regions.sumOf { region -> from.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+        val free = DownloadCheck.room(into).first
+        if (!DownloadCheck.noRoom(needed, free)) return null
+        return Ui.text("skysmapexposer.backup.no_room", SharedTerrain.size(needed), SharedTerrain.size(free!!))
+    }
+
+    /**
+     * Copies region file [region] from [from] into [into], keeping its date, and checks the copy;
+     * a region with no file yet is noted as absent, so restoring removes whatever is added.
+     */
+    fun copyAside(from: Path, into: Path, region: String) {
+        Files.createDirectories(into)
+        val source = from.resolve(region)
+        if (Files.exists(source)) {
+            // Written beside it and moved in whole: a copy cut short is no backup, and would
+            // otherwise be kept as the first copy for good ([hasFirstCopy]).
+            SafeFiles.copyWhole(source, into.resolve(region)) { IOException(Ui.text("skysmapexposer.backup.copy_came_out_different", region)) }
+        } else {
+            Files.writeString(into.resolve("$region$ABSENT"), "")
+        }
+    }
+
+    /** [copyAside], unless [into] already holds [region] or its absent note: the first copy is the region as it was before any of this. */
+    fun copyAsideOnce(from: Path, into: Path, region: String) {
+        if (!hasFirstCopy(into, region)) copyAside(from, into, region)
+    }
+
+    /** Whether [into] already holds the first copy of [region], or its note that there was no file: never made again. */
+    fun hasFirstCopy(into: Path, region: String): Boolean =
+        Files.exists(into.resolve(region)) || Files.exists(into.resolve("$region$ABSENT"))
+
+    /** Why nothing may be written into a map while a restore or a whole-map copy holds it; null if neither does. */
+    fun busyReason(): String? = when {
+        restoring || withdrawing -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")
+        copying -> Ui.text("skysmapexposer.edit.copy_map_being_made")
+        else -> null
+    }
+
+    // ---- restoring ----
+
+    /** The copies there are, newest first. */
+    fun names(): List<String> = backupRoot()?.let(::names).orEmpty()
+
+    /**
+     * Which map copy [name] is of, by its region files: `.zip` for Xaero's, `.png` for JourneyMap's;
+     * null for one with no regions in it.
+     */
+    fun extensionOf(root: Path, name: String): String? = try {
+        Files.list(root.resolve(name)).use { files ->
+            files.map { it.fileName.toString().removeSuffix(ABSENT) }.filter { regionOf(it) != null }.findFirst().orElse(null)
+        }?.substringAfterLast('.')?.let { ".$it" }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The newest copy of the map with region files ending [extension] (this map's), for `undo` and a plain `restore`. */
+    fun newestOf(extension: String): String? {
+        val root = backupRoot() ?: return null
+        return names(root).firstOrNull { extensionOf(root, it) == extension }
+    }
+
+    internal fun mapName(extension: String?): String = when (extension) {
+        ".zip" -> Ui.text("skysmapexposer.screen.xaeros_world_map")
+        ".png" -> Ui.text("skysmapexposer.screen.journeymap")
+        else -> "?"
+    }
+
+    fun names(root: Path): List<String> = try {
+        if (Files.notExists(root)) emptyList()
+        else Files.list(root).use { entries -> entries.toList().filter { Files.isDirectory(it) }.map { it.fileName.toString() }.sortedDescending() }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** What restoring copy [name] would do: which regions go back, where to. */
+    class Preview(
+        val name: String,
+        val batch: Path,
+        /** Null for a copy from before 1.9.2, which goes into the map on screen. */
+        val origin: Origin?,
+        val target: Target,
+        /** Region files, and [ABSENT] notes of regions that had no file. */
+        val regions: List<String>,
+    ) {
+        val created: String get() = origin?.created?.let { SHOWN.format(LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault())) }
+            ?: name.take(16).replace('_', ' ').let { if (it.length == 16) it.substring(0, 13) + ":" + it.substring(14) else name }
+    }
+
+    /**
+     * What restoring copy [name] out of [root] would do, or why it cannot be done. [plain] is a
+     * `/mapexposer restore` with no name, which never takes a copy that does not say where it came
+     * from; [server] is the server you are on, and [shown] the map on screen.
+     */
+    fun preview(root: Path, name: String, plain: Boolean, server: String, shown: Target?, nameOf: (String) -> String = { it }): Pair<Preview?, String?> {
+        val batch = root.resolve(name)
+        // A name is one of ours or it is nothing: no walking out of the folder with it.
+        if (batch.normalize().parent != root.normalize() || !Files.isDirectory(batch)) return null to Ui.text("skysmapexposer.backup.no_copy_called_mapexposer", name)
+        val origin = Origin.read(batch)
+        val target = if (origin == null) {
+            if (plain) {
+                return null to Ui.text("skysmapexposer.backup.newest_copy_from_before", name, name)
+            }
+            Target(shown?.dimensionId ?: return null to Ui.text("skysmapexposer.backup.open_world_map_on"), shown.layer, shown.folder)
+        } else {
+            if (origin.server != server) return null to Ui.text("skysmapexposer.backup.that_copy_another_server", origin.server)
+            if (!Files.isDirectory(origin.folder)) return null to Ui.text("skysmapexposer.backup.map_folder_that_copy", origin.folder)
+            Target(origin.dimensionId, origin.layer, origin.folder)
+        }
+        val regions = try {
+            Files.list(batch).use { entries ->
+                entries.toList().map { it.fileName.toString() }.filter { regionOf(it.removeSuffix(ABSENT)) != null }.sorted()
+            }
+        } catch (e: Exception) {
+            Log.error("Could not read the copy '$name'", e)
+            return null to Ui.text("skysmapexposer.backup.could_not_read_copy", name)
+        }
+        if (regions.isEmpty()) return null to Ui.text("skysmapexposer.backup.copy_has_no_regions", name)
+        if (origin == null) Log.warn("Restoring '{}', which does not say where it came from, into the {}", name, nameOf(target.dimensionId))
+        return Preview(name, batch, origin, target, regions) to null
+    }
+
+    /**
+     * What [putBack] did: the regions put back, and the copy of what they were before. [failed]:
+     * why it stopped part way, after those and before the rest of the [of] it had; null when it
+     * put them all back.
+     */
+    class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size)
+
+    /** Whether a restore, undo or redo is putting files back off the game thread; nothing else writes into a map meanwhile. */
+    @Volatile
+    var restoring = false
+        private set
+
+    /** While a restore still takes its chunks back out of a map's own cache (JourneyMap's chunk cache) off the game thread: as [restoring]. */
+    @Volatile
+    var withdrawing = false
+
+    /**
+     * [putBack] off the game thread, so a big copy never freezes the game, the same for every map:
+     * not while anything is being written into the map ([RegionJob.busy]), only one at a time
+     * ([restoring]). Then, on the game thread, the map's [after] (it has the map read the regions
+     * again; the note for you, if any), and [done] is told what was put back and that note, or
+     * nothing and why it failed. [unsaved] are regions the map had newer exploring of that it did not
+     * save in time, noted in the copy of before. Returns why it cannot start, or null once it has.
+     */
+    fun putBackInBackground(
+        preview: Preview,
+        unsaved: Set<String> = emptySet(),
+        current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
+        putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
+        after: (Restored) -> String?,
+        done: (Restored?, String?) -> Unit,
+    ): String? {
+        RegionJob.busy()?.let { return it }
+        val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
+        val server = server()
+        restoring = true
+        background("SkysMapExposer map restore") {
+            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne) }
+            Minecraft.getInstance().execute {
+                restoring = false
+                result.onSuccess { restored ->
+                    Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
+                    done(restored, after(restored))
+                }.onFailure { e ->
+                    if (e is NoRoom) {
+                        // A refusal, not a failure: said as it is, with nothing more for the log.
+                        Log.warn("Did not put the copy '{}' back: {}", preview.name, e.message)
+                        done(null, e.message)
+                    } else {
+                        Log.error("Could not put the copy '${preview.name}' back", e)
+                        done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName))
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Puts [preview]'s regions back, keeping their file dates, after copying what is there now into
+     * a new folder of [root] (with its own [INFO], noting [unsaved]) to undo it with; nothing is
+     * changed if that copy cannot be made, or the drive has no room for it. [current] copies one
+     * region as it is now (by default its file; a map holding newer of it in memory copies that);
+     * [putBackOne] puts one back (by default the file, or no file for an [ABSENT] one).
+     *
+     * If putting one back fails, it stops there: what it put back is told ([Restored.failed]), so
+     * the map reads those again and the copy of before can undo them. If it failed on the first,
+     * nothing changed, and it throws.
+     */
+    fun putBack(
+        root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
+        unsaved: Set<String> = emptySet(),
+        current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
+        putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
+    ): Restored {
+        val target = preview.target
+        val label = preview.name.removeRange(0, minOf(preview.name.length, 20)).removePrefix("full-").let {
+            var rest = it
+            while (rest.startsWith(BEFORE_RESTORE)) rest = rest.removePrefix(BEFORE_RESTORE)
+            rest.ifEmpty { "map" }
+        }
+        var before = "${now.format(STAMP)}-$BEFORE_RESTORE$label"
+        var n = 2
+        while (Files.exists(root.resolve(before))) before = "${now.format(STAMP)}-$BEFORE_RESTORE$label-${n++}"
+        val aside = root.resolve(before)
+        val files = preview.regions.map { it.removeSuffix(ABSENT) }
+        roomFor(aside, target.folder, files)?.let { throw NoRoom(it) }
+        try {
+            // Its note first, as a whole-map copy's: a copy cut short still says where it goes.
+            Files.createDirectories(aside)
+            Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), unsaved)
+                .write(aside)
+            for (region in files) current(target.folder, aside, region)
+        } catch (e: Throwable) {
+            runCatching { SafeFiles.deleteTree(aside) }.onFailure { Log.error("Could not take away the unfinished copy $aside", it) }
+            throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
+        }
+        val restored = ArrayList<Pair<Int, Int>>()
+        for (entry in preview.regions) {
+            try {
+                putBackOne(preview.batch, target.folder, entry)
+            } catch (e: Exception) {
+                Log.error("Could not put back $entry of '${preview.name}'; stopped after ${restored.size} of ${preview.regions.size}", e)
+                // Nothing changed yet: the copy of before is not needed.
+                if (restored.isEmpty()) {
+                    runCatching { SafeFiles.deleteTree(aside) }
+                    throw e
+                }
+                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size)
+            }
+            regionOf(entry.removeSuffix(ABSENT))?.let(restored::add)
+        }
+        return Restored(restored, before)
+    }
+
+    /**
+     * Puts one region back into [target] from [batch]: its copy, or no file for an [ABSENT] one. The
+     * copy goes in whole, as every file of this mod's does ([SafeFiles.copyWhole]): never a region
+     * file cut short, and tried again while the map is just then reading the file.
+     */
+    fun putBackFile(batch: Path, target: Path, entry: String) {
+        val region = entry.removeSuffix(ABSENT)
+        if (entry.endsWith(ABSENT)) Files.deleteIfExists(target.resolve(region))
+        else SafeFiles.copyWhole(batch.resolve(entry), target.resolve(region)) { IOException(Ui.text("skysmapexposer.backup.copy_came_out_different", region)) }
+    }
+
+    // ---- the commands, for both maps ----
+}

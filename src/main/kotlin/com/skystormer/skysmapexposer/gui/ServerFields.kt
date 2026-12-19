@@ -1,13 +1,13 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.BlueMapDiscovery
+import com.skystormer.skysmapexposer.bluemap.BlueMapDiscovery
 import java.net.URI
 
 /**
  * What the settings screen works out from what is typed, with nothing on screen: a server's
- * addresses, a BlueMap address given as just a port, which BlueMap map is which dimension's, and
- * a number of days as it is shown. Kept apart from [ConfigScreen] so it can be tested on its own.
+ * addresses, a BlueMap address given as just a port, and which BlueMap map is which dimension's.
+ * Kept apart from [SettingsScreen] so it can be tested on its own.
  */
 internal object ServerFields {
     /** A server's addresses as typed, one box with commas between them, each trimmed and none empty. */
@@ -50,8 +50,4 @@ internal object ServerFields {
     private val OVERWORLD_WORD = Regex("(?<![a-z])overworld(?![a-z])", RegexOption.IGNORE_CASE)
     private val NETHER_ID = Regex("(?:^|[_-])(?:nether|dim-1)$", RegexOption.IGNORE_CASE)
     private val END_ID = Regex("(?:^|[_-])(?:end|dim1)$", RegexOption.IGNORE_CASE)
-
-    /** A number of days as the box shows it: whole days without ".0". */
-    fun formatDays(days: Double): String =
-        if (days == Math.floor(days)) days.toLong().toString() else days.toString()
 }

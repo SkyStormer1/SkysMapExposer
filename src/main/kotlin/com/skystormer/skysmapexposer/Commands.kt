@@ -1,9 +1,27 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.DownloadOffer
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.SkippedRegions
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.overlay.ClearRules
+import com.skystormer.skysmapexposer.pins.LockedPlayers
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileStore
 import com.mojang.brigadier.arguments.DoubleArgumentType
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import com.mojang.brigadier.suggestion.SuggestionProvider
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
@@ -11,6 +29,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
+import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
 import java.nio.file.Files
 
@@ -26,7 +45,7 @@ object Commands {
                 .then(ClientCommands.literal("players").executes(::players))
                 .then(
                     ClientCommands.literal("ping")
-                        .executes { Ui.reply(it, PlayerPings.sendLookedAt(byKey = false) ?: "") }
+                        .executes { Ui.reply(it, PlayerPings.sendLookedAt(byKey = false)?.text ?: "") }
                         .then(ClientCommands.argument("x", IntegerArgumentType.integer())
                             .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(::ping)))
                 )
@@ -34,13 +53,13 @@ object Commands {
                     ClientCommands.literal("trust")
                         .executes(::trusted)
                         .then(ClientCommands.argument("player", StringArgumentType.word())
-                            .suggests { _, builder -> ChatShare.others().forEach(builder::suggest); builder.buildFuture() }
+                            .suggests(suggesting(ChatShare::others))
                             .executes { setTrusted(it, true) })
                 )
                 .then(
                     ClientCommands.literal("untrust").then(
                         ClientCommands.argument("player", StringArgumentType.word())
-                            .suggests { _, builder -> PlayerPings.trustedOnline().forEach(builder::suggest); builder.buildFuture() }
+                            .suggests(suggesting(PlayerPings::trustedOnline))
                             .executes { setTrusted(it, false) }
                     )
                 )
@@ -49,12 +68,12 @@ object Commands {
                         .executes(::pingTo)
                         .then(ClientCommands.literal("add").then(
                             ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests { _, builder -> PlayerPings.trustedOnline().forEach(builder::suggest); builder.buildFuture() }
+                                .suggests(suggesting(PlayerPings::trustedOnline))
                                 .executes { setPingedTo(it, true) }
                         ))
                         .then(ClientCommands.literal("remove").then(
                             ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests { _, builder -> PlayerPings.recipients().forEach(builder::suggest); builder.buildFuture() }
+                                .suggests(suggesting(PlayerPings::recipients))
                                 .executes { setPingedTo(it, false) }
                         ))
                 )
@@ -63,7 +82,7 @@ object Commands {
                         .then(ClientCommands.literal("cancel").executes(::cancelShare))
                         .then(
                             ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests { _, builder -> ChatShare.others().forEach(builder::suggest); builder.buildFuture() }
+                                .suggests(suggesting(ChatShare::others))
                                 .then(ClientCommands.literal("waypoints").executes(::shareWaypoints))
                         )
                 )
@@ -80,6 +99,7 @@ object Commands {
                                 .then(ClientCommands.literal("confirm").executes { addShared(it, unexploredOnly = false, confirmed = true) }))
                     )
                 )
+                .then(biomeCommand())
                 .then(
                     ClientCommands.literal("season")
                         .executes { Ui.reply(it, Seasons.list()) }
@@ -91,13 +111,13 @@ object Commands {
                 .then(
                     ClientCommands.literal("terrain").then(ClientCommands.literal("open")
                         .then(ClientCommands.argument("file", StringArgumentType.greedyString())
-                            .suggests { _, builder -> SharedTerrain.list().forEach(builder::suggest); builder.buildFuture() }
+                            .suggests(suggesting(SharedTerrain::list))
                             .executes(::openTerrain)))
                 )
                 .then(ClientCommands.literal("refresh").executes(::refresh)
                     .then(ClientCommands.literal("all").executes(::refreshAll))
                     .then(ClientCommands.literal("cancel").executes {
-                        Ui.reply(it, Ui.text(if (MapPrep.cancel(refreshOnly = true)) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.refresh_not_running"))
+                        Ui.reply(it, Ui.text(if (MapPrep.cancelRefresh()) "skysmapexposer.prep.refresh_stopped" else "skysmapexposer.prep.refresh_not_running"))
                     }))
                 .then(
                     // What a clickable position in chat runs ([ChatCoords]).
@@ -118,6 +138,8 @@ object Commands {
                 .then(
                     ClientCommands.literal("setup")
                         .executes { SetupPrompt.openSettings(); 1 }
+                        .then(ClientCommands.literal("find").then(ClientCommands.argument("offer", StringArgumentType.word())
+                            .executes { Ui.reply(it, SetupPrompt.find(StringArgumentType.getString(it, "offer"))) }))
                         .then(ClientCommands.literal("link").then(ClientCommands.argument("offer", StringArgumentType.word())
                             .executes { Ui.reply(it, SetupPrompt.link(StringArgumentType.getString(it, "offer"))) }))
                         .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) }
@@ -162,13 +184,22 @@ object Commands {
                         .then(ClientCommands.literal("on").executes { setWorldMapSync(it, true) })
                         .then(ClientCommands.literal("off").executes { setWorldMapSync(it, false) })
                 )
-        if (MapMods.adapter?.canDownload == true) root.then(DownloadOffer.command())
-        if (MapMods.adapter != null) {
+        val adapter = MapMods.adapter
+        if (adapter?.canDownload == true) root.then(DownloadOffer.command())
+        if (adapter != null) {
             root.then(ClearRules.command())
             BackupCommands.commands(root)
+            // The terrain of the chunks picked, or of the whole map shown, to a file in the shared maps folder.
+            root.then(SharedTerrain.command { area, confirmed -> adapter.saveTerrain(area, confirmed) })
         }
-        MapMods.adapter?.commands(root)
+        adapter?.commands(root)
         dispatcher.register(root)
+    }
+
+    /** Suggests, for an argument being typed, what [names] gives at the time. */
+    private fun suggesting(names: () -> List<String>) = SuggestionProvider<FabricClientCommandSource> { _, builder ->
+        names().forEach(builder::suggest)
+        builder.buildFuture()
     }
 
     /** Every region the last download, clear or import into either map skipped, and why. */
@@ -176,7 +207,7 @@ object Commands {
         val all = RegionJob.last?.skipped?.all().orEmpty()
         if (all.isEmpty()) context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.nothing_was_skipped"))
         else {
-            context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.regions_skipped_region_x", all.size))
+            context.source.sendFeedback(Component.literal(Ui.plural("skysmapexposer.cmd.regions_skipped", all.size)))
             all.forEach { context.source.sendFeedback(Component.literal("  $it")) }
             context.source.sendFeedback(Component.literal("§7${SkippedRegions.ADVICE}"))
         }
@@ -186,19 +217,20 @@ object Commands {
     private fun status(context: CommandContext<FabricClientCommandSource>): Int {
         val source = context.source
         val session = Session.current
-        source.sendFeedback(Component.translatable("skysmapexposer.cmd.status_header", if (Config.enabled) Ui.text("skysmapexposer.cmd.on") else Ui.text("skysmapexposer.cmd.off"), Config.staleDays))
+        source.sendFeedback(Component.literal(Ui.plural("skysmapexposer.cmd.status_header", Config.staleDays, if (Config.enabled) Ui.text("skysmapexposer.cmd.on") else Ui.text("skysmapexposer.cmd.off"))))
         val say = { line: String -> source.sendFeedback(Component.literal(line)) }
-        MapMods.adapter?.status(say) ?: say(Ui.text("skysmapexposer.cmd.no_map_mod"))
+        MapMods.adapter?.status(say) ?: say("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
         if (MapMods.adapter != null) say(OptionalHooks.line())
         val off = HookErrors.switchedOff()
         if (off.isNotEmpty()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.off_after_error", off.joinToString()))
         if (!MapExposerClient.dropHookInstalled()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.drop_files_missing"))
         if (session == null) {
-            source.sendFeedback(Component.translatable("skysmapexposer.cmd.no_bluemap_configured"))
+            say("§e" + Ui.text("skysmapexposer.common.no_bluemap"))
         } else {
             val level = Minecraft.getInstance().level
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0
-            source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, session.server.maps))
+            val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.dimensionName(dimension) ?: dimension}: $map" }
+            source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, maps))
             source.sendFeedback(
                 Component.translatable("skysmapexposer.cmd.chunks_recorded_here_tiles", visited, session.tiles.size, session.tiles.countIn(TileStore.State.FAILED))
             )
@@ -208,7 +240,7 @@ object Commands {
             VoxyLiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
-        if (locked > 0) source.sendFeedback(Component.translatable("skysmapexposer.cmd.locked_on_player_mapexposer", locked))
+        if (locked > 0) say(Ui.plural("skysmapexposer.cmd.locked_on_players", locked))
         MapMods.adapter?.summary()?.takeIf { it.isNotEmpty() }?.let { say("§7$it") }
         return 1
     }
@@ -226,8 +258,8 @@ object Commands {
     /** The season start of the dimension the map shows, or else the one you are in; not while the map is being written. */
     private fun setSeason(text: String?): String = Seasons.set(
         text,
-        MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString(),
-        busy = MapMods.adapter?.downloadStatus() != null,
+        MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf),
+        busy = RegionJob.busy() != null,
     )
 
     /** Whether chat says why BlueMap's terrain is missing in cave mode ([CaveNotice]). */
@@ -266,7 +298,7 @@ object Commands {
     /** Pings a block of the dimension you are in. */
     private fun ping(context: CommandContext<FabricClientCommandSource>): Int {
         val dimension = MapExposerClient.dimensionOf(context.source.level)
-        return Ui.reply(context, PlayerPings.sendFromMap(dimension, IntegerArgumentType.getInteger(context, "x"), IntegerArgumentType.getInteger(context, "z"), null))
+        return Ui.reply(context, PlayerPings.sendFromMap(dimension, IntegerArgumentType.getInteger(context, "x"), IntegerArgumentType.getInteger(context, "z"), null).text)
     }
 
     /** Who you trust among those online. Anyone else stays trusted, but only shows here once they are on. */
@@ -277,7 +309,7 @@ object Commands {
 
     private fun setTrusted(context: CommandContext<FabricClientCommandSource>, trusted: Boolean): Int {
         val wanted = StringArgumentType.getString(context, "player")
-        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.cmd.not_on_server", wanted))
+        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
         PlayerPings.setTrusted(uuid, trusted)
         return Ui.reply(context, if (trusted) Ui.text("skysmapexposer.cmd.taking_pings_from_mapexposer", name, name) else Ui.text("skysmapexposer.cmd.no_longer_trusting", name))
     }
@@ -290,10 +322,37 @@ object Commands {
 
     private fun setPingedTo(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         val wanted = StringArgumentType.getString(context, "player")
-        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.cmd.not_on_server", wanted))
+        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
         if (on && !PlayerPings.isTrusted(uuid)) return Ui.reply(context, Ui.text("skysmapexposer.cmd.trust_first_mapexposer_trust", name, name))
         PlayerPings.setPingedTo(uuid, on)
         return Ui.reply(context, if (on) Ui.text("skysmapexposer.cmd.your_pings_go_once", name) else Ui.text("skysmapexposer.cmd.no_longer_pinging", name))
+    }
+
+    /**
+     * `biome` lists the biomes highlighted, `biome <name or id>` highlights one or stops, `biome clear`
+     * stops them all, as the map bar and the map's right-click menu do.
+     */
+    private fun biomeCommand(): LiteralArgumentBuilder<FabricClientCommandSource> {
+        fun biomes() = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME)?.listElementIds()?.toList().orEmpty()
+        return ClientCommands.literal("biome")
+            .executes {
+                Ui.reply(it, BiomePicks.highlightedLine() ?: Ui.text("skysmapexposer.map.no_biomes_are_highlighted"))
+            }
+            .then(ClientCommands.literal("clear").executes { BiomePicks.clear(); Ui.reply(it, Ui.text("skysmapexposer.map.biome_highlights_cleared")) })
+            .then(ClientCommands.argument("biome", StringArgumentType.greedyString())
+                .suggests { _, builder ->
+                    val typed = builder.remaining.lowercase()
+                    biomes().map { it.identifier().toString() }.filter { it.contains(typed) }.sorted().forEach(builder::suggest)
+                    builder.buildFuture()
+                }
+                .executes {
+                    val typed = StringArgumentType.getString(it, "biome").trim()
+                    val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
+                        ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
+                        ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
+                    BiomePicks.toggle(biome)
+                    Ui.reply(it, Ui.text(if (BiomePicks.isPicked(biome)) "skysmapexposer.map.highlighting" else "skysmapexposer.map.no_longer_highlighting", BiomePicks.nameOf(biome)))
+                })
     }
 
     /** Every waypoint of the dimension you are in, to one player; the map's menu picks some. */
@@ -318,7 +377,7 @@ object Commands {
     private fun setStale(context: CommandContext<FabricClientCommandSource>): Int {
         Config.staleDays = DoubleArgumentType.getDouble(context, "days")
         Config.save()
-        return Ui.reply(context, Ui.text("skysmapexposer.cmd.your_map_now_counts", Config.staleDays))
+        return Ui.reply(context, Ui.plural("skysmapexposer.cmd.your_map_now_counts", Config.staleDays))
     }
 
     private fun reload(context: CommandContext<FabricClientCommandSource>): Int {
@@ -329,7 +388,7 @@ object Commands {
 
     /** The BlueMap session, or null after saying in chat that this server has none. */
     private fun sessionOrSay(context: CommandContext<FabricClientCommandSource>): Session? =
-        Session.current ?: null.also { context.source.sendError(Component.translatable("skysmapexposer.cmd.this_server_has_no")) }
+        Session.current ?: null.also { context.source.sendError(Component.translatable("skysmapexposer.common.no_bluemap")) }
 
     /** The map bar's Refresh, cooldown and all, so typing it again and again cannot flood the server either. */
     private fun refresh(context: CommandContext<FabricClientCommandSource>): Int {
@@ -344,7 +403,7 @@ object Commands {
 
     private fun prepare(context: CommandContext<FabricClientCommandSource>): Int {
         val session = sessionOrSay(context) ?: return 0
-        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.running } ?: MapPrep.start(session, MapMods.adapter?.shownDimension(), manual = true))
+        return Ui.reply(context, MapPrep.status()?.takeIf { MapPrep.preparing } ?: MapPrep.start(session, MapMods.adapter?.shownDimension(), manual = true))
     }
 
     private fun voxyStatus(context: CommandContext<FabricClientCommandSource>): Int {
@@ -364,17 +423,25 @@ object Commands {
         val r = Config.voxySyncRadius
         return Ui.reply(
             context,
-            if (!on) Ui.text("skysmapexposer.voxy.sync_turned_off")
-            else if (r == 0) Ui.text("skysmapexposer.voxy.sync_turned_on_full")
-            else Ui.text("skysmapexposer.voxy.sync_turned_on", r),
+            when {
+                on && !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.enabled_not_installed")
+                on -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_enabled_full") else Ui.text("skysmapexposer.voxy.sync_enabled", r)
+                else -> Ui.text("skysmapexposer.voxy.sync_turned_off")
+            },
         )
+    }
+
+    private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>, blocks: Int): Int {
+        Config.voxySyncRadius = blocks
+        Config.save()
+        val text = if (blocks == 0) Ui.text("skysmapexposer.voxy.radius_set_full") else Ui.text("skysmapexposer.voxy.radius_set", blocks)
+        return Ui.reply(context, text)
     }
 
     private fun worldMapStatus(context: CommandContext<FabricClientCommandSource>): Int {
         val r = Config.voxySyncRadius
         val text = when {
-            !MapMods.any -> Ui.text("skysmapexposer.worldmap.no_map_mod")
-            Config.worldMapLiveSync && MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.singleplayer_xaero")
+            MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.unavailable")
             !Config.worldMapLiveSync -> if (r == 0) Ui.text("skysmapexposer.worldmap.sync_disabled_full") else Ui.text("skysmapexposer.worldmap.sync_disabled", r)
             else -> VoxyLiveSync.worldMapStatus() ?: if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full") else Ui.text("skysmapexposer.worldmap.sync_idle", r)
         }
@@ -384,27 +451,15 @@ object Commands {
     private fun setWorldMapSync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         Config.worldMapLiveSync = on
         Config.save()
-        if (!on) {
-            MapMods.adapter?.forgetLiveSync()
-            if (!Config.voxyLiveSync) VoxyLiveSync.forget()
-        }
+        if (!on && !Config.voxyLiveSync) VoxyLiveSync.forget()
         val r = Config.voxySyncRadius
-        val text = when {
-            !on -> Ui.text("skysmapexposer.worldmap.sync_turned_off")
-            MapMods.any && MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.singleplayer_xaero")
-            r == 0 -> Ui.text("skysmapexposer.worldmap.sync_turned_on_full")
-            else -> Ui.text("skysmapexposer.worldmap.sync_turned_on", r)
-        }
-        return Ui.reply(context, text)
-    }
-
-    private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>, radiusBlocks: Int): Int {
-        Config.voxySyncRadius = radiusBlocks
-        Config.save()
         return Ui.reply(
             context,
-            if (radiusBlocks == 0) Ui.text("skysmapexposer.voxy.sync_radius_full")
-            else Ui.text("skysmapexposer.voxy.sync_radius_set", radiusBlocks),
+            when {
+                on && MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.enabled_unavailable")
+                on -> if (r == 0) Ui.text("skysmapexposer.worldmap.sync_enabled_full") else Ui.text("skysmapexposer.worldmap.sync_enabled", r)
+                else -> Ui.text("skysmapexposer.worldmap.sync_turned_off")
+            },
         )
     }
 }

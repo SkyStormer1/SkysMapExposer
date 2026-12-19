@@ -1,11 +1,10 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.ChatShare
-import com.skystormer.skysmapexposer.Markers
-import com.skystormer.skysmapexposer.ShareFormat
-import com.skystormer.skysmapexposer.WaypointRules
-import kotlin.math.floor
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.StringWidget
@@ -15,7 +14,8 @@ import net.minecraft.network.chat.Component
 
 /**
  * Picks who to share with: everyone else on the server, a page at a time (the arrows or the
- * scroll wheel), narrowed by a search box; or, given [everyone], everyone at once in chat. Picking
+ * scroll wheel; as many rows as fit the screen), narrowed by a search box; or, given [everyone],
+ * everyone at once in chat. Picking
  * hands the name to [share] (or calls [everyone]), goes to [after] (the map) and says what it said;
  * Cancel goes back to [parent].
  */
@@ -28,17 +28,18 @@ class ShareScreen(
 ) : Screen(Component.literal(title)) {
 
     private var search: EditBox? = null
-    private val rows = ArrayList<Button>()
-    private val pages = Pages()
+    private val list = PageRows(Pages())
+    private val pages get() = list.pages
     private var pageLabel: StringWidget? = null
-    private var previous: Button? = null
-    private var nextPage: Button? = null
 
     override fun init() {
         val width = minOf(WIDTH, this.width - 32)
         val left = (this.width - width) / 2
-        val extra = if (everyone != null) ROW + GAP else 0
-        var y = maxOf(8, this.height / 2 - (ROWS * (ROW + GAP) + 76 + extra) / 2)
+        // Everything but the rows, as laid out below: the title, the search line, "Everyone in
+        // chat", the page line and Cancel.
+        val fixed = (font.lineHeight + GAP * 2) + (ROW + GAP * 2) + (if (everyone != null) ROW + GAP else 0) + (font.lineHeight + GAP * 2) + ROW
+        val count = Pages.rowsThatFit(height, fixed, ROW, GAP, ROWS)
+        var y = Pages.top(height, fixed, count, ROW, GAP)
 
         addRenderableWidget(StringWidget(left, y, width, font.lineHeight, title, font))
         y += font.lineHeight + GAP * 2
@@ -49,19 +50,17 @@ class ShareScreen(
         box.setResponder { pages.page = 0; fill() }
         search = box
         addRenderableWidget(box)
-        previous = addRenderableWidget(Button.builder(Component.literal("<")) { turn(-1) }.bounds(left + width - arrows * 2 + GAP, y, ROW, ROW).build())
-        nextPage = addRenderableWidget(Button.builder(Component.literal(">")) { turn(1) }.bounds(left + width - arrows + GAP, y, ROW, ROW).build())
+        list.previous = addRenderableWidget(Button.builder(Component.literal("<")) { turn(-1) }.bounds(left + width - arrows * 2 + GAP, y, ROW, ROW).build())
+        list.next = addRenderableWidget(Button.builder(Component.literal(">")) { turn(1) }.bounds(left + width - arrows + GAP, y, ROW, ROW).build())
         y += ROW + GAP * 2
         everyone?.let { toAll ->
             addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.everyone_in_chat")) { done(toAll()) }.bounds(left, y, width, ROW)
                 .tooltip(SafeTooltip.of(Ui.text("skysmapexposer.screen.posts_them_in_chat"))).build())
             y += ROW + GAP
         }
-        rows.clear()
-        repeat(ROWS) {
-            val row = Button.builder(Component.empty()) { button -> pick(button.message.string) }.bounds(left, y, width, ROW).build()
-            rows.add(row)
-            addRenderableWidget(row)
+        list.rows.clear()
+        repeat(count) {
+            list.rows.add(addRenderableWidget(Button.builder(Component.empty()) { button -> pick(button.message.string) }.bounds(left, y, width, ROW).build()))
             y += ROW + GAP
         }
         pageLabel = addRenderableWidget(StringWidget(left, y, width, font.lineHeight, Component.empty(), font))
@@ -80,34 +79,20 @@ class ShareScreen(
     private fun fill() {
         val wanted = search?.value?.trim()?.lowercase().orEmpty()
         val names = ChatShare.others().filter { wanted in it.lowercase() }
-        val onPage = pages.of(names, ROWS)
+        val empty = if (wanted.isEmpty()) Ui.text("skysmapexposer.screen.nobody_else_on_server") else Ui.text("skysmapexposer.screen.nobody_by_that_name")
+        list.show(names, empty, { it })
         pageLabel?.message = Component.literal(Ui.plural("skysmapexposer.screen.page_players", names.size, pages.page + 1, pages.count))
-        previous?.active = pages.hasPrevious
-        nextPage?.active = pages.hasNext
-        rows.forEachIndexed { i, row ->
-            val name = onPage.getOrNull(i)
-            row.visible = name != null
-            row.active = name != null
-            row.message = Component.literal(name ?: "")
-        }
-        if (names.isEmpty()) {
-            rows.first().apply {
-                visible = true
-                active = false
-                message = Component.literal(if (wanted.isEmpty()) Ui.text("skysmapexposer.screen.nobody_else_on_server") else Ui.text("skysmapexposer.screen.nobody_by_that_name"))
-            }
-        }
     }
 
     private fun pick(name: String) = done(share(name))
 
     private fun done(said: String) {
         Ui.open(after)
-        Ui.say(said)
+        Ui.tell(said)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
-        if (pages.count <= 1 || !pages.scroll(scrollY)) return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
+        if (!pages.scroll(scrollY)) return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
         fill()
         return true
     }
@@ -118,6 +103,7 @@ class ShareScreen(
 
     companion object {
         private const val WIDTH = 200
+        /** Rows at most: fewer when the screen is short. */
         private const val ROWS = 6
         private const val ROW = 20
         private const val GAP = 4
@@ -129,8 +115,6 @@ class ShareScreen(
             }
 
         /** A BlueMap marker or player as a waypoint to share, named and coloured as saving it makes one. */
-        fun forPin(parent: Screen?, dimension: String, pin: Markers.Pin): ShareScreen = forWaypoint(parent, dimension, ShareFormat.SharedWaypoint(
-            pin.label, WaypointRules.initials(pin.label), floor(pin.x).toInt(), floor(pin.y).toInt(), floor(pin.z).toInt(), true, WaypointRules.colourFor(pin),
-        ))
+        fun forPin(parent: Screen?, dimension: String, pin: Markers.Pin): ShareScreen = forWaypoint(parent, dimension, WaypointRules.waypointOf(pin))
     }
 }

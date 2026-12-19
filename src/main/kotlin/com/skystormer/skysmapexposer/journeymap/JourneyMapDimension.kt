@@ -1,11 +1,12 @@
 package com.skystormer.skysmapexposer.journeymap
 
-import com.skystormer.skysmapexposer.WaypointRules
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.SeaFloor
-import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.overlay.SeaFloor
 import journeymap.api.v2.client.fullscreen.IFullscreen
+import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.ResourceKey
@@ -22,6 +23,17 @@ object JourneyMapDimension {
     @Volatile
     var chosen: ResourceKey<Level>? = null
         private set
+
+    /**
+     * The dimension the full-screen map shows: the one picked ([chosen]), else yours, which it opens
+     * on. What the rest of the mod is told ([JourneyMapAdapter.shownDimension]): unlike JourneyMap's
+     * own account of a map ([of]), it holds while the map is closed for a moment (its right-click
+     * menu, the player list).
+     */
+    fun shown(): ResourceKey<Level>? = chosen ?: Minecraft.getInstance().level?.dimension()
+
+    /** The dimension one of JourneyMap's maps shows by its own account, [state], as an id; null if it does not say. */
+    fun of(state: UIState?): String? = state?.dimension?.identifier()?.toString()
 
     /** For `MapStateMixin`: the dimension JourneyMap's full-screen map should keep showing. */
     @JvmStatic
@@ -42,7 +54,7 @@ object JourneyMapDimension {
     @JvmStatic
     fun arrowScale(): Double? {
         val shown = chosen ?: return null
-        return WaypointRules.arrowScale(Minecraft.getInstance().level?.dimension()?.identifier()?.toString(), shown.identifier().toString())
+        return WaypointRules.arrowScale(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf), shown.identifier().toString())
     }
 
     /** How deep the render thread is in JourneyMap's work for the full-screen map: drawing it, its Chat Position key. */
@@ -117,13 +129,8 @@ object JourneyMapDimension {
         if (map.uiState?.dimension != here) show(map, here)
     }
 
-    /** The next of the Overworld, the Nether and the End after the one [map] shows. */
-    fun showNext(map: IFullscreen) {
-        val shown = map.uiState?.dimension?.identifier()?.toString()
-        val next = CYCLE[(CYCLE.indexOf(shown) + 1) % CYCLE.size]
-        show(map, levelKey(next))
-        Ui.say(Ui.text("skysmapexposer.jm.showing", Ui.dimensionName(next)))
-    }
+    /** The next of the Overworld, the Nether and the End after the one [map] shows; nothing is said, as on Xaero's map. */
+    fun showNext(map: IFullscreen) = show(map, levelKey(Config.nextDimension(of(map.uiState))))
 
     /** Back to your own dimension, next time JourneyMap refreshes the map. */
     fun forget() {
@@ -133,8 +140,6 @@ object JourneyMapDimension {
     /** Whether the map should go to you when it next opens: it has just come back to your dimension. */
     @Volatile
     var backToYou = false
-
-    private val CYCLE = listOf(Config.OVERWORLD, Config.NETHER, Config.END)
 
     private const val WAYPOINT_EDITOR = "journeymap.client.ui.waypointmanager.waypoint.WaypointEditor"
 

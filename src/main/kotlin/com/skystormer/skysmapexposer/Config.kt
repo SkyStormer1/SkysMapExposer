@@ -1,5 +1,14 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -10,20 +19,16 @@ import net.fabricmc.loader.api.FabricLoader
 import kotlin.properties.PropertyDelegateProvider
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
-import kotlin.reflect.KProperty0
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /**
  * `config/skysmapexposer.json`: which servers have a BlueMap, where, and when your own map counts as
- * out of date. Edited in game through the settings screen.
+ * out of date. Edited in game through the settings screen ([gui.SettingsScreen]).
  *
- * Read and written by hand with Gson, which Minecraft already ships, rather than through a config
- * library the mod would then depend on.
+ * The screen is built with Cloth Config, but the file is read and written here by hand with Gson,
+ * one setting at a time, so a typo in it costs only that setting rather than the whole file.
  */
 object Config {
 
@@ -55,15 +60,18 @@ object Config {
         PropertyDelegateProvider<Any?, Setting<T>> { _, property -> Setting(property.name, default, read, write).also { settings += it } }
     private fun bool(default: Boolean) = setting(default, { it.asBoolean }, ::JsonPrimitive)
     private fun int(default: Int, min: Int = Int.MIN_VALUE, max: Int = Int.MAX_VALUE) = setting(default, { it.asInt.coerceIn(min, max) }, ::JsonPrimitive)
-    private fun float(default: Float, min: Float, max: Float) = setting(default, { it.asFloat.coerceIn(min, max) }, ::JsonPrimitive)
-    private fun double(default: Double, max: Double = Double.MAX_VALUE) = setting(default, { it.asDouble.coerceAtMost(max) }, ::JsonPrimitive)
+    private fun float(default: Float, min: Float, max: Float) = setting(default, { finite(it.asDouble).toFloat().coerceIn(min, max) }, ::JsonPrimitive)
+    private fun double(default: Double, max: Double = Double.MAX_VALUE) = setting(default, { finite(it.asDouble).coerceAtMost(max) }, ::JsonPrimitive)
+
+    /** Gson reads `NaN` and `Infinity`, which no setting can use: unreadable, like any typo. */
+    private fun finite(value: Double): Double = value.also { require(it.isFinite()) { "not a number: $it" } }
     private fun string(default: String) = setting(default, { it.asString }, ::JsonPrimitive)
 
-    private fun settingOf(property: KProperty<*>): Setting<*> = settings.first { it.key == property.name }
+    private fun settingOf(name: String): Setting<*> = settings.firstOrNull { it.key == name } ?: error("No setting called $name")
 
     /**
-     * A copy of the settings to change at leisure, as the settings screen does, by property
-     * (`edits[Config::pings] = false`). [apply] puts into effect only what was changed here, so a
+     * A copy of the settings to change at leisure, as the settings screen does, by name
+     * (`edits["pings"] = false`). [apply] puts into effect only what was changed here, so a
      * setting changed elsewhere meanwhile is not put back.
      */
     class Edits internal constructor() {
@@ -71,14 +79,11 @@ object Config {
         private val values = HashMap(before)
 
         @Suppress("UNCHECKED_CAST")
-        operator fun <T> get(property: KProperty0<T>): T = values[settingOf(property)] as T
-        operator fun <T> set(property: KProperty0<T>, value: T) { values[settingOf(property)] = value }
+        operator fun <T> get(name: String): T = values[settingOf(name)] as T
+        operator fun <T> set(name: String, value: T) { values[settingOf(name)] = value }
         @Suppress("UNCHECKED_CAST")
-        fun <T> default(property: KProperty0<T>): T = settingOf(property).default as T
-        fun reset(vararg properties: KProperty0<*>) = properties.forEach { values[settingOf(it)] = settingOf(it).default }
+        fun <T> default(name: String): T = settingOf(name).default as T
         fun apply() = values.forEach { (setting, value) -> if (value != before[setting]) setting.take(value) }
-        /** Equal for two copies holding the same values. */
-        override fun toString() = values.entries.associate { it.key.key to it.value }.toSortedMap().toString()
     }
 
     fun edits() = Edits()
@@ -111,8 +116,9 @@ object Config {
     var matchWaypointsToDimension by bool(true)
 
     /**
-     * Whether a download guesses the biome of blocks you have never mapped from BlueMap's colours
-     * ([BiomeGuide]), rather than writing a placeholder. Overworld only for now.
+     * Whether the biome of blocks you have never mapped is guessed from BlueMap's colours
+     * ([BiomeGuide]): by a download, rather than writing a placeholder, and for the BlueMap overlay's
+     * biome highlight and line under the mouse ([OverlayBiomes]). Overworld only for now.
      */
     var guessBiomes by bool(true)
 
@@ -141,7 +147,7 @@ object Config {
      */
     var otherDimensionArrow by bool(true)
 
-    /** Which of those players the minimap shows. */
+    /** Which of BlueMap's players ([showPlayers]) the minimap shows too. */
     var minimapPlayers by setting(MinimapPlayers.ALWAYS, { element ->
         val saved = element.asString
         if (saved == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(saved)
@@ -213,20 +219,11 @@ object Config {
     /** Experimental: the mods ("Bobby", "Voxy", "Distant Horizons") the terrain fill is switched off for. */
     val fillOff: MutableSet<String> = HashSet()
 
-    /** Servers, by address as [normalise] writes it, whose "not set up" line ([SetupPrompt]) you turned off. */
-    val setupDeclined: MutableSet<String> = HashSet()
-
-    /**
-     * Experimental: the world map's sea floor from BlueMap's 3D tiles close up ([SeaFloor]), rather
-     * than from its flat pictures alone, which have none. Downloads far more.
-     */
-    var seaFloorHires by bool(false)
-
-    /** Source used for filling Bobby, Voxy and Distant Horizons ([TerrainFill]) and [VoxyLiveSync]. */
-    enum class TerrainFillSource(private val key: String) {
+    /** Which BlueMap source fills far-terrain mods (Bobby, Voxy, Distant Horizons). */
+    enum class TerrainFillSource(val key: String) {
         HYBRID("skysmapexposer.settings.fill_source_hybrid"),
-        DETAILED_3D("skysmapexposer.settings.fill_source_models"),
         SURFACE("skysmapexposer.settings.fill_source_surface"),
+        DETAILED_3D("skysmapexposer.settings.fill_source_3d"),
         ;
 
         val label: String get() = Ui.text(key)
@@ -234,14 +231,14 @@ object Config {
 
     var terrainFillSource by setting(
         TerrainFillSource.HYBRID,
-        { element -> runCatching { TerrainFillSource.valueOf(element.asString) }.getOrDefault(TerrainFillSource.HYBRID) },
+        { element -> TerrainFillSource.valueOf(element.asString) },
         { JsonPrimitive(it.name) },
     )
 
-    /** Experimental: stream BlueMap terrain and live SSE updates into Voxy in the background. */
+    /** Client-only Voxy live sync powered by BlueMap (`VoxyLiveSync`). */
     var voxyLiveSync by bool(false)
 
-    /** Experimental: stream BlueMap terrain and live SSE updates into Xaero's World Map or JourneyMap in the background. */
+    /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
     var worldMapLiveSync by bool(false)
 
     /** Radius in blocks around the player for [voxyLiveSync] and [worldMapLiveSync] (`0` = Full BlueMap). */
@@ -250,6 +247,15 @@ object Config {
         { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },
         ::JsonPrimitive,
     )
+
+    /** Servers, by address as [normalise] writes it, whose "not set up" line ([SetupPrompt]) you turned off. */
+    val setupDeclined: MutableSet<String> = HashSet()
+
+    /**
+     * Experimental: the world map's sea floor from BlueMap's 3D tiles close up ([SeaFloor]), rather
+     * than from its flat pictures alone, which have none. Downloads far more.
+     */
+    var seaFloorHires by bool(false)
 
     /** Whether picked biomes are tinted on Xaero's minimap too, when it is installed. */
     var minimapBiomes by bool(true)
@@ -267,6 +273,12 @@ object Config {
      * anything out of reach is pinged at once.
      */
     var pingDoublePressNear by bool(true)
+
+    /** How many times a ping's beam flashes before it goes, each flash [PlayerPings.FLASH_MILLIS] long. */
+    var pingFlashes by int(5, 1, 20)
+
+    /** How loud a ping's bell is, in percent. */
+    var pingVolume by int(100, 0, 100)
 
     /** The players whose pings you take and who get yours, by server address as [normalise] writes it. */
     val trusted: MutableMap<String, MutableSet<UUID>> = HashMap()
@@ -307,7 +319,19 @@ object Config {
     /** Whether chat says, once a visit, why BlueMap's terrain is missing while the full-screen map shows caves ([CaveNotice]). */
     var caveNotice by bool(true)
 
-    /** Servers linked through discovery or the settings screen. */
+    /** Whether positions written in chat can be clicked to see them on Xaero's map, or saved ([ChatCoords]). */
+    var chatPositions by bool(true)
+
+    /** Whether joining a server not set up yet says so in chat, with a button to set it up ([SetupPrompt]). */
+    var setupPrompt by bool(true)
+
+    /** Whether downloads and clears say how they are going on the action bar while no screen is open ([RegionJob.tick]). */
+    var progressLines by bool(true)
+
+    /** Whether Map Exposer asks GitHub, once a game launch, if there is a newer release ([UpdateChecker]). */
+    var updateCheck by bool(true)
+
+    /** None until you add one in the settings screen. */
     var servers: List<Server> = emptyList()
 
     /**
@@ -328,6 +352,20 @@ object Config {
         val off: Set<String> = emptySet(),
         val coverBefore: Map<String, Long> = emptyMap(),
     ) {
+        /** Whether [address] is one of this server's ([normalise]d, so the port and case may differ). */
+        fun answers(address: String?): Boolean {
+            val wanted = address?.let(::normalise) ?: return false
+            return addresses.any { normalise(it) == wanted }
+        }
+
+        companion object {
+            /**
+             * A new server's dimensions whose terrain starts off, however it is set up: the Nether,
+             * as many servers draw its BlueMap from above the roof.
+             */
+            val OFF_AT_FIRST: Set<String> = setOf(NETHER)
+        }
+
         /** The BlueMap map whose terrain fills in [dimension], or null if none or switched off. */
         fun mapFor(dimension: String): String? =
             maps[dimension]?.takeIf { it.isNotBlank() && dimension !in off }
@@ -344,8 +382,7 @@ object Config {
 
     fun serverFor(address: String?): Server? {
         if (address == null) return null
-        val wanted = normalise(address)
-        return servers.firstOrNull { server -> server.addresses.any { normalise(it) == wanted } }
+        return servers.firstOrNull { it.answers(address) }
     }
 
     /** `Play.Example.com:25565` and `play.example.com` are the same server. */
@@ -373,6 +410,8 @@ object Config {
     fun load() = load(file)
 
     internal fun load(path: Path) {
+        // Read afresh (`/mapexposer reload` after fixing the file): saving is allowed again unless this read fails too.
+        saveBlocked = false
         if (Files.notExists(path)) {
             save()
             return
@@ -396,21 +435,13 @@ object Config {
             }
             for (setting in settings) read(setting.key, setting::load)
             // Before it had its own setting, the minimap used the world map's.
-            if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf(::minimapHeadScale)::load)
+            if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf("minimapHeadScale")::load)
             read("trusted") { readPlayers(it, trusted) }
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }
             read("toldTrust") { readPlayers(it, toldTrust) }
-            read("fillOff") { element ->
-                val names = element.asJsonArray.map { it.asString }
-                fillOff.clear()
-                fillOff.addAll(names)
-            }
-            read("setupDeclined") { element ->
-                val names = element.asJsonArray.map { it.asString }
-                setupDeclined.clear()
-                setupDeclined.addAll(names)
-            }
+            read("fillOff") { readNames(it, fillOff) }
+            read("setupDeclined") { readNames(it, setupDeclined) }
             // The old "tileRefreshSeconds" and "tileHardRefreshHours" are ignored: they asked and
             // downloaded far too often ([tileCheckMinutes] and [fullDownloadHours] took over).
             read("servers") { element ->
@@ -443,6 +474,13 @@ object Config {
             ?: emptyMap(),
     )
 
+    /** A list of names, as [fillOff] and [setupDeclined] are saved. */
+    private fun readNames(element: JsonElement, into: MutableSet<String>) {
+        val names = element.asJsonArray.map { it.asString }
+        into.clear()
+        into.addAll(names)
+    }
+
     /** Player lists by server, as [trusted] and [pingTo] are saved. */
     private fun readPlayers(element: JsonElement, into: MutableMap<String, MutableSet<UUID>>) {
         val read = element.asJsonObject.entrySet().associate { (server, players) ->
@@ -460,9 +498,8 @@ object Config {
 
     /** Copies a file that could not be fully read beside itself, before anything saves over it. */
     private fun keepAside(path: Path, what: String) {
-        val copy = path.resolveSibling("${path.fileName}.broken-${LocalDateTime.now().format(STAMP)}")
         loadProblem = try {
-            Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+            val copy = SafeFiles.keepAside(path)
             Log.warn("Kept the settings file as it was in {}", copy)
             Ui.text("skysmapexposer.config.could_not_read_kept", what, copy.fileName)
         } catch (e: Exception) {
@@ -475,9 +512,21 @@ object Config {
     /** The message about a settings file that could not be fully read, once; null after that or if there was none. */
     fun takeLoadProblem(): String? = loadProblem.also { loadProblem = null }
 
+    /**
+     * Saves the settings; if they cannot be, says so in chat (at most once a minute, as toggles
+     * save often), so a change is never taken for saved when it is gone on the next launch. Where
+     * the answer itself should say it, use [trySave].
+     */
     fun save() {
-        trySave()
+        if (trySave()) return
+        val now = System.currentTimeMillis()
+        if (now - toldNotSaved < TELL_NOT_SAVED_MS) return
+        toldNotSaved = now
+        Ui.tell(Ui.text("skysmapexposer.chat.settings_save_failed"))
     }
+
+    private var toldNotSaved = 0L
+    private const val TELL_NOT_SAVED_MS = 60_000L
 
     internal fun trySave(): Boolean {
         if (saveBlocked) return false
@@ -523,8 +572,6 @@ object Config {
         return json
     }
 
-    private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
-
     const val MIN_SCALE = 0.25f
     const val MAX_SCALE = 3f
 
@@ -538,6 +585,12 @@ object Config {
     const val OVERWORLD = "minecraft:overworld"
     const val NETHER = "minecraft:the_nether"
     const val END = "minecraft:the_end"
+
+    /** The three dimensions every server has, in the order they are listed and cycled through. */
+    val DIMENSIONS = listOf(OVERWORLD, NETHER, END)
+
+    /** The dimension after [dimension] in [DIMENSIONS], back to the Overworld after the End (or from any other). */
+    fun nextDimension(dimension: String?): String = DIMENSIONS[(DIMENSIONS.indexOf(dimension) + 1) % DIMENSIONS.size]
 
     /** Overworld blocks to one Nether block. */
     const val NETHER_SCALE = 8

@@ -1,0 +1,43 @@
+# The settings screen and the screens it opens (player list, menu editor) on the smallest screen
+# Minecraft allows (960 x 720 at GUI scale 3: 320 x 240), then at GUI scale 1. Run with
+# SME_AUTOTEST set to this file's full path.
+wait 2
+join clothtest
+waitworld
+wait 3
+window 960 720
+guiscale 3
+wait 1
+settings
+wait 1
+press Players & pings
+mouse 210 650
+wait 1
+screenshot
+press Chat
+wait 1
+screenshot
+close
+cmd mapexposer players
+wait 1
+screenshot
+close
+editmenu
+wait 1
+screenshot
+close
+window 1280 800
+guiscale 1
+wait 1
+cmd mapexposer players
+wait 1
+screenshot
+close
+editmenu
+wait 1
+screenshot
+close
+guiscale 2
+leave
+waittitle
+quit

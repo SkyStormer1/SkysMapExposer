@@ -1,0 +1,85 @@
+# The settings screen at each GUI scale, down to the smallest screen Minecraft allows (320 x 240),
+# with the mouse over the second row so its tooltip shows. Run with SME_AUTOTEST set to this file's
+# full path; the screenshots go to the run folder's screenshots.
+wait 2
+join clothtest
+waitworld
+wait 3
+# 1280 x 800 at GUI scale 1: 1280 x 800
+window 1280 800
+guiscale 1
+wait 1
+settings
+wait 1
+mouse 70 141
+wait 1
+screenshot
+press Players & pings
+wait 1
+screenshot
+press Tiles
+wait 1
+screenshot
+close
+# GUI scale 2: 640 x 400
+guiscale 2
+wait 1
+settings
+wait 1
+mouse 140 282
+wait 1
+screenshot
+press Servers
+wait 1
+screenshot
+press Chat
+wait 1
+screenshot
+close
+# GUI scale 3: 426 x 266
+guiscale 3
+wait 1
+settings
+wait 1
+mouse 210 423
+wait 1
+screenshot
+press Players & pings
+wait 1
+screenshot
+press Servers
+wait 1
+widgets
+screenshot
+close
+# 960 x 720 at GUI scale 3: 320 x 240, the smallest
+window 960 720
+wait 1
+settings
+wait 1
+mouse 210 423
+wait 1
+widgets
+screenshot
+press Players & pings
+wait 1
+screenshot
+press Servers
+wait 1
+screenshot
+press Tiles
+wait 1
+screenshot
+press Experimental
+wait 1
+screenshot
+# The scale changed while the screen is open
+guiscale 2
+wait 1
+screenshot
+close
+window 1280 800
+guiscale 2
+leave
+waittitle
+quit

@@ -1,9 +1,27 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
+import com.skystormer.skysmapexposer.bluemap.CoarseScan
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.RegionAges
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.overlay.UnshowableRegions
+import com.skystormer.skysmapexposer.overlay.VisitLog
+import com.skystormer.skysmapexposer.pins.Locks
+import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import com.skystormer.skysmapexposer.tiles.TileStore
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.client.Minecraft
+import net.minecraft.world.level.storage.LevelResource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -11,33 +29,69 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
  * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
  * tiles, and the threads that fetch and save them.
  *
- * Exists only while connected to a server listed in the config; everywhere else [current] is null
- * and the mod does nothing but say so once.
+ * Exists only while connected to a server listed in the config; everywhere else [current] is null.
+ * Only what comes from BlueMap needs one: its tiles, the overlays, markers, the sea floor and map
+ * prep. Pings, chat positions, terrain files, the map menu, backups and clears work without.
  */
-class Session private constructor(val server: Config.Server, val folder: Path) {
+class Session private constructor(server: Config.Server, val folder: Path) {
 
+    /** This server's settings; replaced as they are when only its season dates change ([settingsChanged]). */
+    @Volatile var server: Config.Server = server
+        private set
+
+    /** Saves only, so leaving waits for nothing else ([close]). */
     private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
+
+    /** Tidying and clearing the tile cache and listing map folders: slow, and dropped on leaving. */
+    private val cacheWork: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer cache"))
     private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
 
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
     val voxySyncIndex = VoxySyncIndex(folder, io)
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
-    val regionAges = RegionAges(io)
+    val regionAges = RegionAges(cacheWork)
     private val shading = if (!MapMods.xaeroWorldMap && MapMods.journeyMap) TilePixels.Shading.JOURNEYMAP else TilePixels.Shading.XAERO
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers, shading)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
-    private val liveTiles = BlueMapLiveTiles(
-        blueMap, workers,
-        { key -> tiles.invalidate(key); VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z) },
-        { map, x, z -> seaFloor.invalidateHires(map, x, z); VoxyLiveSync.onLiveHiresTile(map, x, z) },
-    )
+
+    init {
+        tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
+        tiles.pictureArrived = { key, source -> OverlayBiomes.pictureArrived(this, key, source) }
+        tiles.lowresArrived = VoxyLiveSync::onDecodedLowresTile
+    }
+    private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
+        tiles.invalidate(key)
+        VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
+        // A finest tile BlueMap rendered, anywhere: regions it had nothing in there are guessed now, not on the next join.
+        if (key.lod == 1) OverlayBiomes.rendered(this, key)
+    }, { map, x, z ->
+        seaFloor.invalidateHires(map, x, z)
+        VoxyLiveSync.onLiveHiresTile(map, x, z)
+    }).apply {
+        missed = {
+            tiles.refreshVisible(System.currentTimeMillis())
+            lastShownLiveMap?.let(VoxyLiveSync::onLiveEventsMissed)
+        }
+    }
+    // Second SSE subscription for the player's own dimension when no worldmap is installed or the
+    // worldmap is displaying a different BlueMap map (`review-1.11.md` P2 #5).
+    private val playerLiveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
+        VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
+    }, { map, x, z ->
+        VoxyLiveSync.onLiveHiresTile(map, x, z)
+    }).apply {
+        missed = { lastPlayerLiveMap?.let(VoxyLiveSync::onLiveEventsMissed) }
+    }
+    @Volatile private var lastShownLiveMap: String? = null
+    @Volatile private var lastPlayerLiveMap: String? = null
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)
@@ -51,9 +105,10 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         }
     }
 
+    // Alongside the tiles loading: neither touches what was written in the last minute ([TileCache]).
+    // Not on [io]: walking a big cache takes seconds, and the saves made on leaving must not wait behind it.
     init {
-        tiles.rawLowresLoaded = VoxyLiveSync::onRawLowresTile
-        io.execute {
+        cacheWork.execute {
             runCatching { TileCache.clear(folder.resolve("hires")) }
             try {
                 val size = TileCache.tidy(folder.resolve("tiles"))
@@ -61,7 +116,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
                 val capBytes = Config.tileCacheMb * 1024L * 1024L
                 if (capBytes > 0 && size.bytes > capBytes) {
                     val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
-                    Log.info("Tile cache for {} was over its {} MB: the {} tiles changed longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
+                    Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
                 }
             } catch (e: Exception) {
                 Log.warn("Could not look over the tile cache for {}: {}", server.addresses.first(), e.toString())
@@ -74,10 +129,10 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
      * when it has. Background preparation is stopped first and starts over afterwards.
      */
     fun clearTiles(done: (String) -> Unit) {
-        MapPrep.cancel()
+        MapPrep.cancelAll()
         tiles.clear()
         seaFloor.clear()
-        io.execute {
+        cacheWork.execute {
             val said = try {
                 TileCache.clear(folder.resolve("tiles"))
                 seaFloor.clearDisk()
@@ -101,30 +156,38 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     val unshowable = UnshowableRegions(folder.resolve("unshowable-regions.json"), io)
 
     /**
-     * Chunks Xaero was last seen to have nothing for, per dimension. Remembered, on disk too,
-     * because Xaero only answers while it has the region open, which it does not when zoomed out.
+     * Chunks Xaero was last seen to have nothing for, per dimension and layer (the surface, or a
+     * cave layer the overlay draws over). Remembered, on disk too, because Xaero only answers while
+     * it has the region open, which it does not when zoomed out. Each cave layer apart: one layer's
+     * gaps are not another's.
      */
-    fun xaeroGapsIn(dimension: String): LongOpenHashSet = gaps.gapsIn(dimension)
+    fun xaeroGapsIn(dimension: String, layer: Int): LongOpenHashSet =
+        gaps.gapsIn(if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer")
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
-    private val layoutAskedAt = HashMap<String, Long>()
+    private val layoutAsked = AskOnce()
 
-    /** Follows the part of BlueMap whose terrain the installed map is showing, or the current dimension when live sync is active. Client thread. */
-    fun tickLiveTiles(dimension: String?) {
-        val activeDim = dimension ?: Minecraft.getInstance().level?.dimension()?.identifier()?.toString()
-        val map = if (Config.enabled || Config.voxyLiveSync || Config.worldMapLiveSync) {
-            activeDim?.let(server::mapFor)?.takeIf(BlueMap::isMapId)
-        } else null
-        liveTiles.tick(map, map?.let(::layout)?.lodCount)
+    /**
+     * Follows the BlueMap map shown on the worldmap and, if live sync needs a different map (or no
+     * worldmap mod is installed), opens a second subscription for the player's current dimension
+     * (`review-1.11.md` P2 #5). Client thread.
+     */
+    fun tickLiveTiles(shownDimension: String?, playerDimension: String? = null) {
+        val wantSync = Config.voxyLiveSync || Config.worldMapLiveSync
+        val shownMap = if (Config.enabled || wantSync) shownDimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        lastShownLiveMap = shownMap
+        liveTiles.tick(shownMap, shownMap?.let(::layout)?.lodCount)
+
+        val playerMap = if (wantSync) playerDimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        val separatePlayerMap = playerMap?.takeIf { it != shownMap }
+        lastPlayerLiveMap = separatePlayerMap
+        playerLiveTiles.tick(separatePlayerMap, separatePlayerMap?.let(::layout)?.lodCount)
     }
 
     /** How [map] lays out its tiles, or null while that is still being asked (retried each minute). */
     fun layout(map: String): BlueMap.MapLayout? {
         layouts[map]?.let { return it }
-        val now = System.currentTimeMillis()
-        val asked = layoutAskedAt[map]
-        if (asked == null || now - asked > 60_000L) {
-            layoutAskedAt[map] = now
+        if (layoutAsked.mayAsk(map)) {
             work {
                 try {
                     layouts[map] = blueMap.layout(map)
@@ -139,7 +202,7 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
     /** What maps of a dimension with a ceiling show ([MapLayers.View]), remembered from last time until BlueMap is asked again. */
     private val views = ConcurrentHashMap<String, MapLayers.View>()
     private val viewsFile = folder.resolve("map-views.properties")
-    private val viewAskedAt = HashMap<String, Long>()
+    private val viewAsked = AskOnce()
 
     init {
         try {
@@ -161,11 +224,8 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
      * answers.
      */
     fun view(map: String): MapLayers.View? {
-        val now = System.currentTimeMillis()
-        val asked = viewAskedAt[map]
         val known = views[map]
-        if (asked == null || (known == null && now - asked > 60_000L)) {
-            viewAskedAt[map] = now
+        if (viewAsked.mayAsk(map, retry = known == null)) {
             work { askView(map, known) }
         }
         return known
@@ -205,23 +265,49 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         }
     }
 
-    private fun close(restarting: Boolean) {
-        liveTiles.close()
-        MapPrep.forget(resume = restarting)
+    /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
+    fun saveRecords() {
         visits.save()
         voxySyncIndex.save()
         worldMapSyncIndex.save()
         gaps.save()
         unshowable.save()
-        tiles.clear()
-        seaFloor.close()
-        markers.close()
-        workers.shutdownNow()
-        blueMap.close()
-        io.shutdown() // not Now: let the last visit save finish
+    }
+
+    /**
+     * Each step on its own, so one that fails never leaves the rest undone; the threads and the
+     * connection always shut last. Cache work still queued is dropped. Leaving (not [restarting]),
+     * the last saves are waited for a moment: they run on a daemon thread, which the game quitting
+     * would stop part way. Only saves run on [io], so the wait is as long as they take.
+     */
+    private fun close(restarting: Boolean) {
+        try {
+            Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
+            Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
+            Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }
+            Log.guarded("Could not save this server's records") { saveRecords() }
+            Log.guarded("Could not let go of BlueMap's tiles") { tiles.clear() }
+            Log.guarded("Could not stop the sea floor") { seaFloor.close() }
+            Log.guarded("Could not stop BlueMap's markers") { markers.close() }
+        } finally {
+            workers.shutdownNow()
+            cacheWork.shutdownNow()
+            Log.guarded("Could not close the connection to BlueMap") { blueMap.close() }
+            io.shutdown() // not Now: let the last saves finish
+            if (!restarting) {
+                try {
+                    if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) Log.warn("The last saves of {} did not finish in {} s", folder.fileName, SAVE_WAIT_S)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
     }
 
     companion object {
+        /** How long leaving waits for the last saves ([close]). */
+        private const val SAVE_WAIT_S = 2L
+
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
 
@@ -229,21 +315,75 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
         var current: Session? = null
             private set
 
+        /**
+         * After the settings of the server at [address] changed: a season date alone is taken on by
+         * the session as it is, read as the map is drawn; anything a session is built on
+         * ([SettingsCheck.sessionKey]) starts it again, dropping its tiles and pictures.
+         */
+        fun settingsChanged(address: String?) {
+            val session = current
+            val server = Config.serverFor(address)
+            if (session != null && server != null && SettingsCheck.sessionKey(session.server) == SettingsCheck.sessionKey(server)) {
+                session.server = server
+                return
+            }
+            start(address)
+        }
+
         fun start(address: String?) {
             end(restarting = true)
             val server = Config.serverFor(address)
             if (server == null) return
-            current = Session(server, folderFor(server.addresses.first()))
+            val folder = folderFor(server.addresses.first())
+            if (Config.normalise(server.addresses.first()) == MapExposerClient.SINGLE_PLAYER) tellOfOldSinglePlayerFolder(folder)
+            // What a write killed with the game last time left behind ([SafeFiles]), off the client thread.
+            background("SkysMapExposer leftovers") { SafeFiles.clearLeftovers(folder) }
+            current = Session(server, folder)
         }
 
         private val UNSAFE = Regex("[^a-z0-9._-]")
 
-        /** This mod's folder for the server at [address], whether or not it has a BlueMap. */
+        /** What single player kept in `singleplayer` itself, for all worlds, before each had its own folder. */
+        private val OLD_SINGLE_PLAYER = listOf("tiles", "backups", "seafloor", "locks.json")
+
+        @Volatile
+        private var toldOfOldSinglePlayer = false
+
+        /**
+         * This mod's folder for the server at [address], whether or not it has a BlueMap. In single
+         * player, one for each world, `singleplayer/worlds/<the world's folder name>`: every world is
+         * `singleplayer` to the config, but one world's tiles, visits and copies are not another's.
+         * The world's own folder name is kept as it is (any script; only what no system allows in a
+         * name is changed), so two worlds never share one; `worlds` keeps them apart from what
+         * single player saved in `singleplayer` before ([tellOfOldSinglePlayerFolder]).
+         */
         fun folderFor(address: String): Path {
-            val name = Config.normalise(address).replace(UNSAFE, "_")
-                .takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
-            return Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(name)
+            val normalised = Config.normalise(address)
+            val folder = Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(safe(normalised))
+            if (normalised != MapExposerClient.SINGLE_PLAYER) return folder
+            val world = Minecraft.getInstance().singleplayerServer?.getWorldPath(LevelResource.ROOT)?.toAbsolutePath()?.normalize()?.fileName ?: return folder
+            val name = SafeFiles.readableName(world.toString()).takeUnless { it.isBlank() || it == "." || it == ".." } ?: "_"
+            return folder.resolve("worlds").resolve(name)
         }
+
+        /**
+         * Says in the log, once a game, where what single player saved before each world had its own
+         * folder still is: those tiles, visits and copies are left where they were, not moved into
+         * one world's folder (which world they came from is not known), so `/mapexposer backups`
+         * no longer lists those copies; they can still be put back by hand from that folder.
+         */
+        private fun tellOfOldSinglePlayerFolder(worldFolder: Path) {
+            if (toldOfOldSinglePlayer) return
+            val old = worldFolder.parent?.parent ?: return
+            if (OLD_SINGLE_PLAYER.none { Files.exists(old.resolve(it)) }) return
+            toldOfOldSinglePlayer = true
+            Log.info("Single player worlds now each have their own folder under {}. What was saved for single player before (tiles, visits and copies of Xaero's or JourneyMap's files) stays in {} and is no longer used or listed", old.resolve("worlds"), old)
+        }
+
+        /** This mod's folder for where you are, with or without a session ([current]); null outside a world. */
+        fun folderHere(): Path? = current?.folder ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(::folderFor)
+
+        private fun safe(name: String): String = name.replace(UNSAFE, "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
 
         /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
         fun end(restarting: Boolean = false) {
@@ -251,6 +391,34 @@ class Session private constructor(val server: Config.Server, val folder: Path) {
             current = null
             MapPins.forget()
             previous?.close(restarting)
+        }
+    }
+
+    /**
+     * When each map was last asked something of BlueMap, so it is asked once and then, while
+     * unanswered, again at most each [RETRY]. Safe from any thread: only one of two threads asking
+     * at once gets a yes.
+     */
+    private class AskOnce {
+        private val askedAt = ConcurrentHashMap<String, Long>()
+
+        /** Whether to ask about [map] now (never asked, or with [retry] last asked over [RETRY] ago); if so, marks it asked. */
+        fun mayAsk(map: String, retry: Boolean = true): Boolean {
+            val now = System.currentTimeMillis()
+            var yes = false
+            askedAt.compute(map) { _, asked ->
+                if (asked == null || (retry && now - asked > RETRY)) {
+                    yes = true
+                    now
+                } else {
+                    asked
+                }
+            }
+            return yes
+        }
+
+        companion object {
+            const val RETRY = 60_000L
         }
     }
 }
