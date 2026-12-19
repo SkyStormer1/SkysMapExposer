@@ -125,8 +125,10 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
                 since < MIN_GAP_S -> anchor(x, y, z, at, vx, vy, vz, reportedHorizon())
                 // Long after the last known position (the map was closed, or they were out of range
                 // a long time) the way between says little about where they are heading; and a speed
-                // no player runs at is a teleport within range. Either way: there, and still.
-                since > MAX_HEADING_S || sqrt(dx * dx + dy * dy + dz * dz) / since > MAX_SPEED ->
+                // no player runs at is a teleport within range. Either way: there, and still. "Long"
+                // is measured against how often this source reports, so one that is slow every time
+                // (a slow relay or web server) still glides between its reports.
+                since > maxOf(MAX_HEADING_S, reportGap * HEADING_GAPS) || sqrt(dx * dx + dy * dy + dz * dz) / since > MAX_SPEED ->
                     anchor(x, y, z, at, 0.0, 0.0, 0.0, 0.0)
                 else -> anchor(x, y, z, at, dx / since, dy / since, dz / since, reportedHorizon())
             }
@@ -262,6 +264,8 @@ internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val 
          * round a corner, and the head would be pushed on along an average of all that.
          */
         private const val MAX_HEADING_S = 4.0
+        /** A source that reports less often than [MAX_HEADING_S] keeps a heading for this many of its usual gaps. */
+        private const val HEADING_GAPS = 3.0
         private const val MIN_GAP_S = 0.2
         private const val MAX_GAP_S = 10.0
         /** Until learned from the reports, the gap BlueMap's are asked at. */

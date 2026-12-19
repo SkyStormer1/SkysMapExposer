@@ -492,9 +492,9 @@ object TerrainFill {
                 Log.error("Terrain fill failed", e)
             }
         } finally {
-            // Not when stopped: the stop may be the player leaving the world, and nothing should be
-            // told to reload into a world that is already gone.
-            if (!job.cancelled) job.progress.active.forEach { runCatching { it.afterBatch() } }
+            // Stopped too, so the last batch shows: a target reloads only into the level it was made
+            // for ([BobbyTarget.afterBatch]), so leaving the world tells nothing to reload into it.
+            job.progress.active.forEach { runCatching { it.afterBatch() } }
             job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
             builders.shutdownNow()

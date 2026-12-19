@@ -16,10 +16,20 @@ class UndoHistory(private val steps: MutableList<Step> = ArrayList()) {
 
     class Step(val map: String, val what: String, var batch: String, var undone: Boolean = false, var redo: String? = null)
 
-    /** A change to [map] ([what]), whose copy from before is [batch]: the newest to undo. */
-    fun changed(map: String, what: String, batch: String) {
-        steps.removeAll { it.map == map && it.undone }
-        steps.add(Step(map, what, batch))
+    /**
+     * A change to [map] ([what]), whose copy from before is [batch]: the newest to undo. With
+     * [keepRedo] (an undo or redo that stopped part way), what could be redone stays: the change
+     * goes in before it, so it is undone first and redo still finds the step it was redoing.
+     */
+    fun changed(map: String, what: String, batch: String, keepRedo: Boolean = false) {
+        val step = Step(map, what, batch)
+        if (keepRedo) {
+            val firstUndone = steps.indexOfFirst { it.map == map && it.undone }
+            if (firstUndone >= 0) steps.add(firstUndone, step) else steps.add(step)
+        } else {
+            steps.removeAll { it.map == map && it.undone }
+            steps.add(step)
+        }
         while (steps.size > MAX_STEPS) steps.removeAt(0)
     }
 

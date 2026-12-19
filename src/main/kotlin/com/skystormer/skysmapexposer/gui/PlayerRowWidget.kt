@@ -30,9 +30,11 @@ class PlayerRowWidget(
     height: Int,
     private val uuid: UUID,
     private val name: String,
-    private val cells: Cells,
+    /** What the row says; changed in place as the player moves, so the row (and its tooltip) stays. */
+    var cells: Cells,
     private val nameColour: Int,
-    private val columns: IntArray,
+    /** The column widths ([columns]), changed in place with [cells] as the widest text changes. */
+    var columns: IntArray,
     /** On a screen too narrow for one line: the name and distance above, the coordinates and dimension below. */
     private val twoLines: Boolean = false,
 ) : AbstractWidget(x, y, width, height, Component.literal(name)) {

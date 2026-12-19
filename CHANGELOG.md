@@ -28,6 +28,9 @@ One section per version, newest first, written from the commits when the version
 - Xaero downloads copy each region aside on a thread of their own, and a map file is opened off the game thread. Their start no longer stalls a frame: the block colours read from Xaero's textures are worked out a few each tick rather than all at once (the first tick of a download: 17–25 ms before, under 9 ms now).
 - JourneyMap downloads from BlueMap take about half the time (20 regions: 10–12 s before, 5–6 s now): guessing the biomes, which was most of the work, is shared among a few background threads, for Xaero's downloads too. A region JourneyMap has open (the one you stand in) is now changed and backed up off the game thread, which used to stall a frame for about 35 ms; the game thread only hands JourneyMap the finished picture, about 2 ms.
 
+**Single player**
+- Each single-player world keeps its own tiles, visits and copies, in `skysmapexposer/singleplayer/worlds/<world folder>`. Those from before this version stay in `skysmapexposer/singleplayer/`, are no longer used, and `/mapexposer backups` does not list their copies.
+
 **From SkyExit's pull request (live BlueMap updates and more)**
 Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5), which brought everything in this group, reworked here and there to fit this release.
 - BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.

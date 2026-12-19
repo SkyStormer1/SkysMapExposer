@@ -74,4 +74,11 @@ object MapLayers {
             Ui.text("skysmapexposer.layers.inside_not_roof")
         else -> shownLayer to null
     }
+
+    /**
+     * As above, for every map: [view] (which BlueMap's map shows, found by fetching its tiles) is
+     * asked only with a ceiling, as without one the answer is never used.
+     */
+    fun downloadLayer(shownLayer: Int, hasCeiling: Boolean, view: () -> View?): Pair<Int?, String?> =
+        downloadLayer(shownLayer, hasCeiling, if (hasCeiling) view() else null)
 }

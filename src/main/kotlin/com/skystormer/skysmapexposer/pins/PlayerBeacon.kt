@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.pins
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements
@@ -100,7 +101,7 @@ object PlayerBeacon : HudElement {
         val minecraft = Minecraft.getInstance()
         if (minecraft.gui.hud.isHidden) return
         val level = minecraft.level ?: return
-        val dimension = level.dimension().identifier().toString()
+        val dimension = MapExposerClient.dimensionOf(level)
 
         for (ping in PlayerPings.pinsIn(dimension)) {
             beam(graphics, ping)

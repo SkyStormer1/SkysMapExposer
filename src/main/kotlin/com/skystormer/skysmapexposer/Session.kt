@@ -43,12 +43,16 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     @Volatile var server: Config.Server = server
         private set
 
+    /** Saves only, so leaving waits for nothing else ([close]). */
     private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
+
+    /** Tidying and clearing the tile cache and listing map folders: slow, and dropped on leaving. */
+    private val cacheWork: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer cache"))
     private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
 
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
-    val regionAges = RegionAges(io)
+    val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
@@ -78,8 +82,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     }
 
     // Alongside the tiles loading: neither touches what was written in the last minute ([TileCache]).
+    // Not on [io]: walking a big cache takes seconds, and the saves made on leaving must not wait behind it.
     init {
-        io.execute {
+        cacheWork.execute {
             try {
                 val size = TileCache.tidy(folder.resolve("tiles"))
                 Log.info("Tile cache for {}: {}", server.addresses.first(), size)
@@ -102,7 +107,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         MapPrep.cancelAll()
         tiles.clear()
         seaFloor.clear()
-        io.execute {
+        cacheWork.execute {
             val said = try {
                 TileCache.clear(folder.resolve("tiles"))
                 seaFloor.clearDisk()
@@ -233,8 +238,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     /**
      * Each step on its own, so one that fails never leaves the rest undone; the threads and the
-     * connection always shut last. Leaving (not [restarting]), the last saves are waited for a
-     * moment: they run on a daemon thread, which the game quitting would stop part way.
+     * connection always shut last. Cache work still queued is dropped. Leaving (not [restarting]),
+     * the last saves are waited for a moment: they run on a daemon thread, which the game quitting
+     * would stop part way. Only saves run on [io], so the wait is as long as they take.
      */
     private fun close(restarting: Boolean) {
         try {
@@ -246,6 +252,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             Log.guarded("Could not stop BlueMap's markers") { markers.close() }
         } finally {
             workers.shutdownNow()
+            cacheWork.shutdownNow()
             Log.guarded("Could not close the connection to BlueMap") { blueMap.close() }
             io.shutdown() // not Now: let the last saves finish
             if (!restarting) {
@@ -289,6 +296,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             val server = Config.serverFor(address)
             if (server == null) return
             val folder = folderFor(server.addresses.first())
+            if (Config.normalise(server.addresses.first()) == MapExposerClient.SINGLE_PLAYER) tellOfOldSinglePlayerFolder(folder)
             // What a write killed with the game last time left behind ([SafeFiles]), off the client thread.
             background("SkysMapExposer leftovers") { SafeFiles.clearLeftovers(folder) }
             current = Session(server, folder)
@@ -296,17 +304,41 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
         private val UNSAFE = Regex("[^a-z0-9._-]")
 
+        /** What single player kept in `singleplayer` itself, for all worlds, before each had its own folder. */
+        private val OLD_SINGLE_PLAYER = listOf("tiles", "backups", "seafloor", "locks.json")
+
+        @Volatile
+        private var toldOfOldSinglePlayer = false
+
         /**
          * This mod's folder for the server at [address], whether or not it has a BlueMap. In single
-         * player, one for each world (its folder's name under `singleplayer`): every world is
+         * player, one for each world, `singleplayer/worlds/<the world's folder name>`: every world is
          * `singleplayer` to the config, but one world's tiles, visits and copies are not another's.
+         * The world's own folder name is kept as it is (any script; only what no system allows in a
+         * name is changed), so two worlds never share one; `worlds` keeps them apart from what
+         * single player saved in `singleplayer` before ([tellOfOldSinglePlayerFolder]).
          */
         fun folderFor(address: String): Path {
             val normalised = Config.normalise(address)
             val folder = Minecraft.getInstance().gameDirectory.toPath().resolve("skysmapexposer").resolve(safe(normalised))
             if (normalised != MapExposerClient.SINGLE_PLAYER) return folder
             val world = Minecraft.getInstance().singleplayerServer?.getWorldPath(LevelResource.ROOT)?.toAbsolutePath()?.normalize()?.fileName ?: return folder
-            return folder.resolve(safe(world.toString().lowercase()))
+            val name = SafeFiles.readableName(world.toString()).takeUnless { it.isBlank() || it == "." || it == ".." } ?: "_"
+            return folder.resolve("worlds").resolve(name)
+        }
+
+        /**
+         * Says in the log, once a game, where what single player saved before each world had its own
+         * folder still is: those tiles, visits and copies are left where they were, not moved into
+         * one world's folder (which world they came from is not known), so `/mapexposer backups`
+         * no longer lists those copies; they can still be put back by hand from that folder.
+         */
+        private fun tellOfOldSinglePlayerFolder(worldFolder: Path) {
+            if (toldOfOldSinglePlayer) return
+            val old = worldFolder.parent?.parent ?: return
+            if (OLD_SINGLE_PLAYER.none { Files.exists(old.resolve(it)) }) return
+            toldOfOldSinglePlayer = true
+            Log.info("Single player worlds now each have their own folder under {}. What was saved for single player before (tiles, visits and copies of Xaero's or JourneyMap's files) stays in {} and is no longer used or listed", old.resolve("worlds"), old)
         }
 
         /** This mod's folder for where you are, with or without a session ([current]); null outside a world. */

@@ -247,7 +247,7 @@ object PlayerPings {
         val hit = me.pick(KEY_REACH, 1f, false)
         if (hit.type != HitResult.Type.BLOCK) return told("skysmapexposer.chat.nothing_ping_there_look")
         val pos = (hit as BlockHitResult).blockPos
-        return send(me.level().dimension().identifier().toString(), pos.x, pos.z, pos.y)
+        return send(MapExposerClient.dimensionOf(minecraft.level ?: return told("skysmapexposer.common.not_in_world")), pos.x, pos.z, pos.y)
     }
 
     /**
@@ -330,7 +330,7 @@ object PlayerPings {
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level ?: return null
         val player = minecraft.player ?: return null
-        if (level.dimension().identifier().toString() != dimension || !level.chunkSource.hasChunk(x shr 4, z shr 4)) return null
+        if (MapExposerClient.dimensionOf(level) != dimension || !level.chunkSource.hasChunk(x shr 4, z shr 4)) return null
         if (!level.dimensionType().hasCeiling()) return level.getHeightmapPos(Heightmap.Types.WORLD_SURFACE, BlockPos(x, 0, z)).y - 1
         // Down from your eyes (never above the roof) to the first open space, then on down to what it stands on.
         val pos = BlockPos.MutableBlockPos(x, minOf(ROOF - 1, player.blockY + 1), z)

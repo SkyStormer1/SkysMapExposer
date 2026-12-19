@@ -28,8 +28,10 @@ object MapPins {
      */
     fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean {
         val adapter = MapMods.adapter ?: return false
+        val before = goneTo
         goneTo = player
-        return adapter.goTo(dimension, x, z, from)
+        // A Go to that did not happen outlines nobody new: the map did not move to them.
+        return adapter.goTo(dimension, x, z, from).also { if (!it) goneTo = before }
     }
 
     /** Client thread, every tick: the Go to outline is for one look at the map, so it goes once you leave it. */

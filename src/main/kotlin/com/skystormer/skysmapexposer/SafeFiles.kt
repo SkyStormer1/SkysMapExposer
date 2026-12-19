@@ -24,7 +24,9 @@ import java.util.zip.GZIPOutputStream
  * one step, so the file is the old one or the whole new one. Not a promise across a power cut,
  * when the system may not have put the new contents on the disk yet: nothing here waits for that,
  * which would slow every tile written. A temporary file left by a write that was killed is
- * cleared away ([clearLeftovers]).
+ * cleared away ([clearLeftovers]) only where many writes go: in a server's folder (not below it)
+ * when its session starts, in the tile cache as it is tidied, and shared-terrain downloads.
+ * Elsewhere (beside the settings, the menu layout, backups) one that is left stays, harmless.
  */
 object SafeFiles {
 

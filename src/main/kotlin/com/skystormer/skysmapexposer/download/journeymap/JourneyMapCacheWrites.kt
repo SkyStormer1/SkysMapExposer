@@ -166,17 +166,19 @@ internal object JourneyMapCacheWrites {
 
     /**
      * Takes back the chunks an undone job wrote (listed in its [ledger]) from [dimension]'s cache:
-     * each still as written becomes an empty marked one; any explored since is left alone. Off the
-     * client thread; how many were taken back.
+     * each still as written becomes an empty marked one; any explored since is left alone. With
+     * [only], just those regions' chunks (a restore that stopped part way put back no others), and
+     * the rest stay in the ledger for a later restore. Off the client thread; how many were taken back.
      */
-    fun withdraw(dimension: String, ledger: Path): Int {
+    fun withdraw(dimension: String, ledger: Path, only: Set<Pair<Int, Int>>? = null): Int {
         if (!working || !Files.isRegularFile(ledger)) return 0
         val target = Target.of(dimension) ?: return 0
         var taken = 0
         try {
-            val byRegion = Files.readAllLines(ledger).mapNotNull { line ->
+            val listed = Files.readAllLines(ledger).mapNotNull { line ->
                 line.trim().split(' ').takeIf { it.size == 2 }?.let { (x, z) -> x.toIntOrNull()?.let { cx -> z.toIntOrNull()?.let { cz -> cx to cz } } }
             }.toSet().groupBy { (cx, cz) -> Math.floorDiv(cx, 32) to Math.floorDiv(cz, 32) }
+            val (byRegion, left) = listed.entries.partition { only == null || it.key in only }
             val empty = SharedTerrain.SharedChunk()
             for ((region, chunks) in byRegion) {
                 val kinds = target.kinds(region.first, region.second)
@@ -188,7 +190,8 @@ internal object JourneyMapCacheWrites {
                 }
                 JourneyMapOtherMaps.changed(dimension, region.first, region.second)
             }
-            Files.deleteIfExists(ledger)
+            if (left.isEmpty()) Files.deleteIfExists(ledger)
+            else Files.writeString(ledger, left.flatMap { it.value }.joinToString("") { (cx, cz) -> "$cx $cz\n" })
         } catch (e: Throwable) {
             stop(Ui.text("skysmapexposer.jm.taking_back_undone_jobs"), e)
         } finally {

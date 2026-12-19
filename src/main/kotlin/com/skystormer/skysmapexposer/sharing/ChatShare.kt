@@ -12,6 +12,7 @@ import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MAX_MESSAGES
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ANSWER_WAIT
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MARKER
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientPacketListener
 import net.minecraft.network.chat.ChatType
@@ -52,7 +53,10 @@ object ChatShare {
     private const val CLOCK_STOPPED = 100
 
     private val MUTED = Regex("(you are|you're|you have been) (now )?muted([^a-z]|$)", RegexOption.IGNORE_CASE)
-    /** How soon after a private message the server's "unknown command" is taken as its answer. */
+    /**
+     * How soon after a private message the server's "unknown command" is taken as its answer, and
+     * how long after the last message the server's lines are still watched for one ([watch]).
+     */
     private const val WHISPER_ANSWER_TICKS = 40
 
     private val NO_MSG = Regex("unknown (or incomplete )?command", RegexOption.IGNORE_CASE)
@@ -96,6 +100,12 @@ object ChatShare {
 
     /** When the last private message went out, to tell its "unknown command" answer ([watch]). */
     private var lastWhisper = -CLOCK_STOPPED
+    /** When the player last typed a command of their own, whose "unknown command" is theirs, not ours ([watch]). */
+    private var lastOwnCommand = -WHISPER_ANSWER_TICKS * 2
+    /** Whether the last message out was a share's (not a ping's or note's), to word what [watch] says. */
+    private var lastWasShare = false
+    /** True while this sends a command itself, so [lastOwnCommand] only counts the player's. */
+    private var sendingCommand = false
     /** The world's clock at the last message, which follows the server's ticks. */
     private var lastSentTime = Long.MIN_VALUE / 2
 
@@ -175,17 +185,28 @@ object ChatShare {
 
     /**
      * Watches the server's lines while anything is going out (a share, Xaero's lines, pings, trust
-     * notes): muted, or no `/msg` here, and everything queued is dropped, said once. An unknown
-     * command is taken for "no /msg" when the line names it or comes just after a private message
-     * ([WHISPER_ANSWER_TICKS]): servers' wording seldom says which command was unknown.
+     * notes) and for [WHISPER_ANSWER_TICKS] after the last message, because the answer to the last
+     * (or only) one comes after it has left its queue: muted, or no `/msg` here, and everything
+     * queued is dropped, said once. An unknown command is taken for "no /msg" when the line names
+     * it or comes just after a private message, as servers' wording seldom says which command was
+     * unknown; but not when the player typed a command of their own just before, as it is then
+     * likely the answer to their typo.
      */
     private fun watch(text: String) {
-        if (outgoing == null && pings.isEmpty() && notes.isEmpty() && plain.isEmpty()) return
+        val queued = outgoing != null || pings.isNotEmpty() || notes.isNotEmpty() || plain.isNotEmpty()
+        if (!queued && ticks - lastSent > WHISPER_ANSWER_TICKS) return
         if (MARKER in text || Ui.saying) return
+        val theirTypo = ticks - lastOwnCommand <= WHISPER_ANSWER_TICKS
+        val sharing = sending || lastWasShare
         when {
-            MUTED.containsMatchIn(text) -> blocked(Ui.text("skysmapexposer.chat.sharing_stopped_server_muted", text))
-            NO_MSG.containsMatchIn(text) && ("msg" in text.lowercase() || ticks - lastWhisper <= WHISPER_ANSWER_TICKS) ->
-                blocked(Ui.text("skysmapexposer.chat.sharing_stopped_server_has"))
+            MUTED.containsMatchIn(text) -> blocked(
+                if (sharing) Ui.text("skysmapexposer.chat.sharing_stopped_server_muted", text)
+                else Ui.text("skysmapexposer.chat.pings_stopped_server_muted", text)
+            )
+            NO_MSG.containsMatchIn(text) && !theirTypo && ("msg" in text.lowercase() || ticks - lastWhisper <= WHISPER_ANSWER_TICKS) -> blocked(
+                if (sharing) Ui.text("skysmapexposer.chat.sharing_stopped_server_has")
+                else Ui.text("skysmapexposer.chat.pings_stopped_server_has")
+            )
         }
     }
 
@@ -195,6 +216,16 @@ object ChatShare {
         notes.clear()
         plain.clear()
         stop(message)
+    }
+
+    /** Sends [command] as this mod's own, not counted as one the player typed ([lastOwnCommand]). */
+    private fun command(connection: ClientPacketListener, command: String) {
+        sendingCommand = true
+        try {
+            connection.sendCommand(command)
+        } finally {
+            sendingCommand = false
+        }
     }
 
     fun cancel(): Boolean {
@@ -249,7 +280,7 @@ object ChatShare {
     /** Sends [body] to [to] by private message, remembering it so its echo is hidden. */
     private fun whisper(to: String, body: String, connection: ClientPacketListener) {
         inbox.sent(body)
-        connection.sendCommand("msg $to $body")
+        command(connection, "msg $to $body")
         lastWhisper = ticks
         talked()
     }
@@ -260,9 +291,10 @@ object ChatShare {
         val connection = Minecraft.getInstance().player?.connection ?: return
         val (to, line) = plain.removeFirst()
         if (to == null) connection.sendChat(line)
-        else if (others().any { it == to }) connection.sendCommand("msg $to $line").also { lastWhisper = ticks }
+        else if (others().any { it == to }) command(connection, "msg $to $line").also { lastWhisper = ticks }
         else return stop(Ui.text("skysmapexposer.chat.sharing_stopped_left_server", to)).also { plain.clear() }
         talked()
+        lastWasShare = true
         plainSent++
         if (plain.isEmpty()) Ui.tell(if (to != null) Ui.plural("skysmapexposer.chat.shared_with", plainSent, to) else Ui.plural("skysmapexposer.chat.shared_in_chat", plainSent))
     }
@@ -275,6 +307,7 @@ object ChatShare {
         val (to, body) = note?.let { it.to to it.body } ?: pings.removeFirst()
         if (others().none { it == to }) return
         whisper(to, body, connection)
+        lastWasShare = false
         note?.sent?.invoke()
     }
 
@@ -291,6 +324,7 @@ object ChatShare {
                 val body = "$MARKER$ASK${me()}: would like to share map waypoints with you using the mod " +
                     "Sky's Map Exposer. You can ignore this."
                 whisper(out.to, body, connection)
+                lastWasShare = true
                 out.askedAt = now
                 Ui.say(Ui.text("skysmapexposer.chat.checking_that_has_skys", out.to))
             } else if (out.askedAt != 0L && now - out.askedAt > ANSWER_WAIT) {
@@ -308,6 +342,7 @@ object ChatShare {
         if (!mayTalk) return
         val messages = out.messages
         whisper(out.to, messages[out.next++], connection)
+        lastWasShare = true
         if (out.next < messages.size) return Ui.progress(Ui.text("skysmapexposer.chat.sharing_with_message", shown(), out.to, out.next, messages.size))
         stop(Ui.plural("skysmapexposer.chat.shared_with", out.waypoints, out.to) + Ui.plural("skysmapexposer.chat.in_messages", out.next))
     }
@@ -323,7 +358,7 @@ object ChatShare {
     private val inbox = ShareInbox(
         me = ::myName,
         online = { name -> others().firstOrNull { it.equals(name, ignoreCase = true) } },
-        command = { Minecraft.getInstance().player?.connection?.sendCommand(it) },
+        command = { text -> Minecraft.getInstance().player?.connection?.let { command(it, text) } },
         arrived = ::waypointsArrived,
         failed = { e ->
             Log.error("Could not read a batch shared in chat", e)
@@ -336,6 +371,8 @@ object ChatShare {
     )
 
     fun register() {
+        // A command the player typed themselves: an "unknown command" soon after is theirs ([watch]).
+        ClientSendMessageEvents.COMMAND.register { if (!sendingCommand) lastOwnCommand = ticks }
         // Vanilla private messages arrive as player chat, whose sender the game knows.
         ClientReceiveMessageEvents.ALLOW_CHAT.register { _, signed, sender, params, _ ->
             val kind = if (params.chatType().`is`(ChatType.MSG_COMMAND_INCOMING)) ShareInbox.Kind.PRIVATE else ShareInbox.Kind.OTHER

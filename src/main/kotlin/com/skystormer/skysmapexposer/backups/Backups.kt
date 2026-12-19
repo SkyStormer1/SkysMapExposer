@@ -241,6 +241,9 @@ object Backups {
         return Ui.plural("skysmapexposer.edit.copying_regions", regions.size, shown)
     }
 
+    /** [roomFor]'s answer, thrown by [putBack]: a refusal said to you as it is, not a failure. */
+    class NoRoom(why: String) : IOException(why)
+
     /**
      * Why [regions] of folder [from] cannot be copied into [into] — too little room on that drive,
      * by the rule every write of this mod's keeps ([DownloadCheck.noRoom]) — or null if they can.
@@ -412,8 +415,14 @@ object Backups {
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->
-                    Log.error("Could not put the copy '${preview.name}' back", e)
-                    done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName))
+                    if (e is NoRoom) {
+                        // A refusal, not a failure: said as it is, with nothing more for the log.
+                        Log.warn("Did not put the copy '{}' back: {}", preview.name, e.message)
+                        done(null, e.message)
+                    } else {
+                        Log.error("Could not put the copy '${preview.name}' back", e)
+                        done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName))
+                    }
                 }
             }
         }
@@ -448,7 +457,7 @@ object Backups {
         while (Files.exists(root.resolve(before))) before = "${now.format(STAMP)}-$BEFORE_RESTORE$label-${n++}"
         val aside = root.resolve(before)
         val files = preview.regions.map { it.removeSuffix(ABSENT) }
-        roomFor(aside, target.folder, files)?.let { throw IOException(it) }
+        roomFor(aside, target.folder, files)?.let { throw NoRoom(it) }
         try {
             // Its note first, as a whole-map copy's: a copy cut short still says where it goes.
             Files.createDirectories(aside)

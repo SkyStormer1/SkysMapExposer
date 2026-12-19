@@ -179,8 +179,10 @@ object MenuLayout {
 
     /**
      * Reads the layouts, each map's on its own and each entry on its own, so one bad part (a typo
-     * made by hand) loses only itself. If anything was left out, the file is copied aside first
-     * ([SafeFiles.keepAside]); if even that fails, nothing is saved over it this game.
+     * made by hand) loses only itself; a label the editor cannot read loses only that label. If
+     * anything was left out, the file is copied aside ([SafeFiles.keepAside]) and then saved with
+     * only what was read, so the next game finds nothing to leave out and makes no further copy;
+     * if even the copy fails, nothing is saved over it this game.
      */
     private fun load() {
         if (loaded) return
@@ -194,10 +196,23 @@ object MenuLayout {
                     val o = root.getAsJsonObject(map) ?: continue
                     val header = o.getAsJsonObject("header")?.entrySet()?.associate { it.key to it.value.asBoolean }.orEmpty()
                     layouts[map] = Layout(header, entries(o.getAsJsonArray("menu")) { skipped++ }, entries(o.getAsJsonArray("more")) { skipped++ })
-                    root.getAsJsonObject("names")?.getAsJsonObject(map)?.entrySet()?.forEach { names[map]?.put(it.key, it.value.asString) }
                 } catch (e: Exception) {
                     Log.warn("Could not read your right-click menu layout for {} ({}); using the default one", map, e.toString())
                     layouts.remove(map)
+                    skipped++
+                }
+                // Only the editor's labels: one that cannot be read is left out, never the layout.
+                try {
+                    root.getAsJsonObject("names")?.getAsJsonObject(map)?.entrySet()?.forEach {
+                        try {
+                            names[map]?.put(it.key, it.value.asString)
+                        } catch (e: Exception) {
+                            Log.warn("Left out a label of your right-click menu layout it could not read: {}", e.toString())
+                            skipped++
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.warn("Could not read the labels of your right-click menu layout for {}: {}", map, e.toString())
                     skipped++
                 }
             }
@@ -212,7 +227,9 @@ object MenuLayout {
         } catch (e: Exception) {
             Log.error("Could not copy $file aside; your right-click menu layout will not be saved this game", e)
             saveBlocked = true
+            return
         }
+        save()
     }
 
     /** The entries of [array], each read on its own: one that cannot be is left out, and [skipped] told. */

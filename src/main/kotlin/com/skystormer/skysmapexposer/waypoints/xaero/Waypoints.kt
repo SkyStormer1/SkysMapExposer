@@ -27,15 +27,19 @@ object Waypoints {
 
     /**
      * [pin] as an ordinary waypoint in the selected set of [dimension]'s waypoints, wherever you are,
-     * the same as one made by hand ([WaypointRules.savePin]).
+     * the same as one made by hand ([WaypointRules.savePin]). Finding Xaero's world and set is
+     * guarded too ([WaypointRules.attempt]): it is called from Xaero's right-click menu, which a
+     * failure must not reach.
      */
-    fun save(pin: Markers.Pin, dimension: String): String = inWorld(dimension, { it }) { session, world ->
-        val set = world.currentWaypointSet
-            ?: return@inWorld Ui.text("skysmapexposer.xaero.minimap_no_set_for", Ui.dimensionName(dimension) ?: dimension)
-        WaypointRules.savePin(pin, has = { w -> set.waypoints.any { it.x == w.x && it.z == w.z && it.name == w.name } }) { w ->
-            set.add(Waypoint(w.x, w.y, w.z, w.name, w.initials, WaypointColor.values()[w.color]))
-            session.worldManagerIO.saveWorld(world)
-            SupportMods.xaeroMinimap?.requestWaypointsRefresh()
+    fun save(pin: Markers.Pin, dimension: String): String = WaypointRules.attempt(Ui.text("skysmapexposer.waypoint.save", pin.label)) {
+        inWorld(dimension, { it }) { session, world ->
+            val set = world.currentWaypointSet
+                ?: return@inWorld Ui.text("skysmapexposer.xaero.minimap_no_set_for", Ui.dimensionName(dimension) ?: dimension)
+            WaypointRules.savePin(pin, has = { w -> set.waypoints.any { it.x == w.x && it.z == w.z && it.name == w.name } }) { w ->
+                set.add(Waypoint(w.x, w.y, w.z, w.name, w.initials, WaypointColor.values()[w.color]))
+                session.worldManagerIO.saveWorld(world)
+                SupportMods.xaeroMinimap?.requestWaypointsRefresh()
+            }
         }
     }
 

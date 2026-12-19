@@ -122,8 +122,9 @@ internal object JourneyMapEdits {
             ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimension))
         // The day map is the surface; in the Nether only a map of the roof belongs in it. Decided as on
         // Xaero's map, still checking included; only the inside is said JourneyMap's way.
-        val view = session.view(mapId)
-        val (layer, why) = MapLayers.downloadLayer(MapLayers.SURFACE, SeaFloor.hasCeiling(dimension), view)
+        // Which BlueMap's map shows is only asked with a ceiling, as on Xaero's map.
+        val view by lazy { session.view(mapId) }
+        val (layer, why) = MapLayers.downloadLayer(MapLayers.SURFACE, SeaFloor.hasCeiling(dimension)) { view }
         if (layer == null) return if (view == null) why!! else Ui.text("skysmapexposer.edit.bluemaps_map_here_shows")
         val (job, cannot) = begin(RegionJob.Kind.download(), session, dimension, keepInCache = true)
         job ?: return cannot!!
@@ -162,9 +163,11 @@ internal object JourneyMapEdits {
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
         val guesser = BlockGuesser(registries, job.dimensionId, JourneyMapShared::baseColour)
         // Each region's chunks from before the season, until it is handed over; none kept for a region
-        // with no gaps, which is skipped before it gets there.
+        // with no gaps, which is skipped before it gets there. Regions are found one at a time, so the
+        // next region's look drops what a region skipped since (BlueMap had nothing over its gaps) left.
         val olds = HashMap<Pair<Int, Int>, java.util.BitSet>()
         val gapsOf = if (!unexploredOnly) null else { rx: Int, rz: Int ->
+            olds.clear()
             val old = oldChunks(job, age, rx, rz)
             gaps(job.folder, rx, rz, blocks, old).also { if (old != null && !it.isEmpty) olds[rx to rz] = old }
         }
@@ -597,11 +600,12 @@ internal object JourneyMapEdits {
         done.before?.let { before -> return afterHeld(job, edit, before, pixels, done.native, done.changed) }
         // JourneyMap may have opened the region while it was being written, from the file as it was:
         // handed the new picture, or it would save the old one over the file. If it will not take it,
-        // the region is named as kept open, as in [afterHeld]; its copy stays for an undo.
+        // the region is named as written but kept open, as it may yet be saved over; its copy stays
+        // for an undo. The rest is told of the file either way, so it matches what is on the drive.
         val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
-        if (holder != null && !JourneyMapFiles.replaceHeld(holder, pixels)) return job.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
+        if (holder != null && !JourneyMapFiles.replaceHeld(holder, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
+        else job.counted(done.changed)
         JourneyMapFiles.written(job.dimensionId, job.folder, edit.regionX, edit.regionZ, exists = true)
-        job.counted(done.changed)
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
 
@@ -699,5 +703,6 @@ internal object JourneyMapEdits {
     /** How long a region may stay open in JourneyMap before it is skipped, as Xaero's wait for a region to load. */
     private const val WAIT_MS = 60_000L
     private val KEPT_OPEN get() = Ui.text("skysmapexposer.edit.kept_open")
+    private val WRITTEN_KEPT_OPEN get() = Ui.text("skysmapexposer.edit.written_kept_open")
     private const val MAX_CACHE_BEHIND = 3
 }

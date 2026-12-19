@@ -146,8 +146,7 @@ object BlueMapDownload {
         val mapId = session.server.markersFor(dimensionId)
             ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimensionId))
         // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
-        val ceiling = SeaFloor.hasCeiling(dimensionId)
-        val (into, note) = MapLayers.downloadLayer(shown.layer, ceiling, if (ceiling) XaeroWriter.viewOf(mapId) else null)
+        val (into, note) = MapLayers.downloadLayer(shown.layer, SeaFloor.hasCeiling(dimensionId)) { XaeroWriter.viewOf(mapId) }
         val layer = into ?: return note!!
         val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(shown.base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
         // Each download backs up into a folder of its own, so it can be put back in one go.
@@ -245,14 +244,18 @@ object BlueMapDownload {
 
     /**
      * Stopped by an error, as JourneyMap's are ([RegionJob.stopOnError]), and ended at once: Xaero's
-     * internals may be what failed, so nothing more is written or waited for. A region loaded and not
-     * yet written into is let go of; one written into part way stays marked, so Xaero saves what went in.
+     * internals may be what failed, so nothing more is written or waited for. A region asked of Xaero
+     * and not yet written into, loaded or still loading, is let go of; one written into part way
+     * stays marked, so Xaero saves what went in.
      */
     private fun crashed(job: Job, why: String) {
-        val unwritten = job.active?.takeIf { it.pixels == null }?.region
+        val unwritten = job.active?.takeIf { it.pixels == null }
         job.stopOnError(why)
         end(job)
-        unwritten?.let(XaeroWriter::release)
+        if (unwritten != null) {
+            unwritten.region?.let(XaeroWriter::release)
+                ?: release(WorldMapSession.getCurrentSession()?.mapProcessor, job, unwritten.pending.regionX, unwritten.pending.regionZ)
+        }
     }
 
     private fun tick(job: Job) {
@@ -438,13 +441,15 @@ object BlueMapDownload {
     }
 
     private fun end(job: Job) {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         // The job stays for its status line; regions it never got to (a cancelled job's, read
         // ahead from a file) would otherwise stay in memory with it until the next one.
         job.ready.clear()
+        // Those Xaero was slow to load were asked of it already: let go of, as after a second wait.
+        job.later.forEach { release(processor, job, it.pending.regionX, it.pending.regionZ) }
         job.later.clear()
         job.active = null
         job.probes.clear()
-        val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         job.probing.forEach { letGo(processor, job, it) }
         job.probing.clear()
         val t = job.tally

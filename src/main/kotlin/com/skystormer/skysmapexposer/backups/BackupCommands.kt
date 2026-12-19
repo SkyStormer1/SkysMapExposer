@@ -197,11 +197,11 @@ object BackupCommands {
      * A job ([what]) changed the map with region files ending [extension], its copy of before being
      * batch [batch]: the newest change for `undo` ([UndoHistory]).
      */
-    fun changed(extension: String, what: String, batch: String) {
+    fun changed(extension: String, what: String, batch: String, keepRedo: Boolean = false) {
         val root = backupRoot() ?: return
         val history = history(root)
         // With its time, so two of the same kind can be told apart.
-        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch)
+        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo)
         save(root, history)
     }
 
@@ -252,8 +252,9 @@ object BackupCommands {
                 return@restore
             }
             if (restored.failed != null) {
-                // Not undone or redone after all: what it did put back is a change of its own, undone first.
-                changed(adapter.regionExtension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", step.what), restored.before)
+                // Not undone or redone after all: what it did put back is a change of its own, undone
+                // first; what could be redone, this step included, still can be.
+                changed(adapter.regionExtension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", step.what), restored.before, keepRedo = true)
                 return@restore stoppedPartWay(context, restored, note)
             }
             if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)

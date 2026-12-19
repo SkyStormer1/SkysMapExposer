@@ -18,14 +18,16 @@ object MapShapes {
 
     /**
      * Opens Map Shapes' add window for a shape on [pin]'s block of [dimension], named after it. An
-     * older Map Shapes without that window is expected, so it is only noted in the log; anything
-     * else going wrong is logged in full.
+     * older Map Shapes without that window (or one that fails to load) is expected, so it is only
+     * noted in the log; anything going wrong in the window itself is logged in full.
      */
     fun addOn(pin: Markers.Pin, dimension: String) {
         val method = try {
             Class.forName("com.skystormer.skysmapshapes.ShapesApi")
                 .getMethod("openNewShape", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
-        } catch (e: ReflectiveOperationException) {
+        } catch (e: Throwable) {
+            // Not only a missing method: a Map Shapes that fails to load (a LinkageError) must also
+            // end in a chat line here, not in an error from inside the map's menu code.
             Log.warn("Sky's Map Shapes has no add window to open for {}: {}", pin.label, e.toString())
             Ui.tell(Ui.text("skysmapexposer.pin.this_needs_newer_skys"))
             return

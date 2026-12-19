@@ -445,13 +445,14 @@ object Config {
             ?: emptyMap(),
     )
 
-    /** Player lists by server, as [trusted] and [pingTo] are saved. */
+    /** A list of names, as [fillOff] and [setupDeclined] are saved. */
     private fun readNames(element: JsonElement, into: MutableSet<String>) {
         val names = element.asJsonArray.map { it.asString }
         into.clear()
         into.addAll(names)
     }
 
+    /** Player lists by server, as [trusted] and [pingTo] are saved. */
     private fun readPlayers(element: JsonElement, into: MutableMap<String, MutableSet<UUID>>) {
         val read = element.asJsonObject.entrySet().associate { (server, players) ->
             server to players.asJsonArray.mapTo(LinkedHashSet()) { UUID.fromString(it.asString) }
