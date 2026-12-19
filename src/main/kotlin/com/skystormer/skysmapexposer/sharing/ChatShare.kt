@@ -52,6 +52,9 @@ object ChatShare {
     private const val CLOCK_STOPPED = 100
 
     private val MUTED = Regex("(you are|you're|you have been) (now )?muted([^a-z]|$)", RegexOption.IGNORE_CASE)
+    /** How soon after a private message the server's "unknown command" is taken as its answer. */
+    private const val WHISPER_ANSWER_TICKS = 40
+
     private val NO_MSG = Regex("unknown (or incomplete )?command", RegexOption.IGNORE_CASE)
     private const val KEEP_RECEIVED = 5
     /** Most waypoints sent as Xaero's lines, a chat line each. */
@@ -89,6 +92,9 @@ object ChatShare {
 
     private var ticks = 0
     private var lastSent = -CLOCK_STOPPED
+
+    /** When the last private message went out, to tell its "unknown command" answer ([watch]). */
+    private var lastWhisper = -CLOCK_STOPPED
     /** The world's clock at the last message, which follows the server's ticks. */
     private var lastSentTime = Long.MIN_VALUE / 2
 
@@ -158,13 +164,28 @@ object ChatShare {
     }
 
     /** Watches the server's own messages while sharing: being muted or the server having no /msg stops it. */
+    /**
+     * Watches the server's lines while anything is going out (a share, Xaero's lines, pings, trust
+     * notes): muted, or no `/msg` here, and everything queued is dropped, said once. An unknown
+     * command is taken for "no /msg" when the line names it or comes just after a private message
+     * ([WHISPER_ANSWER_TICKS]): servers' wording seldom says which command was unknown.
+     */
     private fun watch(text: String) {
-        if (outgoing == null && pings.isEmpty()) return
+        if (outgoing == null && pings.isEmpty() && notes.isEmpty() && plain.isEmpty()) return
         if (MARKER in text || Ui.saying) return
         when {
-            MUTED.containsMatchIn(text) -> stop(Ui.text("skysmapexposer.chat.sharing_stopped_server_muted", text))
-            NO_MSG.containsMatchIn(text) && "msg" in text.lowercase() -> stop(Ui.text("skysmapexposer.chat.sharing_stopped_server_has"))
+            MUTED.containsMatchIn(text) -> blocked(Ui.text("skysmapexposer.chat.sharing_stopped_server_muted", text))
+            NO_MSG.containsMatchIn(text) && ("msg" in text.lowercase() || ticks - lastWhisper <= WHISPER_ANSWER_TICKS) ->
+                blocked(Ui.text("skysmapexposer.chat.sharing_stopped_server_has"))
         }
+    }
+
+    /** Nothing can be sent here (muted, no `/msg`): everything queued is dropped, and [message] said. */
+    private fun blocked(message: String) {
+        pings.clear()
+        notes.clear()
+        plain.clear()
+        stop(message)
     }
 
     fun cancel(): Boolean {
@@ -196,9 +217,9 @@ object ChatShare {
         inbox.tick()
     }
 
+    /** The share going out ends, with [message]; pings and notes waiting for others still go. */
     private fun stop(message: String) {
         outgoing = null
-        pings.clear()
         Ui.tell(message)
         Log.info("Sharing: {}", message)
     }
@@ -220,6 +241,7 @@ object ChatShare {
     private fun whisper(to: String, body: String, connection: ClientPacketListener) {
         inbox.sent(body)
         connection.sendCommand("msg $to $body")
+        lastWhisper = ticks
         talked()
     }
 
@@ -229,7 +251,7 @@ object ChatShare {
         val connection = Minecraft.getInstance().player?.connection ?: return
         val (to, line) = plain.removeFirst()
         if (to == null) connection.sendChat(line)
-        else if (others().any { it == to }) connection.sendCommand("msg $to $line")
+        else if (others().any { it == to }) connection.sendCommand("msg $to $line").also { lastWhisper = ticks }
         else return stop(Ui.text("skysmapexposer.chat.sharing_stopped_left_server", to)).also { plain.clear() }
         talked()
         plainSent++
