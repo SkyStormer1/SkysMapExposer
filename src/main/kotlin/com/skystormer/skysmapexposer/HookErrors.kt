@@ -39,7 +39,7 @@ object HookErrors {
     fun failed(feature: String, e: Throwable) {
         if (!off.add(feature)) return
         Log.error("The $feature hit an error and is off until you rejoin", e)
-        Ui.tell(
+        Ui.notice(
             Component.translatable("skysmapexposer.chat.hook_error", label(feature))
         )
     }

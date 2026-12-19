@@ -217,7 +217,7 @@ object PlayerPings {
 
     /** Pings block ([x], [z]) of [dimension]; [y] is a guess from what is loaded unless given. Returns what to tell the player. */
     fun send(dimension: String, x: Int, z: Int, y: Int): Reply {
-        val me = Minecraft.getInstance().player ?: return told("skysmapexposer.chat.not_in_world")
+        val me = Minecraft.getInstance().player ?: return told("skysmapexposer.common.not_in_world")
         val to = recipients()
         if (to.isEmpty()) {
             val waiting = pickedNotTrustingMe()
@@ -237,7 +237,7 @@ object PlayerPings {
      */
     fun sendLookedAt(byKey: Boolean = true): Reply? {
         val minecraft = Minecraft.getInstance()
-        val me = minecraft.player ?: return told("skysmapexposer.chat.not_in_world")
+        val me = minecraft.player ?: return told("skysmapexposer.common.not_in_world")
         if (byKey && Config.pingDoublePressNear && pickableInReach(minecraft, me)) {
             val now = Util.getMillis()
             val second = now - lastNearPress <= DOUBLE_PRESS_MILLIS

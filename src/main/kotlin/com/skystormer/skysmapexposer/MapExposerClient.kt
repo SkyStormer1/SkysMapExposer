@@ -27,7 +27,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
-import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 
 object MapExposerClient : ClientModInitializer {
@@ -78,7 +77,7 @@ object MapExposerClient : ClientModInitializer {
         val pacer = FramePacer.game
         val mb = 1024 * 1024
         val notes = listOfNotNull(
-            Ui.text("skysmapexposer.chat.drawn_step_coarser_fit", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
+            Ui.plural("skysmapexposer.chat.drawn_steps_coarser", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
             Ui.text("skysmapexposer.chat.budget_halved_java_memory").takeIf { pacer.heapLow },
             Ui.text("skysmapexposer.chat.map_preparing_waits_game").takeIf { pacer.slow },
         )
@@ -180,11 +179,11 @@ object MapExposerClient : ClientModInitializer {
             if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
         }
         client.player?.let { player ->
-            Config.takeLoadProblem()?.let { Ui.tell(Component.literal("§e$it")) }
+            Config.takeLoadProblem()?.let { Ui.notice("§e$it") }
             UpdateChecker.notifyPlayer(player)
             if (!noMapSaid && !MapMods.any) {
                 noMapSaid = true
-                Ui.tell(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
+                Ui.notice("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
             }
         }
         MapMods.adapter?.tick(client, Session.current)

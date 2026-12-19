@@ -103,7 +103,7 @@ object DownloadOffer {
                 Ui.reply(it, if (asking != null) Ui.text("skysmapexposer.download.not_downloading") else Ui.text("skysmapexposer.download.nothing_asked"))
             }))
             .then(ClientCommands.literal("cancel").executes {
-                Ui.reply(it, if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.chat.stopping_after_region_on") else Ui.text("skysmapexposer.chat.nothing_being_written_into"))
+                Ui.reply(it, if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.common.stopping_after_region") else Ui.text("skysmapexposer.chat.nothing_being_written_into"))
             })
     }
 

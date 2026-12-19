@@ -217,7 +217,7 @@ object SettingsScreen {
                         Component.translatable("skysmapexposer.settings.percent", it)
                     },
                     slider("skysmapexposer.settings.ping_flashes", "skysmapexposer.settings.ping_flashes_tip", "pingFlashes", 1, 20, Requirement.isTrue(pings)) {
-                        Component.translatable("skysmapexposer.settings.seconds", "%.1f".format(it * PlayerPings.FLASH_MILLIS / 1000.0))
+                        Component.translatable("skysmapexposer.settings.seconds", Ui.number(it * PlayerPings.FLASH_MILLIS / 1000.0))
                     },
                     toggle("skysmapexposer.settings.ping_key_double_press", "skysmapexposer.settings.while_block_creature_litematica", "pingDoublePressNear", pings),
                 ),
@@ -257,7 +257,7 @@ object SettingsScreen {
                         val status = RegionJob.busyStatus()
                         when (DownloadPress.of(RegionJob.downloading, status)) {
                             DownloadPress.STOP -> serversNote =
-                                if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.settings.stopping_download_after_region") else status.orEmpty()
+                                if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.common.stopping_after_region") else status.orEmpty()
                             DownloadPress.SAY_WHAT_HOLDS_THE_MAP -> serversNote = status.orEmpty()
                             DownloadPress.OFFER -> saveAndOfferDownload()
                         }
@@ -499,7 +499,7 @@ object SettingsScreen {
                     TileCache.megabytes(it * MB)
                 },
             )
-            tab.addEntry(StatusEntry({ Session.current?.let { MapExposerClient.textureMemory(it) } ?: Ui.text("skysmapexposer.settings.texture_memory_not_on") }))
+            tab.addEntry(StatusEntry({ Session.current?.let { MapExposerClient.textureMemory(it) } ?: Ui.text("skysmapexposer.common.no_bluemap") }))
             tab.addEntry(
                 choice("skysmapexposer.settings.tile_cache_cap", "skysmapexposer.settings.tile_cache_cap_tip", "tileCacheMb", CACHE_CHOICES) {
                     if (it == 0) Ui.text("skysmapexposer.settings.no_limit") else TileCache.megabytes(it * MB)
@@ -522,7 +522,7 @@ object SettingsScreen {
         }
 
         private fun prepareLine(): String = MapPrep.status() ?: prepareSaid.ifEmpty {
-            Ui.text(if (Session.current == null) "skysmapexposer.settings.not_on_server_with" else "skysmapexposer.settings.not_preparing_map_now")
+            Ui.text(if (Session.current == null) "skysmapexposer.common.no_bluemap" else "skysmapexposer.settings.not_preparing_map_now")
         }
 
         /** "Every 3 days" for 72 hours; "Off" for 0. */
@@ -612,7 +612,7 @@ object SettingsScreen {
                 when {
                     installed.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_from_bluemap")
                     chosen.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_switch_on_mods")
-                    else -> Ui.plural("skysmapexposer.settings.fill_with", chosen.size, chosen.joinToString(Ui.text("skysmapexposer.settings.and")))
+                    else -> Ui.plural("skysmapexposer.settings.fill_with", chosen.size, chosen.joinToString(Ui.text("skysmapexposer.common.and")))
                 }
             })
             for (mod in installed) {
@@ -639,7 +639,7 @@ object SettingsScreen {
                         if (TerrainFill.running) null
                         else TerrainFill.knownProblem() ?: Ui.text(
                             "skysmapexposer.settings.rebuilds_chunks_around_you",
-                            chosenFill().joinToString(Ui.text("skysmapexposer.settings.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
+                            chosenFill().joinToString(Ui.text("skysmapexposer.common.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
                         )
                     },
                     active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem() == null && !checkingFill) },

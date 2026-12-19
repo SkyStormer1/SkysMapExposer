@@ -260,7 +260,7 @@ object JourneyMapAdapter : MapAdapter {
         api?.let { JourneyMapWaypoints.counterpart(it, x, z, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
 
     override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer =
-        (dimension ?: shownDimension())?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.edit.not_in_world"))
+        (dimension ?: shownDimension())?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.common.not_in_world"))
     /** How long after joining before leftover temporary waypoints are looked for: a server sends its waypoints a moment after you join. */
     private const val TIDY_DELAY_MS = 5_000L
 

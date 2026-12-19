@@ -66,7 +66,7 @@ object MapBorder {
                 Ui.text("skysmapexposer.border.nothing_inside_bluemap_border", name, byHand),
             ) to null
         }
-        val level = Minecraft.getInstance().level ?: return null to Ui.text("skysmapexposer.core.not_in_world")
+        val level = Minecraft.getInstance().level ?: return null to Ui.text("skysmapexposer.common.not_in_world")
         if (level.dimension().identifier().toString() != dimensionId) {
             return null to Ui.text("skysmapexposer.border.no_border_known", name, name, byHand)
         }

@@ -74,7 +74,7 @@ internal object UpdateChecker {
         val link = Component.translatable("skysmapexposer.chat.open_github_release").withStyle { style ->
             style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(ClickEvent.OpenUrl(page))
         }
-        Ui.tell(Component.translatable("skysmapexposer.chat.update_available", update.version, link))
+        Ui.notice(Component.translatable("skysmapexposer.chat.update_available", update.version, link))
     }
 
     /** [newerRelease]'s version alone. */

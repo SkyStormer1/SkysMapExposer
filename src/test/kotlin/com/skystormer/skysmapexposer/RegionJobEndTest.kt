@@ -23,7 +23,7 @@ class RegionJobEndTest {
     @Test
     fun `a download that changed something counts chunks and regions`() {
         assertEquals(
-            "Download from BlueMap: done in 4.2s. 1234 chunks in 3 regions (200 new, 1034 updated)",
+            "Download from BlueMap: done in 4.2s. 1,234 chunks in 3 regions (200 new, 1034 updated)",
             end(ChunkCount(new = 200, updated = 1034), 3),
         )
         assertEquals("Download from BlueMap: done in 4.2s. 1 chunk in 1 region (1 new, 0 updated)", end(ChunkCount(new = 1), 1))
@@ -111,6 +111,6 @@ class RegionJobEndTest {
     fun `a terrain file region that cannot be read is named the same on both maps`() {
         val skipped = SkippedRegions()
         skipped.add(2, -1, SkippedRegions.UNREADABLE)
-        assertEquals("1 region skipped: 2,-1 at 1024, -512 (couldn't read it from the file)", skipped.summary())
+        assertEquals("1 region skipped: 2,-1 at 1024, -512 (could not read it from the file)", skipped.summary())
     }
 }

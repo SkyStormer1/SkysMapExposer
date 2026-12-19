@@ -146,8 +146,8 @@ object SharedTerrain {
      * chunks were left out, anything else to say ([extra]), and a button that opens the folder.
      */
     fun savedMessage(chunks: Int, file: Path, size: Long, oldLeftOut: Int, extra: String = ""): Component {
-        val note = extra + if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.chunks_from_before_season", oldLeftOut) else ""
-        return Component.translatable("skysmapexposer.shared.saved_terrain", chunks, file.fileName, SharedTerrain.size(size), note)
+        val note = extra + if (oldLeftOut > 0) Ui.plural("skysmapexposer.shared.chunks_from_before_season", oldLeftOut) else ""
+        return Component.literal(Ui.plural("skysmapexposer.shared.saved_terrain", chunks, file.fileName, SharedTerrain.size(size), note))
             .append(Component.translatable("skysmapexposer.shared.open_folder").withStyle { style ->
                 style.withColor(ChatFormatting.GREEN)
                     .withClickEvent(ClickEvent.OpenFile(folder))
@@ -298,13 +298,13 @@ object SharedTerrain {
      * [notLoaded] regions Xaero did not load were all there was; else that nothing there is mapped.
      */
     fun nothingSaved(oldLeftOut: Int, notLoaded: Int): String = when {
-        oldLeftOut > 0 -> Ui.text("skysmapexposer.shared.nothing_your_map_there", oldLeftOut) + notLoadedNote(notLoaded)
-        notLoaded > 0 -> Ui.text("skysmapexposer.edit.nothing_saved_not_loaded", notLoaded)
+        oldLeftOut > 0 -> Ui.plural("skysmapexposer.shared.nothing_your_map_there", oldLeftOut) + notLoadedNote(notLoaded)
+        notLoaded > 0 -> Ui.plural("skysmapexposer.edit.nothing_saved_not_loaded", notLoaded)
         else -> Ui.text("skysmapexposer.edit.nothing_your_map_there")
     }
 
     /** The note on a save's line for [notLoaded] regions Xaero did not load, which were left out; none for none. */
-    fun notLoadedNote(notLoaded: Int): String = if (notLoaded > 0) Ui.text("skysmapexposer.edit.regions_xaero_did_not", notLoaded) else ""
+    fun notLoadedNote(notLoaded: Int): String = if (notLoaded > 0) Ui.plural("skysmapexposer.edit.regions_xaero_did_not", notLoaded) else ""
 
     /** Starts a terrain file: everything before the regions. */
     fun startFile(out: DataOutputStream, from: String, dimensionId: String, layer: Int, area: ShareFormat.Area) {
@@ -443,8 +443,8 @@ object SharedTerrain {
         val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
-        val line = Component.translatable("skysmapexposer.shared.someones_terrain", file.from, file.chunks, name, layer, file.area.x, file.area.z)
-        if (file.cutShort) line.append(Component.translatable("skysmapexposer.shared.cut_short_kept", file.entries.size))
+        val line = Component.literal(Ui.plural("skysmapexposer.shared.someones_terrain", file.chunks, file.from, name, layer, file.area.x, file.area.z))
+        if (file.cutShort) line.append(Component.literal(Ui.plural("skysmapexposer.shared.cut_short_kept", file.entries.size)))
         Ui.tell(
             line
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))

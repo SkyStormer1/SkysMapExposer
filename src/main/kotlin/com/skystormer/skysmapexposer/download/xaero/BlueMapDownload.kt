@@ -139,7 +139,7 @@ object BlueMapDownload {
     fun start(area: BlockArea?, unexploredOnly: Boolean, dimension: String?): String {
         RegionJob.busy()?.let { return it }
         if (Minecraft.getInstance().hasSingleplayerServer()) return SINGLE_PLAYER
-        val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
+        val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
         val (shown, why) = XaeroWriter.shown(dimension)
         shown ?: return why!!
         val dimensionId = shown.dimensionId
@@ -283,7 +283,7 @@ object BlueMapDownload {
         val finished = job.found && job.ready.isEmpty() && job.later.isEmpty() && job.active == null
         job.waitingFor = when {
             finished || (job.cancelled && job.active == null) ->
-                if (job.saving.isEmpty()) return end(job) else Ui.text("skysmapexposer.download.waiting_for_xaero_save", job.title, job.saving.size)
+                if (job.saving.isEmpty()) return end(job) else Ui.plural("skysmapexposer.download.waiting_for_xaero_save", job.saving.size, job.title)
             job.active?.backedUp == false -> Ui.text("skysmapexposer.download.having_xaero_save_region", job.title, job.done.get() + 1, job.total)
             else -> null
         }

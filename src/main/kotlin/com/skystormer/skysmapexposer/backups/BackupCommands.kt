@@ -42,7 +42,7 @@ object BackupCommands {
     fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             .then(ClientCommands.literal("backup").executes { context ->
-                val adapter = MapMods.adapter ?: return@executes Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
+                val adapter = MapMods.adapter ?: return@executes Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
                 // Not while anything is being written into the map, the same check on every map.
                 val now = RegionJob.busy() ?: adapter.backUpWholeMap()
                 if (now.isNotEmpty()) Ui.reply(context, now) else 1
@@ -75,8 +75,8 @@ object BackupCommands {
      */
     fun otherMap(preview: Preview, extension: String): String? {
         if (preview.regions.all { it.removeSuffix(ABSENT).endsWith(extension) }) return null
-        val (copyOf, mod) = if (extension == ".zip") Ui.text("skysmapexposer.backup.journeymaps") to Ui.text("skysmapexposer.screen.journeymap") else Ui.text("skysmapexposer.backup.xaeros") to Ui.text("skysmapexposer.screen.xaeros_world_map")
-        return Ui.text("skysmapexposer.backup.that_copy_map_put", copyOf, mod)
+        // The copy is of the other map: JourneyMap's beside Xaero's `.zip`, and the other way round.
+        return Ui.text("skysmapexposer.backup.that_copy_map_put", Ui.text(if (extension == ".zip") "skysmapexposer.screen.journeymap" else "skysmapexposer.screen.xaeros_world_map"))
     }
 
     /**
@@ -106,14 +106,14 @@ object BackupCommands {
      * that does not say where it came from.
      */
     private fun restore(context: CommandContext<FabricClientCommandSource>, name: String?, plain: Boolean, confirmed: Boolean): Int {
-        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
+        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
         if (name == null) {
             context.source.sendError(Component.translatable("skysmapexposer.backup.there_are_no_copies"))
             return 0
         }
         val root = backupRoot()
         if (root == null) {
-            context.source.sendError(Component.translatable("skysmapexposer.backup.this_server_has_no"))
+            context.source.sendError(Component.translatable("skysmapexposer.common.no_copies_folder"))
             return 0
         }
         val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
@@ -148,7 +148,7 @@ object BackupCommands {
             changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), restored.before)
             if (restored.failed != null) return@restore stoppedPartWay(context, restored, note)
             context.source.sendFeedback(
-                Component.translatable("skysmapexposer.backup.put_back_regions", restored.regions.size, where, name)
+                Component.literal(Ui.plural("skysmapexposer.backup.put_back_regions", restored.regions.size, where, name))
                     .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_button"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map")))
             )
             note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
@@ -167,7 +167,7 @@ object BackupCommands {
      */
     private fun stoppedPartWay(context: CommandContext<FabricClientCommandSource>, restored: Backups.Restored, note: String?) {
         context.source.sendError(
-            Component.literal(Ui.text("skysmapexposer.backup.stopped_part_way", restored.regions.size, restored.of, restored.failed))
+            Component.literal(Ui.plural("skysmapexposer.backup.stopped_part_way", restored.of, restored.regions.size, restored.failed))
                 .append(ChatButton.of(Ui.text("skysmapexposer.backup.undo_button"), "/mapexposer undo", Ui.text("skysmapexposer.backup.puts_back_your_map"))),
         )
         note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
@@ -210,18 +210,18 @@ object BackupCommands {
      * one undone ([UndoHistory.toRedo]): what it would do, with a button; [confirmed], does it.
      */
     private fun undo(context: CommandContext<FabricClientCommandSource>, redo: Boolean, confirmed: Boolean): Int {
-        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.no_map_mod"))
-        val root = backupRoot() ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.this_server_has_no"))
+        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
+        val root = backupRoot() ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_copies_folder"))
         val history = history(root)
         val word = if (redo) "redo" else "undo"
-        val step = (if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension))
-            ?: return Ui.reply(context, if (redo) Ui.text("skysmapexposer.backup.nothing_redo") else Ui.text("skysmapexposer.backup.nothing_undo_mapexposer_backups"))
-        val name = (if (redo) step.redo else step.batch) ?: return Ui.reply(context, Ui.text("skysmapexposer.backup.nothing", word))
+        val nothing = Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups")
+        val step = (if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension)) ?: return Ui.reply(context, nothing)
+        val name = (if (redo) step.redo else step.batch) ?: return Ui.reply(context, nothing)
         // Its copy deleted by hand: left out, so the changes before it can still be undone.
         if (!hasCopies(root.resolve(name))) {
             history.drop(step)
             save(root, history)
-            context.source.sendError(Component.translatable("skysmapexposer.backup.copy_with_gone_so", word, step.what, word))
+            context.source.sendError(Component.translatable("skysmapexposer.backup.copy_with_gone_so", word, step.what))
             return 0
         }
         val (preview, why) = preview(root, name, false, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
@@ -253,7 +253,7 @@ object BackupCommands {
             }
             if (restored.failed != null) {
                 // Not undone or redone after all: what it did put back is a change of its own, undone first.
-                changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_unfinished", word, step.what), restored.before)
+                changed(adapter.regionExtension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", step.what), restored.before)
                 return@restore stoppedPartWay(context, restored, note)
             }
             if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)

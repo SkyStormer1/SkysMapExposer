@@ -39,7 +39,7 @@ internal object JourneyMapTerrainSave {
     fun save(dimension: String, wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainSave.save(confirmed) { plan(dimension, wanted) }
 
     private fun plan(dimension: String, wanted: ShareFormat.Area?): Pair<TerrainSave.Plan?, String?> {
-        val registries = Minecraft.getInstance().level?.registryAccess() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
+        val registries = Minecraft.getInstance().level?.registryAccess() ?: return null to Ui.text("skysmapexposer.common.not_in_world")
         val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val regions = SharedTerrain.regionsIn(wanted, SharedTerrain.regionFiles(folder, JourneyMapChunkCache.FILE_NAME))
         val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")

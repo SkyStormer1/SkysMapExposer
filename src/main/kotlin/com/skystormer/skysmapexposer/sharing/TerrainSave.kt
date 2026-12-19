@@ -52,7 +52,7 @@ class TerrainSave private constructor(private val regions: Int, private val file
         }
         if (size < 0) return tell(SharedTerrain.nothingSaved(oldLeftOut, notLoaded))
         Log.info("Saved the terrain of {} chunks ({} bytes, {} old-season chunks left out) to {}", chunks, size, oldLeftOut, file)
-        notice(Ui.text("skysmapexposer.edit.saved_terrain_chunks", chunks, file.fileName, SharedTerrain.size(size)))
+        notice(Ui.plural("skysmapexposer.edit.saved_terrain_chunks", chunks, file.fileName, SharedTerrain.size(size)))
         Ui.tell(SharedTerrain.savedMessage(chunks, file, size, oldLeftOut, SharedTerrain.notLoadedNote(notLoaded)))
     }
 

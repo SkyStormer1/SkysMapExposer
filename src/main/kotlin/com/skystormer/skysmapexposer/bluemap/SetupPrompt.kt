@@ -47,7 +47,7 @@ object SetupPrompt {
         if (key in Config.setupDeclined || !told.add(key)) return
         val thisVisit = Visit(address)
         visit = thisVisit
-        Ui.tell(
+        Ui.notice(
             Component.translatable("skysmapexposer.chat.setup_prompt", address)
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.find_bluemap"), "/mapexposer setup find ${thisVisit.token}", Ui.text("skysmapexposer.chat.find_bluemap_tip", address)))
                 .append(Component.literal(" "))
@@ -116,7 +116,7 @@ object SetupPrompt {
     }
 
     private fun offer(visit: Visit, found: BlueMapDiscovery.Found) {
-        Ui.tell(
+        Ui.notice(
             Component.translatable(
                 if (visit.listsYou == false) "skysmapexposer.chat.bluemap_found_unconfirmed" else "skysmapexposer.chat.bluemap_found",
                 found.url.toString(),
@@ -128,7 +128,7 @@ object SetupPrompt {
     }
 
     private fun notFound(visit: Visit) {
-        Ui.tell(
+        Ui.notice(
             Component.translatable("skysmapexposer.chat.no_bluemap_found", visit.address)
                 .append(setUpButton(visit.address))
                 .append(Component.literal(" "))

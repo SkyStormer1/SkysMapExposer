@@ -119,7 +119,7 @@ object ChatShare {
      */
     fun shareWaypoints(to: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>): String {
         if (sending) return busy()
-        val name = others().firstOrNull { it.equals(to, ignoreCase = true) } ?: return Ui.text("skysmapexposer.chat.not_on_server", to)
+        val name = others().firstOrNull { it.equals(to, ignoreCase = true) } ?: return Ui.text("skysmapexposer.common.not_on_server", to)
         if (waypoints.isEmpty()) return Ui.text("skysmapexposer.chat.no_waypoints_picked")
         if (waypoints.size > ShareFormat.MAX_WAYPOINTS) return Ui.text("skysmapexposer.chat.that_waypoints_pick_at", waypoints.size, ShareFormat.MAX_WAYPOINTS)
         val area = ShareFormat.Area(
@@ -309,7 +309,7 @@ object ChatShare {
         val messages = out.messages
         whisper(out.to, messages[out.next++], connection)
         if (out.next < messages.size) return Ui.progress(Ui.text("skysmapexposer.chat.sharing_with_message", shown(), out.to, out.next, messages.size))
-        stop(Ui.text("skysmapexposer.chat.shared_with_in_messages", out.waypoints, shown(), out.to, out.next))
+        stop(Ui.plural("skysmapexposer.chat.shared_with", out.waypoints, out.to) + Ui.plural("skysmapexposer.chat.in_messages", out.next))
     }
 
     // ---- receiving ----

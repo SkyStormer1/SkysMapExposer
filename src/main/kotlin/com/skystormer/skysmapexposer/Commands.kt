@@ -185,7 +185,7 @@ object Commands {
         val all = RegionJob.last?.skipped?.all().orEmpty()
         if (all.isEmpty()) context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.nothing_was_skipped"))
         else {
-            context.source.sendFeedback(Component.translatable("skysmapexposer.cmd.regions_skipped_region_x", all.size))
+            context.source.sendFeedback(Component.literal(Ui.plural("skysmapexposer.cmd.regions_skipped", all.size)))
             all.forEach { context.source.sendFeedback(Component.literal("  $it")) }
             context.source.sendFeedback(Component.literal("§7${SkippedRegions.ADVICE}"))
         }
@@ -195,15 +195,15 @@ object Commands {
     private fun status(context: CommandContext<FabricClientCommandSource>): Int {
         val source = context.source
         val session = Session.current
-        source.sendFeedback(Component.translatable("skysmapexposer.cmd.status_header", if (Config.enabled) Ui.text("skysmapexposer.cmd.on") else Ui.text("skysmapexposer.cmd.off"), Config.staleDays))
+        source.sendFeedback(Component.literal(Ui.plural("skysmapexposer.cmd.status_header", Config.staleDays, if (Config.enabled) Ui.text("skysmapexposer.cmd.on") else Ui.text("skysmapexposer.cmd.off"))))
         val say = { line: String -> source.sendFeedback(Component.literal(line)) }
-        MapMods.adapter?.status(say) ?: say(Ui.text("skysmapexposer.cmd.no_map_mod"))
+        MapMods.adapter?.status(say) ?: say("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
         if (MapMods.adapter != null) say(OptionalHooks.line())
         val off = HookErrors.switchedOff()
         if (off.isNotEmpty()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.off_after_error", off.joinToString()))
         if (!MapExposerClient.dropHookInstalled()) source.sendFeedback(Component.translatable("skysmapexposer.cmd.drop_files_missing"))
         if (session == null) {
-            source.sendFeedback(Component.translatable("skysmapexposer.cmd.no_bluemap_configured"))
+            say("§e" + Ui.text("skysmapexposer.common.no_bluemap"))
         } else {
             val level = Minecraft.getInstance().level
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0
@@ -216,7 +216,7 @@ object Commands {
             MapPrep.status()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
-        if (locked > 0) source.sendFeedback(Component.translatable("skysmapexposer.cmd.locked_on_player_mapexposer", locked))
+        if (locked > 0) say(Ui.plural("skysmapexposer.cmd.locked_on_players", locked))
         MapMods.adapter?.summary()?.takeIf { it.isNotEmpty() }?.let { say("§7$it") }
         return 1
     }
@@ -285,7 +285,7 @@ object Commands {
 
     private fun setTrusted(context: CommandContext<FabricClientCommandSource>, trusted: Boolean): Int {
         val wanted = StringArgumentType.getString(context, "player")
-        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.cmd.not_on_server", wanted))
+        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
         PlayerPings.setTrusted(uuid, trusted)
         return Ui.reply(context, if (trusted) Ui.text("skysmapexposer.cmd.taking_pings_from_mapexposer", name, name) else Ui.text("skysmapexposer.cmd.no_longer_trusting", name))
     }
@@ -298,7 +298,7 @@ object Commands {
 
     private fun setPingedTo(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         val wanted = StringArgumentType.getString(context, "player")
-        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.cmd.not_on_server", wanted))
+        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
         if (on && !PlayerPings.isTrusted(uuid)) return Ui.reply(context, Ui.text("skysmapexposer.cmd.trust_first_mapexposer_trust", name, name))
         PlayerPings.setPingedTo(uuid, on)
         return Ui.reply(context, if (on) Ui.text("skysmapexposer.cmd.your_pings_go_once", name) else Ui.text("skysmapexposer.cmd.no_longer_pinging", name))
@@ -353,7 +353,7 @@ object Commands {
     private fun setStale(context: CommandContext<FabricClientCommandSource>): Int {
         Config.staleDays = DoubleArgumentType.getDouble(context, "days")
         Config.save()
-        return Ui.reply(context, Ui.text("skysmapexposer.cmd.your_map_now_counts", Config.staleDays))
+        return Ui.reply(context, Ui.plural("skysmapexposer.cmd.your_map_now_counts", Config.staleDays))
     }
 
     private fun reload(context: CommandContext<FabricClientCommandSource>): Int {
@@ -364,7 +364,7 @@ object Commands {
 
     /** The BlueMap session, or null after saying in chat that this server has none. */
     private fun sessionOrSay(context: CommandContext<FabricClientCommandSource>): Session? =
-        Session.current ?: null.also { context.source.sendError(Component.translatable("skysmapexposer.cmd.this_server_has_no")) }
+        Session.current ?: null.also { context.source.sendError(Component.translatable("skysmapexposer.common.no_bluemap")) }
 
     /** The map bar's Refresh, cooldown and all, so typing it again and again cannot flood the server either. */
     private fun refresh(context: CommandContext<FabricClientCommandSource>): Int {

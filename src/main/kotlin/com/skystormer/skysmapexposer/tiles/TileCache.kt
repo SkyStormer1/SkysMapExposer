@@ -19,7 +19,7 @@ object TileCache {
 
     /** @property tiles tiles with a picture on disk. */
     class Size(val bytes: Long, val tiles: Int) {
-        override fun toString() = Ui.text("skysmapexposer.core.cache_size", megabytes(bytes), tiles)
+        override fun toString() = Ui.plural("skysmapexposer.core.cache_size", tiles, megabytes(bytes))
     }
 
     /**

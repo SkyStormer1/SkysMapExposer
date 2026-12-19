@@ -115,7 +115,7 @@ object Overlay {
             summarisedAt = now
             val floor = target.session.seaFloor
             val floorSaid = if (!Config.seaFloorHires) "" else
-                Ui.text("skysmapexposer.xaero.sea_floor_3d_tiles", floor.downloaded.get(), floor.downloadedBytes.get() / 1024, floor.waiting)
+                Ui.plural("skysmapexposer.xaero.sea_floor_3d_tiles", floor.downloaded.get(), Ui.number(floor.downloadedBytes.get() / 1024), floor.waiting)
             lastSummary = plan.summary + floorSaid + Ui.text("skysmapexposer.xaero.blocks_per_screen_unit", "%.2f".format(blocksPerUnit))
         }
     }

@@ -68,7 +68,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         var y = 6
         val session = Session.current
         val heading = when {
-            session == null -> Ui.text("skysmapexposer.screen.players_this_server_has")
+            session == null -> Ui.text("skysmapexposer.screen.players")
             else -> Ui.text("skysmapexposer.screen.players_on", session.server.addresses.firstOrNull() ?: session.server.url)
         }
         addRenderableWidget(StringWidget(left, y, listWidth, font.lineHeight, Component.literal(heading), font))
@@ -178,7 +178,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
         if (players.isEmpty()) {
             val text = when {
-                Session.current == null -> Ui.text("skysmapexposer.screen.this_server_has_no")
+                Session.current == null -> Ui.text("skysmapexposer.common.no_bluemap")
                 !Config.showPlayers -> Ui.text("skysmapexposer.screen.players_are_switched_off")
                 query.isNotBlank() -> Ui.text("skysmapexposer.screen.nobody_here_matches", query)
                 allDimensions -> Ui.text("skysmapexposer.screen.bluemap_not_reporting_anybody")

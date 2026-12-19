@@ -34,7 +34,7 @@ object MapRefresh {
 
     /** What its tooltip says now. */
     fun tip(now: Long = System.currentTimeMillis()): String = when {
-        Session.current == null -> Ui.text("skysmapexposer.core.this_server_has_no")
+        Session.current == null -> Ui.text("skysmapexposer.common.no_bluemap")
         secondsLeft(now) > 0 -> Ui.text("skysmapexposer.core.refresh_available_in", secondsLeft(now))
         else -> Ui.text("skysmapexposer.core.download_bluemaps_tiles_in")
     }

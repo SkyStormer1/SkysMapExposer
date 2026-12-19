@@ -190,7 +190,7 @@ class PrepareTest {
         assertEquals("Map ready, except 3 tiles BlueMap did not give; they load when you look at them", MapPrep.finished(refresh = false, failures = 3, leftOut = ""))
         val leftOut = Ui.text("skysmapexposer.prep.left_out_cave_mode", "Nether")
         assertTrue(MapPrep.finished(refresh = false, failures = 2, leftOut = leftOut).let { it.startsWith("Map ready (left out") && it.endsWith("except 2 tiles BlueMap did not give; they load when you look at them") })
-        assertEquals("BlueMap terrain refresh finished with 4 tile requests failing.", MapPrep.finished(refresh = true, failures = 4, leftOut = ""))
-        assertEquals("BlueMap terrain refreshed.", MapPrep.finished(refresh = true, failures = 0, leftOut = ""))
+        assertEquals("BlueMap terrain refresh finished with 4 tile requests failing", MapPrep.finished(refresh = true, failures = 4, leftOut = ""))
+        assertEquals("BlueMap terrain refreshed", MapPrep.finished(refresh = true, failures = 0, leftOut = ""))
     }
 }

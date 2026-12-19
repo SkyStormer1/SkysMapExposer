@@ -52,7 +52,7 @@ object CaveNotice {
         told = true
         if (!Config.caveNotice) return
         val name = Ui.dimensionName(dimension) ?: dimension
-        Ui.tell(
+        Ui.notice(
             Component.translatable("skysmapexposer.chat.cave_notice", name)
                 .append(ChatButton.of(Ui.text("skysmapexposer.chat.show_surface"), "/mapexposer surface $dimension", Ui.text("skysmapexposer.chat.switches_full_screen_maps", name)))
                 .append(Component.literal(" "))

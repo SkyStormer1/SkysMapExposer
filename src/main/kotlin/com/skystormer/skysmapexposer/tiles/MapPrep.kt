@@ -192,7 +192,7 @@ object MapPrep {
         val paused = if (gameBusy) Ui.text("skysmapexposer.prep.paused") else ""
         if (current.finding) return Ui.text("skysmapexposer.prep.finding_tiles", head) + paused
         val percent = if (current.total == 0) 0 else current.done * 100 / current.total
-        return Ui.text("skysmapexposer.prep.tiles_progress", head, current.done, current.total, percent) + paused
+        return Ui.text("skysmapexposer.prep.tiles_progress", head, Ui.number(current.done), Ui.number(current.total), percent) + paused
     }
 
     // ---- the preparing thread ----
@@ -305,7 +305,7 @@ object MapPrep {
      * down are not ready: said, not passed off as ready.
      */
     internal fun finished(refresh: Boolean, failures: Int, leftOut: String): String = when {
-        !refresh && failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.text("skysmapexposer.prep.tiles_not_ready", failures)
+        !refresh && failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.tiles_not_ready", failures)
         !refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
         failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", failures)
         else -> Ui.text("skysmapexposer.prep.refresh_ready")

@@ -270,7 +270,7 @@ internal object JourneyMapTerrain {
             decide(square, held ?: State().also { squares[square] = it }, pass, folder, nearYou)
             if (squares[square]?.complete != true) waiting++
         }
-        say(if (waiting > 0) Ui.text("skysmapexposer.jm.filling_in_squares", waiting, wanted.size) else "")
+        say(if (waiting > 0) Ui.plural("skysmapexposer.jm.filling_in_squares", wanted.size, waiting) else "")
         // Once everything on screen is up: the next zoom out, over twice the room, built ahead and kept
         // aside, so zooming out shows it at once rather than filling in from the middle.
         if (fullscreen && waiting == 0 && building.isEmpty()) {

@@ -116,8 +116,8 @@ internal object JourneyMapEdits {
      * inclusive) for those chunks only. What to tell you.
      */
     fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, into: String?): String {
-        val session = Session.current ?: return Ui.text("skysmapexposer.download.this_server_has_no")
-        val dimension = into ?: JourneyMapAdapter.shownDimension() ?: return Ui.text("skysmapexposer.edit.not_in_world")
+        val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
+        val dimension = into ?: JourneyMapAdapter.shownDimension() ?: return Ui.text("skysmapexposer.common.not_in_world")
         val mapId = session.server.markersFor(dimension)
             ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimension))
         // The day map is the surface; in the Nether only a map of the roof belongs in it. Decided as on
@@ -369,7 +369,7 @@ internal object JourneyMapEdits {
 
     /** [asked]'s map, else the one JourneyMap shows, the surface; or why it can't be cleared. */
     fun clearTarget(asked: String?): Pair<ClearRules.Target?, String?> {
-        val dimension = asked ?: JourneyMapAdapter.shownDimension() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
+        val dimension = asked ?: JourneyMapAdapter.shownDimension() ?: return null to Ui.text("skysmapexposer.common.not_in_world")
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         return ClearRules.Target(dimension, MapLayers.SURFACE, folder) { JourneyMapFiles.age(dimension, folder) } to null
     }
@@ -423,7 +423,7 @@ internal object JourneyMapEdits {
             return null to (RegionJob.busy() ?: Ui.text("skysmapexposer.download.something_already_being_written"))
         }
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        Minecraft.getInstance().player ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
+        Minecraft.getInstance().player ?: return null to Ui.text("skysmapexposer.common.not_in_world")
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
         val started = Job(kind, session, dimension, folder)
@@ -434,7 +434,7 @@ internal object JourneyMapEdits {
             // the full error logged.
             Log.warn("{}: could not make the folder for its copies: {}", started.title, e.toString())
             return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
-        } ?: return null to Ui.text("skysmapexposer.edit.no_copies_folder")
+        } ?: return null to Ui.text("skysmapexposer.common.no_copies_folder")
         if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(started.backups))
         job = started.also { RegionJob.last = it }
         return started to null
@@ -520,7 +520,7 @@ internal object JourneyMapEdits {
         val handedAll = running.found && running.ready.isEmpty() && running.writing.get() == 0 && running.written.isEmpty()
         if (handedAll && running.waiting.isEmpty()) return finish(running)
         // Only regions JourneyMap holds are left: the edit isn't over until it lets go.
-        running.waitingFor = if (handedAll) Ui.text("skysmapexposer.edit.waiting_for_journeymap_let", running.title, running.waiting.size) else null
+        running.waitingFor = if (handedAll) Ui.plural("skysmapexposer.edit.waiting_for_journeymap_let", running.waiting.size, running.title) else null
     }
 
     private fun change(job: Job, edit: Edit) {

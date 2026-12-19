@@ -191,7 +191,7 @@ object TerrainFill {
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level ?: return done(Ui.text("skysmapexposer.fill.join_world_first"), null)
         val player = minecraft.player ?: return done(Ui.text("skysmapexposer.fill.join_world_first"), null)
-        val session = Session.current ?: return done(Ui.text("skysmapexposer.fill.this_server_has_no"), null)
+        val session = Session.current ?: return done(Ui.text("skysmapexposer.common.no_bluemap"), null)
         val map = session.server.markersFor(level.dimension().identifier().toString())
             ?: return done(Ui.text("skysmapexposer.fill.no_bluemap_map_set"), null)
         val chosen = FillTarget.chosen()
@@ -235,7 +235,7 @@ object TerrainFill {
     }
 
     private fun estimate(session: Session, map: String, x: Int, z: Int, blocks: Int, averageBytes: Long, chosen: List<String>): Estimate {
-        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
+        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.common.and")))
         val layout = try {
             session.blueMap.hiresLayout(map)
         } catch (e: Exception) {
@@ -251,7 +251,7 @@ object TerrainFill {
         }
         val size = missing * averageBytes
         val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
-        else Ui.text("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
+        else Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
         val free = DownloadCheck.room(cache).first
         if (free != null && DownloadCheck.noRoom(size, free)) {
@@ -287,7 +287,7 @@ object TerrainFill {
     private fun whyNot(): String? {
         if (running) return Ui.text("skysmapexposer.fill.terrain_fill_already_running")
         val level = Minecraft.getInstance().level ?: return Ui.text("skysmapexposer.fill.join_world_first")
-        val session = Session.current ?: return Ui.text("skysmapexposer.fill.this_server_has_no")
+        val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
         session.server.markersFor(level.dimension().identifier().toString()) ?: return Ui.text("skysmapexposer.fill.no_bluemap_map_set")
         if (FillTarget.installed().isEmpty()) return Ui.text("skysmapexposer.fill.install_bobby_voxy_distant")
         if (FillTarget.chosen().isEmpty()) return Ui.text("skysmapexposer.fill.switch_on_at_least")
@@ -477,15 +477,15 @@ object TerrainFill {
                 // Without 3D tiles there is nothing to build from: say so, rather than a quiet 0.
                 Ui.text("skysmapexposer.fill.nothing_build_bluemap_map", job.map, job.targets.joinToString(", ") { it.name })
             } else {
-                (if (job.cancelled) Ui.text("skysmapexposer.fill.stopped") else Ui.text("skysmapexposer.fill.done")) + summary(job) +
-                    (if (empty > 0) Ui.text("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
+                Ui.text(if (job.cancelled) "skysmapexposer.fill.stopped" else "skysmapexposer.fill.done", summary(job)) +
+                    (if (empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
             }
             Log.info("Terrain fill: {} chunks built in {} s; {}; {} of {} BlueMap 3D tiles found for map '{}'",
                 built, (System.nanoTime() - startedAt) / 1_000_000_000L, summary(job), found, asked, job.map)
         } catch (e: Exception) {
             if (job.cancelled) {
                 // Leaving the world closes the mods' storage under us; that is a stop, not a fault.
-                job.message = Ui.text("skysmapexposer.fill.stopped_summary", summary(job))
+                job.message = Ui.text("skysmapexposer.fill.stopped", summary(job))
                 Log.info("Terrain fill stopped on leaving: {}", summary(job))
             } else {
                 job.message = Ui.text("skysmapexposer.fill.failed", e.message ?: e.javaClass.simpleName)
@@ -505,7 +505,7 @@ object TerrainFill {
     }
 
     private fun summary(job: Job): String =
-        job.sent.entries.joinToString(", ") { Ui.text("skysmapexposer.fill.chunks", it.value, it.key) }
+        job.sent.entries.joinToString(", ") { Ui.plural("skysmapexposer.fill.chunks_to", it.value, it.key) }
 
     /** Deletes cached tiles older than a week, so the cache doesn't grow for ever. */
     private fun prune(folder: Path) {

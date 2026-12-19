@@ -196,13 +196,13 @@ object MapBackup {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return why!!
         // Checked now, not once Xaero has saved: by then nobody is waiting on an answer.
-        Backups.backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
+        Backups.backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
             val saving = afterSaving(origin, Backups.regionsIn(shown.folder), { Ui.tell(Ui.text("skysmapexposer.backup.could_not_copy_map")) }) { saved ->
                 Ui.tell(Backups.copyWholeMap(saved, Backups.regionsIn(saved.folder).map { (x, z) -> regionFile(x, z) }))
             }
-            if (saving == 0) "" else Ui.text("skysmapexposer.edit.having_xaero_save_region", saving)
+            if (saving == 0) "" else Ui.plural("skysmapexposer.edit.having_xaero_save_region", saving)
         } catch (e: Throwable) {
             Log.error("Could not take a copy of the map", e)
             Ui.text("skysmapexposer.backup.could_not_copy_map")
@@ -254,7 +254,7 @@ object MapBackup {
                 dimension?.let { reread(it, x, z, preview.target.layer) }
                 if (here && player != null && reaches(player.blockX, player.blockZ, x, z, reach)) nearYou++
             }
-            Ui.text("skysmapexposer.edit.zoom_in_over_them", if (nearYou > 0) Ui.text("skysmapexposer.edit.them_are_right_around", nearYou) else "")
+            Ui.text("skysmapexposer.edit.zoom_in_over_them", if (nearYou > 0) Ui.plural("skysmapexposer.edit.them_are_right_around", nearYou) else "")
         } catch (e: Throwable) {
             Log.error("Could not have Xaero read the restored regions of '${preview.name}' again", e)
             Ui.text("skysmapexposer.edit.back_after_restart")

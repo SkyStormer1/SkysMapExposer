@@ -263,7 +263,7 @@ object XaeroAdapter : MapAdapter {
         val session = Session.current ?: return
         say(if (Minecraft.getInstance().hasSingleplayerServer()) Ui.text("skysmapexposer.map.xaeros_map_built_from") else Ui.text("skysmapexposer.map.xaero_region_files", session.regionAges.count()))
         val unshowable = session.unshowable.count
-        if (unshowable > 0) say(Ui.text("skysmapexposer.map.unshowable_regions", unshowable))
+        if (unshowable > 0) say(Ui.plural("skysmapexposer.map.unshowable_regions", unshowable))
     }
 
     override fun shownDimension(): String? = MarkerElements.worldMapDimension()

@@ -37,7 +37,7 @@ object Seasons {
         if (busy) return Ui.text("skysmapexposer.season.wait_for_writes")
         val address = MapExposerClient.addressOf(Minecraft.getInstance())
         val server = Config.serverFor(address) ?: return Ui.text("skysmapexposer.season.server_not_set_up_add")
-        dimension ?: return Ui.text("skysmapexposer.core.not_in_world")
+        dimension ?: return Ui.text("skysmapexposer.common.not_in_world")
         val name = Ui.dimensionName(dimension) ?: dimension
         val millis = text?.let { parse(it) ?: return Ui.text("skysmapexposer.season.time_format") }
         val cover = LinkedHashMap(server.coverBefore)

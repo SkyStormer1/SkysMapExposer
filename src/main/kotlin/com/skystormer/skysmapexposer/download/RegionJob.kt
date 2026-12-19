@@ -131,7 +131,7 @@ open class RegionJob<T>(
     private class Measuring(val kind: String, val folders: List<Path>, val regions: List<Pair<Int, Int>>, val before: Map<Long, Long>)
 
     /** For the end of a download's log line: regions skipped before fetching, tiles fetched. */
-    fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.chat.regions_already_mapped_everywhere", alreadyMapped, it.fetched.get()) } ?: ""
+    fun fetchNote(): String = onBlueMap?.let { Ui.text("skysmapexposer.download.already_mapped_fetched", Ui.plural("skysmapexposer.download.regions", alreadyMapped), Ui.plural("skysmapexposer.download.bluemap_tiles", it.fetched.get())) } ?: ""
 
     /** [regions] in order of distance from where you were when it started, nearest first. */
     fun nearestFirst(regions: Collection<Pair<Int, Int>>): List<Pair<Int, Int>> =
@@ -305,7 +305,7 @@ open class RegionJob<T>(
         val noBorder = area == null && border?.bounded != true
         val verdict = DownloadCheck.verdict(estimate, noBorder, found.limited)
         val sizeText = Ui.text(
-            "skysmapexposer.download.size_estimate", estimate.regions, estimate.newRegions, SharedTerrain.size(estimate.bytes),
+            "skysmapexposer.download.size_estimate", Ui.plural("skysmapexposer.download.regions", estimate.regions), Ui.number(estimate.newRegions), SharedTerrain.size(estimate.bytes),
             free?.let { Ui.text("skysmapexposer.download.free_on_drive", SharedTerrain.size(it)) } ?: "",
         )
         Log.info(
@@ -320,7 +320,7 @@ open class RegionJob<T>(
         }
         val why = buildList {
             if (noBorder) add(Ui.text("skysmapexposer.download.no_border", name))
-            if (found.limited) add(Ui.text("skysmapexposer.download.more_than_looked_at", estimate.regions))
+            if (found.limited) add(Ui.text("skysmapexposer.download.more_than_looked_at", Ui.number(estimate.regions)))
             if (estimate.bytes >= DownloadCheck.ASK_BYTES) add(Ui.text("skysmapexposer.download.big", SharedTerrain.size(DownloadCheck.ASK_BYTES)))
             if (free != null && DownloadCheck.leavesLittle(estimate.bytes, free)) add(Ui.text("skysmapexposer.download.leaves_little", SharedTerrain.size(free - estimate.bytes)))
         }
@@ -613,7 +613,7 @@ open class RegionJob<T>(
         /** "Download from BlueMap: region 3 of 10 (512 chunks so far)", or that it is still finding its regions. */
         internal fun progressLine(title: String, finding: Boolean, at: Int, total: Int, changed: ChunkCount): String =
             if (finding) Ui.text("skysmapexposer.download.finding_regions", title)
-            else Ui.text("skysmapexposer.download.region_chunks_so_far", title, at, total, changed.new + changed.updated + changed.cleared)
+            else Ui.text("skysmapexposer.download.region_chunks_so_far", title, at, total, Ui.plural("skysmapexposer.download.chunks", changed.new + changed.updated + changed.cleared))
 
         /**
          * A job's end line, the same on every map: done or stopped, how long it took and what it

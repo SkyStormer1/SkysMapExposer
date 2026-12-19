@@ -202,7 +202,7 @@ class RestoreTest {
     fun `a region that could not be backed up is named with its reason`() {
         val skipped = SkippedRegions()
         skipped.add(0, 1, SkippedRegions.notBackedUp("disk full"))
-        assertEquals("1 region skipped: 0,1 at 0, 512 (couldn't back it up: disk full)", skipped.summary())
+        assertEquals("1 region skipped: 0,1 at 0, 512 (could not back it up: disk full)", skipped.summary())
     }
 
     @Test
@@ -211,7 +211,7 @@ class RestoreTest {
         skipped.add(-3, 5, SkippedRegions.NOT_LOADED)
         skipped.add(-3, 5, SkippedRegions.NOT_LOADED)
         assertEquals(1, skipped.size)
-        assertTrue(skipped.summary().startsWith("1 region skipped: -3,5 at -1536, 2560 (Xaero didn't load it)"))
+        assertTrue(skipped.summary().startsWith("1 region skipped: -3,5 at -1536, 2560 (Xaero did not load it)"))
         assertTrue(skipped.summary().endsWith(SkippedRegions.ADVICE))
     }
 

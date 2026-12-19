@@ -36,7 +36,7 @@ class TerrainFillTest {
         progress.batch(4, emptyList())
         assertFalse(progress.hopeless)
         assertEquals(1, progress.unreadable)
-        assertEquals(", 1 tile couldn't be read (see the log)", progress.afterword())
+        assertEquals(", 1 tile could not be read (see the log)", progress.afterword())
     }
 
     @Test

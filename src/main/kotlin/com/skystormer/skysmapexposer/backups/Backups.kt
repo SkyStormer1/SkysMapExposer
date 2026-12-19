@@ -214,7 +214,7 @@ object Backups {
     fun copyWholeMap(origin: Origin, regions: List<String>, pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> }): String {
         val shown = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
         val name = LocalDateTime.now().format(STAMP) + "-full-" + SafeFiles.name(label(shown, origin.layer))
-        val into = backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
+        val into = backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         copying = true
         background("SkysMapExposer map copy") {
             val said = try {
@@ -228,7 +228,7 @@ object Backups {
                         val held = pictures[region]
                         if (held != null) writePicture(into.resolve(region), held) else copyAside(origin.folder, into, region)
                     }
-                    Ui.text("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
+                    Ui.plural("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
                         if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)
                 }
             } catch (e: Exception) {
@@ -238,7 +238,7 @@ object Backups {
             }
             Minecraft.getInstance().execute { copying = false; Ui.tell(said) }
         }
-        return Ui.text("skysmapexposer.edit.copying_regions", regions.size, shown)
+        return Ui.plural("skysmapexposer.edit.copying_regions", regions.size, shown)
     }
 
     /**
@@ -309,7 +309,7 @@ object Backups {
     }
 
     internal fun mapName(extension: String?): String = when (extension) {
-        ".zip" -> Ui.text("skysmapexposer.backup.xaeros")
+        ".zip" -> Ui.text("skysmapexposer.screen.xaeros_world_map")
         ".png" -> Ui.text("skysmapexposer.screen.journeymap")
         else -> "?"
     }
@@ -401,7 +401,7 @@ object Backups {
         done: (Restored?, String?) -> Unit,
     ): String? {
         RegionJob.busy()?.let { return it }
-        val root = backupRoot() ?: return Ui.text("skysmapexposer.edit.no_copies_folder")
+        val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         val server = server()
         restoring = true
         background("SkysMapExposer map restore") {

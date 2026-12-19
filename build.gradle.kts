@@ -8,11 +8,11 @@ plugins {
     // own; this supplies the official Mojang mappings for it.
     id("dev.kikugie.loom-back-compat")
     id("org.jetbrains.kotlin.jvm")
-    id("org.jlleitschuh.gradle.ktlint") version "13.0.0"
+    id("org.jlleitschuh.gradle.ktlint")
 }
 
 version = "${property("mod_version")}+${property("minecraft_version")}"
-group = property("maven_group")!!
+group = property("maven_group") as String
 
 base {
     archivesName = property("archives_base_name") as String
@@ -92,7 +92,7 @@ dependencies {
 
     compileOnly(files(nestedJar("maven.modrinth:xaeros-world-map:${property("xaero_worldmap_version")}", "META-INF/jars/xaerolib-", "xaerolib")))
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:${property("junit_version")}")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -140,14 +140,13 @@ kotlin {
 
 java {
     withSourcesJar()
-    sourceCompatibility = javaVersion
-    targetCompatibility = javaVersion
 }
 
 val resourceProperties = mapOf(
     "version" to version,
     "minecraft_version" to property("minecraft_version"),
     "loader_min" to property("loader_min"),
+    "fabric_api_min" to property("fabric_api_min"),
     "xaero_worldmap_min" to property("xaero_worldmap_min"),
     "kotlin_min" to property("kotlin_min"),
     "cloth_config_version" to property("cloth_config_version"),

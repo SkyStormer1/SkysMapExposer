@@ -147,10 +147,10 @@ object MapMenu {
             val locked = LockedPlayers.isLocked(pin.uuid)
             entries += Entry("lock", Ui.text(if (locked) "skysmapexposer.pin.unlock" else "skysmapexposer.pin.lock_on", pin.label)) { LockedPlayers.set(pin, !locked) }
             val trusted = PlayerPings.isTrusted(pin.uuid)
-            entries += Entry("trust", Ui.text(if (trusted) "skysmapexposer.pin.stop_trusting" else "skysmapexposer.pin.trust_for_pings")) { PlayerPings.setTrusted(pin.uuid, !trusted) }
+            entries += Entry("trust", Ui.text(if (trusted) "skysmapexposer.screen.untrust" else "skysmapexposer.screen.trust")) { PlayerPings.setTrusted(pin.uuid, !trusted) }
             if (trusted) {
                 val pinged = PlayerPings.isPingedTo(pin.uuid)
-                entries += Entry("pingto", Ui.text(if (pinged) "skysmapexposer.pin.stop_sending_pings" else "skysmapexposer.pin.send_my_pings")) { PlayerPings.setPingedTo(pin.uuid, !pinged) }
+                entries += Entry("pingto", Ui.text(if (pinged) "skysmapexposer.screen.unping" else "skysmapexposer.screen.ping")) { PlayerPings.setPingedTo(pin.uuid, !pinged) }
             }
         }
         if (dimension != null) {
