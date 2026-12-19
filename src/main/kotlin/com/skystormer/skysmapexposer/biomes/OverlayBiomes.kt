@@ -111,6 +111,9 @@ object OverlayBiomes {
     /** Whether each tile [source] loaded had a picture (false where BlueMap had nothing); worker thread only. */
     private val loadedPictures = HashMap<Long, Boolean>()
 
+    /** The finest tiles the held guessing tiles ([source]) have as empty: one arriving lets them go ([pictureArrived]). Any thread. */
+    private val heldEmpty: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
     /** Bumped whenever a region's guesses arrive, so pictures made without them are made again. */
     @Volatile var version = 0
         private set
@@ -515,10 +518,10 @@ object OverlayBiomes {
         // A finest tile's first picture too, not only a change: a region guessed while BlueMap had
         // nothing here, then zoomed in on once it has, is guessed again without rejoining.
         if (key.lod == 1 && layout != null) holeFilled(folder, key.x, key.z, layout.tileSize)
-        // And the tiles held for guessing let go of: they may hold this one as empty (a hole the tile
-        // cache never had on disk, so [tileChanged] is not called), and a guess made again from them
-        // would take the hole for land and never be made again.
-        if (key.lod == 1) tilesChanged = true
+        // And the tiles held for guessing let go of if they hold this one as empty (a hole the tile
+        // cache never had on disk, so [tileChanged] is not called): a guess made again from them
+        // would take the hole for land and never be made again. Any other arriving tile leaves them be.
+        if (key.lod == 1 && this.source?.first == folder && packXZ(key.x, key.z) in heldEmpty) tilesChanged = true
         val index = discovered[folder] ?: return
         if (key.lod == 1) {
             rendered(session, key)
@@ -725,6 +728,7 @@ object OverlayBiomes {
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
             source = null
             loadedPictures.clear()
+            heldEmpty.clear()
             running.set(false)
         }
         // A wake that came while this was stopping found it still running: tiles waiting get one of their own.
@@ -852,6 +856,11 @@ object OverlayBiomes {
                 failedAt[path] = System.currentTimeMillis()
                 return false
             }
+            // Outside a world (between servers on a network) nothing can be told: tried again later, nothing written.
+            val inThisGame = BiomeGrids.inThisGame() ?: run {
+                failedAt[path] = System.currentTimeMillis()
+                return false
+            }
             // The tile cache's pictures as the guess starts, to tell a change during it; before the
             // look at [tilesChanged], which a change sets before its picture is written, so a change
             // either lets go of the held tiles here or shows as another picture after.
@@ -860,17 +869,20 @@ object OverlayBiomes {
             if (tilesChanged) {
                 tilesChanged = false
                 source = null
+                heldEmpty.clear()
             }
             val tiles = source?.takeIf { it.first == job.folder }?.second
                 ?: LowresSource(job.tileSize, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz ->
                     val bytes = job.tiles.finestPicture(job.mapId, tx, tz, revalidate = revalidate == packXZ(tx, tz))
                     loadedPictures[packXZ(tx, tz)] = bytes != null
+                    if (bytes == null) heldEmpty.add(packXZ(tx, tz))
                     bytes?.let { BlueMapPicture.decode(tx, tz, job.tileSize, it) }
                 }.also {
                     source = job.folder to it
                     loadedPictures.clear()
+                    heldEmpty.clear()
                 }
-            val guess = guide.guess(tiles, regionX, regionZ, BiomeGrids::inThisGame)
+            val guess = guide.guess(tiles, regionX, regionZ, inThisGame)
             val grid = BiomeGrids.merged(null, overKept = true, BiomeGrids.keysOf(guess)) ?: BiomeGrids.EMPTY
             // Only the tiles the guess had nothing from are noted ([noteFor]): a picture arriving in
             // one later has the region guessed again (as it happens and on the next join). One the

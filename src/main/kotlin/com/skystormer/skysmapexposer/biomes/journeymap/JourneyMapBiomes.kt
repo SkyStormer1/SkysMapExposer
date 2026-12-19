@@ -512,10 +512,10 @@ internal object JourneyMapBiomes {
         val guesses = known.guesses ?: return false
         val x = cellX * 4 + 2
         val z = cellZ * 4 + 2
-        // Cheapest first: not the guess there (those in memory, as for the regions on screen), so
-        // JourneyMap's or a shared file's; then a shared file's (kept in memory), and only then
-        // JourneyMap's, which reads a chunk.
-        if (OverlayBiomes.biomeAt(guesses, x, z) != biome) return false
+        // Cheapest first: not the guess there (from memory, else the region's guess file, as the
+        // grid took it), so JourneyMap's or a shared file's; then a shared file's (kept in memory),
+        // and only then JourneyMap's, which reads a chunk.
+        if (OverlayBiomes.named(guesses, x, z) != biome) return false
         val other = known.imported?.let { JourneyMapImportedBiomes.biomeIn(it, x, z) } ?: ownBiome(known, registries, dimension, null, x, z)
         return OverlayBiomes.knownOrGuess(other) { biome }?.guessed == true
     }
@@ -571,7 +571,8 @@ internal object JourneyMapBiomes {
                 // Nothing at all here (no cache file of JourneyMap's, no shared biomes, no guesses):
                 // the one shared empty grid, with no file of this mod's for it (one an older version
                 // wrote is taken away).
-                if (fileTime == 0L) savedFile?.let(Files::deleteIfExists)
+                // Never fails the read: one that cannot be taken away now (held open) is tried again next time.
+                if (fileTime == 0L) runCatching { savedFile?.let(Files::deleteIfExists) }
                 (if (fileTime == 0L) NOTHING_HERE else loadSaved(savedFile, fileTime) ?: run {
                     val own = gridOf(JourneyMapChunkCache.readRegion(cacheFile(folder, area), registries), area.layer, fileTime)
                     // JourneyMap's own biomes first, then a shared file's, then the overlay's guesses, each only where none is yet.
@@ -580,8 +581,11 @@ internal object JourneyMapBiomes {
                     savedFile?.let { save(it, grid) }
                     grid
                 }).also {
-                    it.filePart = filePart
-                    it.guessedAt = guessedAt
+                    // The shared empty grid's are always 0, as here; not set from several threads.
+                    if (it !== NOTHING_HERE) {
+                        it.filePart = filePart
+                        it.guessedAt = guessedAt
+                    }
                 }.let { if (coarse) it.coarse() else it }
             } catch (e: Exception) {
                 Log.warn("Could not read JourneyMap's biomes for region {}, {}: {}", area.x, area.z, e.toString())

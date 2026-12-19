@@ -258,10 +258,29 @@ object BiomeHighlight {
 
     private var lastNotice = 0L
 
-    /** Squares worked out for other picks are let go of, whichever map's bar changed them. */
+    /**
+     * The picks changed, whichever map's bar changed them: squares are traced again a few at a frame,
+     * and until then draw their old rectangles of the biomes still picked ([stillPicked]), so the
+     * other highlights never blank while one biome is taken away.
+     */
     private fun changed() {
-        squares.forEach { it.clear() }
+        pickedColours = BiomePicks.all.values.toHashSet()
         squaresVersion = BiomePicks.version
+    }
+
+    private var pickedColours: Set<Int> = emptySet()
+
+    /**
+     * [rects] without those of biomes no longer picked, told by colour. Past eight picks two biomes
+     * can share one, and then the one taken away shows until its square is traced again.
+     */
+    private fun stillPicked(rects: IntArray): IntArray {
+        if ((4 until rects.size step 5).all { rects[it] in pickedColours }) return rects
+        val out = ArrayList<Int>(rects.size)
+        for (i in rects.indices step 5) {
+            if (rects[i + 4] in pickedColours) for (j in 0 until 5) out.add(rects[i + j])
+        }
+        return out.toIntArray()
     }
 
     private var squaresVersion = 0
@@ -378,7 +397,9 @@ object BiomeHighlight {
         ) return known.rects
         // A few milliseconds of tracing a frame; the rest in the next, the old rectangles (if any) until
         // then. Squares drawn before have only the first half, so ones never drawn always get their turn.
-        if (tracedNs > TRACE_BUDGET_NS || (known != null && tracedNs > TRACE_BUDGET_NS / 2)) return known?.rects ?: NONE
+        if (tracedNs > TRACE_BUDGET_NS || (known != null && tracedNs > TRACE_BUDGET_NS / 2)) {
+            return known?.rects?.let { if (known.version == BiomePicks.version) it else stillPicked(it) } ?: NONE
+        }
         val started = System.nanoTime()
         // Xaero's own biome where it has one; else the guess, over the blocks the pixel stands for.
         val rects = trace(step) { px, pz ->

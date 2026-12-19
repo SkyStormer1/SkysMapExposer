@@ -502,7 +502,8 @@ open class RegionJob<T>(
                 continue
             }
             picture.guess = guide?.let {
-                runCatching { it.guess(source, rx, rz, BiomeGrids::inThisGame) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+                val inThisGame = BiomeGrids.inThisGame() ?: return@let null
+                runCatching { it.guess(source, rx, rz, inThisGame) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
             val detail = detailed?.region(picture, gaps)
             if (cancelled || !each(picture, detail)) break

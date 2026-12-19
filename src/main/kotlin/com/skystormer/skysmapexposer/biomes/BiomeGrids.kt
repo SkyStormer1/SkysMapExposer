@@ -99,14 +99,15 @@ object BiomeGrids {
     fun keyOf(name: String): ResourceKey<Biome>? = runCatching { ResourceKey.create(Registries.BIOME, Identifier.parse(name)) }.getOrNull()
 
     /**
-     * Whether the game you are playing knows biome [name] ("minecraft:plains"): the guide
+     * A test of whether the game you are playing knows a biome ("minecraft:plains"): the guide
      * ([BiomeGuide]) serves every version, and a biome only a newer one has must never be guessed.
-     * False outside a world, where none can be told. Any thread.
+     * Taken from the world now, so it holds for a whole guess even if the world goes meanwhile; null
+     * outside a world, where none can be told, and then nothing is guessed (a guess with no biome
+     * allowed would come out empty and be kept). Any thread.
      */
-    fun inThisGame(name: String): Boolean {
-        val key = keyOf(name) ?: return false
-        val biomes = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME) ?: return false
-        return biomes.get(key).isPresent
+    fun inThisGame(): ((String) -> Boolean)? {
+        val biomes = Minecraft.getInstance().level?.registryAccess()?.lookupOrThrow(Registries.BIOME) ?: return null
+        return { name -> keyOf(name)?.let { biomes.get(it).isPresent } ?: false }
     }
 
     /**
