@@ -572,6 +572,19 @@ class TileStore(
     private var trimmedAt = 0L
 
     /**
+     * Textures taken out of use, with when: closed for real only after [RETIRE_MS], since a map may
+     * still draw this frame with a view of a texture a later piece of work replaced. Closing it at
+     * once can make that tile flash blank.
+     */
+    private val retired = ArrayDeque<Pair<DynamicTexture, Long>>()
+
+    /**
+     * Tiles whose file was lit again ([relight]), with when their textures may be made again: put off
+     * while their neighbours keep arriving, so a tile on screen is refreshed once, not once per neighbour.
+     */
+    private val repaintDue = ConcurrentHashMap<Key, Long>()
+
+    /**
      * Drops tiles neither map has drawn for a while, and the least recently drawn ones while their
      * textures are over [budget] bytes; never one on screen or on its way ([Eviction]). Runs at
      * most once a second, however often it is called.
@@ -579,6 +592,10 @@ class TileStore(
     fun trim(budget: Long, now: Long = System.currentTimeMillis()) {
         if (now - trimmedAt < 1000L) return
         trimmedAt = now
+        closeRetired(now)
+        for ((key, due) in repaintDue) {
+            if (due <= now && repaintDue.remove(key, due)) tiles[key]?.repainted()
+        }
         val result = Eviction.choose(
             tiles.values.map { Eviction.Entry(it.key, it.bytes, it.lastUsed, it.state == State.LOADING || it.refreshing) }, now, budget,
         )
@@ -591,6 +608,8 @@ class TileStore(
     fun clear() {
         tiles.values.forEach(::release)
         tiles.clear()
+        repaintDue.clear()
+        closeRetired(Long.MAX_VALUE)
         refreshVisible(0L)
         synchronized(invalidated) {
             invalidated.clear()
@@ -608,8 +627,20 @@ class TileStore(
 
     private fun close(tile: Tile, factor: Int) {
         val texture = tile.textures.remove(factor) ?: return
-        texture.image.close()
+        synchronized(retired) { retired.addLast(texture.image to System.currentTimeMillis()) }
         account(tile, -textureBytes(tile.tileSize / factor))
+    }
+
+    /** Closes the [retired] textures that were taken out of use [RETIRE_MS] before [now]. */
+    private fun closeRetired(now: Long) {
+        while (true) {
+            val texture = synchronized(retired) {
+                val first = retired.firstOrNull() ?: return
+                if (now != Long.MAX_VALUE && now - first.second < RETIRE_MS) return
+                retired.removeFirst().first
+            }
+            texture.close()
+        }
     }
 
     private fun account(tile: Tile, bytes: Long) {
@@ -770,7 +801,7 @@ class TileStore(
             val pixels = TileFile.pixels(file, 1) ?: return@locked
             val colours = TilePixels.relit(pixels, TileFile.presence(file).second, header.tileSize, edges, rim)
             SafeFiles.write(file, TileFile.encode(header.hash, colours, header.imageSize, header.tileSize, TilePixels.factorsFor(header.tileSize), lit, edges))
-            tiles[key]?.repainted()
+            if (tiles.containsKey(key)) repaintDue[key] = System.currentTimeMillis() + REPAINT_QUIET_MS
         } catch (e: Exception) {
             // Let go of or replaced meanwhile, or stopped on leaving: nothing to light.
             if (e is NoSuchFileException || e is TileFile.OutOfDate || Thread.currentThread().isInterrupted) return@locked
@@ -1095,6 +1126,12 @@ class TileStore(
 
         /** The tiles whose edges are lit with a tile's ground ([relightAround]): itself, east, south and south-east. */
         private val AROUND = listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1)
+
+        /** How long a replaced texture is kept before it is closed ([retired]). */
+        private const val RETIRE_MS = 500L
+
+        /** How long a relit tile waits for more neighbours before its textures are made again ([repaintDue]). */
+        private const val REPAINT_QUIET_MS = 2_000L
 
         /** The tiles a tile's edges are lit with, in [TileFile.Header.lit]'s order: north, west, north-west. */
         private val NEIGHBOURS = listOf(0 to -1, -1 to 0, -1 to -1)

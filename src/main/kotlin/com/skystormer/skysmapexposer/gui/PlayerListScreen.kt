@@ -322,9 +322,13 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         return hypot(entry.player.x - player.x, entry.player.z - player.z)
     }
 
-    /** A dark panel behind everything, so the text reads over any background. */
+    /**
+     * A dark panel behind everything, so the text reads over any background. In a world the game is
+     * only darkened, not blurred: the blur is built the first time a screen asks for it, and Xaero's
+     * map never does, so this list was often first and froze the game for a moment when opened.
+     */
     override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
-        super.extractBackground(graphics, mouseX, mouseY, partialTick)
+        if (minecraft.level == null) super.extractBackground(graphics, mouseX, mouseY, partialTick) else extractTransparentBackground(graphics)
         graphics.fill(left - 6, 2, left + listWidth + 6, height - 2, PANEL)
     }
 
