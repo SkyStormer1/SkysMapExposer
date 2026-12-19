@@ -3,11 +3,11 @@ package com.skystormer.skysmapexposer.overlay.journeymap
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
-import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.overlay.CoverDates
+import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
@@ -35,7 +35,7 @@ import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Made
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Sources
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Job
-import java.nio.file.Files
+import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.Executors
 
@@ -47,7 +47,8 @@ import java.util.concurrent.Executors
  * BlueMap is shown where it has something and JourneyMap is showing nothing just then, or your map
  * there is out of date by the same rule as on Xaero's map ([com.skystormer.skysmapexposer.overlay.TerrainRules]):
  * dated before the dimension's [Config.Server.coverBefore], or longer ago than [Config.staleDays]
- * with BlueMap's picture newer; dated by your visits, else by its region's day picture.
+ * with BlueMap's picture newer; dated by your visits, else by its region's picture in the map shown
+ * (the day map, or that cave slice's), as Xaero's map dates by the layer it shows.
  *
  * "Showing nothing" is read from the region pictures JourneyMap holds in memory, the very ones it
  * draws ([RegionImageCache]): a region it has not loaded yet is a gap on its map, and BlueMap fills
@@ -71,8 +72,9 @@ import java.util.concurrent.Executors
  *
  * Pictures come from the tiles [TileStore] keeps on disk. Kept here: the pictures on screen, within
  * the texture budget ([Config.textureBudgetMb]); those kept aside or built ahead, off the map, up to
- * half of it, the longest unwanted let go first; and, by region, what JourneyMap was showing and
- * when you last saw each chunk ([mapped], [seen]), read again as they go out of date. All of it is
+ * half of it, the longest unwanted let go first; by region, what JourneyMap was showing and when
+ * you last saw each chunk ([mapped], [seen]), read again as they go out of date; and the dates of
+ * its region pictures, listed off the client thread ([regionAges]). All of it is
  * let go once you leave. Pictures of the last zoom stay up until the new ones over them are ready,
  * so zooming never blanks the map.
  */
@@ -117,6 +119,9 @@ internal object JourneyMapTerrain {
      */
     private val shown = java.util.EnumMap<Context.UI, HashMap<String, LinkedHashSet<RegionPicture>>>(Context.UI::class.java)
 
+    /** Pictures are worked out and built here rather than on the session's workers, so they never wait behind tile downloads. */
+    private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4), daemonThreads("SkysMapExposer JourneyMap terrain", Thread.NORM_PRIORITY - 1))
+
     /** One map of JourneyMap's: a dimension's day map, or one of its cave slices. */
     private data class Folder(val dimension: String, val type: Context.MapType, val slice: Int?)
 
@@ -128,20 +133,16 @@ internal object JourneyMapTerrain {
 
     private val mapped = HashMap<Region, Mapped>()
 
-    /**
-     * When you were last seen in each chunk of a region (by chunk, z by x), and when JourneyMap last
-     * wrote its day picture ([regionMinute], 0 for none), read at [at]: the date rules run off the
-     * client thread from this.
-     */
-    private class Seen(val minutes: IntArray, val at: Long, val regionMinute: Int)
+    /** When you were last seen in each chunk of a region (by chunk, z by x), read at [at]: the date rules run off the client thread from this. */
+    private class Seen(val minutes: IntArray, val at: Long)
 
     private val seen = HashMap<Region, Seen>()
 
+    /** When JourneyMap last wrote each region picture of the maps shown, listed off the client thread as on Xaero's map. */
+    private var regionAges = RegionAges(builder, JourneyMapFiles.REGION_NAMES)
+
     /** Bumped on leaving, so a picture meant for the last world is thrown away when it arrives. */
     private var generation = 0
-
-    /** Pictures are worked out and built here rather than on the session's workers, so they never wait behind tile downloads. */
-    private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4), daemonThreads("SkysMapExposer JourneyMap terrain", Thread.NORM_PRIORITY - 1))
 
     private val lastActive = HashMap<Context.UI, Long>()
 
@@ -226,7 +227,8 @@ internal object JourneyMapTerrain {
 
         // What JourneyMap holds of this map just now, by region: what it is drawing.
         val folder = Folder(dimension, state.mapType, if (state.mapType == Context.MapType.Underground) state.chunkY else null)
-        val holding = heldRegions(folder) ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_folder_not"))
+        val dimensionFolder = JourneyMapFiles.dimensionFolder(dimension) ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_folder_not"))
+        val holding = heldRegions(dimensionFolder)
 
         // Around you JourneyMap is mapping as you go.
         val player = Minecraft.getInstance().player
@@ -245,8 +247,8 @@ internal object JourneyMapTerrain {
         val refresh = session.tiles.visibleRefresh(fullscreen, map) {
             layout.tilesUnder(minX, maxX) to layout.tilesUnder(minZ, maxZ)
         }
-        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), target.wantsSeaFloor, now, ::isNear, minX, maxX, minZ, maxZ,
-            centreX, centreZ, refresh, Config.preferBlueMapTerrain)
+        val pass = Pass(session, map, layout, scale, holding, mapTypeOf(folder), JourneyMapFiles.mapFolder(dimensionFolder, folder.slice),
+            target.wantsSeaFloor, now, ::isNear, minX, maxX, minZ, maxZ, centreX, centreZ, refresh, Config.preferBlueMapTerrain)
 
         // Nearest first, within a slice of each tick, as Xaero spreads its masks over frames; the
         // minimap, up all through play, gets the smaller slice, as Xaero's does.
@@ -280,10 +282,10 @@ internal object JourneyMapTerrain {
         if (seen.size > MAX_REMEMBERED) seen.entries.removeIf { now - it.value.at > FORGET_MS }
     }
 
-    /** What every square on screen this tick is decided against. */
+    /** What every square on screen this tick is decided against; [regionFolder]: the folder of the map shown. */
     private data class Pass(
         val session: Session, val map: String, val layout: BlueMap.MapLayout, val scale: Int,
-        val holding: Map<Long, RegionImageSet>, val mapType: MapType?, val seaFloor: Boolean, val now: Long,
+        val holding: Map<Long, RegionImageSet>, val mapType: MapType?, val regionFolder: Path, val seaFloor: Boolean, val now: Long,
         val isNear: (Int, Int) -> Boolean,
         val minX: Double, val maxX: Double, val minZ: Double, val maxZ: Double, val centreX: Double, val centreZ: Double,
         val refresh: TileStore.VisibleRefresh?, val preferBlueMap: Boolean,
@@ -363,11 +365,15 @@ internal object JourneyMapTerrain {
         val sources = Sources(firstX, firstZ, across, down, tiles, standIn)
         sources.versions.forEach(::mix)
 
-        // What JourneyMap shows, region by region, and your visits where it shows anything.
+        // What JourneyMap shows, region by region, and your visits where it shows anything. Ground you
+        // have not seen is dated by its region's picture in the map shown, as on Xaero's map; not at
+        // all while that folder is still being listed ([TerrainRules.wanted]).
         val group = square.group
         val regions = Array(group * group) { NOTHING }
         val seens = arrayOfNulls<IntArray>(group * group)
-        val regionMinutes = IntArray(group * group)
+        val regionsKnown = regionAges.isKnown(pass.regionFolder)
+        mix(if (regionsKnown) 1 else 0)
+        val regionMinutes = if (regionsKnown) IntArray(group * group) else null
         for (z in 0 until group) for (x in 0 until group) {
             val regionX = square.x * group + x
             val regionZ = square.z * group + z
@@ -377,9 +383,8 @@ internal object JourneyMapTerrain {
             regions[z * group + x] = chunks
             mix(System.identityHashCode(chunks).toLong())
             if (!chunks.isEmpty) {
-                val dated = seenIn(region, pass, near)
-                seens[z * group + x] = dated.minutes
-                regionMinutes[z * group + x] = dated.regionMinute
+                seens[z * group + x] = seenIn(region, pass, near).minutes
+                regionMinutes?.set(z * group + x, regionAges.minuteOf(pass.regionFolder, regionX, regionZ))
             }
         }
 
@@ -448,22 +453,11 @@ internal object JourneyMapTerrain {
         for (chunkZ in 0 until CHUNKS) for (chunkX in 0 until CHUNKS) {
             minutes[chunkZ * CHUNKS + chunkX] = pass.session.visits.lastSeen(region.folder.dimension, region.x * CHUNKS + chunkX, region.z * CHUNKS + chunkZ)
         }
-        // Ground you have not seen is dated by the region's day picture, as a clear dates it ([CoverDates.chunkDate]).
-        val regionMinute = try {
-            JourneyMapFiles.dayFolder(region.folder.dimension)?.let { JourneyMapFiles.regionFile(it, region.x, region.z) }
-                ?.takeIf { Files.exists(it) }?.let { Clock.minutesOf(Files.getLastModifiedTime(it).toMillis()) } ?: 0
-        } catch (e: Exception) {
-            0
-        }
-        return Seen(minutes, pass.now, regionMinute).also { seen[region] = it }
+        return Seen(minutes, pass.now).also { seen[region] = it }
     }
 
-    /**
-     * JourneyMap's region pictures of [folder]'s map it holds just now, by region key; null when
-     * its folder for the dimension is not known.
-     */
-    private fun heldRegions(folder: Folder): Map<Long, RegionImageSet>? {
-        val dimensionFolder = JourneyMapFiles.dimensionFolder(folder.dimension) ?: return null
+    /** JourneyMap's region pictures it holds just now of the dimension whose folder is [dimensionFolder], by region key. */
+    private fun heldRegions(dimensionFolder: Path): Map<Long, RegionImageSet> {
         return try {
             val found = HashMap<Long, RegionImageSet>()
             for (set in RegionImageCache.INSTANCE.regionImageSets) {
@@ -585,6 +579,7 @@ internal object JourneyMapTerrain {
         building.clear()
         mapped.clear()
         seen.clear()
+        regionAges = RegionAges(builder, JourneyMapFiles.REGION_NAMES)
     }
 
     private fun clear(ui: Context.UI) {

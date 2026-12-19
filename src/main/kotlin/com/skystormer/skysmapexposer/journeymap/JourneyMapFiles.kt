@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.overlay.MapAge
+import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.mojang.blaze3d.platform.NativeImage
@@ -34,7 +35,16 @@ internal object JourneyMapFiles {
     const val REGION = 512
 
     /** JourneyMap's folder for [dimension]'s day map in the world you are in, or null before it has one. */
-    fun dayFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("day")
+    fun dayFolder(dimension: String): Path? = dimensionFolder(dimension)?.let { mapFolder(it, null) }
+
+    /**
+     * JourneyMap's folder, inside its [dimensionFolder], for the day map, or with [slice] for that
+     * cave slice's map, which JourneyMap names by the slice's number.
+     */
+    fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
+
+    /** How JourneyMap names its region pictures ([regionFile]), to date them by ([RegionAges]). */
+    val REGION_NAMES = RegionAges.Names("*.png", Regex("(-?\\d+),(-?\\d+)\\.png"))
 
     /** JourneyMap's chunk cache of [dimension] in the world you are in: one file per region, `c.x.z.jmc`. */
     fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("chunk_cache")

@@ -48,8 +48,11 @@ internal object TerrainPicture {
         val regions: Array<BitSet>,
         /** When you last saw each chunk, for the regions JourneyMap shows anything of; null for the rest. */
         val seen: Array<IntArray?>,
-        /** When JourneyMap last wrote each region's day picture ([Clock] minutes), 0 for none. */
-        val regionMinutes: IntArray,
+        /**
+         * When JourneyMap last wrote each region's picture in the map shown ([Clock] minutes), 0 for
+         * none; null while that map's folder is still being listed.
+         */
+        val regionMinutes: IntArray?,
         val dates: CoverDates, val preferBlueMap: Boolean,
         /** The square's picture now, if any: a picture the same as it is not built again. */
         val old: Made?,
@@ -89,11 +92,11 @@ internal object TerrainPicture {
             val inRegion = Math.floorMod(chunkZ, 32) * 32 + Math.floorMod(chunkX, 32)
             val region = regionZ * group + regionX
             // By the rule both maps share ([TerrainRules.wanted]): a gap is where JourneyMap shows nothing,
-            // and ground you have not seen is dated by JourneyMap's day picture of its region, as a clear
-            // dates it. Painting still tests pixel coverage, including partial chunks at BlueMap's edge.
+            // and ground you have not seen is dated by JourneyMap's picture of its region in the map shown.
+            // Painting still tests pixel coverage, including partial chunks at BlueMap's edge.
             val shown = TerrainRules.wanted(
                 tile, middleX, middleZ, sources.standIn[slot], job.preferBlueMap,
-                job.dates, job.seen[region]?.get(inRegion) ?: 0, job.regionMinutes[region],
+                job.dates, job.seen[region]?.get(inRegion) ?: 0, job.regionMinutes?.get(region),
             ) { !job.regions[region][inRegion] }
             if (shown) wanted.set(cz * cells + cx)
         }

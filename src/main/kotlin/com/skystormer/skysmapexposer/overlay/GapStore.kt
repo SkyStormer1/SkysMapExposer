@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.SafeFiles
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executor
 
@@ -18,27 +19,31 @@ import java.util.concurrent.Executor
  */
 class GapStore(private val folder: Path, private val io: Executor) {
 
-    private val byDimension = HashMap<String, LongOpenHashSet>()
+    private val byRecord = HashMap<String, LongOpenHashSet>()
 
-    /** What each dimension's record held when last read or written, so an unchanged one is not written again. */
+    /** What each record held when last read or written, so an unchanged one is not written again. */
     private val saved = HashMap<String, LongOpenHashSet>()
 
-    fun gapsIn(dimension: String): LongOpenHashSet = byDimension.getOrPut(dimension) {
-        read(fileFor(dimension)).also { saved[dimension] = LongOpenHashSet(it) }
+    fun gapsIn(record: String): LongOpenHashSet = byRecord.getOrPut(record) {
+        // Before each cave layer had its own, cave gaps went into the dimension's one record, now the
+        // surface's: that old mixed one is dropped and learned again, not taken for the surface's.
+        val old = SafeFiles.recordFile(folder, OLD_PREFIX, record)
+        io.execute { Files.deleteIfExists(old) }
+        read(fileFor(record)).also { saved[record] = LongOpenHashSet(it) }
     }
 
-    /** Writes every dimension changed since it was read or last written, off the client thread. */
+    /** Writes every record changed since it was read or last written, off the client thread. */
     fun save() {
-        for ((dimension, gaps) in byDimension) {
-            if (gaps == saved[dimension]) continue
+        for ((record, gaps) in byRecord) {
+            if (gaps == saved[record]) continue
             val copy = LongOpenHashSet(gaps)
-            saved[dimension] = copy
-            val path = fileFor(dimension)
+            saved[record] = copy
+            val path = fileFor(record)
             io.execute { write(path, copy) }
         }
     }
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "gaps", dimension)
+    private fun fileFor(record: String): Path = SafeFiles.recordFile(folder, PREFIX, record)
 
     private fun read(path: Path): LongOpenHashSet {
         val gaps = LongOpenHashSet()
@@ -54,5 +59,8 @@ class GapStore(private val folder: Path, private val io: Executor) {
 
     private companion object {
         const val MAGIC = 0x534D4731 // "SMG1"
+        const val PREFIX = "layer-gaps"
+        /** Records from before each layer had its own ([gapsIn]). */
+        const val OLD_PREFIX = "gaps"
     }
 }

@@ -28,7 +28,7 @@ class CacheFormatBench {
         val scratch = Files.createTempDirectory("smet-bench")
 
         fun pngLoad(file: Path, factor: Int): IntArray {
-            val colours = TilePixels.decode(Files.readAllBytes(file), tileSize, 1)
+            val colours = TilePixels.decode(TilePixels.read(Files.readAllBytes(file), tileSize), tileSize, 1)
             return TilePixels.shrink(colours, tileSize + 1, tileSize, factor)
         }
 
@@ -50,7 +50,7 @@ class CacheFormatBench {
             var finest = 0L
             var buildNanos = 0L
             val files = sample.map { png ->
-                val colours = TilePixels.decode(Files.readAllBytes(png), tileSize, 1)
+                val colours = TilePixels.decode(TilePixels.read(Files.readAllBytes(png), tileSize), tileSize, 1)
                 val t = System.nanoTime()
                 val bytes = layout.pack?.let { TileFile.encode("x", colours, tileSize + 1, tileSize, factors, level = level, pack = it) }
                     ?: TileFile.encode("x", colours, tileSize + 1, tileSize, factors, level = level)

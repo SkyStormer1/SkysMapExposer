@@ -38,7 +38,7 @@ class TileShapeTest {
 
     @Test
     fun decodersRefuseTheWrongShapeToo() {
-        assertThrows<IOException> { TilePixels.decode(png(9, 18), tileSize = 4, blocksPerPixel = 1) }
+        assertThrows<IOException> { TilePixels.read(png(9, 18), tileSize = 4) }
         assertThrows<IOException> { BlueMapPicture.decode(0, 0, 4, png(9, 18)) }
     }
 }

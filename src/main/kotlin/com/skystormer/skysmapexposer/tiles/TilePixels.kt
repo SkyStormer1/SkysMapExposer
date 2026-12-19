@@ -26,11 +26,9 @@ object TilePixels {
      * BlueMap's colours are flat; its web viewer shades them in a shader from the height half. Here
      * each pixel is lit the way Xaero lights its own map ([xaeroLight]), so BlueMap's part of the
      * map has the same relief and brightness as the part you explored. The first row and column
-     * are lit with the ground just outside the tile, [rim], where it is known.
+     * are lit with the ground just outside the tile, [rim], where it is known. [source] is the tile
+     * already [read].
      */
-    fun decode(bytes: ByteArray, tileSize: Int, blocksPerPixel: Int): IntArray = decode(read(bytes, tileSize), tileSize, blocksPerPixel)
-
-    /** [decode] from a tile already [read]. */
     fun decode(source: IntArray, tileSize: Int, blocksPerPixel: Int, rim: Rim = Rim.UNKNOWN): IntArray {
         val width = tileSize + 1
 

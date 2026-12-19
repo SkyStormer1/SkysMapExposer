@@ -770,37 +770,53 @@ class TileStore(
         SafeFiles.write(tileFile(key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), lit, edges))
         tile.imageSize = imageSize
         ready(tile, TilePixels.presence(colours), contentMinute)
-        relightAround(key)
+        relightAround(key, tile.tileSize to lit)
     }
 
     /**
      * After [key]'s picture was written or let go of: lights again, on a worker, the edges of it and
      * of the tiles south and east of it whose files were lit with other neighbours than are on disk
      * now ([relight]). A relight changes no picture, so it never sets off another: nothing loops.
+     * [own]: the size of [key]'s file just written ([build]) and what it was lit with, so it is not read
+     * back. Only the neighbours' headers are read to tell ([litBy]), their edges only for a tile to light.
      */
-    private fun relightAround(key: Key) {
+    private fun relightAround(key: Key, own: Pair<Int, List<String>>? = null) {
         for ((dx, dz) in AROUND) {
             val near = key.copy(x = key.x + dx, z = key.z + dz)
-            val header = try {
-                TileFile.header(tileFile(near))
+            val (tileSize, litWith) = (if (dx == 0 && dz == 0) own else null) ?: try {
+                TileFile.header(tileFile(near)).let { it.tileSize to it.lit }
             } catch (e: IOException) {
                 continue
             }
-            if (rim(near, header.tileSize).second != header.lit) runLoad { relight(near) }
+            if (litBy(near, tileSize) == litWith) continue
+            val (rim, lit) = rim(near, tileSize)
+            if (lit == litWith) continue
+            // Not counted in [busy]: no map is waiting on it, and background work need not wait for it.
+            try {
+                workers.execute { relight(near, tileSize, rim, lit) }
+            } catch (_: RejectedExecutionException) {
+                // Closing: lit again when it is next written.
+            }
         }
     }
 
-    /** Lights [key]'s edges again with the neighbours on disk now, unless they are those it was lit with. */
-    private fun relight(key: Key) = locked(key) {
+    /**
+     * Lights [key]'s edges again with [rim], the ground of the neighbours [lit] names, worked out for a
+     * file [tileSize] blocks across ([relightAround]), unless it is lit with those already. A
+     * neighbour changed since then is read again, so an older rim is never written over a newer one.
+     */
+    private fun relight(key: Key, tileSize: Int, rim: TilePixels.Rim, lit: List<String>) = locked(key) {
         try {
             val file = tileFile(key)
             val (header, edges) = TileFile.edges(file)
             if (edges == null) return@locked
-            val (rim, lit) = rim(key, header.tileSize)
-            if (lit == header.lit) return@locked
+            val now = litBy(key, header.tileSize)
+            if (now == header.lit) return@locked
+            val (useRim, useLit) = if (now == lit && header.tileSize == tileSize) rim to lit else rim(key, header.tileSize)
+            if (useLit == header.lit) return@locked
             val pixels = TileFile.pixels(file, 1) ?: return@locked
-            val colours = TilePixels.relit(pixels, TileFile.presence(file).second, header.tileSize, edges, rim)
-            SafeFiles.write(file, TileFile.encode(header.hash, colours, header.imageSize, header.tileSize, TilePixels.factorsFor(header.tileSize), lit, edges))
+            val colours = TilePixels.relit(pixels, TileFile.presence(file).second, header.tileSize, edges, useRim)
+            SafeFiles.write(file, TileFile.encode(header.hash, colours, header.imageSize, header.tileSize, TilePixels.factorsFor(header.tileSize), useLit, edges))
             if (tiles.containsKey(key)) repaintDue[key] = System.currentTimeMillis() + REPAINT_QUIET_MS
         } catch (e: Exception) {
             // Let go of or replaced meanwhile, or stopped on leaving: nothing to light.
@@ -814,15 +830,25 @@ class TileStore(
      * ([NEIGHBOURS]), to light its edges with, and those tiles' hashes ([TileFile.Header.lit]).
      */
     private fun rim(key: Key, tileSize: Int): Pair<TilePixels.Rim, List<String>> {
-        val found = NEIGHBOURS.map { (dx, dz) ->
+        val found = neighbours(key, tileSize, { TileFile.edges(it) }) { it.first }
+        return TilePixels.Rim.of(found[0]?.second, found[1]?.second, found[2]?.second) to found.map { it?.first?.hash ?: "" }
+    }
+
+    /** What [rim] would say [key] is lit with now, from the neighbours' headers alone: cheap, to tell whether a relight is needed. */
+    private fun litBy(key: Key, tileSize: Int): List<String> = neighbours(key, tileSize, { TileFile.header(it) }) { it }.map { it?.hash ?: "" }
+
+    /**
+     * What [read] gives of the files of [key]'s [NEIGHBOURS], in their order; null for one not on disk,
+     * not readable, of another tile size, or without what lighting edges takes, which lights nothing.
+     */
+    private fun <T : Any> neighbours(key: Key, tileSize: Int, read: (Path) -> T, header: (T) -> TileFile.Header): List<T?> =
+        NEIGHBOURS.map { (dx, dz) ->
             try {
-                TileFile.edges(tileFile(key.copy(x = key.x + dx, z = key.z + dz))).takeIf { (header, edges) -> edges != null && header.tileSize == tileSize }
+                read(tileFile(key.copy(x = key.x + dx, z = key.z + dz))).takeIf { header(it).let { h -> h.tileSize == tileSize && h.hasEdges } }
             } catch (e: IOException) {
                 null
             }
         }
-        return TilePixels.Rim.of(found[0]?.second, found[1]?.second, found[2]?.second) to found.map { it?.first?.hash ?: "" }
-    }
 
     /** A whole download, as for a tile not on disk. */
     private fun download(tile: Tile, meta: Properties, now: Long, revalidate: Boolean = false) {

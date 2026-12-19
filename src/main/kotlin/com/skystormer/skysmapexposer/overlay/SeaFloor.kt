@@ -55,8 +55,15 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     /** A map's 3D tile layout and its textures' colours, read once. */
     private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>)
 
-    /** [ahead]: zoomed out, only downloading onto disk; nothing is kept in memory or drawn. */
-    private class Build(val tile: TileStore.Tile, val map: String, val originX: Int, val originZ: Int, val ahead: Boolean, val generation: Int) {
+    /**
+     * [ahead]: zoomed out, only downloading onto disk; nothing is kept in memory or drawn. [reuse]: the
+     * tile still has the floor a finished build gave it ([finished]), drawn again only if a 3D tile under
+     * it is due to be asked about.
+     */
+    private class Build(
+        val tile: TileStore.Tile, val map: String, val originX: Int, val originZ: Int, val ahead: Boolean, val generation: Int,
+        val reuse: Boolean = false,
+    ) {
         @Volatile var wantedAt = 0L
 
         /** The block area on screen when last drawn: `minX, minZ, maxX, maxZ`. */
@@ -67,6 +74,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val arrived = ConcurrentLinkedQueue<Pair<Hires, FloorColumns>>()
 
         @Volatile var started = false
+        /** [start] has found its 3D tiles. */
+        @Volatile var listed = false
         /** Not started again before this, after a start that failed ([start]). */
         @Volatile var retryAt = 0L
         @Volatile var composing = false
@@ -91,6 +100,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      */
     private val withFloor: MutableSet<TileStore.Tile> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 
+    /**
+     * Tiles whose build was let go of finished ([want]): their floor is whole, so drawn again they are
+     * only asked about, not composed again. Weakly, as [withFloor]. Client thread.
+     */
+    private val finished: MutableSet<TileStore.Tile> = Collections.newSetFromMap(WeakHashMap())
+
     /** Bumped by [clear]: a build from before it draws no floor, even one already being drawn. */
     @Volatile private var generation = 0
     private var prunedAt = 0L
@@ -106,7 +121,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      */
     private val fetching: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
 
-    /** 3D tiles whose download failed, and when they may be asked for again. */
+    /** 3D tiles whose download failed, and when they may be asked for again; let go of once that is past ([want]). */
     private val hiresRetryAt = ConcurrentHashMap<Hires, Long>()
     // A Java object, which Kotlin's Any is not: the downloaders wait on it.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
@@ -154,9 +169,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         centreZ = cameraZ
         drainHiresRestarts()
         var build = builds[tile.key]
+        val restarted = restart.remove(tile.key)
         // Zoomed in on a tile only downloaded ahead: started again, finding its 3D tiles on disk.
-        if (build == null || build.tile !== tile || build.ahead && closeUp || restart.remove(tile.key)) {
-            build = Build(tile, map, tile.key.x * tile.tileSize, tile.key.z * tile.tileSize, ahead = !closeUp, generation)
+        if (build == null || build.tile !== tile || build.ahead && closeUp || restarted) {
+            if (restarted) finished.remove(tile)
+            val reuse = closeUp && finished.remove(tile)
+            build = Build(tile, map, tile.key.x * tile.tileSize, tile.key.z * tile.tileSize, ahead = !closeUp, generation, reuse)
             builds[tile.key] = build
         }
         build.wantedAt = now
@@ -182,14 +200,20 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             queue(build)
         }
         // Builds not drawn for a while let go of, with what they hold (a few MB each while part done):
-        // made again from the 3D tiles on disk when next drawn.
+        // made again from the 3D tiles on disk when next drawn. A finished one's floor stays on its tile
+        // ([finished]), so that is not composed again, nor its textures made again, for nothing.
         if (now - prunedAt > PRUNE_EVERY_MS) {
             prunedAt = now
             val idle = builds.values.filter { now - it.wantedAt > IDLE_MS && it !== build }
             for (old in idle) {
                 builds.remove(old.tile.key)
                 queued.values.forEach { it.remove(old) }
+                if (!old.ahead && old.listed && !old.composing && old.waiting.isEmpty() && old.arrived.isEmpty() && old.generation == generation) {
+                    finished.add(old.tile)
+                }
             }
+            // Failed 3D tiles past their wait: asked for again like any other, so nothing is kept of them.
+            hiresRetryAt.values.removeIf { it <= now }
         }
     }
 
@@ -205,7 +229,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             for (tile in withFloor) tile.floor = null
             withFloor.clear()
         }
-        for (build in builds.values) build.tile.floor = null
+        finished.clear()
         builds.clear()
         queued.clear()
     }
@@ -231,21 +255,27 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val firstZ = layout.tileZ(build.originZ)
             val lastZ = layout.tileZ(build.originZ + size - 1)
             var wet = false
+            val onDisk = ArrayList<Hires>()
             for (hz in firstZ..lastZ) {
                 for (hx in firstX..lastX) {
                     if (!looksWet(picture, size, build, layout, hx, hz)) continue
                     wet = true
                     val hires = Hires(build.map, hx, hz)
                     val kept = disk(hires)
-                    // What is on disk is shown meanwhile, even when it is due to be asked about.
-                    if (!build.ahead && kept.columns) readColumns(hires)?.let { build.arrived.add(hires to it) }
+                    if (kept.columns) onDisk.add(hires)
                     if (kept.due) build.waiting.add(hires)
                 }
+            }
+            // What is on disk is shown meanwhile, even when it is due to be asked about; not read at all
+            // when the tile has its whole floor already ([Build.reuse]) and nothing is due.
+            if (!build.ahead && !(build.reuse && build.waiting.isEmpty())) {
+                for (hires in onDisk) readColumns(hires)?.let { build.arrived.add(hires to it) }
             }
             // Nothing under water any more (the picture changed to land): nothing will be composed,
             // and the old sea floor would stay drawn over the new land.
             if (!wet && !build.ahead) build.tile.floor = null
             queue(build)
+            build.listed = true
             done = true
         } catch (e: Exception) {
             if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
@@ -602,7 +632,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             // the one never comes between the other.
             synchronized(withFloor) {
                 if (build.generation != generation) return
-                build.tile.floor = floor
+                // The same floor as before: kept, or every texture of the tile would be made again for nothing.
+                val old = build.tile.floor
+                if (old == null || !old.contentEquals(floor)) build.tile.floor = floor
                 withFloor.add(build.tile)
             }
             if (build.waiting.isEmpty() && build.arrived.isEmpty()) {

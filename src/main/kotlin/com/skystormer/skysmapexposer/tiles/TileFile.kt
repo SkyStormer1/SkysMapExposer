@@ -51,6 +51,9 @@ object TileFile {
     /** @property lit the hashes of the pictures north, west and north-west its edges were lit with, "" for none. */
     class Header(val hash: String, val lit: List<String>, val tileSize: Int, val imageSize: Int, val sections: Map<Int, LongArray>) {
         val factors: Set<Int> get() = sections.keys - PRESENCE - EDGES
+
+        /** Whether the file keeps what lighting its edges again takes ([edges]). */
+        val hasEdges: Boolean get() = EDGES in sections
     }
 
     /** A file made by an earlier version of this mod, not one that went wrong: fetched again without a fuss. */
