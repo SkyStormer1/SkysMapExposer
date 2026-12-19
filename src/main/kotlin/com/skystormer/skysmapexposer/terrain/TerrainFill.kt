@@ -1414,8 +1414,8 @@ object TerrainFill {
             val key = if (is3d) "skysmapexposer.fill.nothing_build_bluemap_map" else "skysmapexposer.fill.nothing_build_bluemap_surface"
             Ui.text(key, job.map, job.targets.joinToString(", ") { it.name })
         } else {
-            (if (job.cancelled) Ui.text("skysmapexposer.fill.stopped") else Ui.text("skysmapexposer.fill.done")) + summary(job) +
-                (if (empty > 0) Ui.text("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
+            Ui.text(if (job.cancelled) "skysmapexposer.fill.stopped" else "skysmapexposer.fill.done", summary(job)) +
+                (if (empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
         }
         Log.info("Terrain fill ({}): {} chunks built; {}; {} of {} BlueMap tiles found for map '{}'", job.source, built, summary(job), found, asked, job.map)
     }
