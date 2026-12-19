@@ -58,7 +58,7 @@ internal object JourneyMapShared {
                 colour = shadeColour(colour, 1f + ((height - north) + (height - west)).coerceIn(-6, 6) * SLOPE) and 0xFFFFFF
                 chunk.overlays[i]?.let { layers ->
                     val depth = (chunk.top[i] - chunk.height[i]).coerceAtLeast(1)
-                    // Kelp and seagrass reach up near the surface; JourneyMap shows the water over them.
+                    // Ground that is a plant (kelp, seagrass) reaches up near the surface: the water over it at its thickest.
                     val plantBelow = BlockMD.get(state).hasFlag(BlockFlag.Plant)
                     for (layer in layers) {
                         val md = BlockMD.get(layer.state)

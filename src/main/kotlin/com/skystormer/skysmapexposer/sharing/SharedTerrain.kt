@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.sharing
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
+import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -10,11 +11,14 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.UnreadableRegion
+import com.skystormer.skysmapexposer.packXZ
+import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.sharing.ShareFormat.unzigzag
 import com.skystormer.skysmapexposer.sharing.ShareFormat.varint
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.loader.api.FabricLoader
@@ -39,6 +43,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.RandomAccessFile
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDateTime
@@ -54,6 +59,7 @@ import java.util.concurrent.ThreadLocalRandom
  * The file: [MAGIC], [VERSION], who saved it, the dimension, Xaero's cave layer it was read from
  * (version 2 on; version 1 files are the surface), the area and when; then one entry per region —
  * its position, chunk count and byte length, then the batch itself ([ShareFormat], checksummed).
+ * Someone else's file is checked before anything of it is offered ([read]).
  */
 object SharedTerrain {
 
@@ -61,17 +67,28 @@ object SharedTerrain {
     val MAGIC = "SMEMAP".toByteArray(Charsets.US_ASCII)
     const val VERSION = 2
     private const val MAX_ENTRY = 64 shl 20
+    /** Bytes before each region's batch: its position, chunk count and length ([writeRegion]). */
+    private const val ENTRY_HEAD = 16
+    /**
+     * The most regions a file may hold: some 268 million chunks, far more than any map saved, so a
+     * file made of millions of tiny entries is refused rather than filling the memory.
+     */
+    private const val MAX_ENTRIES = 1 shl 18
+    /** The longest "who it is from" kept from a file: a player's name is at most 16 letters. */
+    private const val MAX_FROM = 32
 
     /**
      * The most a region may unpack to: far more than a full region of the busiest terrain needs, so
      * a file made to unpack into gigabytes is refused rather than freezing the game.
      */
     private const val MAX_UNPACKED = 64 shl 20
-    /** The widest a terrain file may be, in chunks: the whole world, border to border. */
+    /** The widest a terrain file may be, in chunks: the whole world, border to border ([WORLD]). */
     private const val MAX_FILE_SIDE = 3_750_000
-    /** Saving more chunks a side than this asks first ([bigWarning]); the same as a share in chat. */
+    /** The chunks inside the world border at its widest, 30 million blocks out each way. */
+    private val WORLD = ShareFormat.Area(-MAX_FILE_SIDE / 2, -MAX_FILE_SIDE / 2, MAX_FILE_SIDE / 2 - 1, MAX_FILE_SIDE / 2 - 1)
+    /** Saving more chunks a side than this asks first ([bigWarning]). */
     const val WARN_SIDE = ShareFormat.MAX_SIDE
-    /** Room kept free on the drive: a save does not start, or stops, rather than leave less. */
+    /** Layers kept on one block at most: any more are left out when it is written ([Writer]), and a file with more is damaged. */
     private const val MAX_OVERLAYS = 16
     private const val KEEP_OPENED = 5
     private val FILE_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss")
@@ -80,7 +97,11 @@ object SharedTerrain {
 
     class Entry(val regionX: Int, val regionZ: Int, val chunks: Int, val offset: Long, val length: Int)
 
-    class Opened(val path: Path, val from: String, val dimensionId: String, val layer: Int, val area: ShareFormat.Area, val entries: List<Entry>) {
+    /** A file opened ([read]); [cutShort] if it ended part way through a region, which is left out with the rest. */
+    class Opened(
+        val path: Path, val from: String, val dimensionId: String, val layer: Int, val area: ShareFormat.Area, val entries: List<Entry>,
+        val cutShort: Boolean = false,
+    ) {
         val chunks get() = entries.sumOf { it.chunks }
     }
 
@@ -106,14 +127,18 @@ object SharedTerrain {
 
     /**
      * A new file in the shared maps folder for terrain of [dimensionId] near [area], named for where
-     * and when, and the `.part` file it is written to first and moved over it once whole.
+     * and when, and the `.part` file it is written to first and moved over it once whole. A `.part`
+     * file left by a save the game was killed during is cleared away first.
      */
     fun newFile(dimensionId: String, area: ShareFormat.Area): Pair<Path, Path> {
         val name = Ui.dimensionName(dimensionId) ?: dimensionId.substringAfter(':')
-        val base = "$name near ${area.x} ${area.z} ${LocalDateTime.now().format(FILE_STAMP)}".replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val base = SafeFiles.readableName("$name near ${area.x} ${area.z} ${LocalDateTime.now().format(FILE_STAMP)}")
         Files.createDirectories(folder)
-        return folder.resolve(base + EXTENSION) to folder.resolve("$base$EXTENSION.part")
+        SafeFiles.clearLeftovers(folder, "*$EXTENSION$PART")
+        return folder.resolve(base + EXTENSION) to folder.resolve("$base$EXTENSION$PART")
     }
+
+    private const val PART = ".part"
 
     /**
      * The chat line for a saved [file] of [chunks] chunks and [size] bytes, with how many old-season
@@ -188,16 +213,29 @@ object SharedTerrain {
     }
 
     /**
-     * The regions of [wanted] (all of [files] when null) that [has] a file of, from [files], the
-     * regions there are files of: by going through whichever is fewer, the area or the files, so a
+     * The regions of [wanted] (all of [mapped] when null) out of [mapped], every region the map has
+     * anything of, row by row: by going through whichever is fewer, the area or the regions, so a
      * huge area typed in costs no more than the map there is.
      */
-    fun regionsIn(wanted: ShareFormat.Area?, files: Set<Pair<Int, Int>>, has: (Int, Int) -> Boolean = { x, z -> (x to z) in files }): List<Pair<Int, Int>> {
-        if (wanted == null) return files.sortedWith(compareBy({ it.second }, { it.first }))
-        val area = Squares(wanted.left, wanted.top, wanted.right, wanted.bottom, 32)
-        if (area.count > files.size + 4096L) return files.filter { (x, z) -> area.contains(x, z) }.sortedWith(compareBy({ it.second }, { it.first }))
-        // A row at a time, as the files are sorted.
-        return buildList { for (z in area.top..area.bottom) for (x in area.left..area.right) if (has(x, z)) add(x to z) }
+    fun regionsIn(wanted: ShareFormat.Area?, mapped: Set<Pair<Int, Int>>): List<Pair<Int, Int>> {
+        if (wanted == null) return mapped.sortedWith(compareBy({ it.second }, { it.first }))
+        val area = regionsOf(wanted)
+        if (area.count > mapped.size + 4096L) return mapped.filter { (x, z) -> area.contains(x, z) }.sortedWith(compareBy({ it.second }, { it.first }))
+        return buildList { for (z in area.top..area.bottom) for (x in area.left..area.right) if ((x to z) in mapped) add(x to z) }
+    }
+
+    /** The regions [area] reaches into. */
+    private fun regionsOf(area: ShareFormat.Area) = Squares(area.left, area.top, area.right, area.bottom, 32)
+
+    /**
+     * The area a file of [regions] (from [regionsIn]) covers: [wanted] (all of the regions when
+     * null), but no further than the regions reach nor past the world border, so a box typed far
+     * bigger than the map, or past the border, still makes a file that opens ([read]). Null if
+     * nothing of the regions is inside the border.
+     */
+    fun fileArea(wanted: ShareFormat.Area?, regions: Collection<Pair<Int, Int>>): ShareFormat.Area? {
+        val span = spanning(regions)?.within(WORLD) ?: return null
+        return if (wanted == null) span else wanted.within(span)
     }
 
     /** The chunks spanning [regions]; null if there are none. */
@@ -254,9 +292,18 @@ object SharedTerrain {
         else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
     }
 
-    /** What to say when a save found nothing: all [oldLeftOut] chunks there were old-season, else [none]. */
-    fun nothingSaved(oldLeftOut: Int, none: String): String =
-        if (oldLeftOut > 0) Ui.text("skysmapexposer.shared.nothing_your_map_there", oldLeftOut) else none
+    /**
+     * What to say when a save found nothing: all [oldLeftOut] chunks there were old-season; or the
+     * [notLoaded] regions Xaero did not load were all there was; else that nothing there is mapped.
+     */
+    fun nothingSaved(oldLeftOut: Int, notLoaded: Int): String = when {
+        oldLeftOut > 0 -> Ui.text("skysmapexposer.shared.nothing_your_map_there", oldLeftOut) + notLoadedNote(notLoaded)
+        notLoaded > 0 -> Ui.text("skysmapexposer.edit.nothing_saved_not_loaded", notLoaded)
+        else -> Ui.text("skysmapexposer.edit.nothing_your_map_there")
+    }
+
+    /** The note on a save's line for [notLoaded] regions Xaero did not load, which were left out; none for none. */
+    fun notLoadedNote(notLoaded: Int): String = if (notLoaded > 0) Ui.text("skysmapexposer.edit.regions_xaero_did_not", notLoaded) else ""
 
     /** Starts a terrain file: everything before the regions. */
     fun startFile(out: DataOutputStream, from: String, dimensionId: String, layer: Int, area: ShareFormat.Area) {
@@ -299,6 +346,7 @@ object SharedTerrain {
                 varint(data, ShareFormat.zigzag(chunk.top[i] - chunk.height[i]))
                 varint(data, chunk.biome[i]?.let { biomes.getOrPut(it) { biomes.size } + 1 } ?: 0)
                 data.writeByte(lightAndGlow(chunk.light[i], chunk.glowing[i]))
+                // The one place the layers are capped, for either map.
                 val overlays = chunk.overlays[i].orEmpty().take(MAX_OVERLAYS)
                 varint(data, overlays.size)
                 for (overlay in overlays) {
@@ -320,8 +368,15 @@ object SharedTerrain {
 
         private fun stateIndex(state: BlockState?): Int = states.getOrPut(state ?: Blocks.AIR.defaultBlockState()) { states.size }
 
-        private fun lightAndGlow(light: Byte, glowing: Boolean): Int = (light.toInt() and 15) or (if (glowing) 16 else 0)
+        /** A block's light and glow packed as the file keeps them, one byte: the light below, glowing above it. */
+        private fun lightAndGlow(light: Byte, glowing: Boolean): Int = (light.toInt() and 15) or (if (glowing) GLOWING else 0)
     }
+
+    private const val GLOWING = 16
+
+    private fun lightOf(bits: Int): Byte = (bits and 15).toByte()
+
+    private fun glowingOf(bits: Int): Boolean = bits and GLOWING != 0
 
     // ---- opening ----
 
@@ -355,9 +410,7 @@ object SharedTerrain {
                 read(path)
             } catch (e: Exception) {
                 Log.error("Could not open the map file $path", e)
-                Minecraft.getInstance().execute {
-                    Ui.tell(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, e.message ?: e.javaClass.simpleName))
-                }
+                Minecraft.getInstance().execute { Ui.tell(Component.translatable("skysmapexposer.shared.could_not_open", path.fileName, whyUnreadable(e))) }
                 return@background
             }
             Minecraft.getInstance().execute { offer(path, file) }
@@ -369,12 +422,14 @@ object SharedTerrain {
         val player = Minecraft.getInstance().player ?: return
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
         opened[id] = file
-        while (opened.size > KEEP_OPENED) opened.remove(opened.keys.first())
+        opened.trimTo(KEEP_OPENED, emptyList())
         val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
+        val line = Component.translatable("skysmapexposer.shared.someones_terrain", file.from, file.chunks, name, layer, file.area.x, file.area.z)
+        if (file.cutShort) line.append(Component.translatable("skysmapexposer.shared.cut_short_kept", file.entries.size))
         Ui.tell(
-            Component.translatable("skysmapexposer.shared.someones_terrain", file.from, file.chunks, name, layer, file.area.x, file.area.z)
+            line
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
                 .append(Component.literal(" "))
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))
@@ -395,43 +450,68 @@ object SharedTerrain {
         emptyList()
     }
 
-    private fun read(path: Path): Opened {
-        DataInputStream(Files.newInputStream(path).buffered()).use { input ->
-            val magic = ByteArray(MAGIC.size).also { input.readFully(it) }
-            if (!magic.contentEquals(MAGIC)) error(Ui.text("skysmapexposer.shared.not_skys_map_exposer"))
+    /** Why a file could not be opened ([read]), in a few words: in the player's language, the full error in the log. */
+    private class Unreadable(why: String) : Exception(why)
+
+    /** What to tell the player of [e], from opening a file: what [read] said, else as near as can be said. */
+    private fun whyUnreadable(e: Exception): String = when (e) {
+        is Unreadable -> e.message!!
+        is EOFException -> Ui.text("skysmapexposer.shared.cut_short")
+        is FileSystemException -> Ui.text("skysmapexposer.shared.could_not_read")
+        else -> Ui.text("skysmapexposer.shared.damaged")
+    }
+
+    /**
+     * The list of regions of terrain file [path], checked, as it may be anyone's: who it is from
+     * made plain and short ([MAX_FROM]), a real dimension, a layer Xaero can have, every region in
+     * the file's area, none twice and at most [MAX_ENTRIES] of them. Each region's place in the file
+     * is counted as it is read past. A file cut short (a download that stopped) keeps the regions
+     * before the cut ([Opened.cutShort]). Throws if it cannot be opened ([whyUnreadable]).
+     */
+    internal fun read(path: Path): Opened {
+        val size = Files.size(path)
+        val counted = ShareFormat.Counted(Files.newInputStream(path).buffered())
+        DataInputStream(counted).use { input ->
+            fun damaged(): Nothing = throw Unreadable(Ui.text("skysmapexposer.shared.damaged"))
+            fun notOurs(): Nothing = throw Unreadable(Ui.text("skysmapexposer.shared.not_skys_map_exposer"))
+            if (size < MAGIC.size) notOurs()
+            if (!ByteArray(MAGIC.size).also { input.readFully(it) }.contentEquals(MAGIC)) notOurs()
             val version = input.readInt()
-            if (version !in 1..VERSION) error(Ui.text("skysmapexposer.shared.was_made_by_different"))
-            val from = input.readUTF()
+            if (version !in 1..VERSION) throw Unreadable(Ui.text("skysmapexposer.shared.was_made_by_different"))
+            val from = ShareFormat.clean(input.readUTF()).take(MAX_FROM).ifEmpty { "?" }
             val dimensionId = input.readUTF()
+            if (!ShareFormat.validDimension(dimensionId)) damaged()
             val layer = if (version >= 2) input.readInt() else MapLayers.SURFACE
+            if (!MapLayers.validLayer(layer)) damaged()
             val area = ShareFormat.readArea(input, MAX_FILE_SIDE)
             input.readLong()
-            var offset = MAGIC.size + 4L + utfSize(from) + utfSize(dimensionId) + (if (version >= 2) 4 else 0) + 16 + 8
+            val regions = regionsOf(area)
+            val seen = LongOpenHashSet()
             val entries = ArrayList<Entry>()
-            while (true) {
-                val rx = try {
-                    input.readInt()
-                } catch (e: EOFException) {
+            var cutShort = false
+            while (counted.count < size) {
+                if (size - counted.count < ENTRY_HEAD) {
+                    cutShort = true
                     break
                 }
+                val rx = input.readInt()
                 val rz = input.readInt()
                 val chunks = input.readInt()
                 val length = input.readInt()
-                if (chunks !in 1..32 * 32 || length !in 1..MAX_ENTRY) error(Ui.text("skysmapexposer.shared.damaged"))
-                offset += 16
+                if (chunks !in 1..32 * 32 || length !in ShareFormat.MIN_PACKED..MAX_ENTRY) damaged()
+                if (!regions.contains(rx, rz) || !seen.add(packXZ(rx, rz)) || entries.size >= MAX_ENTRIES) damaged()
+                val offset = counted.count
+                if (offset + length > size) {
+                    cutShort = true
+                    break
+                }
                 entries.add(Entry(rx, rz, chunks, offset, length))
                 input.skipNBytes(length.toLong())
-                offset += length
             }
-            if (entries.isEmpty()) error(Ui.text("skysmapexposer.shared.holds_no_terrain"))
-            return Opened(path, from, dimensionId, layer, area, entries)
+            if (entries.isEmpty()) throw Unreadable(Ui.text(if (cutShort) "skysmapexposer.shared.cut_short" else "skysmapexposer.shared.holds_no_terrain"))
+            if (cutShort) Log.warn("The map file {} was cut short after {} whole regions; the rest is left out", path, entries.size)
+            return Opened(path, from, dimensionId, layer, area, entries, cutShort)
         }
-    }
-
-    private fun utfSize(text: String): Int {
-        val out = ByteArrayOutputStream()
-        DataOutputStream(out).writeUTF(text)
-        return out.size()
     }
 
     /**
@@ -483,15 +563,15 @@ object SharedTerrain {
                 chunk.top[i] = (height + unzigzag(varint(input))).toShort()
                 chunk.biome[i] = varint(input).let { if (it == 0) null else biomes.entry(it - 1, "biome") }
                 val lightAndGlow = input.readUnsignedByte()
-                chunk.light[i] = (lightAndGlow and 15).toByte()
-                chunk.glowing[i] = lightAndGlow and 16 != 0
+                chunk.light[i] = lightOf(lightAndGlow)
+                chunk.glowing[i] = glowingOf(lightAndGlow)
                 val overlays = varint(input)
                 if (overlays > MAX_OVERLAYS) error("$overlays layers on one block")
                 if (overlays > 0) {
                     chunk.overlays[i] = List(overlays) {
                         val state = states.entry(varint(input), "block")
                         val bits = input.readUnsignedByte()
-                        SharedOverlay(state, (bits and 15).toByte(), bits and 16 != 0, input.readUnsignedByte())
+                        SharedOverlay(state, lightOf(bits), glowingOf(bits), input.readUnsignedByte())
                     }
                 }
             }

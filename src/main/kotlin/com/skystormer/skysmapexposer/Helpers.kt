@@ -55,6 +55,9 @@ fun <K, V> lruMap(keep: Int): LinkedHashMap<K, V> = object : LinkedHashMap<K, V>
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>) = size > keep
 }
 
+/** A set that keeps only the [keep] entries added most lately ([lruMap]), letting go of the rest. Not thread safe. */
+fun <T> lruSet(keep: Int): MutableSet<T> = java.util.Collections.newSetFromMap(lruMap(keep))
+
 /** [colour] (0xAARRGGBB) times [tint] (0xRRGGBB), channel by channel as the maps tint, keeping [colour]'s alpha. */
 fun multiplyColour(colour: Int, tint: Int): Int {
     fun channel(shift: Int) = ((colour shr shift) and 0xFF) * ((tint shr shift) and 0xFF) / 255

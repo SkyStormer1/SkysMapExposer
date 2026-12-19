@@ -9,6 +9,14 @@ object MapLayers {
     const val SURFACE = Int.MAX_VALUE
 
     /**
+     * Whether [layer] is one Xaero's map can have: the surface, or a cave layer. Xaero numbers a
+     * cave layer by the height it starts at, in 16-block steps (`caveStart >> 4`, or `caveStart`
+     * itself at [Int.MIN_VALUE]); a world's heights reach no further than ±2032, so neither does a
+     * layer's start. Anything else, read from a file, would make a folder of that name.
+     */
+    fun validLayer(layer: Int): Boolean = layer == SURFACE || layer == Int.MIN_VALUE || layer in -128..127
+
+    /**
      * What a BlueMap map of a dimension with a ceiling (the Nether) shows. Most servers leave
      * BlueMap drawing the roof; some cut it off at a height to show the inside. The two belong in
      * different layers of Xaero's map: the roof in its surface, the inside in its cave layers.

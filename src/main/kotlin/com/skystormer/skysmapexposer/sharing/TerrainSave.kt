@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer.sharing
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
-import net.minecraft.client.Minecraft
 import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -41,19 +40,20 @@ class TerrainSave private constructor(private val regions: Int, private val file
 
     /**
      * Every region written: the file kept and said in chat, with the [oldLeftOut] old-season chunks
-     * left out and [note]; or, with nothing in it, dropped and said why. Nothing once it has ended.
+     * and the [notLoaded] regions Xaero did not load that were left out; or, with nothing in it,
+     * dropped and said why. Nothing once it has ended.
      */
-    fun end(oldLeftOut: Int, note: String = "") {
+    fun end(oldLeftOut: Int, notLoaded: Int = 0) {
         val size = try {
             close(keep = true) ?: return
         } catch (e: Exception) {
             Log.error("Could not save terrain to $part", e)
             return stopped(e.message ?: e.javaClass.simpleName)
         }
-        if (size < 0) return tell(SharedTerrain.nothingSaved(oldLeftOut, Ui.text("skysmapexposer.edit.nothing_your_map_there")))
+        if (size < 0) return tell(SharedTerrain.nothingSaved(oldLeftOut, notLoaded))
         Log.info("Saved the terrain of {} chunks ({} bytes, {} old-season chunks left out) to {}", chunks, size, oldLeftOut, file)
         notice(Ui.text("skysmapexposer.edit.saved_terrain_chunks", chunks, file.fileName, SharedTerrain.size(size)))
-        Ui.tell(SharedTerrain.savedMessage(chunks, file, size, oldLeftOut, note))
+        Ui.tell(SharedTerrain.savedMessage(chunks, file, size, oldLeftOut, SharedTerrain.notLoadedNote(notLoaded)))
     }
 
     /** Stopped part way for [why]: nothing of it is kept. Nothing once it has ended. */
@@ -97,7 +97,10 @@ class TerrainSave private constructor(private val regions: Int, private val file
 
     private fun progress() = Ui.text("skysmapexposer.shared.region", minOf(done + 1, regions), regions)
 
-    /** What a map will save, and how it starts reading it ([read]) once the file is begun. */
+    /**
+     * What a map will save: the chunks of [area] ([SharedTerrain.fileArea]) in [regions] regions,
+     * and how it starts reading them ([read]) once the file is begun.
+     */
     class Plan(val dimensionId: String, val layer: Int, val area: ShareFormat.Area, val regions: Int, val read: (TerrainSave) -> Unit)
 
     companion object {
@@ -106,9 +109,6 @@ class TerrainSave private constructor(private val regions: Int, private val file
 
         /** Whether a file is being saved, for the menus' Stop saving. */
         val busy: Boolean get() = current != null
-
-        /** Who a file is from: you. Client thread. */
-        fun me(): String = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
 
         /**
          * Starts saving what [plan] gives (or says why there is nothing), the same on every map: not
@@ -126,16 +126,32 @@ class TerrainSave private constructor(private val regions: Int, private val file
             val save = try {
                 val (file, part) = SharedTerrain.newFile(what.dimensionId, area)
                 val out = DataOutputStream(BufferedOutputStream(Files.newOutputStream(part)))
-                SharedTerrain.startFile(out, me(), what.dimensionId, what.layer, area)
+                try {
+                    SharedTerrain.startFile(out, ChatShare.me(), what.dimensionId, what.layer, area)
+                } catch (e: Exception) {
+                    out.close()
+                    Files.deleteIfExists(part)
+                    throw e
+                }
                 TerrainSave(what.regions, file, part, out)
             } catch (e: Exception) {
-                Log.error("Could not start saving terrain to a file", e)
-                return SharedTerrain.Answer(Ui.text("skysmapexposer.edit.could_not_save_shared", e.message ?: e.javaClass.simpleName))
+                return couldNotStart(e)
             }
             current = save
             Log.info("Saving the terrain of {} regions (cave layer {}) to {}", what.regions, what.layer, save.file)
-            what.read(save)
+            try {
+                what.read(save)
+            } catch (e: Exception) {
+                // Not left busy with its .part file open: dropped, as if it had never started.
+                save.close(keep = false)
+                return couldNotStart(e)
+            }
             return SharedTerrain.Answer(Ui.text("skysmapexposer.edit.saving_terrain_chunks_file", area.width, area.height))
+        }
+
+        private fun couldNotStart(e: Exception): SharedTerrain.Answer {
+            Log.error("Could not start saving terrain to a file", e)
+            return SharedTerrain.Answer(Ui.text("skysmapexposer.edit.could_not_save_shared", e.message ?: e.javaClass.simpleName))
         }
 
         /** Stop saving, from the menu or `terrain cancel`: nothing of the file is kept. The one line to say. */

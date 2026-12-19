@@ -4,11 +4,11 @@ import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ASK
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MAX_MESSAGES
-import com.skystormer.skysmapexposer.sharing.ShareFormat.Step
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ANSWER_WAIT
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MARKER
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
@@ -25,9 +25,9 @@ import java.util.concurrent.ThreadLocalRandom
  * messages (`/msg`), so it works on any server without anything installed there, and nobody else
  * sees it. Terrain is far too big for chat; it goes by file ([TerrainFiles]).
  *
- * Each batch ([ShareFormat]) is written as characters chat lets through ([ChatChars]) and sent as
- * numbered private messages. A vanilla server adds 20 to a player's spam count per message, takes
- * 1 off per server tick and kicks above 200; so messages go out [TICKS_PER_MESSAGE] server ticks
+ * The waypoints are packed as one batch ([ShareFormat]), written as characters chat lets through
+ * ([ChatChars]) and sent as numbered private messages. A vanilla server adds 20 to a player's spam
+ * count per message, takes 1 off per server tick and kicks above 200; so messages go out [TICKS_PER_MESSAGE] server ticks
  * apart (by the world's clock, which slows when the server lags), leaving room for the player's
  * own chat. Being muted, or a server without /msg, stops it.
  *
@@ -65,13 +65,14 @@ object ChatShare {
     private class Outgoing(
         /** Who it goes to, by private message. */
         val to: String,
-        val source: ShareFormat.Source,
-        /** Waypoints only: the same as Xaero's waypoint lines ([ChatCoords.xaeroLine]), sent instead to someone without this mod. */
-        val plain: List<String>? = null,
+        /** The packed waypoints, as the private messages that carry them. */
+        val messages: List<String>,
+        val waypoints: Int,
+        /** The same as Xaero's waypoint lines ([ChatCoords.xaeroLine]), sent instead to someone without this mod. */
+        val plain: List<String>?,
     ) {
-        var messages: List<String>? = null
+        /** Messages sent so far. */
         var next = 0
-        var sent = 0
         /** When [to] was asked whether they have the mod; 0 before. */
         var askedAt = 0L
     }
@@ -102,12 +103,15 @@ object ChatShare {
 
     /** The names of everyone else on the server, to share with. */
     fun others(): List<String> {
-        val minecraft = Minecraft.getInstance()
-        val me = minecraft.player?.gameProfile?.name()
-        return minecraft.connection?.onlinePlayers.orEmpty().map { it.profile.name() }.filter { it != me }.sortedBy { it.lowercase() }
+        val me = myName()
+        return Minecraft.getInstance().connection?.onlinePlayers.orEmpty().map { it.profile.name() }.filter { it != me }.sortedBy { it.lowercase() }
     }
 
-    private fun me(): String = Minecraft.getInstance().player?.gameProfile?.name() ?: "?"
+    /** Your name, or null when not in a world. Client thread. */
+    fun myName(): String? = Minecraft.getInstance().player?.gameProfile?.name()
+
+    /** Who a share, note or terrain file is from: you ([myName]). Client thread. */
+    fun me(): String = myName() ?: "?"
 
     /**
      * Shares [waypoints] of [dimensionId] with player [to]: packed small if they have this mod, else
@@ -125,10 +129,13 @@ object ChatShare {
         val header = ShareFormat.Header(me(), dimensionId, ThreadLocalRandom.current().nextInt(1 shl 30), 0, 1, area.takeIf {
             it.width <= ShareFormat.MAX_SIDE && it.height <= ShareFormat.MAX_SIDE
         } ?: ShareFormat.Area(area.left, area.top, area.left, area.top))
-        val source = ShareFormat.WaypointSource(ShareFormat.packWaypoints(header, waypoints), waypoints.size)
+        val bytes = ShareFormat.packWaypoints(header, waypoints)
+        val messages = ShareInbox.messages(name, bytes, ThreadLocalRandom.current().nextInt(1 shl (2 * ChatChars.BITS)))
+        if (messages.isEmpty()) return Ui.text("skysmapexposer.chat.batch_would_take_more", MAX_MESSAGES)
         val lines = waypoints.takeIf { it.size <= MAX_PLAIN }?.map { ChatCoords.xaeroLine(dimensionId, it) }
-        outgoing = Outgoing(name, source, lines)
-        return Ui.text("skysmapexposer.chat.sharing_with", source.shown, name)
+        outgoing = Outgoing(name, messages, waypoints.size, lines)
+        Log.info("Sharing {} waypoints with {}: {} bytes, {} messages", waypoints.size, name, bytes.size, messages.size)
+        return Ui.text("skysmapexposer.chat.sharing_with", shown(), name)
     }
 
     /**
@@ -145,6 +152,9 @@ object ChatShare {
     }
 
     private fun busy() = Ui.text("skysmapexposer.chat.already_sharing_with_someone")
+
+    /** "waypoints", in the player's language, for the lines about a share. */
+    private fun shown() = Ui.text("skysmapexposer.chat.share_waypoints")
 
     /**
      * Tells [to] by private message that you now trust them for pings, or no longer do, then calls
@@ -163,7 +173,6 @@ object ChatShare {
         return true
     }
 
-    /** Watches the server's own messages while sharing: being muted or the server having no /msg stops it. */
     /**
      * Watches the server's lines while anything is going out (a share, Xaero's lines, pings, trust
      * notes): muted, or no `/msg` here, and everything queued is dropped, said once. An unknown
@@ -195,7 +204,7 @@ object ChatShare {
         }
         val out = outgoing ?: return false
         outgoing = null
-        Log.info("Sharing with {} cancelled after {} messages", out.to, out.sent)
+        Log.info("Sharing with {} cancelled after {} messages", out.to, out.next)
         return true
     }
 
@@ -270,9 +279,7 @@ object ChatShare {
     }
 
     private fun tickOutgoing(out: Outgoing) {
-        val minecraft = Minecraft.getInstance()
-        val connection = minecraft.player?.connection ?: return
-        val source = out.source
+        val connection = Minecraft.getInstance().player?.connection ?: return
         val mayTalk = mayTalk()
         if (others().none { it == out.to }) return stop(Ui.text("skysmapexposer.chat.sharing_stopped_left_server", out.to))
 
@@ -281,7 +288,7 @@ object ChatShare {
             val now = System.currentTimeMillis()
             if (out.askedAt == 0L && mayTalk) {
                 // The one line someone without the mod may see, so it says what it is.
-                val body = "$MARKER$ASK${me()}: would like to share map ${source.label} with you using the mod " +
+                val body = "$MARKER$ASK${me()}: would like to share map waypoints with you using the mod " +
                     "Sky's Map Exposer. You can ignore this."
                 whisper(out.to, body, connection)
                 out.askedAt = now
@@ -298,36 +305,11 @@ object ChatShare {
             return
         }
 
-        val messages = out.messages
-        if (messages == null) {
-            when (val step = source.next()) {
-                is Step.Waiting -> {}
-                is Step.Failed -> stop(Ui.text("skysmapexposer.chat.sharing_stopped", step.message))
-                is Step.Done -> stop(Ui.text("skysmapexposer.chat.shared_with_in_messages", source.count, source.shown, out.to, out.sent))
-                is Step.Ready -> {
-                    val parts = ShareInbox.messages(out.to, step.bytes, ThreadLocalRandom.current().nextInt(1 shl (2 * ChatChars.BITS)))
-                    if (parts.isEmpty()) return stop(Ui.text("skysmapexposer.chat.batch_would_take_more", MAX_MESSAGES))
-                    out.messages = parts
-                    Log.info(
-                        "Sharing {} with {}: batch {} of {}, {} in it, {} bytes, {} messages",
-                        source.label, out.to, step.batch + 1, source.batches, step.count, step.bytes.size, parts.size,
-                    )
-                }
-            }
-            return
-        }
         if (!mayTalk) return
+        val messages = out.messages
         whisper(out.to, messages[out.next++], connection)
-        out.sent++
-        if (out.next < messages.size) {
-            if (minecraft.gui.screen() == null || out.next % 4 == 0) {
-                Ui.progress(Ui.text("skysmapexposer.chat.sharing_with_message", source.shown, out.to, out.next, messages.size))
-            }
-            return
-        }
-        // That batch is out; on to the next.
-        out.messages = null
-        out.next = 0
+        if (out.next < messages.size) return Ui.progress(Ui.text("skysmapexposer.chat.sharing_with_message", shown(), out.to, out.next, messages.size))
+        stop(Ui.text("skysmapexposer.chat.shared_with_in_messages", out.waypoints, shown(), out.to, out.next))
     }
 
     // ---- receiving ----
@@ -339,7 +321,7 @@ object ChatShare {
     private val unpacking = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer chat share"))
 
     private val inbox = ShareInbox(
-        me = { Minecraft.getInstance().player?.gameProfile?.name() },
+        me = ::myName,
         online = { name -> others().firstOrNull { it.equals(name, ignoreCase = true) } },
         command = { Minecraft.getInstance().player?.connection?.sendCommand(it) },
         arrived = ::waypointsArrived,
@@ -390,7 +372,7 @@ object ChatShare {
     private fun keepReceived(id: Int, from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>) {
         receivedWaypoints.remove(id)
         receivedWaypoints[id] = ReceivedWaypoints(from, dimensionId, waypoints)
-        while (receivedWaypoints.size > KEEP_RECEIVED) receivedWaypoints.remove(receivedWaypoints.keys.first())
+        receivedWaypoints.trimTo(KEEP_RECEIVED, emptyList())
     }
 
     /** Keeps [waypoints] for [addWaypoints], as a share is kept. Returns the id its button asks for. */
@@ -414,7 +396,7 @@ object ChatShare {
         val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
             .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))
         // One waypoint gets Temp waypoint too; Go to shows the first, the rest listed on the Add button's tip.
-        waypoints.singleOrNull()?.let { line.append(" ").append(ChatCoords.temporaryButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
+        waypoints.singleOrNull()?.let { line.append(" ").append(ChatCoords.temporaryButton(it.name, it.x, if (it.yIncluded) it.y else null, it.z, received.dimensionId)) }
         waypoints.firstOrNull()?.let { line.append(" ").append(ChatCoords.goToButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
         Ui.tell(line)
     }

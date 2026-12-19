@@ -115,10 +115,10 @@ internal object JourneyMapWaypoints {
      * told not to keep whenever you change dimension, and a temporary one is meant to last until you
      * delete it or leave the world. Those carry [TEMPORARY], by which they go on leaving ([tidy]).
      * Where the height is not known ([y] null), as for a shared waypoint without one, Xaero's map keeps
-     * it unknown; JourneyMap needs one, so sea level stands in, for every waypoint the same.
+     * it unknown; JourneyMap needs one, so [WaypointRules.UNKNOWN_Y] stands in, for every waypoint the same.
      */
     private fun add(api: IClientAPI, dimension: String, name: String, x: Int, y: Int?, z: Int, rgb: Int, temporary: Boolean) {
-        val waypoint = WaypointFactory.createWaypoint(JourneyMapAdapter.MOD_ID, BlockPos(x, y ?: SEA_LEVEL, z), name, levelKey(dimension), true)
+        val waypoint = WaypointFactory.createWaypoint(JourneyMapAdapter.MOD_ID, BlockPos(x, y ?: WaypointRules.UNKNOWN_Y, z), name, levelKey(dimension), true)
         waypoint.setColor(rgb)
         if (temporary) waypoint.setCustomData(TEMPORARY, "1")
         group(api).addWaypoint(waypoint)
@@ -140,6 +140,5 @@ internal object JourneyMapWaypoints {
         api.getWaypointGroupByName(JourneyMapAdapter.MOD_ID, GROUP)
             ?: WaypointFactory.createWaypointGroup(JourneyMapAdapter.MOD_ID, GROUP).also(api::addWaypointGroup)
 
-    private const val SEA_LEVEL = 63
     private const val WHITE = 0xFFFFFF
 }

@@ -46,6 +46,14 @@ object SafeFiles {
     /** [text] as part of a file name: anything but letters, digits, `_` and `-` becomes `_`. */
     fun name(text: String): String = text.replace(UNSAFE, "_")
 
+    private val NOT_IN_NAMES = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
+
+    /**
+     * [text] as a file name for people to read, spaces, accents and all: only what a file name
+     * cannot hold on any system (Windows' `\ / : * ? " < > |` and control characters) becomes `_`.
+     */
+    fun readableName(text: String): String = text.replace(NOT_IN_NAMES, "_")
+
     private val RECORD_UNSAFE = Regex("[^a-zA-Z0-9._-]")
 
     /**
@@ -101,14 +109,14 @@ object SafeFiles {
     }
 
     /**
-     * Deletes the temporary files ([replace]) a killed write left in [folder] (not below it): those
-     * a minute old or more, so a write going on just now (the last saves of a session being
-     * replaced) keeps its own.
+     * Deletes the temporary files ([replace], or others named by [glob]) a killed write left in
+     * [folder] (not below it): those a minute old or more ([settled]), so a write going on just now
+     * (the last saves of a session being replaced) keeps its own.
      */
-    fun clearLeftovers(folder: Path) {
+    fun clearLeftovers(folder: Path, glob: String = "*.tmp") {
         if (!Files.isDirectory(folder)) return
         try {
-            Files.newDirectoryStream(folder, "*.tmp").use { files ->
+            Files.newDirectoryStream(folder, glob).use { files ->
                 files.forEach { if (settled(Files.getLastModifiedTime(it).toMillis())) Files.deleteIfExists(it) }
             }
         } catch (e: Exception) {

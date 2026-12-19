@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
@@ -25,13 +26,14 @@ import java.util.concurrent.ThreadLocalRandom
  */
 object ChatCoords {
 
-    class Position(val name: String?, val x: Int, val y: Int, val z: Int, val dimension: String)
+    /** A position from chat; [y] null where it gave none (JourneyMap's form without one, Xaero's `~`). */
+    class Position(val name: String?, val x: Int, val y: Int?, val z: Int, val dimension: String)
 
-    /** [x], [y], [z] of [dimension] in JourneyMap's chat form, with [name] if given; a height the map does not know is written as [UNKNOWN_Y]. */
+    /** [x], [y], [z] of [dimension] in JourneyMap's chat form, with [name] if given; a height the map does not know is written as [WaypointRules.UNKNOWN_Y]. */
     fun format(name: String?, x: Int, y: Int?, z: Int, dimension: String): String = buildString {
         append('[')
         if (!name.isNullOrBlank()) append("name:\"").append(name.replace("\"", "")).append("\", ")
-        append("x:").append(x).append(", y:").append(y ?: UNKNOWN_Y).append(", z:").append(z).append(", dim:").append(dimension).append(']')
+        append("x:").append(x).append(", y:").append(y ?: WaypointRules.UNKNOWN_Y).append(", z:").append(z).append(", dim:").append(dimension).append(']')
     }
 
     /**
@@ -46,7 +48,7 @@ object ChatCoords {
             Config.END -> "the_end"
             else -> dimension.replace(':', '$')
         }
-        val initials = ShareFormat.clean(waypoint.initials).ifEmpty { waypoint.name.take(1).uppercase() }.take(MAX_INITIALS)
+        val initials = WaypointRules.initialsOr(ShareFormat.clean(waypoint.initials), ShareFormat.clean(waypoint.name)).take(MAX_INITIALS)
         val y = if (waypoint.yIncluded) waypoint.y.toString() else "~"
         fun line(name: String) = "xaero-waypoint:${safe(name)}:${safe(initials)}:${waypoint.x}:$y:${waypoint.z}:${waypoint.color}:false:0:Internal-$where"
         // The name cut short where needed, so the line and a "msg <player> " before it stay within the
@@ -57,9 +59,7 @@ object ChatCoords {
     }
 
     /** Positions in chat lately, by the number their click asks for. Client thread. */
-    private val offered = object : LinkedHashMap<Int, Position>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Position>?) = size > KEEP
-    }
+    private val offered = lruMap<Int, Position>(KEEP)
 
     /**
      * For `ChatComponentMixin`: [message] with each position in it clickable, when Xaero's map is the
@@ -116,16 +116,17 @@ object ChatCoords {
             Config.END -> ChatFormatting.LIGHT_PURPLE
             else -> ChatFormatting.GREEN
         }
+        val y = position.y ?: "~"
         fun hover(action: String) = Component.empty()
             .append(Component.literal(position.name ?: Ui.text("skysmapexposer.chat.position")).withStyle(ChatFormatting.BOLD))
-            .append(Component.translatable("skysmapexposer.chat.in", position.x, position.y, position.z, dimension).withStyle(ChatFormatting.GRAY))
+            .append(Component.translatable("skysmapexposer.chat.in", position.x, y, position.z, dimension).withStyle(ChatFormatting.GRAY))
             .append(Component.literal("\n\n$action").withStyle(ChatFormatting.YELLOW))
         val line = Component.empty().withStyle {
             it.withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id")).withHoverEvent(HoverEvent.ShowText(hover(Ui.text("skysmapexposer.chat.click_show_on_world"))))
         }
             .append(Component.literal("◆ ").withStyle(colour))
         position.name?.let { line.append(Component.literal("$it ").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD)) }
-        line.append(Component.literal("${position.x}, ${position.y}, ${position.z}").withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE))
+        line.append(Component.literal("${position.x}, $y, ${position.z}").withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE))
             .append(Component.literal(" $dimension").withStyle(ChatFormatting.GRAY))
         val save = Component.literal(" [+]").withStyle {
             it.withColor(ChatFormatting.GREEN).withClickEvent(ClickEvent.RunCommand("/mapexposer chatpos $id save"))
@@ -139,7 +140,7 @@ object ChatCoords {
      * on the map, switching dimension if need be, as clicking a position in chat does. [name] is what
      * its tip says is shown.
      */
-    fun goToButton(name: String, x: Int, y: Int, z: Int, dimension: String): Component =
+    fun goToButton(name: String, x: Int, y: Int?, z: Int, dimension: String): Component =
         ChatButton.of(
             Ui.text("skysmapexposer.chat.go_to"),
             "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension))}",
@@ -148,10 +149,10 @@ object ChatCoords {
 
     /**
      * A green [Temp waypoint] chat button for a ping or a shared waypoint: a temporary waypoint on
-     * ([x], [y], [z]) of [dimension], called [name] where the map lets it be named, in that
-     * dimension's waypoints wherever you are; gone when you leave.
+     * ([x], [y], [z]) of [dimension] ([y] null when not known), called [name] where the map lets it
+     * be named, in that dimension's waypoints wherever you are; gone when you leave.
      */
-    fun temporaryButton(name: String, x: Int, y: Int, z: Int, dimension: String): Component =
+    fun temporaryButton(name: String, x: Int, y: Int?, z: Int, dimension: String): Component =
         ChatButton.of(
             Ui.text("skysmapexposer.chat.temp_waypoint"),
             "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension))} temp",
@@ -176,7 +177,8 @@ object ChatCoords {
 
     /**
      * `/mapexposer chatpos <id> [save]`: the position clicked, shown on the world map, or with [save]
-     * saved as a waypoint. What to tell you.
+     * saved as a waypoint; one without a height is saved without one (Xaero's map keeps it so;
+     * JourneyMap gives it [WaypointRules.UNKNOWN_Y]). What to tell you.
      */
     fun clicked(id: Int, save: Boolean): String? {
         val position = offered[id] ?: return Ui.text("skysmapexposer.chat.that_position_from_earlier")
@@ -188,7 +190,7 @@ object ChatCoords {
             return null
         }
         val name = position.name ?: "${position.x}, ${position.z}"
-        val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y, position.z, true, 0)
+        val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y ?: WaypointRules.UNKNOWN_Y, position.z, position.y != null, 0)
         val result = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
         val where = Ui.dimensionName(position.dimension) ?: position.dimension
         val added = result.added ?: return result.said
@@ -200,7 +202,7 @@ object ChatCoords {
      * screen the click came from has had its way: for JourneyMap's own chat links (`JourneyMapChat`).
      */
     fun show(dimension: String, x: Int, z: Int) {
-        toShow = Position(null, x, UNKNOWN_Y, z, dimension)
+        toShow = Position(null, x, null, z, dimension)
     }
 
     /** Client thread, each tick: the world map opened on a position clicked in chat. */
@@ -235,12 +237,12 @@ object ChatCoords {
             "the_end", "the-end" -> Config.END
             else -> where.replace('$', ':').takeIf { ':' in it }
         } ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
-        return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull() ?: UNKNOWN_Y, z, dimension)
+        return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
     }
 
     /**
      * The inside of one bracketed position: `key:value` pairs split at commas outside quotes; x and z
-     * needed, the rest optional (y as [UNKNOWN_Y], the dimension as yours), as JourneyMap reads them.
+     * needed, the rest optional (no y as a height not known, the dimension as yours), as JourneyMap reads them.
      */
     private fun parse(inside: String): Position? {
         val values = HashMap<String, String>()
@@ -251,7 +253,7 @@ object ChatCoords {
         }
         val x = values["x"]?.toIntOrNull() ?: return null
         val z = values["z"]?.toIntOrNull() ?: return null
-        val y = values["y"]?.toIntOrNull() ?: UNKNOWN_Y
+        val y = values["y"]?.toIntOrNull()
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
             ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
         val name = values["name"]?.trim('"', '\'')?.takeIf { it.isNotBlank() }
@@ -263,9 +265,6 @@ object ChatCoords {
 
     /** A bracketed list of `key:value` pairs with an x in it. */
     private val PATTERN = Regex("""\[((?:[^\[\]"]|"[^"]*")*?\bx\s*:\s*-?\d+(?:[^\[\]"]|"[^"]*")*?)]""")
-
-    /** The height written when the map does not know it, as JourneyMap reads Xaero's `~`. */
-    private const val UNKNOWN_Y = 64
 
     private const val KEEP = 200
 

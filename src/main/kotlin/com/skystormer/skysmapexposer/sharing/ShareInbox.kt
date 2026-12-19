@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.sharing
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.lruSet
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executor
@@ -14,7 +15,8 @@ import java.util.concurrent.Executor
  *   Where a chat plugin delivers `/msg` as a system message ([system]), the sender is read from a
  *   whisper line of a known format ([WHISPERS]) and must be online; the game cannot check it, so
  *   such shares are labelled unverified. Either way the name inside the share must be the sender's.
- * - Only a valid part, ask, answer or ping is hidden from chat; anything else carrying [MARKER] stays.
+ * - Only a valid part, ask, answer, ping or trust note is hidden from chat, and the echo of what
+ *   this client sent itself ([sent]); anything else carrying [MARKER] stays.
  * - Asks are answered only as private messages, at most [ANSWERS_PER_MINUTE] a minute.
  * - A batch is limited before and after it is unpacked ([MAX_MESSAGES], [ShareFormat.MAX_BATCH]),
  *   few transfers are kept half done, and batches are unpacked off the client thread.
@@ -69,10 +71,10 @@ class ShareInbox(
     private val incoming = LinkedHashMap<String, Incoming>()
 
     /** Transfers already put together, so a part that arrives twice starts nothing new. */
-    private val finished = LinkedHashSet<String>()
+    private val finished = lruSet<String>(KEEP_FINISHED)
 
     /** What this client sent lately, so its echo (the server's "You whisper to…") is hidden. */
-    private val sent = LinkedHashSet<String>()
+    private val sent = lruSet<String>(KEEP_SENT)
 
     /** Players known to have this mod, lower case: they answered, asked, or sent something. */
     private val withMod = HashSet<String>()
@@ -88,7 +90,6 @@ class ShareInbox(
     /** Remembers [body] as sent by this client, so its echo is hidden. */
     fun sent(body: String) {
         sent.add(body)
-        while (sent.size > KEEP_SENT) sent.remove(sent.first())
     }
 
     /** Player chat: [content] as [sender] wrote it. True means it was part of a share and is hidden. */
@@ -163,7 +164,6 @@ class ShareInbox(
         if (inc.have == total) {
             incoming.remove(key)
             finished.add(key)
-            while (finished.size > KEEP_FINISHED) finished.remove(finished.first())
             withMod.add(from.lowercase())
             unpack(inc)
         }
@@ -282,9 +282,7 @@ class ShareInbox(
         /** A real Minecraft name: 3 to 16 letters, digits and underscores. */
         fun validName(name: String) = NAME.matches(name)
 
-        private val DIMENSION = Regex("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,64}")
-
-        private val PING_BODY = Regex("""\* ping at (-?\d{1,8}) (-?\d{1,4}) (-?\d{1,8}) in ($DIMENSION)""")
+        private val PING_BODY = Regex("""\* ping at (-?\d{1,8}) (-?\d{1,4}) (-?\d{1,8}) in (${ShareFormat.DIMENSION})""")
 
         /** Further out than the world goes. */
         private const val MAX_COORDINATE = 30_000_000
@@ -316,7 +314,7 @@ class ShareInbox(
                 if (opened.format != ShareFormat.WAYPOINTS) error("only waypoints are shared in chat")
                 val header = opened.header
                 if (!header.from.equals(from, ignoreCase = true)) error("$from sent it but it says it is from ${ShareFormat.clean(header.from)}")
-                if (!DIMENSION.matches(header.dimensionId)) error("not a dimension: ${ShareFormat.clean(header.dimensionId)}")
+                if (!ShareFormat.validDimension(header.dimensionId)) error("not a dimension: ${ShareFormat.clean(header.dimensionId)}")
                 Received(from, verified, header.dimensionId, header.shareId, ShareFormat.readWaypoints(opened.input, opened.count))
             }
     }

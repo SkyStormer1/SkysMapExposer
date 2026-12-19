@@ -33,6 +33,14 @@ object WaypointRules {
     private const val AQUA = 11
 
     /**
+     * The height given to a place whose height is not known (a chat position without one, Xaero's
+     * `~`), wherever one is needed: JourneyMap's waypoints and its chat form, which must have a
+     * height (64, as JourneyMap reads Xaero's `~`), and a ping in another dimension. Xaero's map
+     * keeps such a waypoint without a height instead.
+     */
+    const val UNKNOWN_Y = 64
+
+    /**
      * [pin] as a waypoint: its block ([Markers.Pin.blockX]), its label and initials, and its colour
      * ([colourFor]). The one way a pin becomes a waypoint, whether saved on either map or shared, so
      * all three agree.
@@ -92,6 +100,9 @@ object WaypointRules {
             else -> "B"
         }
     }
+
+    /** [given] initials, or [label]'s own ([initials]) where there are none. */
+    fun initialsOr(given: String, label: String): String = given.ifEmpty { initials(label) }
 
     /** The first [count] letters of [word] as capitals, by code point, so a letter outside the basic plane stays whole. */
     private fun capitals(word: String, count: Int): String {

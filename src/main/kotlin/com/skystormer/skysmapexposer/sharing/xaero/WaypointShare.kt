@@ -75,7 +75,7 @@ object WaypointShare {
                 add = { w ->
                     // Xaero's colours by number: one past the end would break its waypoint screens.
                     val colour = w.color.coerceIn(0, WaypointColor.values().lastIndex)
-                    val waypoint = Waypoint(w.x, w.y, w.z, w.name, w.initials.ifEmpty { w.name.take(1).uppercase() }, WaypointColor.values()[colour])
+                    val waypoint = Waypoint(w.x, w.y, w.z, w.name, WaypointRules.initialsOr(w.initials, w.name), WaypointColor.values()[colour])
                     waypoint.isYIncluded = w.yIncluded
                     set.add(waypoint)
                 },

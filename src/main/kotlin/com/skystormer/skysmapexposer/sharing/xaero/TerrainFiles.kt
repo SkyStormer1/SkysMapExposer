@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.ChatButton
+import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.TerrainSave
@@ -13,7 +14,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
-import com.skystormer.skysmapexposer.sharing.ShareFormat.Step
+import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat.Step
 import net.minecraft.network.chat.Component
 
 /**
@@ -54,7 +55,7 @@ object TerrainFiles {
      * time ([frame]).
      */
     fun save(wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainSave.save(confirmed) {
-        val (reader, why) = TerrainFormat.RegionReader.plan(TerrainSave.me(), wanted)
+        val (reader, why) = TerrainFormat.RegionReader.plan(ChatShare.me(), wanted)
         reader?.let { TerrainSave.Plan(it.dimensionId, it.layer, it.area, it.batches) { save -> saving = Saving(it, save) } } to why
     }
 
@@ -95,9 +96,9 @@ object TerrainFiles {
             is Step.Failed -> save.fail(step.message)
             is Step.Done -> {
                 stop(current)
-                val note = if (reader.skippedRegions > 0) Ui.text("skysmapexposer.edit.regions_xaero_did_not", reader.skippedRegions) else ""
                 val old = reader.oldChunks
-                worker.execute { save.end(old, note) }
+                val notLoaded = reader.skippedRegions
+                worker.execute { save.end(old, notLoaded) }
             }
             is Step.Ready -> {
                 val (rx, rz) = reader.regionsOf(step.batch).single()

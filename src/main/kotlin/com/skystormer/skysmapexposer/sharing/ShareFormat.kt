@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.sharing
 
-import com.skystormer.skysmapexposer.Ui
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -15,14 +14,14 @@ import java.util.zip.DeflaterOutputStream
 import java.util.zip.InflaterInputStream
 
 /**
- * What is shared, however it travels: terrain by file ([TerrainFiles]), your Xaero map read in
- * batches ([RegionReader]); waypoints by private message ([ChatShare]). Each batch is packed as one
- * compressed block behind a CRC-32 and its length, so one changed or cut short on the way is turned
- * away rather than misread.
+ * What is shared, however it travels: terrain by file ([SharedTerrain], a batch per region);
+ * waypoints by private message ([ChatShare], one batch). Each batch is packed as one compressed
+ * block behind a CRC-32 and its length, so one changed or cut short on the way is turned away
+ * rather than misread.
  *
  * A batch holds its [format], a [Header] (who, which dimension, which share, which batch of how
  * many, the whole area), the chunk count, then what the format carries:
- * - [TERRAIN]: every block exactly as Xaero keeps it ([TerrainBody]).
+ * - [TERRAIN]: every block exactly as Xaero keeps it ([SharedTerrain.Writer]).
  * - [WAYPOINTS]: waypoints, with their names, letters, colours and coordinates.
  */
 object ShareFormat {
@@ -30,6 +29,9 @@ object ShareFormat {
     const val TERRAIN = 4
     // 5 was biomes, shared in chat until 1.9.2; not reused, so an old client's biomes are turned away.
     const val WAYPOINTS = 6
+
+    /** The fewest bytes a packed batch takes: its CRC-32, its length and at least one byte. */
+    const val MIN_PACKED = 9
 
     /** Chunks per side, at most, of an area shared. */
     const val MAX_SIDE = 512
@@ -48,57 +50,21 @@ object ShareFormat {
         /** The block in the middle. */
         val x get() = (left + right + 1) * 8
         val z get() = (top + bottom + 1) * 8
+
+        /** The part of this inside [other]; null if they do not meet. */
+        fun within(other: Area): Area? {
+            val area = Area(maxOf(left, other.left), maxOf(top, other.top), minOf(right, other.right), minOf(bottom, other.bottom))
+            return area.takeIf { it.left <= it.right && it.top <= it.bottom }
+        }
     }
 
     /** What every batch starts with. */
     class Header(val from: String, val dimensionId: String, val shareId: Int, val batch: Int, val batches: Int, val area: Area)
 
-    /** One step of reading or sending a share. */
-    sealed interface Step {
-        /** Nothing yet; ask again next tick. */
-        object Waiting : Step
-        /**
-         * Batch [batch], holding [count] chunks (or waypoints). Its [bytes] are packed when first
-         * asked for, so a big batch can be packed away from the client thread.
-         */
-        class Ready(pack: () -> ByteArray, val batch: Int, val count: Int) : Step {
-            val bytes: ByteArray by lazy(pack)
-        }
-        /** Nothing more. */
-        object Done : Step
-        class Failed(val message: String) : Step
-    }
+    /** A dimension's id as a share or a file may name it: `namespace:path`, each part short and plain. */
+    val DIMENSION = Regex("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,64}")
 
-    /** Where batches to share come from, a tick at a time. */
-    interface Source {
-        /** "terrain", "waypoints": in the whisper that asks the other player, which stays English. */
-        val label: String
-        /** [label] in the player's language, for chat. */
-        val shown: String
-        val batches: Int
-        /** Chunks (or waypoints) in the batches handed out so far. */
-        val count: Int
-        /** What is going on, for the action bar while nothing is ready. */
-        val progress: String
-        fun next(): Step
-    }
-
-    /** Waypoints, all in one batch, packed when made. */
-    class WaypointSource(private val bytes: ByteArray, private val waypoints: Int) : Source {
-        override val label = "waypoints"
-        override val shown get() = Ui.text("skysmapexposer.chat.share_waypoints")
-        override val batches = 1
-        override var count = 0
-        override val progress = ""
-        private var given = false
-
-        override fun next(): Step {
-            if (given) return Step.Done
-            given = true
-            count = waypoints
-            return Step.Ready({ bytes }, 0, waypoints)
-        }
-    }
+    fun validDimension(id: String) = DIMENSION.matches(id)
 
     // ---- waypoints ----
 
@@ -149,16 +115,23 @@ object ShareFormat {
      */
     internal fun pack(format: Int, header: Header, count: Int, rest: (DataOutputStream) -> Unit): ByteArray {
         val compressed = ByteArrayOutputStream()
-        DataOutputStream(DeflaterOutputStream(compressed, Deflater(Deflater.BEST_COMPRESSION))).use { out ->
-            out.writeByte(format)
-            out.writeUTF(header.from)
-            out.writeUTF(header.dimensionId)
-            out.writeInt(header.shareId)
-            varint(out, header.batch)
-            varint(out, header.batches)
-            writeArea(out, header.area)
-            out.writeInt(count)
-            rest(out)
+        // A Deflater handed to the stream is not ended when it closes: its native memory would
+        // stay taken until the collector got round to it, for every region of a big save.
+        val deflater = Deflater(Deflater.BEST_COMPRESSION)
+        try {
+            DataOutputStream(DeflaterOutputStream(compressed, deflater)).use { out ->
+                out.writeByte(format)
+                out.writeUTF(header.from)
+                out.writeUTF(header.dimensionId)
+                out.writeInt(header.shareId)
+                varint(out, header.batch)
+                varint(out, header.batches)
+                writeArea(out, header.area)
+                out.writeInt(count)
+                rest(out)
+            }
+        } finally {
+            deflater.end()
         }
         val bytes = compressed.toByteArray()
         val crc = CRC32().apply { update(bytes) }.value.toInt()
@@ -174,13 +147,13 @@ object ShareFormat {
      * may be at most [maxSide] chunks a side: [MAX_SIDE] in chat, the whole file's in a terrain file.
      */
     fun <T> open(bytes: ByteArray, limit: Int = Int.MAX_VALUE, maxSide: Int = MAX_SIDE, action: (Opened) -> T): T {
-        if (bytes.size < 9) error("too short")
+        if (bytes.size < MIN_PACKED) error("too short")
         val head = ByteBuffer.wrap(bytes, 0, 8)
         val crc = head.int
         val length = head.int
         if (length !in 1..bytes.size - 8) error("bad length")
         if (CRC32().apply { update(bytes, 8, length) }.value.toInt() != crc) error("it was changed on the way (checksum)")
-        DataInputStream(Limited(InflaterInputStream(ByteArrayInputStream(bytes, 8, length)), limit)).use { input ->
+        DataInputStream(Counted(InflaterInputStream(ByteArrayInputStream(bytes, 8, length)), limit.toLong())).use { input ->
             val format = input.readUnsignedByte()
             if (format != TERRAIN && format != WAYPOINTS) error("made by a different version of the mod (format $format)")
             val from = input.readUTF()
@@ -195,19 +168,20 @@ object ShareFormat {
         }
     }
 
-    /** [input], failing once more than [limit] bytes have been read from it. */
-    private class Limited(input: InputStream, private val limit: Int) : FilterInputStream(input) {
-        private var count = 0L
+    /** [input], counting the bytes read or skipped from it ([count]), and failing once more than [limit] have been. */
+    class Counted(input: InputStream, private val limit: Long = Long.MAX_VALUE) : FilterInputStream(input) {
+        var count = 0L
+            private set
 
-        private fun counted(n: Int): Int {
+        private fun counted(n: Long): Long {
             if (n > 0) count += n
             if (count > limit) throw IOException("it unpacks to more than $limit bytes")
             return n
         }
 
         override fun read(): Int = super.read().also { if (it >= 0) counted(1) }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = counted(super.read(b, off, len))
-        override fun skip(n: Long): Long = super.skip(n).also { counted(it.toInt()) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = counted(super.read(b, off, len).toLong()).toInt()
+        override fun skip(n: Long): Long = counted(super.skip(n))
         override fun markSupported() = false
     }
 

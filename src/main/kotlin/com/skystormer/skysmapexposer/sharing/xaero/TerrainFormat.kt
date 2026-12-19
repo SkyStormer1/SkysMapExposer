@@ -7,9 +7,6 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.ShareFormat.Area
 import com.skystormer.skysmapexposer.sharing.ShareFormat.Header
-import com.skystormer.skysmapexposer.sharing.ShareFormat.Source
-import com.skystormer.skysmapexposer.sharing.ShareFormat.Step
-import com.skystormer.skysmapexposer.sharing.ShareFormat.pack
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.mixin.xaero.MapPixelAccess
 import java.nio.file.Path
@@ -22,13 +19,27 @@ import xaero.map.region.MapRegion
 import xaero.map.region.Overlay
 
 /**
- * Xaero's map terrain in [ShareFormat]'s files: read out of your map a region at a time
+ * Xaero's map terrain in terrain files ([SharedTerrain]): read out of your map a region at a time
  * ([RegionReader]), and read back in to be written into it ([SharedTerrain.readBatch], [SharedRegion]). Every
  * block as Xaero keeps it, so this part works with Xaero's World Map only.
  */
 object TerrainFormat {
 
-    private const val MAX_OVERLAYS = 16
+    /** One step of reading your map ([RegionReader.next]). */
+    sealed interface Step {
+        /** Nothing yet; ask again next frame. */
+        object Waiting : Step
+        /**
+         * Batch [batch], holding [count] chunks. Its [bytes] are packed when first asked for, so a
+         * big batch can be packed away from the client thread.
+         */
+        class Ready(pack: () -> ByteArray, val batch: Int, val count: Int) : Step {
+            val bytes: ByteArray by lazy(pack)
+        }
+        /** Nothing more. */
+        object Done : Step
+        class Failed(val message: String) : Step
+    }
 
     // ---- reading your map ----
 
@@ -45,7 +56,7 @@ object TerrainFormat {
          * Reads what [part] has of region ([rx], [rz]), from its [from]th chunk on, until
          * [deadline] ([System.nanoTime]) has passed; the caller holds the region's lock. Returns
          * where to carry on next time, or -1 once the region is done. A whole region is too much
-         * for one frame, so it is read a slice per tick.
+         * for one frame, so it is read a slice per frame.
          */
         fun read(region: MapRegion, rx: Int, rz: Int, from: Int = 0, deadline: Long = Long.MAX_VALUE): Int {
             val left = maxOf(part.left, rx * 32)
@@ -83,12 +94,10 @@ object TerrainFormat {
                 chunk.height[i] = block.height.toShort()
                 chunk.top[i] = block.topHeight.toShort()
                 chunk.biome[i] = block.biome
-                val bits = lightAndGlow(block)
-                chunk.light[i] = (bits and 15).toByte()
-                chunk.glowing[i] = bits and 16 != 0
-                chunk.overlays[i] = block.overlays.orEmpty().take(MAX_OVERLAYS).map { overlay ->
-                    val overlayBits = lightAndGlow(overlay)
-                    SharedTerrain.SharedOverlay(overlay.state ?: Blocks.AIR.defaultBlockState(), (overlayBits and 15).toByte(), overlayBits and 16 != 0, overlay.opacity)
+                chunk.light[i] = light(block)
+                chunk.glowing[i] = glowing(block)
+                chunk.overlays[i] = block.overlays.orEmpty().map { overlay ->
+                    SharedTerrain.SharedOverlay(overlay.state ?: Blocks.AIR.defaultBlockState(), light(overlay), glowing(overlay), overlay.opacity)
                 }.ifEmpty { null }
             }
             writer.chunk(cx, cz, chunk)
@@ -100,7 +109,7 @@ object TerrainFormat {
     /**
      * Reads the terrain of chunks [area] of the dimension the world map shows, a batch (one region)
      * at a time, as Xaero loads it, then packed. Only regions there is anything of are read: on
-     * disk, or in Xaero's memory and not yet saved.
+     * disk, or in Xaero's memory and not yet saved ([plan]).
      */
     class RegionReader private constructor(
         private val from: String,
@@ -111,12 +120,9 @@ object TerrainFormat {
         val area: Area,
         /** The part of [area] each batch covers, and its regions. */
         val parts: List<Pair<Area, List<Pair<Int, Int>>>>,
-    ) : Source {
+    ) {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
-        override val label = "terrain"
-        override val shown get() = Ui.text("skysmapexposer.chat.share_terrain")
-        override val batches get() = parts.size
-        override var count = 0
+        val batches get() = parts.size
         var skippedRegions = 0
             private set
         /** Chunks left out for being from before the season began. */
@@ -135,9 +141,8 @@ object TerrainFormat {
         private val asked = HashMap<Pair<Int, Int>, MapRegion>()
         /** How long one [next] may spend reading your map ([System.nanoTime]), so the game keeps its frame rate. */
         var budget = 2_000_000L
-        override val progress get() = Ui.text("skysmapexposer.shared.region", minOf(batch + 1, batches), batches)
 
-        override fun next(): Step {
+        fun next(): Step {
             if (batch >= parts.size) return Step.Done
             val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Step.Waiting
             if (processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() != dimensionId) {
@@ -185,7 +190,6 @@ object TerrainFormat {
             oldChunks += collector.oldChunks
             val index = batch++
             if (collector.chunks == 0) return if (batch >= parts.size) Step.Done else Step.Waiting
-            count += collector.chunks
             val header = Header(from, dimensionId, shareId, index, parts.size, area)
             return Step.Ready({ collector.pack(header) }, index, collector.chunks)
         }
@@ -211,18 +215,19 @@ object TerrainFormat {
             private const val LOAD_WAIT = 30_000L
 
             /**
-             * A reader of the chunks of [wanted] (inclusive), or of every region Xaero has a file
-             * for in the dimension and layer shown when null, or why there cannot be one.
+             * A reader of the chunks of [wanted] (inclusive), or of every region Xaero has in the
+             * dimension and layer shown when null, or why there cannot be one. Xaero's regions are
+             * its files and those in its memory, which may not be saved yet. Client thread.
              */
             fun plan(from: String, wanted: Area?): Pair<RegionReader?, String?> {
                 val (shown, why) = XaeroWriter.shown()
                 shown ?: return null to why
-                val processor = shown.processor
                 val layer = shown.layer
                 val folder = shown.folder
-                val files = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE)
-                val regions = SharedTerrain.regionsIn(wanted, files) { x, z -> (x to z) in files || processor.getLeafMapRegion(layer, x, z, false) != null }
-                val area = wanted ?: SharedTerrain.spanning(regions) ?: return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
+                val mapped = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE) + inMemory(shown.processor, layer)
+                val regions = SharedTerrain.regionsIn(wanted, mapped)
+                if (regions.isEmpty() && wanted == null) return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
+                val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
                 val parts = regions.map { (rx, rz) ->
                     Area(
                         maxOf(area.left, rx * 32), maxOf(area.top, rz * 32),
@@ -231,6 +236,13 @@ object TerrainFormat {
                 }
                 if (parts.isEmpty()) return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
                 return RegionReader(from, shown.dimensionId, folder, layer, area, parts) to null
+            }
+
+            /** The regions of [layer] Xaero holds in memory, whether it has saved them yet or not. Client thread. */
+            private fun inMemory(processor: MapProcessor, layer: Int): Set<Pair<Int, Int>> {
+                val held = processor.mapWorld?.currentDimension?.layeredMapRegions?.unsyncedSet ?: return emptySet()
+                // Xaero adds to and takes from it under its own lock.
+                return synchronized(held) { held.filter { it is MapRegion && it.caveLayer == layer }.mapTo(HashSet()) { it.regionX to it.regionZ } }
             }
         }
     }
@@ -270,9 +282,8 @@ object TerrainFormat {
         return true
     }
 
-    private fun lightAndGlow(pixel: Any): Int {
-        // Without its hook (an update to Xaero moved what it reads), a file keeps full light and no glow.
-        val access = pixel as? MapPixelAccess ?: return 15
-        return (access.`skysmapexposer$light`().toInt() and 15) or (if (access.`skysmapexposer$glowing`()) 16 else 0)
-    }
+    // Without their hook (an update to Xaero moved what they read), a file keeps full light and no glow.
+    private fun light(pixel: Any): Byte = (pixel as? MapPixelAccess)?.`skysmapexposer$light`() ?: 15
+
+    private fun glowing(pixel: Any): Boolean = (pixel as? MapPixelAccess)?.`skysmapexposer$glowing`() ?: false
 }

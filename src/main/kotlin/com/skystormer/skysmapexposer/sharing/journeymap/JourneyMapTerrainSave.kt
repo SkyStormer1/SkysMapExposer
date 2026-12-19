@@ -7,15 +7,14 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.isWaterBlock
-import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.TerrainSave
 import net.minecraft.client.Minecraft
 import net.minecraft.core.RegistryAccess
 import java.nio.file.Path
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import java.util.concurrent.ThreadLocalRandom
 
 /**
@@ -26,7 +25,9 @@ import java.util.concurrent.ThreadLocalRandom
  * light, as Xaero records them. The surface only, as JourneyMap's day map. Chunks from before the
  * season began are left out, as from Xaero's map.
  *
- * Read and written off the client thread.
+ * What it needs of the game (the world's registries, JourneyMap's folders, the season dates) is
+ * taken on the client thread as the save starts; the cache is read, the season checked and the
+ * file written off it.
  */
 internal object JourneyMapTerrainSave {
 
@@ -41,34 +42,18 @@ internal object JourneyMapTerrainSave {
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return null to Ui.text("skysmapexposer.edit.not_in_world")
         val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         val regions = SharedTerrain.regionsIn(wanted, SharedTerrain.regionFiles(folder, JourneyMapChunkCache.FILE_NAME))
-        if (regions.isEmpty()) return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
-        val area = wanted ?: SharedTerrain.spanning(regions)!!
-        val me = TerrainSave.me()
+        val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
+        val me = ChatShare.me()
+        // The season dates ([MapAge], the same rule as Xaero's map), taken here; the chunks are checked against them as they are read.
+        val age = JourneyMapFiles.dayFolder(dimension)?.let { JourneyMapFiles.age(dimension, it) }
         return TerrainSave.Plan(dimension, MapLayers.SURFACE, area, regions.size) { save ->
-            val old = oldChunks(dimension, regions)
-            background("SkysMapExposer JourneyMap terrain file") { write(save, me, dimension, area, regions, folder, registries, old) }
+            background("SkysMapExposer JourneyMap terrain file") { write(save, me, dimension, area, regions, folder, registries, age) }
         } to null
-    }
-
-    /**
-     * The chunks of [regions] from before [dimension]'s season began ([MapAge], the same rule as
-     * Xaero's map), which the save leaves out; none without a season start. Client thread, where
-     * the visit log is.
-     */
-    private fun oldChunks(dimension: String, regions: List<Pair<Int, Int>>): LongOpenHashSet? {
-        val day = JourneyMapFiles.dayFolder(dimension) ?: return null
-        val age = JourneyMapFiles.age(dimension, day) ?: return null
-        val old = LongOpenHashSet()
-        for ((rx, rz) in regions) {
-            if (!age.mayHoldOld(rx, rz)) continue
-            for (cz in rz * 32 until rz * 32 + 32) for (cx in rx * 32 until rx * 32 + 32) if (age.isOld(cx, cz)) old.add(packXZ(cx, cz))
-        }
-        return old
     }
 
     private fun write(
         save: TerrainSave, me: String, dimension: String, area: ShareFormat.Area, regions: List<Pair<Int, Int>>, cacheFolder: Path,
-        registries: RegistryAccess, old: LongOpenHashSet?,
+        registries: RegistryAccess, age: MapAge?,
     ) {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
         var oldLeftOut = 0
@@ -79,12 +64,16 @@ internal object JourneyMapTerrainSave {
                 val (rx, rz) = region
                 val cache = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(cacheFolder, rx, rz), registries, withBlocks = true)
                 val writer = SharedTerrain.Writer()
+                val mayHoldOld = age?.mayHoldOld(rx, rz) == true
                 for (cz in maxOf(area.top, rz * 32)..minOf(area.bottom, rz * 32 + 31)) {
                     for (cx in maxOf(area.left, rx * 32)..minOf(area.right, rx * 32 + 31)) {
                         val chunk = cache[(cz - rz * 32) * 32 + (cx - rx * 32)] ?: continue
                         // A downloaded or shared chunk taken back by an undo: empty, not yours.
                         if (JourneyMapCacheWrites.kindOf(chunk) == JourneyMapCacheWrites.Kind.WITHDRAWN) continue
-                        if (old?.contains(packXZ(cx, cz)) == true) { oldLeftOut++; continue }
+                        if (mayHoldOld && age.isOld(cx, cz)) {
+                            oldLeftOut++
+                            continue
+                        }
                         writer.chunk(cx, cz, columns(chunk) ?: continue)
                     }
                 }

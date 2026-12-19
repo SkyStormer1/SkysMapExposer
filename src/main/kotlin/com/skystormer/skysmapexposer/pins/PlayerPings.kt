@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.ShareInbox
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.player.LocalPlayer
@@ -55,8 +56,6 @@ object PlayerPings {
     private const val TELL_TRUST_TICKS = 20
     /** When the ping key was last pressed with something within reach, left to pick block; 0 after a double press. */
     private var lastNearPress = 0L
-    /** The height of a ping in another dimension than yours with nothing better to go on. */
-    private const val UNKNOWN_Y = 64
 
     private class Active(val from: String, val pin: Markers.Ping, val dimension: String, val startedAt: Long)
 
@@ -288,7 +287,7 @@ object PlayerPings {
      * there is to go on: [mapY], the height the map shows there (in the Nether the roof on a map of
      * the roof, the floor on a cave map); else the ground, where you are in that dimension with the
      * chunk loaded ([loadedGround]); else BlueMap's height there, fetched first, as when the map has
-     * nothing drawn; else where you stand, or [UNKNOWN_Y]. Returns what to tell the player now;
+     * nothing drawn; else where you stand, or [WaypointRules.UNKNOWN_Y]. Returns what to tell the player now;
      * after a fetch the result is shown when it comes, unless you left or changed server meanwhile.
      */
     fun sendFromMap(dimension: String, x: Int, z: Int, mapY: Int?): Reply {
@@ -340,11 +339,11 @@ object PlayerPings {
         return pos.y.takeIf { it > level.minY }
     }
 
-    /** With nothing to go on: what you stand on, in [dimension]; from another dimension [UNKNOWN_Y]. */
+    /** With nothing to go on: what you stand on, in [dimension]; from another dimension [WaypointRules.UNKNOWN_Y]. */
     private fun guessedY(dimension: String): Int {
         val minecraft = Minecraft.getInstance()
         val here = minecraft.level?.let(MapExposerClient::dimensionOf) == dimension
-        return minecraft.player?.blockY?.minus(1)?.takeIf { here } ?: UNKNOWN_Y
+        return minecraft.player?.blockY?.minus(1)?.takeIf { here } ?: WaypointRules.UNKNOWN_Y
     }
 
     // ---- receiving ----
