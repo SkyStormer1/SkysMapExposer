@@ -16,8 +16,11 @@ public final class MapMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        // The minimap's classes (xaero.hud, xaero.common); its hooks also lean on the world map.
-        if (targetClassName.startsWith("xaero.hud.") || targetClassName.startsWith("xaero.common.")) {
+        // The minimap's classes (xaero.hud, xaero.common), and the world map's own for showing the
+        // minimap's elements (xaero.map.mods.minimap), which only matter, and only ever load, with
+        // the minimap. Hooks into any of them lean on both.
+        if (targetClassName.startsWith("xaero.hud.") || targetClassName.startsWith("xaero.common.")
+                || targetClassName.startsWith("xaero.map.mods.minimap.")) {
             return MapMods.INSTANCE.getXaeroMinimap() && MapMods.INSTANCE.getXaeroWorldMap();
         }
         // The world map's classes, and Xaero's Lib, which every hook into it is for.

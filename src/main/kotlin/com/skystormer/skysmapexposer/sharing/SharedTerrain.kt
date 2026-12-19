@@ -45,6 +45,7 @@ import java.io.EOFException
 import java.io.RandomAccessFile
 import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -388,13 +389,29 @@ object SharedTerrain {
     /** The id of the map file opened last, if any is still open. */
     fun lastOpened(): Int? = opened.keys.lastOrNull()
 
-    /** Files dropped onto the game window: opens every `.smemap` one. True if all of [paths] were, so nothing else needs to see the drop. */
-    fun dropped(paths: List<Path>): Boolean {
-        val ours = paths.filter { it.fileName.toString().lowercase().endsWith(EXTENSION) }
+    /**
+     * Files dropped onto the game window: opens every `.smemap` one, and nothing else (a drive or
+     * folder has no file name, and is not one). True if all of [paths] were, so nothing else needs
+     * to see the drop; false with none, so the game handles it as without this mod. A null is one
+     * that is not a path ([droppedText]).
+     */
+    fun dropped(paths: List<Path?>): Boolean {
+        val ours = paths.filterNotNull().filter { it.fileName?.toString()?.lowercase()?.endsWith(EXTENSION) == true }
         if (ours.isEmpty()) return false
         ours.forEach(::open)
         return ours.size == paths.size
     }
+
+    /** [dropped] for paths handed over as text, as 26.3 does: one that is not a path is not this mod's, and left to the game. */
+    fun droppedText(paths: List<String>): Boolean = dropped(
+        paths.map {
+            try {
+                Path.of(it)
+            } catch (e: InvalidPathException) {
+                null
+            }
+        },
+    )
 
     /** Opens a terrain file, and offers to add it in chat. */
     fun open(path: Path) {

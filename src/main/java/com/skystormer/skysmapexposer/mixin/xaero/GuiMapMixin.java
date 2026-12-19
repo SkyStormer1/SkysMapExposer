@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.xaero.XaeroAdapter;
 import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight;
 import com.skystormer.skysmapexposer.HookErrors;
 import com.skystormer.skysmapexposer.MapCamera;
+import com.skystormer.skysmapexposer.MapExtras;
 import com.skystormer.skysmapexposer.xaero.MapMenus;
 import com.skystormer.skysmapexposer.xaero.MapView;
 import com.skystormer.skysmapexposer.OtherDimensionCoords;
@@ -18,7 +19,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -32,7 +32,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.skystormer.skysmapexposer.xaero.XaeroMenus;
 import xaero.map.MapProcessor;
-import xaero.map.animation.SlowingAnimation;
 import xaero.map.graphics.MapRenderHelper;
 import xaero.map.graphics.renderer.multitexture.MultiTextureRenderTypeRendererProvider;
 import xaero.map.gui.IRightClickableElement;
@@ -74,15 +73,23 @@ import java.util.ArrayList;
  * a panel go to it before Xaero's buttons ({@link PanelClicks}). And the
  * mouse wheel goes to the {@link MapBar} first when it is over it, as Xaero would otherwise zoom.
  *
- * <p>The locals are taken by name, which Xaero's jar keeps. If a future Xaero renames them or moves
- * the flush, the injection does not apply ({@code require = 0}) and {@code /mapexposer} says so,
- * rather than the game refusing to start. An error while drawing switches that one feature off
- * until you rejoin ({@link HookErrors}) instead of crashing the game.
+ * <p>The locals are taken by name, which Xaero's jar keeps. If a future Xaero renames one, MixinExtras
+ * (0.5) drops that spot from the injection, and with {@code require = 0} the injection then simply
+ * does not apply: the game starts, and the feature is missing. {@code /mapexposer} does not notice
+ * that case: it looks for the methods this mixin adds, which Mixin puts in the class whether or not
+ * their injections found a spot, so it notices only this whole mixin being left out. The same goes
+ * for a moved flush. An error while drawing switches that one feature off until you rejoin
+ * ({@link HookErrors}) instead of crashing the game. The mouse wheel and clicks go to this mod's
+ * code first; an error there is caught ({@link HookErrors#skipped}) and that one event goes to
+ * Xaero as if this mod were not there.
  */
 @Mixin(targets = "xaero.map.gui.GuiMap", remap = false)
 public abstract class GuiMapMixin implements MapCamera {
 
-    // Xaero's own fields. A Xaero that renames one of these stops the game starting.
+    // Xaero's own fields. A Xaero that renames or retypes one of these leaves this whole mixin out
+    // (the config is not required, so the game still starts; Mixin logs it and /mapexposer says the
+    // Xaero is unsupported), which costs everything above. So only those most of it needs are here;
+    // the few only smaller parts need are in GuiMapExtrasMixin (MapExtras), which is left out alone.
     @Shadow private double cameraX;
     @Shadow private double cameraZ;
     @Shadow private MapProcessor mapProcessor;
@@ -92,15 +99,15 @@ public abstract class GuiMapMixin implements MapCamera {
     @Shadow private ResourceKey<Level> rightClickDim;
     @Shadow private MapTileSelection mapTileSelection;
     @Shadow private int[] cameraDestination;
-    @Shadow private SlowingAnimation cameraDestinationAnimX;
-    @Shadow private SlowingAnimation cameraDestinationAnimZ;
     @Shadow private boolean shouldResetCameraPos;
     @Shadow private static boolean attachedCamera;
     @Shadow private static double destScale;
-    @Shadow private int mouseBlockPosX;
-    @Shadow private int mouseBlockPosZ;
-    @Shadow private double prevPlayerDimDiv;
-    @Shadow private Entity player;
+
+    /** {@code GuiMapExtrasMixin}'s part of this screen, or null if it was left out (said once at start, by XaeroAdapter). */
+    @Unique
+    private MapExtras skysmapexposer$extras() {
+        return (Object) this instanceof MapExtras extras ? extras : null;
+    }
 
     /**
      * Moves the camera the way Xaero's own "hop to coordinates" does: detached from the player
@@ -123,15 +130,10 @@ public abstract class GuiMapMixin implements MapCamera {
 
     /**
      * Straight there, cancelling any glide already under way. Xaero puts the camera back on the
-     * player every frame while it is attached, so that has to come off first.
-     *
-     * Xaero also moves the camera when the map's dimension changes, by your own position times the
-     * change in scale, so that you keep looking at the matching spot. It does that on the first
-     * frame it draws with a scale different from the one it last used ({@code prevPlayerDimDiv}),
-     * which on a big map can be well after the switch. A camera put on a spot asked for would then
-     * be carried off with it: with you standing near that spot, to about twice its coordinates. So
-     * the scale it last used is set to the one of the dimension now shown, and it has nothing to
-     * shift.
+     * player every frame while it is attached, so that has to come off first. And Xaero is told the
+     * camera is already in the dimension shown, so it does not shift it there afterwards
+     * ({@link MapExtras#skysmapexposerKeepCameraPut}). Without {@code GuiMapExtrasMixin} those two are
+     * left out: the jump still lands, and a glide under way or that shift may carry it on a little.
      */
     @Override
     public void skysmapexposerJumpTo(int x, int z) {
@@ -140,16 +142,10 @@ public abstract class GuiMapMixin implements MapCamera {
         cameraX = x + 0.5;
         cameraZ = z + 0.5;
         cameraDestination = null;
-        cameraDestinationAnimX = null;
-        cameraDestinationAnimZ = null;
-        try {
-            var registry = mapProcessor.getWorldDimensionTypeRegistry();
-            var world = mapProcessor.getMapWorld();
-            if (registry != null && world != null && world.getCurrentDimension() != null && player != null) {
-                prevPlayerDimDiv = world.getCurrentDimension().calculateDimDiv(registry, player.level().dimensionType());
-            }
-        } catch (Throwable ignored) {
-            // Without it the jump still lands; Xaero may just shift it once afterwards.
+        MapExtras extras = skysmapexposer$extras();
+        if (extras != null) {
+            extras.skysmapexposerStopGlide();
+            extras.skysmapexposerKeepCameraPut();
         }
     }
 
@@ -178,8 +174,8 @@ public abstract class GuiMapMixin implements MapCamera {
     public void skysmapexposerFollowPlayer() {
         shouldResetCameraPos = true;
         cameraDestination = null;
-        cameraDestinationAnimX = null;
-        cameraDestinationAnimZ = null;
+        MapExtras extras = skysmapexposer$extras();
+        if (extras != null) extras.skysmapexposerStopGlide();
     }
 
     @Inject(
@@ -225,18 +221,30 @@ public abstract class GuiMapMixin implements MapCamera {
 
     @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$scrollBar(double mouseX, double mouseY, double scrollX, double scrollY, CallbackInfoReturnable<Boolean> cir) {
-        if (MapBar.scrolled(mouseX, mouseY, scrollY)) cir.setReturnValue(true);
+        try {
+            if (MapBar.scrolled(mouseX, mouseY, scrollY)) cir.setReturnValue(true);
+        } catch (Throwable e) {
+            HookErrors.skipped("mouse wheel hook on Xaero's map", e);
+        }
     }
 
     /** Panels before Xaero's buttons ({@link PanelClicks}): a click over one is its alone. */
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$panelsFirst(MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
-        if (PanelClicks.clicked((Screen) (Object) this, event, doubleClick)) cir.setReturnValue(true);
+        try {
+            if (PanelClicks.clicked((Screen) (Object) this, event, doubleClick)) cir.setReturnValue(true);
+        } catch (Throwable e) {
+            HookErrors.skipped("click hook on Xaero's map", e);
+        }
     }
 
     @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$panelsLetGo(MouseButtonEvent event, CallbackInfoReturnable<Boolean> cir) {
-        if (PanelClicks.released((Screen) (Object) this, event)) cir.setReturnValue(true);
+        try {
+            if (PanelClicks.released((Screen) (Object) this, event)) cir.setReturnValue(true);
+        } catch (Throwable e) {
+            HookErrors.skipped("mouse release hook on Xaero's map", e);
+        }
     }
 
     /**
@@ -321,11 +329,13 @@ public abstract class GuiMapMixin implements MapCamera {
             require = 0
     )
     private void skysmapexposer$beforeWidgets(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        // Both lines under Xaero's need the block under the mouse, which only GuiMapExtrasMixin reads.
+        MapExtras extras = skysmapexposer$extras();
         // Where Xaero names no biome under the mouse (never explored): the overlay's guess, where its
         // own line would be, marked as a guess.
-        if (skysmapexposer$topLineY >= 0 && !skysmapexposer$biomeNamed) {
+        if (extras != null && skysmapexposer$topLineY >= 0 && !skysmapexposer$biomeNamed) {
             try {
-                String guess = BiomeHighlight.hoverLine(mouseBlockPosX, mouseBlockPosZ);
+                String guess = BiomeHighlight.hoverLine(extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
                 if (guess != null) {
                     Screen screen = (Screen) (Object) this;
                     skysmapexposer$topLineY += 10;
@@ -336,11 +346,11 @@ public abstract class GuiMapMixin implements MapCamera {
                 Log.INSTANCE.warn("Could not name the guessed biome on Xaero's map: {}", e.toString());
             }
         }
-        if (skysmapexposer$topLineY >= 0 && !HookErrors.isOff(HookErrors.OTHER_DIMENSION)) {
+        if (extras != null && skysmapexposer$topLineY >= 0 && !HookErrors.isOff(HookErrors.OTHER_DIMENSION)) {
             try {
                 Screen screen = (Screen) (Object) this;
                 int y = skysmapexposer$topLineY + 10;
-                String line = OtherDimensionCoords.forWorldMap(mouseBlockPosX, mouseBlockPosZ);
+                String line = OtherDimensionCoords.forWorldMap(extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
                 if (line != null) {
                     MapRenderHelper.drawCenteredStringWithBackground(graphics, Minecraft.getInstance().font, line,
                             screen.width / 2, y, -1, 0f, 0f, 0f, 0.4f);

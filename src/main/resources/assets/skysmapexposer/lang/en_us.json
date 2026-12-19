@@ -938,7 +938,6 @@
   "skysmapexposer.jm.journeymaps_chunk_snapshot_not": "JourneyMap's chunk snapshot is not built as expected",
   "skysmapexposer.jm.writing_region": "writing region %s, %s",
   "skysmapexposer.jm.taking_back_undone_jobs": "taking back an undone job's chunks",
-  "skysmapexposer.jm.showing": "Showing the %s",
   "skysmapexposer.jm.pictures_of_terrain.one": "%s picture of terrain",
   "skysmapexposer.jm.pictures_of_terrain.other": "%s pictures of terrain",
   "skysmapexposer.jm.on_the_minimap": ", %s on the minimap",

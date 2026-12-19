@@ -162,12 +162,15 @@ object Commands {
                         ClientCommands.argument("days", DoubleArgumentType.doubleArg(0.0, 3650.0)).executes(::setStale)
                     )
                 )
-        if (MapMods.adapter?.canDownload == true) root.then(DownloadOffer.command())
-        if (MapMods.adapter != null) {
+        val adapter = MapMods.adapter
+        if (adapter?.canDownload == true) root.then(DownloadOffer.command())
+        if (adapter != null) {
             root.then(ClearRules.command())
             BackupCommands.commands(root)
+            // The terrain of the chunks picked, or of the whole map shown, to a file in the shared maps folder.
+            root.then(SharedTerrain.command { area, confirmed -> adapter.saveTerrain(area, confirmed) })
         }
-        MapMods.adapter?.commands(root)
+        adapter?.commands(root)
         dispatcher.register(root)
     }
 

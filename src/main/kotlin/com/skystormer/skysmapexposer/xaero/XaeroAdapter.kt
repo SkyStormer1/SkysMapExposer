@@ -32,7 +32,6 @@ import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
-import java.util.UUID
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
@@ -61,27 +60,18 @@ object XaeroAdapter : MapAdapter {
     private var minimapPinsAdded = false
 
     /**
-     * Whether the mixin made it into Xaero's map screen. It is optional, so that an unsupported
+     * Whether `GuiMapMixin` made it into Xaero's map screen. It is optional, so that an unsupported
      * Xaero version costs the backfill and not the game; this is how that case gets noticed.
      * Loading the class is harmless: Xaero's own screen code does nothing until it is opened.
      */
-    fun hookInstalled(): Boolean = try {
-        Class.forName("xaero.map.gui.GuiMap").declaredMethods.any { it.name.contains("drawBackfill") }
-    } catch (e: Throwable) {
-        Log.error("Could not look for the Xaero hook", e)
-        false
-    }
+    private fun hookInstalled(): Boolean = MapExposerClient.injected(GUI_MAP, "drawBackfill")
 
-    fun minimapHookInstalled(): Boolean = try {
-        Class.forName("xaero.common.mods.SupportXaeroWorldmap").declaredMethods.any { it.name.contains("drawBackfill") }
-    } catch (e: Throwable) {
-        false
-    }
+    private fun minimapHookInstalled(): Boolean = MapExposerClient.injected("xaero.common.mods.SupportXaeroWorldmap", "drawBackfill")
 
     /** This mod's bar ([MapBar]) on Xaero's world map. */
     private fun addToMapScreen() {
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
-            if (screen.javaClass.name != "xaero.map.gui.GuiMap") return@register
+            if (!fullMapOpen(screen)) return@register
             try {
                 MapBar.addTo(screen)
             } catch (e: Throwable) {
@@ -208,15 +198,25 @@ object XaeroAdapter : MapAdapter {
         OptionalHook("xaero.map.gui.GuiMap", "addMenuOptions", "this mod's lines will be missing from the map's right-click menu"),
         OptionalHook("xaero.map.gui.GuiMap", "beforeWidgets", "the other dimension's coordinates and the download line will not show at the top of the map"),
         OptionalHook("xaero.map.gui.dropdown.rightclick.GuiRightClickMenu", "skysmapexposer\$layout", "its right-click menu will not follow your layout from Edit menu"),
+        // `GuiMapExtrasMixin`, apart from `GuiMapMixin` so that a rename among these few fields costs only this.
+        OptionalHook("xaero.map.gui.GuiMap", "skysmapexposerStopGlide", "the guessed biome and the other dimension's coordinates will not show under the mouse, and a Go to may be carried a little way after it lands"),
         OptionalHook("xaero.map.mods.gui.WaypointReader", "ourShare", "a waypoint's Share will post it in global chat, as Xaero's own does"),
         OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "optionTooltip", "this mod's lines on the right-click menu will have no tooltips"),
     )
 
-    private fun arrowHooked() = MapExposerClient.injected("xaero.map.gui.GuiMap", "hideArrowInOtherDimension")
-    private fun elementsHooked() = MapExposerClient.injected("xaero.map.mods.minimap.element.MinimapElementRendererWrapper", "hideMinimapElementsInOtherDimension")
+    private fun arrowHooked() = MapExposerClient.injected(GUI_MAP, "hideArrowInOtherDimension")
+
+    /**
+     * `MinimapElementWrapperMixin`, which is left out whole if its field is not in this Xaero, so the
+     * method it adds is missing then. Without the minimap it never applies, and there is nothing of
+     * the minimap's to hide.
+     */
+    private fun elementsHooked() = !MapMods.xaeroMinimap ||
+        MapExposerClient.injected("xaero.map.mods.minimap.element.MinimapElementRendererWrapper", "hideMinimapElementsInOtherDimension")
     private fun radarHooked() = MapExposerClient.injected(RADAR, "hideRadarDot")
     private fun trackerHooked() = MapExposerClient.injected("xaero.hud.minimap.player.tracker.PlayerTrackerMinimapElementRenderer", "hideTrackerDot")
     private const val RADAR = "xaero.hud.minimap.radar.render.element.RadarRenderer"
+    private const val GUI_MAP = "xaero.map.gui.GuiMap"
 
     // Xaero's config is up by now; this is a one-off nudge to one of its own options.
     override fun join() = WaypointScope.matchToMapDimension()
@@ -225,6 +225,7 @@ object XaeroAdapter : MapAdapter {
         BlueMapDownload.forget()
         TerrainFiles.forget()
         MapView.forget()
+        XaeroMenus.forget()
         MapBackup.leave()
         BiomeHighlight.forget()
         OverlayBiomes.forget()
@@ -246,8 +247,6 @@ object XaeroAdapter : MapAdapter {
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
-            // The terrain of the chunks picked, or of the whole map, to a file in the shared maps folder.
-            .then(SharedTerrain.command { area, confirmed -> saveTerrain(area, confirmed) })
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
                 Overlay.debugRegions = true
                 Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
@@ -273,10 +272,16 @@ object XaeroAdapter : MapAdapter {
 
     override fun shownLayer(): Int? = WorldMapSession.getCurrentSession()?.mapProcessor?.currentCaveLayer
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean =
-        MapView.goTo(dimension, x, z, from, player)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = MapView.goTo(dimension, x, z, from)
 
-    override fun fullMapOpen(screen: Screen?): Boolean = screen?.javaClass?.name == "xaero.map.gui.GuiMap"
+    override val goToUnderWay: Boolean get() = MapView.moving
+
+    /**
+     * By the class's name, not by `MapCamera`: that is only there while this mod's mixin applied, and
+     * without it an unsupported Xaero would look like leaving the map and switch the dimension back
+     * underneath someone still looking at it.
+     */
+    override fun fullMapOpen(screen: Screen?): Boolean = screen?.javaClass?.name == GUI_MAP
 
     /**
      * Sets [dimension]'s cave mode type to Off, as the cave mode button on Xaero's world map does:

@@ -117,15 +117,20 @@ object XaeroMenus {
         is MenuLayout.Node.Group -> MapMenus.option("${node.name}  ›", 0, target) { pending = Page.Group(node, inMore) }
     }
 
+    /** Xaero hovers and clicks a row by its place in the list, never by the index each row carries, so nothing is renumbered. */
     private fun replace(options: ArrayList<RightClickOption>, rows: List<RightClickOption>) {
         options.clear()
         options.addAll(rows)
-        renumber(options)
     }
 
-    /** Gives each row its place in [options] as its index, which Xaero hovers and clicks by. */
-    private fun renumber(options: List<RightClickOption>) =
-        options.forEachIndexed { i, option -> (option as RightClickOptionAccess).`skysmapexposer$setIndex`(i) }
+    /** On leaving a world: nothing of the last world's map (its screen, and through it its map processor) is held on to. */
+    fun forget() {
+        last = null
+        selection = null
+        pending = null
+        ours.clear()
+        copy = {}
+    }
 
     /**
      * True while this mod opens a page of the menu itself. A page is a new Xaero menu, which clicks as
@@ -175,7 +180,6 @@ object XaeroMenus {
             }
             page += MapMenus.option(Ui.text("skysmapexposer.xaero.back"), 0, this) { pending = back }
             page += rows(this)
-            renumber(page)
             return page
         }
 

@@ -151,7 +151,7 @@ internal object JourneyMapSelection {
         val area = (if (holding && moved) current() else picked) ?: return
         if (area.width <= 1 && area.height <= 1) return
         val state = map.uiState ?: return
-        if (pickedIn != null && state.dimension?.identifier()?.toString() != pickedIn) return
+        if (pickedIn != null && JourneyMapDimension.of(state) != pickedIn) return
         val window = Minecraft.getInstance().window
         val perBlock = JourneyMapMenus.pixelsPerBlock(state) / window.guiScale
         if (perBlock <= 0) return

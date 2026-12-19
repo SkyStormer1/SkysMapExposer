@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.journeymap
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
@@ -16,7 +17,6 @@ import journeymap.client.model.region.RegionImageCache
 import net.minecraft.client.Minecraft
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -39,10 +39,15 @@ internal object JourneyMapFiles {
     /** JourneyMap's chunk cache of [dimension] in the world you are in: one file per region, `c.x.z.jmc`. */
     fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("chunk_cache")
 
-    /** JourneyMap's folder for [dimension] in the world you are in: its map types' folders are inside. */
-    fun dimensionFolder(dimension: String): Path? {
-        val world = FileHandler.getJMWorldDir(Minecraft.getInstance()) ?: return null
-        return FileHandler.getDimPath(world, levelKey(dimension))
+    /**
+     * JourneyMap's folder for [dimension] in the world you are in: its map types' folders are inside.
+     * Null before it has one, or if this JourneyMap has moved the methods it is asked of
+     * ([JourneyMapAdapter.missingInternals] names which).
+     */
+    fun dimensionFolder(dimension: String): Path? = try {
+        FileHandler.getJMWorldDir(Minecraft.getInstance())?.let { FileHandler.getDimPath(it, levelKey(dimension)) }
+    } catch (e: LinkageError) {
+        null
     }
 
     fun regionFile(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.png")
@@ -120,13 +125,17 @@ internal object JourneyMapFiles {
 
     /**
      * A region's picture, `REGION` square, ARGB; empty (all see-through) if there is no file yet;
-     * null if the file is not a region picture this can read, which is then never touched.
+     * null if the file is not a region picture this can read, which is then never touched. Its size
+     * is read from its header before any pixel is decoded ([BlueMap.readImage]), so a broken file
+     * claiming a huge picture is refused too; whatever a broken file makes the decoder throw costs
+     * that one region, never the job it is part of.
      */
     fun read(file: Path): IntArray? {
         if (!Files.exists(file)) return IntArray(REGION * REGION)
         val image = try {
-            Files.newInputStream(file).use { ImageIO.read(it) }
-        } catch (e: IOException) {
+            BlueMap.readImage(Files.readAllBytes(file), REGION)
+        } catch (e: Exception) {
+            Log.warn("Could not read JourneyMap's region picture {}, so it is left alone: {}", file.fileName, e.toString())
             null
         } ?: return null
         if (image.width != REGION || image.height != REGION) return null

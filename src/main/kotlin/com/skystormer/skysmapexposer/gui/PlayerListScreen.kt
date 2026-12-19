@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.MapCamera
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
@@ -303,7 +304,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     private fun goTo(entry: Row) {
         val x = floor(entry.player.x).toInt()
         val z = floor(entry.player.z).toInt()
-        if (MapMods.adapter?.goTo(entry.dimension, x, z, parent, entry.player.uuid) == true) {
+        if (MapPins.goTo(entry.dimension, x, z, parent, entry.player.uuid)) {
             // Only step back to a map that was already open. When it was not, Go to has just
             // opened one, and closing this list would put whatever was behind it back on top.
             if (parent is MapCamera) onClose()

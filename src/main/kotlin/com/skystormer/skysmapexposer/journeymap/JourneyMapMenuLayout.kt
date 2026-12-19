@@ -8,8 +8,10 @@ import com.skystormer.skysmapexposer.gui.MenuEditScreen
 import journeymap.api.client.impl.ModPopupMenuImpl
 import journeymap.api.v2.client.fullscreen.ModPopupMenu
 import journeymap.client.Constants
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.core.BlockPos
+import java.util.IdentityHashMap
 
 /**
  * JourneyMap's right-click menu on the full-screen map in your layout ([MenuLayout]): every item,
@@ -23,8 +25,12 @@ internal object JourneyMapMenuLayout {
         override val menuLabel: String get() = item.label.replace(FORMAT_CODE, "")
     }
 
-    /** This mod's items on the menu being made, by label, to the id the layout knows each by. */
-    private val ids = HashMap<String, String>()
+    /**
+     * This mod's items on the menu being made, each to the id the layout knows it by. Kept by the item
+     * itself, not its label, so one of JourneyMap's (or another mod's) with the same label never
+     * takes the id of one of these, nor these one of JourneyMap's ([own]).
+     */
+    private val ids = IdentityHashMap<ModPopupMenuImpl.MenuItem, String>()
     private var parent: Screen? = null
 
     /** A new menu is being made, over [screen]. */
@@ -34,9 +40,12 @@ internal object JourneyMapMenuLayout {
     }
 
     /** Adds this mod's item [id] to [menu] as [label]. */
-    fun item(menu: ModPopupMenu, id: String, label: String, action: ModPopupMenu.Action) {
-        ids[label] = id
+    fun item(menu: ModPopupMenu, id: String, label: String, action: ModPopupMenu.Action) = addOurs(menu, id, label, action)
+
+    /** Adds [label] to [menu] and notes it as this mod's [id]: JourneyMap puts each new item at the end of its list. */
+    private fun addOurs(menu: ModPopupMenu, id: String, label: String, action: ModPopupMenu.Action) {
         menu.addMenuItem(label, action)
+        (menu as? ModPopupMenuImpl)?.menuItemList?.lastOrNull()?.let { ids[it] = id }
     }
 
     /**
@@ -51,11 +60,11 @@ internal object JourneyMapMenuLayout {
     ) {
         for (entry in entries) {
             if (entry.why != null) continue
-            if (laidOut) ids[entry.bare] = entry.id
-            menu.addMenuItem(entry.bare) { block ->
+            val action = ModPopupMenu.Action { block ->
                 (again?.invoke(block)?.firstOrNull { it.id == entry.id } ?: entry).action(parent())
                 after()
             }
+            if (laidOut) addOurs(menu, entry.id, entry.bare, action) else menu.addMenuItem(entry.bare, action)
         }
     }
 
@@ -87,15 +96,21 @@ internal object JourneyMapMenuLayout {
             }
             // JourneyMap's own Waypoints sub-menu opened up, so each of its items can be placed on its own.
             val children = childMenus(impl)
+            val own = own()
             var sub = 0
             for (item in ArrayList(list)) {
                 val child = if (isSubMenu(item)) children.getOrNull(sub++) else null
-                val own = OWN[item.label]
-                if (own == WAYPOINTS && child != null) {
-                    for (inner in child.menuItemList) add(OWN[inner.label] ?: MenuLayout.otherId("jm", inner.label), inner)
+                val ours = ids[item]
+                if (ours != null) {
+                    add(ours, item)
                     continue
                 }
-                add(ids[item.label] ?: own ?: MenuLayout.otherId("jm", item.label), item)
+                val theirs = own[item.label]
+                if (theirs == WAYPOINTS && child != null) {
+                    for (inner in child.menuItemList) add(own[inner.label] ?: MenuLayout.otherId("jm", inner.label), inner)
+                    continue
+                }
+                add(theirs ?: MenuLayout.otherId("jm", item.label), item)
             }
             val arranged = MenuLayout.arrange(MenuLayout.JOURNEYMAP, header, items)
             list.clear()
@@ -138,17 +153,32 @@ internal object JourneyMapMenuLayout {
     private const val WAYPOINTS = "j_waypoints"
     private val FORMAT_CODE = Regex("§.")
 
-    /** JourneyMap's own items by their label in your language, to the id the layout knows each by. */
-    private val OWN: Map<String, String> by lazy {
-        mapOf(
-            "key.journeymap.create_waypoint" to "j_wp",
-            "jm.waypoint.create_temp_waypoint" to "j_tmp",
-            "jm.waypoint.create_global_waypoint" to "j_global",
-            "jm.waypoint.teleport" to "j_tp",
-            "jm.waypoint.waypoints" to WAYPOINTS,
-            "jm.waypoint.show_all" to "j_showall",
-            "jm.waypoint.hide_all" to "j_hideall",
-            "jm.fullscreen.menu.advanced" to "j_adv",
-        ).mapKeys { (key, _) -> Constants.getString(key) }
+    /** JourneyMap's own items by their translation key, to the id the layout knows each by. */
+    private val OWN_KEYS = mapOf(
+        "key.journeymap.create_waypoint" to "j_wp",
+        "jm.waypoint.create_temp_waypoint" to "j_tmp",
+        "jm.waypoint.create_global_waypoint" to "j_global",
+        "jm.waypoint.teleport" to "j_tp",
+        "jm.waypoint.waypoints" to WAYPOINTS,
+        "jm.waypoint.show_all" to "j_showall",
+        "jm.waypoint.hide_all" to "j_hideall",
+        "jm.fullscreen.menu.advanced" to "j_adv",
+    )
+
+    /** [OWN_KEYS] by their labels in the language they were made for ([ownLanguage]). */
+    private var ownByLabel: Map<String, String> = emptyMap()
+    private var ownLanguage: String? = null
+
+    /**
+     * JourneyMap's own items by their label in your language, to the id the layout knows each by:
+     * made again when you change language, as JourneyMap's labels change with it.
+     */
+    private fun own(): Map<String, String> {
+        val language = Minecraft.getInstance().languageManager.selected
+        if (language != ownLanguage) {
+            ownByLabel = OWN_KEYS.mapKeys { (key, _) -> Constants.getString(key) }
+            ownLanguage = language
+        }
+        return ownByLabel
     }
 }

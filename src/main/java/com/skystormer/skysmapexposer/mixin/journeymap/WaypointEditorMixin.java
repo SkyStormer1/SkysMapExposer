@@ -2,8 +2,8 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.skystormer.skysmapexposer.Config;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension;
+import com.skystormer.skysmapexposer.waypoints.WaypointRules;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
@@ -39,11 +39,8 @@ public abstract class WaypointEditorMixin {
         BlockPos here = original.call(player);
         ResourceKey<Level> shown = JourneyMapDimension.shownOther();
         if (shown == null) return here;
-        double scale = scaleOf(player.level().dimension()) / scaleOf(shown);
+        double scale = WaypointRules.scaleOf(player.level().dimension().identifier().toString())
+                / WaypointRules.scaleOf(shown.identifier().toString());
         return BlockPos.containing(here.getX() * scale, here.getY(), here.getZ() * scale);
-    }
-
-    private static double scaleOf(ResourceKey<Level> dimension) {
-        return Level.NETHER.equals(dimension) ? Config.NETHER_SCALE : 1.0;
     }
 }

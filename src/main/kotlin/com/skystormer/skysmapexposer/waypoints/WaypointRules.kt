@@ -126,6 +126,13 @@ object WaypointRules {
         else -> null
     }
 
+    /**
+     * The scale of [dimension] (an id) as the maps place waypoints: blocks of the Overworld one of its
+     * blocks stands for, [Config.NETHER_SCALE] in the Nether and 1 anywhere else.
+     */
+    @JvmStatic
+    fun scaleOf(dimension: String?): Double = if (dimension == Config.NETHER) Config.NETHER_SCALE.toDouble() else 1.0
+
     /** "Nether" for the Overworld and "Overworld" for the Nether: the dimensions with a counterpart. */
     fun counterpartName(dimension: String?): String? = when (dimension) {
         Config.OVERWORLD -> Ui.text("skysmapexposer.dimension.nether")

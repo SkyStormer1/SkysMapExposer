@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import com.skystormer.skysmapexposer.pins.PlayerPings
@@ -187,6 +188,7 @@ object MapExposerClient : ClientModInitializer {
             }
         }
         MapMods.adapter?.tick(client, Session.current)
+        MapPins.tick(client.gui.screen())
         RegionJob.tick()
         TerrainSave.tick()
         ChatShare.tick()

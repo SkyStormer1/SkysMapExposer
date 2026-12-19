@@ -15,10 +15,10 @@ internal class Squares(minX: Double, minZ: Double, maxX: Double, maxZ: Double, v
         this(minX.toDouble(), minZ.toDouble(), maxX.toDouble(), maxZ.toDouble(), span)
 
     // Floored first: a cast to Int rounds towards 0, which at negative edges missed the first row and column.
-    val left = Math.floorDiv(Math.floor(minX).toInt(), span)
-    val top = Math.floorDiv(Math.floor(minZ).toInt(), span)
-    val right = Math.floorDiv(Math.floor(maxX).toInt(), span)
-    val bottom = Math.floorDiv(Math.floor(maxZ).toInt(), span)
+    val left = of(minX, span)
+    val top = of(minZ, span)
+    val right = of(maxX, span)
+    val bottom = of(maxZ, span)
     private val centreX = (minX + maxX) / 2
     private val centreZ = (minZ + maxZ) / 2
 
@@ -42,6 +42,12 @@ internal class Squares(minX: Double, minZ: Double, maxX: Double, maxZ: Double, v
     fun nearestFirst(): List<Pair<Int, Int>> = all().sortedBy { (x, z) -> distance(x, z) }
 
     companion object {
+        /** The square, [span] blocks wide, block [block] is in, along one side. */
+        fun of(block: Double, span: Int): Int = Math.floorDiv(Math.floor(block).toInt(), span)
+
+        /** The squares, [span] blocks wide, a stretch of blocks from [min] to [max] lies over, along one side. */
+        fun along(min: Double, max: Double, span: Int): IntRange = of(min, span)..of(max, span)
+
         /** How far the middle of square ([x], [z]), [span] blocks wide, is from block ([fromX], [fromZ]), squared, in blocks. */
         fun distance(x: Int, z: Int, span: Int, fromX: Double, fromZ: Double): Double {
             val dx = x * span.toDouble() + span / 2.0 - fromX

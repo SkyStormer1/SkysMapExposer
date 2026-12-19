@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
@@ -109,7 +110,7 @@ internal object JourneyMapOtherMaps {
                 else -> continue
             }
             // The dimension the map shows, yours or one toggled to ([JourneyMapOtherWorld]).
-            val here = state.dimension?.identifier()?.toString() ?: continue
+            val here = JourneyMapDimension.of(state) ?: continue
             if (here != level.dimension().identifier().toString() && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
             val drawnFolder = server.resolve("journeymap-drawn").resolve(SafeFiles.name(here))
             val doneHere = done.getOrPut(here) { ConcurrentHashMap() }

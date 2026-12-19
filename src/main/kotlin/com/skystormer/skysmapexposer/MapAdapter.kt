@@ -5,6 +5,8 @@ import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.gui.PlayerListScreen
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.MapShapes
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -15,7 +17,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
-import java.util.UUID
 
 /**
  * What the rest of the mod asks of the map mod that is installed ([MapMods.adapter]). Everything
@@ -44,7 +45,7 @@ interface MapAdapter {
     fun tick(client: Minecraft, session: Session?)
 
     /** Commands under `/mapexposer` that only this map has. */
-    fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>)
+    fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {}
 
     /** This map's lines in `/mapexposer`, after the mod's own. */
     fun status(say: (String) -> Unit)
@@ -66,14 +67,25 @@ interface MapAdapter {
     /** Whether [screen] is this map's full-screen map. */
     fun fullMapOpen(screen: Screen?): Boolean = false
 
+    /**
+     * Whether [screen] counts as being on the full-screen map: the map itself, or the player list,
+     * which closes it for a moment. Leaving it puts the map back on your dimension and drops the Go
+     * to outline ([MapPins.tick]).
+     */
+    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen
+
     /** Switches the full-screen map of [dimension] from caves to the surface, for good; what to tell you. */
     fun showSurface(dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_switch_surface")
 
     /**
      * Shows [x], [z] of [dimension] on the full-screen map, opening it over [from] if needed; zoomed
-     * in to [GO_TO_ZOOM], with [player]'s head outlined ([com.skystormer.skysmapexposer.pins.MapPins.goneTo]). False if it can't.
+     * in to [GO_TO_ZOOM]. False if it can't. Reached through [MapPins.goTo], which outlines the
+     * player gone to.
      */
-    fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean
+    fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean
+
+    /** Whether a Go to is still on its way (the map opening, or switching dimension): you have not left the map yet. */
+    val goToUnderWay: Boolean get() = false
 
     /** What the BlueMap layer drew last, for the settings screen and `/mapexposer`. */
     fun summary(): String = ""
@@ -179,5 +191,8 @@ interface MapAdapter {
     companion object {
         /** How far [goTo] zooms in for a player, in window pixels a block: close enough to pick one out of a crowd. A closer zoom is kept. */
         const val GO_TO_ZOOM = 3.0
+
+        /** How many ticks a Go to (or a dimension switch) waits for the map to open and show it before it is given up. */
+        const val GIVE_UP_TICKS = 100
     }
 }

@@ -1,9 +1,12 @@
 package com.skystormer.skysmapexposer.pins
 
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.MapAdapter
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.Identifier
 import java.util.UUID
 
@@ -11,11 +14,29 @@ import java.util.UUID
 object MapPins {
 
     /**
-     * The player the last Go to was for ([com.skystormer.skysmapexposer.MapAdapter.goTo]). Their head on
-     * the full-screen map has a moving rainbow outline ([PinDrawing.rainbow]) until you leave the map,
-     * so they stand out from everyone around them.
+     * The player the last Go to was for ([goTo]). Their head on the full-screen map has a moving
+     * rainbow outline ([PinDrawing.rainbow]) until you leave the map ([tick]), so they stand out from
+     * everyone around them.
      */
     var goneTo: UUID? = null
+        private set
+
+    /**
+     * Go to on whichever map is installed ([MapAdapter.goTo]): [x], [z] of [dimension] shown on its
+     * full-screen map, opened over [from] if needed, with [player]'s head outlined ([goneTo]) when
+     * the Go to is for one. False if it can't.
+     */
+    fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean {
+        val adapter = MapMods.adapter ?: return false
+        goneTo = player
+        return adapter.goTo(dimension, x, z, from)
+    }
+
+    /** Client thread, every tick: the Go to outline is for one look at the map, so it goes once you leave it. */
+    fun tick(screen: Screen?) {
+        val adapter = MapMods.adapter ?: return
+        if (goneTo != null && !adapter.goToUnderWay && !adapter.onTheMap(screen)) goneTo = null
+    }
 
     /** BlueMap's outlines for [dimension], if they are shown; null if none. */
     fun outlinesFor(dimension: String?): List<Markers.Outline>? {

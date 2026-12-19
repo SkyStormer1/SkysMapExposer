@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
@@ -212,7 +213,7 @@ object ChatCoords {
         // Chat closed first: the map would otherwise put it back when it closes, as it does for
         // the player list a Go to there came from.
         if (Minecraft.getInstance().gui.screen() is net.minecraft.client.gui.screens.ChatScreen) Ui.open(null)
-        val shown = MapMods.adapter?.goTo(position.dimension, position.x, position.z, null, null) ?: false
+        val shown = MapPins.goTo(position.dimension, position.x, position.z, null, null)
         if (!shown) Ui.tell(Ui.text("skysmapexposer.chat.map_cant_show_that"))
     }
 

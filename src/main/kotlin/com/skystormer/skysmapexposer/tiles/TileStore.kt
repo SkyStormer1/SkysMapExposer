@@ -277,8 +277,8 @@ class TileStore(
     class VisibleRefresh(val before: Long, private val map: String, private val x: IntRange, private val z: IntRange) {
         /** [before] for [key], a tile [ratio] finest tiles across, if it is over the view; else 0. */
         fun cutoff(key: Key, ratio: Int = 1): Long =
-            if (key.map == map && key.x in TileIndex.coarser(x.first, ratio)..TileIndex.coarser(x.last, ratio) &&
-                key.z in TileIndex.coarser(z.first, ratio)..TileIndex.coarser(z.last, ratio)) before else 0
+            if (key.map == map && key.x in BlueMap.MapLayout.coarser(x.first, ratio)..BlueMap.MapLayout.coarser(x.last, ratio) &&
+                key.z in BlueMap.MapLayout.coarser(z.first, ratio)..BlueMap.MapLayout.coarser(z.last, ratio)) before else 0
     }
 
     private var visibleRefreshBefore = 0L

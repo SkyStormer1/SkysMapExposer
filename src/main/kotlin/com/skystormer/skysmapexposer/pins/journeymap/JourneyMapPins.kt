@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer.pins.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.pins.PlayerMotion
 import com.skystormer.skysmapexposer.levelKey
@@ -96,7 +95,7 @@ internal object JourneyMapPins {
      * minimap while it is up with heads on.
      */
     fun tick(api: IClientAPI, worldDimension: String?, minimapDimension: String) {
-        val mapHeads = JourneyMapMenus.onTheMap(Minecraft.getInstance().gui.screen())
+        val mapHeads = JourneyMapAdapter.onTheMap(Minecraft.getInstance().gui.screen())
         val minimapHeads = Config.minimapPlayers == Config.MinimapPlayers.ALWAYS && api.getUIState(Context.UI.Minimap)?.active == true
         val same = minimapDimension == worldDimension
         val world = Input(worldDimension, MapPins.pinsFor(worldDimension, mapHeads || same && minimapHeads), MapPins.outlinesFor(worldDimension))

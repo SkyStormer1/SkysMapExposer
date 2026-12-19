@@ -53,9 +53,8 @@ object Waypoints {
         inWorld(if (toNether) Config.NETHER else Config.OVERWORLD, { it }) { session, world ->
             // Xaero converts from the scale it is given to the world's own, so the coordinates go in as
             // they are in the dimension clicked, with that dimension's scale.
-            val scale = if (toNether) 1.0 else Config.NETHER_SCALE.toDouble()
             val y = if (toNether) WaypointRules.NETHER_Y else 0
-            session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, x, y, z, toNether, scale)
+            session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, x, y, z, toNether, WaypointRules.scaleOf(dimension))
             SupportMods.xaeroMinimap?.requestWaypointsRefresh()
             Ui.text("skysmapexposer.waypoint.temporary_waypoint_set_in", WaypointRules.counterpartName(dimension), WaypointRules.counterpartCoordinates(x, z, dimension))
         }
@@ -94,8 +93,7 @@ object Waypoints {
     fun temporaryAt(dimension: String, name: String, x: Int, y: Int?, z: Int): String = WaypointRules.attempt(Ui.text("skysmapexposer.waypoint.set_temporary_on", name)) {
         inWorld(dimension, { it }) { session, world ->
             // Given in the dimension's own coordinates at its own scale, so Xaero converts nothing.
-            val scale = if (dimension == Config.NETHER) Config.NETHER_SCALE.toDouble() else 1.0
-            session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, x, y ?: 0, z, y != null, scale)
+            session.waypointSession.temporaryHandler.createTemporaryWaypoint(world, x, y ?: 0, z, y != null, WaypointRules.scaleOf(dimension))
             Ui.text("skysmapexposer.waypoint.temporary_waypoint_set_on", name)
         }
     }

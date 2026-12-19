@@ -5,7 +5,6 @@
   "compatibilityLevel": "JAVA_${java_version}",
   "client": [
     "ChatComponentMixin",
-    "MinimapElementWrapperMixin",
     "MouseHandlerMixin"
   ],
   "injectors": {

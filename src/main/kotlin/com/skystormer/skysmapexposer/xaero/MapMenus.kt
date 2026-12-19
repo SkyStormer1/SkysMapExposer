@@ -63,12 +63,12 @@ object MapMenus {
     }
 
     /**
-     * [entries] as rows of Xaero's menu for [target], numbered on from [first]: one that can't do
-     * anything just now greyed out, saying why when hovered ([MenuTooltips]).
+     * [entries] as rows of Xaero's menu for [target]: one that can't do anything just now greyed
+     * out, saying why when hovered ([MenuTooltips]).
      */
-    fun rows(entries: List<MapMenu.Entry>, target: IRightClickableElement, first: Int = 0): List<RightClickOption> =
-        entries.mapIndexed { i, entry ->
-            MenuTooltips.Option(entry.label, first + i, target, entry.tooltip, entry.action).also { it.setActive(entry.why == null) }
+    fun rows(entries: List<MapMenu.Entry>, target: IRightClickableElement): List<RightClickOption> =
+        entries.map { entry ->
+            MenuTooltips.Option(entry.label, target, entry.tooltip, entry.action).also { it.setActive(entry.why == null) }
         }
 
     /**

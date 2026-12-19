@@ -1,4 +1,4 @@
-package com.skystormer.skysmapexposer.mixin;
+package com.skystormer.skysmapexposer.mixin.minimap;
 
 import com.skystormer.skysmapexposer.xaero.MapView;
 import org.spongepowered.asm.mixin.Final;
@@ -28,6 +28,11 @@ import xaero.map.element.render.ElementRenderLocation;
  * This is the gate that has to hold, and it needs both halves: {@code shouldRender} for the ordinary
  * pass and {@code shouldRenderHovered} for the separate one Xaero runs for the element under the
  * cursor.
+ *
+ * <p>Optional, like every hook into Xaero: if a Xaero renames or retypes {@code renderer}, this whole
+ * mixin is left out (logged by Mixin, and said at start and in {@code /mapexposer} by
+ * {@code XaeroAdapter}), and the minimap's elements show on another dimension's map, rather than the
+ * game not starting.
  */
 @Mixin(targets = "xaero.map.mods.minimap.element.MinimapElementRendererWrapper", remap = false)
 public abstract class MinimapElementWrapperMixin {

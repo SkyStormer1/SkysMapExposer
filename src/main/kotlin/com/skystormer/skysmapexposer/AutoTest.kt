@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.biomes.BiomeZoom
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
@@ -326,7 +327,7 @@ object AutoTest {
                     val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     val session = Session.current ?: return
                     val player = session.server.mapFor(dimension)?.let(session.markers::players)?.firstOrNull() ?: return Log.info("AutoTest: no players listed")
-                    Log.info("AutoTest: go to {}: {}", player.label, MapMods.adapter?.goTo(dimension, player.x.toInt(), player.z.toInt(), client.gui.screen(), player.uuid))
+                    Log.info("AutoTest: go to {}: {}", player.label, MapPins.goTo(dimension, player.x.toInt(), player.z.toInt(), client.gui.screen(), player.uuid))
                 }
                 // `addshared blank|all`: the map file opened last, added to the map in use, as its chat button would.
                 // `openmap <file>`: a file in the shared maps folder opened, as `/mapexposer terrain open` does.
@@ -375,7 +376,7 @@ object AutoTest {
                     val parts = rest.split(' ')
                     val (x, z) = parts.take(2).map { it.toInt() }
                     val dimension = parts.getOrNull(2) ?: client.level?.let(MapExposerClient::dimensionOf) ?: return
-                    Log.info("AutoTest: go to: {}", MapMods.adapter?.goTo(dimension, x, z, client.gui.screen(), null))
+                    Log.info("AutoTest: go to: {}", MapPins.goTo(dimension, x, z, client.gui.screen(), null))
                 }
                 "mouse" -> {
                     val (x, y) = rest.split(' ').map { it.toDouble() }

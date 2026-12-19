@@ -7,6 +7,9 @@ import net.minecraft.network.chat.Component
  * through normal play, so an error in one would crash the game, possibly straight after every join.
  * Each hook catches it and hands it here: the feature is switched off until you rejoin, the full
  * error goes to the log once, and you are told once in chat. Other features keep going.
+ *
+ * The hooks into the game's input (clicks, the mouse wheel, files dropped on the window) and the few
+ * that decide what a map draws hand theirs to [skipped] instead, which switches nothing off.
  */
 object HookErrors {
 
@@ -55,4 +58,20 @@ object HookErrors {
 
     /** On leaving a world: a rejoin gives everything another go. */
     fun forget() = off.clear()
+
+    /** The [skipped] hooks whose error has been logged. Not cleared on leaving: kept for the game, so they never fill the log. */
+    private val skippedSaid: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    /**
+     * For a hook whose error would reach the game's own input handling or a map's drawing and crash
+     * the game: the hook hands the one event that failed back to the game (or the map) as if this mod
+     * were not there. Nothing is switched off, so the next event tries this mod's part again and a
+     * failure that comes and goes costs only the events it hit; the full error goes to the log the
+     * first time for each [hook] in a game, never again, so a hook that fails on every event cannot
+     * fill the log.
+     */
+    @JvmStatic
+    fun skipped(hook: String, e: Throwable) {
+        if (skippedSaid.add(hook)) Log.error("The $hook hit an error and was skipped for that event (it is tried again each time; later errors are not logged)", e)
+    }
 }

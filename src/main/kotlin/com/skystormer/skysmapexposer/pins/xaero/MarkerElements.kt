@@ -132,7 +132,7 @@ object MarkerElements {
             })
             // Pins are read from the BlueMap of the dimension the map is showing, so that is the
             // dimension their coordinates are in.
-            options.addAll(MapMenus.rows(MapMenu.forPin(pin, worldMapDimension()), target, first = 1))
+            options.addAll(MapMenus.rows(MapMenu.forPin(pin, worldMapDimension()), target))
             return options
         }
     }

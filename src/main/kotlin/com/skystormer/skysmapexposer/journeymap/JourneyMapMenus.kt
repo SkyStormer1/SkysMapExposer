@@ -7,11 +7,9 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMenu
-import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.OtherDimensionCoords
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapBar
-import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.gui.ShareScreen
 import journeymap.api.v2.client.event.FullscreenRenderEvent
 import journeymap.api.v2.client.event.PopupMenuEvent
@@ -34,17 +32,21 @@ import net.minecraft.network.chat.Component
  * of the map with the other dimension's coordinates of the block under the mouse and how preparing
  * the map is going.
  *
- * It keeps only the full-screen map last seen open and a Go to waiting for it, let go of on leaving
- * a world ([forget]).
+ * It keeps only the full-screen map last seen open and a Go to waiting for it (given up after
+ * [MapAdapter.GIVE_UP_TICKS], as on Xaero's), let go of on leaving a world ([forget]).
  */
 internal object JourneyMapMenus {
 
     /** The full-screen map, while it is open: JourneyMap hands it over with each event. */
     private var fullscreen: IFullscreen? = null
 
-    /** A Go to waiting for the full-screen map to open, and the dimension it is for. */
+    /** A Go to waiting for the full-screen map to open, the dimension it is for, and the ticks it has waited. */
     private var pending: Pair<Int, Int>? = null
     private var pendingDimension: String? = null
+    private var waited = 0
+
+    /** Whether a Go to is still waiting for the map to open ([JourneyMapAdapter.goToUnderWay]). */
+    val goingTo: Boolean get() = pending != null
 
     /**
      * The screen Go to was pressed on when the map was not open (the player list, with the settings
@@ -55,7 +57,7 @@ internal object JourneyMapMenus {
 
     /** Switches [map] to [dimension] if it is showing another ([JourneyMapDimension]). */
     private fun showIfOther(map: IFullscreen, dimension: String) {
-        if (map.uiState?.dimension?.identifier()?.toString() == dimension) return
+        if (JourneyMapDimension.of(map.uiState) == dimension) return
         JourneyMapDimension.show(map, levelKey(dimension))
     }
 
@@ -88,15 +90,17 @@ internal object JourneyMapMenus {
     fun forget() {
         fullscreen = null
         pending = null
+        pendingDimension = null
         backTo = null
+        backToShown = false
         JourneyMapSelection.forget()
         JourneyMapDimension.forget()
     }
 
     /**
-     * Client thread, every tick: once you leave the map, it goes back to your own dimension and drops
-     * the Go to outline, as Xaero's does. The player list, JourneyMap's right-click menu and its other screens opened from
-     * the map (the waypoint editor) close the map for a moment and count as still on it.
+     * Client thread, every tick: once you leave the map, it goes back to your own dimension, as
+     * Xaero's does ([JourneyMapAdapter.onTheMap] says what counts as still on it). A Go to whose map
+     * never opened is given up.
      */
     fun tick(client: Minecraft) {
         // The map Go to opened over another screen has closed: back to that screen.
@@ -105,28 +109,32 @@ internal object JourneyMapMenus {
             backTo = null
             Ui.open(screen)
         }
-        if (JourneyMapDimension.chosen == null && MapPins.goneTo == null) return
-        if (onTheMap(client.gui.screen()) || pending != null) return
-        // The Go to outline is for this look at the map, as on Xaero's.
-        MapPins.goneTo = null
-        if (JourneyMapDimension.chosen != null) {
-            JourneyMapDimension.forget()
-            // Coming back to your own dimension goes to you, as on Xaero's map.
-            JourneyMapDimension.backToYou = true
+        if (pending != null && ++waited > MapAdapter.GIVE_UP_TICKS) {
+            Log.warn("JourneyMap's full-screen map did not open in time, so Go to was given up")
+            giveUp()
         }
+        if (JourneyMapDimension.chosen == null) return
+        if (JourneyMapAdapter.onTheMap(client.gui.screen()) || pending != null) return
+        JourneyMapDimension.forget()
+        // Coming back to your own dimension goes to you, as on Xaero's map.
+        JourneyMapDimension.backToYou = true
     }
 
-    /**
-     * Whether [screen] counts as on the full-screen map: the map itself, the player list, and
-     * JourneyMap's own screens opened from it (its right-click menu, waypoint editor, pickers).
-     */
-    fun onTheMap(screen: Screen?): Boolean = screen is PlayerListScreen || screen?.javaClass?.name?.startsWith("journeymap.client.ui.") == true
+    /** A Go to whose map did not open: let go of, and the screen it was pressed on put back if nothing else is up. */
+    private fun giveUp() {
+        pending = null
+        pendingDimension = null
+        val screen = backTo
+        backTo = null
+        backToShown = false
+        if (screen != null && Minecraft.getInstance().gui.screen() == null) Ui.open(screen)
+    }
 
     /** Right-click on a waypoint: Share, for that one waypoint, to a player picked next, as from Share waypoints. */
     private fun waypointMenu(event: PopupMenuEvent.WaypointPopupMenuEvent) {
         val waypoint = event.waypoint ?: return
         val map = event.fullscreen ?: return
-        val dimension = map.uiState?.dimension?.identifier()?.toString() ?: return
+        val dimension = JourneyMapDimension.of(map.uiState) ?: return
         event.popupMenu.addMenuItem(Ui.text("skysmapexposer.menu.share")) {
             val shared = JourneyMapWaypoints.shareable(waypoint, dimension)
             Ui.open(ShareScreen.forWaypoint(map.screen, dimension, shared))
@@ -142,7 +150,7 @@ internal object JourneyMapMenus {
         if (event.layer != PopupMenuEvent.Layer.FULLSCREEN) return
         val map = event.fullscreen ?: return
         fullscreen = map
-        val dimension = map.uiState?.dimension?.identifier()?.toString()
+        val dimension = JourneyMapDimension.of(map.uiState)
         val menu = event.popupMenu
         JourneyMapMenuLayout.begin(map.screen)
         // As Xaero's: the area dragged over with the right button ([JourneyMapSelection]), and the biome JourneyMap knows under the click.
@@ -300,6 +308,7 @@ internal object JourneyMapMenus {
         }
         pending = x to z
         pendingDimension = dimension
+        waited = 0
         // JourneyMap opens its map only with no other screen up, so whatever Go to was pressed on is
         // closed first, and put back when the map closes.
         val current = Minecraft.getInstance().gui.screen()
@@ -308,12 +317,13 @@ internal object JourneyMapMenus {
             backToShown = false
             Ui.open(null)
         }
+        // Anything JourneyMap throws here is caught: it would otherwise reach the screen Go to was pressed on.
         return try {
             UIManager.INSTANCE.getOrOpenFullscreenMap()
             true
-        } catch (e: LinkageError) {
-            pending = null
-            backTo = null
+        } catch (e: Throwable) {
+            Log.error("Could not open JourneyMap's full-screen map for Go to", e)
+            giveUp()
             false
         }
     }

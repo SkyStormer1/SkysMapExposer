@@ -4,6 +4,7 @@
   "package": "com.skystormer.skysmapexposer.mixin.xaero",
   "compatibilityLevel": "JAVA_${java_version}",
   "client": [
+    "GuiMapExtrasMixin",
     "GuiMapMixin",
     "MapPixelAccess",
     "ScreenBaseAccess"

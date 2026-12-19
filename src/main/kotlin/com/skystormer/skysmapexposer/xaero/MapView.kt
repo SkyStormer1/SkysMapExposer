@@ -7,14 +7,11 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapCamera
-import com.skystormer.skysmapexposer.gui.PlayerListScreen
-import com.skystormer.skysmapexposer.pins.MapPins
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import xaero.map.WorldMapSession
-import java.util.UUID
 
 /**
  * Sending Xaero's world map to someone in another dimension, and putting it back afterwards.
@@ -26,7 +23,7 @@ import java.util.UUID
  *
  * The switch is not instant: `checkForWorldUpdate` hands the work to Xaero's own thread, and moving
  * the camera before the new dimension is up would be undone. So the move is held until the map says
- * it is showing the right dimension, and dropped if that never happens ([GIVE_UP]).
+ * it is showing the right dimension, and dropped if that never happens ([MapAdapter.GIVE_UP_TICKS]).
  *
  * Xaero's minimap reads the same setting, so leaving the map switched would quietly change the
  * minimap too. That is why putting it back matters, and why it is put back on a tick rather than on
@@ -34,9 +31,6 @@ import java.util.UUID
  * count as leaving it.
  */
 object MapView {
-
-    /** How long to wait for Xaero to finish switching dimension before giving up on the move. */
-    private const val GIVE_UP = 100
 
     /**
      * Where to send the camera once the map is showing [dimension]. [toPlayer] means "back onto
@@ -53,6 +47,9 @@ object MapView {
     private var move: Move? = null
     private var waited = 0
 
+    /** Whether a move is still waiting for the map ([XaeroAdapter.goToUnderWay]). */
+    val moving: Boolean get() = move != null
+
     /** What the map was set to before this mod switched it, and whether it owes a switch back. */
     private var restoreTo: ResourceKey<Level>? = null
     private var owesRestore = false
@@ -65,8 +62,7 @@ object MapView {
      * if it is showing another one. [screen] is the screen the request came from, so that an open
      * map is moved rather than a second one opened. Returns whether anything could be done.
      */
-    fun goTo(dimension: String, x: Int, z: Int, screen: Screen?, player: UUID? = null): Boolean {
-        MapPins.goneTo = player
+    fun goTo(dimension: String, x: Int, z: Int, screen: Screen?): Boolean {
         if (dimension == MarkerElements.worldMapDimension()) {
             move = null
             return MapMenus.goTo(screen, x, z)
@@ -85,12 +81,6 @@ object MapView {
         watchDimension(minecraft)
         finishMove(minecraft)
         restoreIfLeft(minecraft)
-        clearHighlightIfLeft(minecraft)
-    }
-
-    /** The outline is for this look at the map, so it goes once you leave it. */
-    private fun clearHighlightIfLeft(minecraft: Minecraft) {
-        if (MapPins.goneTo != null && move == null && !stillOnTheMap(minecraft.gui.screen())) MapPins.goneTo = null
     }
 
     /**
@@ -169,7 +159,7 @@ object MapView {
 
     private fun finishMove(minecraft: Minecraft) {
         val wanted = move ?: return
-        if (++waited > GIVE_UP) {
+        if (++waited > MapAdapter.GIVE_UP_TICKS) {
             move = null
             Log.warn("The world map did not switch to {} in time, so it was not moved", wanted.dimension)
             return
@@ -188,13 +178,13 @@ object MapView {
     }
 
     /**
-     * Puts the dimension back once you are neither on the map nor in the player list. The list
-     * counts as being on the map: opening it closes the map screen, and switching the dimension
-     * back at that moment would undo the thing you just asked for.
+     * Puts the dimension back once you are neither on the map nor in the player list
+     * ([MapAdapter.onTheMap]). The list counts as being on the map: opening it closes the map
+     * screen, and switching the dimension back at that moment would undo the thing you just asked for.
      */
     private fun restoreIfLeft(minecraft: Minecraft) {
         if (!owesRestore || move != null) return
-        if (stillOnTheMap(minecraft.gui.screen())) return
+        if (XaeroAdapter.onTheMap(minecraft.gui.screen())) return
         owesRestore = false
         val back = restoreTo
         restoreTo = null
@@ -233,18 +223,6 @@ object MapView {
             false
         }
     }
-
-    /**
-     * Whether [screen] is Xaero's world map. The class name is checked as well as the interface,
-     * because the interface is only there while this mod's mixin applied: without that fallback,
-     * an unsupported Xaero would look like leaving the map and switch the dimension back underneath
-     * someone still looking at it.
-     */
-    private fun onTheMap(screen: Screen?): Boolean =
-        screen is MapCamera || screen?.javaClass?.name == "xaero.map.gui.GuiMap"
-
-    /** On the map, or in the player list, which closes the map for a moment and counts as on it. */
-    private fun stillOnTheMap(screen: Screen?): Boolean = onTheMap(screen) || screen is PlayerListScreen
 
     private fun keyOf(dimension: String): ResourceKey<Level>? = try {
         levelKey(dimension)

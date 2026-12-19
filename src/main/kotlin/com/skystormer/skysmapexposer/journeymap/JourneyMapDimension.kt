@@ -5,8 +5,8 @@ import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.overlay.SeaFloor
-import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.fullscreen.IFullscreen
+import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.ResourceKey
@@ -26,10 +26,14 @@ object JourneyMapDimension {
 
     /**
      * The dimension the full-screen map shows: the one picked ([chosen]), else yours, which it opens
-     * on. The one way it is worked out everywhere: unlike JourneyMap's own account of the map, it
-     * holds while the map is closed for a moment (its right-click menu, the player list).
+     * on. What the rest of the mod is told ([JourneyMapAdapter.shownDimension]): unlike JourneyMap's
+     * own account of a map ([of]), it holds while the map is closed for a moment (its right-click
+     * menu, the player list).
      */
     fun shown(): ResourceKey<Level>? = chosen ?: Minecraft.getInstance().level?.dimension()
+
+    /** The dimension one of JourneyMap's maps shows by its own account, [state], as an id; null if it does not say. */
+    fun of(state: UIState?): String? = state?.dimension?.identifier()?.toString()
 
     /** For `MapStateMixin`: the dimension JourneyMap's full-screen map should keep showing. */
     @JvmStatic
@@ -125,13 +129,8 @@ object JourneyMapDimension {
         if (map.uiState?.dimension != here) show(map, here)
     }
 
-    /** The next of the Overworld, the Nether and the End after the one [map] shows. */
-    fun showNext(map: IFullscreen) {
-        val shown = map.uiState?.dimension?.identifier()?.toString()
-        val next = Config.nextDimension(shown)
-        show(map, levelKey(next))
-        Ui.say(Ui.text("skysmapexposer.jm.showing", Ui.dimensionName(next)))
-    }
+    /** The next of the Overworld, the Nether and the End after the one [map] shows; nothing is said, as on Xaero's map. */
+    fun showNext(map: IFullscreen) = show(map, levelKey(Config.nextDimension(of(map.uiState))))
 
     /** Back to your own dimension, next time JourneyMap refreshes the map. */
     fun forget() {

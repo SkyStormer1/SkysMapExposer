@@ -24,15 +24,8 @@ object TileIndex {
 
     /** The key of the coarsest tile over the finest tile ([tileX], [tileZ]). */
     fun coarsestKey(layout: BlueMap.MapLayout, mapId: String, tileX: Int, tileZ: Int): TileStore.Key {
-        val ratio = layout.coarsestRatio
-        return TileStore.Key(mapId, layout.lodCount, coarser(tileX, ratio), coarser(tileZ, ratio))
+        return TileStore.Key(mapId, layout.lodCount, layout.coarsest(tileX), layout.coarsest(tileZ))
     }
-
-    /**
-     * Along one axis, the tile [ratio] finest tiles across that finest tile [tile] lies in: BlueMap's
-     * coarsest when [ratio] is [BlueMap.MapLayout.coarsestRatio].
-     */
-    fun coarser(tile: Int, ratio: Int): Int = Math.floorDiv(tile, ratio)
 
     /**
      * Whether BlueMap's coarsest tiles say finest tiles have anything in them, for a whole view at
@@ -50,8 +43,8 @@ object TileIndex {
 
         /** Whether the finest tile ([tileX], [tileZ]) has anything in it: null while that is not known yet. */
         fun says(tileX: Int, tileZ: Int): Boolean? {
-            val coarseX = coarser(tileX, ratio)
-            val coarseZ = coarser(tileZ, ratio)
+            val coarseX = layout.coarsest(tileX)
+            val coarseZ = layout.coarsest(tileZ)
             val index = looked.getOrPut((coarseX.toLong() shl 32) or (coarseZ.toLong() and 0xFFFFFFFFL)) {
                 index(tiles, layout, coarsestKey(layout, mapId, tileX, tileZ), refresh)
             }

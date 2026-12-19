@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -275,7 +276,7 @@ internal object JourneyMapBiomes {
         wantedAt = now
         val state = api.getUIState(Context.UI.Fullscreen) ?: return
         if (!state.active || layerOf(state) != null) return
-        val dimension = state.dimension?.identifier()?.toString() ?: return
+        val dimension = JourneyMapDimension.of(state) ?: return
         val session = Session.current ?: return
         val mapId = session.server.mapFor(dimension) ?: return
         if (!OverlayBiomes.guesses(dimension)) return
@@ -317,7 +318,7 @@ internal object JourneyMapBiomes {
         }
         lastActive[ui] = now
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return
-        val dimension = state.dimension?.identifier()?.toString() ?: return
+        val dimension = JourneyMapDimension.of(state) ?: return
         if (!JourneyMapChunkCache.knownFormat) {
             if (fullscreen) note = Ui.text("skysmapexposer.jm.this_journeymap_keeps_its")
             return
@@ -458,7 +459,8 @@ internal object JourneyMapBiomes {
      */
     fun biomeAt(state: UIState?, x: Int, z: Int): OverlayBiomes.Named? {
         val registries = registries() ?: return null
-        val dimension = state?.dimension?.identifier()?.toString() ?: return null
+        if (state == null) return null
+        val dimension = JourneyMapDimension.of(state) ?: return null
         val layer = layerOf(state)
         val grids = published
         if (grids.containsKey(Area(dimension, BiomeGrids.regionOf(x), BiomeGrids.regionOf(z), layer))) {

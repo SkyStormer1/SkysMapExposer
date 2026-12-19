@@ -13,7 +13,6 @@ import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
-import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.overlay.ClearRules
@@ -30,7 +29,6 @@ import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import java.util.UUID
@@ -38,8 +36,9 @@ import java.util.UUID
 /**
  * JourneyMap for the rest of the mod ([MapAdapter]), through its API. Only reached through
  * [com.skystormer.skysmapexposer.MapMods.adapter], so its classes load only with JourneyMap
- * installed. It keeps nothing but the API handle: everything it shows on JourneyMap is removed on
- * leaving a world.
+ * installed. Of its own it keeps the API handle and two small notes (whether the missing plugin was
+ * said, when to tidy leftover waypoints); everything it shows on JourneyMap is removed on leaving a
+ * world.
  */
 object JourneyMapAdapter : MapAdapter {
 
@@ -97,9 +96,10 @@ object JourneyMapAdapter : MapAdapter {
     )
 
     /**
-     * JourneyMap's own classes and methods this mod calls beyond its API, each with what goes without
-     * it; those this JourneyMap lacks. Looked up once: a JourneyMap update that renames one costs
-     * that part, says so, and never crashes the game.
+     * The internals of JourneyMap (beyond its API) whose loss costs a whole feature, each with what
+     * goes without it; those this JourneyMap lacks, looked up once, for the log and `/mapexposer`.
+     * This mod calls more of them than these; each call is caught where it is made, so a JourneyMap
+     * update that renames one costs that part and never crashes the game.
      */
     val missingInternals: List<Pair<String, String>> by lazy {
         listOf(
@@ -108,6 +108,7 @@ object JourneyMapAdapter : MapAdapter {
             Triple("journeymap.client.ui.UIManager", "getOrOpenFullscreenMap", "Go to from the player list"),
             Triple("journeymap.client.render.draw.DrawUtil", "drawLabel", "Map Exposer's lines beside JourneyMap's own on its map (they go at the top instead)"),
             Triple("journeymap.client.io.FileHandler", "getJMWorldDir", "downloads, clearing, imports, saving and the biome tint (its folders)"),
+            Triple("journeymap.client.io.FileHandler", "getDimPath", "downloads, clearing, imports, saving and the biome tint (its folders)"),
             Triple("journeymap.client.model.region.RegionImageCache", "getRegionImageSets", "downloads, clearing and imports (which regions it holds)"),
             Triple("journeymap.client.model.block.BlockMD", "get", "shared terrain added in its colours"),
             Triple("journeymap.client.render.JmRenderRouter", "addGuiElement", "BlueMap's terrain and the biome tint on the minimap"),
@@ -154,16 +155,18 @@ object JourneyMapAdapter : MapAdapter {
         OverlayBiomes.forget()
         JourneyMapMinimap.forget()
         JourneyMapMenus.forget()
+        JourneyMapChunkCache.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
+        // First, and even without the plugin: a Go to opens JourneyMap's map itself, and must still be given up in time.
+        JourneyMapMenus.tick(client)
         val api = api ?: return
         val level = client.level ?: return
         if (tidyAfter != 0L && System.currentTimeMillis() >= tidyAfter) {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
-        JourneyMapMenus.tick(client)
         JourneyMapEdits.tick()
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
@@ -173,7 +176,7 @@ object JourneyMapAdapter : MapAdapter {
 
     /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
     @JvmStatic
-    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: java.util.UUID): Boolean =
+    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: UUID): Boolean =
         api != null && MapMods.adapter === this &&
             MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
 
@@ -192,11 +195,6 @@ object JourneyMapAdapter : MapAdapter {
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
         JourneyMapEdits.startClear(target, rule, regions)
 
-    override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
-        // The same as Xaero's: the chunks between two block positions, from the map shown.
-        root.then(SharedTerrain.command { area, confirmed -> saveTerrain(area, confirmed) })
-    }
-
     override fun status(say: (String) -> Unit) {
         say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
         if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))
@@ -212,12 +210,15 @@ object JourneyMapAdapter : MapAdapter {
     /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
     fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?, player: UUID?): Boolean {
-        MapPins.goneTo = player
-        return JourneyMapMenus.goTo(dimension, x, z, from)
-    }
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = JourneyMapMenus.goTo(dimension, x, z, from)
+
+    override val goToUnderWay: Boolean get() = JourneyMapMenus.goingTo
 
     override fun fullMapOpen(screen: Screen?): Boolean = screen is journeymap.client.ui.fullscreen.Fullscreen
+
+    /** Also JourneyMap's own screens opened from the map (its right-click menu, waypoint editor, pickers), which close it for a moment. */
+    override fun onTheMap(screen: Screen?): Boolean =
+        super.onTheMap(screen) || screen?.javaClass?.name?.startsWith("journeymap.client.ui.") == true
 
     /**
      * Switches off JourneyMap's "show caves" for the full-screen map, which takes it to the cave map

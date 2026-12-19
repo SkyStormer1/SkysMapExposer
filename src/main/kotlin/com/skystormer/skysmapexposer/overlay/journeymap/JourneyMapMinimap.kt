@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
+import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.mojang.blaze3d.systems.RenderSystem
 import com.skystormer.skysmapexposer.HookErrors
@@ -94,7 +95,7 @@ internal object JourneyMapMinimap {
             if (ui != Context.UI.Minimap && ui != Context.UI.Fullscreen) return
             renderers[ui] = renderer
             if (ui == Context.UI.Minimap) measure(renderer)
-            val dimension = renderer.uiState?.dimension?.identifier()?.toString() ?: return
+            val dimension = JourneyMapDimension.of(renderer.uiState) ?: return
             // Terrain first, the tint over it; each list as kept, not joined into a new one every frame.
             val terrain = JourneyMapTerrain.pictures(ui, dimension)
             val tint = JourneyMapBiomes.pictures(ui, dimension)

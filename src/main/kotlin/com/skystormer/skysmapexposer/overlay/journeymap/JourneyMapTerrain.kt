@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -174,7 +175,7 @@ internal object JourneyMapTerrain {
         lastActive[ui] = now
         // Only on the layer BlueMap's picture belongs in, as on Xaero's map: the surface (JourneyMap's
         // day map), or in the Nether whichever of the roof or the inside BlueMap's map shows.
-        val target = TerrainTarget.of(session, state.dimension?.identifier()?.toString(), JourneyMapAdapter.layerOf(state)) { say(it); clear(ui) }
+        val target = TerrainTarget.of(session, JourneyMapDimension.of(state), JourneyMapAdapter.layerOf(state)) { say(it); clear(ui) }
             ?: return
         val dimension = target.dimensionId
         val map = target.mapId

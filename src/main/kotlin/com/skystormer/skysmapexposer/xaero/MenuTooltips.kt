@@ -17,14 +17,17 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  */
 object MenuTooltips {
 
-    /** A right-click option that explains itself when hovered, with lines [tooltip] (none: no tooltip). The map's menu layout ([XaeroMenus]) renumbers it. */
+    /**
+     * A right-click option that explains itself when hovered, with lines [tooltip] (none: no
+     * tooltip). Its index is 0: Xaero's World Map (26.2 and 26.3) never reads it, hovering and
+     * clicking a row by its place in the menu's list.
+     */
     class Option(
         name: String,
-        index: Int,
         target: IRightClickableElement,
         val tooltip: List<String>,
         private val action: (Screen) -> Unit,
-    ) : RightClickOption(name, index, target) {
+    ) : RightClickOption(name, 0, target) {
         override fun onAction(screen: Screen) = action(screen)
     }
 

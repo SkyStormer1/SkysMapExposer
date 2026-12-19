@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
+import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
@@ -42,17 +43,36 @@ import java.util.zip.InflaterInputStream
  * ("JMCS", format 1) holds its sections (blocks: a palette of block names and properties, then an
  * index per block, y by z by x; and biomes: a palette of names and the packed indices the game
  * itself uses, decoded with the game's own codec), then its height maps, then its block light.
- * Blocks and light are only decoded when asked for, as the biome tint needs neither. Any other
- * format is refused as a whole ([knownFormat] goes false), not guessed at.
+ * Blocks and light are only decoded when asked for, as the biome tint needs neither. A file or chunk
+ * that starts with the right mark but another format or packing is refused as a whole ([knownFormat]
+ * goes false until you leave the world), not guessed at; one without the mark at all (cut short,
+ * zeroed, damaged) is only that file or chunk unreadable, and the rest are read.
  *
  * Sizes are checked before anything is allocated, so a damaged file costs that chunk, not memory.
  */
 internal object JourneyMapChunkCache {
 
-    /** False once a file in a format this does not know has been met, for `/mapexposer`. */
+    /** False once a file or chunk in a format this does not know has been met, for `/mapexposer` and the biome tint. */
     @Volatile
     var knownFormat = true
         private set
+
+    /** Whether an unreadable file or chunk has been logged: once a world, as a damaged cache can have many. */
+    @Volatile
+    private var unreadableSaid = false
+
+    /** On leaving a world: the next one's cache is looked at afresh. */
+    fun forget() {
+        knownFormat = true
+        unreadableSaid = false
+    }
+
+    /** A file or chunk without JourneyMap's mark: that one is skipped, and the first is logged. */
+    private fun unreadable(what: String) {
+        if (unreadableSaid) return
+        unreadableSaid = true
+        Log.warn("Skipped a JourneyMap chunk cache {} that is not one (damaged or cut short); later ones this world are skipped quietly", what)
+    }
 
     /** A section's blocks: its palette, and an index into it per block (`y * 256 + z * 16 + x`). */
     class SectionBlocks(val palette: Array<BlockState>, val indices: ShortArray)
@@ -140,7 +160,11 @@ internal object JourneyMapChunkCache {
         val magic = ByteArray(4).also(buffer::get)
         val version = buffer.get()
         val compression = buffer.get()
-        if (!magic.contentEquals(FILE_MAGIC) || version != FILE_VERSION || compression != DEFLATE) {
+        if (!magic.contentEquals(FILE_MAGIC)) {
+            unreadable("file")
+            return null
+        }
+        if (version != FILE_VERSION || compression != DEFLATE) {
             knownFormat = false
             return null
         }
@@ -167,7 +191,11 @@ internal object JourneyMapChunkCache {
         private val blockLookup = registries.lookupOrThrow(Registries.BLOCK)
 
         fun chunk(input: DataInputStream): Chunk? {
-            if (input.readInt() != CHUNK_MAGIC || input.readByte() != CHUNK_VERSION) {
+            if (input.readInt() != CHUNK_MAGIC) {
+                unreadable("chunk")
+                return null
+            }
+            if (input.readByte() != CHUNK_VERSION) {
                 knownFormat = false
                 return null
             }

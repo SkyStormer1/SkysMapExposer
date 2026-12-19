@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.bluemap
 
 import com.skystormer.skysmapexposer.SettingsCheck
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -89,8 +90,15 @@ class BlueMap(
         val coarsestRatio: Int get() = blocksPerPixel(lodCount)
 
         /** The finest tiles a stretch of blocks from [min] to [max] lies over. */
-        fun tilesUnder(min: Double, max: Double): IntRange =
-            kotlin.math.floor(min / tileSize).toInt()..kotlin.math.floor(max / tileSize).toInt()
+        fun tilesUnder(min: Double, max: Double): IntRange = Squares.along(min, max, tileSize)
+
+        /** Along one side, the coarsest tile finest tile [tile] lies in. */
+        fun coarsest(tile: Int): Int = coarser(tile, coarsestRatio)
+
+        companion object {
+            /** Along one side, the tile [ratio] finest tiles across that finest tile [tile] lies in. */
+            fun coarser(tile: Int, ratio: Int): Int = Math.floorDiv(tile, ratio)
+        }
     }
 
     /** A settings file as last read, and when ([System.nanoTime]). */
