@@ -1,104 +1,104 @@
 # Review 1.11 (Voxy)
 
-Geprüfter Stand: `3343ae3` (1.11.3), verglichen mit `8d5c350` (`main`). Der Umfang umfasst die vier Commits von 1.11.0 bis 1.11.3, einschließlich Terrain Fill, Voxy Live Sync, Fortschrittsanzeige und Farbänderungen für die Worldmaps.
+Reviewed revision: `3343ae3` (1.11.3), compared against `8d5c350` (`main`). The scope covers the four commits from 1.11.0 through 1.11.3, including terrain fill, Voxy live sync, progress display, and worldmap color changes.
 
-Die folgenden Befunde sind für 1.12.x vorgesehen.
+The following findings are targeted for 1.12.x.
 
-## P1 – Hohe Priorität
+## P1 – High Priority
 
-### 1. Neu erkundete Chunks können während eines laufenden Fills überschrieben werden
+### 1. Newly explored chunks can be overwritten during a running fill
 
-`VoxyLiveSync.kt:470–510, 557–582, 621–669, 704–731` und `TerrainFill.kt:826–905, 908–938`
+`VoxyLiveSync.kt:470–510, 557–582, 621–669, 704–731` and `TerrainFill.kt:826–905, 908–938`
 
-Die Prüfung auf geladene Chunks und die Erfassung des Besuchszeitpunkts finden vor HTTP-Download, Wartezeit und Rekonstruktion statt. Die Übergabe an Voxy vertraut später noch auf diese ursprüngliche Entscheidung. Lädt oder verlässt der Spieler inzwischen den Chunk, entfernt das Chunk-Event zwar dessen BlueMap-Eigentümerschaft aus dem Index, der Worker kann den echten Terrainstand anschließend dennoch überschreiben und den Index erneut mit einem BlueMap-Eintrag befüllen.
+Loaded-chunk checks and visit-timestamp lookups happen before the HTTP download, wait time, and chunk reconstruction. When handing the chunk off to Voxy later, the code still trusts that initial decision. If the player loads or leaves the chunk in the meantime, the chunk event removes its BlueMap ownership from the index, yet the worker can still overwrite the real terrain state and re-populate the index with a BlueMap entry.
 
-**Für 1.12.x:** Unmittelbar vor der Übergabe die Dimension, den Ladezustand, die letzte Besuchszeit und den Index erneut abgleichen. Veraltete Entscheidungen invalidieren und reale Chunk-Events gegen die Übergabe koordinieren. Regressionstest mit verzögertem HTTP-Download und einem Chunk-Load/Unload zwischen Planung und Ingest.
+**For 1.12.x:** Re-check dimension, loaded state, last visit time, and index immediately before handoff. Invalidate stale decisions and coordinate real chunk events against handoff. Add a regression test with a delayed HTTP download and a chunk load/unload between planning and ingest.
 
-### 2. Live Surface Sync baut aus einem veralteten zweiten Cache
+### 2. Live surface sync builds from a stale second cache
 
-`VoxyLiveSync.kt:232–265, 303–306, 684–731`, `LowresSource.kt:50–63` und `SurfaceChunkBuilder.kt:173–202`
+`VoxyLiveSync.kt:232–265, 303–306, 684–731`, `LowresSource.kt:50–63`, and `SurfaceChunkBuilder.kt:173–202`
 
-Ein SSE-Update lädt ein neues PNG in `tileCache` und berechnet daraus den neuen Hash. `SurfaceChunkBuilder` liest die Geometrie jedoch über `LowresSource`, dessen eigener LRU und `last`-Eintrag weiterhin die alte Kachel liefern können. Dadurch werden alte Blöcke mit dem Hash des neuen Bildes im Sync-Index gespeichert. Bei neu gerenderten Kacheln kann die `rendered`-Filterung zusätzlich den erstmaligen Aufbau verhindern, weil die Kachel erst nach dem Sync-Versuch zum Set hinzugefügt wird.
+An SSE update loads a new PNG into `tileCache` and computes the new hash from it. However, `SurfaceChunkBuilder` reads geometry through `LowresSource`, whose own LRU and `last` entry can continue returning the old tile. As a result, old blocks get stored in the sync index with the new image's hash. For newly rendered tiles, the `rendered` filter can additionally prevent initial construction because the tile is only added to the set after the sync attempt.
 
-**Für 1.12.x:** Beide Caches konsistent invalidieren oder einen gemeinsamen Snapshot für Hash und Aufbau verwenden. Neue Kacheln vor Zugriff durch `LowresSource` freigeben. Regressionstest mit zwei PNG-Revisionen an gleicher Position und einer bislang ungerenderten Kachel.
+**For 1.12.x:** Consistently invalidate both caches or use a shared snapshot for hashing and building. Release new tiles before `LowresSource` accesses them. Add a regression test with two PNG revisions at the same coordinate and a previously unrendered tile.
 
-### 3. Abgelehnter Voxy-Ingest wird als erfolgreich gespeichert
+### 3. Rejected Voxy ingest is recorded as successful
 
-`FillTargets.kt:265–306`, `VoxyLiveSync.kt:577–582, 726–731` und `TerrainFill.kt:921–936`
+`FillTargets.kt:265–306`, `VoxyLiveSync.kt:577–582, 726–731`, and `TerrainFill.kt:921–936`
 
-`VoxyTarget.accept` ignoriert das boolesche Ergebnis von `VoxelIngestService.rawIngest`; bei geschlossenem Target gibt es ebenfalls ohne Ergebnis zurück. Beide Aufrufer schreiben trotzdem Hash, Qualität und ggf. Fortschritt. Die Voxy-Bibliothek kann `false` liefern, beispielsweise wenn das Ingesting deaktiviert ist oder die Engine nicht verfügbar ist. Das Rückgabeverhalten wurde im lokal verwendeten Voxy-JAR überprüft. Die Datenbank kann somit unvollständig bleiben, während der Sync-Index vollständige Übernahme behauptet. Live Sync behandelt solche positiven Indexeinträge als vorhanden und überspringt gleichartige Updates.
+`VoxyTarget.accept` ignores the boolean return value of `VoxelIngestService.rawIngest`; when the target is closed, it also returns without reporting a result. Both callers still write hash, quality, and progress as if it succeeded. The Voxy library can return `false`, for instance when ingesting is disabled or the engine is unavailable (verified against the local Voxy JAR). The database can therefore remain incomplete while the sync index claims full adoption, causing live sync to treat those positive entries as present and skip identical updates.
 
-**Für 1.12.x:** Erfolg für sämtliche erforderlichen Sektionen (einschließlich Löschsektionen) erfassen. Den Index erst nach vollständig angenommener Übergabe aktualisieren, Teilfehler als erneut zu synchronisieren markieren. Test mit Voxy-Target, das eine Sektion ablehnt, und anschließendem Retry.
+**For 1.12.x:** Track success for every required section (including clearing sections). Update the index only after every section is accepted, and mark partial failures for retry. Add a test with a Voxy target that rejects one section followed by a retry.
 
-### 4. 3D-Rebuild kann vorhandene Voxel mit unvollständiger Kachelgeometrie ersetzen
+### 4. 3D rebuild can replace existing voxels with incomplete tile geometry
 
-`TerrainFill.kt:1115–1167, 1177–1219`, `VoxyLiveSync.kt:534–581` und `ChunkRebuilder.kt:80–89`
+`TerrainFill.kt:1115–1167, 1177–1219`, `VoxyLiveSync.kt:534–581`, and `ChunkRebuilder.kt:80–89`
 
-Ein Chunk kann mehrere `.prbm`-Kacheln überlappen (etwa bei einem versetzten Hires-Raster). Fehlende Downloads, HTTP 304 und beschädigte Kacheln werden bei der manuellen Rekonstruktion aus der Geometrieliste entfernt. Für eine Ersetzung kann der Zeitstempel einer einzelnen anderen Kachel genügen. Sobald aus den verbliebenen Kacheln ein Chunk gebaut wird, löscht `replaceExisting` bestehende Sektionen, obwohl Teile der vorgesehenen Geometrie gar nicht vorliegen. Beim Live Sync werden fehlende Zusatzkacheln ebenfalls übersprungen.
+A chunk can overlap multiple `.prbm` tiles (for example on an offset hires grid). Failed downloads, HTTP 304 responses, and corrupted tiles are dropped from the geometry list during manual reconstruction. A single remaining tile's timestamp can be enough to trigger replacement. As soon as a chunk is built from the remaining tiles, `replaceExisting` clears existing sections even though part of the intended geometry is missing. Live sync likewise skips missing extra tiles.
 
-**Für 1.12.x:** Vor einer Ersetzung die vollständige Abdeckung aller überlappenden Kacheln sicherstellen, valide 304-Antworten mit verfügbaren Cache-Daten verbinden und unvollständige Chunks zur erneuten Prüfung zurückstellen. Test mit versetztem Raster, einer aktuellen Kachel und einer fehlgeschlagenen angrenzenden Kachel.
+**For 1.12.x:** Verify full coverage of all overlapping tiles before replacing, pair valid 304 responses with available cached data, and defer incomplete chunks for retry. Add a test with an offset grid, one current tile, and one failed adjacent tile.
 
-## P2 – Mittlere Priorität
+## P2 – Medium Priority
 
-### 5. Voxy erhält ohne Worldmap oder bei fremder Kartendimension keine Live-Events
+### 5. Voxy receives no live events without a worldmap mod or while viewing another dimension
 
-`MapExposerClient.kt:175–176`, `Session.kt:111–115` und `BlueMapLiveTiles.kt:41–52`
+`MapExposerClient.kt:175–176`, `Session.kt:111–115`, and `BlueMapLiveTiles.kt:41–52`
 
-Die einzige SSE-Verbindung richtet sich nach `MapMods.adapter?.shownDimension()`. Ohne Xaero/JourneyMap ist diese Dimension `null`, obwohl Voxy Live Sync unabhängig gestartet werden kann. Zeigt die Worldmap eine andere Dimension als die aktuelle Spielwelt, empfängt Voxy ebenfalls keine Events für seine Dimension.
+The single SSE subscription follows `MapMods.adapter?.shownDimension()`. Without Xaero/JourneyMap this dimension is `null` even though Voxy live sync can run standalone. When the worldmap displays a different dimension than the player's current world, Voxy likewise misses events for its own dimension.
 
-**Für 1.12.x:** SSE-Abonnements an den tatsächlichen Verbrauchern und ihren benötigten Karten ausrichten. Test ohne Worldmap-Mod sowie bei einer Worldmap, die eine andere Dimension anzeigt.
+**For 1.12.x:** Drive SSE subscriptions from actual consumers and the maps they need. Test both without a worldmap mod and with a worldmap showing another dimension.
 
-### 6. Hybrid-Modus lässt am 3D-Limit Terrain unbefüllt und kann unnötig zwischen Qualitäten wechseln
+### 6. Hybrid mode leaves terrain unfilled at the 3D budget limit and can switch qualities unnecessarily
 
-`VoxyLiveSync.kt:308–327, 461–484, 647–666` und `VoxySyncIndex.kt:61–66`
+`VoxyLiveSync.kt:308–327, 461–484, 647–666` and `VoxySyncIndex.kt:61–66`
 
-Der initiale Surface-Spiral enthält nur Kacheln außerhalb des Hybrid-Kerns. Sobald 400.000 indizierte 3D-Chunks erreicht sind, überspringt der Hires-Worker neue Chunks. Beim Erkunden weiterer Gebiete bleiben dadurch freie Chunks im neuen Kern ohne Surface-Fallback. Umgekehrt kann ein Lowres-SSE-Update einen leeren Chunk innerhalb des vorgesehenen 3D-Kerns als Surface füllen, obwohl die Hires-Queue bereits abgearbeitet ist. Zusätzlich durchsucht `countHires3d` bei jeder Hires-Kachel unter einem Index-Lock alle Einträge, wodurch die Kosten mit der Weltgröße stark ansteigen.
+The initial surface spiral includes only tiles outside the hybrid core. Once 400,000 indexed 3D chunks are reached, the hires worker skips new chunks. Exploring farther leaves free chunks inside the new core without a surface fallback. Conversely, a lowres SSE update can fill an empty chunk inside the intended 3D core as surface even if the hires queue has already finished. In addition, `countHires3d` scans every entry under the index lock on every hires tile, making its cost grow linearly with world size.
 
-**Für 1.12.x:** Zielqualität und Budget pro Chunk zentral planen, abgeschnittene 3D-Arbeit als Surface einplanen, bevorzugte Nähe beim Budgetwechsel berücksichtigen und den Hires-Zähler inkrementell pflegen. Test mit künstlich kleinem Budget und Bewegung über dessen initialen Bereich hinaus.
+**For 1.12.x:** Plan target quality and budget per chunk centrally, schedule capped 3D work as surface fallback, account for proximity when switching budget tiers, and maintain the hires counter incrementally. Add a test with a small synthetic budget and movement past its initial range.
 
-### 7. Nach einem HTTP- oder Dekodierfehler bleibt Live Sync dauerhaft stehen
+### 7. Live sync stops permanently after an HTTP or decode error
 
 `VoxyLiveSync.kt:117–120, 232–301, 340–427`
 
-Ein Fehler beim Abrufen oder Dekodieren einer einzelnen Kachel beendet den Worker. Im `catch` wird `job.error` gesetzt, aber `job.stopped` bleibt `false`. Der Tick erkennt den Job weiterhin als aktiv und startet keinen Ersatz. Neue SSE-Ereignisse sammeln sich gegebenenfalls in dessen Warteschlangen, bis der Modus deaktiviert oder die Session/Dimension gewechselt wird.
+A failure while fetching or decoding a single tile terminates the worker. The `catch` block sets `job.error`, but `job.stopped` stays `false`. The tick keeps treating the job as active and never spawns a replacement. New SSE events can queue up until the mode is toggled off or the session/dimension changes.
 
-**Für 1.12.x:** Temporäre Kachelfehler mit begrenztem Backoff erneut versuchen, den beendeten Worker explizit als inaktiv markieren und Ressourcen im `finally` freigeben. Test mit HTTP 503 bzw. ungültigem PNG, gefolgt von einem erfolgreichen HTTP 200.
+**For 1.12.x:** Retry transient tile errors with bounded backoff, explicitly mark exited workers as inactive, and release resources in `finally`. Add a test with HTTP 503 or an invalid PNG followed by HTTP 200.
 
-### 8. Fehlender Änderungszeitpunkt wird bei SSE durch die aktuelle Uhrzeit ersetzt
+### 8. Missing modification timestamp is replaced by current wall-clock time on SSE
 
-`VoxySyncIndex.kt:279–285`, `VoxyLiveSync.kt:253, 282` und `BlueMap.kt:205–214, 266–275, 669–677`
+`VoxySyncIndex.kt:279–285`, `VoxyLiveSync.kt:253, 282`, and `BlueMap.kt:205–214, 266–275, 669–677`
 
-Bei fehlendem oder ungültigem `Last-Modified` verwendet `shouldApplyTile` im SSE-Pfad `nowMs` als Änderungstermin. Ein verzögertes Ereignis oder eine noch alte Antwort aus einem HTTP-Cache kann dadurch als neuer als der letzte Spielerbesuch gelten. Der HTTP-Abruf im Voxy-Live-Worker fordert für diese Ereignisse zudem keine explizite Cache-Revalidierung an. Das schwächt die Schutzregel für echte Voxel auch außerhalb der Zwei-Minuten-Frist.
+When `Last-Modified` is missing or invalid, `shouldApplyTile` uses `nowMs` as the modification time on the SSE path. A delayed event or stale HTTP cache response can therefore appear newer than the player's last visit. Moreover, HTTP fetches in the Voxy live worker do not request explicit cache revalidation for these events. This weakens the protection rule for real voxels even outside the two-minute grace period.
 
-**Für 1.12.x:** Vertrauenswürdige Änderungsnachweise für das Ersetzen eigener Voxel verlangen, SSE-Revisionen mit dem tatsächlichen Payload verbinden und den Cache gezielt revalidieren. Test mit einem alten Payload ohne `Last-Modified`, der nach Ablauf der Besuchsfrist via SSE angefragt wird.
+**For 1.12.x:** Require trustworthy modification evidence before replacing player voxels, bind SSE revisions to the actual payload, and explicitly revalidate the cache. Add a test with an old payload lacking `Last-Modified` requested via SSE after the visit grace expires.
 
-### 9. 3D-Hash hängt von der jeweils auslösenden Kachel ab
+### 9. 3D hash depends on whichever tile triggered the update
 
-`VoxyLiveSync.kt:534–565, 581` und `TerrainFill.kt:1191–1193, 1215–1218`
+`VoxyLiveSync.kt:534–565, 581` and `TerrainFill.kt:1191–1193, 1215–1218`
 
-Der Live-Worker speichert beim Aufbau aus mehreren Hires-Kacheln allein den Hash der primären Kachel, der manuelle Fill hingegen den Hash der Kachel unter der Chunk-Mitte. Dasselbe Chunk-Ergebnis kann daher unterschiedliche Hashes erhalten, je nachdem, welche Kachel die Aktualisierung ausgelöst hat. Änderungen einer Zusatzkachel werden beim Vergleich über den Hash der unveränderten Hauptkachel nicht zwingend erkannt. Bei unverändertem Inhalt können außerdem unnötige Rekonstruktionen ausgelöst werden.
+When building from multiple hires tiles, the live worker stores only the primary tile's hash, whereas manual fill stores the hash of the tile under the chunk center. The same chunk result can thus receive different hashes depending on which tile triggered the update. Changes in an adjacent tile may be missed when compared against an unchanged primary tile hash, and identical content may trigger unnecessary rebuilds.
 
-**Für 1.12.x:** Einen einheitlichen Chunk-Hash aus allen überlappenden Kacheln oder der finalen Chunk-Geometrie bestimmen. Test mit zwei überlappenden Kacheln, deren SSE-Ereignisse in wechselnder Reihenfolge eintreffen.
+**For 1.12.x:** Compute a unified chunk hash across all overlapping tiles or from the final chunk geometry. Add a test with two overlapping tiles whose SSE events arrive in alternating order.
 
-### 10. Bereits synchronisierte Chunks werden ohne SSE nicht erneut geprüft
+### 10. Already-synced chunks are never rechecked without SSE
 
-`VoxyLiveSync.kt:378–416, 496–506, 655–665` und `VoxySyncIndex.kt:243–247`
+`VoxyLiveSync.kt:378–416, 496–506, 655–665` and `VoxySyncIndex.kt:243–247`
 
-Die Spirale wird nach Abschluss nur bei Bewegung oder Radiusänderung neu erstellt. Auch dann werden für bereits indizierte Chunks gleicher Qualität `checkContentHash = false` und `isLiveSse = false` übergeben. Wird ein SSE-Event während eines Verbindungsabbruchs oder auf einem BlueMap ohne SSE verpasst, behält Voxy diese Terrainrevision unbefristet. Ein erneuter Start des Workers hilft bei unveränderter Zielqualität ebenfalls nicht.
+The spiral is rebuilt after completion only on movement or radius change, and even then already-indexed chunks of the same quality receive `checkContentHash = false` and `isLiveSse = false`. If an SSE event is missed during a disconnect or on a BlueMap server without SSE, Voxy retains that stale revision indefinitely. Restarting the worker with unchanged target quality does not recover it either.
 
-**Für 1.12.x:** Eine budgetierte, periodische Revalidierung bereits synchronisierter Kacheln und eine Nachprüfung nach SSE-Reconnect vorsehen. Test mit Änderung einer Kachel bei abgeschaltetem SSE, anschließendem Reconnect bzw. Ablauf des Revalidierungsintervalls.
+**For 1.12.x:** Add budgeted periodic revalidation of already-synced tiles and a follow-up check after SSE reconnect. Add a test modifying a tile while SSE is disconnected, then reconnecting or advancing past the revalidation interval.
 
-### 11. Full BlueMap hat bei fehlenden Coarse-Daten unterschiedliche stille Fallbacks
+### 11. Full BlueMap has inconsistent silent fallbacks when coarse data is missing
 
-`TerrainFill.kt:583–605, 987–1004` und `VoxyLiveSync.kt:220–225, 740–803`
+`TerrainFill.kt:583–605, 987–1004` and `VoxyLiveSync.kt:220–225, 740–803`
 
-Der manuelle Surface Fill mit Radius `0` liefert bei einem Map-Layout mit nur einem LOD ein leeres Set. Der Live Sync verwendet in diesem Fall dagegen stillschweigend 5.000 Blöcke Radius. Der Nutzer hat "Full BlueMap" gewählt, sieht aber entweder gar keinen Fill oder einen lokal begrenzten. Auch die 4.096-Tile-Abbruchgrenze von `CoarseScan` wird hier nicht an den Nutzer weitergegeben.
+Manual surface fill with radius `0` returns an empty set for a map layout with only one LOD. Live sync silently falls back to a 5,000-block radius in the same situation. The user selected "Full BlueMap" yet gets either nothing at all or a locally capped fill. The 4,096-tile cutoff in `CoarseScan` is also not surfaced to the user.
 
-**Für 1.12.x:** Bei unbekannter Kartenausdehnung eine einheitliche Ermittlung bzw. einen klar gekennzeichneten begrenzten Fallback verwenden. Test mit einem LOD, einer begrenzten Coarse-Suche und Radius `0`.
+**For 1.12.x:** Use a single shared resolution helper or clearly communicated bounded fallback when map bounds cannot be determined. Add tests for single-LOD layouts, capped coarse scans, and radius `0`.
 
-## Validierung
+## Validation
 
-- `git diff --check 8d5c350...3343ae3` erfolgreich.
-- `gradlew.bat :26.2:build :26.3:build --stacktrace --console=plain` erfolgreich (inklusive Kotlin-Kompilierung, ktlint und JUnit).
-- Je Minecraft-Version 212 JUnit-Testfälle, davon 206 erfolgreich, 6 übersprungen, 0 Fehler und 0 Fehlschläge.
-- Die Befunde beruhen auf Codepfaden und den lokal vorhandenen Abhängigkeiten. Die beschriebenen Live-Sync-, Konkurrenz- und Mod-Integrationsfälle wurden nicht in einem laufenden Minecraft-Client reproduziert. Die vorhandenen Tests prüfen unter anderem Hashes, Sync-Policy, Index-Persistenz, HTTP-Zeitstempel und Fortschrittsberechnung, decken die genannten Integrationsfälle jedoch nicht ab.
+- `git diff --check 8d5c350...3343ae3` passed.
+- `gradlew.bat :26.2:build :26.3:build --stacktrace --console=plain` passed (including Kotlin compilation, ktlint, and JUnit).
+- 212 JUnit tests per Minecraft version: 206 passed, 6 skipped, 0 errors, 0 failures.
+- Findings are based on code paths and locally resolved dependencies. The described live-sync, concurrency, and mod-integration scenarios were not reproduced in a running Minecraft client. Existing tests cover hashes, sync policy, index persistence, HTTP timestamps, and progress calculation, but do not yet cover those integration cases.
