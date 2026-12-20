@@ -43,6 +43,7 @@ internal object JourneyMapLiveSync {
         val pixels: IntArray?,
         val synced: BitSet,
         val external: BitSet,
+        val before: IntArray? = null,
     )
 
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
@@ -117,7 +118,8 @@ internal object JourneyMapLiveSync {
                 if (pixels != null) {
                     val activeCalibration = maybeCalibrate(patch, pixels, activeGuesser)
                     val result = mergePatch(pixels, patch, oldChunks, activeCalibration, skipChunks)
-                    if (result.changed && JourneyMapFiles.replaceHeld(holder, pixels)) {
+                    if (result.changed) {
+                        if (!JourneyMapFiles.replaceHeld(holder, pixels)) return
                         JourneyMapTerrain.changed(patch.dimension, rx, rz)
                     }
                     val guess = patch.picture.guess
@@ -136,6 +138,9 @@ internal object JourneyMapLiveSync {
                     patch.recordOutcome(result.synced, result.external)
                     return
                 }
+                // This picture is owned by JourneyMap, but is still loading or unreadable.
+                // A disk-only edit here could overwrite terrain it holds and is about to save.
+                return
             }
         }
 
@@ -147,6 +152,7 @@ internal object JourneyMapLiveSync {
                 if (pixels == null) {
                     Written(patch, folder, null, BitSet(), BitSet())
                 } else {
+                    val before = pixels.copyOf()
                     val activeCalibration = maybeCalibrate(patch, pixels, activeGuesser)
                     val merged = mergePatch(pixels, patch, oldChunks, activeCalibration, skipChunks)
                     if (merged.changed) JourneyMapFiles.write(file, pixels)
@@ -160,7 +166,7 @@ internal object JourneyMapLiveSync {
                             Log.warn("Worldmap live sync: could not keep biomes of region {}, {}: {}", rx, rz, it.toString())
                         }
                     }
-                    Written(patch, folder, pixels.takeIf { merged.changed }, merged.synced, merged.external)
+                    Written(patch, folder, pixels.takeIf { merged.changed }, merged.synced, merged.external, before.takeIf { merged.changed })
                 }
             } catch (e: Exception) {
                 Log.warn("Worldmap live sync: could not update JourneyMap region {}, {}: {}", rx, rz, e.toString())
@@ -177,13 +183,57 @@ internal object JourneyMapLiveSync {
         if (pixels != null) {
             val rx = done.patch.regionX
             val rz = done.patch.regionZ
-            JourneyMapFiles.heldDay(done.folder.parent, done.patch.dimension, rx, rz)?.let {
-                JourneyMapFiles.replaceHeld(it, pixels)
+            JourneyMapFiles.heldDay(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
+                val now = JourneyMapFiles.pixelsOf(holder)
+                val before = done.before
+                if (now == null || before == null) {
+                    done.synced.clear()
+                    done.external.clear()
+                } else {
+                    val level = Minecraft.getInstance().level
+                    val skip = level?.let { computeFreshOrLoaded(done.patch, it) }
+                    // This region opened while the disk edit was running. Only hand JourneyMap
+                    // the committed changes where its current chunk still matches our snapshot.
+                    if (mergeDiskResult(now, before, pixels, done.synced, done.external, skip) &&
+                        !JourneyMapFiles.replaceHeld(holder, now)) {
+                        done.synced.clear()
+                        done.external.clear()
+                    }
+                }
             }
             JourneyMapFiles.written(done.patch.dimension, done.folder, rx, rz, exists = true)
             JourneyMapTerrain.changed(done.patch.dimension, rx, rz)
         }
         done.patch.recordOutcome(done.synced, done.external)
+    }
+
+    /** Reconcile a completed disk edit with a region opened or mapped in the meantime. */
+    internal fun mergeDiskResult(
+        current: IntArray, before: IntArray, after: IntArray, synced: BitSet, external: BitSet, skip: BitSet? = null,
+    ): Boolean {
+        var changed = false
+        for (idx in 0 until WorldMapLivePatch.CHUNKS_PER_REGION) {
+            val x0 = (idx and 31) * 16
+            val z0 = (idx shr 5) * 16
+            var matches = skip?.get(idx) != true
+            for (z in z0 until z0 + 16) for (x in x0 until x0 + 16) {
+                val i = z * JourneyMapFiles.REGION + x
+                if (current[i] != before[i] && current[i] != after[i]) matches = false
+            }
+            if (!matches) {
+                synced.clear(idx)
+                external.clear(idx)
+                continue
+            }
+            for (z in z0 until z0 + 16) for (x in x0 until x0 + 16) {
+                val i = z * JourneyMapFiles.REGION + x
+                if (before[i] != after[i] && current[i] != after[i]) {
+                    current[i] = after[i]
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     private fun maybeCalibrate(
@@ -255,6 +305,7 @@ internal object JourneyMapLiveSync {
             val allowReplace = isReplace || oldChunks?.get(idx) == true
             val cx = idx and 31
             val cz = idx shr 5
+            if (patch.picture.countInChunk(cx, cz) != 256) continue
             val x0 = cx * 16
             val z0 = cz * 16
             var existingOpaque = 0
@@ -288,5 +339,5 @@ internal object JourneyMapLiveSync {
     }
 
     private const val MAX_QUEUE = 8
-    private const val MAX_WRITING = 2
+    private const val MAX_WRITING = 1
 }

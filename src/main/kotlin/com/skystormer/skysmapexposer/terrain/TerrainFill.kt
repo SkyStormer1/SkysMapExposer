@@ -302,11 +302,12 @@ object TerrainFill {
     }
 
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
-        if (liveDimension != dimension) return false
+        if (liveDimension != dimension) return true
         if (abs(cx - livePlayerChunkX) <= liveRenderDistance && abs(cz - livePlayerChunkZ) <= liveRenderDistance) return true
         return runCatching {
-            Minecraft.getInstance().level?.takeIf { it.dimension().identifier().toString() == dimension }?.chunkSource?.hasChunk(cx, cz) == true
-        }.getOrDefault(false)
+            val level = Minecraft.getInstance().level ?: return true
+            level.dimension().identifier().toString() != dimension || level.chunkSource.hasChunk(cx, cz)
+        }.getOrDefault(true)
     }
 
     fun status(): String? {
@@ -368,11 +369,11 @@ object TerrainFill {
         return checked
     }
 
-    fun knownProblem(): String? {
+    fun knownProblem(source: Config.TerrainFillSource = Config.terrainFillSource): String? {
         val session = Session.current ?: return null
         val level = Minecraft.getInstance().level ?: return null
         val map = session.server.markersFor(level.dimension().identifier().toString()) ?: return null
-        return checkedHere(session)["$map:${Config.terrainFillSource.name}"]?.problem
+        return checkedHere(session)["$map:${source.name}"]?.problem
     }
 
     /** Returns why a fill cannot start right now (checking target readiness and closing probe caches), or null. */
@@ -397,7 +398,7 @@ object TerrainFill {
     class Estimate(val text: String, val problem: String? = null)
 
     /** Checks tiles and estimates download size + drive space off the client thread. */
-    fun check(done: (problem: String?, estimate: Estimate?) -> Unit) {
+    fun check(source: Config.TerrainFillSource = Config.terrainFillSource, done: (problem: String?, estimate: Estimate?) -> Unit) {
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level ?: return done(Ui.text("skysmapexposer.fill.join_world_first"), null)
         val player = minecraft.player ?: return done(Ui.text("skysmapexposer.fill.join_world_first"), null)
@@ -409,7 +410,6 @@ object TerrainFill {
         val x = player.blockX
         val z = player.blockZ
         val blocks = radius
-        val source = Config.terrainFillSource
         val cacheKey = "$map:${source.name}"
         val known = checkedHere(session)
         background("SkysMapExposer terrain check") {
@@ -430,7 +430,7 @@ object TerrainFill {
     }
 
     /** Starts the fill in the current dimension. Call on the client thread after confirmation. */
-    fun start(): String {
+    fun start(source: Config.TerrainFillSource = Config.terrainFillSource): String {
         whyNot()?.let { return it }
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level!!
@@ -441,7 +441,6 @@ object TerrainFill {
         val factory = PalettedContainerFactory.create(level.registryAccess())
         val (targets, notes) = FillTarget.ready(level, factory)
         if (targets.isEmpty()) return Ui.text("skysmapexposer.fill.nothing_fill", notes.joinToString("; "))
-        val source = Config.terrainFillSource
         val radiusChunks = if (radius == 0) 0 else (radius + 15) / 16
         val textureBlocks = if (source != Config.TerrainFillSource.SURFACE) TextureBlocks.build(minecraft) else null
         val started = Job(
@@ -1072,21 +1071,25 @@ object TerrainFill {
             if (progress.hopeless || job.cancelled) break
 
             val stage2Now = System.currentTimeMillis()
+            val surfaceHashes = HashMap<ChunkPos, Int>()
             for (pos in plan.chunks) {
                 val action = plan.voxyActions[pos] ?: continue
                 val targets = plan.wanted[pos] ?: continue
                 if (targets.none { it is VoxyTarget }) continue
-                val tx = Math.floorDiv(pos.minBlockX + 8, tileSize)
-                val tz = Math.floorDiv(pos.minBlockZ + 8, tileSize)
-                val cached = synchronized(tileCache) { tileCache[tx to tz] }
-                val apply = if (cached == null) false else {
-                    val hash = VoxySyncIndex.chunkHash24(cached.tile, pos.x(), pos.z())
+                val overlappingCoords = BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize)
+                val overlappingCached = synchronized(tileCache) { overlappingCoords.mapNotNull { tileCache[it] } }
+                val tiles = overlappingCoords.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
+                val apply = if (overlappingCached.isEmpty() || (action != VoxySyncPolicy.ChunkAction.FILL_EMPTY &&
+                        !VoxySyncIndex.hasCompleteSurface(tiles, pos.x(), pos.z()))) false else {
+                    val hash = VoxySyncIndex.chunkHash24(tiles, pos.x(), pos.z())
+                    val modifiedMs = overlappingCached.minOfOrNull { it.modifiedAtMs } ?: 0L
+                    surfaceHashes[pos] = hash
                     VoxySyncPolicy.shouldApplyTile(
                         action = action,
                         syncedPacked = plan.voxySynced[pos] ?: 0,
                         targetHires3d = false,
                         visitSeenMs = plan.voxySeenMs[pos] ?: 0L,
-                        tileModifiedMs = cached.modifiedAtMs,
+                        tileModifiedMs = modifiedMs,
                         tileHash24 = hash,
                         isLiveSse = false,
                         nowMs = stage2Now,
@@ -1104,10 +1107,7 @@ object TerrainFill {
             val done = builder.build(buildChunks, lowresSource)
             counts.empty += buildChunks.size - done.size
             deliverChunks(job, done, plan, emptySection, is3d = false) { pos ->
-                val tx = Math.floorDiv(pos.minBlockX + 8, tileSize)
-                val tz = Math.floorDiv(pos.minBlockZ + 8, tileSize)
-                val tile = synchronized(tileCache) { tileCache[tx to tz]?.tile }
-                if (tile != null) VoxySyncIndex.chunkHash24(tile, pos.x(), pos.z()) else 1
+                surfaceHashes.getValue(pos)
             }
             counts.built += done.size
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
@@ -1133,25 +1133,19 @@ object TerrainFill {
             val targets = plan.wanted[chunk.pos] ?: continue
             // `review-1.11.md` P1 #1: re-check live dimension, loaded state, visit grace, and index right before delivery.
             if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
-            val currentSeenMs = visits.lastSeenMillis(job.dimension, chunk.pos.x(), chunk.pos.z())
             val plannedSeenMs = plan.voxySeenMs[chunk.pos] ?: 0L
-            val chunkNow = System.currentTimeMillis()
-            val freshlyVisited = currentSeenMs > plannedSeenMs || (currentSeenMs > 0L && chunkNow - currentSeenMs <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)
             for (target in targets) {
                 if (target !in progress.active) continue
                 if (target is VoxyTarget) {
                     val action = plan.voxyActions[chunk.pos] ?: continue
-                    if (freshlyVisited) continue
-                    val currentPacked = index.get(job.dimension, chunk.pos.x(), chunk.pos.z())
                     val plannedPacked = plan.voxySynced[chunk.pos] ?: 0
-                    if (currentPacked != plannedPacked && action != VoxySyncPolicy.ChunkAction.FILL_EMPTY) continue
                     val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                     // `review-1.11.md` P1 #3: record index ownership only when Voxy accepted every section.
-                    val accepted = progress.use(target, nowIn()) {
-                        target.accept(chunk, plan.oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting)
-                    } == true
+                    val accepted = index.ingestIfCurrent(visits, job.dimension, chunk, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
+                        canIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                        ingest = { progress.use(target, nowIn()) { target.accept(chunk, plan.oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) } == true },
+                    )
                     if (accepted) {
-                        index.put(job.dimension, chunk.pos.x(), chunk.pos.z(), hashFor(chunk.pos), chunk.maxOccupiedSection, hires3d = is3d)
                         synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
                     }
                 } else {

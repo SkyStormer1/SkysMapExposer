@@ -15,7 +15,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 //?} else {
 /*import com.mojang.blaze3d.textures.GpuTextureView
 *///?}
-import net.minecraft.client.renderer.texture.DynamicTexture
+import com.skystormer.skysmapexposer.ModTexture
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -200,7 +200,7 @@ class TileStore(
         }
     }
 
-    internal class Texture(val image: DynamicTexture, val contentVersion: Long)
+    internal class Texture(val image: ModTexture, val contentVersion: Long)
 
     /** Inserted and removed on the client thread; preparation can revalidate the same instance. */
     private val tiles = ConcurrentHashMap<Key, Tile>(256)
@@ -307,7 +307,7 @@ class TileStore(
     /** A cached or explicitly invalidated fine tile may have more current data than its index. */
     fun checkDespiteIndex(key: Key, cutoff: Long): Boolean =
         invalidation(key) != null || tiles[key]?.let {
-            it.state == State.READY && (it.revalidatedAt > 0L || cutoff != 0L) ||
+            it.state == State.READY ||
                 cutoff > maxOf(it.visibleAttempt, it.revalidatedAt)
         } == true
 
@@ -410,7 +410,8 @@ class TileStore(
             }
         } else if ((tile.state == State.READY || tile.state == State.EMPTY) && !tile.refreshing) {
             val revalidate = manual || live && liveSlot(now)
-            val due = if (revalidate) Schedule.Due.DOWNLOAD else if (mayCheck || key.lod > 1) {
+            val repair = tile.state == State.READY && tile.failedAt > 0L && now - tile.failedAt >= RETRY_MS
+            val due = if (revalidate || repair) Schedule.Due.DOWNLOAD else if (mayCheck || key.lod > 1) {
                 Schedule.due(tile.checkedAt, tile.hardAt, now, Schedule.spread(key))
             } else Schedule.Due.NO
             if (due != Schedule.Due.NO) queueCheck(tile, due == Schedule.Due.DOWNLOAD, revalidate, if (manual) refreshBefore else 0)
@@ -474,13 +475,12 @@ class TileStore(
 
     /**
      * Asks for the tile's texture at [factor] blocks per pixel. An existing size of the current
-     * picture can be drawn while the wanted size is prepared. A picture that
-     * cannot be read back marks the tile failed, to be loaded afresh in a minute, rather than being
-     * asked for again every frame.
+     * picture can be drawn while the wanted size is prepared. If reading the file fails, preserve
+     * that picture and fetch its replacement again, rather than dropping the whole tile.
      */
     fun requestFactor(tile: Tile, factor: Int) {
         val version = synchronized(tile) {
-            if (tile.state != State.READY || !tile.requested.add(factor)) return
+            if (tile.state != State.READY || tile.failedAt != 0L || !tile.requested.add(factor)) return
             tile.pictureVersion
         }
         // Closing: refused, and not left marked as asked for, or that size would never be asked for again.
@@ -495,7 +495,6 @@ class TileStore(
                     if (tile.state == State.READY && !tile.refreshing && tile.pictureVersion == version) {
                         warnOnce(tile.key, "Could not read BlueMap tile back from disk; loading it again in a minute", e)
                         tile.failedAt = System.currentTimeMillis()
-                        tile.state = State.FAILED
                     }
                     if (tile.pictureVersion == version) tile.requested.remove(factor)
                 }
@@ -534,8 +533,16 @@ class TileStore(
                     image.close()
                     return textureAtVersion(tile, factor, contentVersion)
                 }
+                val replacement = try {
+                    Texture(ModTexture("skysmapexposer ${tile.key} at 1:$factor", image), contentVersion)
+                } catch (e: RuntimeException) {
+                    image.close()
+                    tile.requested.remove(factor)
+                    warnOnce(tile.key, "Could not upload BlueMap tile's new texture", e)
+                    return textureAtVersion(tile, factor, contentVersion)
+                }
                 close(tile, factor)
-                tile.textures[factor] = Texture(DynamicTexture({ "skysmapexposer ${tile.key} at 1:$factor" }, image), contentVersion)
+                tile.textures[factor] = replacement
                 account(tile, textureBytes(side))
                 // Three sizes at most: the minimap's, the world map's, and the one it is zooming to;
                 // and over the memory budget, only this one.
@@ -554,7 +561,7 @@ class TileStore(
 
     private fun textureAtVersion(tile: Tile, factor: Int, version: Long): GpuTextureView? =
         (tile.textures[factor]?.takeIf { it.contentVersion == version }
-            ?: tile.textures.values.firstOrNull { it.contentVersion == version })?.image?.textureView
+            ?: tile.textures.values.firstOrNull { it.contentVersion == version })?.image?.view
 
     /** [tile]'s picture at a block a pixel, `tileSize` square, as it is drawn; null if it has none. Blocking. */
     fun picture(tile: Tile): IntArray? = picture(tile, 1)
@@ -585,7 +592,7 @@ class TileStore(
      * still draw this frame with a view of a texture a later piece of work replaced. Closing it at
      * once can make that tile flash blank.
      */
-    private val retired = ArrayDeque<Pair<DynamicTexture, Long>>()
+    private val retired = ArrayDeque<Pair<ModTexture, Long>>()
 
     /**
      * Tiles whose file was lit again ([relight]), with when their textures may be made again: put off
@@ -821,7 +828,7 @@ class TileStore(
         try {
             val file = tileFile(key)
             val (header, edges) = TileFile.edges(file)
-            if (edges == null) return@locked
+            if (edges == null || header.shading != shading.id) return@locked
             val now = litBy(key, header.tileSize)
             if (now == header.lit) return@locked
             val (useRim, useLit) = if (now == lit && header.tileSize == tileSize) rim to lit else rim(key, header.tileSize)
@@ -881,12 +888,12 @@ class TileStore(
         // Read once, for the tile file and for whoever is told of it; not at all when unchanged.
         val source by lazy(LazyThreadSafetyMode.NONE) { TilePixels.read(reply.bytes, tile.tileSize) }
         var minute = meta.getProperty("since")?.toIntOrNull() ?: 0
-        val same = hash == meta.getProperty("hash") && tile.state == State.READY
+        val same = hash == meta.getProperty("hash") && tile.state == State.READY && tile.failedAt == 0L
         val wasOnDisk = meta.getProperty("hash") != null || meta.getProperty("empty") == "true"
         if (!same) {
             if (hash != meta.getProperty("hash") || minute == 0) minute = Clock.nowMinutes()
             val listener = pictureChanged?.takeIf { tile.key.lod == 1 && tile.state == State.READY && picturesWatched(tile.key.map) }
-            val before = listener?.let { picture(tile) }
+            val before = listener?.let { runCatching { picture(tile) }.getOrNull() }
             build(tile, source, hash, minute, reply.modifiedAtMs)
             if (listener != null && before != null) picture(tile)?.let { after -> listener(tile.key, tile.tileSize, before, after) }
         }
@@ -923,12 +930,14 @@ class TileStore(
             val full = hard || tile.state != State.READY || etag == null && modified == null
             val reply = if (full) fetch(key, revalidate = revalidate) else fetch(key, etag, modified)
             val confirmed = applyReply(tile, meta, reply, now, full, revalidate, cacheEmpty)
+            if (tile.failedAt != 0L) tile.failedAt = now
             if (revalidate) tile.revalidatedAt = now
             finishInvalidation(key, event, success = confirmed)
             if (full) tile.hardAt = now
             if (reply is BlueMap.TileReply.Image) onBytes(reply.bytes.size.toLong())
             return reply is BlueMap.TileReply.Image
         } catch (e: Exception) {
+            if (tile.failedAt != 0L) tile.failedAt = now
             finishInvalidation(key, event, success = false)
             if (reportFailure) throw e
             warnOnce(key, "Could not check BlueMap tile for changes", e)
@@ -1044,8 +1053,8 @@ class TileStore(
         val tile = tiles[key] ?: Tile(key, blocksPerPixel, tileSize)
         if (tile.state == State.LOADING) readyFromDisk(tile)
         if (cancelled()) return null
-        val sent = refresh(tile, hard = true, revalidate = true, event = invalidation(key), reportFailure = true, cacheEmpty = cacheEmpty || hadCache, onBytes = onBytes)
-        if (sent) tile.present else null
+        refresh(tile, hard = true, revalidate = true, event = invalidation(key), reportFailure = true, cacheEmpty = cacheEmpty || hadCache, onBytes = onBytes)
+        if (tile.state == State.READY) tile.present else null
     }
 
     /** RAM and cached disk keys, including empty tiles the index cannot see. Worker thread only. */
@@ -1091,6 +1100,7 @@ class TileStore(
         synchronized(tile) {
             if (tile.present != null) tile.contentChanged()
             tile.present = null
+            tile.failedAt = 0L
             tile.state = State.EMPTY
         }
     }
@@ -1099,6 +1109,7 @@ class TileStore(
         synchronized(tile) {
             tile.present = present
             tile.contentMinute = contentMinute
+            tile.failedAt = 0L
             tile.contentChanged()
             tile.state = State.READY
         }

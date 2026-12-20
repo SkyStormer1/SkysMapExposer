@@ -3,11 +3,10 @@ package com.skystormer.skysmapexposer.pins
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.bluemap.BlueMap
-import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import com.google.gson.JsonObject
 import com.mojang.blaze3d.platform.NativeImage
-import net.minecraft.client.renderer.texture.DynamicTexture
+import com.skystormer.skysmapexposer.ModTexture
 import java.awt.image.BufferedImage
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -94,6 +93,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         var image: NativeImage? = null
         /** The uploaded texture, under the name it is registered by, so every map draws the same one. */
         var picture: MapPins.Picture? = null
+        var texture: ModTexture? = null
         @Volatile
         var retryAt = Long.MAX_VALUE
     }
@@ -188,7 +188,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         val width = image.width
         val height = image.height
         val location = Identifier.fromNamespaceAndPath("skysmapexposer", "marker_icon/${nextIcon++}")
-        Minecraft.getInstance().textureManager.register(location, DynamicTexture({ "skysmapexposer icon $path" }, image))
+        slot.texture = ModTexture("skysmapexposer icon $path", image).register(location)
         return MapPins.Picture(location, 0, 0, width, height, width, height).also { slot.picture = it }
     }
 
@@ -225,8 +225,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     fun close() {
         closed = true
         (icons.values.asSequence() + heads.values.asSequence()).forEach { slot ->
-            // Releasing the registered name closes the texture too.
-            slot.picture?.let { Minecraft.getInstance().textureManager.release(it.texture) }
+            slot.texture?.close()
             synchronized(slot) {
                 slot.image?.close()
                 slot.image = null

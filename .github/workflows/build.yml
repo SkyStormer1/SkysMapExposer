@@ -1,5 +1,5 @@
-# Builds and tests both Minecraft versions on every push, pull request, and manual dispatch.
-# Pushing a version tag such as v1.12.1 (or running workflow_dispatch) attaches both flat jars to a draft release.
+# Builds and tests all Minecraft versions on every push, pull request, and manual dispatch.
+# Pushing a version tag such as v1.12.2 (or running workflow_dispatch) attaches all flat jars to a draft release.
 name: Build
 
 on:
@@ -22,8 +22,8 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Build and test 26.2 and 26.3
-        run: bash ./gradlew :26.2:build :26.3:build --stacktrace
+      - name: Build and test 26.2, 26.3 and 26.4
+        run: bash ./gradlew :26.2:build :26.3:build :26.4:build --stacktrace
       - name: Stage release jars
         id: meta
         shell: bash
@@ -34,7 +34,7 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          for mc in 26.2 26.3; do
+          for mc in 26.2 26.3 26.4; do
             jar="versions/${mc}/build/libs/skysmapexposer-${version}+${mc}.jar"
             if [[ ! -s "$jar" ]]; then
               echo "Missing $jar." >&2
@@ -63,7 +63,7 @@ jobs:
         with:
           name: jars
           path: release-jars
-      - name: Attach both jars to a release draft
+      - name: Attach all jars to a release draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,6 +87,7 @@ jobs:
           jars=(
             "release-jars/skysmapexposer-${version}+26.2.jar"
             "release-jars/skysmapexposer-${version}+26.3.jar"
+            "release-jars/skysmapexposer-${version}+26.4.jar"
           )
           for jar in "${jars[@]}"; do
             if [[ ! -s "$jar" ]]; then

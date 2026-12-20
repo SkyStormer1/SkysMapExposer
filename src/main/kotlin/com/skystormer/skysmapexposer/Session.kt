@@ -65,7 +65,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     init {
         tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
         tiles.pictureArrived = { key, source -> OverlayBiomes.pictureArrived(this, key, source) }
-        tiles.lowresArrived = VoxyLiveSync::onDecodedLowresTile
+        tiles.lowresArrived = { key, size, source, modified -> VoxyLiveSync.onDecodedLowresTile(this, key, size, source, modified) }
     }
     private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
         tiles.invalidate(key)

@@ -588,6 +588,7 @@ object SettingsScreen {
         private var checkingFill = false
         private val fillSwitches = LinkedHashMap<String, BooleanListEntry>()
         private lateinit var fillRadius: SelectionListEntry<Int>
+        private lateinit var fillSource: SelectionListEntry<Config.TerrainFillSource>
 
         /** The mods switched on here to be filled, whether saved yet or not. */
         private fun chosenFill(): List<String> = fillSwitches.filterValues { it.value }.keys.toList()
@@ -630,12 +631,13 @@ object SettingsScreen {
                 .setNameProvider { if (it == 0) Component.translatable("skysmapexposer.settings.full_bluemap") else Component.translatable("skysmapexposer.settings.blocks", it) }
                 .setTooltip(*tip("skysmapexposer.settings.how_far_from_where"))
                 .build()
-            list += selector(
+            fillSource = selector(
                 "skysmapexposer.settings.fill_source",
                 "skysmapexposer.settings.fill_source_tip",
                 "terrainFillSource",
                 Config.TerrainFillSource.entries.toTypedArray(),
             ) { Component.literal(it.label) }
+            list += fillSource
             list += fillRadius
             list += ButtonsEntry(
                 Component.translatable("skysmapexposer.settings.rebuild_around_you"),
@@ -644,12 +646,12 @@ object SettingsScreen {
                     // Known not to work here (no 3D tiles): greyed out, saying why.
                     tip = {
                         if (TerrainFill.running) null
-                        else TerrainFill.knownProblem() ?: Ui.text(
+                        else TerrainFill.knownProblem(fillSource.value) ?: Ui.text(
                             "skysmapexposer.settings.rebuilds_chunks_around_you",
                             chosenFill().joinToString(Ui.text("skysmapexposer.common.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
                         )
                     },
-                    active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem() == null && !checkingFill) },
+                    active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem(fillSource.value) == null && !checkingFill) },
                 ) {
                     if (TerrainFill.running) TerrainFill.cancel() else askToFill()
                 },
@@ -689,7 +691,8 @@ object SettingsScreen {
             }
             checkingFill = true
             fillSaid = Ui.text("skysmapexposer.settings.checking_bluemaps_3d_tiles")
-            TerrainFill.check { problem, estimate ->
+            val source = fillSource.value
+            TerrainFill.check(source) { problem, estimate ->
                 checkingFill = false
                 if (problem != null || estimate == null) {
                     fillSaid = problem ?: ""
@@ -699,7 +702,7 @@ object SettingsScreen {
                 minecraft.gui.setScreen(
                     ConfirmScreen(
                         { start ->
-                            fillSaid = if (start) TerrainFill.start().also { Log.info("Terrain fill: {}", it) } else Ui.text("skysmapexposer.settings.not_started_nothing_was")
+                            fillSaid = if (start) TerrainFill.start(source).also { Log.info("Terrain fill: {}", it) } else Ui.text("skysmapexposer.settings.not_started_nothing_was")
                             minecraft.gui.setScreen(screen)
                         },
                         Component.translatable("skysmapexposer.settings.fill_from_bluemap_ask"),
@@ -808,8 +811,13 @@ object SettingsScreen {
         private fun StringListEntry.box(): EditBox? = children().firstNotNullOfOrNull { it as? EditBox }
 
         /** [text] cut into lines a tooltip's width, which Cloth Config would otherwise stretch across the screen. */
+        //? if >=26.4 {
+        /*private fun lines(text: String): Array<Component> =
+            minecraft.font.splitter.splitLines(text, TIP_WIDTH, Style.EMPTY).map { Component.literal(it.getString(Int.MAX_VALUE)) }.toTypedArray()
+        *///?} else {
         private fun lines(text: String): Array<Component> =
             minecraft.font.splitter.splitLines(text, TIP_WIDTH, Style.EMPTY).map { Component.literal(it.string) }.toTypedArray()
+        //?}
     }
 
     private val TILE_CHECK_CHOICES = listOf(1, 5, 10, 15, 30, 60, 120, 360, 720, 1440)

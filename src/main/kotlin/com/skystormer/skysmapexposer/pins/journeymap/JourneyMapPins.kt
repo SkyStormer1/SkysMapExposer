@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.pins.journeymap
 
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
 import com.skystormer.skysmapexposer.MapMenu
@@ -25,7 +26,6 @@ import journeymap.api.v2.client.model.ShapeProperties
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
 import net.minecraft.client.Minecraft
-import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -374,16 +374,13 @@ internal object JourneyMapPins {
     }
 
     /** The Go to ring's picture: a dark edge, then the rainbow ([PinDrawing.rainbow]), see-through inside. Painted again each tick, so it flows. */
-    private val ring: DynamicTexture by lazy {
-        DynamicTexture({ "skysmapexposer go to ring" }, NativeImage(RING, RING, true)).also {
-            Minecraft.getInstance().textureManager.register(RING_ID, it)
-        }
+    private val ring: ModTexture by lazy {
+        ModTexture("skysmapexposer go to ring", NativeImage(RING, RING, true), mutable = true).register(RING_ID)
     }
 
     private val ringTexture: Identifier get() = ring.let { RING_ID }
 
-    private fun paintRing() {
-        val image = ring.pixels
+    private fun paintRing() = ring.update { image ->
         val last = RING - 1f
         for (y in 0 until RING) for (x in 0 until RING) {
             val edge = minOf(x, y, RING - 1 - x, RING - 1 - y)
@@ -396,7 +393,6 @@ internal object JourneyMapPins {
             } / 4f
             image.setPixel(x, y, if (edge == 0) 0xFF000000.toInt() else if (edge < RING_EDGE) PinDrawing.rainbow(around) else 0)
         }
-        ring.upload()
     }
 
     /** A square with a dark edge, tinted [colour]: what Xaero's map draws for a pin with no picture. */
@@ -409,7 +405,7 @@ internal object JourneyMapPins {
             image.setPixel(x, y, if (edge) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         }
         val location = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_dot")
-        Minecraft.getInstance().textureManager.register(location, DynamicTexture({ "skysmapexposer dot" }, image))
+        ModTexture("skysmapexposer dot", image).register(location)
         location
     }
 

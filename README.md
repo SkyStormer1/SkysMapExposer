@@ -3,7 +3,7 @@
 <h1 align="center">BlueMap Unlocked: Sky's Map Exposer</h1>
 
 <p align="center">
-A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>BlueMap</b> into
+A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server's <b>BlueMap</b> into
 <b>Xaero's World Map</b>, <b>Xaero's Minimap</b> or <b>JourneyMap</b>, and more.
 </p>
 
@@ -15,7 +15,7 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
 </p>
 
 <p align="center">
-  <img alt="Minecraft 26.2 and 26.3" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3-blue?style=flat-square">
+  <img alt="Minecraft 26.2, 26.3 and 26.4" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3%20%7C%2026.4-blue?style=flat-square">
   <img alt="Fabric" src="https://img.shields.io/badge/Loader-Fabric-lightgrey?style=flat-square">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/Licence-MIT-green?style=flat-square"></a>
   <a href="https://github.com/SkyStormer1/SkysMapExposer/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/SkyStormer1/SkysMapExposer/total?style=flat-square&label=downloads"></a>
@@ -87,12 +87,14 @@ was, and wherever you go, Xaero maps the area again and your own map takes over 
 
 You need:
 
-- Minecraft **26.2** (Fabric Loader 0.18.4 or newer) or **26.3** (Fabric Loader 0.19.3 or newer), with the jar made for it
+- Minecraft **26.2** (Fabric Loader 0.18.4 or newer), **26.3** (Fabric Loader 0.19.3 or newer) or **26.4** (Fabric Loader 0.20.0 or newer), with the jar made for it
 - **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
-- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer
-  ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
+- One map mod: **Xaero's World Map** 1.46.1 (26.2), 1.47.0 (26.3) or 1.47.3 (26.4) or newer,
+  or **JourneyMap** 6.0.10 or newer (6.0.12 on 26.4) ([what works with JourneyMap](#with-journeymap)).
+  With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
+- On 26.4, Voxy integration requires a Voxy build for that version. The currently available Voxy builds support up to Minecraft 26.3.
 
 Then **[download the latest `.jar`](https://github.com/SkyStormer1/SkysMapExposer/releases/latest)**
 and put it in your `mods` folder with the others.

@@ -6,12 +6,14 @@ import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.overlay.VisitLog
+import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.FillTransferTracker
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
 import com.sun.net.httpserver.HttpServer
+import net.minecraft.world.level.ChunkPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -140,6 +142,52 @@ class VoxySyncTest {
         assertEquals(a, same)
         assertTrue(a != changedColor)
         assertTrue(a != changedHeight)
+    }
+
+    @Test
+    fun `surface snapshot across a tile border is stable and requires every column before replacement`() {
+        // BlueMap's common 500-block tiles cut through the chunk from x=496 to 511.
+        fun tile(x: Int) = BlueMapPicture.Tile(x, 0, 500, IntArray(250_000) { 0xFF558844.toInt() }, ShortArray(250_000) { 64 }, ByteArray(250_000))
+        val west = tile(0)
+        val east = tile(1)
+        val chunkX = 31
+        assertTrue(VoxySyncIndex.hasCompleteSurface(listOf(west, east), chunkX, 0))
+        assertFalse(VoxySyncIndex.hasCompleteSurface(listOf(west), chunkX, 0))
+        val hash = VoxySyncIndex.chunkHash24(listOf(west, east), chunkX, 0)
+        assertEquals(hash, VoxySyncIndex.chunkHash24(listOf(east, west), chunkX, 0))
+        east.colour[0] = 0
+        assertFalse(VoxySyncIndex.hasCompleteSurface(listOf(west, east), chunkX, 0))
+        assertTrue(hash != VoxySyncIndex.chunkHash24(listOf(west, east), chunkX, 0))
+    }
+
+    @Test
+    fun `external ownership removes the previous synced entry from disk`(@TempDir folder: Path) {
+        val index = VoxySyncIndex(folder, Direct())
+        index.put(Config.OVERWORLD, 2, 3, 0x112233, 8, true)
+        index.save()
+        index.markExternal(Config.OVERWORLD, 2, 3)
+        index.save()
+        val reloaded = VoxySyncIndex(folder, Direct())
+        assertEquals(0, reloaded.get(Config.OVERWORLD, 2, 3))
+        assertEquals(0, reloaded.countHires3d(Config.OVERWORLD))
+    }
+
+    @Test
+    fun `ingest only records accepted chunks and abandons plans invalidated by a real visit`(@TempDir folder: Path) {
+        val index = VoxySyncIndex(folder, Direct())
+        val visits = VisitLog(folder, Direct())
+        val dimension = Config.OVERWORLD
+        val chunk = BuiltChunk(ChunkPos(4, 5), -4, emptyArray(), emptyArray(), emptyArray(), 0, 7)
+        assertFalse(index.ingestIfCurrent(visits, dimension, chunk, 0, 0, 123, false, { true }, { false }))
+        assertEquals(0, index.get(dimension, 4, 5))
+        assertTrue(index.ingestIfCurrent(visits, dimension, chunk, 0, 0, 123, false, { true }, { true }))
+        val planned = index.get(dimension, 4, 5)
+        assertEquals(123, VoxySyncIndex.hashOf(planned))
+        assertFalse(index.ingestIfCurrent(visits, dimension, chunk, 0, 0, 456, true, { true }, { error("stale plan was ingested") }))
+        visits.record(dimension, 4, 5, Clock.nowMinutes())
+        index.remove(dimension, 4, 5)
+        assertFalse(index.ingestIfCurrent(visits, dimension, chunk, 0, 0, 456, true, { true }, { error("recent chunk was ingested") }))
+        assertEquals(0, index.get(dimension, 4, 5))
     }
 
     @Test

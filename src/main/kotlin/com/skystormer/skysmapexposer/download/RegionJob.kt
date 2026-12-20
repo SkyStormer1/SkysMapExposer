@@ -75,6 +75,8 @@ open class RegionJob<T>(
     /** Where you were when it started, which the regions are ordered around. */
     val centreX: Int
     val centreZ: Int
+    /** The registry of the world the download started in, captured on the client thread. */
+    private val registries = session?.let { Minecraft.getInstance().level?.registryAccess() }
 
     init {
         val player = Minecraft.getInstance().player
@@ -240,7 +242,7 @@ open class RegionJob<T>(
      */
     internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? {
         if (quality != Config.DownloadQuality.DETAILED) return null
-        val picker = Minecraft.getInstance().level?.registryAccess()?.let { BiomePicker.build(it, dimensionId) }
+        val picker = registries?.let { BiomePicker.build(it, dimensionId) }
         return DetailedBlueMap(blueMap, session!!, mapId, { cancelled }, biomePicker = picker)
     }
 

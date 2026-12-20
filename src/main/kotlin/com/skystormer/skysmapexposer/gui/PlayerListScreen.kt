@@ -354,8 +354,13 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
      * only darkened, not blurred: the blur is built the first time a screen asks for it, and Xaero's
      * map never does, so this list was often first and froze the game for a moment when opened.
      */
+    //? if >=26.4 {
+    /*override fun extractBackground(graphics: GuiGraphicsExtractor) {
+        if (minecraft.level == null) super.extractBackground(graphics) else extractTransparentBackground(graphics)
+    *///?} else {
     override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         if (minecraft.level == null) super.extractBackground(graphics, mouseX, mouseY, partialTick) else extractTransparentBackground(graphics)
+    //?}
         graphics.fill(left - 6, 2, left + listWidth + 6, height - 2, PANEL)
     }
 

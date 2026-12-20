@@ -2,6 +2,15 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.12.2
+
+- Added Minecraft 26.4 support alongside 26.2 and 26.3, using the upstream port and updated map-mod dependencies. Voxy support on 26.4 depends on a compatible Voxy release.
+- Live map updates retain existing map pixels until complete replacement data is available, leave unchanged tiles in place, and avoid Xaero full-region refreshes (black flashes/spots) during incremental saves.
+- `XaeroLiveSync` skips reloading already-mapped regions for fill-empty-only updates, and `XaeroWriter` no longer allocates pooled tiles when skipping partial or unchanged chunks.
+- Fixed periodic BlueMap revalidation, discovery after moving or reconnecting, and Voxy sync across tile boundaries. Incomplete 3D or surface data cannot erase existing Voxy terrain.
+- Voxy ingests replacement terrain before clearing obsolete sections, coordinates writes with chunk visits, and persists the loss of BlueMap ownership.
+- The far-terrain fill uses the selected source from the settings screen immediately. Detailed downloads keep the original world's registry.
+
 ## 1.12.1
 
 Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11–1.12 features as hybrids, and resolved all 11 findings from `review-1.11.md`.

@@ -250,26 +250,8 @@ class VoxyTarget private constructor(
         replaceExisting: Boolean = false,
     ): Boolean {
         if (closed || world.nullable == null) return false
-        var ok = true
-        if (replaceExisting && emptySection != null) {
-            val sectionCount = height / 16
-            val minSy = chunk.minSectionY
-            val maxSy = maxOf(minSy + sectionCount - 1, clearAboveMaxSectionY ?: Int.MIN_VALUE)
-            for (sy in minSy..maxSy) {
-                if (closed) return false
-                val idx = sy - minSy
-                if (idx in chunk.sections.indices && (!chunk.sections[idx].hasOnlyAir() || !chunk.blockLight[idx].isEmpty)) {
-                    if (!VoxelIngestService.rawIngest(world, chunk.sections[idx], chunk.pos.x(), sy, chunk.pos.z(), chunk.blockLight[idx], chunk.skyLight[idx])) {
-                        ok = false
-                    }
-                } else {
-                    if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
-                        ok = false
-                    }
-                }
-            }
-            return ok
-        }
+        // Submit the replacement terrain before clearing any old sections. If Voxy rejects the
+        // new data, retain the old sections and let the next sync retry the chunk.
         for (i in chunk.sections.indices) {
             if (closed) return false
             val section = chunk.sections[i]
@@ -279,19 +261,30 @@ class VoxyTarget private constructor(
                     chunk.blockLight[i], chunk.skyLight[i],
                 )
             ) {
-                ok = false
+                return false
             }
+        }
+        if (replaceExisting && emptySection != null) {
+            val minSy = chunk.minSectionY
+            val maxSy = maxOf(minSy + height / 16 - 1, clearAboveMaxSectionY ?: Int.MIN_VALUE)
+            for (sy in minSy..maxSy) {
+                if (closed) return false
+                val idx = sy - minSy
+                if (idx in chunk.sections.indices && (!chunk.sections[idx].hasOnlyAir() || !chunk.blockLight[idx].isEmpty)) continue
+                if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) return false
+            }
+            return true
         }
         if (clearAboveMaxSectionY != null && emptySection != null) {
             val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
             for (sy in (newMaxSy + 1)..clearAboveMaxSectionY) {
                 if (closed) return false
                 if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
-                    ok = false
+                    return false
                 }
             }
         }
-        return ok
+        return true
     }
 
     override fun busy(): Boolean = ingestQueueSize() > 2_000

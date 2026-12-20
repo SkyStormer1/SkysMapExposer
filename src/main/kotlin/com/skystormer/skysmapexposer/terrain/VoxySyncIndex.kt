@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.chunkKey
+import com.skystormer.skysmapexposer.overlay.VisitLog
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import java.nio.file.Path
 import java.util.concurrent.Executor
@@ -41,6 +42,7 @@ class VoxySyncIndex(
     fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
         val map = entriesIn(dimension)
         val prev = map.put(chunkKey(chunkX, chunkZ), EXTERNAL)
+        if (prev > 0) changed.add(dimension)
         if (isHires3d(prev)) hires3dCounts[dimension] = (hires3dCounts[dimension] ?: 1) - 1
     }
 
@@ -66,6 +68,31 @@ class VoxySyncIndex(
             changed.add(dimension)
             if (isHires3d(removed)) {
                 hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
+    /** Coordinate the final ingest with real chunk visits and sync ownership changes. */
+    internal fun ingestIfCurrent(
+        visits: VisitLog,
+        dimension: String,
+        chunk: BuiltChunk,
+        expected: Int,
+        seenAtPlanning: Long,
+        hash24: Int,
+        hires3d: Boolean,
+        canIngest: () -> Boolean,
+        ingest: () -> Boolean,
+    ): Boolean = synchronized(visits) {
+        val cx = chunk.pos.x()
+        val cz = chunk.pos.z()
+        val seen = visits.lastSeenMillis(dimension, cx, cz)
+        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return@synchronized false
+        synchronized(this) {
+            if (get(dimension, cx, cz) != expected || !canIngest() || !ingest()) false
+            else {
+                put(dimension, cx, cz, hash24, chunk.maxOccupiedSection, hires3d)
+                true
             }
         }
     }
@@ -214,18 +241,18 @@ class VoxySyncIndex(
         }
 
         /** Fast 24-bit FNV-1a surface hash of chunk ([chunkX], [chunkZ]) inside [tile]. */
-        fun chunkHash24(tile: BlueMapPicture.Tile, chunkX: Int, chunkZ: Int): Int {
+        fun chunkHash24(tile: BlueMapPicture.Tile, chunkX: Int, chunkZ: Int): Int =
+            chunkHash24(listOf(tile), chunkX, chunkZ)
+
+        /** Hashes pixels in world order, including chunks straddling a BlueMap tile boundary. */
+        fun chunkHash24(tiles: Collection<BlueMapPicture.Tile>, chunkX: Int, chunkZ: Int): Int {
             var hash = 0x811C9DC5.toInt()
-            val startX = chunkX * 16 - tile.originX
-            val startZ = chunkZ * 16 - tile.originZ
             for (z in 0 until 16) {
-                val tz = startZ + z
-                if (tz !in 0 until tile.size) continue
-                val row = tz * tile.size
                 for (x in 0 until 16) {
-                    val tx = startX + x
-                    if (tx !in 0 until tile.size) continue
-                    val i = row + tx
+                    val bx = chunkX * 16 + x
+                    val bz = chunkZ * 16 + z
+                    val tile = tiles.firstOrNull { bx - it.originX in 0 until it.size && bz - it.originZ in 0 until it.size } ?: continue
+                    val i = (bz - tile.originZ) * tile.size + bx - tile.originX
                     val c = tile.colour[i]
                     val h = tile.height[i].toInt()
                     val l = tile.light[i].toInt()
@@ -235,6 +262,15 @@ class VoxySyncIndex(
                 }
             }
             return (hash xor (hash ushr 24)) and 0xFFFFFF
+        }
+
+        /** A partial BlueMap picture must never clear a previously populated Voxy chunk. */
+        fun hasCompleteSurface(tiles: Collection<BlueMapPicture.Tile>, chunkX: Int, chunkZ: Int): Boolean {
+            for (z in chunkZ * 16 until chunkZ * 16 + 16) for (x in chunkX * 16 until chunkX * 16 + 16) {
+                val tile = tiles.firstOrNull { x - it.originX in 0 until it.size && z - it.originZ in 0 until it.size } ?: return false
+                if (tile.colour[(z - tile.originZ) * tile.size + x - tile.originX] == 0) return false
+            }
+            return true
         }
     }
 }

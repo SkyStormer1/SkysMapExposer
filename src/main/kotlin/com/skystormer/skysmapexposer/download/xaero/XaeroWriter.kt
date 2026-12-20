@@ -127,8 +127,14 @@ object XaeroWriter {
     fun loaded(processor: MapProcessor, folder: Path, x: Int, z: Int, layer: Int = SURFACE): MapRegion? {
         val region = processor.getLeafMapRegion(layer, x, z, true) ?: return null
         synchronized(region) {
-            if (region.loadState.toInt() == LOADED && region.isResting) return region
-            if (region.isResting && region.canRequestReload_unsynced() && region.loadState.toInt() != LOADED) {
+            if (!region.isResting) return null
+            if (region.loadState.toInt() == LOADED) {
+                // Prevent Xaero from discarding the source tiles after we've obtained the region.
+                if (!region.isBeingWritten) markedByUs.add(region)
+                region.setBeingWritten(true)
+                if (hasFullSource(region)) return region
+            }
+            if (region.canRequestReload_unsynced()) {
                 if (Files.exists(folder.resolve(MapBackup.regionFile(x, z)))) region.setHasHadTerrain()
                 // Marked as being written, a region loads its full data rather than just the
                 // picture Xaero cached of it.
@@ -139,6 +145,15 @@ object XaeroWriter {
             }
         }
         return null
+    }
+
+    /** A cache-only chunk must be read from its source before a region can be saved again. */
+    private fun hasFullSource(region: MapRegion): Boolean {
+        for (x in 0 until 8) for (z in 0 until 8) {
+            val chunk = region.getChunk(x, z) ?: continue
+            if (chunk.hasHadTerrain() && chunk.loadState != LOADED) return false
+        }
+        return true
     }
 
     /** Regions [loaded] marked as being written only to read them, for [release]. */
@@ -177,7 +192,7 @@ object XaeroWriter {
         synchronized(region.writerThreadPauseSync) {
             if (region.isWritingPaused) return from
             synchronized(region) {
-                if (region.loadState.toInt() != LOADED || !region.isResting) return -1
+                if (region.loadState.toInt() != LOADED || !region.isResting || !hasFullSource(region)) return -1
                 region.setBeingWritten(true)
                 for (index in from until until) {
                     val tileChunkX = index / 8
@@ -220,6 +235,19 @@ object XaeroWriter {
         }
         region.requestRefresh(processor)
     }
+
+    /** Save incrementally edited tiles through Xaero's normal map writer without triggering a full-region refresh. */
+    fun finishLive(region: MapRegion) {
+        synchronized(region) {
+            markedByUs.remove(region)
+            region.setHasHadTerrain()
+            region.setResaving(true)
+            region.lastSaveTime = -60_000L
+        }
+    }
+
+    /** Whether Xaero's render loop has uploaded and prepared the cache for all modified tile chunks. */
+    fun liveCacheReady(region: MapRegion): Boolean = synchronized(region) { region.isAllCachePrepared }
 
     /** Whether Xaero has saved [region] since [finish]. */
     fun saved(region: MapRegion): Boolean = !region.isResaving
@@ -269,6 +297,9 @@ object XaeroWriter {
                 if (loaded && pixels.clears(chunkX, chunkZ)) {
                     tileChunk.setTile(tileX, tileZ, null, processor.blockStateShortShapeCache, processor)
                     tileChunk.setChanged(true)
+                    tileChunk.setToUpdateBuffers(true)
+                    tileChunk.leafTexture.setCachePrepared(false)
+                    region.setAllCachePrepared(false)
                     tally.cleared++
                     continue
                 }
@@ -285,6 +316,29 @@ object XaeroWriter {
                     tally.partialSkipped++
                     continue
                 }
+                // Construct a complete replacement before allocating a pooled tile or altering any
+                // of the original tile. Palette or block conversion failures then leave the old map
+                // intact and never leak a pooled MapTile.
+                val replacements = arrayOfNulls<MapBlock>(256)
+                for (x in 0 until 16) {
+                    for (z in 0 until 16) {
+                        val px = chunkInRegionX * 16 + x
+                        val pz = chunkInRegionZ * 16 + z
+                        val old = if (mapped) oldTile.getBlock(x, z) else null
+                        val block = pixels.block(processor, px, pz, old, tally) ?: continue
+                        block.setSlopeUnknown(true)
+                        replacements[x * 16 + z] = block
+                    }
+                }
+                if (mapped && replacements.all { it == null }) {
+                    pixels.onSyncedChunk(chunkInRegionX, chunkInRegionZ)
+                    continue
+                }
+                if (!mapped && replacements.any { it == null }) {
+                    tally.partialSkipped++
+                    continue
+                }
+                val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(processor.currentDimension, chunkX, chunkZ)
                 if (tileChunk == null) {
                     tileChunk = MapTileChunk(region, region.regionX * 8 + tileChunkX, region.regionZ * 8 + tileChunkZ)
                     region.setChunk(tileChunkX, tileChunkZ, tileChunk)
@@ -292,23 +346,10 @@ object XaeroWriter {
                     region.setAllCachePrepared(false)
                     created = true
                 }
-                val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(processor.currentDimension, chunkX, chunkZ)
-                var changed = false
-                for (x in 0 until 16) {
-                    for (z in 0 until 16) {
-                        val px = chunkInRegionX * 16 + x
-                        val pz = chunkInRegionZ * 16 + z
-                        val old = if (mapped) tile.getBlock(x, z) else null
-                        val block = pixels.block(processor, px, pz, old, tally) ?: continue
-                        block.setSlopeUnknown(true)
-                        tile.setBlock(x, z, block)
-                        tally.written++
-                        changed = true
-                    }
-                }
-                if (!changed && mapped) {
-                    pixels.onSyncedChunk(chunkInRegionX, chunkInRegionZ)
-                    continue
+                for (i in replacements.indices) {
+                    val block = replacements[i] ?: continue
+                    tile.setBlock(i / 16, i % 16, block)
+                    tally.written++
                 }
                 if (loaded) tally.replacedChunks++ else tally.newChunks++
                 tile.worldInterpretationVersion = 1
@@ -317,6 +358,9 @@ object XaeroWriter {
                 tile.setWrittenOnce(true)
                 tile.isLoaded = true
                 tileChunk.setChanged(true)
+                tileChunk.setToUpdateBuffers(true)
+                tileChunk.leafTexture.setCachePrepared(false)
+                region.setAllCachePrepared(false)
                 pixels.onSyncedChunk(chunkInRegionX, chunkInRegionZ)
             }
         }
@@ -376,8 +420,8 @@ object XaeroWriter {
             val model = palette.decide(picture, detail, px, pz, old?.biome, pixel)
             val height = pixel.height
             val matchingColour = model?.columns?.groundColour?.get(i)?.takeIf { it != 0 } ?: colour
-            val matchingHeight = model == null || (old != null && old.topHeight == height &&
-                (model.columns.depth[i] < 0 || old.height == height - pixel.depth))
+            val matchingHeight = old != null && old.topHeight == height &&
+                (model == null || model.columns.depth[i] < 0 || old.height == height - pixel.depth)
             if (old != null && matchingHeight && palette.stillMatches(old, pixel.water, matchingColour, pixel.biome)) {
                 tally.kept++
                 return null

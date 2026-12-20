@@ -196,6 +196,38 @@ class TileCacheTest {
     }
 
     @Test
+    fun `a failed texture read preserves the current tile and even unchanged server bytes repair it`(@TempDir folder: Path) {
+        serve(tilePath, Reply(200, png()))
+        val store = TileStore(blueMap(), folder, Direct())
+        val tile = store.get(key, 1, 4)
+        val before = tile.contentVersion
+        val present = tile.present
+        Files.writeString(picture(folder), "damaged cached picture")
+        store.requestFactor(tile, 1)
+
+        assertEquals(TileStore.State.READY, tile.state)
+        assertEquals(before, tile.contentVersion)
+        assertEquals(present, tile.present)
+        assertTrue(store.checkDespiteIndex(key, 0))
+
+        // This is the same PNG and the old hash still matches, but the file needs rebuilding.
+        store.refreshForPreparation(key, 1, 4) { false }
+        store.requestFactor(tile, 1)
+        assertTrue(store.hasUploadWaiting(tile, 1))
+        assertEquals(0L, tile.failedAt)
+    }
+
+    @Test
+    fun `preparation keeps the previous index while a temporarily empty response is unconfirmed`(@TempDir folder: Path) {
+        serve(tilePath, Reply(200, png()))
+        val store = TileStore(blueMap(), folder, Direct())
+        val tile = store.get(key, 1, 4)
+        serve(tilePath, Reply(204))
+        assertEquals(tile.present, store.refreshForPreparation(key, 1, 4) { false })
+        assertEquals(TileStore.State.READY, tile.state)
+    }
+
+    @Test
     fun `a tile BlueMap empties loses its picture on the second check, and is then left alone`(@TempDir folder: Path) {
         serve(tilePath, Reply(200, png()))
         Config.tileCheckMinutes = 0
