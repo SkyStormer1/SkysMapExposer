@@ -86,7 +86,7 @@ object XaeroAdapter : MapAdapter {
      * other dimension's coordinates), never over them.
      */
     @JvmStatic
-    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) = MapMenu.draw(graphics, MapMenu.lines(), screen.width / 2, STATUS_TOP)
+    fun drawStatusLine(screen: Screen, graphics: GuiGraphicsExtractor) = MapMenu.draw(graphics, MapMenu.lines(screen.width), screen.width / 2, STATUS_TOP)
 
     /**
      * Registers the marker pins with Xaero's world map and minimap, once each has started. A

@@ -181,7 +181,7 @@ internal object JourneyMapMenus {
             moveTo(map, x, z)
         }
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
-        val above = MapMenu.lines()
+        val above = MapMenu.lines(map.screen.width)
         JourneyMapSelection.draw(map, event.graphics)
         if (below.isEmpty() && above.isEmpty()) return
         val drawn = map is Fullscreen && themed && try {
