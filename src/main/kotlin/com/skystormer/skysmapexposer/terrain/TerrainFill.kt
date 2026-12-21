@@ -143,7 +143,7 @@ object TerrainFill {
         @Volatile var cancelled = false
         @Volatile var finished = false
         @Volatile var message = Ui.text("skysmapexposer.fill.starting")
-        /** Set, with why, once every 3D tile has failed for [OUTAGE_NS]: the fill stops at its next piece. */
+        /** Set, with why, once [OUTAGE_TILES] or more tiles, and none coming in, have failed for [OUTAGE_NS]: the fill stops at its next piece. */
         @Volatile var blueMapGone: String? = null
         // Every target listed from the start, so one getting nothing shows as 0.
         val sent = LinkedHashMap<String, Int>().also { map -> targets.forEach { map[it.name] = 0 } }
