@@ -9,8 +9,8 @@ import java.util.BitSet
  * Where BlueMap has anything in a whole world, read off its coarsest tiles: a few tiles for a
  * whole world, each saying which finest tiles under it have something. Scanned ring by ring from
  * the middle outwards until a whole ring has nothing, so a world of any size is covered and the
- * empty beyond its border costs one ring. Used by "download everything", by the background
- * preparation of the map ([MapPrep]), and by a terrain fill's size guess.
+ * empty beyond its border costs one ring. Used by "download everything" and by the background
+ * preparation of the map ([MapPrep]); [coverage] answers block by block, for a terrain fill's size guess.
  */
 object CoarseScan {
 
@@ -101,6 +101,32 @@ object CoarseScan {
             BlueMapPicture.finestTilesIn(tx, tz, size, present, blocksPerPixel, size, finest)
         }
         return Result(within(finest, size, minX, minZ, maxX, maxZ), 0, 0, limited = false)
+    }
+
+    /**
+     * Where BlueMap has anything under the blocks [minX]..[maxX], [minZ]..[maxZ], to the coarsest
+     * level's pixel ([BlueMap.MapLayout.blocksPerPixel], about 25 blocks with BlueMap's usual
+     * settings) rather than to the finest tile (500 blocks): every coarsest tile over them is read
+     * with [fetch], as for [scan]. Kept only as long as it is asked.
+     */
+    fun coverage(layout: BlueMap.MapLayout, minX: Int, minZ: Int, maxX: Int, maxZ: Int, fetch: (tileX: Int, tileZ: Int) -> BitSet?): Coverage {
+        val tiles = HashMap<Pair<Int, Int>, BitSet?>()
+        Squares(minX, minZ, maxX, maxZ, layout.tileBlocks(layout.lodCount)).forEach { tx, tz -> tiles[tx to tz] = fetch(tx, tz) }
+        return Coverage(layout.tileSize, layout.blocksPerPixel(layout.lodCount), tiles)
+    }
+
+    /** [coverage]'s answer: the coarsest tiles read, each where it has anything (`size + 1` wide), or null for nothing. */
+    class Coverage(private val size: Int, private val blocksPerPixel: Int, private val tiles: Map<Pair<Int, Int>, BitSet?>) {
+        /** Whether any coarsest pixel over the blocks [minX]..[maxX], [minZ]..[maxZ] has anything. */
+        fun any(minX: Int, minZ: Int, maxX: Int, maxZ: Int): Boolean {
+            for (pz in Math.floorDiv(minZ, blocksPerPixel)..Math.floorDiv(maxZ, blocksPerPixel)) {
+                for (px in Math.floorDiv(minX, blocksPerPixel)..Math.floorDiv(maxX, blocksPerPixel)) {
+                    val present = tiles[Math.floorDiv(px, size) to Math.floorDiv(pz, size)] ?: continue
+                    if (present[Math.floorMod(pz, size) * (size + 1) + Math.floorMod(px, size)]) return true
+                }
+            }
+            return false
+        }
     }
 
     /** Those of finest tiles [tiles], [size] blocks a side, that overlap the blocks given. */
