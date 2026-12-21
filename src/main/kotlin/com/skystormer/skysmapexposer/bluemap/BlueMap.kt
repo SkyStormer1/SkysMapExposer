@@ -281,6 +281,13 @@ class BlueMap(
     }
 
     /**
+     * Asks for the file as BlueMap keeps it, gzipped: without it a server (or a proxy before it)
+     * unpacks 3D tiles and textures.json to send them, about ten times the bytes. Java's HTTP
+     * client never unpacks a reply itself, so the bytes arrive gzipped and [gunzipIfNeeded] opens them.
+     */
+    private val askGzip = "Accept-Encoding" to "gzip"
+
+    /**
      * How one map lays out its hires tiles: [tileSize] blocks a side, with tile (0, 0) starting at
      * block ([offsetX], [offsetZ]).
      */
@@ -336,7 +343,7 @@ class BlueMap(
     @Throws(IOException::class)
     fun fetchHires(map: String, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null): TileReply {
         val headers = ifChanged(etag, lastModified)
-        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", HIRES_LIMIT, headers)
+        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", HIRES_LIMIT, headers + askGzip)
         return when (response.statusCode()) {
             200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
             304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
@@ -360,7 +367,7 @@ class BlueMap(
     @Throws(IOException::class)
     fun textureColours(map: String): List<Pair<String, Int>> {
         val path = "maps/${checkMapId(map)}/textures.json"
-        val response = getBytes(path, TEXTURES_LIMIT)
+        val response = getBytes(path, TEXTURES_LIMIT, listOf(askGzip))
         if (response.statusCode() != 200) throw IOException(Ui.text("skysmapexposer.bluemap.http_textures", response.statusCode(), map))
         val text = String(gunzipIfNeeded(response.body(), TEXTURES_LIMIT), Charsets.UTF_8)
         return parsed(path) {
