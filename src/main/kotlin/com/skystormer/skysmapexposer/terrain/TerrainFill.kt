@@ -78,6 +78,9 @@ object TerrainFill {
      */
     private const val DOWNLOADERS = 3
 
+    /** 3D tiles already downloaded that a fill's size guess prices tiles from ([typicalSize]), at least. */
+    private const val MIN_PRICED = 24
+
     /** BlueMap's coarsest tiles a fill's size guess reads at most; past this it counts every 3D tile instead. */
     private const val MAX_ESTIMATE_READS = 48
 
@@ -286,7 +289,7 @@ object TerrainFill {
                 if (!fresh(cache, tx, tz, now)) missing++
             }
         }
-        val size = missing * typicalBytes
+        val size = missing * typicalSize(cache, typicalBytes)
         val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
         else Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
@@ -299,6 +302,20 @@ object TerrainFill {
             else -> ""
         }
         return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning) + little)
+    }
+
+    /**
+     * The middle size of the 3D tiles already downloaded for this map, once there are a fair few
+     * ([MIN_PRICED]): tiles from fills and the sea floor all over, not only the few around you, which
+     * near builds are several times the usual. Else [nearYou], the middle of those around you.
+     */
+    private fun typicalSize(cache: Path, nearYou: Long): Long {
+        val sizes = try {
+            Files.list(cache).use { files -> files.filter { it.fileName.toString().endsWith(".prbm") }.map { Files.size(it) }.toList() }
+        } catch (e: IOException) {
+            return nearYou
+        }
+        return if (sizes.size < MIN_PRICED) nearYou else sizes.sorted()[sizes.size / 2]
     }
 
     private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
