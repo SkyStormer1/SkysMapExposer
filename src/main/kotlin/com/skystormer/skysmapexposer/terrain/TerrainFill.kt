@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.background
@@ -258,14 +259,17 @@ object TerrainFill {
         val counted: Pair<Int, Set<Pair<Int, Int>>>? = try {
             val flatLayout = session.blueMap.layout(map)
             val flat = flatLayout.tileSize
-            val fetch = CoarseScan.fromBlueMap(session.blueMap, map, flatLayout)
-            var reads = 0
-            CoarseScan.over(
-                flatLayout,
-                layout.blockX(layout.tileX(x - blocks)), layout.blockZ(layout.tileZ(z - blocks)),
-                layout.blockX(layout.tileX(x + blocks)) + layout.tileSize - 1, layout.blockZ(layout.tileZ(z + blocks)) + layout.tileSize - 1,
-                { reads > MAX_ESTIMATE_READS },
-            ) { tx, tz -> reads++; fetch(tx, tz) }?.takeIf { !it.limited }?.let {
+            val minX = layout.blockX(layout.tileX(x - blocks))
+            val minZ = layout.blockZ(layout.tileZ(z - blocks))
+            val maxX = layout.blockX(layout.tileX(x + blocks)) + layout.tileSize - 1
+            val maxZ = layout.blockZ(layout.tileZ(z + blocks)) + layout.tileSize - 1
+            // Told before reading anything, from how many coarsest tiles lie over the square.
+            val coarsest = Squares(minX, minZ, maxX, maxZ, flatLayout.tileBlocks(flatLayout.lodCount)).count
+            if (coarsest > MAX_ESTIMATE_READS) {
+                null
+            } else {
+                CoarseScan.over(flatLayout, minX, minZ, maxX, maxZ, { false }, CoarseScan.fromBlueMap(session.blueMap, map, flatLayout))
+            }?.takeIf { !it.limited }?.let {
                 val near = HashSet<Pair<Int, Int>>(it.finest)
                 for (dx in -1..1) for (dz in -1..1) near.add(flatTile(x, flat) + dx to flatTile(z, flat) + dz)
                 flat to near
