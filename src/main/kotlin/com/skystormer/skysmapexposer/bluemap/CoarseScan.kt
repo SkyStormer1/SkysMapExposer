@@ -9,8 +9,8 @@ import java.util.BitSet
  * Where BlueMap has anything in a whole world, read off its coarsest tiles: a few tiles for a
  * whole world, each saying which finest tiles under it have something. Scanned ring by ring from
  * the middle outwards until a whole ring has nothing, so a world of any size is covered and the
- * empty beyond its border costs one ring. Used by "download everything" and by the background
- * preparation of the map ([MapPrep]).
+ * empty beyond its border costs one ring. Used by "download everything", by the background
+ * preparation of the map ([MapPrep]), and by a terrain fill's size guess.
  */
 object CoarseScan {
 

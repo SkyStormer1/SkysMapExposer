@@ -77,6 +77,9 @@ object TerrainFill {
      */
     private const val DOWNLOADERS = 3
 
+    /** BlueMap's coarsest tiles a fill's size guess reads at most; past this it counts every 3D tile instead. */
+    private const val MAX_ESTIMATE_READS = 48
+
     /**
      * Threads rebuilding chunks (at low priority): a quarter of the cores, at least one and at most
      * three, so the game always keeps most of the machine.
@@ -246,22 +249,29 @@ object TerrainFill {
         val cache = cacheOf(session, map)
         // Only where BlueMap has anything (its flat finest tiles), read now for this square from its
         // coarsest tiles, a few downloads: land never rendered and past the border has no 3D tiles to
-        // download. If that cannot be read, everything counts. The flat tiles around you always count,
-        // as a margin for a coarse tile BlueMap has not redrawn yet.
+        // download. If that cannot be read, or would take more than a few dozen downloads (a BlueMap
+        // with one lowres level, or small tiles), everything counts. The flat tiles around you always
+        // count, as a margin for a coarse tile BlueMap has not redrawn yet. Read over the whole 3D
+        // tiles at the square's edges, which are counted by their middles.
         fun flatTile(block: Int, size: Int) = Math.floorDiv(block, size)
         // The flat tile size, and the flat tiles counted.
         val counted: Pair<Int, Set<Pair<Int, Int>>>? = try {
             val flatLayout = session.blueMap.layout(map)
             val flat = flatLayout.tileSize
+            val fetch = CoarseScan.fromBlueMap(session.blueMap, map, flatLayout)
+            var reads = 0
             CoarseScan.over(
-                flatLayout, x - blocks, z - blocks, x + blocks, z + blocks, { false },
-                CoarseScan.fromBlueMap(session.blueMap, map, flatLayout),
-            )?.takeIf { !it.limited }?.let {
+                flatLayout,
+                layout.blockX(layout.tileX(x - blocks)), layout.blockZ(layout.tileZ(z - blocks)),
+                layout.blockX(layout.tileX(x + blocks)) + layout.tileSize - 1, layout.blockZ(layout.tileZ(z + blocks)) + layout.tileSize - 1,
+                { reads > MAX_ESTIMATE_READS },
+            ) { tx, tz -> reads++; fetch(tx, tz) }?.takeIf { !it.limited }?.let {
                 val near = HashSet<Pair<Int, Int>>(it.finest)
                 for (dx in -1..1) for (dz in -1..1) near.add(flatTile(x, flat) + dx to flatTile(z, flat) + dz)
                 flat to near
             }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            // BlueMap out of reach, or a picture that does not read: counted as everything rather than the check left hanging.
             null
         }
         var missing = 0
