@@ -889,9 +889,11 @@ object OverlayBiomes {
                     source = job.folder to it
                     loadedPictures.clear()
                 }
+            // Only for the regions you are looking at: the sweep and land rendered since are not
+            // waited on, and keep to one request at a time, leaving BlueMap's to the map.
             val originX = regionX * BlueMapPicture.REGION
             val originZ = regionZ * BlueMapPicture.REGION
-            tiles.loadAhead(
+            if (keep) tiles.loadAhead(
                 originX - BiomeGuide.REACH, originZ - BiomeGuide.REACH,
                 originX + BlueMapPicture.REGION - 1 + BiomeGuide.REACH, originZ + BlueMapPicture.REGION - 1 + BiomeGuide.REACH,
                 tileLoaders,

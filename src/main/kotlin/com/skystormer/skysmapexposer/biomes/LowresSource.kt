@@ -55,7 +55,8 @@ class LowresSource(
         val water: BooleanArray get() = lab.water
     }
 
-    private val cache = lruMap<Long, Lowres?>(KEEP)
+    /** Twice the tiles one region and the ground around it reach, so the next region finds its shared ones kept. */
+    private val cache = lruMap<Long, Lowres?>(maxOf(KEEP, 2 * across(size) * across(size)))
 
     private var lastKey = Long.MIN_VALUE
     private var last: Lowres? = null
@@ -73,11 +74,16 @@ class LowresSource(
     /**
      * Loads the tiles over the blocks from ([minX], [minZ]) to ([maxX], [maxZ]) not kept yet, all at
      * once on [pool], rather than one after another as [sample] reaches them: over the internet each
-     * is a wait, and a region reads up to 9. One that fails here is left for [tile] to load (and
-     * fail) as before.
+     * is a wait, and a region reads up to 9. Those already kept are marked as just used, so loading
+     * the rest never lets them go. The first that fails ends it, with that failure, as [tile] would
+     * have: the others are not waited for, and nothing is asked twice.
      */
     fun loadAhead(minX: Int, minZ: Int, maxX: Int, maxZ: Int, pool: ExecutorService) {
-        val missing = BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, size).filter { (tx, tz) -> !cache.containsKey(packXZ(tx, tz)) }
+        val missing = BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, size).filter { (tx, tz) ->
+            val key = packXZ(tx, tz)
+            // Read rather than only looked for: reading marks it as just used.
+            if (cache.containsKey(key)) false.also { cache[key] } else true
+        }
         if (missing.size < 2) return
         val loading = missing.map { (tx, tz) -> packXZ(tx, tz) to pool.submit(Callable { load(tx, tz) }) }
         try {
@@ -85,7 +91,7 @@ class LowresSource(
                 val tile = try {
                     future.get()
                 } catch (e: ExecutionException) {
-                    continue
+                    throw e.cause ?: e
                 }
                 cache[key] = tile?.let { Lowres(it, hasSea) }
             }
@@ -108,7 +114,10 @@ class LowresSource(
     }
 
     private companion object {
-        /** A region and the ground around it reach at most 3 by 3 tiles; a few more for the next region. */
+        /** At least this many tiles kept: a region and the ground around it reach at most 3 by 3 of BlueMap's usual tiles; a few more for the next region. */
         const val KEEP = 12
+
+        /** The most tiles of [size] blocks across that one region and the ground [BiomeGuide.guess] reads around it reach. */
+        fun across(size: Int) = (BlueMapPicture.REGION + 2 * BiomeGuide.REACH + size - 1) / size + 1
     }
 }
