@@ -438,11 +438,11 @@ object TerrainFill {
                 }
             }
             // A piece starting: it no longer waits for its tiles. Those no later piece reads, after this
-            // piece has asked for its own: a fetch that is done (or a tile in memory) has read its file,
-            // which goes now; one still under way, or about to read it, deletes it itself when done.
+            // piece has asked for its own: one with no fetch (none asked, or let go of) or a fetch that
+            // is done goes now; a fetch still under way deletes its file itself when done.
             fun started(piece: Pair<Int, Int>): List<Long> = tilesOf(piece).filter { key -> later.merge(key, -1, Int::plus)!! <= 0 }
             fun lastUsed(keys: List<Long>) {
-                for (key in keys) if (tiles.peek(key)?.isDone == true) runCatching { Files.deleteIfExists(spareFile(key)) }
+                for (key in keys) if (tiles.peek(key)?.isDone != false) runCatching { Files.deleteIfExists(spareFile(key)) }
             }
 
             var built = 0
@@ -609,9 +609,10 @@ object TerrainFill {
      * (up to tens of GB): once as the session starts, on its cache thread ([Session]).
      */
     fun clearOldCache(session: Session) {
-        deleteFolder(session.folder.resolve("hires"))
-        // A fill cut short by the game closing leaves its spare tiles: no fill runs yet as a session starts.
+        // First: a fill cut short by the game closing leaves its spare tiles. No fill runs yet as a
+        // session starts, but one may start while the old week's tiles below are deleted.
         deleteFolder(sparesOf(session))
+        deleteFolder(session.folder.resolve("hires"))
     }
 
     /** Deletes [folder] and everything in it, if it is there; a file that will not go is left. */
