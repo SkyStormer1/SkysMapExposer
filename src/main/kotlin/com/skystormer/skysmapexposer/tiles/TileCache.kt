@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.tiles
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import java.io.IOException
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -90,7 +91,11 @@ object TileCache {
         return Size(bytes, tiles)
     }
 
-    /** Deletes [folder] and everything in it. */
+    /**
+     * Deletes [folder] and everything in it. A folder something wrote into while this ran (a new
+     * session, after a restart, already using the same cache) is left with what it holds: the rest
+     * is still cleared, rather than the whole clear failing over one new tile.
+     */
     @Throws(IOException::class)
     fun clear(folder: Path) {
         if (!Files.exists(folder)) return
@@ -101,7 +106,11 @@ object TileCache {
             }
 
             override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                Files.deleteIfExists(dir)
+                try {
+                    Files.deleteIfExists(dir)
+                } catch (e: DirectoryNotEmptyException) {
+                    // Written into while this ran: kept.
+                }
                 return FileVisitResult.CONTINUE
             }
         })
