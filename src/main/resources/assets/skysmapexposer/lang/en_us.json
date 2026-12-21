@@ -88,7 +88,7 @@
   "skysmapexposer.settings.cover_map_before": "Cover map before",
   "skysmapexposer.settings.your_overworld_map_from": "Your overworld map from before this date and time (yyyy-MM-dd HH:mm) is covered by BlueMap however recent it is. For a map left over from a previous season.",
   "skysmapexposer.settings.downloads_guess_biomes": "Guess biomes",
-  "skysmapexposer.settings.when_downloading_guess_biome": "Guess the biome of blocks you have never been to from BlueMap's colours, so downloads get grass, leaves and water the right shade and the biome highlight works there too. A guessed biome is marked (guessed) on the map until you go there yourself. Overworld only.",
+  "skysmapexposer.settings.when_downloading_guess_biome": "Guess the biome of blocks you have never been to from BlueMap's colours, so downloads get grass, leaves and water the right shade and the biome highlight works there too. A biome a download guessed is marked (guessed) on the map until you go there yourself; downloads write it into your map, so Map Sync and shared map files pass it on as if seen. Overworld only.",
   "skysmapexposer.settings.download_quality": "Download quality",
   "skysmapexposer.settings.download_quality_standard": "Standard",
   "skysmapexposer.settings.download_quality_detailed": "Detailed",

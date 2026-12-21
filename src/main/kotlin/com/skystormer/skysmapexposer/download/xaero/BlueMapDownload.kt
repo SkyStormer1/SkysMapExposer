@@ -11,7 +11,6 @@ import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.SeaFloor
@@ -229,24 +228,16 @@ object BlueMapDownload {
     }
 
     /**
-     * Notes where region ([regionX], [regionZ]) now has a download's guessed biome, or a shared map
-     * file's real one in place of such a guess ([DownloadedGuesses]), off the client thread.
+     * Notes the chunks of a region just written that now have a download's guessed biomes, or a
+     * shared map file's real ones in place of such guesses ([DownloadedGuesses]). Client thread.
      */
-    private fun noteBiomes(job: Job, regionX: Int, regionZ: Int, pixels: XaeroWriter.Pixels) {
-        val dimension = job.dimensionId
-        val note: (() -> Unit) = when (pixels) {
-            is XaeroWriter.BlueMapPixels -> {
-                val guess = pixels.guess ?: return
-                val guessed = pixels.guessed.clone() as BitSet
-                { DownloadedGuesses.add(dimension, regionX, regionZ, guess) { x, z -> guessed.get(z * BlueMapPicture.REGION + x) } }
-            }
-            is TerrainFormat.SharedRegion -> {
-                val chunks = pixels.terrain.chunks
-                { DownloadedGuesses.clear(dimension, regionX, regionZ) { x, z -> chunks[(z shr 4) * 32 + (x shr 4)] != null } }
-            }
-            else -> return
+    private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
+        val session = Session.current ?: return
+        when (pixels) {
+            is XaeroWriter.BlueMapPixels -> DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
+            is TerrainFormat.SharedRegion -> DownloadedGuesses.clear(session, job.dimensionId, pixels.writtenChunks)
+            else -> {}
         }
-        CompletableFuture.runAsync { runCatching(note).onFailure { Log.warn("Could not note the guessed biomes of region {}, {}: {}", regionX, regionZ, it.toString()) } }
     }
 
     /** What the client thread found of [probe]'s region; null if cancelled first. Download thread. */
@@ -455,7 +446,7 @@ object BlueMapDownload {
             }
             next >= TILE_CHUNKS -> {
                 XaeroWriter.finish(processor, region)
-                noteBiomes(job, pending.regionX, pending.regionZ, pixels)
+                noteBiomes(job, pixels)
                 job.saving.add(region to now)
                 job.counted(active.changed)
                 job.done.incrementAndGet()

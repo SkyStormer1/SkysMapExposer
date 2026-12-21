@@ -255,6 +255,13 @@ object TerrainFormat {
         override val regionZ get() = terrain.regionZ
         private val chunks get() = terrain.chunks
 
+        /** The chunks written, whose biomes are now the shared file's real ones ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
+        val writtenChunks = ArrayList<Pair<Int, Int>>()
+
+        override fun chunkWritten(chunkX: Int, chunkZ: Int, newBiomes: Boolean) {
+            writtenChunks += chunkX to chunkZ
+        }
+
         override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) =
             if (chunks[chunkInRegionZ * 32 + chunkInRegionX] != null) 256 else 0
 

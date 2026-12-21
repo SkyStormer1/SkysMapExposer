@@ -221,7 +221,8 @@ object BiomeHighlight {
     @JvmStatic
     fun ownLine(line: String, x: Int, z: Int): String {
         val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor ?: return line
-        val dimension = Backfill.target(processor)?.dimensionId ?: return line
+        // The dimension Xaero shows, which need not be the one you are in.
+        val dimension = processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return line
         return OverlayBiomes.marked(line, DownloadedGuesses.isGuess(dimension, x, z))
     }
 

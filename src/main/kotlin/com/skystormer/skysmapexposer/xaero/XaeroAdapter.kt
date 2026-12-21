@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
 import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
@@ -234,7 +233,6 @@ object XaeroAdapter : MapAdapter {
         MapBackup.leave()
         BiomeHighlight.forget()
         OverlayBiomes.forget()
-        DownloadedGuesses.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {

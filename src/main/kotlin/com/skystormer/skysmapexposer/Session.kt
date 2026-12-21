@@ -56,6 +56,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     val blueMap = BlueMap(server.url)
     val visits = VisitLog(folder, io)
+
+    /** When a download last wrote a guessed biome into each chunk ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
+    val guessedBiomes = VisitLog(folder, io, "guessed-biomes")
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
@@ -243,6 +246,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
     fun saveRecords() {
         visits.save()
+        guessedBiomes.save()
         gaps.save()
         unshowable.save()
     }

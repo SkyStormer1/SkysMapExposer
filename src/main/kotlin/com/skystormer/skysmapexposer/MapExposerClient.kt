@@ -153,6 +153,8 @@ object MapExposerClient : ClientModInitializer {
             val session = Session.current ?: return@register
             val dimension = dimensionOf(level)
             session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
+            // Your map has the game's own biomes there now: no longer a download's guess, so off the record, which stays small.
+            session.guessedBiomes.forget(dimension, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->

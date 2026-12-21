@@ -291,6 +291,7 @@ object XaeroWriter {
                 }
                 val tile = (if (mapped) oldTile else oldTile?.takeUnless { loaded }) ?: processor.tilePool.get(processor.currentDimension, chunkX, chunkZ)
                 var changed = false
+                var newBiomes = false
                 for (x in 0 until 16) {
                     for (z in 0 until 16) {
                         val px = chunkInRegionX * 16 + x
@@ -301,6 +302,7 @@ object XaeroWriter {
                         tile.setBlock(x, z, block)
                         tally.written++
                         changed = true
+                        if (old?.biome == null) newBiomes = true
                     }
                 }
                 if (!changed && mapped) continue
@@ -311,6 +313,7 @@ object XaeroWriter {
                 tile.setWrittenOnce(true)
                 tile.isLoaded = true
                 tileChunk.setChanged(true)
+                pixels.chunkWritten(chunkX, chunkZ, newBiomes)
             }
         }
         val chunk = tileChunk ?: return
@@ -333,6 +336,9 @@ object XaeroWriter {
 
         /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([MapClear]). */
         fun clears(chunkX: Int, chunkZ: Int): Boolean = false
+
+        /** Chunk ([chunkX], [chunkZ]) was written; [newBiomes] if any block of it got a biome your map did not have. */
+        fun chunkWritten(chunkX: Int, chunkZ: Int, newBiomes: Boolean) {}
     }
 
     /** A region of BlueMap's picture, as blocks whose colours Xaero would draw closest to it. */
@@ -343,13 +349,14 @@ object XaeroWriter {
     ) : Pixels {
         private val pixel = BlockGuesser.Pixel()
 
-        /** The pixels written with the guessed biome, not your map's own ([DownloadedGuesses]). */
-        val guessed = java.util.BitSet(BlueMapPicture.REGION * BlueMapPicture.REGION)
+        /** The chunks written with biomes of the download's, not your map's own ([DownloadedGuesses]). */
+        val guessedChunks = ArrayList<Pair<Int, Int>>()
+
+        override fun chunkWritten(chunkX: Int, chunkZ: Int, newBiomes: Boolean) {
+            if (newBiomes) guessedChunks += chunkX to chunkZ
+        }
         override val regionX get() = picture.regionX
         override val regionZ get() = picture.regionZ
-
-        /** The biomes guessed for this region, or null where none were. */
-        val guess get() = picture.guess
 
         override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) = picture.countInChunk(chunkInRegionX, chunkInRegionZ)
 
@@ -381,7 +388,6 @@ object XaeroWriter {
             } else {
                 block.write(pixel.state, height, height, pixel.biome, light, pixel.glowing, false)
             }
-            if (old?.biome == null && picture.guess != null) guessed.set(i)
             return block
         }
     }

@@ -154,6 +154,7 @@ internal object JourneyMapEdits {
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
         cacheFolder: Path?, quality: Config.DownloadQuality,
     ) {
+        val session = Session.current
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
@@ -191,15 +192,11 @@ internal object JourneyMapEdits {
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
-            // The pixels the download took, whose biome is now its guess: noted so the map says so ([DownloadedGuesses]).
-            val marks = taken ?: java.util.BitSet(picture.size)
             queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }) { pixels, _ ->
-                merge(pixels, picture, unexploredOnly, old, marks).also {
-                    if (guess != null) {
-                        runCatching { DownloadedGuesses.add(job.dimensionId, rx, rz, guess) { px, pz -> marks.get(pz * JourneyMapFiles.REGION + px) } }
-                            .onFailure { e -> Log.warn("Could not note the guessed biomes of region {}, {}: {}", rx, rz, e.toString()) }
-                    }
-                }
+                // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
+                val guessed = ArrayList<Pair<Int, Int>>()
+                merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh -> if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
+                    .also { session?.let { DownloadedGuesses.note(it, job.dimensionId, guessed) } }
             })
         }
     }
@@ -317,6 +314,7 @@ internal object JourneyMapEdits {
     }
 
     private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?) {
+        val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
         job.total = entries.size
         job.finding = false
@@ -328,8 +326,6 @@ internal object JourneyMapEdits {
                 biomes?.let { folder ->
                     try {
                         JourneyMapImportedBiomes.add(folder, rx, rz, region)
-                        // Real biomes there now: no longer a download's guesses.
-                        DownloadedGuesses.clear(file.dimensionId, rx, rz) { x, z -> region.chunks[(z shr 4) * 32 + (x shr 4)] != null }
                     } catch (e: Exception) {
                         Log.warn("Could not keep the biomes of region {}, {} of {}: {}", rx, rz, file.path.fileName, e.toString())
                     }
@@ -341,16 +337,28 @@ internal object JourneyMapEdits {
                 continue
             }
             val old = oldChunks(job, age, rx, rz)
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ -> merge(pixels, picture, unexploredOnly, old) })) break
+            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ ->
+                    // The chunks written: their biomes are the file's real ones now, not a download's guesses.
+                    val written = ArrayList<Pair<Int, Int>>()
+                    merge(pixels, picture, unexploredOnly, old) { chunk, _ -> written += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
+                        .also { session?.let { DownloadedGuesses.clear(it, file.dimensionId, written) } }
+                })
+            ) {
+                break
+            }
         }
     }
 
     /**
      * Puts [picture]'s pixels into [pixels], over your map or only where it has nothing, and over
      * chunks from before the season ([old], index `z * 32 + x`). Counts the chunks changed, as Xaero's
-     * are: new where your map had nothing of the chunk, else updated.
+     * are: new where your map had nothing of the chunk, else updated. [wrote] is told each chunk
+     * changed, and whether your map had nothing of it before (or only from before the season).
      */
-    internal fun merge(pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null, taken: java.util.BitSet? = null): ChunkCount {
+    internal fun merge(
+        pixels: IntArray, picture: IntArray, unexploredOnly: Boolean, old: java.util.BitSet? = null, taken: java.util.BitSet? = null,
+        wrote: ((Int, Boolean) -> Unit)? = null,
+    ): ChunkCount {
         taken?.clear()
         val changed = java.util.BitSet(CHUNKS * CHUNKS)
         val had = java.util.BitSet(CHUNKS * CHUNKS)
@@ -371,6 +379,14 @@ internal object JourneyMapEdits {
             pixels[i] = colour
             taken?.set(i)
             changed.set(chunk)
+        }
+        // Each chunk changed, and whether your map had nothing of it before (or only from before the season).
+        if (wrote != null) {
+            var chunk = changed.nextSetBit(0)
+            while (chunk >= 0) {
+                wrote(chunk, !had.get(chunk) || old?.get(chunk) == true)
+                chunk = changed.nextSetBit(chunk + 1)
+            }
         }
         val updated = changed.clone() as java.util.BitSet
         updated.and(had)
