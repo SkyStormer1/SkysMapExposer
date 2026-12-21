@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.skystormer.skysmapexposer.widgetVisible
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.network.chat.Component
