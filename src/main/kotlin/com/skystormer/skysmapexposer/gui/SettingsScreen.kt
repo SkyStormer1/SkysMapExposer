@@ -1,19 +1,20 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.Clock
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.DownloadOffer
+import com.skystormer.skysmapexposer.download.DownloadOffer
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.MapPrep
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.MenuLayout
-import com.skystormer.skysmapexposer.PlayerPings
+import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.SettingsCheck
-import com.skystormer.skysmapexposer.TileCache
+import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.terrain.FillTarget
@@ -39,6 +40,27 @@ import java.util.Optional
 import kotlin.math.roundToInt
 
 /**
+ * What the settings' Download button does when pressed: it stops only a download from BlueMap
+ * ([STOP]); a clear, an import, a restore or a whole-map copy holding the map is not stopped from
+ * there, but said ([SAY_WHAT_HOLDS_THE_MAP]); with nothing running, a download is offered ([OFFER]).
+ */
+internal enum class DownloadPress {
+    STOP,
+    SAY_WHAT_HOLDS_THE_MAP,
+    OFFER,
+    ;
+
+    companion object {
+        /** For a map mod [downloading] from BlueMap or not, and its [status] (null with nothing running). */
+        fun of(downloading: Boolean, status: String?): DownloadPress = when {
+            downloading -> STOP
+            status != null -> SAY_WHAT_HOLDS_THE_MAP
+            else -> OFFER
+        }
+    }
+}
+
+/**
  * The settings screen: everything in `config/skysmapexposer.json`, built with Cloth Config, on six
  * tabs. **Map**: what the maps show, how big, and the map bar. **Players & pings**: BlueMap's
  * players, their heads, and pings. **Servers**: where each server's BlueMap is, which of its maps
@@ -47,8 +69,10 @@ import kotlin.math.roundToInt
  * adds to chat. **Experimental**: settings that may get you in trouble on some servers.
  *
  * A change waits for **Save**, which puts into effect only what was changed here, so a setting
- * changed elsewhere meanwhile is not put back; a box with something wrong in it turns red and holds
- * Save back until it is fixed. The buttons (Find maps, Prepare now, Clear tile cache, Fill from
+ * changed elsewhere meanwhile is not put back. The exceptions are written back whole: the list of
+ * servers, the far-terrain mods' switches and the fill distance, none of which anything else
+ * changes while the screen is open. A box with something wrong in it turns red and holds Save back
+ * until it is fixed. The buttons (Find maps, Prepare now, Clear tile cache, Fill from
  * BlueMap) act at once. It opens on Servers when you are on a server not set up yet, with a new
  * entry for it.
  */
@@ -83,7 +107,7 @@ object SettingsScreen {
         private val prepareWasOn = Config.prepareMap
 
         /** On a server with no entry yet: the Servers tab opens with one started for it. Never single player, which has no BlueMap. */
-        private val notSetUp = connectedAddress != null && connectedAddress != "singleplayer" && Config.serverFor(connectedAddress) == null
+        private val notSetUp = connectedAddress != null && connectedAddress != MapExposerClient.SINGLE_PLAYER && Config.serverFor(connectedAddress) == null
 
         fun build(): Screen {
             mapTab()
@@ -92,9 +116,11 @@ object SettingsScreen {
             tilesTab()
             chatTab()
             experimentalTab()
-            if (notSetUp) config.setFallbackCategory(servers)
             config.setSavingRunnable { save() }
             screen = config.build()
+            // On the built screen: the builder's own setFallbackCategory hands it on as the tab's
+            // English text, which never equals a translated tab's name, so it opened on the first.
+            if (notSetUp) (screen as? AbstractConfigScreen)?.setFallbackCategory(servers.categoryKey)
             return screen
         }
 
@@ -191,7 +217,7 @@ object SettingsScreen {
                         Component.translatable("skysmapexposer.settings.percent", it)
                     },
                     slider("skysmapexposer.settings.ping_flashes", "skysmapexposer.settings.ping_flashes_tip", "pingFlashes", 1, 20, Requirement.isTrue(pings)) {
-                        Component.translatable("skysmapexposer.settings.seconds", "%.1f".format(it * PlayerPings.FLASH_MILLIS / 1000.0))
+                        Component.translatable("skysmapexposer.settings.seconds", Ui.number(it * PlayerPings.FLASH_MILLIS / 1000.0))
                     },
                     toggle("skysmapexposer.settings.ping_key_double_press", "skysmapexposer.settings.while_block_creature_litematica", "pingDoublePressNear", pings),
                 ),
@@ -207,9 +233,9 @@ object SettingsScreen {
 
         private fun serversTab(): ConfigCategory {
             val tab = category("skysmapexposer.settings.servers")
-            val here = connectedAddress?.let(Config::normalise)
+            val here = connectedAddress
             for (server in Config.servers) {
-                val connected = here != null && server.addresses.any { Config.normalise(it) == here }
+                val connected = server.answers(here)
                 // Open: the server you are on, or your only server when you are on none.
                 rows += ServerRows(server, "", connected, connected || (here == null && Config.servers.size == 1))
             }
@@ -223,16 +249,17 @@ object SettingsScreen {
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.download_into_map"),
                     RowButton(
-                        text = { Ui.text(if (MapMods.adapter?.downloadStatus() != null) "skysmapexposer.settings.stop_download" else "skysmapexposer.settings.download") },
-                        tip = { MapMods.adapter?.downloadStatus() ?: Ui.text("skysmapexposer.settings.saves_your_changes_asks") },
+                        text = { Ui.text(if (RegionJob.downloading) "skysmapexposer.settings.stop_download" else "skysmapexposer.settings.download") },
+                        tip = { RegionJob.busyStatus() ?: Ui.text("skysmapexposer.settings.saves_your_changes_asks") },
                         // Downloads write into the map's own files: Xaero's World Map or JourneyMap.
-                        active = { MapMods.adapter?.downloadStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
+                        active = { RegionJob.busyStatus() != null || (Session.current != null && MapMods.adapter?.canDownload == true) },
                     ) {
-                        if (MapMods.adapter?.downloadStatus() != null) {
-                            MapMods.adapter?.cancelDownload()
-                            serversNote = Ui.text("skysmapexposer.settings.stopping_download_after_region")
-                        } else {
-                            saveAndOfferDownload()
+                        val status = RegionJob.busyStatus()
+                        when (DownloadPress.of(RegionJob.downloading, status)) {
+                            DownloadPress.STOP -> serversNote =
+                                if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.common.stopping_after_region") else status.orEmpty()
+                            DownloadPress.SAY_WHAT_HOLDS_THE_MAP -> serversNote = status.orEmpty()
+                            DownloadPress.OFFER -> saveAndOfferDownload()
                         }
                     },
                 ),
@@ -264,10 +291,10 @@ object SettingsScreen {
                 .build()
 
             /** Each dimension's BlueMap map, and whether its terrain is used (a new entry: blank until Find maps fills it, the Nether's off). */
-            private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = DIMENSIONS.associateWith { dimension ->
+            private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = Config.DIMENSIONS.associateWith { dimension ->
                 val name = Ui.dimensionName(dimension) ?: dimension
                 val map = server?.maps?.get(dimension) ?: ""
-                val off = server?.off?.contains(dimension) ?: (dimension == Config.NETHER)
+                val off = server?.off?.contains(dimension) ?: (dimension in Config.Server.OFF_AT_FIRST)
                 entries.startStrField(Component.translatable("skysmapexposer.settings.map_of", name), map)
                     .setTooltip(*tip("skysmapexposer.settings.which_bluemap_map_shows", name))
                     .build() to
@@ -279,7 +306,7 @@ object SettingsScreen {
 
             private val cover: StringListEntry = entries.startStrField(
                 Component.translatable("skysmapexposer.settings.cover_map_before"),
-                server?.coverBefore?.get(Config.OVERWORLD)?.let { Seasons.format(Clock.minutesOf(it)) } ?: "",
+                server?.coverBefore?.get(Config.OVERWORLD)?.let(Seasons::formatAt) ?: "",
             )
                 .setDefaultValue("")
                 .setTooltip(*tip("skysmapexposer.settings.your_overworld_map_from"))
@@ -313,6 +340,13 @@ object SettingsScreen {
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
                 if (removed || empty) return Optional.empty()
+                // An address an entry above has too: the first entry is the one used, so this one never would be.
+                if (field == SettingsCheck.Field.ADDRESS) {
+                    val mine = typedAddresses.map(Config::normalise).toSet()
+                    val shared = rows.takeWhile { it !== this }.filter { !it.removed && !it.empty }
+                        .flatMap { it.typedAddresses }.firstOrNull { Config.normalise(it) in mine }
+                    if (shared != null) return Optional.of(Component.literal(Ui.text("skysmapexposer.check.address_twice", shared)))
+                }
                 val entry = SettingsCheck.Entry(typedAddresses, ServerFields.withPort(url.value, addresses.value), cover.value)
                 val (where, said) = SettingsCheck.problemIn(entry) { Seasons.parse(it) } ?: return Optional.empty()
                 return if (where == field) Optional.of(Component.literal(said)) else Optional.empty()
@@ -340,7 +374,7 @@ object SettingsScreen {
                 list += ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.new_season"),
                     RowButton({ Ui.text("skysmapexposer.settings.cover_until_now") }, { Ui.text("skysmapexposer.settings.cover_until_now_tip") }) {
-                        cover.box()?.setValue(Seasons.format(Clock.minutesOf(System.currentTimeMillis())))
+                        cover.box()?.setValue(Seasons.formatAt(System.currentTimeMillis()))
                     },
                 )
                 remove?.let { list += it }
@@ -351,9 +385,15 @@ object SettingsScreen {
             fun toServer(): Config.Server? {
                 if (removed || empty) return null
                 val coverBefore = LinkedHashMap(otherCover)
-                Seasons.parse(cover.value)?.let { coverBefore[Config.OVERWORLD] = it }
-                val mapIds = maps.mapNotNull { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { dimension to it } }.toMap()
-                val off = maps.filter { (_, entry) -> !entry.second.value }.keys
+                // Shown to the minute: left as shown, the time kept is the one saved, to the millisecond
+                // (`season set now`), or saving would change it and start the session over.
+                val kept = server?.coverBefore?.get(Config.OVERWORLD)
+                if (kept != null && cover.value.trim() == Seasons.formatAt(kept)) coverBefore[Config.OVERWORLD] = kept
+                else Seasons.parse(cover.value)?.let { coverBefore[Config.OVERWORLD] = it }
+                // Dimensions with no row here (other mods'), kept as they were.
+                val mapIds = LinkedHashMap(server?.maps.orEmpty() - Config.DIMENSIONS.toSet())
+                maps.forEach { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { mapIds[dimension] = it } }
+                val off = server?.off.orEmpty() - Config.DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
                 return Config.Server(typedAddresses, cleanUrl.url, mapIds, off, coverBefore)
             }
 
@@ -382,7 +422,7 @@ object SettingsScreen {
                     }
                     minecraft.execute {
                         // Typed over or closed meanwhile: this answer is for an address no longer asked about.
-                        if (url.box()?.value != asked) return@execute
+                        if (minecraft.gui.screen() !== screen || url.box()?.value != asked) return@execute
                         if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
                             for ((dimension, entry) in maps) {
@@ -405,15 +445,19 @@ object SettingsScreen {
                 return
             }
             screen.saveAll(false)
-            minecraft.gui.setScreen(parent)
-            val player = minecraft.player ?: return
-            DownloadOffer.offer(player.blockX, player.blockZ, null, Ui.text("skysmapexposer.settings.512_block_region_you"))
+            // Not back to the parent first: the offer closes whatever screen is up, so the parent
+            // (often the world map) would only be set up again to be closed in the same tick.
+            val player = minecraft.player ?: return minecraft.gui.setScreen(parent)
+            DownloadOffer.offer(player.blockX, player.blockZ, null, null, Ui.text("skysmapexposer.settings.512_block_region_you"))
         }
 
         // ---- Tiles ----
 
         private var prepareSaid = ""
         private var cacheLine = Ui.text("skysmapexposer.settings.tile_cache_counting")
+
+        /** Bumped by Clear: a size count started before it is out of date and must not overwrite what came after. */
+        private var clears = 0
 
         private fun tilesTab() {
             val tab = category("skysmapexposer.settings.tiles")
@@ -458,7 +502,7 @@ object SettingsScreen {
                     TileCache.megabytes(it * MB)
                 },
             )
-            tab.addEntry(StatusEntry({ Session.current?.let { MapExposerClient.textureMemory(it) } ?: Ui.text("skysmapexposer.settings.texture_memory_not_on") }))
+            tab.addEntry(StatusEntry({ Session.current?.let { MapExposerClient.textureMemory(it) } ?: Ui.text("skysmapexposer.common.no_bluemap") }))
             tab.addEntry(
                 choice("skysmapexposer.settings.tile_cache_cap", "skysmapexposer.settings.tile_cache_cap_tip", "tileCacheMb", CACHE_CHOICES) {
                     if (it == 0) Ui.text("skysmapexposer.settings.no_limit") else TileCache.megabytes(it * MB)
@@ -470,10 +514,16 @@ object SettingsScreen {
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.tile_cache"),
                     RowButton({ Ui.text("skysmapexposer.settings.clear") }, { Ui.text("skysmapexposer.settings.deletes_bluemaps_tiles_kept") }, { Session.current != null }) {
+                        clears++
                         cacheLine = Ui.text("skysmapexposer.settings.clearing_tile_cache")
-                        Session.current?.clearTiles { said ->
+                        Session.current?.clearTiles { said, cleared ->
+                            // Also makes a count started for an earlier Clear out of date, so it cannot
+                            // overwrite what this one says.
+                            clears++
                             cacheLine = said
-                            countCache()
+                            // Cleared: the new size says so. Not all of it: the reason stays on the line,
+                            // not overwritten a moment later by the size.
+                            if (cleared) countCache()
                         }
                     },
                 ),
@@ -481,7 +531,7 @@ object SettingsScreen {
         }
 
         private fun prepareLine(): String = MapPrep.status() ?: prepareSaid.ifEmpty {
-            Ui.text(if (Session.current == null) "skysmapexposer.settings.not_on_server_with" else "skysmapexposer.settings.not_preparing_map_now")
+            Ui.text(if (Session.current == null) "skysmapexposer.common.no_bluemap" else "skysmapexposer.settings.not_preparing_map_now")
         }
 
         /** "Every 3 days" for 72 hours; "Off" for 0. */
@@ -494,6 +544,7 @@ object SettingsScreen {
 
         /** Counts the tile cache on another thread, so a big cache does not freeze the screen. */
         private fun countCache() {
+            val asked = clears
             val session = Session.current
             val root = minecraft.gameDirectory.toPath().resolve("skysmapexposer")
             background("SkysMapExposer cache size") {
@@ -504,7 +555,7 @@ object SettingsScreen {
                 } catch (e: Exception) {
                     Ui.text("skysmapexposer.settings.tile_cache_could_not", e.message ?: e.javaClass.simpleName)
                 }
-                minecraft.execute { cacheLine = line }
+                minecraft.execute { if (asked == clears) cacheLine = line }
             }
         }
 
@@ -532,6 +583,7 @@ object SettingsScreen {
                             declinedNote = Ui.plural("skysmapexposer.settings.declined_forgotten", Config.setupDeclined.size)
                             Config.setupDeclined.clear()
                             Config.save()
+                            SetupPrompt.askAgain()
                         },
                     ),
                 ),
@@ -558,6 +610,11 @@ object SettingsScreen {
                 },
             )
             tab.addEntry(
+                selector("skysmapexposer.settings.far_heads", "skysmapexposer.settings.far_heads_tip", "headsAhead", arrayOf(false, true)) {
+                    Component.translatable(if (it) "skysmapexposer.settings.far_heads_ahead" else "skysmapexposer.settings.far_heads_exact")
+                },
+            )
+            tab.addEntry(
                 selector("skysmapexposer.settings.download_quality", "skysmapexposer.settings.download_quality_tip", "downloadQuality",
                     Config.DownloadQuality.entries.toTypedArray()) { Component.literal(it.label) },
             )
@@ -570,7 +627,7 @@ object SettingsScreen {
                 when {
                     installed.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_from_bluemap")
                     chosen.isEmpty() -> Ui.text("skysmapexposer.settings.far_terrain_switch_on_mods")
-                    else -> Ui.plural("skysmapexposer.settings.fill_with", chosen.size, chosen.joinToString(Ui.text("skysmapexposer.settings.and")))
+                    else -> Ui.plural("skysmapexposer.settings.fill_with", chosen.size, chosen.joinToString(Ui.text("skysmapexposer.common.and")))
                 }
             })
             for (mod in installed) {
@@ -583,7 +640,7 @@ object SettingsScreen {
             }
             val radii = choices(TerrainFill.RADII, TerrainFill.radius)
             fillRadius = entries.startSelector(Component.translatable("skysmapexposer.settings.around_you"), radii, TerrainFill.radius)
-                .setDefaultValue(TerrainFill.RADII[1])
+                .setDefaultValue(TerrainFill.DEFAULT_RADIUS)
                 .setNameProvider { Component.translatable("skysmapexposer.settings.blocks", it) }
                 .setTooltip(*tip("skysmapexposer.settings.how_far_from_where"))
                 .build()
@@ -597,7 +654,7 @@ object SettingsScreen {
                         if (TerrainFill.running) null
                         else TerrainFill.knownProblem() ?: Ui.text(
                             "skysmapexposer.settings.rebuilds_chunks_around_you",
-                            chosenFill().joinToString(Ui.text("skysmapexposer.settings.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
+                            chosenFill().joinToString(Ui.text("skysmapexposer.common.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
                         )
                     },
                     active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem() == null && !checkingFill) },
@@ -659,12 +716,13 @@ object SettingsScreen {
             applyFillSwitches()
             if (!TerrainFill.running) TerrainFill.radius = fillRadius.value
             Config.servers = rows.mapNotNull { it.toServer() }
-            Config.save()
-            // Start again, as if just joined, only if this server's own settings changed: that drops
-            // every tile, marker and icon in memory. Everything else is read as it is drawn.
+            // A failed save would otherwise be lost at the next restart without a word.
+            if (!Config.trySave()) Ui.tell(Ui.text("skysmapexposer.chat.settings_save_failed"))
+            // Start again, as if just joined, only if what this server's session is built on changed:
+            // that drops every tile, marker and icon in memory. Everything else is read as it is drawn.
             val serverAfter = connectedAddress?.let(Config::serverFor)?.let(SettingsCheck::serverKey)
             if (connectedAddress != null && serverAfter != serverBefore) {
-                Session.start(connectedAddress)
+                Session.settingsChanged(connectedAddress)
             } else {
                 // Switching background preparation on or off takes effect at once.
                 val session = Session.current
@@ -750,7 +808,6 @@ object SettingsScreen {
             minecraft.font.splitter.splitLines(text, TIP_WIDTH, Style.EMPTY).map { Component.literal(it.string) }.toTypedArray()
     }
 
-    private val DIMENSIONS = listOf(Config.OVERWORLD, Config.NETHER, Config.END)
     private val TILE_CHECK_CHOICES = listOf(1, 5, 10, 15, 30, 60, 120, 360, 720, 1440)
     private val MARKER_REFRESH_CHOICES = listOf(5, 10, 15, 30, 60, 120, 300, 600)
     private val TEXTURE_CHOICES = listOf(64, 128, 256, 512, 1024, 2048, 4096, 8192)

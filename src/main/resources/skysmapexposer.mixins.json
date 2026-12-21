@@ -1,11 +1,11 @@
 {
+  "minVersion": "0.8",
   "required": true,
   "plugin": "com.skystormer.skysmapexposer.plugin.MapMixinPlugin",
   "package": "com.skystormer.skysmapexposer.mixin",
   "compatibilityLevel": "JAVA_${java_version}",
   "client": [
     "ChatComponentMixin",
-    "MinimapElementWrapperMixin",
     "MouseHandlerMixin"
   ],
   "injectors": {

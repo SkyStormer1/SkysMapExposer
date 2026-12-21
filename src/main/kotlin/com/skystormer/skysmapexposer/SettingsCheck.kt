@@ -75,6 +75,12 @@ object SettingsCheck {
     }
 
     /** The settings of one server that a session is built from, to compare before and after. */
-    fun serverKey(server: Config.Server): String =
-        listOf(server.addresses.map(Config::normalise).sorted(), server.url.trim(), server.maps.toSortedMap(), server.off.sorted(), server.coverBefore.toSortedMap()).toString()
+    fun serverKey(server: Config.Server): String = sessionKey(server) + server.coverBefore.toSortedMap()
+
+    /**
+     * The settings of one server that a session is built on: all of [serverKey] but its season
+     * dates, which are read as the map is drawn, so changing them needs no new session.
+     */
+    fun sessionKey(server: Config.Server): String =
+        listOf(server.addresses.map(Config::normalise).sorted(), server.url.trim(), server.maps.toSortedMap(), server.off.sorted()).toString()
 }

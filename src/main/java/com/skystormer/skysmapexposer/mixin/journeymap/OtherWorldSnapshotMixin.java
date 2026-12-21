@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapOtherWorld;
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherWorld;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.spongepowered.asm.mixin.Mixin;

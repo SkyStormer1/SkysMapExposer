@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.BlueMapDiscovery
+import com.skystormer.skysmapexposer.bluemap.BlueMapDiscovery
 import java.net.URI
 
 /**

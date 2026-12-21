@@ -1,11 +1,10 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.BlockGuesser
-import com.skystormer.skysmapexposer.BlueMap
-import com.skystormer.skysmapexposer.BlueMapPicture
-import com.skystormer.skysmapexposer.BlueMapPicture.REGION
+import com.skystormer.skysmapexposer.download.BlockGuesser
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overColour
@@ -17,16 +16,16 @@ import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import java.util.BitSet
+import java.util.concurrent.TimeUnit
 
 /** Additional 3D models for a permanent download. Each model is fetched and projected on the finding thread. */
 internal class DetailedBlueMap(
-    blueMap: BlueMap, map: String,
+    private val blueMap: BlueMap, private val map: String,
     private val fetch: (Int, Int) -> ByteArray?,
     private val cancelled: () -> Boolean,
+    private val clock: () -> Long = System::nanoTime,
 ) {
-    constructor(blueMap: BlueMap, session: Session, map: String, cancelled: () -> Boolean) : this(
-        blueMap, map, { x, z -> TerrainFill.recentModel(session, map, x, z) ?: blueMap.hiresTile(map, x, z) }, cancelled,
-    )
+    constructor(blueMap: BlueMap, map: String, cancelled: () -> Boolean) : this(blueMap, map, { x, z -> blueMap.hiresTile(map, x, z) }, cancelled)
 
     private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>) {
         /** A matching texture name is a hint, not proof of which block or state used it. */
@@ -39,19 +38,35 @@ internal class DetailedBlueMap(
         }
     }
 
-    private val source by lazy {
-        runCatching {
-            val layout = blueMap.hiresLayout(map)
-            Source(layout, blueMap.textureColours(map).map { (path, colour) -> FloorColumns.Texture(path, colour) })
-        }.onFailure { if (!cancelled()) Log.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString()) }.getOrNull()
+    private var loaded: Source? = null
+    private var sourceLogs = 0
+
+    /** The 3D layer's settings and textures; not to be had while [failures] pauses, as after a failed read. */
+    private fun source(): Source? {
+        loaded?.let { return it }
+        if (!failures.mayTry()) return null
+        return runCatching {
+            val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
+            Source(layout, textures)
+        }.onSuccess {
+            loaded = it
+            failures.succeeded()
+        }.onFailure {
+            if (!cancelled()) {
+                if (sourceLogs++ < FAILURE_LIMIT) Log.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString())
+                failures.failed(all = true)
+            }
+        }.getOrNull()
     }
 
     /** A small cache for models crossing region boundaries. Large models are used and then let go. */
     private val sent = lruMap<Pair<Int, Int>, ByteArray>(16)
     private var emptyInARow = 0
-    private var failuresInARow = 0
     private var failureLogs = 0
+    /** BlueMap has no 3D layer here at all: Standard for the rest of the download. */
     private var stopped = false
+    /** After failures in a row, Standard for a while, then one 3D tile tried again. */
+    private val failures = FailurePause(FAILURE_LIMIT, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, clock)
     @Volatile private var usedDetail = false
     @Volatile private var usedStandard = false
 
@@ -97,8 +112,8 @@ internal class DetailedBlueMap(
         if (cancelled()) return null
         val wanted = wantedColumns(lowres, gaps)
         if (wanted == 0) return null
-        val source = source
-        if (source == null || stopped) {
+        val source = if (stopped) null else source()
+        if (source == null) {
             usedStandard = true
             return null
         }
@@ -118,18 +133,18 @@ internal class DetailedBlueMap(
     }
 
     private fun tile(x: Int, z: Int, render: (HiresTile) -> HiresSurface.Columns): HiresSurface.Columns? {
-        if (cancelled() || stopped) return null
+        if (cancelled() || stopped || !failures.mayTry()) return null
         val key = x to z
         return try {
             val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also { if (it.size <= MAX_KEPT_BYTES) sent[key] = it }
             if (bytes.isEmpty()) return missing()
             val tile = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
             if (tile.triangles == 0) return missing()
-            render(tile).also { emptyInARow = 0; failuresInARow = 0 }
+            render(tile).also { emptyInARow = 0; failures.succeeded() }
         } catch (e: Exception) {
             if (!cancelled()) {
                 if (failureLogs++ < FAILURE_LIMIT) Log.warn("Could not use BlueMap 3D tile ({}, {}): {}", x, z, e.toString())
-                if (++failuresInARow >= FAILURE_LIMIT) stopped = true
+                failures.failed()
                 missing()
             }
             null
@@ -148,6 +163,8 @@ internal class DetailedBlueMap(
         private const val MAX_KEPT_BYTES = 768 * 1024
         private const val EMPTY_LIMIT = 32
         private const val FAILURE_LIMIT = 3
+        private val FIRST_PAUSE_NS = TimeUnit.SECONDS.toNanos(30)
+        private val LONGEST_PAUSE_NS = TimeUnit.MINUTES.toNanos(5)
 
         fun wantedColumns(lowres: BlueMapPicture.RegionPicture, gaps: BitSet?): Int {
             if (gaps == null) return lowres.count
@@ -169,15 +186,15 @@ internal class DetailedBlueMap(
             val originX = lowres.regionX * REGION
             val originZ = lowres.regionZ * REGION
             val size = layout.tileSize
-            val firstX = layout.tileOf(originX, layout.offsetX)
-            val lastX = layout.tileOf(originX + REGION - 1, layout.offsetX)
-            val firstZ = layout.tileOf(originZ, layout.offsetZ)
-            val lastZ = layout.tileOf(originZ + REGION - 1, layout.offsetZ)
+            val firstX = layout.tileX(originX)
+            val lastX = layout.tileX(originX + REGION - 1)
+            val firstZ = layout.tileZ(originZ)
+            val lastZ = layout.tileZ(originZ + REGION - 1)
             fun wanted(x: Int, z: Int) = lowres.has(x, z) && (gaps == null || gaps[(z shr 4) * 32 + (x shr 4)])
             for (tz in firstZ..lastZ) for (tx in firstX..lastX) {
                 if (cancelled()) return null
-                val tileX = tx * size + layout.offsetX - originX
-                val tileZ = tz * size + layout.offsetZ - originZ
+                val tileX = layout.blockX(tx) - originX
+                val tileZ = layout.blockZ(tz) - originZ
                 var left = REGION
                 var top = REGION
                 var right = -1
@@ -205,5 +222,37 @@ internal class DetailedBlueMap(
             }
             return result
         }
+    }
+}
+
+/**
+ * Failures in a row: after [limit] of them, nothing is tried for [firstPause] nanoseconds, then
+ * once; each failure of that one try doubles the pause, up to [longestPause]. A success starts
+ * over. So a server that is really down is asked once in a while, not for every region, and one
+ * that comes back is used again. One thread at a time.
+ */
+internal class FailurePause(
+    private val limit: Int, private val firstPause: Long, private val longestPause: Long, private val clock: () -> Long,
+) {
+    private var inARow = 0
+    private var pause = firstPause
+    private var until = 0L
+    private var paused = false
+
+    fun mayTry(): Boolean = !paused || clock() - until >= 0
+
+    fun succeeded() {
+        inARow = 0
+        pause = firstPause
+        paused = false
+    }
+
+    /** [all]: nothing at all can be tried (the layer's settings did not read), so the pause starts at once. */
+    fun failed(all: Boolean = false) {
+        if (paused && clock() - until < 0) return
+        if (++inARow < limit && !all && !paused) return
+        if (paused) pause = minOf(pause * 2, longestPause)
+        until = clock() + pause
+        paused = true
     }
 }

@@ -105,7 +105,7 @@ object XaeroMenus {
             arranged.header.forEach { page += it.option }
             arranged.menu.forEach { page += row(it, target, inMore = false) }
             if (arranged.more.isNotEmpty()) page += MapMenus.option(Ui.text("skysmapexposer.xaero.more_arrow"), 0, target) { pending = Page.More }
-            page += MapMenus.option(Ui.text("skysmapexposer.xaero.edit_menu_item"), 0, target) { parent -> Ui.open(MenuEditScreen(parent, MenuLayout.XAERO)) }
+            page += MapMenus.option(Ui.text("skysmapexposer.menu.edit_menu_item"), 0, target) { parent -> Ui.open(MenuEditScreen(parent, MenuLayout.XAERO)) }
             replace(options, page)
         } catch (e: Throwable) {
             Log.warn("Could not lay out Xaero's right-click menu: {}", e.toString())
@@ -117,15 +117,20 @@ object XaeroMenus {
         is MenuLayout.Node.Group -> MapMenus.option("${node.name}  ›", 0, target) { pending = Page.Group(node, inMore) }
     }
 
+    /** Xaero hovers and clicks a row by its place in the list, never by the index each row carries, so nothing is renumbered. */
     private fun replace(options: ArrayList<RightClickOption>, rows: List<RightClickOption>) {
         options.clear()
         options.addAll(rows)
-        renumber(options)
     }
 
-    /** Gives each row its place in [options] as its index, which Xaero hovers and clicks by. */
-    private fun renumber(options: List<RightClickOption>) =
-        options.forEachIndexed { i, option -> (option as RightClickOptionAccess).`skysmapexposer$setIndex`(i) }
+    /** On leaving a world: nothing of the last world's map (its screen, and through it its map processor) is held on to. */
+    fun forget() {
+        last = null
+        selection = null
+        pending = null
+        ours.clear()
+        copy = {}
+    }
 
     /**
      * True while this mod opens a page of the menu itself. A page is a new Xaero menu, which clicks as
@@ -145,7 +150,7 @@ object XaeroMenus {
         try {
             val element: IRightClickableElement = when (page) {
                 Page.Main -> map
-                Page.More -> PageElement(map, Ui.text("skysmapexposer.xaero.more_item"), Page.Main) { target -> arranged.more.map { row(it, target, inMore = true) } }
+                Page.More -> PageElement(map, Ui.text("skysmapexposer.menu.more"), Page.Main) { target -> arranged.more.map { row(it, target, inMore = true) } }
                 is Page.Group -> PageElement(map, page.group.name, if (page.inMore) Page.More else Page.Main) { page.group.items.map { it.option } }
             }
             val access = map as GuiMapMenuAccess
@@ -175,7 +180,6 @@ object XaeroMenus {
             }
             page += MapMenus.option(Ui.text("skysmapexposer.xaero.back"), 0, this) { pending = back }
             page += rows(this)
-            renumber(page)
             return page
         }
 

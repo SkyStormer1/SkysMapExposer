@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMinimap;
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap;
 import journeymap.client.model.region.RegionCoord;
 import journeymap.client.render.map.GridLines;
 import journeymap.client.render.map.MapRenderer;

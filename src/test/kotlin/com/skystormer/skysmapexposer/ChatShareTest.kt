@@ -1,7 +1,12 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.ShareInbox.Companion.MARKER
-import com.skystormer.skysmapexposer.ShareInbox.Kind
+import com.mojang.brigadier.CommandDispatcher
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.ShareInbox
+import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MARKER
+import com.skystormer.skysmapexposer.sharing.ShareInbox.Kind
+import com.skystormer.skysmapexposer.sharing.isClientCommand
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -243,5 +248,19 @@ class ChatShareTest {
         val again = ShareInbox.messages("Bob", ShareFormat.packWaypoints(header, list.take(3)), 99)
         for (part in again) assertTrue(bob.inbox.chat(Kind.PRIVATE, "Alice", part))
         assertTrue(bob.received.last().verified)
+    }
+
+    @Test
+    fun `a client command never counts as one the server can answer with unknown command`() {
+        val dispatcher = CommandDispatcher<Any>()
+        dispatcher.register(LiteralArgumentBuilder.literal<Any>("otherclientmod"))
+        assertTrue(isClientCommand("mapexposer share Alex", dispatcher))
+        assertTrue(isClientCommand("otherclientmod", dispatcher))
+        assertFalse(isClientCommand("msgg Alex hi", dispatcher))
+        // Before the client commands are built, this mod's own still counts.
+        assertTrue(isClientCommand("mapexposer", null))
+        assertFalse(isClientCommand("msg Alex hi", null))
+        // Commands match by exact name, so a capitalised one goes to the server and is the player's own.
+        assertFalse(isClientCommand("MapExposer share Alex", null))
     }
 }

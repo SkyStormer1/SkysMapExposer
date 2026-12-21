@@ -1,5 +1,10 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.pins.lineColour
+import com.skystormer.skysmapexposer.pins.shrinkIcon
+import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue

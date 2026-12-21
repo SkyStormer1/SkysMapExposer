@@ -1,8 +1,8 @@
 package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.sugar.Local;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapBiomes;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapImportedBiomes;
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes;
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes;
 import journeymap.client.model.map.MapType;
 import journeymap.client.render.map.Renderer;
 import journeymap.common.helper.BiomeHelper;
@@ -36,9 +36,12 @@ public abstract class BlockInfoBiomeMixin {
             // Another dimension's map (the dimension toggle): its own biome, not the world you are in's.
             String other = JourneyMapBiomes.otherDimensionName(type.dimension, pos.getX(), pos.getZ());
             if (other != null) return other;
-            if (biomeName != null && !biomeName.isEmpty() || type.isUnderground()) return biomeName;
+            if (biomeName != null && !biomeName.isEmpty() || type.isUnderground()) {
+                // Named from a guess ({@link SnapshotBiomeMixin}): said to be one.
+                return biomeName == null || type.isUnderground() ? biomeName : JourneyMapImportedBiomes.named(type.dimension, pos, biomeName);
+            }
             Biome kept = JourneyMapImportedBiomes.biomeFor(type.dimension, pos);
-            return kept != null ? BiomeHelper.getTranslatedBiomeName(kept) : biomeName;
+            return kept != null ? JourneyMapImportedBiomes.named(type.dimension, pos, BiomeHelper.getTranslatedBiomeName(kept)) : biomeName;
         } catch (RuntimeException | LinkageError e) {
             // A lookup that fails leaves JourneyMap's answer: no biome.
             return biomeName;

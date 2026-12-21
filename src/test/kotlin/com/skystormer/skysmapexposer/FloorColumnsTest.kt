@@ -1,5 +1,9 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.terrain.FloorColumns
 import com.skystormer.skysmapexposer.terrain.HiresSurface
@@ -162,6 +166,23 @@ class FloorColumnsTest {
         assertEquals(0xFFFF0000.toInt(), columns.groundColour[0])
         assertEquals(0xFF0000FF.toInt(), columns.colour[2])
         assertTrue(((columns.colour[0] ushr 16) and 255) > ((columns.colour[1] ushr 16) and 255))
+    }
+
+    @Test
+    fun `Detailed counts only still and flowing water as water, as before it shared the sea floor's textures`() {
+        val wheel = FloorColumns.Texture("create:block/water_wheel", 0xFF8B5A2B.toInt())
+        assertTrue(FloorColumns.Texture("minecraft:block/water_still", 0).plainWater)
+        assertTrue(FloorColumns.Texture("minecraft:block/water_flow", 0).plainWater)
+        assertFalse(wheel.plainWater)
+        assertFalse(FloorColumns.Texture("minecraft:block/water_overlay", 0).plainWater)
+        // The sea floor's own, wider test is unchanged.
+        assertTrue(wheel.water)
+
+        val textures = surfaceTextures + wheel
+        val tile = HiresTile.read(prbm(listOf(Face(0, 0, 61f, 0), Face(0, 0, 63f, 4))))
+        val columns = HiresSurface.render(tile, textures, 0, 0, 1, 1) { false }
+        assertEquals(0, columns.depth[0].toInt(), "a mod's block named after water is land")
+        assertEquals(62, columns.height[0].toInt(), "its top, not the sand under it")
     }
 
     @Test

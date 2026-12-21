@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Test
@@ -35,7 +38,7 @@ class TileShapeTest {
 
     @Test
     fun decodersRefuseTheWrongShapeToo() {
-        assertThrows<IOException> { TilePixels.decode(png(9, 18), tileSize = 4, blocksPerPixel = 1) }
+        assertThrows<IOException> { TilePixels.read(png(9, 18), tileSize = 4) }
         assertThrows<IOException> { BlueMapPicture.decode(0, 0, 4, png(9, 18)) }
     }
 }

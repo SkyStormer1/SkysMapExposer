@@ -1,6 +1,14 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.tiles.MapRefresh
+import com.skystormer.skysmapexposer.tiles.TileCache
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import com.skystormer.skysmapexposer.tiles.TileStore
+import com.skystormer.skysmapexposer.gui.DownloadPress
+import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -79,13 +87,11 @@ class SettingsAndScheduleTest {
             Config.tileCheckMinutes = 15
             Config.fullDownloadHours = 4
             val now = 100L * 3_600_000L
-            val due = { checked: Long, hard: Long, refetch: Long, at: Long -> TileStore.Schedule.due(checked, hard, refetch, at) }
-            assertEquals(TileStore.Schedule.Due.NO, due(now - 14 * 60_000L, now - 60_000L, 0L, now))
-            assertEquals(TileStore.Schedule.Due.CHECK, due(now - 15 * 60_000L, now - 60_000L, 0L, now))
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 4 * 3_600_000L, 0L, now))
-            // Refresh pressed after the last whole download: downloaded again, however recently checked.
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 1000L, now - 500L, now))
-            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 1000L, now - 2000L, now))
+            val due = { checked: Long, hard: Long, at: Long -> TileStore.Schedule.due(checked, hard, at) }
+            assertEquals(TileStore.Schedule.Due.NO, due(now - 14 * 60_000L, now - 60_000L, now))
+            assertEquals(TileStore.Schedule.Due.CHECK, due(now - 15 * 60_000L, now - 60_000L, now))
+            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 4 * 3_600_000L, now))
+            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 1000L, now))
         } finally {
             Config.tileCheckMinutes = checkMinutes
             Config.fullDownloadHours = hardHours
@@ -100,22 +106,21 @@ class SettingsAndScheduleTest {
             val day = 24 * 3_600_000L
             val now = 1000 * day
             val due = TileStore.Schedule::due
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day, 0L, now, 0.0))
-            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day, 0L, now, 0.5), "a tile further into the spread waits")
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day - 18 * 3_600_000L, 0L, now, 0.5))
-            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day - day / 2 + 1, 0L, now, 0.9999))
+            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day, now, 0.0))
+            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day, now, 0.5), "a tile further into the spread waits")
+            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 3 * day - 18 * 3_600_000L, now, 0.5))
+            assertEquals(TileStore.Schedule.Due.NO, due(now, now - 3 * day - day / 2 + 1, now, 0.9999))
 
             // Tiles downloaded together: about a third come due in the first 12 hours after the 3 days are up.
             val keys = (0 until 40).flatMap { x -> (0 until 40).map { z -> TileStore.Key("world", 1, x, z) } }
             val spreads = keys.map(TileStore.Schedule::spread)
             assertTrue(spreads.all { it >= 0.0 && it < 1.0 })
             assertEquals(spreads, keys.map(TileStore.Schedule::spread), "the same for a tile every time")
-            val dueSoon = spreads.count { due(now, now - 3 * day - day / 2, 0L, now, it) == TileStore.Schedule.Due.DOWNLOAD }
+            val dueSoon = spreads.count { due(now, now - 3 * day - day / 2, now, it) == TileStore.Schedule.Due.DOWNLOAD }
             assertTrue(dueSoon in 450..620, "$dueSoon of ${keys.size}")
 
             Config.fullDownloadHours = 0
-            assertEquals(TileStore.Schedule.Due.CHECK, due(now - day, now - 365 * day, 0L, now, 0.0), "off: only asked")
-            assertEquals(TileStore.Schedule.Due.DOWNLOAD, due(now, now - 1000L, now - 500L, now, 0.0), "Refresh still downloads")
+            assertEquals(TileStore.Schedule.Due.CHECK, due(now - day, now - 365 * day, now, 0.0), "off: only asked")
         } finally {
             Config.fullDownloadHours = hardHours
         }
@@ -307,5 +312,13 @@ class SettingsAndScheduleTest {
         assertTrue(clean("http://").problem != null)
         val entry = SettingsCheck.Entry(listOf("play.example.com"), "ftp://x/", "")
         assertEquals(SettingsCheck.Field.URL, problem(entry)?.first)
+    }
+
+    @Test
+    fun `the settings' Stop button stops only a download, and says what else holds the map`() {
+        assertEquals(DownloadPress.STOP, DownloadPress.of(downloading = true, status = "Downloading 3 of 9 regions"))
+        // A clear, an import, a restore or a copy: not stopped from there, said instead.
+        assertEquals(DownloadPress.SAY_WHAT_HOLDS_THE_MAP, DownloadPress.of(downloading = false, status = "Clearing the map"))
+        assertEquals(DownloadPress.OFFER, DownloadPress.of(downloading = false, status = null))
     }
 }

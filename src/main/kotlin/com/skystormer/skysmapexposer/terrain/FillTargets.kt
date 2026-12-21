@@ -2,6 +2,10 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.seibel.distanthorizons.api.DhApi
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.skystormer.skysmapexposer.Ui
 import de.johni0702.minecraft.bobby.FakeChunkManager
@@ -34,7 +38,11 @@ import java.util.concurrent.TimeUnit
 interface FillTarget {
     val name: String
 
-    /** Whether this chunk should be built for this mod: never over real data. Called off the client thread. */
+    /**
+     * Whether this chunk should be built for this mod: never over real data. Throws when the mod
+     * cannot say what it has (the fill then drops it, with the reason); not knowing is never "nothing".
+     * Called off the client thread.
+     */
     fun wants(pos: ChunkPos): Boolean
 
     /** Of [positions], the ones [wants] says yes to; a mod may ask about them all at once. Called off the client thread. */
@@ -52,8 +60,11 @@ interface FillTarget {
     /** Whether the mod is still working through what it was given, so the fill should wait. */
     fun busy(): Boolean = false
 
-    /** After each small area. */
-    fun afterBatch() {}
+    /** After each small area; [last] once more when the fill is over, so what it wrote last shows too. */
+    fun afterBatch(last: Boolean = false) {}
+
+    /** Once the fill is over, however it ended, dropped or not: let go of what it held for the fill. */
+    fun finished() {}
 
     companion object {
         fun isInstalled(mod: String): Boolean = FabricLoader.getInstance().isModLoaded(mod)
@@ -90,12 +101,16 @@ interface FillTarget {
  * chunk you later load for real replaces ours as usual. Chunks carry a [MARKER] tag.
  */
 class BobbyTarget private constructor(
+    private val level: ClientLevel,
     private val manager: FakeChunkManager,
     private val storage: FakeChunkStorage,
     private val factory: PalettedContainerFactory,
 ) : FillTarget {
     override val name = "Bobby"
     private var lastReload = 0L
+
+    /** The session the fill is for: a chunk finished after you left notes nothing in the next one. */
+    private val session = Session.current
 
     override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
@@ -107,14 +122,23 @@ class BobbyTarget private constructor(
 
     override fun prepare(chunk: BuiltChunk): Any = tag(chunk)
 
-    override fun accept(chunk: BuiltChunk, prepared: Any?) = storage.save(chunk.pos, prepared as CompoundTag)
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
+        storage.save(chunk.pos, prepared as CompoundTag)
+        // Its biomes are guessed from BlueMap's colours, and Bobby shows the chunk to your map as if
+        // the server sent it: noted, so the map says "(guessed)" until you go there yourself.
+        session?.let { DownloadedGuesses.note(it, MapExposerClient.dimensionOf(level), listOf(chunk.pos.x() to chunk.pos.z())) }
+    }
 
-    override fun afterBatch() {
-        // Shows what was just written, near you, without waiting for you to move.
+    override fun afterBatch(last: Boolean) {
+        // Shows what was just written, near you, without waiting for you to move. At most every 5 s
+        // while filling, as each reload reads Bobby's files again; the [last] one never waits, or the
+        // chunks of a batch just before it would show only when Bobby next reloads by itself.
         val now = System.currentTimeMillis()
-        if (now - lastReload < 5_000L) return
+        if (!last && now - lastReload < 5_000L) return
         lastReload = now
-        Minecraft.getInstance().execute { manager.loadMissingChunksFromCache() }
+        // Only into the level this was made for: by the time the task runs, you may have left it
+        // or changed dimension, and its manager would load into a world that is gone.
+        Minecraft.getInstance().execute { if (Minecraft.getInstance().level === level) manager.loadMissingChunksFromCache() }
     }
 
     private fun tag(chunk: BuiltChunk): CompoundTag {
@@ -157,7 +181,7 @@ class BobbyTarget private constructor(
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
             val storage = manager.storage
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
-            return Result.success(BobbyTarget(manager, storage, factory))
+            return Result.success(BobbyTarget(level, manager, storage, factory))
         }
     }
 }
@@ -175,7 +199,9 @@ class VoxyTarget private constructor(
     override val name = "Voxy"
 
     override fun wants(pos: ChunkPos): Boolean {
-        val engine = world.nullable ?: return true
+        // Voxy's world not loaded is not knowing what it has, never "nothing": the fill drops Voxy
+        // and says why, rather than building over what Voxy has saved.
+        val engine = world.nullable ?: throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
         val offsetX = (pos.x() and 1) * 16
         val offsetZ = (pos.z() and 1) * 16
         for (cubeY in Math.floorDiv(minY, 32)..Math.floorDiv(minY + height - 1, 32)) {
@@ -226,19 +252,37 @@ class DhTarget private constructor(
     override val name = "Distant Horizons"
 
     /**
+     * DH's own cache of what it has, for this fill. DH answers no question about its terrain without
+     * one ("Missing cache"), so without it every chunk looked empty and was built again on each run.
+     */
+    private val cache = DhApi.Delayed.terrainRepo.createSoftCache()
+
+    /**
      * Only where DH has nothing but air for the chunk, and never a chunk you have loaded: DH takes
      * those in itself, but not at once, and until then it has nothing for them either.
      */
     override fun wants(pos: ChunkPos): Boolean {
         // Found in game: just after joining, the chunks around you were filled over.
         if (level.chunkSource.hasChunk(pos.x(), pos.z())) return false
-        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), null)
+        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
+        if (!result.success) {
+            // DH's own answer for ground it has nothing of. Any other failure (no world loaded yet,
+            // cancelled, an error of DH's) is not knowing, never "nothing": the fill drops DH and
+            // says why, rather than building over terrain DH may have.
+            if (result.message?.startsWith(DH_HAS_NOTHING) == true) return true
+            Log.warn("Distant Horizons could not say what it has at chunk {}, {}: {}", pos.x(), pos.z(), result.message)
+            throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
+        }
+        // Succeeding with no columns is DH's other way of saying it has nothing there ("No data found.").
         val columns = result.payload ?: return true
-        if (!result.success) return true
         for (row in columns) for (column in row ?: continue) for (point in column ?: continue) {
             if (point != null && !point.blockStateWrapper.isAir) return false
         }
         return true
+    }
+
+    override fun finished() {
+        cache.close()
     }
 
     /** DH keeps the chunk it is given, so it gets its own copy of the sections, made on a rebuilding thread. */
@@ -253,6 +297,9 @@ class DhTarget private constructor(
     }
 
     companion object {
+        /** How DH 3.3 begins its failure for a place it has no data of, found in its own code. */
+        private const val DH_HAS_NOTHING = "Unable to find/generate any data"
+
         fun create(level: ClientLevel): Result<FillTarget> {
             val proxy = DhApi.Delayed.worldProxy
             if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))

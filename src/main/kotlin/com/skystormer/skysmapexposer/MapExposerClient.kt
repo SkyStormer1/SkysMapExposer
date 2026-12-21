@@ -1,5 +1,20 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.BiomePicks
+import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.CaveNotice
+import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.MapSyncPlayers
+import com.skystormer.skysmapexposer.pins.PlayerBeacon
+import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.sharing.ChatCoords
+import com.skystormer.skysmapexposer.sharing.ChatShare
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.TerrainSave
+import com.skystormer.skysmapexposer.tiles.FramePacer
+import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import net.fabricmc.api.ClientModInitializer
@@ -12,7 +27,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
-import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 
 object MapExposerClient : ClientModInitializer {
@@ -63,7 +77,7 @@ object MapExposerClient : ClientModInitializer {
         val pacer = FramePacer.game
         val mb = 1024 * 1024
         val notes = listOfNotNull(
-            Ui.text("skysmapexposer.chat.drawn_step_coarser_fit", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
+            Ui.plural("skysmapexposer.chat.drawn_steps_coarser", session.tiles.coarser).takeIf { session.tiles.coarser > 0 },
             Ui.text("skysmapexposer.chat.budget_halved_java_memory").takeIf { pacer.heapLow },
             Ui.text("skysmapexposer.chat.map_preparing_waits_game").takeIf { pacer.slow },
         )
@@ -89,7 +103,6 @@ object MapExposerClient : ClientModInitializer {
 
     override fun onInitializeClient() {
         SharedPlayers.register()
-        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("xaeroworldmap")) com.skystormer.skysmapexposer.xaero.GroupMapShare.register()
         MapSyncPlayers.register()
         Config.load()
         KeyMappingHelper.registerKeyMapping(pingKey)
@@ -111,6 +124,7 @@ object MapExposerClient : ClientModInitializer {
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
+                PlayerBeacon.reset()
             }
         }
         // In single player Fabric calls this on the network thread, where textures can't be freed,
@@ -124,9 +138,11 @@ object MapExposerClient : ClientModInitializer {
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
                 leaving("shared map files") { SharedTerrain.forget() }
+                leaving("the terrain file being saved") { TerrainSave.forget() }
                 leaving("pings") { PlayerPings.forget() }
                 leaving("the cave mode note") { CaveNotice.forget() }
                 leaving("the map") { MapMods.adapter?.leave() }
+                leaving("unknown biomes") { BiomePicks.forgetUnknown() }
                 leaving("hook errors") { HookErrors.forget() }
             }
         }
@@ -135,8 +151,13 @@ object MapExposerClient : ClientModInitializer {
         // your map of it becomes current.
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
             val session = Session.current ?: return@register
+            // Only the server's chunks come here (Bobby's never do, as of Bobby 5.2); kept in case a
+            // later Bobby sends its own: one put back from its store is not you being there.
+            if (isBobbyChunk(chunk)) return@register
             val dimension = dimensionOf(level)
             session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
+            // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
+            session.guessedBiomes.forget(dimension, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
@@ -163,18 +184,21 @@ object MapExposerClient : ClientModInitializer {
             if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
         }
         client.player?.let { player ->
-            Config.takeLoadProblem()?.let { player.sendSystemMessage(Component.literal("§e$it")) }
+            Config.takeLoadProblem()?.let { Ui.notice("§e$it") }
             UpdateChecker.notifyPlayer(player)
             if (!noMapSaid && !MapMods.any) {
                 noMapSaid = true
-                player.sendSystemMessage(Component.translatable("skysmapexposer.chat.no_map_mod_installed"))
+                Ui.notice("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
             }
         }
         MapMods.adapter?.tick(client, Session.current)
+        MapPins.tick(client.gui.screen())
+        RegionJob.tick()
+        TerrainSave.tick()
         ChatShare.tick()
         ChatCoords.tick()
         PlayerPings.tick()
-        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.let(Ui::say)
+        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show()
         FramePacer.game.tick()
         PictureUploads.tick()
         MapPrep.tick(Session.current)
@@ -184,11 +208,7 @@ object MapExposerClient : ClientModInitializer {
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
         if (ticks % 400 == 0L) recordLoadedChunks(client, session)
-        if (ticks % 6000 == 0L) {
-            session.visits.save()
-            session.gaps.save()
-            session.unshowable.save()
-        }
+        if (ticks % 6000 == 0L) session.saveRecords()
     }
 
     /**
@@ -196,9 +216,15 @@ object MapExposerClient : ClientModInitializer {
      * single player, on its own local web server, and can be listed in the config under that name.
      */
     fun addressOf(client: Minecraft): String? =
-        client.currentServer?.ip ?: if (client.hasSingleplayerServer()) "singleplayer" else null
+        client.currentServer?.ip ?: if (client.hasSingleplayerServer()) SINGLE_PLAYER else null
+
+    /** What every world on this computer is called, to the config and [addressOf]. */
+    const val SINGLE_PLAYER = "singleplayer"
 
     fun dimensionOf(level: ClientLevel): String = level.dimension().identifier().toString()
+
+    /** Whether [chunk] is one Bobby put back from its store rather than one the server sent. Bobby is optional, so by name. */
+    fun isBobbyChunk(chunk: Any): Boolean = chunk.javaClass.name.startsWith("de.johni0702.minecraft.bobby.")
 
     private fun recordLoadedChunks(client: Minecraft, session: Session) {
         val level = client.level ?: return
@@ -210,7 +236,10 @@ object MapExposerClient : ClientModInitializer {
         val centreZ = player.chunkPosition().z()
         for (chunkX in centreX - radius..centreX + radius) {
             for (chunkZ in centreZ - radius..centreZ + radius) {
-                if (level.chunkSource.hasChunk(chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
+                // Bobby answers for the chunks it shows past the server's view, and makes the render
+                // distance yours rather than the server's: those are not you being there.
+                val chunk = level.chunkSource.getChunk(chunkX, chunkZ, false) ?: continue
+                if (!isBobbyChunk(chunk)) session.visits.record(dimension, chunkX, chunkZ, now)
             }
         }
     }

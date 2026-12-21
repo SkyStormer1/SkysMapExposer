@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.mixin.minimap;
 
 import com.skystormer.skysmapexposer.xaero.MapView;
-import com.skystormer.skysmapexposer.xaero.MinimapMarkerElements;
+import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;

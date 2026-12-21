@@ -2,7 +2,7 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## 1.11.0 (unreleased)
+## 1.11.0
 
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
@@ -16,7 +16,7 @@ One section per version, newest first, written from the commits when the version
 - **Find maps** no longer runs on its own when a server is shown: press it after typing the BlueMap address. The Map tab's **Reset to defaults** gave way to each setting's own Reset.
 
 **Sky's Map Sync**
-- Map Exposer shares with Sky's Map Sync (Fabric object shares): who BlueMap shows, which dimensions this server's BlueMap maps, and your Xaero map for map sharing: which chunks you have, reading them, and writing friends' chunks only where you never mapped, each region backed up first and in the undo history. A dimension Xaero's map is not on is read and written through Xaero's own reader and saver on its thread.
+- Map Exposer tells Sky's Map Sync (Fabric object share) which dimensions this server's BlueMap maps, so Map Sync shows nobody BlueMap hides there.
 - Map Sync's friends are drawn, listed and can be locked on to like BlueMap's players, also on a server with no BlueMap.
 
 **Biomes where you have never been**
@@ -28,6 +28,9 @@ One section per version, newest first, written from the commits when the version
 - Xaero downloads copy each region aside on a thread of their own, and a map file is opened off the game thread. Their start no longer stalls a frame: the block colours read from Xaero's textures are worked out a few each tick rather than all at once (the first tick of a download: 17–25 ms before, under 9 ms now).
 - JourneyMap downloads from BlueMap take about half the time (20 regions: 10–12 s before, 5–6 s now): guessing the biomes, which was most of the work, is shared among a few background threads, for Xaero's downloads too. A region JourneyMap has open (the one you stand in) is now changed and backed up off the game thread, which used to stall a frame for about 35 ms; the game thread only hands JourneyMap the finished picture, about 2 ms.
 
+**Single player**
+- Each single-player world keeps its own tiles, visits and copies, in `skysmapexposer/singleplayer/worlds/<world folder>`. Those from before this version stay in `skysmapexposer/singleplayer/`, are no longer used, and `/mapexposer backups` does not list their copies.
+
 **From SkyExit's pull request (live BlueMap updates and more)**
 Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5), which brought everything in this group, reworked here and there to fit this release.
 - BlueMap terrain on Xaero's maps and JourneyMap refreshes when BlueMap renders new tiles, including on Folia. Live updates use BlueMap 5.23 or newer with tile notifications enabled. Scheduled checks still run when notifications are unavailable.
@@ -36,10 +39,19 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it. Preparing the map waits while it runs and carries on afterwards; each has its own Stop.
 - Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
 - On joining a server that isn't set up, one line in chat (once a game): **[Find it]** looks for the server's BlueMap, **[Set up]** opens the settings, **[Not this server]** stops the line. Find it tries the links the server sends for the pause menu, ports next to the game port, `map.` and `bluemap.` web addresses and `/map/` paths, then ports 8100 and 8123, and never an address on your own computer or home network unless the server is there too. **[Connect]** saves what it found, maps and all.
+- **Find it** also tries the ports beside the game port on the address the game is connected to, when the server's name only sends the game on (an SRV record) rather than leading there itself. Joined by IP address, it looks for `map.` and `bluemap.` beside the name the server's owner gave that address, when there is one that leads back to the same address and looks like a game server's name (`mc.`, `play.` ...); a hosting company's name for its machines is never used, so its site is never asked.
 - `/mapexposer setup` opens the settings after chat finishes closing.
-- Players' heads on both maps, Xaero and JourneyMap: BlueMap's image when it has one. Near you a head moves with the game's own position for that player, as fast as the radar, and takes the radar's place, so nobody is drawn twice; further away heads glide between BlueMap's or Map Sync's updates instead of jumping. Players BlueMap and Map Sync don't list keep the radar's icon. **Minimap players** is now on or off (Out of range became All).
+- Players' heads on both maps, Xaero and JourneyMap: BlueMap's image when it has one. Near you a head moves with the game's own position for that player, as fast as the radar, and takes the radar's place, so nobody is drawn twice. Players BlueMap and Map Sync don't list keep the radar's icon. **Minimap players** is now on or off (Out of range became All).
 - JourneyMap's minimap keeps showing players in your dimension while the full-screen map shows a different dimension, and follows the separate minimap head size.
 - Player heads are cleared when BlueMap stops publishing the player list or the last update expires.
+- Far-away heads move smoothly between BlueMap's or Map Sync's updates instead of in bursts: along the player's exact path, at their speed, stopping where they stopped and turning where they turned, a couple of seconds behind (as BlueMap's own web map). Experimental → Far players' heads → Up to date instead keeps them where the player most likely is now, running on a little past a stop or a turn before easing back. With either, how late BlueMap's updates are is measured while the player is near you, so a head carries on from where the game last had them when they leave your range and never slides back; it eases over, rather than jumping, as they leave or come back into range, so chasing someone at the edge of your range no longer makes it jump forward and back. Opening the map again after a player walked off shows them where they are, not where they were. Changing dimension or teleporting still jumps. The head floating over a player you locked on to moves the same way, instead of jumping to each update when they are out of range.
+- BlueMap is asked for its players every second rather than every two, as its own web map does, so a far head overshoots less when someone stops; and only while a map shows heads (the full-screen map, or a minimap with heads on), rather than all session.
+- JourneyMap draws heads at their exact position rather than a whole block at a time, so someone running diagonally no longer moves in a staircase.
+- Live updates: after the connection to BlueMap drops and comes back, or when BlueMap sends more changes at once than are taken, what is on screen is checked again (at most once in 30 seconds, like **Refresh**), so changes made meanwhile are not missed until the next routine check. BlueMap being down is not taken for a dropped connection.
+- A tile with a live update waiting is checked at once when its saved copy is shown, rather than 10 seconds later.
+- Preparing the map waits when BlueMap stops answering (after 5 failures in a row, 30 seconds, then longer each time, up to 5 minutes) instead of failing through every tile left, and carries on when it answers again. "Map ready" says how many tiles BlueMap did not give.
+- The sea floor no longer loses a change BlueMap reports while that 3D tile is being downloaded.
+- Zoomed far out, a BlueMap with a tile size that is not a multiple of its zoom steps no longer leaves out tiles that have something in them.
 - BlueMap live event streams recover when `settings.json` fails transiently, ignore oversized keepalive comment lines without dropping the next tile update, and invalidate cached 3D sea-floor tiles on `lod 0` events.
 - Detailed downloads only stop requesting 3D tiles after consecutive misses when no 3D tiles have been used yet, avoiding false stops across unrendered or ocean gaps.
 - Xaero downloads outside ceiling dimensions skip scanning the map view, preventing spurious Nether-inside log messages in the Overworld.
@@ -48,12 +60,69 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - JourneyMap redraws terrain when a BlueMap picture changes, even when it covers the same area as before.
 - A German translation of the setup line, the update notice and the minimap players setting.
 - GitHub builds pin each action to an exact version, and tagged releases are drafted for review.
-
-**Fixed**
-- A Map Sync check of another dimension, or a read of one, can no longer hold up every later check if Xaero's thread never gets to it; a region loaded only to be checked is let go if the check gives up; and a job queued just after rejoining is no longer dropped unanswered.
-- A failed read of your map is told to Map Sync as a failure, not as "no chunks there".
-- Fills from friends that Map Sync sums up itself are in the undo history again.
-- "Cover map before" dates are read safely while Map Sync reads your map off the game thread.
+- The mod's icon shows in Mod Menu again: it was 254 by 256 pixels, and Mod Menu only takes a square icon.
+- JourneyMap's biome highlight no longer flickers zoomed out over a big world: the regions on screen are kept, where before reading the ones around them pushed them out to be read again.
+- Guessed biomes no longer all vanish once more than 512 regions were looked at: the ones not on screen are let go of instead, those with no guesses first.
+- Biomes are guessed over the whole map in the background after joining, not only where you zoomed in, and guesses made before show at any zoom.
+- JourneyMap's line under the mouse says "(guessed)" after a guessed biome, as Xaero's map does.
+- JourneyMap's biome highlight tints the whole map zoomed far out: past the 1,024 regions nearest the middle, regions are kept at a cell per 16 blocks, so up to 8,192 more fit. Before, only the nearest were tinted, and the last zoom's leftover tint, drawn over the new one, hid it.
+- JourneyMap's biome highlight is lighter on the game with many regions on screen: their files are looked at a few a tick, new guesses are found in memory, and a square is made again at most every second and a half while its regions come in.
+- Xaero's biome highlight tints guessed biomes zoomed far out too: where Xaero has a region file but has not loaded it, it waited for Xaero's own biomes, which it never loads that far out, and left those regions bare. Regions past the nearest 1,024 get their guesses at a cell per 16 blocks, as on JourneyMap, for the tint and the line under the mouse.
+- JourneyMap's line under the mouse names a guessed biome in regions far from the middle of the map too, where it named none.
+- The sea floor no longer downloads the same 3D tile twice at once, which made Windows refuse one of the two writes (an AccessDeniedException in the log); a file someone is reading just then is tried again a few times. A tile whose water turned to land no longer keeps its old sea floor drawn over the land.
+- Saving the settings kept only the Overworld's, Nether's and End's maps and terrain switches, dropping other mods' dimensions, and restarted the session when a season start set with `now` was left as shown.
+- Setting a server up from the chat starts with Nether terrain off, as the settings screen does. **Ask again** asks about servers turned down on the next join in the same game, not only after a restart.
+- Biome guesses: a restarting BlueMap, which answers "not found" for every tile, no longer passes for an empty map and wipes good guesses for good.
+- Biomes are guessed only where BlueMap has something and your map has nothing. The background guessing after joining skips regions your map has a file for, and those past the world border (BlueMap's drawn border, else the game's); zoomed out, Xaero's regions are guessed only if its own map of them has gaps. A guess is made once, and again only where BlueMap had nothing when it was made: building changes BlueMap's picture, not the biomes.
+- Land BlueMap renders while you play is guessed as soon as BlueMap is done with it, far off screen too, rather than on your next join: the mod keeps an index of the tiles BlueMap has, grown from its live updates and from the tile pictures it fetches (zoomed in or out, live updates or not), and guesses under a tile new to it, or at the edge of BlueMap's map, once BlueMap has stopped saving it for a minute. Rebuilt land changes nothing, and nothing is kept for empty land, so a world with no border costs no more.
+- A region you have explored only partly, guessed while BlueMap had nothing over the rest, is guessed again as soon as BlueMap's picture of that part reaches the map, rather than on your next join.
+- Before a download from BlueMap writes anything into Xaero's map or JourneyMap, it works out how much it may take on the drive, from what downloaded regions take (measured after each download on your own computer; your explored land holds more and is not counted, but its copy made before writing is). A large area picked or typed in counts only the regions BlueMap has anything in, and one typed as the whole world finds the world rather than saying BlueMap has nothing there. It asks in chat first, with that size and the room left, when the map has no world border, when BlueMap's map goes on further than it looked, when it is over 1 GB, or when it would leave the drive close to full. It does not start when it would leave the drive nearly full, and it stops if the drive fills up while it writes. Filling Bobby, Voxy or Distant Horizons from BlueMap now checks the drive's room too.
+- The settings' **Stop download** button stops only a download from BlueMap; while a clear, an import, a restore or a whole-map copy holds the map it says so instead. A server address given to two server entries is pointed out, as only the first is ever used. A save that cannot write the settings file says so in chat.
+- A tile that BlueMap updates live no longer blinks on Xaero's maps: the old picture stays until the new one is ready to draw.
+- Live updates download a tile again at most once in 10 seconds, and start at most 8 downloads a second, so a busy area doesn't send a stream of requests to the server.
+- Detailed downloads that hit 3 failures in a row use Standard for 30 seconds, then try again (waiting longer each time, up to 5 minutes), rather than staying on Standard for the rest of the download.
+- Detailed downloads count only water as water again: a modded block with "water" in its name (such as a water wheel) is land.
+- Find it only looks for `map.` and `bluemap.` beside the server's own name when that name starts the way owners name a server on their own domain: `play.`, `mc.`, `minecraft.`, `join.`, `smp.`, `java.`, `hub.`, `lobby.` or `survival.` (a number after it, such as `mc2.`, is fine in a name you type). A server on a host's address (`myserver.somehost.net`, `srv1.somehost.net`) no longer has the host's own website asked.
+- Find it checks the BlueMap it found against that map's own player list: if it lists players but not you (on shared hosting, the port next door may be another customer's server), it says so and asks you to check it in your browser before linking. Not checked while you are invisible, spectating or sneaking, when BlueMap may leave you off its list anyway.
+- JourneyMap's line under the mouse on another dimension's map reads the biomes as the last tick left them, not while the map is changing them, which could blank it for a moment.
+- The update notice isn't shown if Tell me about updates was turned off after the game started, or if the new version has no jar for your Minecraft version.
+- A region's copy made before a download or clear writes into it goes in whole or not at all, so a copy cut short (the game killed, the drive full) is never kept as the original.
+- Far terrain fill: a 3D tile BlueMap failed to give is asked for again by the next piece, rather than leaving the same hole in every piece that uses it.
+- JourneyMap: a region it holds open and will not take BlueMap's picture for is listed as kept open, rather than left out without a word.
+- Biome guesses of land BlueMap renders while you play fetch each tile once, not once per region under it, and stop after 5 failed tries rather than trying every minute all session.
+- The sea floor no longer downloads a 3D tile a second time when asked for just as the first download ends. A sea floor turned off and on again draws no old floor where BlueMap changed meanwhile.
+- Downloads, clears and added terrain files end the same way on Xaero's map and JourneyMap: one line in chat with the time taken, the chunks changed (new and updated, or cleared) and the regions they are in, the regions skipped, and **[Undo]** when anything was changed (one that changed nothing offers none, and leaves what you could redo alone; one that only skipped regions no longer says your map already matches). The same line stays on the map's status line for 20 seconds, or a minute if it failed. The jobs have the same names on both maps (Download from BlueMap, Adding X's map, Clearing ...), and how far they have got shows above the hotbar at the same moments, also while finding the regions or waiting for your answer; a pause is said there once, not every 2 seconds.
+- JourneyMap: a region whose copy or file cannot be written is listed as skipped with the reason, as on Xaero's map, rather than left out without a word. An error while writing stops the job instead of the game, once the regions being written are done. Stopping an edit stops it after the region it is on, as on Xaero's map, rather than after the few lined up behind it. BlueMap having nothing in the area picked is said before anything starts.
+- Xaero's map: a region of a terrain file that cannot be read is listed as skipped with the reason, as on JourneyMap, rather than counted in a note.
+- On both maps, Download and Clear wait while a restore, a whole-map copy or another job holds the map: greyed out with the reason on Xaero's map, left out of JourneyMap's menu, and the settings' Download button and `/mapexposer season set` say what holds it.
+- JourneyMap: **Clear past border…** is offered, and `/mapexposer clear border` works, on a server without BlueMap too, as on Xaero's map (the game's world border, or one given by hand).
+- Clearing asks the same question on Xaero's map and JourneyMap.
+- JourneyMap: saving a terrain file says how far it has got above the hotbar and on the map's line, and its result stays on the map's line for a while, as on Xaero's map.
+- **Stop saving** says one line, the same on both maps and from `/mapexposer terrain cancel`: the file is dropped at once, with nothing more said later.
+- `/mapexposer backup`, `restore`, `undo` and `redo` refused while the map is busy say what holds it (a job, a restore or a copy), in the same words on both maps.
+- `/mapexposer backup` reads the same on both maps: "Copying 40 regions of the Overworld…" as it starts, then "Copied 40 regions of the Overworld as …".
+- JourneyMap: Download BlueMap… and Clear … from the right-click menu of another dimension's map work on that dimension, as on Xaero's map. The download went into your own dimension, and the clear's button always refused, as the map goes back to your dimension when it closes for chat.
+- JourneyMap: a shared waypoint sent without a height goes in at sea level, as JourneyMap's other waypoints with no known height do, rather than at whatever height the sender's map had stored.
+- Why nothing of BlueMap is drawn (in `/mapexposer` and the settings) is worded the same on Xaero's map and JourneyMap. JourneyMap no longer tells you to switch to the cave map while it is still checking whether a Nether map shows the roof or the inside.
+- The note that caves hide BlueMap's terrain no longer shows on Xaero's map in a dimension BlueMap does not map, as on JourneyMap.
+- JourneyMap: an error drawing BlueMap's terrain or the biome tint is told once in chat and listed in `/mapexposer`, as on Xaero's map, and turns off BlueMap's pictures on JourneyMap's maps until you rejoin; with Xaero's map installed too, Xaero's keep theirs.
+- The map's right-click menu, and a marker's or player's, are the same on both maps: Highlight <biome> and Clear biome highlights are on Xaero's menu too, the line at the top of Xaero's map lists the biomes highlighted, and `/mapexposer biome` works on both.
+- Share waypoints… opens the picker on both maps, even with no waypoints where you are (it goes on to the other dimensions), and is greyed out on Xaero's map, left out on JourneyMap's, while a share is sending.
+- Lock on works on Xaero's map without a BlueMap server, for Sky's Map Sync's players, as on JourneyMap.
+- Save as waypoint and Set temporary waypoint on a marker save into the marker's own dimension from anywhere, on both maps; Xaero's no longer asks you to go there first.
+- Go to from the player list on JourneyMap zooms in and outlines the player's head in a moving rainbow, as on Xaero's map.
+- The map bar on JourneyMap lists the biomes your game version does not know, as on Xaero's map.
+- Xaero's map: an error drawing the biome tint is told once in chat and listed in `/mapexposer`, as on JourneyMap, and turns off only the map it happened on until you rejoin, instead of quietly clearing your picked biomes.
+- A tile cache Clear that could not delete everything keeps its reason on the settings line instead of having it replaced by the size, and the line of highlighted biomes at the top of the map is cut to fit ("and 3 more") rather than running off the screen.
+- Biomes are guessed in the overworld while your map is in cave mode too; they waited until you left cave mode.
+- A map in a server's setup that its BlueMap does not have (such as an End map BlueMap never drew) is left out and named, rather than stopping every map from being prepared.
+- Biomes on screen are guessed several times faster over the internet: the BlueMap tiles a region needs are loaded at once, not one after another.
+- The sea floor gives up on a 3D tile too big to download for the rest of the session, and says so once, rather than downloading it again every two minutes.
+- Far terrain fill: the size it shows counts only the 3D tiles over land BlueMap has drawn, priced from tiles spread over the whole area rather than the big ones by your builds (a 4,000-block fill once said 242 GB). BlueMap's 3D tiles are no longer kept on disk for a week: a few thousand blocks of them come to several GB, more than Bobby, Voxy or Distant Horizons keep of the same land. The old week's tiles are deleted when you join. A fill stops by itself if the drive fills.
+- A biome a download guessed is now marked "(guessed)" on both maps, Xaero's and JourneyMap's, until you go there yourself, also where it put in Plains, Ocean or the like for want of a guess. It was written into the map like a biome you had seen and named as one. Areas downloaded before this version stay unmarked. A download's biomes are still passed on by Map Sync and shared map files as they are; a shared map file's biomes take the mark off where it writes. The terrain fill's chunks in Bobby are marked too (their biomes are guessed the same way), and a chunk Bobby shows from its store no longer counts as you having been there. The fill no longer writes into Bobby where you have been, so your map keeps the biomes you saw; Bobby fills in those chunks the next time you go there.
+- BlueMap's 3D tiles and texture list are asked for gzipped, as BlueMap keeps them: a server or proxy that unpacked them sent about ten times the bytes, for the sea floor, Detailed downloads and far terrain fill.
+- Far terrain fill: if BlueMap stops answering part way (a restart, a dropped connection), the fill waits up to a minute for it, then carries on; if it does not come back, the fill stops and says to run it again (a fill skips what is already filled). Tiles that could not be read say to run the fill again too.
+- Far terrain fill: if BlueMap cannot be reached when you check, the button says so and asks again next time, rather than saying the map has no 3D terrain until you rejoin.
 
 ## 1.10.0
 

@@ -1,9 +1,11 @@
 {
+  "minVersion": "0.8",
   "required": false,
   "plugin": "com.skystormer.skysmapexposer.plugin.MapMixinPlugin",
   "package": "com.skystormer.skysmapexposer.mixin.minimap",
   "compatibilityLevel": "JAVA_${java_version}",
   "client": [
+    "MinimapElementWrapperMixin",
     "PlayerTrackerRendererMixin",
     "RadarRendererMixin",
     "SupportXaeroWorldmapMixin"

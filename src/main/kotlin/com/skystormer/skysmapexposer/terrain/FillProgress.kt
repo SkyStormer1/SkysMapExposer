@@ -10,6 +10,9 @@ import com.skystormer.skysmapexposer.Ui
  */
 class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
 
+    /** Every mod the fill started with, dropped or not: each is told when the fill ends ([FillTarget.finished]). */
+    val all: List<FillTarget> = targets.toList()
+
     /** The mods still being filled. */
     val active: MutableList<FillTarget> = targets.toMutableList()
 

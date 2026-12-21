@@ -8,7 +8,6 @@ import journeymap.client.ui.fullscreen.Fullscreen
 import journeymap.client.ui.theme.Theme
 import journeymap.client.ui.theme.ThemeButton
 import journeymap.client.ui.theme.ThemeToolbar
-import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.Button
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -29,7 +28,7 @@ internal object JourneyMapToolbar {
     private val OVERWORLD = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_overworld.png")
     private val NETHER = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_nether.png")
     private val END = Identifier.fromNamespaceAndPath("skysmapexposer", "textures/gui/jm_end.png")
-    private val TIP get() = Ui.text("skysmapexposer.jm.shows_next_overworld_nether")
+    private val TIP get() = Ui.text("skysmapexposer.menu.shows_next_overworld_nether")
 
     /** Whether the button goes at the end of the top row; if not, JourneyMap's side column takes it. */
     val inTopRow: Boolean get() = MapExposerClient.injected("journeymap.client.ui.fullscreen.Fullscreen", "dimensionButton")
@@ -40,9 +39,6 @@ internal object JourneyMapToolbar {
         Level.END -> END
         else -> OVERWORLD
     }
-
-    /** The dimension the full-screen map shows: the one picked with the button, else yours. */
-    private fun shown(): ResourceKey<Level>? = JourneyMapDimension.chosen ?: Minecraft.getInstance().level?.dimension()
 
     /** At the end of JourneyMap's button setup: the button added to the end of [options], its top row's last toolbar. */
     @JvmStatic
@@ -58,7 +54,7 @@ internal object JourneyMapToolbar {
             }
         }
         try {
-            val made = DimensionButton(ThemeLoader.getCurrentTheme(), iconFor(shown())) { JourneyMapDimension.showNext(map) }
+            val made = DimensionButton(ThemeLoader.getCurrentTheme(), iconFor(JourneyMapDimension.shown())) { JourneyMapDimension.showNext(map) }
             made.setTooltip(TIP)
             options.add(made)
             map.addButtonWidget(made)
@@ -70,12 +66,12 @@ internal object JourneyMapToolbar {
 
     /** Each frame of the full-screen map: the picture follows the dimension shown. */
     fun refresh() {
-        button.get()?.picture(iconFor(shown()))
+        button.get()?.picture(iconFor(JourneyMapDimension.shown()))
     }
 
     /** JourneyMap's own themed button, with a picture that can change. */
     private class DimensionButton(theme: Theme, icon: Identifier, press: () -> Unit) :
-        ThemeButton(theme, Ui.text("skysmapexposer.jm.dimension"), icon, Button.OnPress { press() }) {
+        ThemeButton(theme, Ui.text("skysmapexposer.menu.dimension"), icon, Button.OnPress { press() }) {
 
         fun picture(next: Identifier) {
             if (icon == next) return
