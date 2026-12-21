@@ -321,7 +321,8 @@ object OverlayBiomes {
         val farLeft = farAsked.filter { (x, z) -> file(folder, x, z).let { !far.containsKey(it) && kept[it]?.grid == null } }.map { (x, z) -> packXZ(x, z) }.toList()
         val nothing = left.isEmpty() && farLeft.isEmpty()
         wanted.set(if (nothing) null else Wanted(sourceOf(session, dimensionId, mapId, layout.tileSize), left, farLeft))
-        if (!nothing) start()
+        // A sweep paused outside a world ([sweepOne]) goes on too.
+        if (!nothing || sweeping != null) start()
     }
 
     /** Reads far region [path]'s guesses coarse, unless they are in memory already. This object's thread only. */
@@ -737,8 +738,8 @@ object OverlayBiomes {
             wakeLater()
         }
         if (madeOnScreen > 0) Log.info("Guessed the biomes of {} regions on screen for the overlay in {} ms", madeOnScreen, (System.nanoTime() - started) / 1_000_000)
-        // Asked for more just as this stopped: go on.
-        if (wanted.get() != null || sweeping != null) start()
+        // Asked for more just as this stopped: go on. A sweep paused outside a world waits for [want].
+        if (wanted.get() != null || sweeping != null && BiomeGrids.inThisGame() != null) start()
     }
 
     /** Reads the regions on screen, then guesses one that needs it. False once none is left to guess. */
@@ -799,11 +800,14 @@ object OverlayBiomes {
     private var sweepFailures = 0
     private var sweepMade = 0
 
-    /** Guesses the next region of the map being swept that needs it. False once there is none, or the sweep stopped. */
+    /** Guesses the next region of the map being swept that needs it. False once there is none, or the sweep stopped or paused. */
     private fun sweepOne(): Boolean {
         val job = sweeping ?: return false
         // Guessing turned off meanwhile: the sweep stops, and starts again on the next join if it is on.
         if (!guesses(job.source.dimensionId)) return false.also { if (sweeping === job) sweeping = null }
+        // Outside a world (between servers on a network) nothing can be guessed: the sweep pauses, kept
+        // and with nothing counted as failed, and goes on at the next [want] once there is a world.
+        if (BiomeGrids.inThisGame() == null) return false
         if (sweptOf !== job) {
             sweptOf = job
             swept = 0
