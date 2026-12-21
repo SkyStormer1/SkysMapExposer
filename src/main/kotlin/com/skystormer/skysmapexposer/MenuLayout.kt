@@ -194,8 +194,7 @@ object MenuLayout {
             for (map in listOf(XAERO, JOURNEYMAP)) {
                 try {
                     val o = root.getAsJsonObject(map) ?: continue
-                    val header = o.getAsJsonObject("header")?.entrySet()?.associate { it.key to it.value.asBoolean }.orEmpty()
-                    layouts[map] = Layout(header, entries(o.getAsJsonArray("menu")) { skipped++ }, entries(o.getAsJsonArray("more")) { skipped++ })
+                    layouts[map] = Layout(header(o.getAsJsonObject("header")) { skipped++ }, entries(o.getAsJsonArray("menu")) { skipped++ }, entries(o.getAsJsonArray("more")) { skipped++ })
                 } catch (e: Exception) {
                     Log.warn("Could not read your right-click menu layout for {} ({}); using the default one", map, e.toString())
                     layouts.remove(map)
@@ -230,6 +229,23 @@ object MenuLayout {
             return
         }
         save()
+    }
+
+    /**
+     * The top lines of [header], each read on its own: a value that is not true or false is left out
+     * and [skipped] told. Not Gson's asBoolean, which reads a typed `"yes"` as false without a word.
+     */
+    private fun header(header: JsonObject?, skipped: () -> Unit): Map<String, Boolean> {
+        val lines = LinkedHashMap<String, Boolean>()
+        header?.entrySet()?.forEach { (id, value) ->
+            if (value.isJsonPrimitive && value.asJsonPrimitive.isBoolean) {
+                lines[id] = value.asBoolean
+            } else {
+                Log.warn("Left out a top line of your right-click menu layout it could not read: {} = {}", id, value)
+                skipped()
+            }
+        }
+        return lines
     }
 
     /** The entries of [array], each read on its own: one that cannot be is left out, and [skipped] told. */
