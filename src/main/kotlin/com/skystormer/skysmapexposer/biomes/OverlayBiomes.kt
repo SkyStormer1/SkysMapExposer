@@ -108,11 +108,11 @@ object OverlayBiomes {
     /** Set when a tile changes: [source] is let go of before the next guess. */
     @Volatile private var tilesChanged = false
 
-    /** Whether each tile [source] loaded had a picture (false where BlueMap had nothing); worker thread only. */
-    private val loadedPictures = HashMap<Long, Boolean>()
-
-    /** The finest tiles the held guessing tiles ([source]) have as empty: one arriving lets them go ([pictureArrived]). Any thread. */
-    private val heldEmpty: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+    /**
+     * Whether each tile [source] loaded had a picture: false where BlueMap had nothing, so one of those
+     * arriving lets the held tiles go ([pictureArrived]). Written on the worker thread, read on any.
+     */
+    private val loadedPictures = ConcurrentHashMap<Long, Boolean>()
 
     /** Bumped whenever a region's guesses arrive, so pictures made without them are made again. */
     @Volatile var version = 0
@@ -522,7 +522,7 @@ object OverlayBiomes {
         // And the tiles held for guessing let go of if they hold this one as empty (a hole the tile
         // cache never had on disk, so [tileChanged] is not called): a guess made again from them
         // would take the hole for land and never be made again. Any other arriving tile leaves them be.
-        if (key.lod == 1 && this.source?.first == folder && packXZ(key.x, key.z) in heldEmpty) tilesChanged = true
+        if (key.lod == 1 && loadedPictures[packXZ(key.x, key.z)] == false) tilesChanged = true
         val index = discovered[folder] ?: return
         if (key.lod == 1) {
             rendered(session, key)
@@ -729,7 +729,6 @@ object OverlayBiomes {
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
             source = null
             loadedPictures.clear()
-            heldEmpty.clear()
             running.set(false)
         }
         // A wake that came while this was stopping found it still running: tiles waiting get one of their own.
@@ -873,18 +872,16 @@ object OverlayBiomes {
             if (tilesChanged) {
                 tilesChanged = false
                 source = null
-                heldEmpty.clear()
+                loadedPictures.clear()
             }
             val tiles = source?.takeIf { it.first == job.folder }?.second
                 ?: LowresSource(job.tileSize, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz ->
                     val bytes = job.tiles.finestPicture(job.mapId, tx, tz, revalidate = revalidate == packXZ(tx, tz))
                     loadedPictures[packXZ(tx, tz)] = bytes != null
-                    if (bytes == null) heldEmpty.add(packXZ(tx, tz))
                     bytes?.let { BlueMapPicture.decode(tx, tz, job.tileSize, it) }
                 }.also {
                     source = job.folder to it
                     loadedPictures.clear()
-                    heldEmpty.clear()
                 }
             val guess = guide.guess(tiles, regionX, regionZ, inThisGame)
             val grid = BiomeGrids.merged(null, overKept = true, BiomeGrids.keysOf(guess)) ?: BiomeGrids.EMPTY
@@ -918,6 +915,7 @@ object OverlayBiomes {
             // BlueMap out of reach, most likely: asked again a while later.
             failedAt[path] = System.currentTimeMillis()
             source = null
+            loadedPictures.clear()
             Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
