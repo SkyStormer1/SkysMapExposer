@@ -106,6 +106,8 @@ object ChatShare {
     private var lastOwnCommand = -WHISPER_ANSWER_TICKS * 2
     /** Whether the last message out was a share's (not a ping's or note's), to word what [watch] says. */
     private var lastWasShare = false
+    /** Set once [blocked] has spoken, so a second matching line before the next message says nothing. */
+    private var watchEnded = false
     /** True while this sends a command itself, so [lastOwnCommand] only counts the player's. */
     private var sendingCommand = false
     /** The world's clock at the last message, which follows the server's ticks. */
@@ -196,7 +198,7 @@ object ChatShare {
      */
     private fun watch(text: String) {
         val queued = outgoing != null || pings.isNotEmpty() || notes.isNotEmpty() || plain.isNotEmpty()
-        if (!queued && ticks - lastSent > WHISPER_ANSWER_TICKS) return
+        if (!queued && (watchEnded || ticks - lastSent > WHISPER_ANSWER_TICKS)) return
         if (MARKER in text || Ui.saying) return
         val theirTypo = ticks - lastOwnCommand <= WHISPER_ANSWER_TICKS
         val sharing = sending || lastWasShare
@@ -212,8 +214,13 @@ object ChatShare {
         }
     }
 
-    /** Nothing can be sent here (muted, no `/msg`): everything queued is dropped, and [message] said. */
+    /**
+     * Nothing can be sent here (muted, no `/msg`): everything queued is dropped, and [message] said,
+     * once: the watch ends with it, or a second "you are muted" (the player chatting, or a plugin that
+     * says it twice) would say it again.
+     */
     private fun blocked(message: String) {
+        watchEnded = true
         pings.clear()
         notes.clear()
         plain.clear()
@@ -276,6 +283,7 @@ object ChatShare {
     /** A message just went out: the next waits its turn ([mayTalk]). */
     private fun talked() {
         lastSent = ticks
+        watchEnded = false
         lastSentTime = Minecraft.getInstance().level?.gameTime ?: 0L
     }
 
