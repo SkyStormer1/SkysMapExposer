@@ -456,6 +456,9 @@ object SettingsScreen {
         private var prepareSaid = ""
         private var cacheLine = Ui.text("skysmapexposer.settings.tile_cache_counting")
 
+        /** Bumped by Clear: a size count started before it is out of date and must not overwrite what came after. */
+        private var clears = 0
+
         private fun tilesTab() {
             val tab = category("skysmapexposer.settings.tiles")
             val prepare = toggle("skysmapexposer.settings.prepare_map", "skysmapexposer.settings.after_you_join_download", "prepareMap")
@@ -511,6 +514,7 @@ object SettingsScreen {
                 ButtonsEntry(
                     Component.translatable("skysmapexposer.settings.tile_cache"),
                     RowButton({ Ui.text("skysmapexposer.settings.clear") }, { Ui.text("skysmapexposer.settings.deletes_bluemaps_tiles_kept") }, { Session.current != null }) {
+                        clears++
                         cacheLine = Ui.text("skysmapexposer.settings.clearing_tile_cache")
                         Session.current?.clearTiles { said, cleared ->
                             cacheLine = said
@@ -537,6 +541,7 @@ object SettingsScreen {
 
         /** Counts the tile cache on another thread, so a big cache does not freeze the screen. */
         private fun countCache() {
+            val asked = clears
             val session = Session.current
             val root = minecraft.gameDirectory.toPath().resolve("skysmapexposer")
             background("SkysMapExposer cache size") {
@@ -547,7 +552,7 @@ object SettingsScreen {
                 } catch (e: Exception) {
                     Ui.text("skysmapexposer.settings.tile_cache_could_not", e.message ?: e.javaClass.simpleName)
                 }
-                minecraft.execute { cacheLine = line }
+                minecraft.execute { if (asked == clears) cacheLine = line }
             }
         }
 
