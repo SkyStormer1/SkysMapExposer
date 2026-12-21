@@ -138,10 +138,15 @@ object SafeFiles {
 
     fun writeString(path: Path, text: String) = write(path, text.toByteArray(Charsets.UTF_8))
 
-    /** Deletes [folder] and everything in it; nothing if it is not there. Blocking. */
-    fun deleteTree(folder: Path) {
+    /**
+     * Deletes [folder] and everything in it; nothing if it is not there. Blocking. With [skipFailures]
+     * a file that will not go is left and the rest still deleted, rather than stopping there.
+     */
+    fun deleteTree(folder: Path, skipFailures: Boolean = false) {
         if (Files.notExists(folder)) return
-        Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+        Files.walk(folder).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { if (skipFailures) runCatching { Files.deleteIfExists(it) } else Files.deleteIfExists(it) }
+        }
     }
 
     /** [properties] as a properties file, with [comment] at the top if there is one. */

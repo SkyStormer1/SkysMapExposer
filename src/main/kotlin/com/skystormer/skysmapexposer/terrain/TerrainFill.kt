@@ -55,7 +55,7 @@ internal class SharedTiles<T>(keep: Int) {
  * however big the area, and it waits whenever one of the mods falls behind. Downloaded tiles are
  * held in memory only while their pieces are rebuilt, and a tile a later piece needs as well (the
  * next ring out shares its edge) waits in a folder of its own until that piece has read it: nothing
- * is kept once the fill ends. A few thousand blocks of them come to tens of GB, far more than the
+ * is kept once the fill ends. A few thousand blocks of them come to several GB, more than the
  * mods keep of the same land.
  *
  * None of it runs on the client thread. The next few pieces ([AHEAD]) are downloaded ([DOWNLOADERS]
@@ -165,13 +165,13 @@ object TerrainFill {
      * has, with the middle size of the tiles found around you, the price used when no tile over the
      * square can be had ([spreadSize]).
      */
-    private class Checked(val problem: String?, val typicalBytes: Long)
+    private class Checked(val problem: String?, val typicalBytes: Long, val keep: Boolean = true)
 
     /**
      * Answers of [check] per map, for the session they were found in; asked again next session.
      * Read on the check's own thread too, so it is one that any thread may read.
      */
-    private val checked = java.util.concurrent.ConcurrentHashMap<String, Checked>()
+    private val checked = ConcurrentHashMap<String, Checked>()
     private var checkedFor: Session? = null
 
     private fun checkedHere(session: Session): MutableMap<String, Checked> {
@@ -215,7 +215,8 @@ object TerrainFill {
             val answer = known[map] ?: findTiles(session, map, x, z)
             val estimate = if (answer.problem != null) null else estimate(session, map, x, z, blocks, answer.typicalBytes, chosen)
             minecraft.execute {
-                if (checkedFor === session) known[map] = answer
+                // Only what BlueMap said: BlueMap out of reach is asked again on the next check.
+                if (checkedFor === session && answer.keep) known[map] = answer
                 done(answer.problem, estimate)
             }
         }
@@ -241,8 +242,9 @@ object TerrainFill {
             // make every tile of the fill look that big.
             if (sizes.isEmpty()) noTerrain else Checked(null, sizes.sorted()[sizes.size / 2].toLong())
         } catch (e: Exception) {
-            Log.info("Terrain fill: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
-            noTerrain
+            // Out of reach, most likely: said, but not kept, so the next check asks again.
+            Log.info("Terrain fill: could not ask BlueMap about map '{}': {}", map, e.toString())
+            Checked(Ui.text("skysmapexposer.fill.could_not_ask", map, e.message ?: e.javaClass.simpleName), 0, keep = false)
         }
     }
 
@@ -501,7 +503,7 @@ object TerrainFill {
                 if (job.cancelled) break
                 // The mods write what they are given to this drive, and the tiles waiting for a later piece go there too: stopped before it is full.
                 DownloadCheck.room(job.session.folder).first?.let { free ->
-                    if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.fill.drive_full", SharedTerrain.size(free)))
+                    if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.download.drive_nearly_full", SharedTerrain.size(free)))
                 }
 
                 val done = started(piece)
@@ -582,6 +584,9 @@ object TerrainFill {
                 Log.error("Terrain fill failed", e)
             }
         } finally {
+            // A failure ends it as a stop does (its message is already set): the rebuilding threads
+            // stop waiting on downloads that will never come, and prepare nothing more for the mods.
+            job.cancelled = true
             // Stopped too, so the last batch shows: a target reloads only into the level it was made
             // for ([BobbyTarget.afterBatch]), so leaving the world tells nothing to reload into it.
             job.progress.active.forEach { runCatching { it.afterBatch(last = true) } }
@@ -606,20 +611,18 @@ object TerrainFill {
 
     /**
      * Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder
-     * (up to tens of GB): once as the session starts, on its cache thread ([Session]).
+     * (up to tens of GB, as they were kept unpacked): once as the session starts, on its cache thread ([Session]).
      */
     fun clearOldCache(session: Session) {
-        // First: a fill cut short by the game closing leaves its spare tiles. No fill runs yet as a
-        // session starts, but one may start while the old week's tiles below are deleted.
-        deleteFolder(sparesOf(session))
+        // First: a fill cut short by the game closing leaves its spare tiles. Not while a fill runs (a
+        // session restarted by `reload` or saved settings, with the fill going on): it wipes them itself
+        // as it starts. One may start while the old week's tiles below are deleted.
+        if (!running) deleteFolder(sparesOf(session))
         deleteFolder(session.folder.resolve("hires"))
     }
 
-    /** Deletes [folder] and everything in it, if it is there; a file that will not go is left. */
+    /** Deletes [folder] and everything in it, if it is there; a file that will not go is left, and nothing throws. */
     private fun deleteFolder(folder: Path) {
-        if (!Files.isDirectory(folder)) return
-        runCatching {
-            Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.delete(it) } } }
-        }
+        runCatching { SafeFiles.deleteTree(folder, skipFailures = true) }
     }
 }
