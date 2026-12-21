@@ -88,6 +88,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     // Alongside the tiles loading: neither touches what was written in the last minute ([TileCache]).
     // Not on [io]: walking a big cache takes seconds, and the saves made on leaving must not wait behind it.
     private val tidy: Future<*> = cacheWork.submit(Runnable {
+        com.skystormer.skysmapexposer.terrain.TerrainFill.clearOldCache(this)
         try {
             val size = TileCache.tidy(folder.resolve("tiles"))
             Log.info("Tile cache for {}: {}", server.addresses.first(), size)

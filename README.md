@@ -417,8 +417,8 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
   signs and other block entities are left out. Caves BlueMap leaves out stay solid.
 - **Light on memory and the server.** It works a few chunks at a time, nearest first, so memory use
   stays the same however far you fill, and waits whenever a mod falls behind. BlueMap's 3D tiles
-  are downloaded two at a time, since BlueMap usually runs on the game server, and kept for a week,
-  so filling the same place again needs no downloading.
+  are downloaded three at a time, since BlueMap usually runs on the game server, and not saved: a
+  few thousand blocks of them come to tens of GB, far more than the mods keep of the same land.
 - **Asks first.** Before anything is downloaded it checks that BlueMap has 3D tiles where you are
   (a map the server draws flat only, as many do for the Nether, has none; the button then says so
   and stays greyed out for that map until you rejoin), then shows roughly how many tiles and

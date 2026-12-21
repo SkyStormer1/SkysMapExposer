@@ -162,7 +162,8 @@ object TerrainFill {
 
     /**
      * Whether a BlueMap map has 3D tiles to fill from, as found by [check]: null [problem] when it
-     * has, with the middle size of the tiles found, for the estimate.
+     * has, with the middle size of the tiles found around you, the price used when no tile over the
+     * square can be had ([spreadSize]).
      */
     private class Checked(val problem: String?, val typicalBytes: Long)
 
@@ -314,7 +315,8 @@ object TerrainFill {
                 try {
                     session.blueMap.hiresTile(map, tx, tz)?.let { sizes.add(it.size.toLong()) }
                 } catch (e: Exception) {
-                    // Out of reach a moment, or not readable: the others still tell.
+                    // BlueMap out of reach: priced from what was had, rather than waiting on each of the rest.
+                    return if (sizes.isEmpty()) nearYou else sizes.sorted()[sizes.size / 2]
                 }
             }
         }
@@ -388,8 +390,6 @@ object TerrainFill {
             val textures = ChunkRebuilder.Textures(blueMap.textures(job.map))
             // One rebuilder for each rebuilding thread: each keeps its own working space.
             val rebuilders = ThreadLocal.withInitial { job.rebuilderOf(job.minY, job.height) }
-            // What earlier versions kept of the tiles on disk (up to a week's worth) is not wanted any more.
-            clearOldCache(job.session)
             val progress = job.progress
             // The fill keeps to the dimension it started in, wherever you go; the mods that can no
             // longer take its chunks drop out ([FillProgress.use]).
@@ -505,7 +505,7 @@ object TerrainFill {
                 while (pending.size >= AHEAD) finish(pending.removeFirst())
                 waitWhileBusy()
                 if (job.cancelled) break
-                // Out of room (the guess before starting is only a guess): stopped, not every tile left asked for and lost.
+                // The mods write what they are given to this drive, and the tiles waiting for a later piece go there too: stopped before it is full.
                 DownloadCheck.room(job.session.folder).first?.let { free ->
                     if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.fill.drive_full", SharedTerrain.size(free)))
                 }
@@ -604,8 +604,11 @@ object TerrainFill {
     /** Where a fill keeps the tiles a later piece still needs, while it runs: [session]'s `fill-tiles` folder. */
     private fun sparesOf(session: Session): Path = session.folder.resolve("fill-tiles")
 
-    /** Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder. */
-    private fun clearOldCache(session: Session) = deleteFolder(session.folder.resolve("hires"))
+    /**
+     * Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder
+     * (up to tens of GB): once as the session starts, on its cache thread ([Session]).
+     */
+    fun clearOldCache(session: Session) = deleteFolder(session.folder.resolve("hires"))
 
     /** Deletes [folder] and everything in it, if it is there; a file that will not go is left. */
     private fun deleteFolder(folder: Path) {
