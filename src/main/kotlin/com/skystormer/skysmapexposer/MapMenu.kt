@@ -172,14 +172,15 @@ object MapMenu {
     /**
      * The lines at the top of the full-screen map: how a download, clear, terrain file or the map's
      * preparation is going, else why BlueMap's terrain is not drawn over caves; and the biomes highlighted,
-     * as many as fit in half of [screenWidth] (the middle of the map), so a long list never runs off the
+     * as many as fit in half of [width] (the width the lines are drawn across, in the font's units: the
+     * middle of the map), so a long list never runs off the
      * screen or over the map bar's corner.
      */
-    fun lines(screenWidth: Int): List<String> {
+    fun lines(width: Int): List<String> {
         val font = Minecraft.getInstance().font
         return listOfNotNull(
             RegionJob.status() ?: TerrainSave.status() ?: MapPrep.status() ?: CaveNotice.line(),
-            BiomePicks.highlightedLine { font.width(it) + 8 <= screenWidth / 2 },
+            BiomePicks.highlightedLine { font.width(it) + 8 <= width / 2 },
         ).filter { it.isNotBlank() }
     }
 

@@ -15,7 +15,8 @@ import java.util.concurrent.ExecutorService
  *
  * Tiles come from [load] (BlueMap, or files on disk when training) and the last few are kept, as
  * neighbouring regions share tiles and a block's surroundings reach into the next tile. Safe to use
- * from one thread at a time.
+ * from one thread at a time; [loadAhead] calls [load] from several of its pool's threads at once, so
+ * [load] must be safe for that when it is used.
  */
 class LowresSource(
     private val size: Int,

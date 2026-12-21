@@ -113,6 +113,14 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - Go to from the player list on JourneyMap zooms in and outlines the player's head in a moving rainbow, as on Xaero's map.
 - The map bar on JourneyMap lists the biomes your game version does not know, as on Xaero's map.
 - Xaero's map: an error drawing the biome tint is told once in chat and listed in `/mapexposer`, as on JourneyMap, and turns off only the map it happened on until you rejoin, instead of quietly clearing your picked biomes.
+- A tile cache Clear that could not delete everything keeps its reason on the settings line instead of having it replaced by the size, and the line of highlighted biomes at the top of the map is cut to fit ("and 3 more") rather than running off the screen.
+- Biomes are guessed in the overworld while your map is in cave mode too; they waited until you left cave mode.
+- A map in a server's setup that its BlueMap does not have (such as an End map BlueMap never drew) is left out and named, rather than stopping every map from being prepared.
+- Biomes on screen are guessed several times faster over the internet: the BlueMap tiles a region needs are loaded at once, not one after another.
+- The sea floor gives up on a 3D tile too big to download for the rest of the session, and says so once, rather than downloading it again every two minutes.
+- Far terrain fill: the size it shows counts only the 3D tiles over land BlueMap has drawn, priced from tiles spread over the whole area rather than the big ones by your builds (a 4,000-block fill once said 242 GB). BlueMap's 3D tiles are no longer kept on disk for a week: a few thousand blocks of them come to several GB, more than Bobby, Voxy or Distant Horizons keep of the same land. The old week's tiles are deleted when you join. A fill stops by itself if the drive fills.
+- BlueMap's 3D tiles and texture list are asked for gzipped, as BlueMap keeps them: a server or proxy that unpacked them sent about ten to twenty times the bytes, for the sea floor, Detailed downloads and far terrain fill.
+- Far terrain fill: if BlueMap cannot be reached when you check, the button says so and asks again next time, rather than saying the map has no 3D terrain until you rejoin.
 
 ## 1.10.0
 

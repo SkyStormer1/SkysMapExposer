@@ -69,7 +69,7 @@ object CoarseScan {
         }
     }
 
-    /** A fetch for [scan] and [over] straight from BlueMap: which pixels of coarsest tile (x, z) of map [mapId] have anything. Blocking. */
+    /** A fetch for [scan], [over] and [coverage] straight from BlueMap: which pixels of coarsest tile (x, z) of map [mapId] have anything. Blocking. */
     fun fromBlueMap(blueMap: BlueMap, mapId: String, layout: BlueMap.MapLayout): (Int, Int) -> BitSet? =
         { tx, tz -> blueMap.tile(mapId, layout.lodCount, tx, tz)?.let { TilePixels.presence(it, layout.tileSize) } }
 
