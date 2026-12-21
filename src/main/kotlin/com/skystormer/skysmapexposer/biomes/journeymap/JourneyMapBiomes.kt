@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
@@ -461,6 +462,14 @@ internal object JourneyMapBiomes {
      * as the chunk's already was.
      */
     fun biomeAt(state: UIState?, x: Int, z: Int): OverlayBiomes.Named? {
+        val named = mapBiomeAt(state, x, z) ?: return null
+        // A download's guess, written into the map as if seen ([DownloadedGuesses]): said to be one.
+        if (named.guessed || layerOf(state ?: return named) != null) return named
+        val dimension = JourneyMapDimension.of(state) ?: return named
+        return if (DownloadedGuesses.isGuess(dimension, x, z)) OverlayBiomes.Named(named.biome, guessed = true) else named
+    }
+
+    private fun mapBiomeAt(state: UIState?, x: Int, z: Int): OverlayBiomes.Named? {
         val registries = registries() ?: return null
         if (state == null) return null
         val dimension = JourneyMapDimension.of(state) ?: return null

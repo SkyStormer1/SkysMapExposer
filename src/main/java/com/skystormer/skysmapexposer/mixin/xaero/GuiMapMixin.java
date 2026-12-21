@@ -317,6 +317,26 @@ public abstract class GuiMapMixin implements MapCamera {
     }
 
     /**
+     * Xaero's own biome line, marked "(guessed)" where its biome is one a download of BlueMap wrote
+     * into the map ({@link BiomeHighlight#ownLine}). Its text is Xaero's; only the mark is added.
+     */
+    @ModifyArg(
+            method = "extractRenderState",
+            at = @At(value = "INVOKE", target = "Lxaero/map/graphics/MapRenderHelper;drawCenteredStringWithBackground(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/gui/Font;Ljava/lang/String;IIIFFFF)V", ordinal = 1),
+            index = 2,
+            require = 0
+    )
+    private String skysmapexposer$biomeText(String text) {
+        MapExtras extras = skysmapexposer$extras();
+        if (extras == null || text == null) return text;
+        try {
+            return BiomeHighlight.ownLine(text, extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
+        } catch (Throwable e) {
+            return text;
+        }
+    }
+
+    /**
      * Just before the screen draws its widgets: the other dimension's coordinates for the block under
      * the mouse, one line under Xaero's own, in its style (Xaero puts its lines 10 apart), only while
      * Xaero shows the mouse's coordinates; then a new layer, so the widgets (the panels among them)

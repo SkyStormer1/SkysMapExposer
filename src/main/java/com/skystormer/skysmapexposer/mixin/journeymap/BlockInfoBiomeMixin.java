@@ -38,10 +38,10 @@ public abstract class BlockInfoBiomeMixin {
             if (other != null) return other;
             if (biomeName != null && !biomeName.isEmpty() || type.isUnderground()) {
                 // Named from a guess ({@link SnapshotBiomeMixin}): said to be one.
-                return biomeName == null || type.isUnderground() ? biomeName : JourneyMapImportedBiomes.named(pos, biomeName);
+                return biomeName == null || type.isUnderground() ? biomeName : JourneyMapImportedBiomes.named(type.dimension, pos, biomeName);
             }
             Biome kept = JourneyMapImportedBiomes.biomeFor(type.dimension, pos);
-            return kept != null ? JourneyMapImportedBiomes.named(pos, BiomeHelper.getTranslatedBiomeName(kept)) : biomeName;
+            return kept != null ? JourneyMapImportedBiomes.named(type.dimension, pos, BiomeHelper.getTranslatedBiomeName(kept)) : biomeName;
         } catch (RuntimeException | LinkageError e) {
             // A lookup that fails leaves JourneyMap's answer: no biome.
             return biomeName;

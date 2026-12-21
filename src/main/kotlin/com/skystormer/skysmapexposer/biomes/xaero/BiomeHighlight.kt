@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.biomes.xaero
 
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.overlay.xaero.Backfill
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.packXZ
@@ -211,6 +212,17 @@ object BiomeHighlight {
         val guesses = guessesFor(processor) ?: return null
         // Xaero names no biome here: it has not mapped the block, or not loaded its region, as the tint has it.
         return OverlayBiomes.knownOrGuess(null) { guesses.at(x, z) }?.text
+    }
+
+    /**
+     * For Xaero's world map: [line], Xaero's own biome line for block ([x], [z]), marked "(guessed)"
+     * where its biome is a download's guess written into the map ([DownloadedGuesses]).
+     */
+    @JvmStatic
+    fun ownLine(line: String, x: Int, z: Int): String {
+        val processor = xaero.map.WorldMapSession.getCurrentSession()?.mapProcessor ?: return line
+        val dimension = Backfill.target(processor)?.dimensionId ?: return line
+        return OverlayBiomes.marked(line, DownloadedGuesses.isGuess(dimension, x, z))
     }
 
     /**

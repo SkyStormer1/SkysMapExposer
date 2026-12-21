@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
@@ -153,6 +154,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
         OverlayBiomes.forget()
+        DownloadedGuesses.forget()
         JourneyMapMinimap.forget()
         JourneyMapMenus.forget()
         JourneyMapChunkCache.forget()

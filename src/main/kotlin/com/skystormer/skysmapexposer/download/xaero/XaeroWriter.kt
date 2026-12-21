@@ -342,8 +342,14 @@ object XaeroWriter {
         private val detail: DetailedBlueMap.Region? = null,
     ) : Pixels {
         private val pixel = BlockGuesser.Pixel()
+
+        /** The pixels written with the guessed biome, not your map's own ([DownloadedGuesses]). */
+        val guessed = java.util.BitSet(BlueMapPicture.REGION * BlueMapPicture.REGION)
         override val regionX get() = picture.regionX
         override val regionZ get() = picture.regionZ
+
+        /** The biomes guessed for this region, or null where none were. */
+        val guess get() = picture.guess
 
         override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) = picture.countInChunk(chunkInRegionX, chunkInRegionZ)
 
@@ -375,6 +381,7 @@ object XaeroWriter {
             } else {
                 block.write(pixel.state, height, height, pixel.biome, light, pixel.glowing, false)
             }
+            if (old?.biome == null && picture.guess != null) guessed.set(i)
             return block
         }
     }

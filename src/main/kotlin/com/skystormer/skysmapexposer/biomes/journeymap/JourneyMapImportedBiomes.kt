@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGrids.Grid
@@ -104,12 +105,13 @@ internal object JourneyMapImportedBiomes {
     private val guessedAt = ThreadLocal<BlockPos?>()
 
     /**
-     * For `BlockInfoBiomeMixin`: [name], the biome JourneyMap is about to name at [pos], marked
-     * "(guessed)" where [biomeFor] just gave it from the overlay's guesses, as on Xaero's map.
+     * For `BlockInfoBiomeMixin`: [name], the biome JourneyMap is about to name at [pos] of
+     * [dimension], marked "(guessed)" where [biomeFor] just gave it from the overlay's guesses, or
+     * where it is a download's guess written into the map ([DownloadedGuesses]), as on Xaero's map.
      */
     @JvmStatic
-    fun named(pos: BlockPos, name: String): String {
-        val guessed = guessedAt.get() == pos
+    fun named(dimension: ResourceKey<Level>, pos: BlockPos, name: String): String {
+        val guessed = guessedAt.get() == pos || DownloadedGuesses.isGuess(dimension.identifier().toString(), pos.x, pos.z)
         guessedAt.remove()
         return OverlayBiomes.marked(name, guessed)
     }

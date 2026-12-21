@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
 import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
@@ -191,6 +192,7 @@ object XaeroAdapter : MapAdapter {
         OptionalHook("xaero.map.gui.GuiMap", "resetTopLines", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
         OptionalHook("xaero.map.gui.GuiMap", "coordinatesLine", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
         OptionalHook("xaero.map.gui.GuiMap", "biomeLine", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
+        OptionalHook("xaero.map.gui.GuiMap", "biomeText", "a biome a download guessed will not be marked (guessed) on Xaero's line at the top of the map"),
         OptionalHook("xaero.map.gui.GuiMap", "beforeMenu", "Xaero's right-click menu will be drawn under the map bar's panels"),
         OptionalHook("xaero.map.gui.GuiMap", "menuOpened", "a group of the right-click menu will not open where the menu was"),
         OptionalHook("xaero.lib.client.gui.widget.dropdown.DropDownWidget", "quietPage", "opening a page of the right-click menu will click twice"),
@@ -232,6 +234,7 @@ object XaeroAdapter : MapAdapter {
         MapBackup.leave()
         BiomeHighlight.forget()
         OverlayBiomes.forget()
+        DownloadedGuesses.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {

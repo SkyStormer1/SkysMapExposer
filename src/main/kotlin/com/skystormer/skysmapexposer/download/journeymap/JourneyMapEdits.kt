@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.download.ChunkCount
@@ -190,7 +191,16 @@ internal object JourneyMapEdits {
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
-            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }) { pixels, _ -> merge(pixels, picture, unexploredOnly, old, taken) })
+            // The pixels the download took, whose biome is now its guess: noted so the map says so ([DownloadedGuesses]).
+            val marks = taken ?: java.util.BitSet(picture.size)
+            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }) { pixels, _ ->
+                merge(pixels, picture, unexploredOnly, old, marks).also {
+                    if (guess != null) {
+                        runCatching { DownloadedGuesses.add(job.dimensionId, rx, rz, guess) { px, pz -> marks.get(pz * JourneyMapFiles.REGION + px) } }
+                            .onFailure { e -> Log.warn("Could not note the guessed biomes of region {}, {}: {}", rx, rz, e.toString()) }
+                    }
+                }
+            })
         }
     }
 
@@ -318,6 +328,8 @@ internal object JourneyMapEdits {
                 biomes?.let { folder ->
                     try {
                         JourneyMapImportedBiomes.add(folder, rx, rz, region)
+                        // Real biomes there now: no longer a download's guesses.
+                        DownloadedGuesses.clear(file.dimensionId, rx, rz) { x, z -> region.chunks[(z shr 4) * 32 + (x shr 4)] != null }
                     } catch (e: Exception) {
                         Log.warn("Could not keep the biomes of region {}, {} of {}: {}", rx, rz, file.path.fileName, e.toString())
                     }
