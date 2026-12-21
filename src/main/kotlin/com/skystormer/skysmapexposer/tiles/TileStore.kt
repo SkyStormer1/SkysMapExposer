@@ -574,9 +574,12 @@ class TileStore(
     /**
      * Textures taken out of use, with when: closed for real only after [RETIRE_MS], since a map may
      * still draw this frame with a view of a texture a later piece of work replaced. Closing it at
-     * once can make that tile flash blank.
+     * once can make that tile flash blank. They stay in [heldBytes] until closed, since until then
+     * they still take video memory.
      */
-    private val retired = ArrayDeque<Pair<DynamicTexture, Long>>()
+    private val retired = ArrayDeque<Retired>()
+
+    private class Retired(val texture: DynamicTexture, val bytes: Long, val at: Long)
 
     /**
      * Tiles whose file was lit again ([relight]), with when their textures may be made again: put off
@@ -586,13 +589,14 @@ class TileStore(
 
     /**
      * Drops tiles neither map has drawn for a while, and the least recently drawn ones while their
-     * textures are over [budget] bytes; never one on screen or on its way ([Eviction]). Runs at
-     * most once a second, however often it is called.
+     * textures are over [budget] bytes; never one on screen or on its way ([Eviction]). That runs at
+     * most once a second, however often it is called; replaced textures are closed on every call,
+     * so they are not held longer than [RETIRE_MS] while the map draws.
      */
     fun trim(budget: Long, now: Long = System.currentTimeMillis()) {
+        closeRetired(now)
         if (now - trimmedAt < 1000L) return
         trimmedAt = now
-        closeRetired(now)
         for ((key, due) in repaintDue) {
             if (due <= now && repaintDue.remove(key, due)) tiles[key]?.repainted()
         }
@@ -627,19 +631,22 @@ class TileStore(
 
     private fun close(tile: Tile, factor: Int) {
         val texture = tile.textures.remove(factor) ?: return
-        synchronized(retired) { retired.addLast(texture.image to System.currentTimeMillis()) }
-        account(tile, -textureBytes(tile.tileSize / factor))
+        val bytes = textureBytes(tile.tileSize / factor)
+        // Off the tile now, so eviction stops counting it; off [heldBytes] once really closed.
+        tile.bytes -= bytes
+        synchronized(retired) { retired.addLast(Retired(texture.image, bytes, System.currentTimeMillis())) }
     }
 
     /** Closes the [retired] textures that were taken out of use [RETIRE_MS] before [now]. */
     private fun closeRetired(now: Long) {
         while (true) {
-            val texture = synchronized(retired) {
+            val old = synchronized(retired) {
                 val first = retired.firstOrNull() ?: return
-                if (now != Long.MAX_VALUE && now - first.second < RETIRE_MS) return
-                retired.removeFirst().first
+                if (now != Long.MAX_VALUE && now - first.at < RETIRE_MS) return
+                retired.removeFirst()
             }
-            texture.close()
+            old.texture.close()
+            heldBytes -= old.bytes
         }
     }
 
