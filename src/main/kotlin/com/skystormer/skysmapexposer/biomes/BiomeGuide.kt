@@ -264,6 +264,9 @@ class BiomeGuide private constructor(
         /** Where in a cell to look if its middle has nothing. */
         private val OFFSETS = listOf(0 to 0, -3 to -3, 3 to 3, -3 to 3, 3 to -3)
 
+        /** How far past a region's edge [guess] reads the ground: [BiomeFeatures.FAR] from the farthest of [OFFSETS]. */
+        const val REACH = BiomeFeatures.FAR + 3
+
         private val loaded = ConcurrentHashMap<String, Optional<BiomeGuide>>()
 
         /** Threads for a region's votes: a few, below the game's, so a download never takes the whole computer. */

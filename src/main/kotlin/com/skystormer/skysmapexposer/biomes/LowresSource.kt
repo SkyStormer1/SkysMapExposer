@@ -4,6 +4,9 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.BlockPalette
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 
 /**
  * BlueMap's finest lowres tiles, looked up by block, with each block's colour already in Oklab and
@@ -65,6 +68,31 @@ class LowresSource(
         lastKey = key
         last = found
         return found
+    }
+
+    /**
+     * Loads the tiles over the blocks from ([minX], [minZ]) to ([maxX], [maxZ]) not kept yet, all at
+     * once on [pool], rather than one after another as [sample] reaches them: over the internet each
+     * is a wait, and a region reads up to 9. One that fails here is left for [tile] to load (and
+     * fail) as before.
+     */
+    fun loadAhead(minX: Int, minZ: Int, maxX: Int, maxZ: Int, pool: ExecutorService) {
+        val missing = BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, size).filter { (tx, tz) -> !cache.containsKey(packXZ(tx, tz)) }
+        if (missing.size < 2) return
+        val loading = missing.map { (tx, tz) -> packXZ(tx, tz) to pool.submit(Callable { load(tx, tz) }) }
+        try {
+            for ((key, future) in loading) {
+                val tile = try {
+                    future.get()
+                } catch (e: ExecutionException) {
+                    continue
+                }
+                cache[key] = tile?.let { Lowres(it, hasSea) }
+            }
+        } finally {
+            // Stopped part way (the worker interrupted): the rest are not waited for.
+            for ((_, future) in loading) future.cancel(true)
+        }
     }
 
     override fun sample(x: Int, z: Int, out: FloatArray): Boolean {

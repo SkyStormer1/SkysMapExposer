@@ -102,6 +102,9 @@ object OverlayBiomes {
     private val running = AtomicBoolean()
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer overlay biomes"))
 
+    /** Loads a region's tiles at once for the worker ([LowresSource.loadAhead]); BlueMap's own limit on requests still holds. */
+    private val tileLoaders = Executors.newFixedThreadPool(TILE_LOADERS, daemonThreads("SkysMapExposer overlay biome tiles"))
+
     /** The tiles of the map last guessed from, kept for the next region; worker thread only. */
     private var source: Pair<Path, LowresSource>? = null
 
@@ -110,7 +113,7 @@ object OverlayBiomes {
 
     /**
      * Whether each tile [source] loaded had a picture: false where BlueMap had nothing, so one of those
-     * arriving lets the held tiles go ([pictureArrived]). Written on the worker thread, read on any.
+     * arriving lets the held tiles go ([pictureArrived]). Written by the worker and its [tileLoaders], read on any.
      */
     private val loadedPictures = ConcurrentHashMap<Long, Boolean>()
 
@@ -886,6 +889,13 @@ object OverlayBiomes {
                     source = job.folder to it
                     loadedPictures.clear()
                 }
+            val originX = regionX * BlueMapPicture.REGION
+            val originZ = regionZ * BlueMapPicture.REGION
+            tiles.loadAhead(
+                originX - BiomeGuide.REACH, originZ - BiomeGuide.REACH,
+                originX + BlueMapPicture.REGION - 1 + BiomeGuide.REACH, originZ + BlueMapPicture.REGION - 1 + BiomeGuide.REACH,
+                tileLoaders,
+            )
             val guess = guide.guess(tiles, regionX, regionZ, inThisGame)
             val grid = BiomeGrids.merged(null, overKept = true, BiomeGrids.keysOf(guess)) ?: BiomeGrids.EMPTY
             // Only the tiles the guess had nothing from are noted ([noteFor]): a picture arriving in
@@ -983,6 +993,9 @@ object OverlayBiomes {
     /** The most regions on screen beyond those kept coarse ([far]): 2 KB each. */
     const val MAX_FAR = 8192
     private const val RETRY_MS = 60_000L
+
+    /** BlueMap tiles loaded at once for a region ([tileLoaders]); a region reads up to 9. */
+    private const val TILE_LOADERS = 4
 
     /** Past this many regions found empty ([emptyAt]), those expired are let go of. */
     private const val MAX_EMPTY = 8192
