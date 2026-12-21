@@ -234,7 +234,7 @@ open class RegionJob<T>(
      * download; null otherwise. Set up the same way on every map; stops with the job. Finding thread.
      */
     internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? =
-        if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, session!!, mapId) { cancelled } else null
+        if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, mapId) { cancelled } else null
 
     /**
      * Asks BlueMap what it has of map [mapId]: every finest tile under [area], or, with no area, the

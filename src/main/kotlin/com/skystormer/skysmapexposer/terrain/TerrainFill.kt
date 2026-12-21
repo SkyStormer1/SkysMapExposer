@@ -11,7 +11,6 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.client.Minecraft
@@ -19,7 +18,6 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -49,7 +47,8 @@ internal class SharedTiles<T>(keep: Int) {
  * Works through the area nearest first, a few chunks at a time ([BATCH] × [BATCH]): download that
  * piece's tiles, rebuild its chunks, hand them over, forget them. So memory use stays the same
  * however big the area, and it waits whenever one of the mods falls behind. Downloaded tiles are
- * kept on disk for a week, so filling the same place again costs no downloading.
+ * held in memory only while their pieces are rebuilt, never written to disk: a few thousand blocks
+ * of them come to tens of GB, far more than the mods keep of the same land.
  *
  * None of it runs on the client thread. The next few pieces ([AHEAD]) are downloaded ([DOWNLOADERS]
  * tiles at a time: BlueMap usually runs on the game server itself) and rebuilt ([BUILDERS] threads,
@@ -78,8 +77,8 @@ object TerrainFill {
      */
     private const val DOWNLOADERS = 3
 
-    /** 3D tiles already downloaded that a fill's size guess prices tiles from ([typicalSize]), at least. */
-    private const val MIN_PRICED = 24
+    /** A fill's size guess downloads up to this many by this many 3D tiles spread over its square, to price the rest ([spreadSize]). */
+    private const val SPREAD = 3
 
     /** BlueMap's coarsest tiles a fill's size guess reads at most; past this it counts every 3D tile instead. */
     private const val MAX_ESTIMATE_READS = 48
@@ -104,10 +103,6 @@ object TerrainFill {
      * broken or hostile, and [DOWNLOADERS] of these at once must still fit in a small game's memory.
      */
     private const val MAX_TILE_BYTES = 32 * 1024 * 1024
-    private const val KEEP_TILES_MS = 7L * 24 * 60 * 60 * 1000
-
-    /** How long "BlueMap has no tile here" is believed: a day, so a map the server starts drawing in 3D is picked up soon. */
-    private const val KEEP_MISSING_MS = 24L * 60 * 60 * 1000
 
     /** Rings of 3D tiles around you looked at before saying a map has none. */
     private const val CHECK_RINGS = 2
@@ -224,13 +219,12 @@ object TerrainFill {
         )
         return try {
             val layout = session.blueMap.hiresLayout(map)
-            val cache = cacheOf(session, map)
             val cx = layout.tileX(x)
             val cz = layout.tileZ(z)
             val sizes = ArrayList<Int>()
             for (ring in 0..CHECK_RINGS) {
                 for ((dx, dz) in CoarseScan.ring(ring)) {
-                    cached(cache, cx + dx, cz + dz) { session.blueMap.hiresTile(map, cx + dx, cz + dz) }?.let { sizes.add(it.size) }
+                    session.blueMap.hiresTile(map, cx + dx, cz + dz)?.let { sizes.add(it.size) }
                 }
                 if (sizes.isNotEmpty() && ring >= 1) break
             }
@@ -250,7 +244,6 @@ object TerrainFill {
         } catch (e: Exception) {
             return Estimate(Ui.text("skysmapexposer.fill.fill_blocks_around_you", blocks, warning))
         }
-        val cache = cacheOf(session, map)
         // Only 3D tiles over land BlueMap has drawn, read now for this square off its coarsest tiles
         // (a few downloads, each pixel about 25 blocks): land never rendered and past the border has
         // no 3D tiles to download. If that cannot be read, or would take more than a few dozen
@@ -274,7 +267,6 @@ object TerrainFill {
             null
         }
         var missing = 0
-        val now = System.currentTimeMillis()
         for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
             for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
                 if (drawn != null) {
@@ -286,46 +278,40 @@ object TerrainFill {
                     val near = right >= x - flat && left <= x + flat && bottom >= z - flat && top <= z + flat
                     if (!near && !coverage.any(left, top, right, bottom)) continue
                 }
-                if (!fresh(cache, tx, tz, now)) missing++
+                missing++
             }
         }
-        val size = missing * typicalSize(cache, typicalBytes)
-        val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
-        else Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
-        // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
-        val free = DownloadCheck.room(cache).first
-        // A guess from a few tiles near you, so more than the drive has is said, not refused: tiles
-        // away from builds are often far smaller.
-        val little = when {
-            free != null && DownloadCheck.noRoom(size, free) -> "\n\n" + Ui.text("skysmapexposer.fill.may_not_fit", SharedTerrain.size(free))
-            free != null && DownloadCheck.leavesLittle(size, free) -> "\n\n" + Ui.text("skysmapexposer.fill.leaves_little", SharedTerrain.size(free - size))
-            else -> ""
-        }
-        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning) + little)
+        val size = missing * spreadSize(session, map, layout, minX, minZ, maxX, maxZ, drawn?.second, typicalBytes)
+        val download = Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
+        return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning))
     }
 
     /**
-     * The middle size of the 3D tiles already downloaded for this map, once there are a fair few
-     * ([MIN_PRICED]): tiles from fills and the sea floor all over, not only the few around you, which
-     * near builds are several times the usual. Else [nearYou], the middle of those around you.
+     * The middle size of a few 3D tiles spread over the square ([SPREAD] by [SPREAD] points, those
+     * BlueMap has drawn), downloaded now: the tiles around you alone, near builds, are several times
+     * the usual. [nearYou], the middle of those around you, if none of them could be had.
      */
-    private fun typicalSize(cache: Path, nearYou: Long): Long {
-        val sizes = try {
-            Files.list(cache).use { files -> files.filter { it.fileName.toString().endsWith(".prbm") }.map { Files.size(it) }.toList() }
-        } catch (e: IOException) {
-            return nearYou
+    private fun spreadSize(
+        session: Session, map: String, layout: BlueMap.HiresLayout, minX: Int, minZ: Int, maxX: Int, maxZ: Int,
+        drawn: CoarseScan.Coverage?, nearYou: Long,
+    ): Long {
+        val sizes = ArrayList<Long>()
+        for (i in 0 until SPREAD) {
+            for (j in 0 until SPREAD) {
+                val tx = layout.tileX(minX + ((maxX - minX).toLong() * (2 * i + 1) / (2 * SPREAD)).toInt())
+                val tz = layout.tileZ(minZ + ((maxZ - minZ).toLong() * (2 * j + 1) / (2 * SPREAD)).toInt())
+                val left = layout.blockX(tx)
+                val top = layout.blockZ(tz)
+                if (drawn != null && !drawn.any(left, top, left + layout.tileSize - 1, top + layout.tileSize - 1)) continue
+                try {
+                    session.blueMap.hiresTile(map, tx, tz)?.let { sizes.add(it.size.toLong()) }
+                } catch (e: Exception) {
+                    // Out of reach a moment, or not readable: the others still tell.
+                }
+            }
         }
-        return if (sizes.size < MIN_PRICED) nearYou else sizes.sorted()[sizes.size / 2]
+        return if (sizes.isEmpty()) nearYou else sizes.sorted()[sizes.size / 2]
     }
-
-    private fun cacheOf(session: Session, map: String): Path = session.folder.resolve("hires").resolve(SafeFiles.name(map))
-
-    /** A recently fetched model can also serve a map download, which normally wants current terrain. */
-    internal fun recentModel(session: Session, map: String, x: Int, z: Int): ByteArray? = runCatching {
-        val file = cacheOf(session, map).resolve("${x}_$z.prbm")
-        if (!recent(file, 10 * 60 * 1000L, System.currentTimeMillis())) return null
-        Files.newInputStream(file).use { input -> input.readNBytes(MAX_TILE_BYTES + 1).takeIf { it.size <= MAX_TILE_BYTES } }
-    }.getOrNull()
 
     /**
      * Why a fill cannot start now (none of the mods chosen is installed or active here, no BlueMap
@@ -394,8 +380,8 @@ object TerrainFill {
             val textures = ChunkRebuilder.Textures(blueMap.textures(job.map))
             // One rebuilder for each rebuilding thread: each keeps its own working space.
             val rebuilders = ThreadLocal.withInitial { job.rebuilderOf(job.minY, job.height) }
-            val cache = cacheOf(job.session, job.map)
-            prune(cache)
+            // What earlier versions kept of the tiles on disk (up to a week's worth) is not wanted any more.
+            clearOldCache(job.session)
             val progress = job.progress
             // The fill keeps to the dimension it started in, wherever you go; the mods that can no
             // longer take its chunks drop out ([FillProgress.use]).
@@ -415,7 +401,7 @@ object TerrainFill {
             val tiles = SharedTiles<ChunkRebuilder.Tile?>(KEPT_TILES)
             fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.get(packXZ(tx, tz)) {
                 CompletableFuture.supplyAsync({
-                    val bytes = cached(cache, tx, tz) { blueMap.hiresTile(job.map, tx, tz) } ?: return@supplyAsync null
+                    val bytes = blueMap.hiresTile(job.map, tx, tz) ?: return@supplyAsync null
                     val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
                     ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
                 }, downloads)
@@ -476,7 +462,7 @@ object TerrainFill {
                 waitWhileBusy()
                 if (job.cancelled) break
                 // Out of room (the guess before starting is only a guess): stopped, not every tile left asked for and lost.
-                DownloadCheck.room(cache).first?.let { free ->
+                DownloadCheck.room(job.session.folder).first?.let { free ->
                     if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.fill.drive_full", SharedTerrain.size(free)))
                 }
 
@@ -568,48 +554,12 @@ object TerrainFill {
     private fun summary(job: Job): String =
         job.sent.entries.joinToString(", ") { Ui.plural("skysmapexposer.fill.chunks_to", it.value, it.key) }
 
-    /** Deletes cached tiles older than a week, so the cache doesn't grow for ever. */
-    private fun prune(folder: Path) {
+    /** Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder. */
+    private fun clearOldCache(session: Session) {
+        val folder = session.folder.resolve("hires")
         if (!Files.isDirectory(folder)) return
-        val cutoff = System.currentTimeMillis() - KEEP_TILES_MS
-        Files.list(folder).use { files ->
-            files.filter { Files.isRegularFile(it) && Files.getLastModifiedTime(it).toMillis() < cutoff }
-                .forEach { runCatching { Files.delete(it) } }
+        runCatching {
+            Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.delete(it) } } }
         }
-    }
-
-    /** Whether tile ([tx], [tz]) is on disk, or known to be missing, recently enough not to be asked for again. */
-    private fun fresh(folder: Path, tx: Int, tz: Int, now: Long): Boolean = freshFile(tileFiles(folder, tx, tz), now) != null
-
-    /** Tile ([tx], [tz])'s file in the disk cache, and the empty file that notes BlueMap has none. */
-    private fun tileFiles(folder: Path, tx: Int, tz: Int): Pair<Path, Path> =
-        folder.resolve("${tx}_$tz.prbm") to folder.resolve("${tx}_$tz.none")
-
-    /**
-     * Which of [files] ([tileFiles]) is recent enough not to ask BlueMap again: the tile for a week,
-     * the note that it has none for a day; null when neither is. The one rule for [fresh] and [cached].
-     */
-    private fun freshFile(files: Pair<Path, Path>, now: Long): Path? = when {
-        recent(files.first, KEEP_TILES_MS, now) -> files.first
-        recent(files.second, KEEP_MISSING_MS, now) -> files.second
-        else -> null
-    }
-
-    /** Whether [file] is there and was written less than [keep] before [now]. */
-    private fun recent(file: Path, keep: Long, now: Long): Boolean =
-        Files.exists(file) && now - Files.getLastModifiedTime(file).toMillis() < keep
-
-    /** A tile from the disk cache if it is under a week old (a missing one, a day), else from BlueMap (and kept). Null: BlueMap has none. */
-    private fun cached(folder: Path, tx: Int, tz: Int, fetch: () -> ByteArray?): ByteArray? {
-        val files = tileFiles(folder, tx, tz)
-        val (file, empty) = files
-        when (freshFile(files, System.currentTimeMillis())) {
-            file -> return Files.readAllBytes(file)
-            empty -> return null
-        }
-        val bytes = fetch()
-        Files.createDirectories(folder)
-        if (bytes == null) SafeFiles.write(empty, ByteArray(0)) else SafeFiles.write(file, bytes)
-        return bytes
     }
 }

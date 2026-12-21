@@ -5,7 +5,6 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overColour
@@ -26,9 +25,7 @@ internal class DetailedBlueMap(
     private val cancelled: () -> Boolean,
     private val clock: () -> Long = System::nanoTime,
 ) {
-    constructor(blueMap: BlueMap, session: Session, map: String, cancelled: () -> Boolean) : this(
-        blueMap, map, { x, z -> TerrainFill.recentModel(session, map, x, z) ?: blueMap.hiresTile(map, x, z) }, cancelled,
-    )
+    constructor(blueMap: BlueMap, map: String, cancelled: () -> Boolean) : this(blueMap, map, { x, z -> blueMap.hiresTile(map, x, z) }, cancelled)
 
     private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>) {
         /** A matching texture name is a hint, not proof of which block or state used it. */
