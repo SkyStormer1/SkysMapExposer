@@ -183,27 +183,31 @@ internal object JourneyMapMenus {
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
         // JourneyMap's own label style draws in real pixels at its full-map font scale: the width the
         // line may take is measured at that size, so it is cut where it would really reach.
-        val lineWidth = (if (map is Fullscreen && themed) themedWidth(map) else null) ?: map.screen.width
+        val scales = if (map is Fullscreen) themedScales() else null
+        val lineWidth = scales?.let { (factor, fontScale) -> (map.screen.width * factor / fontScale).toInt() } ?: map.screen.width
         val above = MapMenu.lines(lineWidth)
         JourneyMapSelection.draw(map, event.graphics)
         if (below.isEmpty() && above.isEmpty()) return
-        val drawn = map is Fullscreen && themed && try {
-            drawThemed(map, event.graphics, above, below)
-            true
-        } catch (e: LinkageError) {
-            themed = false
-            Log.warn("This JourneyMap draws its labels differently; Map Exposer's lines go at the top of its map instead: {}", e.toString())
-            false
-        }
+        val drawn = map is Fullscreen && scales != null && themedTry { drawThemed(map, event.graphics, above, below, scales) } != null
         if (!drawn) MapMenu.draw(event.graphics, below + above, map.screen.width / 2, LINES_TOP)
     }
 
-    /** [map]'s width in the units [drawThemed] measures its lines in (GUI scale over JourneyMap's font scale); null if this JourneyMap has no such settings. */
-    private fun themedWidth(map: Fullscreen): Int? = try {
+    /**
+     * JourneyMap's GUI scale factor and full-map font scale, as [drawThemed] draws at; null once this
+     * JourneyMap has turned out to draw its labels differently, or with a font scale of nothing.
+     */
+    private fun themedScales(): Pair<Double, Double>? = if (!themed) null else themedTry {
         val factor = journeymap.client.ui.component.screens.JmUI.calculateScaleFactor()
         val fontScale = journeymap.client.JourneymapClient.getInstance().fullMapProperties.fontScale.get().toDouble()
-        if (fontScale > 0) (map.screen.width * factor / fontScale).toInt() else null
+        if (fontScale > 0) factor to fontScale else null
+    }
+
+    /** [block], or null after turning JourneyMap's own label style off for good (said once) if this JourneyMap lacks what it uses. */
+    private inline fun <T> themedTry(block: () -> T?): T? = try {
+        block()
     } catch (e: LinkageError) {
+        themed = false
+        Log.warn("This JourneyMap draws its labels differently; Map Exposer's lines go at the top of its map instead: {}", e.toString())
         null
     }
 
@@ -217,11 +221,10 @@ internal object JourneyMapMenus {
      * away from it. Laid out the way JourneyMap lays out its own: in its scaled drawing space, a
      * toolbar margin from the bars.
      */
-    private fun drawThemed(map: Fullscreen, graphics: net.minecraft.client.gui.GuiGraphicsExtractor, top: List<String>, bottom: List<String>) {
+    private fun drawThemed(map: Fullscreen, graphics: net.minecraft.client.gui.GuiGraphicsExtractor, top: List<String>, bottom: List<String>, scales: Pair<Double, Double>) {
         val theme = journeymap.client.io.ThemeLoader.getCurrentTheme()
         val spec = theme.fullscreen.statusLabel
-        val factor = journeymap.client.ui.component.screens.JmUI.calculateScaleFactor()
-        val fontScale = journeymap.client.JourneymapClient.getInstance().fullMapProperties.fontScale.get().toDouble()
+        val (factor, fontScale) = scales
         val margin = theme.container.toolbar.horizontal.margin * factor
         val font = Minecraft.getInstance().font
         // One of JourneyMap's labels, top to bottom (its text and padding), and a pixel between.
