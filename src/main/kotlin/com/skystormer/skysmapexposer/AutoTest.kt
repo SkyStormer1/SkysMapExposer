@@ -306,6 +306,10 @@ object AutoTest {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.radius = rest.toInt()
                     Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.TerrainFill.start())
                 }
+                "fillcheck" -> {
+                    com.skystormer.skysmapexposer.terrain.TerrainFill.radius = rest.toInt()
+                    com.skystormer.skysmapexposer.terrain.TerrainFill.check { problem, estimate -> Log.info("AutoTest: fill check: {}", problem ?: estimate?.text) }
+                }
                 "fillstop" -> {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.cancel()
                     Log.info("AutoTest: fill stop pressed")
