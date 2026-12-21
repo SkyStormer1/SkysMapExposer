@@ -164,7 +164,8 @@ object OverlayBiomes {
     /**
      * The biome guessed for block ([x], [z]), for the line under the mouse: from memory, or else
      * read from its region's file, as zoomed far out the map shows more regions than are kept.
-     * Off the client thread: may read a file.
+     * Any thread, but it may read a file: best off the client thread (JourneyMap's biome under the
+     * mouse, [com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes.biomeAt], says where it is not).
      */
     fun named(folder: Path, x: Int, z: Int): ResourceKey<Biome>? = biomeAt(folder, x, z) ?: BiomeGrids.atWorldBlock(x, z) { regionX, regionZ ->
         val path = file(folder, regionX, regionZ)
