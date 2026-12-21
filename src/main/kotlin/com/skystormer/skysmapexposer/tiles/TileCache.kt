@@ -6,6 +6,7 @@ import java.io.IOException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -103,6 +104,13 @@ object TileCache {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 Files.deleteIfExists(file)
                 return FileVisitResult.CONTINUE
+            }
+
+            // Gone between listing its folder and looking at it (a tile renamed into place or tidied
+            // away by that new session; Linux and macOS look each one up): nothing left to delete.
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                if (exc is NoSuchFileException) return FileVisitResult.CONTINUE
+                throw exc
             }
 
             override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
