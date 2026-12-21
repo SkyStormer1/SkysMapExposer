@@ -259,9 +259,10 @@ object BiomeHighlight {
     private var lastNotice = 0L
 
     /**
-     * The picks changed, whichever map's bar changed them: squares are traced again a few at a frame,
-     * and until then draw their old rectangles of the biomes still picked ([stillPicked]), so the
-     * other highlights never blank while one biome is taken away.
+     * The picks changed, whichever map's bar or a command changed them: squares are traced again a few
+     * at a frame, and until then draw their old rectangles of the biomes still picked ([stillPicked]),
+     * so the other highlights never blank while one biome is taken away. Checked by [drawArea], so
+     * the minimap alone keeps it up to date too.
      */
     private fun changed() {
         pickedColours = BiomePicks.all.values.toHashSet()
@@ -299,7 +300,6 @@ object BiomeHighlight {
             notice(processor, view)
             wantGuesses(processor, view)
             if (!BiomePicks.any) return
-            if (squaresVersion != BiomePicks.version) changed()
             // Zoomed out, Xaero draws from coarser copies of its regions (level 1 to 3, each pixel
             // 2, 4 or 8 blocks across), which keep biomes too. Its hover text reads the level on
             // screen, and so does this: the detailed regions are let go of as the map zooms out.
@@ -326,6 +326,7 @@ object BiomeHighlight {
         processor: MapProcessor, buffer: VertexConsumer, matrix: Matrix4f, level: Int, slot: Int, blocksPerUnit: Float,
         originX: Int, originZ: Int, minX: Double, maxX: Double, minZ: Double, maxZ: Double,
     ) {
+        if (squaresVersion != BiomePicks.version) changed()
         val pixel = 1 shl level
         val region = BlueMapPicture.REGION shl level
         // Far out, a pixel on screen covers many of the level's pixels, so they are read that coarsely.
@@ -396,8 +397,9 @@ object BiomeHighlight {
             known.version == BiomePicks.version && known.guessed === guessed && known.step == step
         ) return known.rects
         // A few milliseconds of tracing a frame; the rest in the next, the old rectangles (if any) until
-        // then. Squares drawn before have only the first half, so ones never drawn always get their turn.
-        if (tracedNs > TRACE_BUDGET_NS || (known != null && tracedNs > TRACE_BUDGET_NS / 2)) {
+        // then. Squares drawn before with the picks as they are have only the first half, so ones never
+        // drawn always get their turn; after a pick change every square has the whole budget, as all are behind.
+        if (tracedNs > TRACE_BUDGET_NS || (known != null && known.version == BiomePicks.version && tracedNs > TRACE_BUDGET_NS / 2)) {
             return known?.rects?.let { if (known.version == BiomePicks.version) it else stillPicked(it) } ?: NONE
         }
         val started = System.nanoTime()
