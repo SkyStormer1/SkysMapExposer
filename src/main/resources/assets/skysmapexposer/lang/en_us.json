@@ -869,6 +869,7 @@
   "skysmapexposer.prep.finding_tiles": "%s: finding BlueMap's tiles…",
   "skysmapexposer.prep.paused": ", paused: game is busy",
   "skysmapexposer.prep.left_out_cave_mode": " (left out, as your map shows it in cave mode: %s)",
+  "skysmapexposer.prep.left_out_failed": " (left out, as BlueMap could not give them: %s)",
   "skysmapexposer.prep.ready": "Map ready%s",
   "skysmapexposer.prep.tiles_not_ready.one": ", except %s tile BlueMap did not give; it loads when you look at it",
   "skysmapexposer.prep.tiles_not_ready.other": ", except %s tiles BlueMap did not give; they load when you look at them",

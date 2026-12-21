@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.terrain.FailurePause
+import java.io.IOException
 import java.util.BitSet
 
 /**
@@ -49,6 +50,8 @@ object MapPrep {
         @Volatile var ended: String? = null
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
+        /** Maps BlueMap could not give at all (a map the server's settings name that it does not have), each with why. Its own thread. */
+        val failedMaps = ArrayList<String>()
         /** Maps this job has scanned (said once in the log). Its own thread. */
         val scanned = HashSet<String>()
         /** Maps whose biomes this job has set guessing, or that have none to guess ([OverlayBiomes.sweep]); one refused is tried again when the map is come back to. Its own thread. */
@@ -207,14 +210,15 @@ object MapPrep {
             val later = ArrayList<Pair<String, String>>()
             for (target in job.maps) {
                 if (job.cancelled) return
-                if (!prepare(job, target)) later.add(target)
+                if (!prepareOrSkip(job, target)) later.add(target)
             }
             // Left for being in cave mode: once more, and left out if they still are.
             for (target in later) {
                 if (job.cancelled) return
-                if (!prepare(job, target)) job.left.add(Ui.dimensionName(target.first) ?: target.first)
+                if (!prepareOrSkip(job, target)) job.left.add(Ui.dimensionName(target.first) ?: target.first)
             }
-            val leftOut = if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_cave_mode", job.left.joinToString())
+            val leftOut = (if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_cave_mode", job.left.joinToString())) +
+                if (job.failedMaps.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_failed", job.failedMaps.joinToString())
             if (job.cancelled) return
             end(job, finished(job.refresh, job.failures, leftOut))
         } catch (e: Exception) {
@@ -236,6 +240,19 @@ object MapPrep {
         job.endedAt = System.currentTimeMillis()
         job.ended = message
         if (!job.cancelled) Log.info("{}", message)
+    }
+
+    /**
+     * [prepare], but a map BlueMap cannot give at all (its settings or layout: a map name it does not
+     * have, say) is left out with why, and the other maps are still prepared. True when left out.
+     */
+    private fun prepareOrSkip(job: Job, target: Pair<String, String>): Boolean = try {
+        prepare(job, target)
+    } catch (e: IOException) {
+        if (job.cancelled) throw e
+        Log.warn("Preparing BlueMap map '{}' left out: {}", target.second, e.toString())
+        job.failedMaps.add("'${target.second}' (${e.message ?: e.javaClass.simpleName})")
+        true
     }
 
     /**
