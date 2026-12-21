@@ -246,30 +246,28 @@ object TerrainFill {
         val cache = cacheOf(session, map)
         // Only where BlueMap has anything, as map preparation found it (its flat finest tiles), when
         // that is known in full: land never rendered and past the border has no 3D tiles to download.
-        // Not when it misses the flat tile you stand in, where 3D tiles were just found: then it is
-        // out of date (land rendered since, or a coarse tile that failed to load) and everything counts.
+        // The flat tiles around you always count, as the scan may be older than land rendered there.
         fun flatTile(block: Int, size: Int) = Math.floorDiv(block, size)
-        val scan = session.scans[map]?.takeIf {
-            !it.result.limited && (flatTile(x, it.tileSize) to flatTile(z, it.tileSize)) in it.result.finest
+        val scan = session.scans[map]?.takeIf { !it.result.limited }
+        val counted = scan?.let {
+            val near = HashSet<Pair<Int, Int>>(it.result.finest)
+            for (dx in -1..1) for (dz in -1..1) near.add(flatTile(x, it.tileSize) + dx to flatTile(z, it.tileSize) + dz)
+            near
         }
         var missing = 0
-        var skipped = 0
         val now = System.currentTimeMillis()
         for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
             for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
-                if (scan != null) {
+                if (scan != null && counted != null) {
                     val middleX = layout.blockX(tx) + layout.tileSize / 2
                     val middleZ = layout.blockZ(tz) + layout.tileSize / 2
-                    if ((flatTile(middleX, scan.tileSize) to flatTile(middleZ, scan.tileSize)) !in scan.result.finest) {
-                        skipped++
-                        continue
-                    }
+                    if ((flatTile(middleX, scan.tileSize) to flatTile(middleZ, scan.tileSize)) !in counted) continue
                 }
                 if (!fresh(cache, tx, tz, now)) missing++
             }
         }
         val size = missing * typicalBytes
-        val download = if (missing == 0 && skipped == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
+        val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
         else Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
         val free = DownloadCheck.room(cache).first
