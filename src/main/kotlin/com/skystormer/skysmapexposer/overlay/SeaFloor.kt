@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.download.BlockPalette
+import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.tiles.TileStore
 import com.skystormer.skysmapexposer.terrain.FloorColumns
@@ -218,9 +219,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         }
     }
 
-    /** Deletes the sea floor kept on disk too ("Clear tile cache"), after [clear]. Blocking. */
+    /**
+     * Deletes the sea floor kept on disk too ("Clear tile cache"), after [clear]. Blocking. The same
+     * delete as the tile cache's, so a folder a new session wrote into meanwhile is kept, not a failure.
+     */
     fun clearDisk() {
-        if (Files.isDirectory(folder)) SafeFiles.deleteTree(folder)
+        TileCache.clear(folder)
     }
 
     /** Leaves BlueMap's flat picture everywhere again: the setting was switched off. Client thread. */
