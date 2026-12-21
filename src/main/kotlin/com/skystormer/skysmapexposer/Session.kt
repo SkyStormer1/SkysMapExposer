@@ -121,13 +121,16 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             Minecraft.getInstance().execute {
                 // This session, or the one that took its place on a restart (same server, same folder):
                 // that one may have read old tiles from disk into memory before they were deleted, and
-                // started preparing over them, so it lets them go and starts preparing over too.
+                // started preparing over them, so it lets them go and starts preparing over too, also
+                // when preparing had been started by hand. A refresh it started carries on: it fetches
+                // every tile again anyway.
                 val now = current
                 if (now != null && (now === this || now.folder == folder)) {
-                    if (now !== this) MapPrep.cancelAll()
+                    val wasPreparing = now !== this && MapPrep.preparing
+                    if (now !== this) MapPrep.cancel()
                     now.tiles.clear()
                     now.seaFloor.clear()
-                    if (Config.prepareMap) MapPrep.start(now, MapMods.adapter?.shownDimension())
+                    if (Config.prepareMap || wasPreparing) MapPrep.start(now, MapMods.adapter?.shownDimension())
                 }
                 done(said)
             }
