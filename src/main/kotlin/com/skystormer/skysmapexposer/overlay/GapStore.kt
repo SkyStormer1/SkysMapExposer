@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import java.nio.file.Files
@@ -24,11 +25,24 @@ class GapStore(private val folder: Path, private val io: Executor) {
     /** What each record held when last read or written, so an unchanged one is not written again. */
     private val saved = HashMap<String, LongOpenHashSet>()
 
-    fun gapsIn(record: String): LongOpenHashSet = byRecord.getOrPut(record) {
+    init {
         // Before each cave layer had its own, cave gaps went into the dimension's one record, now the
-        // surface's: that old mixed one is dropped and learned again, not taken for the surface's.
-        val old = SafeFiles.recordFile(folder, OLD_PREFIX, record)
-        io.execute { Files.deleteIfExists(old) }
+        // surface's: those old mixed ones are dropped and learned again, not taken for the surface's.
+        // All at once, off the client thread, so no record pays for it on every read.
+        runCatching {
+            io.execute {
+                try {
+                    if (Files.isDirectory(folder)) {
+                        Files.newDirectoryStream(folder, "$OLD_PREFIX-*.bin").use { old -> old.forEach(Files::deleteIfExists) }
+                    }
+                } catch (e: Exception) {
+                    Log.warn("Could not delete the old gap records in {}: {}", folder, e.toString())
+                }
+            }
+        }
+    }
+
+    fun gapsIn(record: String): LongOpenHashSet = byRecord.getOrPut(record) {
         read(fileFor(record)).also { saved[record] = LongOpenHashSet(it) }
     }
 
@@ -60,7 +74,7 @@ class GapStore(private val folder: Path, private val io: Executor) {
     private companion object {
         const val MAGIC = 0x534D4731 // "SMG1"
         const val PREFIX = "layer-gaps"
-        /** Records from before each layer had its own ([gapsIn]). */
+        /** Records from before each layer had its own, deleted when the store is made. */
         const val OLD_PREFIX = "gaps"
     }
 }
