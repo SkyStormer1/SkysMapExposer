@@ -48,6 +48,8 @@ object MapPrep {
         @Volatile var ended: String? = null
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
+        /** Maps whose biomes this job has set guessing ([OverlayBiomes.sweep]): once each, though a map left for cave mode is scanned again. Its own thread. */
+        val swept = HashSet<String>()
         var thread: Thread? = null
         /** When this job last asked BlueMap for anything ([System.nanoTime]), 0 before it has. */
         var askedAt = 0L
@@ -233,10 +235,13 @@ object MapPrep {
         if (!job.cancelled) Log.info("{}", message)
     }
 
-    /** One map, from the middle outwards. False if left for later, its dimension being in cave mode. */
+    /**
+     * One map, from the middle outwards. False if left for later, its dimension being in cave mode:
+     * then only scanned, so that its biomes are guessed in the background all the same (guessing has
+     * nothing to do with caves), and its tiles are read when it is come back to.
+     */
     private fun prepare(job: Job, target: Pair<String, String>): Boolean {
         val (dimension, map) = target
-        if (!job.refresh && caveDimension == dimension) return false
         val blueMap = job.session.blueMap
         job.map = map
         job.finding = true
@@ -251,8 +256,10 @@ object MapPrep {
             // Preparing reads them from disk, asking BlueMap only as the schedule says; refreshing fetches them again.
             if (job.refresh) refetch(job, key, layout, cacheEmpty = false) else inTurn(job, key) { store.prepareIndex(key, layout.blocksPerPixel(key.lod), layout.tileSize) }
         } ?: return true
-        Log.info("Preparing BlueMap map '{}': {}", map, scan)
-        if (!job.refresh && !job.cancelled) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
+        val firstScan = job.swept.add(map)
+        if (firstScan) Log.info("Preparing BlueMap map '{}': {}", map, scan)
+        if (!job.refresh && !job.cancelled && firstScan) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
+        if (!job.refresh && caveDimension == dimension) return false
         val middleX = Math.floorDiv(startX, layout.tileSize)
         val middleZ = Math.floorDiv(startZ, layout.tileSize)
         val known = if (job.refresh) store.knownKeys(map, layout.lodCount) { job.cancelled } else emptySet()

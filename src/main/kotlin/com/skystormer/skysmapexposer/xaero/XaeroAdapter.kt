@@ -145,6 +145,9 @@ object XaeroAdapter : MapAdapter {
 
     override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
 
+    /** The surface's region folder of [dimensionId] while the map shows it, a cave layer of it too (the surface folder holds the cave layers' folders). */
+    override fun mappedFolder(dimensionId: String): java.nio.file.Path? = XaeroWriter.shown(dimensionId).first?.base
+
     override fun backUpWholeMap(): String = MapBackup.snapshot()
 
     override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
