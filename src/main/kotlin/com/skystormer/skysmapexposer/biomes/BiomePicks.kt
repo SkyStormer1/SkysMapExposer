@@ -30,8 +30,9 @@ object BiomePicks {
     /**
      * "Highlighted: …" and the biomes picked, by name; null while none are. As many names as [fits]
      * allows, in the order picked, then "and N more" for the rest (at least one name is always given).
-     * Counted up from one name and stopped at the first that does not fit, so a frame with many picks
-     * builds only a few lines, not one for every count.
+     * The whole list is tried first (so a list that fits is always shown whole, and the chat's list is
+     * built once); else counted up from one name and stopped at the first that does not fit, so a
+     * frame with many picks builds only a few lines, not one for every count.
      */
     fun highlightedLine(fits: (String) -> Boolean = { true }): String? {
         if (!any) return null
@@ -41,8 +42,10 @@ object BiomePicks {
             val more = names.size - shown
             return start + names.take(shown).joinToString(", ", transform = ::nameOf) + if (more > 0) Ui.text("skysmapexposer.map.and_more", more) else ""
         }
+        val whole = line(names.size)
+        if (names.size == 1 || fits(whole)) return whole
         var best = line(1)
-        for (shown in 2..names.size) {
+        for (shown in 2 until names.size) {
             val longer = line(shown)
             if (!fits(longer)) break
             best = longer
