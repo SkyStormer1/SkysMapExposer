@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.sharing
 
+import com.mojang.brigadier.CommandDispatcher
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
@@ -11,6 +12,7 @@ import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ASK
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MAX_MESSAGES
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ANSWER_WAIT
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.MARKER
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents
 import net.minecraft.client.Minecraft
@@ -100,10 +102,12 @@ object ChatShare {
 
     /** When the last private message went out, to tell its "unknown command" answer ([watch]). */
     private var lastWhisper = -CLOCK_STOPPED
-    /** When the player last typed a command of their own, whose "unknown command" is theirs, not ours ([watch]). */
+    /** When the player last typed a command of their own for the server, whose "unknown command" is theirs, not ours ([watch]). */
     private var lastOwnCommand = -WHISPER_ANSWER_TICKS * 2
     /** Whether the last message out was a share's (not a ping's or note's), to word what [watch] says. */
     private var lastWasShare = false
+    /** Set once [blocked] has spoken, so a second matching line before the next message says nothing. */
+    private var watchEnded = false
     /** True while this sends a command itself, so [lastOwnCommand] only counts the player's. */
     private var sendingCommand = false
     /** The world's clock at the last message, which follows the server's ticks. */
@@ -194,7 +198,7 @@ object ChatShare {
      */
     private fun watch(text: String) {
         val queued = outgoing != null || pings.isNotEmpty() || notes.isNotEmpty() || plain.isNotEmpty()
-        if (!queued && ticks - lastSent > WHISPER_ANSWER_TICKS) return
+        if (!queued && (watchEnded || ticks - lastSent > WHISPER_ANSWER_TICKS)) return
         if (MARKER in text || Ui.saying) return
         val theirTypo = ticks - lastOwnCommand <= WHISPER_ANSWER_TICKS
         val sharing = sending || lastWasShare
@@ -210,8 +214,13 @@ object ChatShare {
         }
     }
 
-    /** Nothing can be sent here (muted, no `/msg`): everything queued is dropped, and [message] said. */
+    /**
+     * Nothing can be sent here (muted, no `/msg`): everything queued is dropped, and [message] said,
+     * once: the watch ends with it, or a second "you are muted" (the player chatting, or a plugin that
+     * says it twice) would say it again.
+     */
     private fun blocked(message: String) {
+        watchEnded = true
         pings.clear()
         notes.clear()
         plain.clear()
@@ -274,6 +283,7 @@ object ChatShare {
     /** A message just went out: the next waits its turn ([mayTalk]). */
     private fun talked() {
         lastSent = ticks
+        watchEnded = false
         lastSentTime = Minecraft.getInstance().level?.gameTime ?: 0L
     }
 
@@ -372,7 +382,8 @@ object ChatShare {
 
     fun register() {
         // A command the player typed themselves: an "unknown command" soon after is theirs ([watch]).
-        ClientSendMessageEvents.COMMAND.register { if (!sendingCommand) lastOwnCommand = ticks }
+        // Fabric fires this for client commands too, such as `/mapexposer share`, which never reach the server.
+        ClientSendMessageEvents.COMMAND.register { command -> if (!sendingCommand && !isClientCommand(command)) lastOwnCommand = ticks }
         // Vanilla private messages arrive as player chat, whose sender the game knows.
         ClientReceiveMessageEvents.ALLOW_CHAT.register { _, signed, sender, params, _ ->
             val kind = if (params.chatType().`is`(ChatType.MSG_COMMAND_INCOMING)) ShareInbox.Kind.PRIVATE else ShareInbox.Kind.OTHER
@@ -443,4 +454,14 @@ object ChatShare {
         val shared = receivedWaypoints[id] ?: return Ui.text("skysmapexposer.chat.those_shared_waypoints_are")
         return MapMods.adapter?.addWaypoints(shared.dimensionId, shared.from, shared.waypoints)?.said ?: Ui.text("skysmapexposer.chat.adding_waypoints_needs_map")
     }
+}
+
+/**
+ * Whether [command] (as typed, without its slash) is one of this client's own commands, this mod's
+ * or another's ([dispatcher], Fabric's client commands): those never reach the server, so they get
+ * no "unknown command" from it. `mapexposer` counts even before the client commands are built.
+ */
+internal fun isClientCommand(command: String, dispatcher: CommandDispatcher<*>? = ClientCommands.getActiveDispatcher()): Boolean {
+    val first = command.trim().substringBefore(' ')
+    return first == "mapexposer" || dispatcher?.root?.getChild(first) != null
 }

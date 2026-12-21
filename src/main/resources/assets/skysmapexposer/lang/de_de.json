@@ -27,5 +27,10 @@
   "skysmapexposer.settings.minimap_players_all": "Alle BlueMap-Spieler",
   "skysmapexposer.settings.which_players_minimap_shows": "Ob die Minikarte die Spieler aus BlueMap (und Freunde aus Sky's Map Sync) mit ihren Köpfen zeigt. In deiner Nähe bewegen sie sich mit der Position aus dem Spiel, so schnell wie das Radar, und ersetzen dessen Symbol, damit niemand doppelt erscheint; weiter weg gleiten sie zwischen den Aktualisierungen von BlueMap. Aus überlässt die Spieler dem Radar der Minikarte.",
   "skysmapexposer.settings.update_check": "Über Updates informieren",
-  "skysmapexposer.settings.update_check_tip": "Fragt bei jedem Spielstart einmal bei GitHub nach, ob es eine neuere Version von Map Exposer gibt, und sagt es im Chat mit einem Link. Es wird nichts heruntergeladen. Gilt ab dem nächsten Start."
+  "skysmapexposer.settings.update_check_tip": "Fragt bei jedem Spielstart einmal bei GitHub nach, ob es eine neuere Version von Map Exposer gibt, und sagt es im Chat mit einem Link. Es wird nichts heruntergeladen. Gilt ab dem nächsten Start.",
+  "skysmapexposer.chat.pings_stopped_server_muted": "Pings gestoppt: Der Server hat dich stummgeschaltet ('%s')",
+  "skysmapexposer.chat.pings_stopped_server_has": "Pings gestoppt: Der Server hat kein /msg, um sie zu senden",
+  "skysmapexposer.edit.written_kept_open": "geschrieben, aber JourneyMap hielt sie offen und speichert vielleicht ihr altes Bild darüber; geh weg und lade sie noch einmal herunter",
+  "skysmapexposer.download.stopped_because": "%s gestoppt: %s.",
+  "skysmapexposer.edit.couldnt_make_copies_folder": "Nichts geändert: Der Ordner für die Kopien konnte nicht angelegt werden (%s)"
 }

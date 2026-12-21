@@ -26,6 +26,7 @@ import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
@@ -46,7 +47,10 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** Saves only, so leaving waits for nothing else ([close]). */
     private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
 
-    /** Tidying and clearing the tile cache and listing map folders: slow, and dropped on leaving. */
+    /**
+     * Tidying and clearing the tile cache and listing map folders: slow, so leaving does not wait for
+     * it. Only the tidy is dropped on leaving ([close]); a clear already asked for still empties the disk.
+     */
     private val cacheWork: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer cache"))
     private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
 
@@ -83,21 +87,19 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     // Alongside the tiles loading: neither touches what was written in the last minute ([TileCache]).
     // Not on [io]: walking a big cache takes seconds, and the saves made on leaving must not wait behind it.
-    init {
-        cacheWork.execute {
-            try {
-                val size = TileCache.tidy(folder.resolve("tiles"))
-                Log.info("Tile cache for {}: {}", server.addresses.first(), size)
-                val capBytes = Config.tileCacheMb * 1024L * 1024L
-                if (capBytes > 0 && size.bytes > capBytes) {
-                    val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
-                    Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
-                }
-            } catch (e: Exception) {
-                Log.warn("Could not look over the tile cache for {}: {}", server.addresses.first(), e.toString())
+    private val tidy: Future<*> = cacheWork.submit(Runnable {
+        try {
+            val size = TileCache.tidy(folder.resolve("tiles"))
+            Log.info("Tile cache for {}: {}", server.addresses.first(), size)
+            val capBytes = Config.tileCacheMb * 1024L * 1024L
+            if (capBytes > 0 && size.bytes > capBytes) {
+                val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
+                Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
             }
+        } catch (e: Exception) {
+            Log.warn("Could not look over the tile cache for {}: {}", server.addresses.first(), e.toString())
         }
-    }
+    })
 
     /**
      * Empties this server's tile cache, in memory and on disk, and runs [done] on the client thread
@@ -117,10 +119,15 @@ class Session private constructor(server: Config.Server, val folder: Path) {
                 Ui.text("skysmapexposer.cache.could_not_clear", e.message ?: e.javaClass.simpleName)
             }
             Minecraft.getInstance().execute {
-                if (current === this) {
-                    tiles.clear()
-                    seaFloor.clear()
-                    if (Config.prepareMap) MapPrep.start(this, MapMods.adapter?.shownDimension())
+                // This session, or the one that took its place on a restart (same server, same folder):
+                // that one may have read old tiles from disk into memory before they were deleted, and
+                // started preparing over them, so it lets them go and starts preparing over too.
+                val now = current
+                if (now != null && (now === this || now.folder == folder)) {
+                    if (now !== this) MapPrep.cancelAll()
+                    now.tiles.clear()
+                    now.seaFloor.clear()
+                    if (Config.prepareMap) MapPrep.start(now, MapMods.adapter?.shownDimension())
                 }
                 done(said)
             }
@@ -238,7 +245,8 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     /**
      * Each step on its own, so one that fails never leaves the rest undone; the threads and the
-     * connection always shut last. Cache work still queued is dropped. Leaving (not [restarting]),
+     * connection always shut last. The start-up tidy is dropped if it has not started; other cache work
+     * still queued (a tile cache clear above all) is let finish, unwaited for. Leaving (not [restarting]),
      * the last saves are waited for a moment: they run on a daemon thread, which the game quitting
      * would stop part way. Only saves run on [io], so the wait is as long as they take.
      */
@@ -252,7 +260,8 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             Log.guarded("Could not stop BlueMap's markers") { markers.close() }
         } finally {
             workers.shutdownNow()
-            cacheWork.shutdownNow()
+            tidy.cancel(false)
+            cacheWork.shutdown() // not Now: a clear still queued must empty the disk
             Log.guarded("Could not close the connection to BlueMap") { blueMap.close() }
             io.shutdown() // not Now: let the last saves finish
             if (!restarting) {
