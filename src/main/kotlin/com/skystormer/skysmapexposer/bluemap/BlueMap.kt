@@ -308,19 +308,23 @@ class BlueMap(
         fun blockZ(tile: Int): Int = tile * tileSize + offsetZ
     }
 
-    /** Reads the hires part of `maps/<map>/settings.json`. Blocking. */
+    /**
+     * Reads the hires part of `maps/<map>/settings.json`. Blocking. Throws [NoHires] when BlueMap
+     * answered that the map has no settings, no hires part or an unusable one; anything else
+     * (out of reach, a bad reply) is a plain [IOException].
+     */
     @Throws(IOException::class)
     fun hiresLayout(map: String): HiresLayout {
-        val settings = settings(map)
+        val settings = settingsFile(settingsPath(map)) ?: throw NoHires(Ui.text("skysmapexposer.bluemap.no_settings", settingsPath(map)))
         val layout = parsed(settingsPath(map)) {
             val hires = settings.getAsJsonObject("hires")
-                ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_hires_tiles", map))
+                ?: throw NoHires(Ui.text("skysmapexposer.bluemap.no_hires_tiles", map))
             val translate = hires.getAsJsonArray("translate")
             HiresLayout(hires.getAsJsonArray("tileSize")[0].asInt, translate?.get(0)?.asInt ?: 0, translate?.get(1)?.asInt ?: 0)
         }
         val size = layout.tileSize
         if (size !in MIN_HIRES_TILE..MAX_HIRES_TILE || layout.offsetX !in 0 until size || layout.offsetZ !in 0 until size) {
-            throw IOException(Ui.text("skysmapexposer.bluemap.unusable_hires_layout", map))
+            throw NoHires(Ui.text("skysmapexposer.bluemap.unusable_hires_layout", map))
         }
         return layout
     }
@@ -489,6 +493,9 @@ class BlueMap(
 
     /** A reply given up on for passing its size limit: the same reply every time it is asked for, so not worth asking again soon. */
     class ReplyTooBig : IOException(Ui.text("skysmapexposer.bluemap.reply_too_big"))
+
+    /** BlueMap's answer that a map has no hires (3D) layout it can be read by: see [hiresLayout]. */
+    class NoHires(message: String) : IOException(message)
 
     /**
      * A reply's body gathered as it arrives, given up once it passes [limit] bytes, so a reply is
