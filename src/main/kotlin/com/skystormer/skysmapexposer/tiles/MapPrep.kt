@@ -279,6 +279,7 @@ object MapPrep {
             if (job.refresh) refetch(job, key, layout, cacheEmpty = false) else inTurn(job, key) { store.prepareIndex(key, layout.blocksPerPixel(key.lod), layout.tileSize) }
         } ?: return true
         if (job.scanned.add(map)) Log.info("Preparing BlueMap map '{}': {}", map, scan)
+        job.session.scans[map] = scan
         if (!job.refresh && !job.cancelled && map !in job.swept &&
             OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
         ) {

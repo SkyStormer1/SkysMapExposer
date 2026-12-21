@@ -61,6 +61,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 
+    /** Each map's scan for where BlueMap has anything, as map preparation last made it: what a fill's estimate counts tiles over ([com.skystormer.skysmapexposer.terrain.TerrainFill]). Any thread. */
+    val scans = ConcurrentHashMap<String, com.skystormer.skysmapexposer.bluemap.CoarseScan.Result>()
+
     init {
         tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
         tiles.pictureArrived = { key, source -> OverlayBiomes.pictureArrived(this, key, source) }

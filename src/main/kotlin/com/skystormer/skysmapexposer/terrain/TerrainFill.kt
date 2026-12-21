@@ -227,7 +227,9 @@ object TerrainFill {
                 }
                 if (sizes.isNotEmpty() && ring >= 1) break
             }
-            if (sizes.isEmpty()) noTerrain else Checked(null, sizes.average().toLong())
+            // The middle size, not the average: a single huge tile (a big build next to you) must not
+            // make every tile of the fill look that big.
+            if (sizes.isEmpty()) noTerrain else Checked(null, sizes.sorted()[sizes.size / 2].toLong())
         } catch (e: Exception) {
             Log.info("Terrain fill: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
             noTerrain
@@ -242,10 +244,19 @@ object TerrainFill {
             return Estimate(Ui.text("skysmapexposer.fill.fill_blocks_around_you", blocks, warning))
         }
         val cache = cacheOf(session, map)
+        // Only where BlueMap has anything, as map preparation found it (its flat finest tiles), when
+        // that is known in full: land never rendered and past the border has no 3D tiles to download.
+        val scan = session.scans[map]?.takeIf { !it.limited }
+        val flat = if (scan != null) session.layout(map)?.tileSize else null
         var missing = 0
         val now = System.currentTimeMillis()
         for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
             for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
+                if (scan != null && flat != null) {
+                    val middleX = layout.blockX(tx) + layout.tileSize / 2
+                    val middleZ = layout.blockZ(tz) + layout.tileSize / 2
+                    if ((Math.floorDiv(middleX, flat) to Math.floorDiv(middleZ, flat)) !in scan.finest) continue
+                }
                 if (!fresh(cache, tx, tz, now)) missing++
             }
         }
@@ -254,10 +265,13 @@ object TerrainFill {
         else Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
         val free = DownloadCheck.room(cache).first
-        if (free != null && DownloadCheck.noRoom(size, free)) {
-            return Estimate("", Ui.text("skysmapexposer.fill.no_room", SharedTerrain.size(size), SharedTerrain.size(free)))
+        // A guess from a few tiles near you, so more than the drive has is said, not refused: tiles
+        // away from builds are often far smaller.
+        val little = when {
+            free != null && DownloadCheck.noRoom(size, free) -> "\n\n" + Ui.text("skysmapexposer.fill.may_not_fit", SharedTerrain.size(free))
+            free != null && DownloadCheck.leavesLittle(size, free) -> "\n\n" + Ui.text("skysmapexposer.fill.leaves_little", SharedTerrain.size(free - size))
+            else -> ""
         }
-        val little = if (free != null && DownloadCheck.leavesLittle(size, free)) "\n\n" + Ui.text("skysmapexposer.fill.leaves_little", SharedTerrain.size(free - size)) else ""
         return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning) + little)
     }
 
