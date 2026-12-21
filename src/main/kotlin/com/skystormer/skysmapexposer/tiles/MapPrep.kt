@@ -20,9 +20,10 @@ import java.util.BitSet
  * - Only where BlueMap's coarsest tiles say there is anything ([CoarseScan]): beyond the world
  *   border and never-rendered areas cost nothing.
  * - From the middle outwards, ring by ring: BlueMap's start position if the map has one, else 0, 0.
- *   The map of the dimension you are in first, then the others. A dimension Xaero shows in cave
- *   mode is left to the end, and left out if it still is then, since the overlay does not draw
- *   there; judged by Xaero's own layer, not the dimension's name.
+ *   The map of the dimension you are in first, then the others. A dimension your map shows in cave
+ *   mode is only scanned (so its biomes are guessed all the same); its tiles are left to the end,
+ *   and left out if it still is then, since the overlay does not draw there; judged by the map's
+ *   own layer, not the dimension's name.
  * - Tiles already on disk and within their schedule are skipped, so leaving and joining again
  *   carries on where it was.
  * - Gentle: at most [Config.prepareTilesPerSecond] requests a second, the coarsest tiles read to
@@ -48,7 +49,9 @@ object MapPrep {
         @Volatile var ended: String? = null
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
-        /** Maps whose biomes this job has set guessing ([OverlayBiomes.sweep]): once each, though a map left for cave mode is scanned again. Its own thread. */
+        /** Maps this job has scanned (said once in the log). Its own thread. */
+        val scanned = HashSet<String>()
+        /** Maps whose biomes this job has set guessing, or that have none to guess ([OverlayBiomes.sweep]); one refused is tried again when the map is come back to. Its own thread. */
         val swept = HashSet<String>()
         var thread: Thread? = null
         /** When this job last asked BlueMap for anything ([System.nanoTime]), 0 before it has. */
@@ -242,6 +245,8 @@ object MapPrep {
      */
     private fun prepare(job: Job, target: Pair<String, String>): Boolean {
         val (dimension, map) = target
+        // Come back to, still in cave mode, its biomes already set going: nothing more to do yet.
+        if (!job.refresh && map in job.swept && caveDimension == dimension) return false
         val blueMap = job.session.blueMap
         job.map = map
         job.finding = true
@@ -256,9 +261,12 @@ object MapPrep {
             // Preparing reads them from disk, asking BlueMap only as the schedule says; refreshing fetches them again.
             if (job.refresh) refetch(job, key, layout, cacheEmpty = false) else inTurn(job, key) { store.prepareIndex(key, layout.blocksPerPixel(key.lod), layout.tileSize) }
         } ?: return true
-        val firstScan = job.swept.add(map)
-        if (firstScan) Log.info("Preparing BlueMap map '{}': {}", map, scan)
-        if (!job.refresh && !job.cancelled && firstScan) OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
+        if (job.scanned.add(map)) Log.info("Preparing BlueMap map '{}': {}", map, scan)
+        if (!job.refresh && !job.cancelled && map !in job.swept &&
+            OverlayBiomes.sweep(job.session, dimension, map, layout.tileSize, scan.finest, startX, startZ)
+        ) {
+            job.swept.add(map)
+        }
         if (!job.refresh && caveDimension == dimension) return false
         val middleX = Math.floorDiv(startX, layout.tileSize)
         val middleZ = Math.floorDiv(startZ, layout.tileSize)

@@ -343,17 +343,18 @@ object OverlayBiomes {
      * Has every region over [finest] (BlueMap's finest tiles with anything in them, [tileSize]
      * blocks a side) of [session]'s map [mapId] guessed where it is not yet or BlueMap has changed
      * since, nearest block ([centreX], [centreZ]) first, after what is on screen. In place of the
-     * map swept before. Any thread.
+     * map swept before. True if it is set going, or the dimension has no biomes to guess; false if refused for now
+     * (which regions your map has could not be told, or you left). Any thread.
      */
-    fun sweep(session: Session, dimensionId: String, mapId: String, tileSize: Int, finest: Collection<Pair<Int, Int>>, centreX: Int, centreZ: Int) {
-        if (!guesses(dimensionId)) return
+    fun sweep(session: Session, dimensionId: String, mapId: String, tileSize: Int, finest: Collection<Pair<Int, Int>>, centreX: Int, centreZ: Int): Boolean {
+        if (!guesses(dimensionId)) return true
         val regions = HashSet<Long>()
         for ((x, z) in finest) for ((rx, rz) in BlueMapPicture.regionsInTile(x, z, tileSize)) regions.add(packXZ(rx, rz))
-        val limits = limitsFor(dimensionId) ?: return
+        val limits = limitsFor(dimensionId) ?: return false
         if (limits.mapped == null) {
             // Every region would be guessed, those your map has too: left to the regions on screen.
             Log.info("Not guessing the biomes of BlueMap map '{}' in the background: which regions your map has could not be told ({})", mapId, limits.notMappedBecause)
-            return
+            return false
         }
         val inside = regions.filterTo(HashSet(), limits::inside)
         val unmapped = inside.filter { it !in limits.mapped }
@@ -371,7 +372,7 @@ object OverlayBiomes {
         // Checked and put in place under the lock [forget] takes: leaving (the session ended first,
         // then [forget]) can't come between them, so a server you left is never swept.
         synchronized(sweepLock) {
-            if (Session.current !== session) return
+            if (Session.current !== session) return false
             val source = sourceOf(session, dimensionId, mapId, tileSize)
             borders[source.folder] = limits
             withTiles[source.folder] = ConcurrentHashMap.newKeySet<Long>().apply { addAll(inside) }
@@ -385,6 +386,7 @@ object OverlayBiomes {
             ordered.size, mapId, regions.size, regions.size - inside.size, limits.border?.from ?: "none known", inside.size - unmapped.size,
         )
         start()
+        return true
     }
 
     /**
