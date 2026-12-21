@@ -30,17 +30,24 @@ object BiomePicks {
     /**
      * "Highlighted: …" and the biomes picked, by name; null while none are. As many names as [fits]
      * allows, in the order picked, then "and N more" for the rest (at least one name is always given).
+     * Counted up from one name and stopped at the first that does not fit, so a frame with many picks
+     * builds only a few lines, not one for every count.
      */
     fun highlightedLine(fits: (String) -> Boolean = { true }): String? {
         if (!any) return null
-        val names = picked.keys.map(::nameOf)
+        val names = picked.keys.toList()
         val start = Ui.text("skysmapexposer.map.highlighted")
-        for (shown in names.size downTo 1) {
+        fun line(shown: Int): String {
             val more = names.size - shown
-            val line = start + names.take(shown).joinToString(", ") + if (more > 0) Ui.text("skysmapexposer.map.and_more", more) else ""
-            if (shown == 1 || fits(line)) return line
+            return start + names.take(shown).joinToString(", ", transform = ::nameOf) + if (more > 0) Ui.text("skysmapexposer.map.and_more", more) else ""
         }
-        return null
+        var best = line(1)
+        for (shown in 2..names.size) {
+            val longer = line(shown)
+            if (!fits(longer)) break
+            best = longer
+        }
+        return best
     }
 
     fun isPicked(biome: ResourceKey<Biome>): Boolean = biome in picked
