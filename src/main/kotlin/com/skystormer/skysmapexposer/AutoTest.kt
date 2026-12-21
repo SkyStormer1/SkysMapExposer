@@ -113,7 +113,11 @@ object AutoTest {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(
             net.minecraft.resources.Identifier.fromNamespaceAndPath("skysmapexposer", "autotest_heads"),
             object : net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement {
+                //? if >=26.4 {
+                /*override fun extractRenderState(graphics: net.minecraft.client.gui.GuiGraphicsExtractor) {
+                *///?} else {
                 override fun extractRenderState(graphics: net.minecraft.client.gui.GuiGraphicsExtractor, delta: net.minecraft.client.DeltaTracker) {
+                //?}
                     if (headLogging) logHeads()
                 }
             },
@@ -401,8 +405,13 @@ object AutoTest {
                     val window = client.window.handle()
                     if (verb == "moveto") {
                         val (x, y) = rest.split(' ').map { it.toDouble() }
+                        //? if >=26.4 {
+                        /*val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 5 }.apply { isAccessible = true }
+                        move.invoke(handler, window, x, y, 0.0, 0.0)
+                        *///?} else {
                         val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 3 }.apply { isAccessible = true }
                         move.invoke(handler, window, x, y)
+                        //?}
                     } else {
                         val (which, how) = rest.split(' ')
                         val press = handler.javaClass.declaredMethods.first { it.name == "onButton" && it.parameterCount == 3 }.apply { isAccessible = true }
@@ -506,7 +515,12 @@ object AutoTest {
                     val texts = rest.split('|').map(String::trim).toSet()
                     val buttons = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.AbstractButton>()
                         ?.filter { it.active && it.message.string.trim() in texts }.orEmpty()
-                    buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)) }
+                    //? if >=26.4 {
+                    /*val enter = net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0, false)
+                    *///?} else {
+                    val enter = net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)
+                    //?}
+                    buttons.forEach { it.onPress(enter) }
                     Log.info("AutoTest: pressed {} buttons reading {}", buttons.size, texts)
                 }
                 // `boxes`: every text box on the open screen, nested ones (the settings' rows) too, and what it holds.

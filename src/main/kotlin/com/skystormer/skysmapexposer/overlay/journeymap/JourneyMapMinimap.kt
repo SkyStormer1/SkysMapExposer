@@ -101,7 +101,7 @@ internal object JourneyMapMinimap {
             val terrain = JourneyMapTerrain.pictures(ui, dimension)
             val tint = JourneyMapBiomes.pictures(ui, dimension)
             if (terrain.isEmpty() && tint.isEmpty()) return
-                        val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
+            val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
             for (pictures in arrayOf(terrain, tint)) for (picture in pictures) {
                 val view = ModTexture.viewOf(picture.texture)
                 val northWest = renderer.getBlockPixelInGridExact(BlockPos(picture.westX, 0, picture.northZ))

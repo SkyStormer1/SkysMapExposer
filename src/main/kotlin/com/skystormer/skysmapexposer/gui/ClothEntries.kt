@@ -101,7 +101,7 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
     override fun children(): List<GuiEventListener> = widgets
 
     //? if >=26.4 {
-    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162) still leave it unanswered.
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162 to 26.4.173) still leave it unanswered.
     override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority =
         widgets.maxOfOrNull { it.narrationPriority(trigger) } ?: NarratableEntry.NarrationPriority.NONE
     *///?}
@@ -148,7 +148,7 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
     private var lines: List<FormattedCharSequence> = emptyList()
 
     //? if >=26.4 {
-    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162) still leave it unanswered.
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162 to 26.4.173) still leave it unanswered.
     override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority = NarratableEntry.NarrationPriority.NONE
     *///?}
 

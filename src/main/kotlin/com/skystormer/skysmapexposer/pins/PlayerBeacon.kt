@@ -80,6 +80,7 @@ object PlayerBeacon : HudElement {
 
     //? if >=26.4 {
     /*override fun extractRenderState(graphics: GuiGraphicsExtractor) {
+        if (off) return
         try {
             draw(graphics, graphics.deltaTracker().getGameTimeDeltaPartialTick(true))
     *///?} else {

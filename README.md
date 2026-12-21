@@ -89,7 +89,7 @@ You need:
 
 - Minecraft **26.2** (Fabric Loader 0.18.4 or newer), **26.3** (Fabric Loader 0.19.3 or newer) or **26.4** (Fabric Loader 0.20.0 or newer), with the jar made for it
 - **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
-- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer
+- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer (6.0.12 on Minecraft 26.4)
   ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
