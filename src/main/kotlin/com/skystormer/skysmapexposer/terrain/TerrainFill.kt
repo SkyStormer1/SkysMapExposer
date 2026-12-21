@@ -426,24 +426,23 @@ object TerrainFill {
                         val file = spareFile(key)
                         val saved = runCatching { Files.readAllBytes(file) }.getOrNull()
                         val bytes = saved ?: blueMap.hiresTile(job.map, tx, tz)
+                        // Read first, so a tile that does not read is never kept to be read again.
+                        val faces = bytes?.let { HiresTile.read(BlueMap.gunzipIfNeeded(it, MAX_TILE_BYTES)) }
                         if ((later[key] ?: 0) > 0) {
-                            if (saved == null && bytes != null) runCatching { Files.createDirectories(spare); SafeFiles.write(file, bytes) }
+                            if (saved == null && bytes != null && !job.cancelled) runCatching { Files.createDirectories(spare); SafeFiles.write(file, bytes) }
                         } else if (saved != null) {
                             runCatching { Files.deleteIfExists(file) }
                         }
-                        if (bytes == null) return@supplyAsync null
-                        val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
-                        ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
+                        faces?.let { ChunkRebuilder.Tile(it, layout.blockX(tx), layout.blockZ(tz)) }
                     }, downloads)
                 }
             }
-            // A piece starting: it no longer waits for its tiles, and those no later piece reads are
-            // deleted, unless one is being fetched still (that fetch deletes it when done).
-            fun started(piece: Pair<Int, Int>) {
-                for (key in tilesOf(piece)) {
-                    if (later.merge(key, -1, Int::plus)!! > 0) continue
-                    if (tiles.peek(key)?.isDone != false) runCatching { Files.deleteIfExists(spareFile(key)) }
-                }
+            // A piece starting: it no longer waits for its tiles. Those no later piece reads, after this
+            // piece has asked for its own: a fetch that is done (or a tile in memory) has read its file,
+            // which goes now; one still under way, or about to read it, deletes it itself when done.
+            fun started(piece: Pair<Int, Int>): List<Long> = tilesOf(piece).filter { key -> later.merge(key, -1, Int::plus)!! <= 0 }
+            fun lastUsed(keys: List<Long>) {
+                for (key in keys) if (tiles.peek(key)?.isDone == true) runCatching { Files.deleteIfExists(spareFile(key)) }
             }
 
             var built = 0
@@ -505,7 +504,7 @@ object TerrainFill {
                     if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.fill.drive_full", SharedTerrain.size(free)))
                 }
 
-                started(piece)
+                val done = started(piece)
                 val inPiece = ArrayList<ChunkPos>()
                 for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
                     for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
@@ -520,7 +519,10 @@ object TerrainFill {
                 }
                 job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", index * 100 / pieces.size, summary(job))
                 val chunks = inPiece.filter { it in wanted }
-                if (chunks.isEmpty()) continue
+                if (chunks.isEmpty()) {
+                    lastUsed(done)
+                    continue
+                }
 
                 val minX = chunks.minOf { it.minBlockX }; val maxX = chunks.maxOf { it.maxBlockX }
                 val minZ = chunks.minOf { it.minBlockZ }; val maxZ = chunks.maxOf { it.maxBlockZ }
@@ -528,6 +530,7 @@ object TerrainFill {
                 for (tx in layout.tileX(minX)..layout.tileX(maxX)) {
                     for (tz in layout.tileZ(minZ)..layout.tileZ(maxZ)) fetches += tile(tx, tz)
                 }
+                lastUsed(done)
                 val targetsHere = wanted.values.flatten().distinct()
                 // Rebuilt on a rebuilding thread once its tiles are in; the mods' own forms made there too.
                 val rebuild = CompletableFuture.supplyAsync({
@@ -581,12 +584,14 @@ object TerrainFill {
         } finally {
             // Stopped too, so the last batch shows: a target reloads only into the level it was made
             // for ([BobbyTarget.afterBatch]), so leaving the world tells nothing to reload into it.
-            // Nothing of the tiles is kept past the fill, finished, stopped or failed.
-            deleteFolder(sparesOf(job.session))
             job.progress.active.forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
             builders.shutdownNow()
+            // Nothing of the tiles is kept past the fill, finished, stopped or failed: once the
+            // downloads still under way have stopped (they write no spare once cancelled).
+            runCatching { downloads.awaitTermination(10, TimeUnit.SECONDS) }
+            deleteFolder(sparesOf(job.session))
             blueMap.close()
             job.finished = true
             job.endedAt = System.currentTimeMillis()
@@ -603,7 +608,11 @@ object TerrainFill {
      * Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder
      * (up to tens of GB): once as the session starts, on its cache thread ([Session]).
      */
-    fun clearOldCache(session: Session) = deleteFolder(session.folder.resolve("hires"))
+    fun clearOldCache(session: Session) {
+        deleteFolder(session.folder.resolve("hires"))
+        // A fill cut short by the game closing leaves its spare tiles: no fill runs yet as a session starts.
+        deleteFolder(sparesOf(session))
+    }
 
     /** Deletes [folder] and everything in it, if it is there; a file that will not go is left. */
     private fun deleteFolder(folder: Path) {
