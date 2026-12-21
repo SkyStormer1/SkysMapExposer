@@ -497,6 +497,7 @@
   "skysmapexposer.download.nothing_asked": "That question is no longer open",
   "skysmapexposer.download.not_downloading": "Not downloading: nothing was written",
   "skysmapexposer.fill.leaves_little": "That would leave only %s free on the drive, before what the mods filled write.",
+  "skysmapexposer.fill.drive_full": "the drive is nearly full (%s free)",
   "skysmapexposer.fill.may_not_fit": "That guess, made from the 3D tiles near you, is more than the %s free on the drive. Tiles away from builds are often far smaller, but make room first if you can.",
   "skysmapexposer.download.waiting_for_xaero_save.one": "%2$s: waiting for Xaero to save the last region…",
   "skysmapexposer.download.waiting_for_xaero_save.other": "%2$s: waiting for Xaero to save the last %1$s regions…",

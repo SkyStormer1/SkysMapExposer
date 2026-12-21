@@ -152,9 +152,9 @@ object TerrainFill {
 
     /**
      * Whether a BlueMap map has 3D tiles to fill from, as found by [check]: null [problem] when it
-     * has, with the average size of the tiles found, for the estimate.
+     * has, with the middle size of the tiles found, for the estimate.
      */
-    private class Checked(val problem: String?, val averageBytes: Long)
+    private class Checked(val problem: String?, val typicalBytes: Long)
 
     /**
      * Answers of [check] per map, for the session they were found in; asked again next session.
@@ -180,7 +180,7 @@ object TerrainFill {
     }
 
     /** What a fill around you would download, and that it cannot be undone, for the confirm screen. */
-    class Estimate(val text: String, val problem: String? = null)
+    class Estimate(val text: String)
 
     /**
      * Before a fill: off the client thread, checks that BlueMap has 3D tiles around you, then works
@@ -202,10 +202,10 @@ object TerrainFill {
         val known = checkedHere(session)
         background("SkysMapExposer terrain check") {
             val answer = known[map] ?: findTiles(session, map, x, z)
-            val estimate = if (answer.problem != null) null else estimate(session, map, x, z, blocks, answer.averageBytes, chosen)
+            val estimate = if (answer.problem != null) null else estimate(session, map, x, z, blocks, answer.typicalBytes, chosen)
             minecraft.execute {
                 if (checkedFor === session) known[map] = answer
-                done(answer.problem ?: estimate?.problem, estimate?.takeIf { it.problem == null })
+                done(answer.problem, estimate)
             }
         }
     }
@@ -236,7 +236,7 @@ object TerrainFill {
         }
     }
 
-    private fun estimate(session: Session, map: String, x: Int, z: Int, blocks: Int, averageBytes: Long, chosen: List<String>): Estimate {
+    private fun estimate(session: Session, map: String, x: Int, z: Int, blocks: Int, typicalBytes: Long, chosen: List<String>): Estimate {
         val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.common.and")))
         val layout = try {
             session.blueMap.hiresLayout(map)
@@ -246,22 +246,30 @@ object TerrainFill {
         val cache = cacheOf(session, map)
         // Only where BlueMap has anything, as map preparation found it (its flat finest tiles), when
         // that is known in full: land never rendered and past the border has no 3D tiles to download.
-        val scan = session.scans[map]?.takeIf { !it.limited }
-        val flat = if (scan != null) session.layout(map)?.tileSize else null
+        // Not when it misses the flat tile you stand in, where 3D tiles were just found: then it is
+        // out of date (land rendered since, or a coarse tile that failed to load) and everything counts.
+        fun flatTile(block: Int, size: Int) = Math.floorDiv(block, size)
+        val scan = session.scans[map]?.takeIf {
+            !it.result.limited && (flatTile(x, it.tileSize) to flatTile(z, it.tileSize)) in it.result.finest
+        }
         var missing = 0
+        var skipped = 0
         val now = System.currentTimeMillis()
         for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
             for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
-                if (scan != null && flat != null) {
+                if (scan != null) {
                     val middleX = layout.blockX(tx) + layout.tileSize / 2
                     val middleZ = layout.blockZ(tz) + layout.tileSize / 2
-                    if ((Math.floorDiv(middleX, flat) to Math.floorDiv(middleZ, flat)) !in scan.finest) continue
+                    if ((flatTile(middleX, scan.tileSize) to flatTile(middleZ, scan.tileSize)) !in scan.result.finest) {
+                        skipped++
+                        continue
+                    }
                 }
                 if (!fresh(cache, tx, tz, now)) missing++
             }
         }
-        val size = missing * averageBytes
-        val download = if (missing == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
+        val size = missing * typicalBytes
+        val download = if (missing == 0 && skipped == 0) Ui.text("skysmapexposer.fill.bluemaps_3d_tiles_there")
         else Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         // The tiles are kept on this drive, and the mods filled write theirs besides, which cannot be told ahead.
         val free = DownloadCheck.room(cache).first
@@ -432,6 +440,10 @@ object TerrainFill {
                 while (pending.size >= AHEAD) finish(pending.removeFirst())
                 waitWhileBusy()
                 if (job.cancelled) break
+                // Out of room (the guess before starting is only a guess): stopped, not every tile left asked for and lost.
+                DownloadCheck.room(cache).first?.let { free ->
+                    if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.fill.drive_full", SharedTerrain.size(free)))
+                }
 
                 val inPiece = ArrayList<ChunkPos>()
                 for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
