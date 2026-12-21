@@ -85,6 +85,7 @@ class ConfigFileTest {
           "progressLines": false,
           "updateCheck": false,
           "seaFloorHires": true,
+          "headsAhead": true,
           "prepareTilesPerSecond": 8,
           "servers": [
             {

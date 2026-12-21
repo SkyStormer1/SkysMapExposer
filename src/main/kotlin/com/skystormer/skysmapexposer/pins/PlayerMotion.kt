@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.pins
 
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapExposerClient
 import net.minecraft.client.Minecraft
 import java.util.UUID
@@ -44,11 +45,12 @@ object PlayerMotion {
         prune(now)
         val entry = entries.getOrPut(Key(player.uuid, dimension)) {
             val lag = if (player.map != null) blueMapLag else mapSyncLag
-            Entry(HeadTrack(player.x, player.y, player.z, now - (lag.seconds * 1e9).toLong(), lag))
+            Entry(HeadTrack(player.x, player.y, player.z, now - (lag.seconds * 1e9).toLong(), lag, exact = !Config.headsAhead))
         }
         if (player === entry.askedWith && partialTicks == entry.askedPartial && now - entry.askedAt < SAME_FRAME_NS) return entry.answer
         entry.usedAt = now
         val track = entry.track
+        track.setExact(!Config.headsAhead, now)
         val loadedAt = loaded(player.uuid, dimension)?.getPosition(partialTicks)?.let { doubleArrayOf(it.x, it.y, it.z) }
         val answer = track.update(player, player.x, player.y, player.z, loadedAt, now)
         entry.askedWith = player

@@ -228,6 +228,13 @@ object Config {
      */
     var seaFloorHires by bool(false)
 
+    /**
+     * Experimental: far players' heads drawn where they most likely are now, running on a little
+     * past a stop or a turn, rather than along their exact path a couple of seconds behind
+     * ([com.skystormer.skysmapexposer.pins.HeadTrack.exact]).
+     */
+    var headsAhead by bool(false)
+
     /** Whether picked biomes are tinted on Xaero's minimap too, when it is installed. */
     var minimapBiomes by bool(true)
 

@@ -610,6 +610,11 @@ object SettingsScreen {
                 },
             )
             tab.addEntry(
+                selector("skysmapexposer.settings.far_heads", "skysmapexposer.settings.far_heads_tip", "headsAhead", arrayOf(false, true)) {
+                    Component.translatable(if (it) "skysmapexposer.settings.far_heads_ahead" else "skysmapexposer.settings.far_heads_exact")
+                },
+            )
+            tab.addEntry(
                 selector("skysmapexposer.settings.download_quality", "skysmapexposer.settings.download_quality_tip", "downloadQuality",
                     Config.DownloadQuality.entries.toTypedArray()) { Component.literal(it.label) },
             )

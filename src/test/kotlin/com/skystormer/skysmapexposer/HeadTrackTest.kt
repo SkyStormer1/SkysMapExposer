@@ -22,6 +22,8 @@ class HeadTrackTest {
         /** As often as BlueMap is asked. */
         val gap: Double = PlayerMotion.BLUEMAP_EVERY_MS / 1000.0,
         val learned: HeadTrack.Lag = HeadTrack.Lag(1.0),
+        /** Exact path (the default) or up to date (Experimental). */
+        val exact: Boolean = true,
     ) {
         val drawn = ArrayList<Pair<Double, DoubleArray>>()
         private var report: Any = Any()
@@ -30,7 +32,7 @@ class HeadTrackTest {
 
         fun go(until: Double, from: Double = 0.0, start: HeadTrack? = null): HeadTrack {
             val first = path(from)
-            val track = start ?: HeadTrack(first[0], first[1], first[2], ns(from - lag), learned)
+            val track = start ?: HeadTrack(first[0], first[1], first[2], ns(from - lag), learned, exact)
             var t = from
             while (t <= until) {
                 if (t >= nextReport) {
@@ -60,8 +62,8 @@ class HeadTrackTest {
     }
 
     @Test
-    fun outOfRangeTheHeadKeepsUpWithThePlayer() {
-        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 3.0 })
+    fun upToDateOutOfRangeTheHeadKeepsUpWithThePlayer() {
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 3.0 }, exact = false)
         run.go(until = 12.0)
         // Running on steadily: where they really are, not a couple of seconds behind as before.
         for ((t, at) in run.drawn.filter { it.first > 3.0 }) {
@@ -71,9 +73,9 @@ class HeadTrackTest {
     }
 
     @Test
-    fun aHeadOvershootsAStopByNoMoreThanOneReportsWorth() {
+    fun upToDateAHeadOvershootsAStopByNoMoreThanOneReportsWorth() {
         // Stops at 7 s. Heard of 1 s late, and reports come 1 s apart: at most 2 s of running too far.
-        val run = Run(path = { t -> doubleArrayOf(5.6 * minOf(t, 7.0), 64.0, 0.0) }, loaded = { false })
+        val run = Run(path = { t -> doubleArrayOf(5.6 * minOf(t, 7.0), 64.0, 0.0) }, loaded = { false }, exact = false)
         run.go(until = 14.0)
         val furthest = run.drawn.maxOf { it.second[0] }
         assertTrue(furthest <= 5.6 * 7.0 + 5.6 * 2.0 + 0.1, "ran on to $furthest")
@@ -131,15 +133,103 @@ class HeadTrackTest {
     }
 
     @Test
-    fun withTheLagLearnedTheHeadIsCloseOutOfRange() {
+    fun upToDateWithTheLagLearnedTheHeadIsCloseOutOfRange() {
         // Learned in range for 30 s, then out of range: within about a block of where they really are.
         val lag = HeadTrack.Lag(1.0)
-        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 30.0 }, lag = 2.5, learned = lag)
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 30.0 }, lag = 2.5, learned = lag, exact = false)
         run.go(until = 45.0)
         val late = run.drawn.filter { it.first > 33.0 }
         for ((t, at) in late) {
             val off = hypot(5.6 * t - at[0], at[2])
             assertTrue(off < 1.5, "${"%.1f".format(off)} blocks off at ${"%.2f".format(t)} s")
+        }
+    }
+
+    @Test
+    fun exactPathNeverRunsPastAStop() {
+        val run = Run(path = { t -> doubleArrayOf(5.6 * minOf(t, 7.0), 64.0, 0.0) }, loaded = { false })
+        run.go(until = 14.0)
+        val furthest = run.drawn.maxOf { it.second[0] }
+        assertTrue(furthest <= 5.6 * 7.0 + 0.01, "ran on to $furthest")
+        assertEquals(5.6 * 7.0, run.drawn.last().second[0], 0.01)
+    }
+
+    @Test
+    fun exactPathRunsAtThePlayersSpeedACoupleOfSecondsBehind() {
+        // Reported 1 s late, 1 s apart: drawn a little over 2 s behind, moving every frame at their speed.
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { false })
+        run.go(until = 20.0)
+        val steady = run.drawn.filter { it.first > 6.0 }
+        for ((t, at) in steady) {
+            val behind = (5.6 * t - at[0]) / 5.6
+            assertTrue(behind in 1.9..2.5, "${"%.2f".format(behind)} s behind at ${"%.2f".format(t)} s")
+        }
+        for (i in 1 until steady.size) {
+            val step = steady[i].second[0] - steady[i - 1].second[0]
+            assertTrue(abs(step - 5.6 * FRAME) < 0.02, "moved ${"%.3f".format(step)} in a frame at ${"%.2f".format(steady[i].first)} s")
+        }
+    }
+
+    @Test
+    fun exactPathTurnsWhereThePlayerTurned() {
+        // East for 5 s, then north: the head goes round the same corner, never cutting or overshooting it.
+        val corner = 5.6 * 5.0
+        val run = Run(path = { t -> if (t < 5.0) doubleArrayOf(5.6 * t, 64.0, 0.0) else doubleArrayOf(corner, 64.0, -5.6 * (t - 5.0)) }, loaded = { false })
+        run.go(until = 14.0)
+        for ((t, at) in run.drawn) {
+            // Distance from the two legs of the run.
+            val offPath = minOf(abs(at[2]), abs(at[0] - corner))
+            // A report may land a frame past the corner, so the line between two may cut it by that much.
+            assertTrue(offPath < 5.6 * FRAME + 0.01 && at[0] <= corner + 0.01, "off the path at ${"%.2f".format(t)} s: ${at[0]}, ${at[2]}")
+        }
+    }
+
+    @Test
+    fun exactPathLeavingRangeKeepsMovingAndSettles() {
+        // Sprinting east, out of range from 3 s: moving again within a report or two, then its usual distance behind.
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { t -> t < 3.0 })
+        run.go(until = 20.0)
+        val stillFrom = run.drawn.filter { it.first in 3.0..20.0 }
+        var stoodStill = 0.0
+        for (i in 1 until stillFrom.size) if (stillFrom[i].second[0] - stillFrom[i - 1].second[0] < 1e-6) stoodStill += FRAME
+        assertTrue(stoodStill < 2.2, "stood still ${"%.2f".format(stoodStill)} s after leaving range")
+        for ((t, at) in run.drawn.filter { it.first > 15.0 }) {
+            val behind = (5.6 * t - at[0]) / 5.6
+            assertTrue(behind in 1.9..2.6, "${"%.2f".format(behind)} s behind at ${"%.2f".format(t)} s")
+        }
+    }
+
+    @Test
+    fun exactPathDoesNotStallWhenReportsComeUnevenly() {
+        // Reports 0.85 to 1.15 s apart, at random: the head keeps moving every frame once settled.
+        val random = java.util.Random(7)
+        val track = HeadTrack(0.0, 64.0, 0.0, ns(-1.0), HeadTrack.Lag(1.0))
+        var next = 1.0
+        var report = Any()
+        var reported = 0.0
+        var t = 0.0
+        var last = 0.0
+        var stalls = 0
+        while (t < 60.0) {
+            if (t >= next) { report = Any(); reported = 5.6 * (t - 1.0); next = t + 0.85 + random.nextDouble() * 0.3 }
+            track.reported(report, reported, 64.0, 0.0, ns(t))
+            val x = track.at(ns(t), loaded = false)[0]
+            if (t > 15.0 && x - last < 1e-6) stalls++
+            last = x
+            t += FRAME
+        }
+        assertTrue(stalls == 0, "stood still $stalls frames")
+    }
+
+    @Test
+    fun switchingModesEasesOverWithoutAJump() {
+        val run = Run(path = { t -> doubleArrayOf(5.6 * t, 64.0, 0.0) }, loaded = { false })
+        val track = run.go(until = 8.0)
+        track.setExact(false, ns(8.0 + FRAME))
+        run.go(until = 12.0, from = 8.0 + FRAME, start = track)
+        for (i in 1 until run.drawn.size) {
+            val step = abs(run.drawn[i].second[0] - run.drawn[i - 1].second[0])
+            assertTrue(step < 1.0, "jumped ${"%.2f".format(step)} blocks at ${"%.2f".format(run.drawn[i].first)} s")
         }
     }
 
