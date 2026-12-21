@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.daemonThreads
@@ -13,6 +14,8 @@ import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import net.minecraft.client.Minecraft
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
@@ -38,6 +41,9 @@ internal class SharedTiles<T>(keep: Int) {
     /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
     fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
         tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also { tiles[key] = it }
+
+    /** Tile [key] as being fetched or read, if it still is, without starting anything or marking it used. */
+    fun peek(key: Long): CompletableFuture<T>? = tiles.entries.firstOrNull { it.key == key }?.value
 }
 
 /**
@@ -47,8 +53,10 @@ internal class SharedTiles<T>(keep: Int) {
  * Works through the area nearest first, a few chunks at a time ([BATCH] × [BATCH]): download that
  * piece's tiles, rebuild its chunks, hand them over, forget them. So memory use stays the same
  * however big the area, and it waits whenever one of the mods falls behind. Downloaded tiles are
- * held in memory only while their pieces are rebuilt, never written to disk: a few thousand blocks
- * of them come to tens of GB, far more than the mods keep of the same land.
+ * held in memory only while their pieces are rebuilt, and a tile a later piece needs as well (the
+ * next ring out shares its edge) waits in a folder of its own until that piece has read it: nothing
+ * is kept once the fill ends. A few thousand blocks of them come to tens of GB, far more than the
+ * mods keep of the same land.
  *
  * None of it runs on the client thread. The next few pieces ([AHEAD]) are downloaded ([DOWNLOADERS]
  * tiles at a time: BlueMap usually runs on the game server itself) and rebuilt ([BUILDERS] threads,
@@ -398,13 +406,49 @@ object TerrainFill {
             pieces.sortWith(compareBy<Pair<Int, Int>> { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
                 .thenBy { (bx, bz) -> atan2((bz * BATCH + BATCH / 2 - c.z()).toDouble(), (bx * BATCH + BATCH / 2 - c.x()).toDouble()) })
 
+            // The tiles each piece reads: the chunks in it within the fill, before asking the mods.
+            fun tilesOf(piece: Pair<Int, Int>): List<Long> {
+                val minX = maxOf(piece.first * BATCH, c.x() - r) * 16
+                val maxX = minOf(piece.first * BATCH + BATCH - 1, c.x() + r) * 16 + 15
+                val minZ = maxOf(piece.second * BATCH, c.z() - r) * 16
+                val maxZ = minOf(piece.second * BATCH + BATCH - 1, c.z() + r) * 16 + 15
+                val out = ArrayList<Long>()
+                for (tx in layout.tileX(minX)..layout.tileX(maxX)) for (tz in layout.tileZ(minZ)..layout.tileZ(maxZ)) out += packXZ(tx, tz)
+                return out
+            }
+            // How many pieces not yet started read each tile: one still wanted later is saved to
+            // [spare] when it comes in, read back by that piece, and deleted once none is left to.
+            val later = ConcurrentHashMap<Long, Int>()
+            for (piece in pieces) for (key in tilesOf(piece)) later.merge(key, 1, Int::plus)
+            val spare = sparesOf(job.session)
+            deleteFolder(spare)
+            fun spareFile(key: Long): Path = spare.resolve("${(key shr 32).toInt()}_${key.toInt()}.prbm")
+
             val tiles = SharedTiles<ChunkRebuilder.Tile?>(KEPT_TILES)
-            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = tiles.get(packXZ(tx, tz)) {
-                CompletableFuture.supplyAsync({
-                    val bytes = blueMap.hiresTile(job.map, tx, tz) ?: return@supplyAsync null
-                    val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
-                    ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
-                }, downloads)
+            fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = packXZ(tx, tz).let { key ->
+                tiles.get(key) {
+                    CompletableFuture.supplyAsync({
+                        val file = spareFile(key)
+                        val saved = runCatching { Files.readAllBytes(file) }.getOrNull()
+                        val bytes = saved ?: blueMap.hiresTile(job.map, tx, tz)
+                        if ((later[key] ?: 0) > 0) {
+                            if (saved == null && bytes != null) runCatching { Files.createDirectories(spare); SafeFiles.write(file, bytes) }
+                        } else if (saved != null) {
+                            runCatching { Files.deleteIfExists(file) }
+                        }
+                        if (bytes == null) return@supplyAsync null
+                        val faces = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
+                        ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz))
+                    }, downloads)
+                }
+            }
+            // A piece starting: it no longer waits for its tiles, and those no later piece reads are
+            // deleted, unless one is being fetched still (that fetch deletes it when done).
+            fun started(piece: Pair<Int, Int>) {
+                for (key in tilesOf(piece)) {
+                    if (later.merge(key, -1, Int::plus)!! > 0) continue
+                    if (tiles.peek(key)?.isDone != false) runCatching { Files.deleteIfExists(spareFile(key)) }
+                }
             }
 
             var built = 0
@@ -466,6 +510,7 @@ object TerrainFill {
                     if (DownloadCheck.noRoom(0, free)) throw IOException(Ui.text("skysmapexposer.fill.drive_full", SharedTerrain.size(free)))
                 }
 
+                started(piece)
                 val inPiece = ArrayList<ChunkPos>()
                 for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
                     for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
@@ -541,6 +586,8 @@ object TerrainFill {
         } finally {
             // Stopped too, so the last batch shows: a target reloads only into the level it was made
             // for ([BobbyTarget.afterBatch]), so leaving the world tells nothing to reload into it.
+            // Nothing of the tiles is kept past the fill, finished, stopped or failed.
+            deleteFolder(sparesOf(job.session))
             job.progress.active.forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
@@ -554,9 +601,14 @@ object TerrainFill {
     private fun summary(job: Job): String =
         job.sent.entries.joinToString(", ") { Ui.plural("skysmapexposer.fill.chunks_to", it.value, it.key) }
 
+    /** Where a fill keeps the tiles a later piece still needs, while it runs: [session]'s `fill-tiles` folder. */
+    private fun sparesOf(session: Session): Path = session.folder.resolve("fill-tiles")
+
     /** Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder. */
-    private fun clearOldCache(session: Session) {
-        val folder = session.folder.resolve("hires")
+    private fun clearOldCache(session: Session) = deleteFolder(session.folder.resolve("hires"))
+
+    /** Deletes [folder] and everything in it, if it is there; a file that will not go is left. */
+    private fun deleteFolder(folder: Path) {
         if (!Files.isDirectory(folder)) return
         runCatching {
             Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.delete(it) } } }
