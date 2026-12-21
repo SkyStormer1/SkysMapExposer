@@ -181,7 +181,10 @@ internal object JourneyMapMenus {
             moveTo(map, x, z)
         }
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
-        val above = MapMenu.lines(map.screen.width)
+        // JourneyMap's own label style draws in real pixels at its full-map font scale: the width the
+        // line may take is measured at that size, so it is cut where it would really reach.
+        val lineWidth = (if (map is Fullscreen && themed) themedWidth(map) else null) ?: map.screen.width
+        val above = MapMenu.lines(lineWidth)
         JourneyMapSelection.draw(map, event.graphics)
         if (below.isEmpty() && above.isEmpty()) return
         val drawn = map is Fullscreen && themed && try {
@@ -193,6 +196,15 @@ internal object JourneyMapMenus {
             false
         }
         if (!drawn) MapMenu.draw(event.graphics, below + above, map.screen.width / 2, LINES_TOP)
+    }
+
+    /** [map]'s width in the units [drawThemed] measures its lines in (GUI scale over JourneyMap's font scale); null if this JourneyMap has no such settings. */
+    private fun themedWidth(map: Fullscreen): Int? = try {
+        val factor = journeymap.client.ui.component.screens.JmUI.calculateScaleFactor()
+        val fontScale = journeymap.client.JourneymapClient.getInstance().fullMapProperties.fontScale.get().toDouble()
+        if (fontScale > 0) (map.screen.width * factor / fontScale).toInt() else null
+    } catch (e: LinkageError) {
+        null
     }
 
     /** Whether JourneyMap's own label drawing is there to use ([drawThemed]). */
