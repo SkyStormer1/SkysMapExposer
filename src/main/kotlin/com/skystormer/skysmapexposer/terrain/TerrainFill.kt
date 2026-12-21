@@ -108,12 +108,14 @@ object TerrainFill {
     private const val PIECE_WAIT_MINUTES = 10L
 
     /**
-     * BlueMap going quiet part way (a restart, a dropped connection): a 3D tile that fails is asked
-     * for again every [RETRY_MS] for up to [OUTAGE_NS]. When every tile has failed for that long,
-     * BlueMap is taken to be gone and the fill stops, saying to run it again.
+     * BlueMap going quiet part way (a restart, a dropped connection): a 3D tile that gets no answer,
+     * or a server error, is asked for again every [RETRY_MS] for up to [OUTAGE_NS]. When at least
+     * [OUTAGE_TILES] different tiles, and no tile at all, have come in for that long, BlueMap is taken
+     * to be gone and the fill stops, saying to run it again.
      */
     private val OUTAGE_NS = TimeUnit.SECONDS.toNanos(60)
     private const val RETRY_MS = 5_000L
+    private const val OUTAGE_TILES = 3
 
     /**
      * The most one 3D tile may unpack to. Real ones are well under 10 MB; a server sending more is
@@ -439,21 +441,28 @@ object TerrainFill {
             deleteFolder(spare)
             fun spareFile(key: Long): Path = spare.resolve("${(key shr 32).toInt()}_${key.toInt()}.prbm")
 
-            // When the 3D tiles began failing one after another (0 while they come in), shared by the
-            // downloads: a lone tile that keeps failing while others arrive is no outage.
+            // When the 3D tiles began failing one after another (0 while they come in), and which, shared
+            // by the downloads: one or two tiles that keep failing (the fill waits behind them, so no
+            // other comes in meanwhile) are no outage; they give up on their own after [OUTAGE_NS].
             val failingSince = AtomicLong(0)
+            val failing = ConcurrentHashMap.newKeySet<Long>()
             fun download(tx: Int, tz: Int): ByteArray? {
                 var mine = 0L
                 while (true) {
                     try {
-                        return blueMap.hiresTile(job.map, tx, tz).also { failingSince.set(0) }
+                        return blueMap.hiresTile(job.map, tx, tz).also {
+                            failingSince.set(0)
+                            failing.clear()
+                        }
                     } catch (e: IOException) {
-                        if (e is BlueMap.ReplyTooBig || job.cancelled) throw e
+                        // An answer, not silence: too big, or refused (4xx) as every try would be.
+                        if (e is BlueMap.ReplyTooBig || (e is BlueMap.HttpStatus && e.status < 500) || job.cancelled) throw e
                         val now = System.nanoTime()
                         failingSince.compareAndSet(0, now)
+                        failing += packXZ(tx, tz)
                         if (mine == 0L) mine = now
                         val since = failingSince.get()
-                        if (since != 0L && now - since > OUTAGE_NS) {
+                        if (since != 0L && now - since > OUTAGE_NS && failing.size >= OUTAGE_TILES) {
                             if (job.blueMapGone == null) job.blueMapGone = e.message ?: e.javaClass.simpleName
                             throw e
                         }

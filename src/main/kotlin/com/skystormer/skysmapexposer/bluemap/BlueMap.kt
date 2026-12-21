@@ -353,7 +353,7 @@ class BlueMap(
             304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
             204 -> TileReply.Empty
             404 -> notFound(map)
-            else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_hires_tile", response.statusCode(), map, tileX, tileZ))
+            else -> throw HttpStatus(response.statusCode(), Ui.text("skysmapexposer.bluemap.http_hires_tile", response.statusCode(), map, tileX, tileZ))
         }
     }
 
@@ -493,6 +493,9 @@ class BlueMap(
 
     /** A reply given up on for passing its size limit: the same reply every time it is asked for, so not worth asking again soon. */
     class ReplyTooBig : IOException(Ui.text("skysmapexposer.bluemap.reply_too_big"))
+
+    /** A reply with a status that is neither a tile nor "none here", with that [status]: see [fetchHires]. */
+    class HttpStatus(val status: Int, message: String) : IOException(message)
 
     /** BlueMap's answer that a map has no hires (3D) layout it can be read by: see [hiresLayout]. */
     class NoHires(message: String) : IOException(message)
