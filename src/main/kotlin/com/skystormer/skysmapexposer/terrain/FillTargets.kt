@@ -3,6 +3,9 @@ package com.skystormer.skysmapexposer.terrain
 import com.seibel.distanthorizons.api.DhApi
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.skystormer.skysmapexposer.Ui
 import de.johni0702.minecraft.bobby.FakeChunkManager
@@ -106,6 +109,9 @@ class BobbyTarget private constructor(
     override val name = "Bobby"
     private var lastReload = 0L
 
+    /** The session the fill is for: a chunk finished after you left notes nothing in the next one. */
+    private val session = Session.current
+
     override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
     /** Every chunk's saved copy asked for at once: Bobby reads them on its own thread. */
@@ -116,7 +122,12 @@ class BobbyTarget private constructor(
 
     override fun prepare(chunk: BuiltChunk): Any = tag(chunk)
 
-    override fun accept(chunk: BuiltChunk, prepared: Any?) = storage.save(chunk.pos, prepared as CompoundTag)
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
+        storage.save(chunk.pos, prepared as CompoundTag)
+        // Its biomes are guessed from BlueMap's colours, and Bobby shows the chunk to your map as if
+        // the server sent it: noted, so the map says "(guessed)" until you go there yourself.
+        session?.let { DownloadedGuesses.note(it, MapExposerClient.dimensionOf(level), listOf(chunk.pos.x() to chunk.pos.z())) }
+    }
 
     override fun afterBatch(last: Boolean) {
         // Shows what was just written, near you, without waiting for you to move. At most every 5 s

@@ -151,9 +151,12 @@ object MapExposerClient : ClientModInitializer {
         // your map of it becomes current.
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
             val session = Session.current ?: return@register
+            // Only the server's chunks come here (Bobby's never do, as of Bobby 5.2); kept in case a
+            // later Bobby sends its own: one put back from its store is not you being there.
+            if (isBobbyChunk(chunk)) return@register
             val dimension = dimensionOf(level)
             session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
-            // Your map has the game's own biomes there now: no longer a download's guess, so off the record, which stays small.
+            // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
             session.guessedBiomes.forget(dimension, chunk.pos.x(), chunk.pos.z())
         }
 
@@ -220,6 +223,9 @@ object MapExposerClient : ClientModInitializer {
 
     fun dimensionOf(level: ClientLevel): String = level.dimension().identifier().toString()
 
+    /** Whether [chunk] is one Bobby put back from its store rather than one the server sent. Bobby is optional, so by name. */
+    fun isBobbyChunk(chunk: Any): Boolean = chunk.javaClass.name.startsWith("de.johni0702.minecraft.bobby.")
+
     private fun recordLoadedChunks(client: Minecraft, session: Session) {
         val level = client.level ?: return
         val player = client.player ?: return
@@ -230,7 +236,10 @@ object MapExposerClient : ClientModInitializer {
         val centreZ = player.chunkPosition().z()
         for (chunkX in centreX - radius..centreX + radius) {
             for (chunkZ in centreZ - radius..centreZ + radius) {
-                if (level.chunkSource.hasChunk(chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
+                // Bobby answers for the chunks it shows past the server's view, and makes the render
+                // distance yours rather than the server's: those are not you being there.
+                val chunk = level.chunkSource.getChunk(chunkX, chunkZ, false) ?: continue
+                if (!isBobbyChunk(chunk)) session.visits.record(dimension, chunkX, chunkZ, now)
             }
         }
     }

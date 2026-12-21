@@ -569,7 +569,12 @@ object TerrainFill {
                 val wanted = HashMap<ChunkPos, ArrayList<FillTarget>>()
                 for (target in progress.active.toList()) {
                     val yes = progress.use(target, nowIn()) { target.wanted(inPiece) } ?: continue
-                    for (pos in yes) wanted.getOrPut(pos) { ArrayList() } += target
+                    for (pos in yes) {
+                        // Not into Bobby where you have been: your map would take the chunk's guessed
+                        // biomes over the ones you saw. Bobby gets it the next time you go there.
+                        if (target is BobbyTarget && job.session.visits.lastSeen(job.dimension, pos.x(), pos.z()) != 0) continue
+                        wanted.getOrPut(pos) { ArrayList() } += target
+                    }
                 }
                 job.message = Ui.text("skysmapexposer.fill.filling_from_bluemap", index * 100 / pieces.size, summary(job))
                 val chunks = inPiece.filter { it in wanted }
