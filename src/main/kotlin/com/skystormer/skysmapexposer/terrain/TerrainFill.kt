@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
@@ -107,6 +108,14 @@ object TerrainFill {
     private const val PIECE_WAIT_MINUTES = 10L
 
     /**
+     * BlueMap going quiet part way (a restart, a dropped connection): a 3D tile that fails is asked
+     * for again every [RETRY_MS] for up to [OUTAGE_NS]. When every tile has failed for that long,
+     * BlueMap is taken to be gone and the fill stops, saying to run it again.
+     */
+    private val OUTAGE_NS = TimeUnit.SECONDS.toNanos(60)
+    private const val RETRY_MS = 5_000L
+
+    /**
      * The most one 3D tile may unpack to. Real ones are well under 10 MB; a server sending more is
      * broken or hostile, and [DOWNLOADERS] of these at once must still fit in a small game's memory.
      */
@@ -132,6 +141,8 @@ object TerrainFill {
         @Volatile var cancelled = false
         @Volatile var finished = false
         @Volatile var message = Ui.text("skysmapexposer.fill.starting")
+        /** Set, with why, once every 3D tile has failed for [OUTAGE_NS]: the fill stops at its next piece. */
+        @Volatile var blueMapGone: String? = null
         // Every target listed from the start, so one getting nothing shows as 0.
         val sent = LinkedHashMap<String, Int>().also { map -> targets.forEach { map[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
@@ -428,13 +439,37 @@ object TerrainFill {
             deleteFolder(spare)
             fun spareFile(key: Long): Path = spare.resolve("${(key shr 32).toInt()}_${key.toInt()}.prbm")
 
+            // When the 3D tiles began failing one after another (0 while they come in), shared by the
+            // downloads: a lone tile that keeps failing while others arrive is no outage.
+            val failingSince = AtomicLong(0)
+            fun download(tx: Int, tz: Int): ByteArray? {
+                var mine = 0L
+                while (true) {
+                    try {
+                        return blueMap.hiresTile(job.map, tx, tz).also { failingSince.set(0) }
+                    } catch (e: IOException) {
+                        if (e is BlueMap.ReplyTooBig || job.cancelled) throw e
+                        val now = System.nanoTime()
+                        failingSince.compareAndSet(0, now)
+                        if (mine == 0L) mine = now
+                        val since = failingSince.get()
+                        if (since != 0L && now - since > OUTAGE_NS) {
+                            if (job.blueMapGone == null) job.blueMapGone = e.message ?: e.javaClass.simpleName
+                            throw e
+                        }
+                        if (now - mine > OUTAGE_NS) throw e
+                        Thread.sleep(RETRY_MS)
+                    }
+                }
+            }
+
             val tiles = SharedTiles<ChunkRebuilder.Tile?>(KEPT_TILES)
             fun tile(tx: Int, tz: Int): CompletableFuture<ChunkRebuilder.Tile?> = packXZ(tx, tz).let { key ->
                 tiles.get(key) {
                     CompletableFuture.supplyAsync({
                         val file = spareFile(key)
                         val saved = runCatching { Files.readAllBytes(file) }.getOrNull()
-                        val bytes = saved ?: blueMap.hiresTile(job.map, tx, tz)
+                        val bytes = saved ?: download(tx, tz)
                         // Read first, so a tile that does not read is never kept to be read again.
                         val faces = bytes?.let { HiresTile.read(BlueMap.gunzipIfNeeded(it, MAX_TILE_BYTES)) }
                         if ((later[key] ?: 0) > 0) {
@@ -485,6 +520,7 @@ object TerrainFill {
                 asked += result.asked
                 found += result.found
                 progress.batch(result.asked, result.failed)
+                job.blueMapGone?.let { throw IOException(Ui.text("skysmapexposer.fill.bluemap_stopped_answering", it)) }
                 if (progress.hopeless) {
                     throw IOException(Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", progress.firstReasons().firstOrNull()))
                 }

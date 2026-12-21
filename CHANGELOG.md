@@ -120,6 +120,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - The sea floor gives up on a 3D tile too big to download for the rest of the session, and says so once, rather than downloading it again every two minutes.
 - Far terrain fill: the size it shows counts only the 3D tiles over land BlueMap has drawn, priced from tiles spread over the whole area rather than the big ones by your builds (a 4,000-block fill once said 242 GB). BlueMap's 3D tiles are no longer kept on disk for a week: a few thousand blocks of them come to several GB, more than Bobby, Voxy or Distant Horizons keep of the same land. The old week's tiles are deleted when you join. A fill stops by itself if the drive fills.
 - BlueMap's 3D tiles and texture list are asked for gzipped, as BlueMap keeps them: a server or proxy that unpacked them sent about ten times the bytes, for the sea floor, Detailed downloads and far terrain fill.
+- Far terrain fill: if BlueMap stops answering part way (a restart, a dropped connection), the fill waits up to a minute for it, then carries on; if it does not come back, the fill stops and says to run it again (a fill skips what is already filled). Tiles that could not be read say to run the fill again too.
 - Far terrain fill: if BlueMap cannot be reached when you check, the button says so and asks again next time, rather than saying the map has no 3D terrain until you rejoin.
 
 ## 1.10.0
