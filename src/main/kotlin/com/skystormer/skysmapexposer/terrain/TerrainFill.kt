@@ -256,20 +256,19 @@ object TerrainFill {
         // Only 3D tiles over land BlueMap has drawn, read now for this square off its coarsest tiles
         // (a few downloads, each pixel about 25 blocks): land never rendered and past the border has
         // no 3D tiles to download. If that cannot be read, or would take more than a few dozen
-        // downloads (a BlueMap with one lowres level, or small tiles), everything counts. Within one
-        // flat tile of you everything counts too, as a margin for coarse tiles BlueMap has not redrawn yet.
+        // downloads (a BlueMap with one lowres level, or small tiles), everything counts.
         val minX = layout.blockX(layout.tileX(x - blocks))
         val minZ = layout.blockZ(layout.tileZ(z - blocks))
         val maxX = layout.blockX(layout.tileX(x + blocks)) + layout.tileSize - 1
         val maxZ = layout.blockZ(layout.tileZ(z + blocks)) + layout.tileSize - 1
-        // The flat tile size, and where BlueMap has anything.
-        val drawn: Pair<Int, CoarseScan.Coverage>? = try {
+        // Where BlueMap has anything.
+        val drawn: CoarseScan.Coverage? = try {
             val flatLayout = session.blueMap.layout(map)
             // Told before reading anything, from how many coarsest tiles lie over the square.
             if (Squares(minX, minZ, maxX, maxZ, flatLayout.tileBlocks(flatLayout.lodCount)).count > MAX_ESTIMATE_READS) {
                 null
             } else {
-                flatLayout.tileSize to CoarseScan.coverage(flatLayout, minX, minZ, maxX, maxZ, CoarseScan.fromBlueMap(session.blueMap, map, flatLayout))
+                CoarseScan.coverage(flatLayout, minX, minZ, maxX, maxZ, CoarseScan.fromBlueMap(session.blueMap, map, flatLayout))
             }
         } catch (e: Exception) {
             // BlueMap out of reach, or a picture that does not read: counted as everything rather than the check left hanging.
@@ -279,18 +278,14 @@ object TerrainFill {
         for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
             for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
                 if (drawn != null) {
-                    val (flat, coverage) = drawn
                     val left = layout.blockX(tx)
                     val top = layout.blockZ(tz)
-                    val right = left + layout.tileSize - 1
-                    val bottom = top + layout.tileSize - 1
-                    val near = right >= x - flat && left <= x + flat && bottom >= z - flat && top <= z + flat
-                    if (!near && !coverage.any(left, top, right, bottom)) continue
+                    if (!drawn.any(left, top, left + layout.tileSize - 1, top + layout.tileSize - 1)) continue
                 }
                 missing++
             }
         }
-        val size = missing * spreadSize(session, map, layout, minX, minZ, maxX, maxZ, drawn?.second, typicalBytes)
+        val size = missing * spreadSize(session, map, layout, minX, minZ, maxX, maxZ, drawn, typicalBytes)
         val download = Ui.plural("skysmapexposer.fill.about_tiles", missing, SharedTerrain.size(size))
         return Estimate(Ui.text("skysmapexposer.fill.confirm", blocks, download, warning))
     }
