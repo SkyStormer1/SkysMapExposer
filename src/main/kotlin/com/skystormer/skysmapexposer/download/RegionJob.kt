@@ -506,7 +506,7 @@ open class RegionJob<T>(
                 // skipped and named at the end, not written for good without its guessed biomes.
                 val inThisGame = BiomeGrids.inThisGame()
                 if (inThisGame == null) {
-                    skipped.add(rx, rz, Ui.text("skysmapexposer.common.not_in_world"))
+                    skipped.add(rx, rz, SkippedRegions.NO_WORLD)
                     done.incrementAndGet()
                     continue
                 }
