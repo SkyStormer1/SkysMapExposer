@@ -242,10 +242,22 @@ object TerrainFill {
             // make every tile of the fill look that big.
             if (sizes.isEmpty()) noTerrain else Checked(null, sizes.sorted()[sizes.size / 2].toLong())
         } catch (e: Exception) {
-            // Out of reach, most likely: said, but not kept, so the next check asks again.
-            Log.info("Terrain fill: could not ask BlueMap about map '{}': {}", map, e.toString())
-            Checked(Ui.text("skysmapexposer.fill.could_not_ask", map, e.message ?: e.javaClass.simpleName), 0, keep = false)
+            if (unreachable(e)) {
+                // Said, but not kept, so the next check asks again.
+                Log.info("Terrain fill: could not reach BlueMap about map '{}': {}", map, e.toString())
+                Checked(Ui.text("skysmapexposer.fill.could_not_ask", map, e.message ?: e.javaClass.simpleName), 0, keep = false)
+            } else {
+                // BlueMap answered: no 3D layout, one that cannot be used, or tiles too big to read.
+                Log.info("Terrain fill: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
+                noTerrain
+            }
         }
+    }
+
+    /** Whether [e] came from BlueMap not answering at all (no connection, timed out), not from what it answered. */
+    private fun unreachable(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(8).any {
+        it is java.net.ConnectException || it is java.net.UnknownHostException || it is java.net.SocketException ||
+            it is java.net.http.HttpTimeoutException || it is InterruptedException
     }
 
     private fun estimate(session: Session, map: String, x: Int, z: Int, blocks: Int, typicalBytes: Long, chosen: List<String>): Estimate {
