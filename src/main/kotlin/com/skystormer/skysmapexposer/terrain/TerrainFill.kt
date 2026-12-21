@@ -244,24 +244,35 @@ object TerrainFill {
             return Estimate(Ui.text("skysmapexposer.fill.fill_blocks_around_you", blocks, warning))
         }
         val cache = cacheOf(session, map)
-        // Only where BlueMap has anything, as map preparation found it (its flat finest tiles), when
-        // that is known in full: land never rendered and past the border has no 3D tiles to download.
-        // The flat tiles around you always count, as the scan may be older than land rendered there.
+        // Only where BlueMap has anything (its flat finest tiles), read now for this square from its
+        // coarsest tiles, a few downloads: land never rendered and past the border has no 3D tiles to
+        // download. If that cannot be read, everything counts. The flat tiles around you always count,
+        // as a margin for a coarse tile BlueMap has not redrawn yet.
         fun flatTile(block: Int, size: Int) = Math.floorDiv(block, size)
-        val scan = session.scans[map]?.takeIf { !it.result.limited }
-        val counted = scan?.let {
-            val near = HashSet<Pair<Int, Int>>(it.result.finest)
-            for (dx in -1..1) for (dz in -1..1) near.add(flatTile(x, it.tileSize) + dx to flatTile(z, it.tileSize) + dz)
-            near
+        // The flat tile size, and the flat tiles counted.
+        val counted: Pair<Int, Set<Pair<Int, Int>>>? = try {
+            val flatLayout = session.blueMap.layout(map)
+            val flat = flatLayout.tileSize
+            CoarseScan.over(
+                flatLayout, x - blocks, z - blocks, x + blocks, z + blocks, { false },
+                CoarseScan.fromBlueMap(session.blueMap, map, flatLayout),
+            )?.takeIf { !it.limited }?.let {
+                val near = HashSet<Pair<Int, Int>>(it.finest)
+                for (dx in -1..1) for (dz in -1..1) near.add(flatTile(x, flat) + dx to flatTile(z, flat) + dz)
+                flat to near
+            }
+        } catch (e: IOException) {
+            null
         }
         var missing = 0
         val now = System.currentTimeMillis()
         for (tx in layout.tileX(x - blocks)..layout.tileX(x + blocks)) {
             for (tz in layout.tileZ(z - blocks)..layout.tileZ(z + blocks)) {
-                if (scan != null && counted != null) {
+                if (counted != null) {
+                    val (flat, tiles) = counted
                     val middleX = layout.blockX(tx) + layout.tileSize / 2
                     val middleZ = layout.blockZ(tz) + layout.tileSize / 2
-                    if ((flatTile(middleX, scan.tileSize) to flatTile(middleZ, scan.tileSize)) !in counted) continue
+                    if ((flatTile(middleX, flat) to flatTile(middleZ, flat)) !in tiles) continue
                 }
                 if (!fresh(cache, tx, tz, now)) missing++
             }

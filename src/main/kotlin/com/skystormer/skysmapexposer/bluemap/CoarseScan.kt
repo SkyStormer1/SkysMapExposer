@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.bluemap
 
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.tiles.MapPrep
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import java.util.BitSet
 
 /**
@@ -67,6 +68,10 @@ object CoarseScan {
             }
         }
     }
+
+    /** A fetch for [scan] and [over] straight from BlueMap: which pixels of coarsest tile (x, z) of map [mapId] have anything. Blocking. */
+    fun fromBlueMap(blueMap: BlueMap, mapId: String, layout: BlueMap.MapLayout): (Int, Int) -> BitSet? =
+        { tx, tz -> blueMap.tile(mapId, layout.lodCount, tx, tz)?.let { TilePixels.presence(it, layout.tileSize) } }
 
     /**
      * The finest tiles BlueMap has anything in under the blocks [minX]..[maxX], [minZ]..[maxZ]: every

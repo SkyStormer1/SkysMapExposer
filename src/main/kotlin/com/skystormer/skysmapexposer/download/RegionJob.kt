@@ -21,7 +21,6 @@ import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
-import com.skystormer.skysmapexposer.tiles.TilePixels
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.nio.file.Path
@@ -248,7 +247,7 @@ open class RegionJob<T>(
         val regions: Collection<Pair<Int, Int>>
         var limited = false
         val areaRegions = area?.let { Squares(it.minX, it.minZ, it.maxX, it.maxZ, BlueMapPicture.REGION).count }
-        val coarsest = { tx: Int, tz: Int -> blueMap.tile(mapId, layout.lodCount, tx, tz)?.let { TilePixels.presence(it, layout.tileSize) } }
+        val coarsest = CoarseScan.fromBlueMap(blueMap, mapId, layout)
         // A big area: only where BlueMap's coarsest level shows anything, so what is counted, sized
         // and walked is BlueMap's map, not the whole box (a box typed in can be the whole world).
         val scan = if (area != null && areaRegions!! > SMALL_AREA) {
