@@ -484,6 +484,9 @@ class BlueMap(
      * A reply's body gathered as it arrives, given up once it passes [limit] bytes, so a reply is
      * read whole inside the one wait [send] puts a deadline on.
      */
+    /** A reply given up on for passing its size limit: the same reply every time it is asked for, so not worth asking again soon. */
+    class ReplyTooBig : IOException(Ui.text("skysmapexposer.bluemap.reply_too_big"))
+
     private class CappedBody(private val limit: Int) : HttpResponse.BodySubscriber<ByteArray> {
         private val result = CompletableFuture<ByteArray>()
         private val out = ByteArrayOutputStream()
@@ -501,7 +504,7 @@ class BlueMap(
             for (buffer in item) {
                 if (out.size() + buffer.remaining() > limit) {
                     subscription?.cancel()
-                    result.completeExceptionally(IOException(Ui.text("skysmapexposer.bluemap.reply_too_big")))
+                    result.completeExceptionally(ReplyTooBig())
                     return
                 }
                 val bytes = ByteArray(buffer.remaining())

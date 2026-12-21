@@ -124,6 +124,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     /** 3D tiles whose download failed, and when they may be asked for again; let go of once that is past ([want]). */
     private val hiresRetryAt = ConcurrentHashMap<Hires, Long>()
+
+    /**
+     * 3D tiles over the size limit ([BlueMap.ReplyTooBig]): never asked for again this session (each
+     * try downloads the limit's worth before failing), said once each, and no build waits for them.
+     */
+    private val tooBig: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
     // A Java object, which Kotlin's Any is not: the downloaders wait on it.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val lock = Object()
@@ -320,6 +326,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val view = build.view
         val now = System.currentTimeMillis()
         for (hires in build.waiting) {
+            if (hires in tooBig) {
+                build.waiting.remove(hires)
+                continue
+            }
             if (hires in fetching || !onScreen(hires, view) || (hiresRetryAt[hires] ?: 0L) > now) continue
             queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
             added = true
@@ -360,9 +370,15 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
                 // not a failure, so it neither warns nor uses up one of the few failures that are logged.
                 val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
-                if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                val huge = generateSequence<Throwable>(e) { it.cause }.any { it is BlueMap.ReplyTooBig }
+                if (huge) {
+                    // Too big is too big every time: given up on for this session, said once for this tile.
+                    if (tooBig.add(hires)) Log.warn("Sea floor: BlueMap 3D tile {} is over the size limit; no sea floor there", hires)
+                } else if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) {
+                    Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                }
                 // Failed (BlueMap out of reach a moment): still waited for, and asked again after a while ([queue]).
-                if (!cancelled) {
+                if (!cancelled && !huge) {
                     failed = true
                     hiresRetryAt[hires] = System.currentTimeMillis() + FETCH_RETRY_MS
                 }
