@@ -57,8 +57,8 @@ interface FillTarget {
     /** Whether the mod is still working through what it was given, so the fill should wait. */
     fun busy(): Boolean = false
 
-    /** After each small area. */
-    fun afterBatch() {}
+    /** After each small area; [last] once more when the fill is over, so what it wrote last shows too. */
+    fun afterBatch(last: Boolean = false) {}
 
     /** Once the fill is over, however it ended, dropped or not: let go of what it held for the fill. */
     fun finished() {}
@@ -118,10 +118,12 @@ class BobbyTarget private constructor(
 
     override fun accept(chunk: BuiltChunk, prepared: Any?) = storage.save(chunk.pos, prepared as CompoundTag)
 
-    override fun afterBatch() {
-        // Shows what was just written, near you, without waiting for you to move.
+    override fun afterBatch(last: Boolean) {
+        // Shows what was just written, near you, without waiting for you to move. At most every 5 s
+        // while filling, as each reload reads Bobby's files again; the [last] one never waits, or the
+        // chunks of a batch just before it would show only when Bobby next reloads by itself.
         val now = System.currentTimeMillis()
-        if (now - lastReload < 5_000L) return
+        if (!last && now - lastReload < 5_000L) return
         lastReload = now
         // Only into the level this was made for: by the time the task runs, you may have left it
         // or changed dimension, and its manager would load into a world that is gone.

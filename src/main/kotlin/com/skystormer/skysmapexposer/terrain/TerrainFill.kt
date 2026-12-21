@@ -494,7 +494,7 @@ object TerrainFill {
         } finally {
             // Stopped too, so the last batch shows: a target reloads only into the level it was made
             // for ([BobbyTarget.afterBatch]), so leaving the world tells nothing to reload into it.
-            job.progress.active.forEach { runCatching { it.afterBatch() } }
+            job.progress.active.forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }
             downloads.shutdownNow()
             builders.shutdownNow()
