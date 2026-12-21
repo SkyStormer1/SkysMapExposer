@@ -517,6 +517,9 @@ object SettingsScreen {
                         clears++
                         cacheLine = Ui.text("skysmapexposer.settings.clearing_tile_cache")
                         Session.current?.clearTiles { said, cleared ->
+                            // Also makes a count started for an earlier Clear out of date, so it cannot
+                            // overwrite what this one says.
+                            clears++
                             cacheLine = said
                             // Cleared: the new size says so. Not all of it: the reason stays on the line,
                             // not overwritten a moment later by the size.
