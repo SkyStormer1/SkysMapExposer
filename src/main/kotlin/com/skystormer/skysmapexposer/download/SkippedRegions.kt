@@ -45,6 +45,7 @@ class SkippedRegions {
 
         /** A region of a terrain file that could not be read, on every map ([UnreadableRegion]). */
         val UNREADABLE get() = Ui.text("skysmapexposer.skipped.couldnt_read_from_file")
+        val NO_WORLD get() = Ui.text("skysmapexposer.skipped.no_world_for_biomes")
 
         fun notBackedUp(why: String) = Ui.text("skysmapexposer.skipped.couldnt_back_up", why)
 

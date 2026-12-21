@@ -172,8 +172,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         val restarted = restart.remove(tile.key)
         // Zoomed in on a tile only downloaded ahead: started again, finding its 3D tiles on disk.
         if (build == null || build.tile !== tile || build.ahead && closeUp || restarted) {
-            if (restarted) finished.remove(tile)
-            val reuse = closeUp && finished.remove(tile)
+            // Any new build drops the mark: one made zoomed out may download newer 3D tiles under it,
+            // which a reuse would then never read, as they are no longer due.
+            val reuse = finished.remove(tile) && closeUp && !restarted
             build = Build(tile, map, tile.key.x * tile.tileSize, tile.key.z * tile.tileSize, ahead = !closeUp, generation, reuse)
             builds[tile.key] = build
         }

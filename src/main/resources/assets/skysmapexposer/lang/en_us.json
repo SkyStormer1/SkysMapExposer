@@ -907,6 +907,7 @@
   "skysmapexposer.skipped.couldnt_back_up": "could not back it up: %s",
   "skysmapexposer.skipped.couldnt_change": "could not change it: %s; the log says more",
   "skysmapexposer.skipped.couldnt_read_from_file": "could not read it from the file",
+  "skysmapexposer.skipped.no_world_for_biomes": "no world loaded to guess its biomes in",
   "skysmapexposer.skipped.copies_not_writable": "not allowed to write in the copies folder",
   "skysmapexposer.skipped.file_in_way": "a file is in the way of the copies folder",
   "skysmapexposer.skipped.file_went_away": "the map's file went away while it was being copied",

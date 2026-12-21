@@ -455,7 +455,10 @@ internal object JourneyMapBiomes {
      * The biome at block ([x], [z]) on JourneyMap's full-screen map, by the same rule as the tint,
      * and whether it is the overlay's guess; null where it knows none. Any thread: reads the grids
      * as last [published], and past them the [folders] the client thread worked out; may read one
-     * chunk from JourneyMap's cache.
+     * chunk from JourneyMap's cache, and one region's guess file ([OverlayBiomes.named], the last one
+     * remembered) to tell a guess. The right-click menu and the line under the mouse on another
+ * dimension's map ([otherDimensionName]) call it on the client thread: a small read,
+     * as the chunk's already was.
      */
     fun biomeAt(state: UIState?, x: Int, z: Int): OverlayBiomes.Named? {
         val registries = registries() ?: return null

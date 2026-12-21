@@ -501,9 +501,17 @@ open class RegionJob<T>(
                 done.incrementAndGet()
                 continue
             }
-            picture.guess = guide?.let {
-                val inThisGame = BiomeGrids.inThisGame() ?: return@let null
-                runCatching { it.guess(source, rx, rz, inThisGame) }.onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+            if (guide != null) {
+                // Outside a world (between servers on a network) no biome can be told: the region is
+                // skipped and named at the end, not written for good without its guessed biomes.
+                val inThisGame = BiomeGrids.inThisGame()
+                if (inThisGame == null) {
+                    skipped.add(rx, rz, SkippedRegions.NO_WORLD)
+                    done.incrementAndGet()
+                    continue
+                }
+                picture.guess = runCatching { guide.guess(source, rx, rz, inThisGame) }
+                    .onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
             val detail = detailed?.region(picture, gaps)
             if (cancelled || !each(picture, detail)) break

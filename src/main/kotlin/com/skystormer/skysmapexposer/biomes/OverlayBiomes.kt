@@ -108,11 +108,11 @@ object OverlayBiomes {
     /** Set when a tile changes: [source] is let go of before the next guess. */
     @Volatile private var tilesChanged = false
 
-    /** Whether each tile [source] loaded had a picture (false where BlueMap had nothing); worker thread only. */
-    private val loadedPictures = HashMap<Long, Boolean>()
-
-    /** The finest tiles the held guessing tiles ([source]) have as empty: one arriving lets them go ([pictureArrived]). Any thread. */
-    private val heldEmpty: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+    /**
+     * Whether each tile [source] loaded had a picture: false where BlueMap had nothing, so one of those
+     * arriving lets the held tiles go ([pictureArrived]). Written on the worker thread, read on any.
+     */
+    private val loadedPictures = ConcurrentHashMap<Long, Boolean>()
 
     /** Bumped whenever a region's guesses arrive, so pictures made without them are made again. */
     @Volatile var version = 0
@@ -164,7 +164,8 @@ object OverlayBiomes {
     /**
      * The biome guessed for block ([x], [z]), for the line under the mouse: from memory, or else
      * read from its region's file, as zoomed far out the map shows more regions than are kept.
-     * Off the client thread: may read a file.
+     * Any thread, but it may read a file: best off the client thread (JourneyMap's biome under the
+     * mouse, [com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes.biomeAt], says where it is not).
      */
     fun named(folder: Path, x: Int, z: Int): ResourceKey<Biome>? = biomeAt(folder, x, z) ?: BiomeGrids.atWorldBlock(x, z) { regionX, regionZ ->
         val path = file(folder, regionX, regionZ)
@@ -321,7 +322,8 @@ object OverlayBiomes {
         val farLeft = farAsked.filter { (x, z) -> file(folder, x, z).let { !far.containsKey(it) && kept[it]?.grid == null } }.map { (x, z) -> packXZ(x, z) }.toList()
         val nothing = left.isEmpty() && farLeft.isEmpty()
         wanted.set(if (nothing) null else Wanted(sourceOf(session, dimensionId, mapId, layout.tileSize), left, farLeft))
-        if (!nothing) start()
+        // A sweep paused outside a world ([sweepOne]) goes on too.
+        if (!nothing || sweeping != null) start()
     }
 
     /** Reads far region [path]'s guesses coarse, unless they are in memory already. This object's thread only. */
@@ -521,7 +523,7 @@ object OverlayBiomes {
         // And the tiles held for guessing let go of if they hold this one as empty (a hole the tile
         // cache never had on disk, so [tileChanged] is not called): a guess made again from them
         // would take the hole for land and never be made again. Any other arriving tile leaves them be.
-        if (key.lod == 1 && this.source?.first == folder && packXZ(key.x, key.z) in heldEmpty) tilesChanged = true
+        if (key.lod == 1 && loadedPictures[packXZ(key.x, key.z)] == false) tilesChanged = true
         val index = discovered[folder] ?: return
         if (key.lod == 1) {
             rendered(session, key)
@@ -728,7 +730,6 @@ object OverlayBiomes {
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
             source = null
             loadedPictures.clear()
-            heldEmpty.clear()
             running.set(false)
         }
         // A wake that came while this was stopping found it still running: tiles waiting get one of their own.
@@ -737,8 +738,8 @@ object OverlayBiomes {
             wakeLater()
         }
         if (madeOnScreen > 0) Log.info("Guessed the biomes of {} regions on screen for the overlay in {} ms", madeOnScreen, (System.nanoTime() - started) / 1_000_000)
-        // Asked for more just as this stopped: go on.
-        if (wanted.get() != null || sweeping != null) start()
+        // Asked for more just as this stopped: go on. A sweep paused outside a world waits for [want].
+        if (wanted.get() != null || sweeping != null && BiomeGrids.inThisGame() != null) start()
     }
 
     /** Reads the regions on screen, then guesses one that needs it. False once none is left to guess. */
@@ -799,11 +800,14 @@ object OverlayBiomes {
     private var sweepFailures = 0
     private var sweepMade = 0
 
-    /** Guesses the next region of the map being swept that needs it. False once there is none, or the sweep stopped. */
+    /** Guesses the next region of the map being swept that needs it. False once there is none, or the sweep stopped or paused. */
     private fun sweepOne(): Boolean {
         val job = sweeping ?: return false
         // Guessing turned off meanwhile: the sweep stops, and starts again on the next join if it is on.
         if (!guesses(job.source.dimensionId)) return false.also { if (sweeping === job) sweeping = null }
+        // Outside a world (between servers on a network) nothing can be guessed: the sweep pauses, kept
+        // and with nothing counted as failed, and goes on at the next [want] once there is a world.
+        if (BiomeGrids.inThisGame() == null) return false
         if (sweptOf !== job) {
             sweptOf = job
             swept = 0
@@ -869,18 +873,16 @@ object OverlayBiomes {
             if (tilesChanged) {
                 tilesChanged = false
                 source = null
-                heldEmpty.clear()
+                loadedPictures.clear()
             }
             val tiles = source?.takeIf { it.first == job.folder }?.second
                 ?: LowresSource(job.tileSize, hasSea = job.dimensionId == Config.OVERWORLD) { tx, tz ->
                     val bytes = job.tiles.finestPicture(job.mapId, tx, tz, revalidate = revalidate == packXZ(tx, tz))
                     loadedPictures[packXZ(tx, tz)] = bytes != null
-                    if (bytes == null) heldEmpty.add(packXZ(tx, tz))
                     bytes?.let { BlueMapPicture.decode(tx, tz, job.tileSize, it) }
                 }.also {
                     source = job.folder to it
                     loadedPictures.clear()
-                    heldEmpty.clear()
                 }
             val guess = guide.guess(tiles, regionX, regionZ, inThisGame)
             val grid = BiomeGrids.merged(null, overKept = true, BiomeGrids.keysOf(guess)) ?: BiomeGrids.EMPTY
@@ -914,6 +916,7 @@ object OverlayBiomes {
             // BlueMap out of reach, most likely: asked again a while later.
             failedAt[path] = System.currentTimeMillis()
             source = null
+            loadedPictures.clear()
             Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
