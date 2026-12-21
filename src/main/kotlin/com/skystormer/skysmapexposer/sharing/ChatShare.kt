@@ -463,5 +463,5 @@ object ChatShare {
  */
 internal fun isClientCommand(command: String, dispatcher: CommandDispatcher<*>? = ClientCommands.getActiveDispatcher()): Boolean {
     val first = command.trim().substringBefore(' ')
-    return first.equals("mapexposer", ignoreCase = true) || dispatcher?.root?.getChild(first) != null
+    return first == "mapexposer" || dispatcher?.root?.getChild(first) != null
 }

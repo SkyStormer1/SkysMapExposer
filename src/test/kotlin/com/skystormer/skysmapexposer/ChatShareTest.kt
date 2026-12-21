@@ -260,5 +260,7 @@ class ChatShareTest {
         // Before the client commands are built, this mod's own still counts.
         assertTrue(isClientCommand("mapexposer", null))
         assertFalse(isClientCommand("msg Alex hi", null))
+        // Commands match by exact name, so a capitalised one goes to the server and is the player's own.
+        assertFalse(isClientCommand("MapExposer share Alex", null))
     }
 }
