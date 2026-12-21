@@ -103,20 +103,20 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     /**
      * Empties this server's tile cache, in memory and on disk, and runs [done] on the client thread
-     * when it has. Background preparation is stopped first and starts over afterwards.
+     * when it has, with what to tell the player and whether all of it went. Background preparation is stopped first and starts over afterwards.
      */
-    fun clearTiles(done: (String) -> Unit) {
+    fun clearTiles(done: (said: String, cleared: Boolean) -> Unit) {
         MapPrep.cancelAll()
         tiles.clear()
         seaFloor.clear()
         cacheWork.execute {
-            val said = try {
+            val (said, cleared) = try {
                 TileCache.clear(folder.resolve("tiles"))
                 seaFloor.clearDisk()
-                Ui.text("skysmapexposer.cache.cleared")
+                Ui.text("skysmapexposer.cache.cleared") to true
             } catch (e: Exception) {
                 Log.warn("Could not clear the tile cache: {}", e.toString())
-                Ui.text("skysmapexposer.cache.could_not_clear", e.message ?: e.javaClass.simpleName)
+                Ui.text("skysmapexposer.cache.could_not_clear", e.message ?: e.javaClass.simpleName) to false
             }
             Minecraft.getInstance().execute {
                 // This session, or the one that took its place on a restart (same server, same folder):
@@ -132,7 +132,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
                     now.seaFloor.clear()
                     if (Config.prepareMap || wasPreparing) MapPrep.start(now, MapMods.adapter?.shownDimension())
                 }
-                done(said)
+                done(said, cleared)
             }
         }
     }

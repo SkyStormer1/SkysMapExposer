@@ -512,9 +512,11 @@ object SettingsScreen {
                     Component.translatable("skysmapexposer.settings.tile_cache"),
                     RowButton({ Ui.text("skysmapexposer.settings.clear") }, { Ui.text("skysmapexposer.settings.deletes_bluemaps_tiles_kept") }, { Session.current != null }) {
                         cacheLine = Ui.text("skysmapexposer.settings.clearing_tile_cache")
-                        Session.current?.clearTiles { said ->
+                        Session.current?.clearTiles { said, cleared ->
                             cacheLine = said
-                            countCache()
+                            // Cleared: the new size says so. Not all of it: the reason stays on the line,
+                            // not overwritten a moment later by the size.
+                            if (cleared) countCache()
                         }
                     },
                 ),
