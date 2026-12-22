@@ -6,14 +6,18 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.skystormer.skysmapexposer.HookErrors;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension;
+import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypointFilter;
 import journeymap.client.model.entity.EntityDTO;
 import journeymap.client.properties.InGameMapProperties;
 import journeymap.client.render.draw.DrawStep;
+import journeymap.client.render.draw.DrawWayPointStep;
 import journeymap.client.render.draw.RadarDrawStepFactory;
 import journeymap.client.render.draw.WaypointDrawStepFactory;
 import journeymap.client.render.map.Renderer;
 import journeymap.client.ui.fullscreen.Fullscreen;
+import journeymap.client.waypoint.ClientWaypointImpl;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
@@ -64,6 +68,24 @@ public abstract class MapStateMixin {
         } finally {
             if (fullscreen) JourneyMapDimension.leaveShown();
         }
+    }
+
+    /** The waypoints the marker filter leaves out are not drawn, on either map ({@link JourneyMapWaypointFilter}). */
+    @WrapOperation(
+        method = "generateDrawSteps",
+        at = @At(value = "INVOKE", target = "Ljourneymap/client/render/draw/WaypointDrawStepFactory;prepareSteps(Ljava/util/Collection;Ljourneymap/client/render/map/Renderer;ZZ)Ljava/util/List;")
+    )
+    private List<DrawWayPointStep> skysmapexposer$filterWaypoints(
+        WaypointDrawStepFactory factory, Collection<ClientWaypointImpl> waypoints, Renderer renderer,
+        boolean checkDistance, boolean showLabel, Operation<List<DrawWayPointStep>> original
+    ) {
+        Collection<ClientWaypointImpl> shown = waypoints;
+        try {
+            shown = JourneyMapWaypointFilter.shown(waypoints, (Object) this != Fullscreen.state());
+        } catch (Throwable e) {
+            HookErrors.skipped("JourneyMap waypoint filter", e);
+        }
+        return original.call(factory, shown, renderer, checkDistance, showLabel);
     }
 
     @WrapOperation(

@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
+import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypointFilter
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
@@ -21,6 +22,7 @@ import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.Session
@@ -92,6 +94,7 @@ object JourneyMapAdapter : MapAdapter {
         OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "keepPickedDimension", "changing the map's type will take another dimension's map back to yours"),
         OptionalHook("journeymap.client.ui.fullscreen.Fullscreen", "chatOfShown", "its Chat Position key on another dimension's map will give your dimension's scale"),
         OptionalHook("journeymap.client.model.map.MapState", "waypointsOfShown", "another dimension's map will lose its waypoints while you drag it"),
+        OptionalHook("journeymap.client.model.map.MapState", "filterWaypoints", "the marker filter will not hide waypoints"),
         OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "madeInShown", "a temporary waypoint made on another dimension's map will go into yours"),
         OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "madeInShown", "a waypoint made in its editor from another dimension's map will go into yours"),
         OptionalHook("journeymap.client.command.CmdShareWaypoint", "ctrlShowsOnMap", "Ctrl+click on a position in chat will add it to its pending waypoints instead of showing it"),
@@ -256,6 +259,8 @@ object JourneyMapAdapter : MapAdapter {
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapEdits.download(unexploredOnly, area, dimension)
 
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? = api?.let { JourneyMapWaypoints.mine(it, dimension) }
+
+    override fun waypointsIn(dimension: String): List<MarkerFilter.Item> = api?.let { JourneyMapWaypointFilter.of(it, dimension) }.orEmpty()
 
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.map.plugin_not_started"))

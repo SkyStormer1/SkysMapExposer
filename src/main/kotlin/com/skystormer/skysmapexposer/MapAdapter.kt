@@ -6,9 +6,11 @@ import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.gui.MarkerListScreen
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.MapShapes
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -69,11 +71,11 @@ interface MapAdapter {
     fun fullMapOpen(screen: Screen?): Boolean = false
 
     /**
-     * Whether [screen] counts as being on the full-screen map: the map itself, or the player list,
-     * which closes it for a moment. Leaving it puts the map back on your dimension and drops the Go
+     * Whether [screen] counts as being on the full-screen map: the map itself, or the player or
+     * marker list, which closes it for a moment. Leaving it puts the map back on your dimension and drops the Go
      * to outline ([MapPins.tick]).
      */
-    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen
+    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen || screen is MarkerListScreen
 
     /** Switches the full-screen map of [dimension] from caves to the surface, for good; what to tell you. */
     fun showSurface(dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_switch_surface")
@@ -96,6 +98,13 @@ interface MapAdapter {
 
     /** Your waypoints of [dimension] (the one you are in when null), to share; null with none to read. */
     fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = null
+
+    /**
+     * Every waypoint of yours in [dimension], temporary and death ones too, for the marker filter and
+     * its list ([MarkerFilter]). A map that lists them also leaves out of its drawing those the
+     * filter does not let in ([MarkerFilter.hidesWaypoint]).
+     */
+    fun waypointsIn(dimension: String): List<MarkerFilter.Item> = emptyList()
 
     /**
      * What adding waypoints did: the line to tell you ([said]) and how many went in ([added]; 0 when

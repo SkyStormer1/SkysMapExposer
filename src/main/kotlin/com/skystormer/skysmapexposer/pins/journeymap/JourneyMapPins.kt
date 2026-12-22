@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.Ui
@@ -106,13 +107,22 @@ internal object JourneyMapPins {
         val minimapHeads = Config.minimapPlayers == Config.MinimapPlayers.ALWAYS && api.getUIState(Context.UI.Minimap)?.active == true
         val same = minimapDimension == worldDimension
         val world = Input(worldDimension, MapPins.pinsFor(worldDimension, mapHeads || same && minimapHeads), MapPins.outlinesFor(worldDimension))
-        val minimap = if (same) world
-        else Input(minimapDimension, MapPins.pinsFor(minimapDimension, minimapHeads), MapPins.outlinesFor(minimapDimension))
+        // A minimap the marker filter is kept off shows more than the map does, even of the same dimension.
+        val alone = MarkerFilter.active && !Config.filterMinimap
+        val minimap = if (same && !alone) world
+        else Input(minimapDimension, MapPins.pinsFor(minimapDimension, minimapHeads || same && mapHeads, filtered = !alone), MapPins.outlinesFor(minimapDimension))
         val style = Style(Config.minimapPlayers, Config.worldMapMarkerScale, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
         if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || style != lastStyle) {
             val wanted = HashSet<String>()
-            update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
-            if (minimap !== world) update(api, wanted, minimap, MINIMAP)
+            when {
+                minimap === world -> update(api, wanted, world, BOTH)
+                // One overlay per pin: both maps' where the full-screen map has it too, else the minimap's alone.
+                same -> update(api, wanted, minimap, BOTH, onMap = world.pins.mapTo(HashSet()) { pinKey(minimapDimension, it) })
+                else -> {
+                    update(api, wanted, world, FULLSCREEN)
+                    update(api, wanted, minimap, MINIMAP)
+                }
+            }
             for (old in shown.keys - wanted) {
                 shown.remove(old)?.let { api.remove(it.overlay); heads.remove(it.overlay) }
                 awaitingIcon.remove(old)
@@ -179,7 +189,8 @@ internal object JourneyMapPins {
         ).joinToString()
     }
 
-    private fun update(api: IClientAPI, wanted: MutableSet<String>, input: Input, uis: Array<Context.UI>) {
+    /** Shows [input] on [uis]; with [onMap], the pins not in it (by [pinKey]) only on the minimap. */
+    private fun update(api: IClientAPI, wanted: MutableSet<String>, input: Input, uis: Array<Context.UI>, onMap: Set<String>? = null) {
         val dimension = input.dimension ?: return
         val key = runCatching { levelKey(dimension) }.getOrNull() ?: return
         input.outlines?.forEach { outline -> keep(api, wanted, outlineKey(dimension, outline), uis) { outlineOverlay(key, outline) } }
@@ -194,7 +205,7 @@ internal object JourneyMapPins {
                 else -> {
                     val pinKey = pinKey(dimension, pin)
                     val look = lookOf(pin, sizeOf(pin, Context.UI.Fullscreen))
-                    keep(api, wanted, pinKey, uis, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
+                    keep(api, wanted, pinKey, if (onMap == null || pinKey in onMap) uis else MINIMAP, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
                     if (pin is Markers.Point && look.picture == null && pin.icon?.endsWith(".png", ignoreCase = true) == true) awaitingIcon[pinKey] = pin
                 }
             }

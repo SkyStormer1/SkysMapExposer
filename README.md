@@ -140,6 +140,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Terrain / Markers / Borders** | Switch each part on or off, for every server. |
 | **Replace after (days)** | How old your own map must be before BlueMap's newer picture replaces it. |
 | **Minimap tint** | The biomes picked in the bar are tinted on the minimap as well as the world map. |
+| **Marker filter on the minimap** | **Find markers** hides what does not match on the minimap too, not only on the full map. |
 | **Other dimension XZ** | Under the coordinates of the block under the mouse, the same block in the other dimension; see [Looking at another dimension](#looking-at-another-dimension). |
 | **Other dimension arrow** | Your arrow on the Nether's world map while you are in the Overworld, and the other way round, where you are in that dimension's terms. Never on the End's map. |
 | **Waypoints follow map** | The world map shows the waypoints of the dimension it is showing, not the one you are in; see [Looking at another dimension](#looking-at-another-dimension). Xaero's only. |
@@ -225,7 +226,7 @@ A small see-through panel on the world map holds the mod's switches and the biom
 
 - **Terrain / Markers / Borders / Players** switch each part on or off, as the settings do.
   **Minimap** (only with Xaero's Minimap) chooses whether picked biomes are tinted there too.
-  **List** opens the player list, and **Set** the settings.
+  **List** opens the player list, and **Settings** the settings.
 - **Refresh** downloads the BlueMap tiles in view again at the current zoom, including the coarse
   tiles when zoomed out. It can be used once every 30 seconds. To refresh the whole BlueMap overlay
   across the server's linked dimensions, use `/mapexposer refresh all`. It runs in the background at
@@ -247,6 +248,28 @@ A small see-through panel on the world map holds the mod's switches and the biom
 
 Nothing is ever pushed off screen, and everything is remembered. `panelMaxScale` in
 `config/skysmapexposer.json` sets how big the corner may make it (2 by default).
+
+## Finding markers and waypoints
+
+**Find markers** is a panel docked under the bar, on Xaero's and JourneyMap's maps alike. Click its
+title to open it. It shows only what you ask for and leaves the rest off the map:
+
+- **Search** finds any part of a name, a waypoint set or a coordinate, in upper or lower case, and
+  several words in any order.
+- **Shops**, **Banners**, **Other** (BlueMap's other markers), **Waypoints**, **Temp** and **Deaths**
+  pick types. Below them are the colors, of banners and of waypoints.
+- **Any distance** steps through how far from you. **Not saved** shows markers you have no waypoint
+  at. **Sets** lists your waypoint sets (JourneyMap calls them groups) to pick from.
+- **Minimap** decides whether the minimap is filtered too. Waypoint beams in the world are not.
+
+Picks in the same row add up (red or pink); different rows narrow it down (red *and* a banner). The
+title turns yellow and counts what matches while a filter is on, and **Clear** takes it off. It is
+not kept after you leave the world. Click a line to show it on the map.
+
+**List** opens the same thing as a screen, with **Go to**, **Save** (as a waypoint) and **Copy**,
+for this dimension or all of them, sorted by distance, name, color or type. **Each one** /
+**Grouped** shows markers with the same name one by one or as one line; many bases put the same
+banner at each corner.
 
 ## Markers on the minimap
 

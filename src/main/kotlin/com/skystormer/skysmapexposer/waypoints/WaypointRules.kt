@@ -25,8 +25,8 @@ object WaypointRules {
     )
 
     private val BY_ICON = mapOf(
-        "white" to 15, "orange" to 6, "magenta" to 16, "light_blue" to 17, "yellow" to 14, "lime" to 18,
-        "pink" to 19, "gray" to 8, "light_gray" to 7, "cyan" to 3, "purple" to 5, "blue" to 9,
+        "white" to 15, "orange" to 6, "magenta" to 16, "lightblue" to 17, "yellow" to 14, "lime" to 18,
+        "pink" to 19, "gray" to 8, "lightgray" to 7, "cyan" to 3, "purple" to 5, "blue" to 9,
         "brown" to 20, "green" to 2, "red" to 12, "black" to 0, "shop" to 6,
     )
 
@@ -67,9 +67,12 @@ object WaypointRules {
 
     /** A marker's colour: banners in the banner's colour, shops gold, everything else aqua. */
     fun colourFor(pin: Markers.Pin): Int {
-        val icon = (pin as? Markers.Point)?.icon?.substringAfterLast('/')?.substringBeforeLast('.')?.lowercase() ?: ""
-        return BY_ICON[icon] ?: AQUA
+        return BY_ICON[(pin as? Markers.Point)?.let(::iconName)] ?: AQUA
     }
+
+    /** The name of [point]'s icon file, without underscores: banner plugins write both `light_blue.png` and `lightblue.png`. */
+    fun iconName(point: Markers.Point): String? =
+        point.icon?.substringAfterLast('/')?.substringBeforeLast('.')?.lowercase()?.replace("_", "")
 
     /** The colour number nearest [rgb], for waypoints from a map that has any colour. */
     fun nearest(rgb: Int): Int = RGB.indices.minBy { i ->

@@ -2,6 +2,13 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## Unreleased
+
+- **Find markers**, a panel under the bar on Xaero's and JourneyMap's full-screen maps: search BlueMap's markers and your waypoints by any part of a name, and show only some types (shops, banners, other markers, waypoints, temporary ones, deaths), colors, waypoint sets, those near you, or those you have not saved yet. The rest are left off the map, and off the minimap unless you turn that off. **List** shows what matches with **Go to**, **Save** and **Copy**.
+- The right-click menu of a marker has **Show only** for its color and for its type.
+- The bar's **Set** button is now called **Settings**.
+- Light blue and light gray banners keep their color when saved as waypoints on servers whose icons are named without an underscore.
+
 ## 1.12.2
 
 - Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.
@@ -91,7 +98,8 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
 - **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
 - `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it. Preparing the map waits while it runs and carries on afterwards; each has its own Stop.
-- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
+- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available.
+ **Tell me about updates** on the Chat tab turns it off.
 - On joining a server that isn't set up, one line in chat (once a game): **[Find it]** looks for the server's BlueMap, **[Set up]** opens the settings, **[Not this server]** stops the line. Find it tries the links the server sends for the pause menu, ports next to the game port, `map.` and `bluemap.` web addresses and `/map/` paths, then ports 8100 and 8123, and never an address on your own computer or home network unless the server is there too. **[Connect]** saves what it found, maps and all.
 - **Find it** also tries the ports beside the game port on the address the game is connected to, when the server's name only sends the game on (an SRV record) rather than leading there itself. Joined by IP address, it looks for `map.` and `bluemap.` beside the name the server's owner gave that address, when there is one that leads back to the same address and looks like a game server's name (`mc.`, `play.` ...); a hosting company's name for its machines is never used, so its site is never asked.
 - `/mapexposer setup` opens the settings after chat finishes closing.

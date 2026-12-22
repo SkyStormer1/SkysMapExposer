@@ -148,6 +148,7 @@ object SettingsScreen {
             val markers = toggle("skysmapexposer.settings.markers", "skysmapexposer.settings.show_bluemaps_markers_shops", "showMarkers")
             tab.addEntry(markers)
             tab.addEntry(toggle("skysmapexposer.settings.borders", "skysmapexposer.settings.draw_bluemaps_world_border", "showOutlines"))
+            tab.addEntry(toggle("skysmapexposer.settings.filter_minimap", "skysmapexposer.settings.filter_minimap_tip", "filterMinimap"))
             tab.addEntry(toggle("skysmapexposer.settings.minimap_tint", "skysmapexposer.settings.biomes_picked_in_map", "minimapBiomes"))
             tab.addEntry(toggle("skysmapexposer.settings.other_dimension_xz", "skysmapexposer.settings.on_world_map_under", "otherDimensionCoords"))
             tab.addEntry(toggle("skysmapexposer.settings.other_dimension_arrow", "skysmapexposer.settings.your_arrow_on_full", "otherDimensionArrow"))
