@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.terrain.NaturalLook.Glow
 import java.io.DataInputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
 
@@ -36,17 +37,78 @@ internal object JourneyMapLights {
     /**
      * Region ([rx], [rz])'s [chunks] were written with block [light], or in another look when null: true
      * for one whose picture changed, false for one written as it already was. [redraw] is told each region
-     * whose night is to be drawn again. Any thread.
+     * whose night is to be drawn again. What was there is kept in [backups] first, for an undo ([restore]),
+     * unless that is null. Any thread.
      */
-    fun note(folder: Path, rx: Int, rz: Int, chunks: Map<Int, Boolean>, light: ByteArray?, redraw: (Int, Int) -> Unit) {
+    fun note(folder: Path, rx: Int, rz: Int, chunks: Map<Int, Boolean>, light: ByteArray?, backups: Path?, redraw: (Int, Int) -> Unit) {
         if (chunks.isEmpty()) return
         writer.execute {
             try {
+                // The land is written already: its lamps must match it, kept or not.
+                if (backups != null) runCatching { keep(folder, backups, rx, rz, chunks.keys) }
+                    .onFailure { Log.warn("Could not keep the lights of region {}, {} for an undo: {}", rx, rz, it.toString()) }
                 for ((x, z) in put(folder, rx, rz, chunks, light)) redraw(x, z)
             } catch (e: Exception) {
                 Log.warn("Could not keep the lights of region {}, {}: {}", rx, rz, e.toString())
             }
         }
+    }
+
+    /** The lamps of [chunks] (`z * 32 + x`) of region ([rx], [rz]) of [dimension] on [server] go, with the land they stood on; kept in [backups] as by [note]. Any thread. */
+    fun drop(server: Path, dimension: String, rx: Int, rz: Int, chunks: BitSet, backups: Path?) =
+        note(folder(server, dimension), rx, rz, chunks.stream().toArray().associateWith { true }, null, backups) { x, z -> JourneyMapOtherMaps.changed(dimension, x, z) }
+
+    /**
+     * After the copies of [regions] of [dimension] in [from] were put back, those of before being in
+     * [before]: the lamps as they were too ([putBack]). [empty] tells which of a region's chunks the
+     * day map has nothing of now. Waits until it is done; not on the client thread.
+     */
+    fun restore(server: Path, dimension: String, from: Path, before: Path, regions: Collection<Pair<Int, Int>>, empty: (Int, Int) -> BitSet) {
+        writer.submit {
+            for ((rx, rz) in regions) try {
+                for ((x, z) in putBack(folder(server, dimension), from, before, rx, rz) { empty(rx, rz) }) JourneyMapOtherMaps.changed(dimension, x, z)
+            } catch (e: Exception) {
+                Log.warn("Could not put back the lights of region {}, {}: {}", rx, rz, e.toString())
+            }
+        }.get()
+    }
+
+    /**
+     * Keeps [chunks] of region ([rx], [rz]) as they are now in [backups], but for those a job kept
+     * there already: what was there first is what an undo brings back. A file as the region's own, in
+     * which a chunk that had no lamps to keep is a dropped one, and one not kept has no stamp at all.
+     */
+    internal fun keep(folder: Path, backups: Path, rx: Int, rz: Int, chunks: Set<Int>) {
+        val kept = read(backups.resolve(KEPT), rx, rz) ?: Region()
+        val new = chunks.filter { kept.stamps[it].toInt() == 0 }
+        if (new.isEmpty()) return
+        val now = read(folder, rx, rz)
+        for (chunk in new) {
+            if (now == null || now.stamp(chunk) == 0) {
+                kept.drop(chunk)
+                continue
+            }
+            kept.stamps[chunk] = now.stamps[chunk]
+            for (row in rows(chunk)) now.light.copyInto(kept.light, row, row, row + 16)
+        }
+        write(backups.resolve(KEPT), rx, rz, kept)
+    }
+
+    /**
+     * Region ([rx], [rz])'s chunks kept in [from] ([keep]) as they were then, and none where the day map
+     * has nothing now ([empty]), whatever a later job put there; what they replace is kept in [before],
+     * for a redo. The regions to draw again, as [put].
+     */
+    internal fun putBack(folder: Path, from: Path, before: Path, rx: Int, rz: Int, empty: () -> BitSet): Set<Pair<Int, Int>> {
+        val kept = read(from.resolve(KEPT), rx, rz)
+        val now = read(folder, rx, rz)
+        if (kept == null && now == null) return emptySet()
+        val nothing = empty()
+        val lit = (0 until CHUNKS).filter { kept != null && kept.stamp(it) != 0 && !nothing[it] }
+        val dark = (0 until CHUNKS).filter { now != null && now.stamp(it) != 0 && (nothing[it] || kept != null && kept.stamps[it] >= DROPPED) }
+        keep(folder, before, rx, rz, (lit + dark).toSet())
+        val gone = put(folder, rx, rz, dark.associateWith { true }, null)
+        return if (kept == null || lit.isEmpty()) gone else gone + put(folder, rx, rz, lit.associateWith { true }, kept.light)
     }
 
     /** What [note] does; the regions to draw again: this one, and any whose chunks its lamps newly reach or no longer do. */
@@ -145,6 +207,8 @@ internal object JourneyMapLights {
     private const val CHUNKS = 32 * 32
     private const val VERSION = 1
     private const val DROPPED = 16
+    /** The folder beside a job's copies with the lamps it wrote over or took away. */
+    private const val KEPT = "journeymap-lights"
     /** How many chunks away a lamp still shows ([Glow.REACH]). */
     private const val NEAR = (Glow.REACH + 15) / 16
 }

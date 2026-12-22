@@ -101,7 +101,7 @@ internal class JourneyMapPainter private constructor(
             md.textureColor
             if (md.hasFlag(BlockFlag.HasBlockEntity)) md.generateColor()
         }
-        if (met.isEmpty()) for (block in listOf(Blocks.AIR, Blocks.STONE, Blocks.WATER, Blocks.GRAVEL)) BlockMD.get(block.defaultBlockState())
+        if (met.isEmpty()) for (block in listOf(Blocks.AIR, Blocks.STONE, Blocks.DIRT, Blocks.WATER, Blocks.GRAVEL)) BlockMD.get(block.defaultBlockState())
         for (i in chunk.state.indices) {
             meet(chunk.state[i])
             meet(chunk.bed[i])

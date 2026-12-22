@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapGuessMap
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
@@ -13,6 +14,7 @@ import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypointFilter
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
+import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.levelKey
@@ -33,8 +35,11 @@ import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
+import journeymap.client.model.block.BiomeMD
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.resources.ResourceKey
+import net.minecraft.world.level.biome.Biome
 import java.util.UUID
 
 /**
@@ -86,6 +91,7 @@ object JourneyMapAdapter : MapAdapter {
         OptionalHook("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
         OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
         OptionalHook("journeymap.client.render.draw.DrawMarkerStep", "exactHead", "players' heads will move a block at a time"),
+        OptionalHook("journeymap.client.render.map.MapRenderer", "tileAlpha", "guessed biomes on its biome map will be brighter than those it drew"),
         OptionalHook("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
         OptionalHook("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
         OptionalHook("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),
@@ -116,6 +122,7 @@ object JourneyMapAdapter : MapAdapter {
             Triple("journeymap.client.io.FileHandler", "getDimPath", "downloads, clearing, imports, saving and the biome tint (its folders)"),
             Triple("journeymap.client.model.region.RegionImageCache", "getRegionImageSets", "downloads, clearing and imports (which regions it holds)"),
             Triple("journeymap.client.model.block.BlockMD", "get", "shared terrain added in its colours"),
+            Triple("journeymap.client.model.block.BiomeMD", "getGrassColor", "biome colours you changed in it (the game's own are used)"),
             Triple("journeymap.client.render.JmRenderRouter", "addGuiElement", "BlueMap's terrain and the biome tint on the minimap"),
             Triple("journeymap.client.render.map.Renderer", "markOverlaySurfaceDirty", "the minimap redrawing when this mod's pictures change"),
             Triple("journeymap.common.chunk.JMChunkCache", "getMemOnly", "downloaded and shared areas in saved terrain files (its chunk cache)"),
@@ -156,6 +163,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapPins.forget()
         JourneyMapTerrain.forget()
         JourneyMapBiomes.forget()
+        JourneyMapGuessMap.forget()
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
         OverlayBiomes.forget()
@@ -178,6 +186,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
         JourneyMapBiomes.tick(api)
+        JourneyMapGuessMap.tick(api)
         JourneyMapOtherMaps.tick(api)
     }
 
@@ -186,6 +195,13 @@ object JourneyMapAdapter : MapAdapter {
     fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: UUID): Boolean =
         api != null && MapMods.adapter === this &&
             MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
+
+    /** As its biome map paints them, your changes to its colours included; null (the game's own) if this JourneyMap keeps them elsewhere. */
+    override fun biomeColours(biome: ResourceKey<Biome>): BiomeColours? = try {
+        BiomeMD.get(biome)?.let { BiomeColours(it.getGrassColor(0.0, 0.0), it.waterColor, it.fogColor) }
+    } catch (e: Throwable) {
+        null
+    }
 
     override val regionExtension get() = ".png"
 

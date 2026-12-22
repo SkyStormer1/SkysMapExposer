@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 
 /** The Natural look of Detailed downloads on JourneyMap, by day and by lamplight. */
 class NaturalLookTest {
@@ -118,6 +119,57 @@ class NaturalLookTest {
         assertTrue(stamp(-1, 34) in 1..15)
         Files.write(folder.resolve("0,0.lights"), byteArrayOf(1, 2, 3))
         assertNull(JourneyMapLights.read(folder, 0, 0))
+    }
+
+    /** A day map with nothing on [empty]. */
+    private fun nothingOn(vararg empty: Int): () -> BitSet = { BitSet().apply { empty.forEach(::set) } }
+
+    private fun JourneyMapLights.Region.lampOf(chunk: Int) = if (stamp(chunk) == 0) null else light[(chunk shr 5) * 16 * REGION + (chunk and 31) * 16].toInt()
+
+    @Test
+    fun `lamps cleared off the map come back with an undo, and go again with a redo`(@TempDir folder: Path) {
+        val (lights, job, before, redo) = listOf("lights", "job", "before", "redo").map(folder::resolve)
+        fun lamps() = JourneyMapLights.read(lights, 0, 0)!!.let { r -> listOf(5, 6, 9).map { r.lampOf(it) } }
+        JourneyMapLights.put(lights, 0, 0, mapOf(5 to true, 6 to true), ByteArray(REGION * REGION) { 9 })
+        val drawnWith = JourneyMapLights.read(lights, 0, 0)!!.stamp(5)
+        // Cleared, one chunk of three left alone.
+        JourneyMapLights.keep(lights, job, 0, 0, setOf(5, 9))
+        JourneyMapLights.put(lights, 0, 0, mapOf(5 to true, 9 to true), null)
+        assertEquals(listOf(null, 9, null), lamps())
+        assertEquals(setOf(0 to 0), JourneyMapLights.putBack(lights, job, before, 0, 0, nothingOn()))
+        assertEquals(listOf(9, 9, null), lamps())
+        assertTrue(JourneyMapLights.read(lights, 0, 0)!!.stamp(5) != drawnWith, "drawn again")
+        JourneyMapLights.putBack(lights, before, redo, 0, 0, nothingOn(5))
+        assertEquals(listOf(null, 9, null), lamps())
+        // And the same copy put back a second time.
+        JourneyMapLights.putBack(lights, job, folder.resolve("before2"), 0, 0, nothingOn())
+        assertEquals(listOf(9, 9, null), lamps())
+    }
+
+    @Test
+    fun `undoing a second Natural download brings the first one's lamps back, however often it wrote`(@TempDir folder: Path) {
+        val (lights, job, before) = listOf("lights", "job", "before").map(folder::resolve)
+        fun download(chunks: Set<Int>, light: Int) = JourneyMapLights.put(lights, 0, 0, chunks.associateWith { true }, ByteArray(REGION * REGION) { light.toByte() })
+        fun lamps() = JourneyMapLights.read(lights, 0, 0)!!.let { r -> listOf(1, 2, 3).map { r.lampOf(it) } }
+        download(setOf(1), 4)
+        for (light in listOf(8, 12)) {
+            JourneyMapLights.keep(lights, job, 0, 0, setOf(1, 2))
+            download(setOf(1, 2), light)
+        }
+        // A later job's, on land the copy had nothing of.
+        download(setOf(3), 7)
+        assertEquals(listOf(12, 12, 7), lamps())
+        JourneyMapLights.putBack(lights, job, before, 0, 0, nothingOn(2, 3))
+        assertEquals(listOf(4, null, null), lamps())
+        // Redone: all three as they were.
+        JourneyMapLights.putBack(lights, before, folder.resolve("again"), 0, 0, nothingOn())
+        assertEquals(listOf(12, 12, 7), lamps())
+    }
+
+    @Test
+    fun `lamps where no copy and no region has any cost nothing`(@TempDir folder: Path) {
+        assertEquals(emptySet<Any>(), JourneyMapLights.putBack(folder.resolve("lights"), folder.resolve("job"), folder.resolve("before"), 0, 0) { error("not looked at") })
+        assertTrue(Files.list(folder).use { it.count() } == 0L)
     }
 
     @Test

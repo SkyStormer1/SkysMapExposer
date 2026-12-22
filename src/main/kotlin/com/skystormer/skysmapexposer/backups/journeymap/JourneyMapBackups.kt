@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.backups.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -102,17 +103,24 @@ object JourneyMapBackups {
                 }
                 JourneyMapTerrain.changed(dimension, rx, rz)
             }
-            // The chunks the edit put in JourneyMap's chunk cache, taken back too, off the client thread:
-            // after a restore that stopped part way, only those of the regions it put back.
-            val only = if (restored.failed != null) restored.regions.toSet() else null
-            val ledger = JourneyMapCacheWrites.ledgerIn(preview.batch)
-            if (Files.isRegularFile(ledger)) {
+            // Its chunk cache made to match too, off the client thread: the chunks the edit put in taken back,
+            // and those it took out put back, in the regions that were put back.
+            val place = JourneyMapCacheWrites.placeOf(dimension)
+            if (place != null && restored.regions.isNotEmpty()) {
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
                 background("SkysMapExposer JourneyMap cache restore") {
                     try {
-                        val taken = JourneyMapCacheWrites.withdraw(dimension, ledger, only)
-                        if (taken > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache", taken)
+                        val before = preview.batch.resolveSibling(restored.before)
+                        val changed = JourneyMapCacheWrites.restored(place, preview.batch, before, folder, restored.regions)
+                        // After it, as it takes lamps out with the chunks: those of what was put back, for the night map.
+                        place.server?.let { JourneyMapLights.restore(it, dimension, preview.batch, before, restored.regions) { rx, rz -> JourneyMapCacheWrites.emptyOn(folder, rx, rz) } }
+                        if (changed == null) {
+                            Log.warn("Restore: JourneyMap's chunk cache was still being written, so it was left as it was")
+                            Ui.notice(Ui.text("skysmapexposer.edit.other_maps_still_busy", preview.name))
+                        }
+                        val (taken, put) = changed ?: (0 to 0)
+                        if (taken > 0 || put > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache and put {} back in", taken, put)
                     } finally {
                         Backups.withdrawing = false
                     }

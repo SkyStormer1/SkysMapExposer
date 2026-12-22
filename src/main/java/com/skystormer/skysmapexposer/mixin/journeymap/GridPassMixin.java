@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap;
 import journeymap.client.model.region.RegionCoord;
 import journeymap.client.render.map.GridLines;
@@ -11,6 +12,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import org.joml.Matrix3x2fStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
@@ -24,6 +27,12 @@ import java.awt.geom.Rectangle2D;
  */
 @Mixin(value = MapRenderer.class, remap = false)
 public abstract class GridPassMixin {
+
+    /** How see-through the map is about to draw its tiles, for what stands in for them. */
+    @Inject(method = "lambda$render$0", at = @At("HEAD"))
+    private void skysmapexposer$tileAlpha(CallbackInfo ci, @Local(argsOnly = true) float alpha) {
+        JourneyMapMinimap.setTileAlpha((Renderer) (Object) this, alpha);
+    }
 
     @WrapOperation(
         method = "lambda$render$0",

@@ -208,6 +208,7 @@ object MapExposerClient : ClientModInitializer {
             }
         }
         MapMods.adapter?.tick(client, Session.current)
+        BiomePicks.tick()
         MapPins.tick(client.gui.screen())
         RegionJob.tick()
         TerrainSave.tick()

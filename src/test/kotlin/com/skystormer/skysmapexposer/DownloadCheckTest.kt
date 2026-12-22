@@ -79,8 +79,13 @@ class DownloadCheckTest {
         try {
             Files.write(day.resolve("1,2.png"), ByteArray(100))
             Files.write(cache.resolve("c.1.2.jmc"), ByteArray(50))
+            Files.write(cache.resolve("c.3.4.jmc"), ByteArray(5000))
             Files.write(day.resolve("notes.txt"), ByteArray(999))
-            assertEquals(mapOf(packXZ(1, 2) to 150L), DownloadCheck.sizesIn(listOf(day, cache, day.resolve("missing"))))
+            val copied = HashMap<Long, Long>()
+            val sizes = DownloadCheck.sizesIn(listOf(day, cache, day.resolve("missing")), copied, ofCache = 200L)
+            assertEquals(mapOf(packXZ(1, 2) to 150L, packXZ(3, 4) to 5000L), sizes)
+            // JourneyMap's chunk cache is copied too, but only what downloads put there: never more than one puts.
+            assertEquals(mapOf(packXZ(1, 2) to 150L, packXZ(3, 4) to 200L), copied)
         } finally {
             day.toFile().deleteRecursively()
             cache.toFile().deleteRecursively()

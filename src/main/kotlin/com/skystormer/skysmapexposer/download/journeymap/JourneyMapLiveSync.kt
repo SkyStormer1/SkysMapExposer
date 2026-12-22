@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -15,13 +16,17 @@ import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import net.minecraft.client.Minecraft
+import net.minecraft.client.multiplayer.ClientLevel
 import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -126,6 +131,7 @@ internal object JourneyMapLiveSync {
                         }
                     }
                     noteGuesses(patch, result.synced, result.fresh)
+                    keepInCache(patch, folder, result.synced, level)
                     patch.recordOutcome(result.synced, result.external)
                     return
                 }
@@ -250,6 +256,7 @@ internal object JourneyMapLiveSync {
             JourneyMapTerrain.changed(done.patch.dimension, rx, rz)
         }
         noteGuesses(done.patch, done.synced, done.fresh)
+        Minecraft.getInstance().level?.let { keepInCache(done.patch, done.folder, done.synced, it) }
         done.patch.recordOutcome(done.synced, done.external)
     }
 
@@ -260,6 +267,51 @@ internal object JourneyMapLiveSync {
         DownloadedGround.note(session, patch.dimension, chunks(synced))
         val guessed = (fresh.clone() as BitSet).apply { and(synced) }
         DownloadedGuesses.note(session, patch.dimension, chunks(guessed))
+    }
+
+    /** The block for each colour, as a download decides it, of the dimension last written; [writer] thread only. */
+    private var guesser: Pair<Any, BlockGuesser>? = null
+
+    /**
+     * Client thread: the [synced] chunks into JourneyMap's chunk cache, as a download's go
+     * ([JourneyMapEdits.downloadColumns]), so its other maps show them ([JourneyMapOtherMaps]) and a
+     * saved terrain file has them; and any lamps there off its night map ([JourneyMapLights]).
+     * Written on [writer]; no other patch is taken until it is done.
+     */
+    private fun keepInCache(patch: WorldMapLivePatch, folder: Path, synced: BitSet, level: ClientLevel) {
+        if (synced.isEmpty) return
+        val chunks = synced.clone() as BitSet
+        val copies = patch.session?.let { Backups.LiveCopies.folder(it, Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server())) }
+            // Listed for an undo only beside a copy of the region, as an undo puts back only those.
+            ?.takeIf { Backups.hasFirstCopy(it, JourneyMapFiles.regionFile(folder, patch.regionX, patch.regionZ).fileName.toString()) }
+        // Not in the Natural look, whatever was there before: the lamps of what stood there go.
+        patch.session?.let { JourneyMapLights.drop(it.folder, patch.dimension, patch.regionX, patch.regionZ, chunks, copies) }
+        if (!JourneyMapCacheWrites.working) return
+        // Where it goes, as it is now: you may have left the world by the time it is written.
+        val place = JourneyMapCacheWrites.placeOf(patch.dimension) ?: return
+        val registries = level.registryAccess()
+        writing.incrementAndGet()
+        writer.execute {
+            try {
+                val key = registries to patch.dimension
+                val guesser = guesser?.takeIf { it.first == key }?.second
+                    ?: BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour).also { guesser = key to it }
+                JourneyMapCacheWrites.add(place, JourneyMapEdits.downloadColumns(patch.picture, null, guesser, chunks), copies) { _, _ -> true }
+            } catch (e: Exception) {
+                Log.warn("Worldmap live sync: could not keep region {}, {} in JourneyMap's chunk cache: {}", patch.regionX, patch.regionZ, e.toString())
+            } finally {
+                writing.decrementAndGet()
+            }
+        }
+    }
+
+    /** Waits, up to [seconds], for the writes handed to [writer] so far. Off the client thread. */
+    fun awaitWrites(seconds: Long) {
+        try {
+            writer.submit {}.get(seconds, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            Log.warn("Worldmap live sync: still writing after {} s", seconds)
+        }
     }
 
     /** Reconcile a completed disk edit with a region opened or mapped in the meantime. */
@@ -291,7 +343,7 @@ internal object JourneyMapLiveSync {
         return changed
     }
 
-    private fun computeFreshOrLoaded(patch: WorldMapLivePatch, level: net.minecraft.client.multiplayer.ClientLevel): BitSet? {
+    private fun computeFreshOrLoaded(patch: WorldMapLivePatch, level: ClientLevel): BitSet? {
         if (level.dimension().identifier().toString() != patch.dimension) return null
         val skip = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
         val nowMs = System.currentTimeMillis()

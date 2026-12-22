@@ -26,8 +26,10 @@ import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.zip.InflaterInputStream
 
 /**
@@ -110,6 +112,9 @@ internal object JourneyMapChunkCache {
             return section.palette.getOrElse(index) { AIR }
         }
 
+        /** Whether the section height [y] is in has any blocks but air. Only when read with blocks. */
+        fun hasBlocks(y: Int): Boolean = blocks?.getOrNull((y shr 4) - minSectionY)?.palette?.any { !it.isAir } == true
+
         /** The block light at ([x], [y], [z]), 0 to 15. */
         fun lightAt(x: Int, y: Int, z: Int): Int = light?.getOrNull((y shr 4) - minSectionY)?.get(x, y and 15, z) ?: 0
     }
@@ -122,17 +127,17 @@ internal object JourneyMapChunkCache {
 
     /**
      * Every chunk of the region file [file] (index `z * 32 + x` within it), null where it has none;
-     * [withBlocks] to read blocks and light too, [withLight] for light without the blocks. Off the
-     * client thread.
+     * [withBlocks] to read blocks and light too, [withLight] for light without the blocks; with
+     * [only], just those chunks. Off the client thread.
      */
-    fun readRegion(file: Path, registries: RegistryAccess, withBlocks: Boolean = false, withLight: Boolean = withBlocks): Array<Chunk?> {
+    fun readRegion(file: Path, registries: RegistryAccess, withBlocks: Boolean = false, withLight: Boolean = withBlocks, only: BitSet? = null): Array<Chunk?> {
         val chunks = arrayOfNulls<Chunk>(CHUNKS)
         if (!Files.isRegularFile(file)) return chunks
         val bytes = Files.readAllBytes(file)
         val (offsets, lengths) = index(ByteBuffer.wrap(bytes), bytes.size.toLong()) ?: return chunks
         val decoder = Decoder(registries, withBlocks, withLight)
         for (i in 0 until CHUNKS) {
-            if (lengths[i] == 0) continue
+            if (lengths[i] == 0 || only?.get(i) == false) continue
             chunks[i] = try {
                 decoder.chunk(inflate(bytes, offsets[i], lengths[i]))
             } catch (e: Exception) {
@@ -142,14 +147,28 @@ internal object JourneyMapChunkCache {
         return chunks
     }
 
+    /** Which chunks (`z * 32 + x`) the region file [file] has, unread. */
+    fun chunksIn(file: Path): BitSet {
+        val has = BitSet(CHUNKS)
+        if (!Files.isRegularFile(file)) return has
+        Files.newByteChannel(file).use { channel ->
+            val lengths = index(head(channel), channel.size())?.second ?: return has
+            for (i in 0 until CHUNKS) if (lengths[i] != 0) has.set(i)
+        }
+        return has
+    }
+
+    private fun head(channel: SeekableByteChannel): ByteBuffer {
+        val head = ByteBuffer.allocate(DATA_START)
+        while (head.hasRemaining() && channel.read(head) > 0) { /* fill */ }
+        return head.flip()
+    }
+
     /** Chunk [index] (`z * 32 + x` within its region) of [file] alone, reading only that much; biomes only. */
     fun readChunk(file: Path, index: Int, registries: RegistryAccess): Chunk? {
         if (!Files.isRegularFile(file)) return null
         Files.newByteChannel(file).use { channel ->
-            val head = ByteBuffer.allocate(DATA_START)
-            while (head.hasRemaining() && channel.read(head) > 0) { /* fill */ }
-            head.flip()
-            val (offsets, lengths) = index(head, channel.size()) ?: return null
+            val (offsets, lengths) = index(head(channel), channel.size()) ?: return null
             if (lengths[index] == 0) return null
             val data = ByteBuffer.allocate(lengths[index])
             channel.position(offsets[index].toLong())
