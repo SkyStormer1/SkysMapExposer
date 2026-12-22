@@ -71,9 +71,17 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
     val keptGround = VisitLog(folder, io, "voxy-kept")
 
+    /** When the server last sent each chunk for Voxy itself ([com.skystormer.skysmapexposer.terrain.ServerSideChunks]). */
+    val servedGround = VisitLog(folder, io, "voxy-served")
+
+    /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
+    fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long =
+        maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), servedGround.lastSeenMillis(dimension, chunkX, chunkZ))
+
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
     fun saveVoxySync() {
         keptGround.save()
+        servedGround.save()
         voxySyncIndex.save()
     }
 

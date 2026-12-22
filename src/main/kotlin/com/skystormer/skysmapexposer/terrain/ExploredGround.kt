@@ -158,11 +158,13 @@ internal fun VoxyTarget.deliver(
     hires3d: Boolean,
     oldMaxSectionY: Int?,
     emptySection: LevelChunkSection,
-    canIngest: () -> Boolean,
+    canStillIngest: () -> Boolean,
 ): Boolean {
     val index = session.voxySyncIndex
     val cx = chunk.pos.x()
     val cz = chunk.pos.z()
+    // Nor over what the server sent for Voxy since the plan was made.
+    val canIngest = { canStillIngest() && session.seenInVoxyMillis(dimension, cx, cz) <= seenAtPlanning }
     val fillsEmpty = action == VoxySyncPolicy.ChunkAction.FILL_EMPTY
     if (fillsEmpty || !session.mayHoldExplored(dimension, cx, cz, synced)) {
         if (fillsEmpty) session.keptGround.forget(dimension, cx, cz)

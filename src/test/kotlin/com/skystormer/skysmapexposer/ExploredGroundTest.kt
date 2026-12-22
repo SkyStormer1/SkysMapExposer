@@ -8,10 +8,12 @@ import com.skystormer.skysmapexposer.terrain.ColumnChange
 import com.skystormer.skysmapexposer.terrain.DrawnGround
 import com.skystormer.skysmapexposer.terrain.FlatGround
 import com.skystormer.skysmapexposer.terrain.HiresTile
+import com.skystormer.skysmapexposer.terrain.ServerSideChunks
 import com.skystormer.skysmapexposer.terrain.TextureBlocks
 import com.skystormer.skysmapexposer.terrain.goneIfNotDrawn
 import com.skystormer.skysmapexposer.terrain.mergeSeen
 import com.skystormer.skysmapexposer.terrain.readGround
+import dev.vox.lss.api.VoxelColumnData.SectionData
 import me.cortex.voxy.common.config.section.SectionSerializationStorage
 import me.cortex.voxy.common.config.storage.inmemory.MemoryStorageBackend
 import me.cortex.voxy.common.voxelization.VoxelizedSection
@@ -35,6 +37,7 @@ import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.StairBlock
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -256,6 +259,53 @@ class ExploredGroundTest {
         val change = ColumnChange(HEIGHT)
         DrawnGround(HEIGHT, marks, BooleanArray(256), ::goneIfNotDrawn) { _, _ -> true }.column(0, 0, old, column(0..30 to Blocks.NETHERRACK), change)
         for (y in 0 until HEIGHT) assertNull(change.states[y], "$y")
+    }
+
+    /** A section as the server sends it. */
+    private fun sent(sectionY: Int, block: (Int, Int, Int) -> Block): SectionData {
+        val section = LevelChunkSection(PalettedContainerFactory.create(registries))
+        for (y in 0 until 16) for (z in 0 until 16) for (x in 0 until 16) section.setBlockState(x, y, z, block(x, y, z).defaultBlockState(), false)
+        return SectionData(sectionY, section, null, null)
+    }
+
+    private val owned = { block: (Int, Int, Int) -> Block -> { cell: Int -> block(cell and 15, cell shr 8, (cell shr 4) and 15).defaultBlockState() } }
+
+    @Test
+    fun `blocks the server hides stay and its real changes are taken`() {
+        val sections = arrayOf(
+            sent(0) { x, y, z -> if (y == 5 && x == 1) Blocks.AIR else if (y == 6 && z == 3) Blocks.OAK_PLANKS else Blocks.DEEPSLATE },
+            sent(1) { _, _, _ -> Blocks.STONE },
+        )
+        val mine = owned { x, y, z ->
+            when {
+                y == 5 && z == 0 && x < 3 -> Blocks.DIAMOND_ORE
+                y == 6 && x == 0 -> Blocks.CHEST
+                y == 7 && x == 0 -> Blocks.DIRT
+                y == 8 && x == 0 -> Blocks.AIR
+                else -> Blocks.DEEPSLATE
+            }
+        }
+        val kept = ServerSideChunks.keepExplored(sections, 0, 2, mine)
+        val low = kept.first { it.sectionY() == 0 }.section()
+        assertEquals(Blocks.DIAMOND_ORE, low.getBlockState(0, 5, 0).block)
+        assertEquals(Blocks.AIR, low.getBlockState(1, 5, 0).block, "mined")
+        assertEquals(Blocks.CHEST, low.getBlockState(0, 6, 0).block)
+        assertEquals(Blocks.OAK_PLANKS, low.getBlockState(0, 6, 3).block, "built")
+        assertEquals(Blocks.DEEPSLATE, low.getBlockState(0, 7, 0).block, "plain ground is never hidden")
+        assertEquals(Blocks.DEEPSLATE, low.getBlockState(0, 8, 0).block)
+        // The section handed over is shared with other mods.
+        assertEquals(Blocks.DEEPSLATE, sections[0].section().getBlockState(0, 5, 0).block)
+    }
+
+    @Test
+    fun `ground sent as one block or as nothing is left as you saw it`() {
+        val cave = owned { x, y, _ -> if (y < 32 && x == 4 && y % 16 in 3..6) Blocks.AIR else Blocks.STONE }
+        val sections = arrayOf(sent(0) { _, _, _ -> Blocks.AIR }, sent(1) { _, _, _ -> Blocks.DEEPSLATE }, sent(2) { _, y, _ -> if (y < 8) Blocks.DIRT else Blocks.AIR })
+        assertEquals(listOf(2), ServerSideChunks.keepExplored(sections, 0, 3, cave).map { it.sectionY() })
+        // A tower pulled down: nothing above it any more, so the air is real.
+        val cleared = arrayOf(sent(0) { _, _, _ -> Blocks.STONE }, sent(1) { _, _, _ -> Blocks.AIR })
+        assertEquals(listOf(0, 1), ServerSideChunks.keepExplored(cleared, 0, 2, owned { _, _, _ -> Blocks.STONE }).map { it.sectionY() })
+        assertEquals(listOf(0, 1, 2, 3), ServerSideChunks.withAir(cleared, 0, 4) { LevelChunkSection(PalettedContainerFactory.create(registries)) }.map { it.sectionY() })
     }
 
     companion object {

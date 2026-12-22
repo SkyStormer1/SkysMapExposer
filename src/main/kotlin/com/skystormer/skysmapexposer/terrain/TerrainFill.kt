@@ -1500,7 +1500,7 @@ object TerrainFill {
                     val accepted = progress.use(target, nowIn()) {
                         target.deliver(job.session, job.dimension, chunk, action, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
                             plan.oldMax[chunk.pos], emptySection,
-                            canIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                            canStillIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
                     } == true
                     if (accepted) {
@@ -1544,7 +1544,7 @@ object TerrainFill {
                         val pos = ChunkPos(cx, cz)
                         val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
                         val synced = index.get(job.dimension, cx, cz)
-                        val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                        val seenMs = job.session.seenInVoxyMillis(job.dimension, cx, cz)
                         val action = VoxySyncPolicy.planChunk(
                             isLoadedNow = false,
                             emptyInVoxy = emptyInVoxy,
@@ -1591,7 +1591,7 @@ object TerrainFill {
                 if (target is VoxyTarget) {
                     val emptyInVoxy = progress.use(target, nowIn()) { target.wants(pos) } ?: continue
                     val synced = index.get(job.dimension, x, z)
-                    val seenMs = visits.lastSeenMillis(job.dimension, x, z)
+                    val seenMs = job.session.seenInVoxyMillis(job.dimension, x, z)
                     val action = VoxySyncPolicy.planChunk(
                         isLoadedNow = false,
                         emptyInVoxy = emptyInVoxy,

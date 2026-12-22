@@ -24,9 +24,14 @@ object OptionalHooks {
         OptionalHook("me.shedaniel.clothconfig2.gui.entries.TextFieldListEntry", "narrowBox", "on a small screen the settings' text boxes may cover their names"),
     )
 
+    /** Into Voxy Server Side, where it is installed. */
+    private val SERVER_SIDE = listOf(
+        OptionalHook("dev.vox.lss.compat.VoxyCompat", "keepExplored", "chunks the server sends for Voxy may replace ores and chests you saw by plain stone"),
+    )
+
     /** Once at start: says in the log what each missing hook costs, the map's [hooks] and the game's, and keeps them for [line]. */
     fun check(hooks: List<OptionalHook>) {
-        missing = (hooks + SHARED).filter { !MapExposerClient.injected(it.type, it.hook) }
+        missing = (hooks + SHARED + if (MapMods.voxyServerSide) SERVER_SIDE else emptyList()).filter { !MapExposerClient.injected(it.type, it.hook) }
         for (hook in missing) Log.warn("Could not hook {}; {}", hook.type.substringAfterLast('.'), hook.lost)
     }
 

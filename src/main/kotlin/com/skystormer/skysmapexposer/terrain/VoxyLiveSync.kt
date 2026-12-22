@@ -887,7 +887,7 @@ object VoxyLiveSync {
                         isAir
                     }
                 }
-                val seenMs = visits.lastSeenMillis(job.dimension, pos.x(), pos.z())
+                val seenMs = job.session.seenInVoxyMillis(job.dimension, pos.x(), pos.z())
                 val action = VoxySyncPolicy.planChunk(
                     isLoadedNow = false,
                     emptyInVoxy = emptyInVoxy,
@@ -1002,7 +1002,7 @@ object VoxyLiveSync {
                 // `review-1.11.md` P1 #3: record index only after Voxy confirms all sections were accepted.
                 if (target.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
                         hashes.getValue(chunk.pos), true, oldMax[chunk.pos], emptySection,
-                        canIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                        canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                     )) {
                     job.syncedNow.incrementAndGet()
                 } else settled = false
@@ -1108,7 +1108,7 @@ object VoxyLiveSync {
                             abs(cx * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
                                 abs(cz * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
                     }
-                    val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                    val seenMs = job.session.seenInVoxyMillis(job.dimension, cx, cz)
                     val action = VoxySyncPolicy.planChunk(
                         isLoadedNow = false,
                         emptyInVoxy = emptyInVoxy,
@@ -1248,7 +1248,7 @@ object VoxyLiveSync {
                     // `review-1.11.md` P1 #3: update index only when Voxy accepted every section.
                     if (voxyTarget.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
                             hashes.getValue(chunk.pos), false, oldMax[chunk.pos], emptySection,
-                            canIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                            canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )) {
                         job.syncedNow.incrementAndGet()
                     }
