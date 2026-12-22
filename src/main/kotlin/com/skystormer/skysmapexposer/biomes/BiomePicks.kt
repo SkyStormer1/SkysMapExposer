@@ -10,13 +10,16 @@ import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 
 /**
- * The biomes picked to tint on the map, for either map: each with its own see-through colour, in the
- * order they were picked; and the biomes the maps have that the game does not know, to pick from.
+ * The biomes picked to tint on the map, for either map: each see-through in the colour JourneyMap's
+ * biome map has for it ([BiomeColours]), so several may share one, in the order they were picked; and the biomes the maps have that the game does not know, to pick from.
  * Client thread only.
  */
 object BiomePicks {
 
     private val picked = LinkedHashMap<ResourceKey<Biome>, Int>()
+
+    /** A number for each biome ever picked, its place here: tells biomes apart where their colours do not. */
+    private val numbered = ArrayList<ResourceKey<Biome>>()
 
     /** Bumped whenever the picks change, so whatever was worked out from them is worked out again. */
     var version = 0
@@ -58,9 +61,36 @@ object BiomePicks {
     /** The tint of [biome], or null if it is not picked. */
     fun colourOf(biome: ResourceKey<Biome>): Int? = picked[biome]
 
+    /** The number of [biome], or null if it is not picked: the same however often it is picked. */
+    fun numberOf(biome: ResourceKey<Biome>): Int? = if (biome in picked) numbered.indexOf(biome) else null
+
+    /** The tint of the biome numbered [number] ([numberOf]), or null if it is not picked any more. */
+    fun colourOfNumber(number: Int): Int? = picked[numbered[number]]
+
     fun toggle(biome: ResourceKey<Biome>) {
-        if (picked.remove(biome) == null) picked[biome] = nextColour()
+        if (picked.remove(biome) == null) {
+            if (biome !in numbered) numbered.add(biome)
+            picked[biome] = tintOf(biome)
+        }
         version++
+    }
+
+    private var ticks = 0
+
+    /**
+     * Client thread, every tick: once a second, the picks' colours are looked up again, as you may
+     * change them in JourneyMap, or have joined another server with biomes of its own.
+     */
+    fun tick() {
+        if (++ticks % 20 != 0 || !any || Minecraft.getInstance().level == null) return
+        var changed = false
+        for (entry in picked.entries) {
+            val now = tintOf(entry.key)
+            if (now == entry.value) continue
+            entry.setValue(now)
+            changed = true
+        }
+        if (changed) version++
     }
 
     fun clear() {
@@ -111,19 +141,10 @@ object BiomePicks {
         return key.identifier().path.split('_').joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
     }
 
-    /** The first colour of [COLOURS] not in use, or the least used once all are. */
-    private fun nextColour(): Int {
-        val used = picked.values.groupingBy { it }.eachCount()
-        return COLOURS.minBy { used[it] ?: 0 }
-    }
+    private fun tintOf(biome: ResourceKey<Biome>): Int = SEE_THROUGH or (BiomeColours.of(biome) ?: UNKNOWN[numbered.indexOf(biome) % UNKNOWN.size])
 
-    /**
-     * See-through tints that stand apart from each other, in the order they are handed out
-     * ([nextColour]): the first five stand apart from terrain's greens and blues too; cyan, white
-     * and green, which can sink into water, snow or grass, come only once those are in use.
-     */
-    private val COLOURS = intArrayOf(
-        0x90FF3B30.toInt(), 0x90FFCC00.toInt(), 0x90FF2DAA.toInt(), 0x90AF52DE.toInt(),
-        0x90FF9500.toInt(), 0x9000E5FF.toInt(), 0x90FFFFFF.toInt(), 0x9034C759.toInt(),
-    )
+    private const val SEE_THROUGH = 0x90 shl 24
+
+    /** For biomes this game does not know, which have no colour in it, nor in JourneyMap: ones that stand apart from each other and from terrain. */
+    private val UNKNOWN = intArrayOf(0xFF3B30, 0xFFCC00, 0xFF2DAA, 0xAF52DE, 0xFF9500)
 }

@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
@@ -18,6 +19,8 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.resources.ResourceKey
+import net.minecraft.world.level.biome.Biome
 
 /**
  * What the rest of the mod asks of the map mod that is installed ([MapMods.adapter]). Everything
@@ -53,6 +56,9 @@ interface MapAdapter {
 
     /** The dimension the full-screen map is showing, which need not be the one you are in. */
     fun shownDimension(): String?
+
+    /** This map's own colours for [biome], one the game knows; null for a map with none of its own, which gets the game's ([BiomeColours]). */
+    fun biomeColours(biome: ResourceKey<Biome>): BiomeColours? = null
 
     /** The layer the full-screen map shows: [MapLayers.SURFACE] or a cave layer, as Xaero numbers them; null if not known. */
     fun shownLayer(): Int?
