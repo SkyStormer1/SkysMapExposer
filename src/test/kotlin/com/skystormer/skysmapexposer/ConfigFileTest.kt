@@ -90,6 +90,7 @@ class ConfigFileTest {
           "terrainFillSource": "SURFACE",
           "voxyLiveSync": true,
           "worldMapLiveSync": true,
+          "liveSyncPreferBlueMap": true,
           "voxySyncRadius": 2000,
           "prepareTilesPerSecond": 8,
           "servers": [

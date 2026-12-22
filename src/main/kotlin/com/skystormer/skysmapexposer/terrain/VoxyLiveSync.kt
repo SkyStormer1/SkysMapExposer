@@ -921,7 +921,7 @@ object VoxyLiveSync {
 
         val wmPlanned = ArrayList<PlannedWorldMapChunk>(if (job.worldMapEnabled) candidates.size else 0)
         if (job.worldMapEnabled) {
-            val preferBlueMap = Config.preferBlueMapTerrain
+            val preferBlueMap = Config.liveSyncPreferBlueMap
             for (pos in candidates) {
                 val cx = pos.x()
                 val cz = pos.z()

@@ -203,8 +203,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | Setting | What it does |
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
-| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill source** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and a radius up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
-| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap terrain** is on, and copies each region before first changing it. **Sync radius** sets the range or **Full BlueMap**. |
+| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill with** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and **Fill distance**, up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over mine** is on, and copies each region before first changing it. **Sync radius** sets the range or **Full BlueMap**. |
 
 ![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -410,7 +410,7 @@ patchy wherever you have never been. BlueMap's 3D map has that land. On the **Ex
   so on 26.4 only Bobby and Distant Horizons are filled.
 
 The tab finds which of the three you have installed and gives each a switch, so you choose which
-get filled. Pick how far (from 250 blocks around you up to **Full BlueMap**, everything BlueMap has mapped) and press the button; the line under it
+get filled. Pick the **Fill distance** (from 250 blocks around you up to **Full BlueMap**, everything BlueMap has mapped) and press the button; the line under it
 says how far it has got and how many chunks each mod was given. **Stop filling** stops it.
 
 - **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it
