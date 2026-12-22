@@ -1,0 +1,116 @@
+package com.skystormer.skysmapexposer.terrain
+
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ProgressBossBar
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.tiles.FramePacer
+
+/**
+ * How close the game is to running out of memory, for the terrain fill and live sync: they slow down
+ * at [Level.CLOSE] and wait at [Level.LOW].
+ *
+ * What is in use at one moment counts rubbish Java has not cleared yet, so it is the least in use over
+ * the last few seconds ([BUCKET_MS]) that is judged: about what is left after a clear-out.
+ */
+class MemoryGuard(
+    /** The share of the memory the game may have that is in use, 0 to 1. */
+    private val used: () -> Double = { 1 - FramePacer.freeHeapShare() },
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    enum class Level { FINE, CLOSE, LOW }
+
+    @Volatile
+    var level = Level.FINE
+        private set
+
+    val low: Boolean get() = level == Level.LOW
+
+    private var bucketAt = 0L
+    private var started = false
+    private var least = 1.0
+    private var leastBefore: Double? = null
+
+    /** When memory last ran out altogether; [Level.LOW] for [RAN_OUT_MS] after it, whatever is measured. */
+    @Volatile
+    private var lowUntil: Long? = null
+
+    /** Something ran out of memory: wait from now on, without waiting to measure it. Any thread. */
+    fun ranOut() {
+        lowUntil = clock() + RAN_OUT_MS
+        level = Level.LOW
+    }
+
+    /** Client thread, each tick. */
+    fun tick() {
+        val now = clock()
+        if (!started) {
+            started = true
+            bucketAt = now
+        }
+        least = minOf(least, used())
+        if (now - bucketAt < BUCKET_MS) return
+        val lasting = minOf(least, leastBefore ?: least)
+        leastBefore = least
+        least = 1.0
+        bucketAt = now
+        if (lowUntil?.let { now < it } == true) return
+        lowUntil = null
+        level = judge(level, lasting)
+    }
+
+    companion object {
+        const val CLOSE_AT = 0.80
+        const val CLOSE_UNTIL = 0.75
+        const val LOW_AT = 0.90
+        const val LOW_UNTIL = 0.80
+        const val BUCKET_MS = 3_000L
+        const val RAN_OUT_MS = 30_000L
+        private const val WARN_AGAIN_MS = 10 * 60_000L
+
+        /** The level [lasting] memory use means, coming from [now]: each is left further down than it is reached, so it does not flicker. */
+        fun judge(now: Level, lasting: Double): Level = when {
+            lasting >= LOW_AT || (now == Level.LOW && lasting >= LOW_UNTIL) -> Level.LOW
+            lasting >= CLOSE_AT || (now != Level.FINE && lasting >= CLOSE_UNTIL) -> Level.CLOSE
+            else -> Level.FINE
+        }
+
+        /** The game's own. */
+        val game = MemoryGuard()
+
+        private var warned = Level.FINE
+        private var warnedAt = 0L
+
+        private fun working() = TerrainFill.running || VoxyLiveSync.working
+
+        /** Client thread, each tick: measures, and says so in chat when memory gets close or low while the fill or live sync works. */
+        fun tickGame() {
+            game.tick()
+            val level = game.level
+            val now = System.currentTimeMillis()
+            if (now - warnedAt > WARN_AGAIN_MS) warned = Level.FINE
+            if (level <= warned || !working()) return
+            warned = level
+            warnedAt = now
+            val text = Ui.text(if (level == Level.LOW) "skysmapexposer.memory.low" else "skysmapexposer.memory.close", inUse(), most())
+            Log.warn("{}", text)
+            Ui.notice(text)
+        }
+
+        private fun inUse(): String = Runtime.getRuntime().let { SharedTerrain.size(it.totalMemory() - it.freeMemory()) }
+        private fun most(): String = SharedTerrain.size(Runtime.getRuntime().maxMemory())
+
+        /** For the bar at the top, while live sync alone waits; the fill's own bar says it itself. */
+        fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+            if (!game.low || TerrainFill.running || !VoxyLiveSync.working) return null
+            return ProgressBossBar.Snapshot(
+                title = Ui.text("skysmapexposer.memory.sync_paused"),
+                fraction = (1 - FramePacer.freeHeapShare()).toFloat(),
+                active = true,
+                done = false,
+                failed = false,
+                endedAt = 0L,
+            )
+        }
+    }
+}

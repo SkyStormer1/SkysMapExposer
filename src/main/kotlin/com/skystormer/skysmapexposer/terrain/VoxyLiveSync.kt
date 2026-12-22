@@ -79,6 +79,9 @@ object VoxyLiveSync {
         val checkedNotNewerHires = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val checkedNotNewerSurface = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val syncedNow = AtomicInteger()
+        /** Tiles that could not be had, tried again later rather than missed until the next full check. */
+        val hiresRetry = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
+        val surfaceRetry = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
         @Volatile var stopped = false
         @Volatile var thread: Thread? = null
         @Volatile var totalTiles = 0
@@ -99,6 +102,12 @@ object VoxyLiveSync {
     @Volatile private var gameBusy = false
 
     private val sharedDecoded = lruMap<TileStore.Key, DecodedSurface>(MAX_SHARED_DECODED)
+
+    /** Whether it has tiles left to go through, as against watching for changes. */
+    val working: Boolean get() = job?.let { !it.stopped && !(it.caughtUp && it.worldMapCaughtUp) } ?: false
+
+    /** Whether it has work to do in its turns while a fill runs ([WorkTurns]). */
+    val wantsTurn: Boolean get() = job?.let { !it.stopped && (!it.worldMapCaughtUp || it.liveQueue.size() > 0) } ?: false
 
     /** Client thread, every tick. Starts, restarts on config change, or stops the background sync. */
     fun tick(session: Session?) {
@@ -134,6 +143,8 @@ object VoxyLiveSync {
         ) {
             return
         }
+        // Starting takes memory of its own: not while there is none to spare.
+        if (MemoryGuard.game.low) return
 
         forget()
         val target = if (wantVoxy) VoxyTarget.create(level).getOrNull() else null
@@ -232,6 +243,7 @@ object VoxyLiveSync {
     fun status(): String? {
         val current = job ?: return null
         if (!current.voxyEnabled) return null
+        if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
         current.error?.let { return Ui.text("skysmapexposer.voxy.sync_error", it) }
         val totalKnown = current.session.voxySyncIndex.count(current.dimension)
         val queued = current.liveHiresQueue.size() + current.liveQueue.size()
@@ -245,6 +257,8 @@ object VoxyLiveSync {
     fun worldMapStatus(): String? {
         val current = job ?: return null
         if (!current.worldMapEnabled) return null
+        if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
+        if (!TerrainFill.syncMayWork() && wantsTurn) return Ui.text("skysmapexposer.worldmap.sync_fills_turn")
         current.error?.let { return Ui.text("skysmapexposer.worldmap.sync_error", it) }
         val totalKnown = current.session.worldMapSyncIndex.count(current.dimension)
         val queued = current.liveQueue.size()
@@ -326,7 +340,7 @@ object VoxyLiveSync {
                 val wait = lastSurfaceFetchAt + SURFACE_HTTP_GAP_MS - System.currentTimeMillis()
                 if (wait > 0) Thread.sleep(wait)
                 if (job.stopped) return FetchResult.Empty
-                return try {
+                val result: FetchResult<DecodedSurface> = try {
                     // `review-1.11.md` P2 #8: always send `Cache-Control: no-cache` on live SSE revalidation.
                     val reply = job.blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral)
                     lastSurfaceFetchAt = System.currentTimeMillis()
@@ -355,7 +369,14 @@ object VoxyLiveSync {
                     recordTileFailure("surface tile ($tx, $tz)", e)
                     if (forceNetwork) job.liveQueue.mark(tx, tz, System.currentTimeMillis())
                     FetchResult.Failed
+                } catch (e: OutOfMemoryError) {
+                    MemoryGuard.game.ranOut()
+                    if (forceNetwork) job.liveQueue.mark(tx, tz, System.currentTimeMillis())
+                    FetchResult.Failed
                 }
+                if (result !is FetchResult.Failed) job.surfaceRetry.done(tx to tz)
+                else if (!forceNetwork) job.surfaceRetry.failed(tx to tz, System.currentTimeMillis())
+                return result
             }
 
             fun fetchHiresTile(hx: Int, hz: Int, forceNetwork: Boolean, ifModifiedSince: String?): FetchResult<DecodedHires> {
@@ -371,7 +392,7 @@ object VoxyLiveSync {
                 val wait = lastHiresFetchAt + HIRES_HTTP_GAP_MS - System.currentTimeMillis()
                 if (wait > 0) Thread.sleep(wait)
                 if (job.stopped) return FetchResult.Empty
-                return try {
+                val result: FetchResult<DecodedHires> = try {
                     val reply = job.blueMap.fetchHires(job.map, hx, hz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral)
                     lastHiresFetchAt = System.currentTimeMillis()
                     when (reply) {
@@ -403,7 +424,14 @@ object VoxyLiveSync {
                     recordTileFailure("hires tile ($hx, $hz)", e)
                     if (forceNetwork) job.liveHiresQueue.mark(hx, hz, System.currentTimeMillis())
                     FetchResult.Failed
+                } catch (e: OutOfMemoryError) {
+                    MemoryGuard.game.ranOut()
+                    if (forceNetwork) job.liveHiresQueue.mark(hx, hz, System.currentTimeMillis())
+                    FetchResult.Failed
                 }
+                if (result !is FetchResult.Failed) job.hiresRetry.done(hx to hz)
+                else if (!forceNetwork) job.hiresRetry.failed(hx to hz, System.currentTimeMillis())
+                return result
             }
 
             val lowresSource = LowresSource(tileSize, hasSea = job.dimension == Config.OVERWORLD) { tx, tz ->
@@ -468,12 +496,20 @@ object VoxyLiveSync {
             while (!job.stopped) {
                 while (!job.stopped && (
                     gameBusy ||
+                        MemoryGuard.game.low ||
+                        !TerrainFill.syncMayWork() ||
                         job.session.tiles.busy.get() > 0 ||
                         System.currentTimeMillis() < nextRetryAt ||
                         (job.voxyEnabled && VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE) ||
                         (!job.voxyEnabled && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
                     )
                 ) {
+                    if (MemoryGuard.game.low) {
+                        synchronized(tileCache) { tileCache.clear() }
+                        synchronized(hiresCache) { hiresCache.clear() }
+                        synchronized(sharedDecoded) { sharedDecoded.clear() }
+                        lowresSource.clear()
+                    }
                     Thread.sleep(200)
                 }
                 if (job.stopped) break
@@ -557,6 +593,30 @@ object VoxyLiveSync {
                     }
                 }
 
+                // Tiles that failed a while ago, by content: a chunk may have been built without them.
+                val hiresAgain = if (job.voxyEnabled && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null) {
+                    job.hiresRetry.next(now)
+                } else null
+                if (hiresAgain != null) {
+                    if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, hiresLayout!!, playerChunkX, playerChunkZ, syncRadius)) {
+                        syncHiresTile(
+                            job, hiresLayout, hiresTextures!!, hiresAgain.first, hiresAgain.second,
+                            forceNetwork = false, checkContentHash = true, minSectionY, rebuilder!!, emptySection!!, ::fetchHiresTile,
+                        )
+                    } else job.hiresRetry.done(hiresAgain)
+                    continue
+                }
+                val surfaceAgain = if (worldMapQueueFull) null else job.surfaceRetry.next(now)
+                if (surfaceAgain != null) {
+                    if (tileInRadius(surfaceAgain.first, surfaceAgain.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
+                        syncSurfaceTile(
+                            job, surfaceAgain.first, surfaceAgain.second, tileSize, forceNetwork = false, checkContentHash = true,
+                            minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
+                        )
+                    } else job.surfaceRetry.done(surfaceAgain)
+                    continue
+                }
+
                 val reachedBudget = job.source == Config.TerrainFillSource.HYBRID && !budgetFull &&
                     job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
                 if (reachedBudget || abs(playerChunkX - spiralCenterX) >= REORDER_CHUNKS || abs(playerChunkZ - spiralCenterZ) >= REORDER_CHUNKS || spiralRadius != syncRadius) {
@@ -624,6 +684,10 @@ object VoxyLiveSync {
                 job.error = e.message ?: e.javaClass.simpleName
                 Log.warn("Live sync stopped: {}", e.toString())
             }
+        } catch (e: OutOfMemoryError) {
+            // Started again by [tick] once there is room.
+            MemoryGuard.game.ranOut()
+            Log.warn("Live sync ran out of memory; it starts again when there is room")
         } finally {
             // `review-1.11.md` P2 #7: always mark stopped so tick() can recover if the worker dies.
             job.stopped = true
@@ -1193,6 +1257,7 @@ object VoxyLiveSync {
     private const val MAX_CHECKED_TILES = 16_384
     private const val RECHECK_VISITED_MS = 15 * 60_000L
     private const val REVALIDATE_INTERVAL_MS = 15 * 60_000L
+    private val RETRY_WAITS_MS = listOf(60_000L, 5 * 60_000L, 15 * 60_000L)
     private const val FIRST_BACKOFF_MS = 2_000L
     private const val MAX_BACKOFF_MS = 30_000L
 }

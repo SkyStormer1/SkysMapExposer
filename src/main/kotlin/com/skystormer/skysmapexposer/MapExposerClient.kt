@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.TerrainSave
+import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.tiles.FramePacer
@@ -213,6 +214,7 @@ object MapExposerClient : ClientModInitializer {
         FramePacer.game.tick()
         PictureUploads.tick()
         MapPrep.tick(Session.current)
+        MemoryGuard.tickGame()
         TerrainFill.tick(client)
         VoxyLiveSync.tick(Session.current)
         ProgressBossBar.tick(client)

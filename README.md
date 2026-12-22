@@ -420,8 +420,11 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
   is filled in below, water down to its floor, light is the light BlueMap shows, and biomes are
   guessed from the colour of grass, leaves and water. Stairs keep their default facing, and chests,
   signs and other block entities are left out. Caves BlueMap leaves out stay solid.
-- **Light on memory and the server.** It works a few chunks at a time, nearest first, so memory use
-  stays the same however far you fill, and waits whenever a mod falls behind. BlueMap's 3D tiles
+- **Light on memory and the server.** It works a few chunks at a time, nearest first, from where you
+  are now as you move, so memory use stays the same however far you fill, and waits whenever a mod
+  falls behind. When Minecraft gets close to running out of memory it slows down and warns you in
+  chat, and when it is almost out it pauses until there is room; live sync does the same. With
+  Worldmap live sync on, the two take turns. BlueMap's 3D tiles
   are downloaded three at a time, since BlueMap usually runs on the game server, and not saved: a
   few thousand blocks of them come to several GB, more than the mods keep of the same land.
 - **Asks first.** Before the fill starts it checks (with a few downloads) that BlueMap has 3D tiles where you are
@@ -429,7 +432,8 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
   and stays greyed out for that map until you rejoin), then shows roughly how many tiles and
   megabytes the fill would download, and that it can't be undone: the mods keep the filled terrain
   until you visit those places yourself or clear their data for the server. **Start** or **Cancel**.
-- **Carries on.** A tile that can't be downloaded or read is skipped and counted in the last line;
+- **Carries on.** A tile that can't be downloaded or read is tried again up to three times over the
+  next few minutes, and only then skipped and counted in the last line;
   only if every tile fails at the start does the fill stop. Going through a portal, it carries on
   in the dimension it started in for the mods that still can (Voxy usually), and says which
   dropped out (Bobby and Distant Horizons close a dimension's storage when you leave it).

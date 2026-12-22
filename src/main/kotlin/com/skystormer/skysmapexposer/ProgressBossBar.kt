@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import net.minecraft.client.Minecraft
@@ -81,7 +82,7 @@ object ProgressBossBar {
             return
         }
         val display = if (!Config.progressBossBar) null else choose(
-            TerrainFill.bossBarSnapshot(),
+            TerrainFill.bossBarSnapshot()?.takeIf { it.active || !MemoryGuard.game.low } ?: MemoryGuard.bossBarSnapshot(),
             RegionJob.bossBarSnapshot(),
             MapPrep.bossBarSnapshot(),
         )

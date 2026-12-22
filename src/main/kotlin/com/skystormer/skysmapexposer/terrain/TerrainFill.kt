@@ -41,7 +41,6 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.max
 
 /**
@@ -57,6 +56,11 @@ internal class SharedTiles<T>(keep: Int) {
 
     /** Tile [key] as being fetched or read, if it still is, without starting anything or marking it used. */
     fun peek(key: Long): CompletableFuture<T>? = tiles.entries.firstOrNull { it.key == key }?.value
+
+    /** Lets go of every tile that is not still being fetched. */
+    fun release() {
+        tiles.values.removeIf { it.isDone }
+    }
 }
 
 /**
@@ -218,7 +222,7 @@ internal data class SurfaceDiscovery(
  * Three sources ([Config.TerrainFillSource]): BlueMap's 3D tiles ([ChunkRebuilder]), its flat pictures
  * ([SurfaceChunkBuilder]), or 3D near you and flat pictures farther out.
  *
- * Works through the area nearest first, a few chunks at a time ([BATCH] × [BATCH]), so memory use
+ * Works through the area nearest to you first ([PiecesLeft], in order again as you move), a few chunks at a time ([BATCH] × [BATCH]), so memory use
  * stays the same however big the area, and it waits whenever one of the mods falls behind. The next
  * few 3D pieces ([AHEAD]) are downloaded ([DOWNLOADERS] tiles at a time: BlueMap usually runs on the
  * game server itself) and rebuilt ([BUILDERS] threads, at low priority) while the mods take the one
@@ -228,7 +232,11 @@ internal data class SurfaceDiscovery(
  * well (the next ring out shares its edge) waits in a folder of its own until that piece has read it:
  * nothing is kept once the fill ends.
  *
- * A tile that cannot be downloaded or read is skipped and counted, BlueMap restarting part way is
+ * With memory running short it works on one piece at a time, then waits ([MemoryGuard]); with Worldmap
+ * live sync on, the two take turns ([WorkTurns]).
+ *
+ * What a tile that cannot be downloaded or read covers is tried again a little later ([RETRY_WAITS_MS]),
+ * and skipped and counted once it has failed every time. BlueMap restarting part way is
  * waited out ([Outage]), and a mod that can no longer take chunks (Bobby and Distant Horizons close a
  * dimension's storage when you leave it) drops out while the others carry on in the dimension the
  * fill started in.
@@ -275,6 +283,9 @@ object TerrainFill {
     private const val DEFAULT_SURFACE_BYTES = 64_000L
     private const val PIECE_WAIT_MINUTES = 10L
 
+    /** How long a piece with a tile that failed waits before each new try; after the last it is built without the tile. */
+    private val RETRY_WAITS_MS = listOf(30_000L, 60_000L, 120_000L)
+
     private class CachedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long)
     private class HiresTileEntry(val tile: ChunkRebuilder.Tile, val hash24: Int, val modifiedAtMs: Long)
 
@@ -308,6 +319,11 @@ object TerrainFill {
         @Volatile var blueMapGone: String? = null
         val outage = Outage(this)
         val startedAt = System.nanoTime()
+        /** Why the fill is waiting, while it waits for memory or for live sync's turn. */
+        @Volatile var waitingFor: String? = null
+        /** The chunk you were last in, in the fill's dimension: what it works outward from. */
+        var aroundX = centre.x()
+        var aroundZ = centre.z()
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
         @Volatile var endedAt = 0L
@@ -351,6 +367,12 @@ object TerrainFill {
         }.getOrDefault(true)
     }
 
+    /** Whether live sync may work now: always, except in a running fill's turns ([WorkTurns]). */
+    fun syncMayWork(): Boolean {
+        val current = job?.takeIf { !it.finished && !it.cancelled } ?: return true
+        return !WorkTurns.fills((System.nanoTime() - current.startedAt) / 1_000_000L)
+    }
+
     fun status(): String? {
         val current = job ?: return null
         if (current.finished && System.currentTimeMillis() - current.endedAt > 60_000L) return null
@@ -366,6 +388,7 @@ object TerrainFill {
         val title = when {
             !active -> current.message
             current.finding -> Ui.text("skysmapexposer.bossbar.fill_finding", dim)
+            current.waitingFor != null -> current.waitingFor ?: current.message
             else -> {
                 val transfer = ProgressBossBar.formatTransfer(current.downloadedBytes.get(), current.estimatedTotalBytes)
                 Ui.text("skysmapexposer.bossbar.fill", dim, current.doneTiles.get(), current.totalTiles, transfer, pct)
@@ -875,14 +898,53 @@ object TerrainFill {
     }
 
     /** Counts a piece's tiles, and ends the fill if BlueMap has gone or every tile so far failed ([allFailed] says so). */
-    private fun checkBatch(job: Job, asked: Int, failed: List<String>, allFailed: (String?) -> String) {
-        job.progress.batch(asked, failed)
+    private fun checkBatch(job: Job, asked: Int, failed: List<String>, again: Boolean, allFailed: (String?) -> String) {
+        job.progress.batch(asked, failed, again)
         job.blueMapGone?.let { throw IOException(Ui.text("skysmapexposer.fill.bluemap_stopped_answering", it)) }
         if (job.progress.hopeless) throw IOException(allFailed(job.progress.firstReasons().firstOrNull()))
     }
 
-    /** Before each piece: waits while a mod is behind, and stops before the drive is full, as the mods and the spare tiles write to it. */
+    /** Why the fill should start nothing new just now: memory is low, or it is live sync's turn; null when it can go on. */
+    private fun holdUp(): String? = when {
+        MemoryGuard.game.low -> Ui.text("skysmapexposer.memory.fill_paused")
+        VoxyLiveSync.wantsTurn && syncMayWork() -> Ui.text("skysmapexposer.fill.live_syncs_turn")
+        else -> null
+    }
+
+    /** Waits out [holdUp], saying why. */
+    private fun waitForRoom(job: Job) {
+        var why = holdUp() ?: return
+        while (!job.cancelled) {
+            job.waitingFor = why
+            job.message = why
+            Thread.sleep(250)
+            why = holdUp() ?: break
+        }
+        job.waitingFor = null
+        updateFillMessage(job)
+    }
+
+    /** The next piece to do: one whose new try is due, else the nearest to you left. */
+    private fun nextPiece(job: Job, left: PiecesLeft, retries: RetryLater<Pair<Int, Int>>): Pair<Int, Int>? {
+        if (liveDimension == job.dimension) {
+            job.aroundX = livePlayerChunkX
+            job.aroundZ = livePlayerChunkZ
+        }
+        return retries.next(System.currentTimeMillis()) ?: left.next(job.aroundX, job.aroundZ)
+    }
+
+    /** Nothing left but pieces waiting for another try: a moment's wait, saying so; false when none is waiting. */
+    private fun waitForRetries(job: Job, retries: RetryLater<Pair<Int, Int>>): Boolean {
+        val waiting = retries.waiting
+        if (waiting == 0) return false
+        job.message = Ui.plural("skysmapexposer.fill.trying_again", waiting)
+        Thread.sleep(500)
+        return true
+    }
+
+    /** Before each piece: waits while memory is low or a mod is behind, and stops before the drive is full, as the mods and the spare tiles write to it. */
     private fun beforePiece(job: Job) {
+        waitForRoom(job)
         waitWhileBusy(job)
         if (job.cancelled) return
         DownloadCheck.room(job.session.folder).first?.let { free ->
@@ -913,7 +975,7 @@ object TerrainFill {
     private fun workSurface(job: Job, blueMap: BlueMap, downloads: ExecutorService) {
         val layout = blueMap.layout(job.map)
         val discovery = discoverSurfaceTiles(blueMap, job.map, layout, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, job.radiusChunks * 16) { job.cancelled }
-        val pieces = orderSurfacePiecesByTile(buildPiecesFromTiles(discovery.tiles, layout.tileSize, job.centre, job.radiusChunks), layout.tileSize, job.centre.x(), job.centre.z())
+        val pieces = buildPiecesFromTiles(discovery.tiles, layout.tileSize, job.centre, job.radiusChunks)
         val pieceTiles = pieces.map { pieceSurfaceTiles(it, layout.tileSize, discovery.tiles, job.centre, job.radiusChunks).toSet() }
         val (_, seedSurface) = seedAverages(job)
         val tracker = TransferTracker(job, emptyList(), pieceTiles, 0L, seedSurface)
@@ -945,11 +1007,10 @@ object TerrainFill {
         val radius3dChunks = if (job.radiusChunks == 0) HYBRID_3D_RADIUS / 16 else minOf(job.radiusChunks, HYBRID_3D_RADIUS / 16)
         val hiresPieces = buildHiresPieces(hires, lowres, discovery.tiles, job.centre, radius3dChunks)
         val surfacePieces = if (job.radiusChunks == 0 || radiusBlocks > HYBRID_3D_RADIUS) {
-            val outer = buildPiecesFromTiles(discovery.tiles, lowres.tileSize, job.centre, job.radiusChunks).filter { (bx, bz) ->
+            buildPiecesFromTiles(discovery.tiles, lowres.tileSize, job.centre, job.radiusChunks).filter { (bx, bz) ->
                 abs(bx * BATCH + BATCH / 2 - job.centre.x()) > radius3dChunks ||
                     abs(bz * BATCH + BATCH / 2 - job.centre.z()) > radius3dChunks
             }
-            orderSurfacePiecesByTile(outer, lowres.tileSize, job.centre.x(), job.centre.z())
         } else emptyList()
         val hiresPieceTiles = hiresPieces.map { pieceHiresTiles(it, hires, job.centre, radius3dChunks).toSet() }
         val surfacePieceTiles = surfacePieces.map { pieceSurfaceTiles(it, lowres.tileSize, discovery.tiles, job.centre, job.radiusChunks).toSet() }
@@ -967,7 +1028,7 @@ object TerrainFill {
     }
 
     /** A piece of the area on its way: what is to be built of it, and the rebuild under way. */
-    private class Pending(val plan: PiecePlan, val pieceTiles: Set<Pair<Int, Int>>, val built: Future<Built>)
+    private class Pending(val piece: Pair<Int, Int>, val lastTry: Boolean, val plan: PiecePlan, val pieceTiles: Set<Pair<Int, Int>>, val built: Future<Built>)
 
     /** A rebuilt piece: its chunks with what each mod made of them, their hashes for Voxy, and its tiles' fate. */
     private class Built(
@@ -978,6 +1039,8 @@ object TerrainFill {
         val asked: Int,
         val found: Int,
         val failed: List<String>,
+        /** How many of [failed] failed for want of memory, not through any fault of the tile. */
+        val ranOut: Int = 0,
     )
 
     /**
@@ -1042,6 +1105,9 @@ object TerrainFill {
         fun starting(tiles: Set<Pair<Int, Int>>): List<Long> =
             tiles.map { (tx, tz) -> packXZ(tx, tz) }.filter { key -> later.merge(key, -1, Int::plus)!! <= 0 }
 
+        /** Lets go of the tiles held in memory; what a later piece needs is on disk. */
+        fun release() = shared.release()
+
         /** After the piece has asked for its own: [keys] with no fetch under way go now; a fetch still under way deletes its file itself. */
         fun lastUsed(keys: List<Long>) {
             for (key in keys) if (shared.peek(key)?.isDone != false) runCatching { Files.deleteIfExists(file(key)) }
@@ -1070,32 +1136,55 @@ object TerrainFill {
         val tiles = HiresTiles(job, blueMap, layout, downloads, tracker, pieceTilesList)
         val loggedFailures = AtomicInteger()
         val pending = ArrayDeque<Pending>()
+        val tilesOf = pieces.zip(pieceTilesList).toMap()
+        val left = PiecesLeft(pieces, job.aroundX, job.aroundZ, ::orderPiecesByDistance)
+        val retries = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
 
         // Hands a rebuilt piece to the mods, in order, here on the fill's own thread.
         fun finish(piece: Pending) {
-            val built = awaitPiece(job, piece.built) ?: return
+            val built = try {
+                awaitPiece(job, piece.built) ?: return
+            } catch (e: OutOfMemoryError) {
+                MemoryGuard.game.ranOut()
+                Built(emptyList(), emptyMap(), emptyMap(), 0, 1, 0, listOf(e.toString()), ranOut = 1)
+            }
+            val again = built.failed.isNotEmpty() && retries.failed(piece.piece, System.currentTimeMillis())
+            if (!again) retries.done(piece.piece)
             counts.asked += built.asked
             counts.found += built.found
-            checkBatch(job, built.asked, built.failed) { Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", it) }
+            // Short of memory says nothing against the tiles, so it does not count towards giving up on them all.
+            val fault = if (again) built.ranOut else 0
+            checkBatch(job, built.asked - fault, built.failed.drop(fault), again) { Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", it) }
             counts.empty += built.empty
             deliverChunks(job, built.chunks, piece.plan, emptySection, is3d = true, prepared = built.prepared) { pos -> built.hashes[pos] ?: 1 }
             counts.built += built.chunks.size
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-            tracker.finishHiresPiece(piece.pieceTiles)
+            if (!again) tracker.finishHiresPiece(piece.pieceTiles)
             updateFillMessage(job)
         }
 
-        for ((index, piece) in pieces.withIndex()) {
-            if (job.cancelled || progress.active.isEmpty()) break
-            // Never more than a few pieces ahead of what the mods have taken; and none while one is behind.
-            while (pending.size >= AHEAD) finish(pending.removeFirst())
+        while (!job.cancelled && progress.active.isNotEmpty()) {
+            // Never more than a few pieces ahead of what the mods have taken, one with memory running
+            // short; and none while one is behind.
+            val short = MemoryGuard.game.level != MemoryGuard.Level.FINE
+            while (pending.size >= (if (short) 1 else AHEAD)) finish(pending.removeFirst())
+            // Nothing is held in memory through a wait.
+            if (holdUp() != null) while (pending.isNotEmpty() && !job.cancelled) finish(pending.removeFirst())
+            if (short) tiles.release()
             beforePiece(job)
             if (job.cancelled || job.session.voxySyncIndex.countHires3d(job.dimension) >= chunkCap) break
-            val pieceTiles = pieceTilesList[index]
-            val done = tiles.starting(pieceTiles)
+            val piece = nextPiece(job, left, retries)
+            if (piece == null) {
+                if (pending.isNotEmpty()) finish(pending.removeFirst()) else if (!waitForRetries(job, retries)) break
+                continue
+            }
+            val pieceTiles = tilesOf.getValue(piece)
+            val lastTry = retries.lastTry(piece)
+            val done = if (retries.again(piece)) emptyList() else tiles.starting(pieceTiles)
             val plan = collectPieceChunks(piece, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = System.currentTimeMillis())
             if (plan.chunks.isEmpty()) {
                 tiles.lastUsed(done)
+                retries.done(piece)
                 tracker.finishHiresPiece(pieceTiles)
                 updateFillMessage(job)
                 continue
@@ -1105,8 +1194,8 @@ object TerrainFill {
             val fetches = needed.map { it to tiles.get(it.first, it.second) }
             tiles.lastUsed(done)
             // Rebuilt on a rebuilding thread once its tiles are in; the mods' own forms made there too.
-            val rebuild = CompletableFuture.supplyAsync({ rebuild(job, plan, layout, fetches, rebuilders.get(), textures, loggedFailures) }, builders)
-            pending.addLast(Pending(plan, pieceTiles, rebuild))
+            val rebuild = CompletableFuture.supplyAsync({ rebuild(job, plan, layout, fetches, rebuilders.get(), textures, loggedFailures, lastTry) }, builders)
+            pending.addLast(Pending(piece, lastTry, plan, pieceTiles, rebuild))
         }
         while (pending.isNotEmpty() && !job.cancelled) finish(pending.removeFirst())
         waitWhileBusy(job)
@@ -1142,10 +1231,12 @@ object TerrainFill {
         rebuilder: ChunkRebuilder,
         textures: ChunkRebuilder.Textures,
         loggedFailures: AtomicInteger,
+        lastTry: Boolean,
     ): Built {
         val loaded = HashMap<Pair<Int, Int>, HiresTileEntry>(fetches.size)
         val failedCoords = HashSet<Pair<Int, Int>>()
         val errors = ArrayList<String>()
+        var ranOut = 0
         for ((coord, fetch) in fetches) {
             if (job.cancelled) return Built(emptyList(), emptyMap(), emptyMap(), 0, 0, 0, emptyList())
             // One tile that times out, fails to download or cannot be read is skipped, not the fill.
@@ -1154,10 +1245,17 @@ object TerrainFill {
             } catch (e: Exception) {
                 val cause = (e as? ExecutionException)?.cause ?: e
                 failedCoords += coord
-                errors += cause.toString()
-                if (loggedFailures.incrementAndGet() <= LOGGED_FAILURES) Log.warn("Terrain fill: skipped BlueMap 3D tile {}: {}", coord, cause.toString())
+                if (cause is OutOfMemoryError) {
+                    MemoryGuard.game.ranOut()
+                    errors.add(ranOut++, cause.toString())
+                } else errors += cause.toString()
+                if (loggedFailures.incrementAndGet() <= LOGGED_FAILURES) {
+                    Log.warn("Terrain fill: {} BlueMap 3D tile {}: {}", if (lastTry) "skipped" else "will try again", coord, cause.toString())
+                }
             }
         }
+        // What a failed tile covers is left for the next try, not built with a hole in it, until the last.
+        if (!lastTry && failedCoords.isNotEmpty()) plan.chunks.removeAll { pos -> tilesUnder(pos, layout).any { it in failedCoords } }
 
         val now = System.currentTimeMillis()
         val hashes = HashMap<ChunkPos, Int>(plan.chunks.size)
@@ -1191,7 +1289,7 @@ object TerrainFill {
         val wanted = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
         val chunks = if (wanted.isEmpty()) emptyList() else rebuilder.build(wanted, loaded.values.map { it.tile }, textures)
         val prepared = chunks.associate { it.pos to prepare(it, plan.wanted[it.pos].orEmpty()) }
-        return Built(chunks, prepared, hashes, wanted.size - chunks.size, fetches.size, loaded.size, errors)
+        return Built(chunks, prepared, hashes, wanted.size - chunks.size, fetches.size, loaded.size, errors, ranOut)
     }
 
     /** What each of [targets] makes of [chunk] ([FillTarget.prepare]), or the failure to, thrown when it is handed over. */
@@ -1238,18 +1336,38 @@ object TerrainFill {
             }
         }
 
-        for ((index, piece) in pieces.withIndex()) {
-            if (job.cancelled || progress.active.isEmpty()) break
+        val tilesOf = pieces.zip(pieceTilesList).toMap()
+        val left = PiecesLeft(pieces, job.aroundX, job.aroundZ) { some, x, z -> orderSurfacePiecesByTile(some, tileSize, x, z) }
+        val retries = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
+
+        // [piece] is over: done with, unless [missed] some of it that gets another try.
+        fun settle(piece: Pair<Int, Int>, missed: Boolean) {
+            if (!missed || !retries.failed(piece, System.currentTimeMillis())) {
+                retries.done(piece)
+                tracker.finishSurfacePiece(tilesOf.getValue(piece))
+            }
+            updateFillMessage(job)
+        }
+
+        while (!job.cancelled && progress.active.isNotEmpty()) {
+            if (MemoryGuard.game.low) {
+                synchronized(tileCache) { tileCache.clear() }
+                lowresSource.clear()
+            }
             beforePiece(job)
             if (job.cancelled) break
+            val piece = nextPiece(job, left, retries)
+            if (piece == null) {
+                if (!waitForRetries(job, retries)) break
+                continue
+            }
+            val lastTry = retries.lastTry(piece)
             for ((tx, tz) in failedHere) lowresSource.invalidate(tx, tz)
             failedHere.clear()
             val nowMs = System.currentTimeMillis()
             val plan = collectPieceChunks(piece, job, targetHires3d = false, allowQualityDowngrade = true, nowMs = nowMs)
-            val pieceTiles = pieceTilesList[index]
             if (plan.chunks.isEmpty()) {
-                tracker.finishSurfacePiece(pieceTiles)
-                updateFillMessage(job)
+                settle(piece, missed = false)
                 continue
             }
 
@@ -1292,13 +1410,16 @@ object TerrainFill {
                 } catch (e: Exception) {
                     if (job.cancelled) return
                     val cause = (e as? ExecutionException)?.cause ?: e
-                    errors += cause.toString()
+                    if (cause is OutOfMemoryError) MemoryGuard.game.ranOut()
+                    if (cause !is OutOfMemoryError || lastTry) errors += cause.toString()
                     failedHere += coord
-                    if (loggedFailures.incrementAndGet() <= LOGGED_FAILURES) Log.warn("Terrain fill: skipped BlueMap surface tile {}: {}", coord, cause.toString())
+                    if (loggedFailures.incrementAndGet() <= LOGGED_FAILURES) {
+                        Log.warn("Terrain fill: {} BlueMap surface tile {}: {}", if (lastTry) "skipped" else "will try again", coord, cause.toString())
+                    }
                 }
             }
             if (job.cancelled) break
-            checkBatch(job, fetches.size, errors) { Ui.text("skysmapexposer.fill.every_bluemap_surface_tile", it) }
+            checkBatch(job, fetches.size, errors, again = !lastTry) { Ui.text("skysmapexposer.fill.every_bluemap_surface_tile", it) }
             if (failedHere.isNotEmpty()) {
                 plan.chunks.removeAll { pos -> BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize).any { it in failedHere } }
             }
@@ -1332,20 +1453,25 @@ object TerrainFill {
             }
             val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
             if (buildChunks.isEmpty()) {
-                tracker.finishSurfacePiece(pieceTiles)
-                updateFillMessage(job)
+                settle(piece, missed = failedHere.isNotEmpty())
                 continue
             }
 
-            val done = builder.build(buildChunks, lowresSource)
+            val done = try {
+                builder.build(buildChunks, lowresSource)
+            } catch (e: OutOfMemoryError) {
+                MemoryGuard.game.ranOut()
+                if (lastTry) progress.batch(1, listOf(e.toString()))
+                settle(piece, missed = true)
+                continue
+            }
             counts.empty += buildChunks.size - done.size
             deliverChunks(job, done, plan, emptySection, is3d = false) { pos ->
                 surfaceHashes.getValue(pos)
             }
             counts.built += done.size
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-            tracker.finishSurfacePiece(pieceTiles)
-            updateFillMessage(job)
+            settle(piece, missed = failedHere.isNotEmpty())
         }
         waitWhileBusy(job)
     }
@@ -1637,10 +1763,6 @@ object TerrainFill {
         val bz0 = Math.floorDiv(c.z() - effectiveChunks, BATCH)
         val bz1 = Math.floorDiv(c.z() + effectiveChunks, BATCH)
         return buildList { for (bx in bx0..bx1) for (bz in bz0..bz1) add(bx to bz) }
-            .sortedWith(
-                compareBy<Pair<Int, Int>> { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - c.x()), abs(bz * BATCH + BATCH / 2 - c.z())) }
-                    .thenBy { (bx, bz) -> atan2((bz * BATCH + BATCH / 2 - c.z()).toDouble(), (bx * BATCH + BATCH / 2 - c.x()).toDouble()) },
-            )
     }
 
     private fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
@@ -1681,7 +1803,7 @@ object TerrainFill {
                 out.add(bx to bz)
             }
         }
-        return out.sortedBy { (bx, bz) -> max(abs(bx * BATCH + BATCH / 2 - centre.x()), abs(bz * BATCH + BATCH / 2 - centre.z())) }
+        return out.toList()
     }
 
     private fun summary(job: Job): String = synchronized(job.sent) {
