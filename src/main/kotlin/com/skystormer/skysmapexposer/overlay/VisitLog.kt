@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.chunkKey
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executor
 
@@ -19,8 +20,12 @@ import java.util.concurrent.Executor
  *
  * Written on the client thread; also read off it (map readers and writers, through [MapAge]), so every
  * use is under this object's lock, which the client thread almost always has to itself.
+ *
+ * A dimension with no file of its own yet starts as a copy of what [startFrom] has of it, once.
  */
-class VisitLog(private val folder: Path, private val io: Executor, private val prefix: String = "visits") {
+class VisitLog(
+    private val folder: Path, private val io: Executor, private val prefix: String = "visits", private val startFrom: VisitLog? = null,
+) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
@@ -70,7 +75,15 @@ class VisitLog(private val folder: Path, private val io: Executor, private val p
     }
 
     private fun visitsIn(dimension: String): Long2IntOpenHashMap =
-        byDimension.getOrPut(dimension) { read(fileFor(dimension)) }
+        byDimension.getOrPut(dimension) {
+            val file = fileFor(dimension)
+            if (startFrom == null || Files.exists(file)) read(file)
+            // Saved even if empty, so it is never started from the other again.
+            else startFrom.copyOf(dimension).also { changed.add(dimension) }
+        }
+
+    @Synchronized
+    private fun copyOf(dimension: String): Long2IntOpenHashMap = Long2IntOpenHashMap(visitsIn(dimension)).also { it.defaultReturnValue(0) }
 
     private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
 

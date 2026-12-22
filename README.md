@@ -204,7 +204,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill source** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and a radius up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
-| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap terrain** is on, and copies each region before first changing it. **Sync radius** sets the range or **Full BlueMap**. |
+| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads included, older ones too) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap terrain** is on, and copies each region before first changing it. **Sync radius** sets the range or **Full BlueMap**. |
 
 ![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 

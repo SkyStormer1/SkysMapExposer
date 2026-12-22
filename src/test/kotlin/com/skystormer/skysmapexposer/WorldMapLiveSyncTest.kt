@@ -173,4 +173,23 @@ class WorldMapLiveSyncTest {
         Backups.LiveCopies.copy(map, copies, "0_0.zip")
         assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
     }
+
+    @Test
+    fun `the record of downloaded ground starts from the older downloads, once`(@TempDir folder: Path) {
+        val guesses = VisitLog(folder, Runnable::run, "guessed-biomes")
+        guesses.record(Config.OVERWORLD, 1, 1, minute = 100)
+        fun ground() = VisitLog(folder, Runnable::run, "downloaded-ground", startFrom = guesses)
+
+        val first = ground()
+        assertEquals(100, first.lastSeen(Config.OVERWORLD, 1, 1))
+        assertEquals(0, first.lastSeen(Config.OVERWORLD, 2, 2))
+        first.forget(Config.OVERWORLD, 1, 1)
+        assertEquals(100, guesses.lastSeen(Config.OVERWORLD, 1, 1), "the older record is only copied")
+        first.save()
+
+        // What Bobby is filled with later is not taken for a download.
+        guesses.record(Config.OVERWORLD, 2, 2, minute = 200)
+        assertEquals(0, ground().lastSeen(Config.OVERWORLD, 1, 1))
+        assertEquals(0, ground().lastSeen(Config.OVERWORLD, 2, 2))
+    }
 }

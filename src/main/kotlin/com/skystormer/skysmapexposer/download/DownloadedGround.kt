@@ -12,7 +12,9 @@ import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
  *
  * Kept apart from the record of guessed biomes ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]),
  * which cannot answer this: filling Bobby notes its chunks there too, whether or not your map
- * already has ground of your own in them. Kept beside your visits, in the same form
+ * already has ground of your own in them. But it is all there is of downloads made before this
+ * record was kept, so this one starts from it, once for each dimension: a few chunks Bobby was
+ * filled with before then may be taken for BlueMap's. Kept beside your visits, in the same form
  * ([Session.downloadedGround]); a chunk comes off once you load it.
  */
 object DownloadedGround {
