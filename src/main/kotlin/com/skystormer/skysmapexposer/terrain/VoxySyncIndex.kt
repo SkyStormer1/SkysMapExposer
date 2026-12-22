@@ -168,7 +168,7 @@ class VoxySyncIndex(
 
     /** Coalesces rapid live SSE tile notifications per tile with debounce + max-wait bounds. */
     class DebounceQueue {
-        private class Pending(val firstSeenAt: Long, var lastSeenAt: Long)
+        private class Pending(val firstSeenAt: Long, var lastSeenAt: Long, var saidAt: Long)
 
         private val entries = LinkedHashMap<Pair<Int, Int>, Pending>()
 
@@ -176,9 +176,24 @@ class VoxySyncIndex(
         fun mark(tileX: Int, tileZ: Int, nowMs: Long) {
             val key = tileX to tileZ
             val existing = entries[key]
-            if (existing == null) entries[key] = Pending(nowMs, nowMs)
-            else existing.lastSeenAt = nowMs
+            if (existing == null) entries[key] = Pending(nowMs, nowMs, nowMs)
+            else {
+                existing.lastSeenAt = nowMs
+                existing.saidAt = nowMs
+            }
         }
+
+        /** Tried again no sooner than [atMs], for the change BlueMap told of at [saidAt]: a try is no news of its own. */
+        @Synchronized
+        fun again(tileX: Int, tileZ: Int, saidAt: Long, atMs: Long) {
+            val existing = entries[tileX to tileZ]
+            if (existing == null) entries[tileX to tileZ] = Pending(atMs, atMs, saidAt)
+            else existing.saidAt = maxOf(existing.saidAt, saidAt)
+        }
+
+        /** When BlueMap last told of the tile [pollReady] gave last. */
+        @Volatile var polledSaidAt = 0L
+            private set
 
         @Synchronized
         fun pollReady(nowMs: Long, debounceMs: Long, maxWaitMs: Long): Pair<Int, Int>? {
@@ -187,6 +202,7 @@ class VoxySyncIndex(
                 val (key, pending) = iter.next()
                 if (nowMs - pending.lastSeenAt >= debounceMs || nowMs - pending.firstSeenAt >= maxWaitMs) {
                     iter.remove()
+                    polledSaidAt = pending.saidAt
                     return key
                 }
             }
@@ -292,6 +308,18 @@ object VoxySyncPolicy {
     const val SELF_VOXEL_GRACE_MS = 2 * 60_000L
     private const val IMS_SAFETY_MS = 60_000L
 
+    /**
+     * How long after a visit a tile without a date is first believed. BlueMap draws what the server has
+     * saved, up to five minutes behind (its autosave), and takes a while to draw it.
+     */
+    const val UNDATED_GRACE_MS = 10 * 60_000L
+
+    /**
+     * How long you may have been there after a square was last known to be as recorded: BlueMap only says
+     * every 30 seconds that nothing changed, and that may be up to a minute before you left.
+     */
+    const val KNOWN_SLACK_MS = 90_000L
+
     enum class ChunkAction {
         SKIP,
         FILL_EMPTY,
@@ -340,7 +368,7 @@ object VoxySyncPolicy {
     /**
      * Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known.
      * Never fabricates a `nowMs` timestamp for player-visited chunks (`visitSeenMs > 0L`) when the
-     * server omits `Last-Modified` (`review-1.11.md` P2 #8).
+     * server omits `Last-Modified` (`review-1.11.md` P2 #8): those need [isNewer]'s proof.
      */
     fun shouldApplyTile(
         action: ChunkAction,
@@ -350,7 +378,8 @@ object VoxySyncPolicy {
         tileModifiedMs: Long,
         tileHash24: Int,
         isLiveSse: Boolean,
-        @Suppress("UNUSED_PARAMETER") nowMs: Long = System.currentTimeMillis(),
+        changedAfterMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis(),
     ): Boolean = when (action) {
         ChunkAction.SKIP -> false
         ChunkAction.FILL_EMPTY -> true
@@ -364,13 +393,23 @@ object VoxySyncPolicy {
             }
         }
         ChunkAction.REPLACE_IF_TILE_NEWER -> {
-            when {
-                tileModifiedMs > 0L -> visitSeenMs <= 0L || tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS
-                visitSeenMs > 0L -> false
-                else -> isLiveSse
-            }
+            if (visitSeenMs > 0L) isNewer(visitSeenMs, tileModifiedMs, changedAfterMs, nowMs) else tileModifiedMs > 0L || isLiveSse
         }
     }
+
+    /**
+     * Whether tiles downloaded at [nowMs] show newer ground than you saw at [visitSeenMs]. By the latest
+     * date they have; or, for one without a date, by [changedAfterMs], a time after which BlueMap is known to have drawn it again: when
+     * it said so, or when it last looked as recorded ([FlatRecord]); 0 if there is none, and then
+     * what you saw stays.
+     */
+    fun isNewer(visitSeenMs: Long, tileModifiedMs: Long, changedAfterMs: Long, nowMs: Long): Boolean =
+        tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS ||
+            changedAfterMs > 0L && visitSeenMs <= changedAfterMs && nowMs >= visitSeenMs + UNDATED_GRACE_MS
+
+    /** When a tile without a date is worth another look, as only [UNDATED_GRACE_MS] speaks against it now; 0 if it is not. */
+    fun lookAgainAt(visitSeenMs: Long, changedAfterMs: Long, nowMs: Long): Long =
+        if (visitSeenMs in 1L..changedAfterMs && nowMs < visitSeenMs + UNDATED_GRACE_MS) visitSeenMs + UNDATED_GRACE_MS else 0L
 
     /**
      * Conservative `If-Modified-Since` header when every wanted chunk under a tile is

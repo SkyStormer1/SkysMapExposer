@@ -60,6 +60,7 @@ import java.nio.file.Path
  * - `fillwait` waits for a terrain fill to finish, then logs how it went; `fillstop` stops it, as the settings button does
  * - `fillsource <HYBRID|SURFACE|DETAILED_3D>` selects the source for terrain fill and live sync
  * - `synclog [chunkX chunkZ]` logs live-sync status, and optionally the stored hashes for a chunk
+ * - `voxyblock <x> <y> <z>` logs the block Voxy has there
  * - `mapzoom <scale>` zooms the open world map to that many pixels a block (Xaero eases to it)
  * - `refresh` presses the map bar's Refresh button
  * - `goto <x> <z> [dimension]` sends the installed map's full-screen map there, as the player list's Go to does
@@ -340,6 +341,14 @@ object AutoTest {
                         Log.info("AutoTest: sync chunk {} {} Voxy {} worldmap {}", cx, cz, session.voxySyncIndex.get(dimension, cx, cz),
                             session.worldMapSyncIndex.get(dimension, cx, cz))
                     }
+                }
+                "voxyblock" -> {
+                    val (x, y, z) = rest.split(' ').map(String::toInt)
+                    val level = client.level ?: return
+                    val engine = me.cortex.voxy.commonImpl.WorldIdentifier.of(level)?.getOrCreateEngine() ?: return Log.warn("AutoTest: no Voxy here")
+                    val ground = com.skystormer.skysmapexposer.terrain.readGround(engine, net.minecraft.world.level.ChunkPos(x shr 4, z shr 4), level.minY, level.height)
+                    val id = ground[com.skystormer.skysmapexposer.terrain.DrawnGround.cell(x and 15, y - level.minY, z and 15)]
+                    Log.info("AutoTest: Voxy at {}: {}", rest, engine.mapper.getBlockStateFromBlockId(me.cortex.voxy.common.world.other.Mapper.getBlockId(id)).block.descriptionId)
                 }
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {

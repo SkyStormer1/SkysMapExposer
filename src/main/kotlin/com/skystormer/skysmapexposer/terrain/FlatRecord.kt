@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.packXZ
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -19,11 +20,23 @@ import java.util.concurrent.RejectedExecutionException
  * A square's hash is always from before its 3D tiles were downloaded, so a change in between is looked
  * at once too often, never missed. A change that cannot be seen from above is not found this way; those
  * come with BlueMap's live updates. [UNKNOWN] squares count as changed.
+ *
+ * Each square also has the time it was last known to look like that. BlueMap's own web server gives its
+ * tiles no date, so this is what tells a change made since you were there from one you have seen
+ * ([VoxySyncPolicy.isNewer]). While BlueMap says itself what changes, silence keeps a square known
+ * ([heard]); so what you explored just before you left the server is still told apart when you come back.
  */
 class FlatRecord(private val folder: Path, private val io: Executor) {
 
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()
+    private val times = HashMap<String, Long2ObjectOpenHashMap<LongArray>>()
     private val changed = HashSet<String>()
+
+    /** Flat tiles BlueMap said it changed and when, until they are looked at again. */
+    private val stale = HashMap<String, Long2LongOpenHashMap>()
+
+    /** Squares found to differ and not dealt with yet: their hash is no longer what BlueMap has. */
+    private val open = HashSet<Triple<String, Long, Int>>()
 
     /** When live sync last checked each dimension, this session. */
     val checkedAt = ConcurrentHashMap<String, Long>()
@@ -34,10 +47,64 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
 
     /** Puts a flat tile on record; the squares [had] says Voxy already has 3D ground in stay [UNKNOWN], as that may be older. */
     @Synchronized
-    fun start(dimension: String, tileX: Int, tileZ: Int, hashes: IntArray, had: (Int) -> Boolean) {
+    fun start(dimension: String, tileX: Int, tileZ: Int, hashes: IntArray, at: Long, had: (Int) -> Boolean) {
         if (stored(dimension, tileX, tileZ, hashes.size) != null) return
-        tilesIn(dimension).put(packXZ(tileX, tileZ), IntArray(hashes.size) { if (had(it)) UNKNOWN else hashes[it] })
+        val key = packXZ(tileX, tileZ)
+        tilesIn(dimension).put(key, IntArray(hashes.size) { if (had(it)) UNKNOWN else hashes[it] })
+        timesIn(dimension).put(key, LongArray(hashes.size) { if (had(it)) 0L else at })
+        lookedAt(dimension, key, at)
         changed.add(dimension)
+    }
+
+    /**
+     * The squares of a flat tile downloaded at [at] that are not as recorded, given its [hashes], each with
+     * when it was last known to be as recorded, 0 if never. The others are known to be so at [at].
+     */
+    @Synchronized
+    fun compare(dimension: String, tileX: Int, tileZ: Int, hashes: IntArray, at: Long): Map<Int, Long> {
+        val differing = differing(dimension, tileX, tileZ, hashes)
+        val old = stored(dimension, tileX, tileZ, hashes.size) ?: return differing.associateWith { 0L }
+        val key = packXZ(tileX, tileZ)
+        val known = timesIn(dimension).get(key) ?: return differing.associateWith { 0L }
+        for (cell in old.indices) {
+            if (old[cell] == hashes[cell]) {
+                known[cell] = maxOf(known[cell], at)
+                open.remove(Triple(dimension, key, cell))
+            } else open.add(Triple(dimension, key, cell))
+        }
+        lookedAt(dimension, key, at)
+        changed.add(dimension)
+        return differing.associateWith { if (old[it] == UNKNOWN) 0L else known[it] }
+    }
+
+    /**
+     * BlueMap was listened to without a gap from [since] to [until]: what was known in that time and not
+     * said to have changed is still so.
+     */
+    @Synchronized
+    fun heard(dimension: String, since: Long, until: Long) {
+        if (since <= 0L || until <= since) return
+        for (entry in timesIn(dimension).long2ObjectEntrySet()) hearTile(dimension, entry.longKey, entry.value, since, until)
+        changed.add(dimension)
+    }
+
+    /** BlueMap said at [at] that it changed a flat tile, having been listened to from [since]. */
+    @Synchronized
+    fun markChanged(dimension: String, tileX: Int, tileZ: Int, since: Long, at: Long) {
+        val key = packXZ(tileX, tileZ)
+        timesIn(dimension).get(key)?.let { if (since in 1L until at) hearTile(dimension, key, it, since, at) }
+        stale.getOrPut(dimension) { Long2LongOpenHashMap() }.put(key, at)
+    }
+
+    private fun hearTile(dimension: String, key: Long, known: LongArray, since: Long, until: Long) {
+        if (stale[dimension]?.containsKey(key) == true) return
+        for (cell in known.indices) {
+            if (known[cell] in since until until && Triple(dimension, key, cell) !in open) known[cell] = until
+        }
+    }
+
+    private fun lookedAt(dimension: String, key: Long, at: Long) {
+        stale[dimension]?.let { if (it.containsKey(key) && it.get(key) < at) it.remove(key) }
     }
 
     /** The squares of a flat tile that are not as recorded, given its [hashes] now. */
@@ -47,19 +114,25 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
         return hashes.indices.filter { old[it] != hashes[it] }
     }
 
-    /** Square [cell] of [cells] in a flat tile is up to date with a flat tile whose hash there is [hash]. */
+    /** Square [cell] of [cells] in a flat tile is up to date with one downloaded at [at] whose hash there is [hash]. */
     @Synchronized
-    fun set(dimension: String, tileX: Int, tileZ: Int, cells: Int, cell: Int, hash: Int) {
-        val tile = stored(dimension, tileX, tileZ, cells) ?: IntArray(cells).also { tilesIn(dimension).put(packXZ(tileX, tileZ), it) }
-        if (tile[cell] == hash) return
+    fun set(dimension: String, tileX: Int, tileZ: Int, cells: Int, cell: Int, hash: Int, at: Long) {
+        val key = packXZ(tileX, tileZ)
+        val tile = stored(dimension, tileX, tileZ, cells) ?: IntArray(cells).also {
+            tilesIn(dimension).put(key, it)
+            timesIn(dimension).put(key, LongArray(cells))
+        }
         tile[cell] = hash
+        timesIn(dimension).get(key)[cell] = at
+        open.remove(Triple(dimension, key, cell))
         changed.add(dimension)
     }
 
     @Synchronized
     fun save() {
         for (dimension in changed) {
-            val copy = tilesIn(dimension).long2ObjectEntrySet().map { it.longKey to it.value.clone() }
+            val known = timesIn(dimension)
+            val copy = tilesIn(dimension).long2ObjectEntrySet().map { Triple(it.longKey, it.value.clone(), known.get(it.longKey).clone()) }
             val path = fileFor(dimension)
             try {
                 io.execute { write(path, copy) }
@@ -74,29 +147,42 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
     private fun stored(dimension: String, tileX: Int, tileZ: Int, cells: Int): IntArray? =
         tilesIn(dimension).get(packXZ(tileX, tileZ))?.takeIf { it.size == cells }
 
-    private fun tilesIn(dimension: String) = byDimension.getOrPut(dimension) { read(fileFor(dimension)) }
+    private fun tilesIn(dimension: String): Long2ObjectOpenHashMap<IntArray> {
+        byDimension[dimension]?.let { return it }
+        val known = Long2ObjectOpenHashMap<LongArray>()
+        times[dimension] = known
+        return read(fileFor(dimension), known).also { byDimension[dimension] = it }
+    }
+
+    private fun timesIn(dimension: String): Long2ObjectOpenHashMap<LongArray> {
+        tilesIn(dimension)
+        return times.getValue(dimension)
+    }
 
     private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "voxy-flat", dimension)
 
-    private fun read(path: Path): Long2ObjectOpenHashMap<IntArray> {
+    private fun read(path: Path, known: Long2ObjectOpenHashMap<LongArray>): Long2ObjectOpenHashMap<IntArray> {
         val tiles = Long2ObjectOpenHashMap<IntArray>()
         SafeFiles.readRecord(path, MAGIC, "Voxy flat tile") { input ->
             repeat(input.readInt()) {
                 val key = input.readLong()
                 val cells = input.readInt()
                 check(cells in 1..MAX_CELLS) { "bad size $cells" }
-                tiles.put(key, IntArray(cells) { input.readInt() })
+                val hashes = IntArray(cells) { input.readInt() }
+                known.put(key, LongArray(cells) { input.readLong() })
+                tiles.put(key, hashes)
             }
         }
         return tiles
     }
 
-    private fun write(path: Path, tiles: List<Pair<Long, IntArray>>) = SafeFiles.writeRecord(path, MAGIC) { output ->
+    private fun write(path: Path, tiles: List<Triple<Long, IntArray, LongArray>>) = SafeFiles.writeRecord(path, MAGIC) { output ->
         output.writeInt(tiles.size)
-        for ((key, hashes) in tiles) {
+        for ((key, hashes, known) in tiles) {
             output.writeLong(key)
             output.writeInt(hashes.size)
             hashes.forEach(output::writeInt)
+            known.forEach(output::writeLong)
         }
     }
 
@@ -104,7 +190,7 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
         /** Blocks along a square's side: about a 3D tile. */
         const val CELL = 32
         const val UNKNOWN = 0
-        private const val MAGIC = 0x56464C31 // "VFL1"
+        private const val MAGIC = 0x56464C32 // "VFL2"
         private const val MAX_CELLS = 1 shl 16
 
         private fun side(size: Int): Int = (size + CELL - 1) / CELL
@@ -151,10 +237,10 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
             (missed && sinceMs >= MISSED_WAIT_MS) || (sinceMs >= CHECK_WAIT_MS && (!checkedOnce || (caughtUp && !listening)))
 
         /**
-         * When live sync starting at [now] counts its last check from: [checkedAt] this session, else so
-         * that the first is due in [FIRST_WAIT_MS], when BlueMap's live updates are normally connected.
+         * When live sync starting at [now] counts its last check from: so that the next is due
+         * [MISSED_WAIT_MS] after [checkedAt] this session, as it did not listen in between, and the first in [FIRST_WAIT_MS], when BlueMap's live updates are normally connected.
          */
-        fun countFrom(now: Long, checkedAt: Long?): Long = maxOf(checkedAt ?: 0L, now - CHECK_WAIT_MS + FIRST_WAIT_MS)
+        fun countFrom(now: Long, checkedAt: Long?): Long = maxOf((checkedAt ?: 0L) - (CHECK_WAIT_MS - MISSED_WAIT_MS), now - CHECK_WAIT_MS + FIRST_WAIT_MS)
 
         const val MISSED_WAIT_MS = 5 * 60_000L
         const val FIRST_WAIT_MS = 10_000L

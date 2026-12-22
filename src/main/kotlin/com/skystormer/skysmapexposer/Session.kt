@@ -310,6 +310,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** Whether BlueMap is telling us about [map]'s changes right now. Any thread. */
     fun hearsChangesOf(map: String): Boolean = liveTiles.listeningTo(map) || playerLiveTiles.listeningTo(map)
 
+    /** From when until when BlueMap was listened to about [map] without a gap, or null ([BlueMapLiveTiles.heardOf]). */
+    fun heardOf(map: String): Pair<Long, Long>? = listOfNotNull(liveTiles.heardOf(map), playerLiveTiles.heardOf(map)).minByOrNull { it.first }
+
     /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
     fun saveRecords() {
         visits.save()

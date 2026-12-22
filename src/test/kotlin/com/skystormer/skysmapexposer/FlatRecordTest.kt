@@ -27,7 +27,7 @@ class FlatRecordTest {
     @Test
     fun `an unchanged flat tile asks for no 3D tiles, and a changed one only for those under the change`(@TempDir folder: Path) {
         val record = FlatRecord(folder, direct)
-        record.start(Config.OVERWORLD, -1, 2, FlatRecord.hashes(tile())) { false }
+        record.start(Config.OVERWORLD, -1, 2, FlatRecord.hashes(tile()), 1_000L) { false }
         record.save()
 
         val reloaded = FlatRecord(folder, direct)
@@ -41,7 +41,7 @@ class FlatRecordTest {
         val changed = reloaded.differing(Config.OVERWORLD, -1, 2, now)
         assertEquals(listOf(18, 255), changed)
         // Only what was dealt with goes on record: the other is found again by the next check.
-        reloaded.set(Config.OVERWORLD, -1, 2, now.size, 18, now[18])
+        reloaded.set(Config.OVERWORLD, -1, 2, now.size, 18, now[18], 2_000L)
         assertEquals(listOf(255), reloaded.differing(Config.OVERWORLD, -1, 2, now))
     }
 
@@ -50,10 +50,10 @@ class FlatRecordTest {
         val record = FlatRecord(folder, direct)
         val hashes = FlatRecord.hashes(tile())
         assertEquals(hashes.size, record.differing(Config.OVERWORLD, 0, 0, hashes).size)
-        record.start(Config.OVERWORLD, 0, 0, hashes) { it == 7 }
+        record.start(Config.OVERWORLD, 0, 0, hashes, 1_000L) { it == 7 }
         assertEquals(listOf(7), record.differing(Config.OVERWORLD, 0, 0, hashes))
         // Starting again never takes later ground for checked.
-        record.start(Config.OVERWORLD, 0, 0, hashes) { false }
+        record.start(Config.OVERWORLD, 0, 0, hashes, 1_000L) { false }
         assertEquals(listOf(7), record.differing(Config.OVERWORLD, 0, 0, hashes))
         assertFalse(record.has(Config.OVERWORLD, 0, 0, 256))
     }
@@ -96,8 +96,52 @@ class FlatRecordTest {
             FlatRecord.checkDue(now + ms - FlatRecord.countFrom(now, checkedAt), missed = false, caughtUp = false, checkedOnce = false, listening = true)
         assertFalse(dueAfter(9_000, null))
         assertTrue(dueAfter(10_000, null))
-        assertFalse(dueAfter(10_000, now - 5 * minute))
-        assertTrue(dueAfter(10 * minute, now - 5 * minute))
+        assertFalse(dueAfter(10_000, now - 2 * minute))
+        assertTrue(dueAfter(3 * minute, now - 2 * minute))
         assertTrue(dueAfter(10_000, now - 60 * minute))
+    }
+
+    private val changedAt18 = FlatRecord.hashes(tile { colour, _ -> colour[40 * size + 70] = 0xFFAA0000.toInt() })
+
+    private fun recorded(folder: Path, at: Long) = FlatRecord(folder, direct).apply {
+        start(Config.OVERWORLD, 0, 0, FlatRecord.hashes(tile()), at) { false }
+    }
+
+    private fun FlatRecord.changedAfter(hashes: IntArray, at: Long) = compare(Config.OVERWORLD, 0, 0, hashes, at)
+
+    @Test
+    fun `nothing remembered proves nothing, and is remembered for the next time`(@TempDir folder: Path) {
+        val record = FlatRecord(folder, direct)
+        assertTrue(record.changedAfter(changedAt18, 10 * minute).values.all { it == 0L })
+        record.set(Config.OVERWORLD, 0, 0, changedAt18.size, 18, changedAt18[18], 10 * minute)
+        assertEquals(10 * minute, record.changedAfter(FlatRecord.hashes(tile()), 90 * minute)[18])
+    }
+
+    @Test
+    fun `while BlueMap is listened to a square stays known until the last sign of it, also after a restart`(@TempDir folder: Path) {
+        val record = recorded(folder, 10 * minute)
+        record.heard(Config.OVERWORLD, 5 * minute, 60 * minute)
+        record.save()
+        assertEquals(mapOf(18 to 60 * minute), FlatRecord(folder, direct).changedAfter(changedAt18, 500 * minute))
+        // A gap in listening: what was known before it says nothing about after.
+        record.heard(Config.OVERWORLD, 70 * minute, 80 * minute)
+        assertEquals(mapOf(18 to 60 * minute), record.changedAfter(changedAt18, 500 * minute))
+    }
+
+    @Test
+    fun `a flat tile BlueMap says it changed is known until then and no longer, until it is looked at`(@TempDir folder: Path) {
+        val record = recorded(folder, 10 * minute)
+        record.markChanged(Config.OVERWORLD, 0, 0, since = 5 * minute, at = 30 * minute)
+        record.heard(Config.OVERWORLD, 5 * minute, 60 * minute)
+        // Downloaded before it changed: that settles nothing.
+        record.changedAfter(FlatRecord.hashes(tile()), 29 * minute)
+        record.heard(Config.OVERWORLD, 5 * minute, 61 * minute)
+        assertEquals(mapOf(18 to 30 * minute), record.changedAfter(changedAt18, 62 * minute))
+        // Found, not written yet: still not known to be as recorded, though the rest is.
+        record.heard(Config.OVERWORLD, 5 * minute, 90 * minute)
+        assertEquals(mapOf(18 to 30 * minute), record.changedAfter(changedAt18, 91 * minute))
+        record.set(Config.OVERWORLD, 0, 0, changedAt18.size, 18, changedAt18[18], 91 * minute)
+        record.heard(Config.OVERWORLD, 5 * minute, 120 * minute)
+        assertEquals(120 * minute, record.changedAfter(FlatRecord.hashes(tile()), 130 * minute)[18])
     }
 }
