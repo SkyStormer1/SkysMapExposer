@@ -7,6 +7,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.narration.NarratableEntry
+//? if >=26.4 {
+/*import net.minecraft.client.gui.narration.NarrationTrigger
+*///?}
 import net.minecraft.network.chat.Component
 import net.minecraft.util.FormattedCharSequence
 import java.util.Optional
@@ -46,11 +49,19 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
 
     override fun getDefaultValue(): Optional<Any> = Optional.empty()
 
+    //? if >=26.4 {
+    /*// Cloth Config 26.4 leaves the mouse and partial tick to the graphics, as Minecraft does.
+    override fun extractRenderState(
+        graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int, isHovered: Boolean,
+    ) {
+        super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, isHovered)
+    *///?} else {
     override fun extractRenderState(
         graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int,
         mouseX: Int, mouseY: Int, isHovered: Boolean, delta: Float,
     ) {
         super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta)
+    //?}
         val minecraft = Minecraft.getInstance()
         val font = minecraft.font
         val name = displayedFieldName
@@ -79,11 +90,21 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
             widget.x = left + i * (each + GAP)
             widget.y = y
             widget.width = if (i < widgets.size - 1) each else column - (each + GAP) * i
+            //? if >=26.4 {
+            /*widget.extractRenderState(graphics)
+            *///?} else {
             widget.extractRenderState(graphics, mouseX, mouseY, delta)
+            //?}
         }
     }
 
     override fun children(): List<GuiEventListener> = widgets
+
+    //? if >=26.4 {
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162 to 26.4.173) still leave it unanswered.
+    override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority =
+        widgets.maxOfOrNull { it.narrationPriority(trigger) } ?: NarratableEntry.NarrationPriority.NONE
+    *///?}
 
     override fun narratables(): List<NarratableEntry> = widgets
 
@@ -126,15 +147,28 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
     private var shownWidth = -1
     private var lines: List<FormattedCharSequence> = emptyList()
 
+    //? if >=26.4 {
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162 to 26.4.173) still leave it unanswered.
+    override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority = NarratableEntry.NarrationPriority.NONE
+    *///?}
+
     override fun getValue(): Any = Unit
 
     override fun getDefaultValue(): Optional<Any> = Optional.empty()
 
+    //? if >=26.4 {
+    /*// Cloth Config 26.4 leaves the mouse and partial tick to the graphics, as Minecraft does.
+    override fun extractRenderState(
+        graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int, isHovered: Boolean,
+    ) {
+        super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, isHovered)
+    *///?} else {
     override fun extractRenderState(
         graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int,
         mouseX: Int, mouseY: Int, isHovered: Boolean, delta: Float,
     ) {
         super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta)
+    //?}
         val font = Minecraft.getInstance().font
         val now = text()
         if (now != shown || entryWidth != shownWidth) {

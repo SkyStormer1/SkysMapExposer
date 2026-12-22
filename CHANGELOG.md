@@ -4,6 +4,13 @@ One section per version, newest first, written from the commits when the version
 
 ## 1.11.0
 
+**Minecraft 26.4**
+- Minecraft 26.4 is supported, beside 26.2 and 26.3: a jar for 26.4 (Fabric Loader 0.20.0, Fabric API 0.169.4, Xaero's World Map 1.47.5 and Cloth Config 26.4.173 or newer). JourneyMap support on 26.4 is built for JourneyMap 26.4-6.0.12, the far terrain fill for Bobby 5.2.18 and Distant Horizons 3.4.1.
+- Voxy has no 26.4 build yet, so filling Voxy is for 26.2 and 26.3 only until it does; on 26.4 the far terrain fill leaves Voxy out.
+- JourneyMap for 26.4 keeps a biome per block in its chunk cache, as 26.4 itself does; the biome guide and highlight read that, and areas downloaded or shared into JourneyMap's cache get their biomes at every block. The far terrain fill's chunks for Bobby and Distant Horizons get theirs the same way.
+- 26.4 no longer blurs biome borders: a block shows its 4-block cell's biome. Biome borders on JourneyMap stay in 4-block steps on 26.4, as the game's own now are.
+- 26.4's new **ice caves** lie underground, so the biome guide, which reads BlueMap's picture from above, needed nothing new for them.
+
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).
 - Six tabs instead of four: **Map**, **Players & pings**, **Servers**, **Tiles**, **Chat** and **Experimental**, with groups that fold away (Marker sizes, Map bar, Pings, one per server, Far terrain from BlueMap) and a search box.

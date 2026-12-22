@@ -24,11 +24,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "xaero.lib.client.gui.widget.dropdown.DropDownWidget", remap = false)
 public abstract class DropDownWidgetMixin {
 
+    //? if >=26.4 {
+    /*@Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IZ)V", at = @At("TAIL"), require = 0)
+    private void skysmapexposer$optionTooltip(GuiGraphicsExtractor graphics, int scaledHeight, boolean closedOnly, CallbackInfo ci) {
+        MenuTooltips.draw(this, graphics, graphics.mouseX(), graphics.mouseY(), scaledHeight);
+    }
+    *///?} else {
     @Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIIZ)V", at = @At("TAIL"), require = 0)
     private void skysmapexposer$optionTooltip(GuiGraphicsExtractor graphics, int mouseX, int mouseY, int scaledHeight,
                                               boolean closedOnly, CallbackInfo ci) {
         MenuTooltips.draw(this, graphics, mouseX, mouseY, scaledHeight);
     }
+    //?}
 
     @WrapOperation(method = "setClosed(Z)V", require = 0, at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/sounds/SoundManager;play(Lnet/minecraft/client/resources/sounds/SoundInstance;)Lnet/minecraft/client/sounds/SoundEngine$PlayResult;"))

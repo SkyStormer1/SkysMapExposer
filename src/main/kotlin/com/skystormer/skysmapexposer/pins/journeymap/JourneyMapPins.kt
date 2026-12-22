@@ -9,6 +9,7 @@ import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
@@ -25,7 +26,13 @@ import journeymap.api.v2.client.model.ShapeProperties
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
 import net.minecraft.client.Minecraft
+//? if >=26.4 {
+/*import com.mojang.blaze3d.systems.RenderSystem
+import net.minecraft.client.renderer.texture.ExternalTextureProvider
+import net.minecraft.client.renderer.texture.TextureResources
+*///?} else {
 import net.minecraft.client.renderer.texture.DynamicTexture
+//?}
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
@@ -374,16 +381,31 @@ internal object JourneyMapPins {
     }
 
     /** The Go to ring's picture: a dark edge, then the rainbow ([PinDrawing.rainbow]), see-through inside. Painted again each tick, so it flows. */
+    //? if >=26.4 {
+    /*// 26.4 has no DynamicTexture: the picture is kept here, and written again to the texture made from it.
+    private val ringPixels by lazy { NativeImage(RING, RING, true) }
+
+    private val ring: TextureResources by lazy {
+        TextureResources.from2dImage({ "skysmapexposer go to ring" }, ringPixels).also {
+            Minecraft.getInstance().textureManager.registerProvider(RING_ID, ExternalTextureProvider(it))
+        }
+    }
+    *///?} else {
     private val ring: DynamicTexture by lazy {
         DynamicTexture({ "skysmapexposer go to ring" }, NativeImage(RING, RING, true)).also {
             Minecraft.getInstance().textureManager.register(RING_ID, it)
         }
     }
+    //?}
 
     private val ringTexture: Identifier get() = ring.let { RING_ID }
 
     private fun paintRing() {
+        //? if >=26.4 {
+        /*val image = ringPixels
+        *///?} else {
         val image = ring.pixels
+        //?}
         val last = RING - 1f
         for (y in 0 until RING) for (x in 0 until RING) {
             val edge = minOf(x, y, RING - 1 - x, RING - 1 - y)
@@ -396,7 +418,11 @@ internal object JourneyMapPins {
             } / 4f
             image.setPixel(x, y, if (edge == 0) 0xFF000000.toInt() else if (edge < RING_EDGE) PinDrawing.rainbow(around) else 0)
         }
+        //? if >=26.4 {
+        /*image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), ring.texture())
+        *///?} else {
         ring.upload()
+        //?}
     }
 
     /** A square with a dark edge, tinted [colour]: what Xaero's map draws for a pin with no picture. */
@@ -409,7 +435,7 @@ internal object JourneyMapPins {
             image.setPixel(x, y, if (edge) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         }
         val location = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_dot")
-        Minecraft.getInstance().textureManager.register(location, DynamicTexture({ "skysmapexposer dot" }, image))
+        ModTexture("skysmapexposer dot", image).register(location)
         location
     }
 

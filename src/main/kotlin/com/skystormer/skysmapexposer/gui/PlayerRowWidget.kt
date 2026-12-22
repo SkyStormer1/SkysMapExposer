@@ -49,7 +49,11 @@ class PlayerRowWidget(
         val end: String = listOf(distance, dimension).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
+    //? if >=26.4 {
+    /*override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+    *///?} else {
     override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
+    //?}
         val font = Minecraft.getInstance().font
         PinDrawing.face(graphics, uuid, this.x, this.y + (height - HEAD) / 2, HEAD)
         if (twoLines) return drawTwoLines(graphics, font)

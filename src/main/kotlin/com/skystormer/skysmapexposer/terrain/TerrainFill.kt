@@ -359,7 +359,11 @@ object TerrainFill {
         val level = Minecraft.getInstance().level ?: return Ui.text("skysmapexposer.fill.join_world_first")
         val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
         session.server.markersFor(level.dimension().identifier().toString()) ?: return Ui.text("skysmapexposer.fill.no_bluemap_map_set")
+        //? if >=26.4 {
+        /*if (FillTarget.installed().isEmpty()) return Ui.text("skysmapexposer.fill.install_bobby_distant")
+        *///?} else {
         if (FillTarget.installed().isEmpty()) return Ui.text("skysmapexposer.fill.install_bobby_voxy_distant")
+        //?}
         if (FillTarget.chosen().isEmpty()) return Ui.text("skysmapexposer.fill.switch_on_at_least")
         return null
     }

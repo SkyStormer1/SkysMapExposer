@@ -1,5 +1,5 @@
-# Builds and tests both Minecraft versions on every push and pull request.
-# Pushing a version tag such as v1.10.3 also attaches both jars to a draft release.
+# Builds and tests every Minecraft version on every push and pull request.
+# Pushing a version tag such as v1.10.3 also attaches the jars to a draft release.
 name: Build
 
 on:
@@ -19,8 +19,8 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Build and test 26.2 and 26.3
-        run: bash ./gradlew :26.2:build :26.3:build --stacktrace
+      - name: Build and test 26.2, 26.3 and 26.4
+        run: bash ./gradlew :26.2:build :26.3:build :26.4:build --stacktrace
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jars
@@ -43,7 +43,7 @@ jobs:
         with:
           name: jars
           path: release-jars
-      - name: Attach both jars to a release draft
+      - name: Attach the jars to a release draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,6 +54,7 @@ jobs:
           jars=(
             "release-jars/26.2/build/libs/skysmapexposer-${version}+26.2.jar"
             "release-jars/26.3/build/libs/skysmapexposer-${version}+26.3.jar"
+            "release-jars/26.4/build/libs/skysmapexposer-${version}+26.4.jar"
           )
           for jar in "${jars[@]}"; do
             if [[ ! -s "$jar" ]]; then

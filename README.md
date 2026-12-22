@@ -3,7 +3,7 @@
 <h1 align="center">BlueMap Unlocked: Sky's Map Exposer</h1>
 
 <p align="center">
-A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>BlueMap</b> into
+A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server's <b>BlueMap</b> into
 <b>Xaero's World Map</b>, <b>Xaero's Minimap</b> or <b>JourneyMap</b>, and more.
 </p>
 
@@ -15,7 +15,7 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
 </p>
 
 <p align="center">
-  <img alt="Minecraft 26.2 and 26.3" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3-blue?style=flat-square">
+  <img alt="Minecraft 26.2, 26.3 and 26.4" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3%20%7C%2026.4-blue?style=flat-square">
   <img alt="Fabric" src="https://img.shields.io/badge/Loader-Fabric-lightgrey?style=flat-square">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/Licence-MIT-green?style=flat-square"></a>
   <a href="https://github.com/SkyStormer1/SkysMapExposer/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/SkyStormer1/SkysMapExposer/total?style=flat-square&label=downloads"></a>
@@ -87,9 +87,9 @@ was, and wherever you go, Xaero maps the area again and your own map takes over 
 
 You need:
 
-- Minecraft **26.2** (Fabric Loader 0.18.4 or newer) or **26.3** (Fabric Loader 0.19.3 or newer), with the jar made for it
+- Minecraft **26.2** (Fabric Loader 0.18.4 or newer), **26.3** (Fabric Loader 0.19.3 or newer) or **26.4** (Fabric Loader 0.20.0 or newer), with the jar made for it
 - **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
-- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer
+- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer (6.0.12 on Minecraft 26.4)
   ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
@@ -402,7 +402,8 @@ patchy wherever you have never been. BlueMap's 3D map has that land. On the **Ex
 
 - **Bobby** saves them as cached chunks, so they show inside your render distance where the server
   sends nothing.
-- **Voxy** and **Distant Horizons** take them as far-away terrain.
+- **Voxy** and **Distant Horizons** take them as far-away terrain. Voxy has no build for 26.4 yet,
+  so on 26.4 only Bobby and Distant Horizons are filled.
 
 The tab finds which of the three you have installed and gives each a switch, so you choose which
 get filled. Pick how far (250 to 4,000 blocks around you) and press the button; the line under it

@@ -75,7 +75,10 @@ interface FillTarget {
         /** The installed mods' names, for the settings screen. */
         fun installed(): List<String> = buildList {
             if (isInstalled("bobby")) add("Bobby")
+            // Voxy has no 26.4 build yet: on 26.4 the fill never touches it, even if a 26.3 Voxy loads.
+            //? if <26.4 {
             if (isInstalled("voxy")) add("Voxy")
+            //?}
             if (isInstalled("distanthorizons")) add("Distant Horizons")
         }
 

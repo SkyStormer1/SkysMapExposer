@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.tiles
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -15,7 +16,6 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 //?} else {
 /*import com.mojang.blaze3d.textures.GpuTextureView
 *///?}
-import net.minecraft.client.renderer.texture.DynamicTexture
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -199,7 +199,7 @@ class TileStore(
         }
     }
 
-    internal class Texture(val image: DynamicTexture, val contentVersion: Long)
+    internal class Texture(val image: ModTexture, val contentVersion: Long)
 
     /** Inserted and removed on the client thread; preparation can revalidate the same instance. */
     private val tiles = ConcurrentHashMap<Key, Tile>(256)
@@ -526,7 +526,7 @@ class TileStore(
                     return textureAtVersion(tile, factor, contentVersion)
                 }
                 close(tile, factor)
-                tile.textures[factor] = Texture(DynamicTexture({ "skysmapexposer ${tile.key} at 1:$factor" }, image), contentVersion)
+                tile.textures[factor] = Texture(ModTexture("skysmapexposer ${tile.key} at 1:$factor", image), contentVersion)
                 account(tile, textureBytes(side))
                 // Three sizes at most: the minimap's, the world map's, and the one it is zooming to;
                 // and over the memory budget, only this one.
@@ -545,7 +545,7 @@ class TileStore(
 
     private fun textureAtVersion(tile: Tile, factor: Int, version: Long): GpuTextureView? =
         (tile.textures[factor]?.takeIf { it.contentVersion == version }
-            ?: tile.textures.values.firstOrNull { it.contentVersion == version })?.image?.textureView
+            ?: tile.textures.values.firstOrNull { it.contentVersion == version })?.image?.view
 
     /** [tile]'s picture at a block a pixel, `tileSize` square, as it is drawn; null if it has none. Blocking. */
     fun picture(tile: Tile): IntArray? = picture(tile, 1)
@@ -579,7 +579,7 @@ class TileStore(
      */
     private val retired = ArrayDeque<Retired>()
 
-    private class Retired(val texture: DynamicTexture, val bytes: Long, val at: Long)
+    private class Retired(val texture: ModTexture, val bytes: Long, val at: Long)
 
     /**
      * Tiles whose file was lit again ([relight]), with when their textures may be made again: put off
