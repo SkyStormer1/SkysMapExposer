@@ -1,10 +1,13 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
+import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,6 +15,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.BitSet
 
 class WorldMapLiveSyncTest {
@@ -70,6 +76,7 @@ class WorldMapLiveSyncTest {
             isLoadedNow = false,
             syncedPacked = syncedPacked,
             isExternal = false,
+            isBlueMaps = false,
             visitSeenMs = 0L,
             coverBeforeMs = 0L,
             preferBlueMap = false,
@@ -79,12 +86,11 @@ class WorldMapLiveSyncTest {
         )
         assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE, liveReplace)
         // Same content hash -> do not touch the map tile on live SSE or periodic revalidation.
-        assertNull(WorldMapSyncPolicy.resolveWrite(liveReplace, syncedPacked, 0L, 0L, 0x123456, isLiveSse = true, nowMs = now))
-        assertNull(WorldMapSyncPolicy.resolveWrite(liveReplace, syncedPacked, 0L, 0L, 0x123456, isLiveSse = false, nowMs = now))
+        assertNull(WorldMapSyncPolicy.resolveWrite(liveReplace, syncedPacked, 0x123456))
         // Different content hash -> replace.
         assertEquals(
             WorldMapSyncPolicy.WriteMode.REPLACE,
-            WorldMapSyncPolicy.resolveWrite(liveReplace, syncedPacked, 0L, 0L, 0x654321, isLiveSse = true, nowMs = now),
+            WorldMapSyncPolicy.resolveWrite(liveReplace, syncedPacked, 0x654321),
         )
         // Recently visited chunk within grace window -> skip.
         assertEquals(
@@ -93,6 +99,7 @@ class WorldMapLiveSyncTest {
                 isLoadedNow = false,
                 syncedPacked = 0,
                 isExternal = true,
+                isBlueMaps = false,
                 visitSeenMs = now - VoxySyncPolicy.SELF_VOXEL_GRACE_MS / 2,
                 coverBeforeMs = 0L,
                 preferBlueMap = true,
@@ -101,12 +108,13 @@ class WorldMapLiveSyncTest {
                 nowMs = now,
             ),
         )
-        // Visited chunk outside grace window with no Last-Modified -> never fabricate nowMs.
+        // Visited chunk outside grace window with a live update -> still yours.
         val oldVisit = now - VoxySyncPolicy.SELF_VOXEL_GRACE_MS - 60_000L
         val conditional = WorldMapSyncPolicy.planChunk(
             isLoadedNow = false,
             syncedPacked = 0,
             isExternal = false,
+            isBlueMaps = false,
             visitSeenMs = oldVisit,
             coverBeforeMs = 0L,
             preferBlueMap = false,
@@ -114,7 +122,55 @@ class WorldMapLiveSyncTest {
             checkContentHash = false,
             nowMs = now,
         )
-        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, conditional)
-        assertNull(WorldMapSyncPolicy.resolveWrite(conditional, 0, oldVisit, 0L, 0x654321, isLiveSse = true, nowMs = now))
+        assertEquals(WorldMapSyncPolicy.ChunkAction.FILL_EMPTY, conditional)
+    }
+
+    private fun plan(isBlueMaps: Boolean = false, seen: Long = 0L, cover: Long = 0L, prefer: Boolean = false, live: Boolean = true) =
+        WorldMapSyncPolicy.planChunk(false, 0, isExternal = false, isBlueMaps, seen, cover, prefer, live, checkContentHash = false, nowMs = 10_000_000L)
+
+    @Test
+    fun `live sync replaces downloaded ground and ground from before the season, and nothing else of yours`() {
+        val replace = WorldMapSyncPolicy.ChunkAction.REPLACE
+        val fill = WorldMapSyncPolicy.ChunkAction.FILL_EMPTY
+        assertEquals(replace, plan(isBlueMaps = true))
+        assertEquals(replace, plan(isBlueMaps = true, live = false))
+        assertEquals(replace, plan(seen = 1_000L, cover = 2_000L))
+        assertEquals(fill, plan(seen = 3_000L, cover = 2_000L))
+        // No date: explored before the mod, or a friend's. Not taken for old, even with a cover date set.
+        assertEquals(fill, plan())
+        assertEquals(fill, plan(cover = 2_000L))
+        assertEquals(replace, plan(prefer = true))
+        assertEquals(replace, plan(seen = 3_000L, prefer = true))
+    }
+
+    @Test
+    fun `putting a copy back takes off only what was written since it was made`(@TempDir folder: Path) {
+        val ground = VisitLog(folder, Runnable::run, "downloaded-ground")
+        val synced = VoxySyncIndex(folder, Runnable::run, prefix = "worldmap-sync")
+        ground.record(Config.OVERWORLD, -1, 5, minute = 100)
+        ground.record(Config.OVERWORLD, -2, 5, minute = 200)
+        ground.record(Config.OVERWORLD, 3, 5, minute = 200)
+        synced.put(Config.OVERWORLD, -1, 5, 0x1, 0)
+
+        DownloadedGround.restored(ground, synced, Config.OVERWORLD, listOf(-1 to 0), copiedAt = 150 * 60_000L)
+
+        assertEquals(100, ground.lastSeen(Config.OVERWORLD, -1, 5))
+        assertEquals(0, ground.lastSeen(Config.OVERWORLD, -2, 5))
+        assertEquals(200, ground.lastSeen(Config.OVERWORLD, 3, 5), "a region not put back")
+        assertEquals(0, synced.get(Config.OVERWORLD, -1, 5))
+
+        DownloadedGround.restored(ground, synced, Config.OVERWORLD, listOf(-1 to 0), copiedAt = null)
+        assertEquals(0, ground.lastSeen(Config.OVERWORLD, -1, 5))
+    }
+
+    @Test
+    fun `live sync keeps the first copy of a region`(@TempDir folder: Path) {
+        val map = Files.createDirectories(folder.resolve("map"))
+        val copies = folder.resolve("copies")
+        Files.writeString(map.resolve("0_0.zip"), "before")
+        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        Files.writeString(map.resolve("0_0.zip"), "after")
+        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
     }
 }

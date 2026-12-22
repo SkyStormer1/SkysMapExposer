@@ -415,6 +415,14 @@ object XaeroWriter {
         override fun chunkWritten(chunkX: Int, chunkZ: Int, newBiomes: Boolean) {
             if (newBiomes) guessedChunks += chunkX to chunkZ
         }
+
+        /** The chunks that are now BlueMap's all over ([com.skystormer.skysmapexposer.download.DownloadedGround]), those already as BlueMap has them included. */
+        val wholeChunks = ArrayList<Pair<Int, Int>>()
+
+        override fun onSyncedChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {
+            if (countInChunk(chunkInRegionX, chunkInRegionZ) == 256) wholeChunks += regionX * 32 + chunkInRegionX to regionZ * 32 + chunkInRegionZ
+        }
+
         override val regionX get() = picture.regionX
         override val regionZ get() = picture.regionZ
 

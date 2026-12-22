@@ -83,6 +83,7 @@ class ConfigFileTest {
           "chatPositions": false,
           "setupPrompt": false,
           "progressLines": false,
+          "progressBossBar": false,
           "updateCheck": false,
           "seaFloorHires": true,
           "headsAhead": true,

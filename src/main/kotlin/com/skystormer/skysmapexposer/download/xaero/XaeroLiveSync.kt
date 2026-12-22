@@ -3,8 +3,10 @@ package com.skystormer.skysmapexposer.download.xaero
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.TickGuard
@@ -34,10 +36,14 @@ internal object XaeroLiveSync {
         val tileChunks: IntArray,
         val age: MapAge?,
     ) {
+        /** Whether there is something to write, so the region is copied first; until its map is looked at, not known. */
+        var toWrite = false
+        var backedUp = false
         var region: MapRegion? = null
         var tileChunkPos = 0
         var writtenAt = 0L
         val since = System.currentTimeMillis()
+        var loadSince = since
         val tally = XaeroWriter.Tally()
         val synced = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
         val external = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
@@ -84,6 +90,7 @@ internal object XaeroLiveSync {
 
         /** A guessed biome written here is noted, as a download's is, so the map says "(guessed)". */
         override fun chunkWritten(chunkX: Int, chunkZ: Int, newBiomes: Boolean) {
+            patch.session?.let { DownloadedGround.note(it, patch.dimension, listOf(chunkX to chunkZ)) }
             if (newBiomes) patch.session?.let { DownloadedGuesses.note(it, patch.dimension, listOf(chunkX to chunkZ)) }
         }
 
@@ -151,7 +158,7 @@ internal object XaeroLiveSync {
 
         val minecraft = Minecraft.getInstance()
         val session = Session.current
-        if (!Config.worldMapLiveSync || RegionJob.running != null || minecraft.hasSingleplayerServer() || session == null) {
+        if (!Config.worldMapLiveSync || RegionJob.running != null || Backups.busyReason() != null || minecraft.hasSingleplayerServer() || session == null) {
             releaseUntouched(active)
             active = null
             return
@@ -200,7 +207,7 @@ internal object XaeroLiveSync {
 
         if (current.region == null && current.patch.replace.isEmpty) {
             val existing = processor.getLeafMapRegion(MapLayers.SURFACE, current.patch.regionX, current.patch.regionZ, false)
-            if (existing != null && existing.isLoaded && allFillEmptyAlreadyMapped(processor, current.patch)) {
+            if (existing != null && existing.isLoaded && allFillEmptyAlreadyMapped(processor, current)) {
                 current.external.or(current.patch.fillEmpty)
                 current.patch.recordOutcome(current.synced, current.external)
                 active = null
@@ -208,12 +215,41 @@ internal object XaeroLiveSync {
             }
         }
 
+        // Your map of this region is copied before anything is written over it.
+        if (current.toWrite && !current.backedUp) {
+            val origin = Backups.Origin(current.patch.dimension, MapLayers.SURFACE, current.folder, Backups.server())
+            val label = Backups.label(current.patch.dimension, MapLayers.SURFACE)
+            when (val kept = MapBackup.keep(origin, label, current.patch.regionX, current.patch.regionZ, live = session)) {
+                MapBackup.Kept.Yes -> current.backedUp = true
+                MapBackup.Kept.Wait -> return
+                is MapBackup.Kept.No -> {
+                    Log.warn("Worldmap live sync: left region {}_{} as it was, since it could not be copied first: {}", current.patch.regionX, current.patch.regionZ, kept.why)
+                    active = null
+                    return
+                }
+            }
+            // Loading the region is timed from here, not from the start of the copy.
+            current.loadSince = now
+        }
+
         val region = current.region ?: XaeroWriter.loaded(processor, current.folder, current.patch.regionX, current.patch.regionZ, MapLayers.SURFACE)
         if (region == null) {
-            if (now - current.since > LOAD_WAIT) {
+            if (now - current.loadSince > LOAD_WAIT) {
                 processor.getLeafMapRegion(MapLayers.SURFACE, current.patch.regionX, current.patch.regionZ, false)?.let(XaeroWriter::release)
                 Log.warn("Worldmap live sync: Xaero did not load region {}_{} within {} s; skipped", current.patch.regionX, current.patch.regionZ, LOAD_WAIT / 1000)
                 active = null
+            }
+            return
+        }
+        if (!current.toWrite) {
+            // Loaded to see whether anything is to be written: a region with nothing to fill is never copied.
+            XaeroWriter.release(region)
+            if (current.patch.replace.isEmpty && allFillEmptyAlreadyMapped(processor, current)) {
+                current.external.or(current.patch.fillEmpty)
+                current.patch.recordOutcome(current.synced, current.external)
+                active = null
+            } else {
+                current.toWrite = true
             }
             return
         }
@@ -257,12 +293,16 @@ internal object XaeroLiveSync {
         }
     }
 
-    private fun allFillEmptyAlreadyMapped(processor: MapProcessor, patch: WorldMapLivePatch): Boolean {
+    private fun allFillEmptyAlreadyMapped(processor: MapProcessor, current: Active): Boolean {
+        val patch = current.patch
         val baseCx = patch.regionX * 32
         val baseCz = patch.regionZ * 32
         var idx = patch.fillEmpty.nextSetBit(0)
         while (idx >= 0) {
-            if (Backfill.xaeroHasNothing(processor, baseCx + (idx and 31), baseCz + (idx shr 5)) != false) return false
+            val cx = baseCx + (idx and 31)
+            val cz = baseCz + (idx shr 5)
+            // Ground from before your "Cover map before" date is written over as if it were empty.
+            if (Backfill.xaeroHasNothing(processor, cx, cz) != false || current.age?.isOld(cx, cz) == true) return false
             idx = patch.fillEmpty.nextSetBit(idx + 1)
         }
         return true

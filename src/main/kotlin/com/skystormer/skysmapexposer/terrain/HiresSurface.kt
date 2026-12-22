@@ -117,7 +117,7 @@ internal object HiresSurface {
             val ao2 = tile.occlusion(t, 2)
             val blockLight = tile.blocklight(t)
             val daylight = maxOf(tile.sunlight(t), blockLight) / 15f
-            val brightness = (0.78f + 0.22f * daylight) * (0.88f + 0.12f * up)
+            val brightness = (0.62f + 0.38f * daylight) * (0.82f + 0.18f * up)
             val rawTint = tile.color(t)
             val shortName = TextureBlocks.short(texture.path)
             val kind: Byte = when {
@@ -143,7 +143,7 @@ internal object HiresSurface {
                 layer.tint[i] = rawTint
                 layer.tintKind[i] = kind
                 val ao = ao0 + (ao1 - ao0) * b + (ao2 - ao0) * c
-                layer.lit[i] = shadeColour(raw, brightness * (0.78f + 0.22f * ao))
+                layer.lit[i] = shadeColour(raw, brightness * (0.60f + 0.40f * ao))
             }
         }
 

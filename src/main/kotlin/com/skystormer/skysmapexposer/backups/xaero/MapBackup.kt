@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import xaero.map.WorldMapSession
@@ -42,11 +43,12 @@ object MapBackup {
      * batch, into this batch's folder for [label] — the dimension, so that two dimensions' regions
      * of the same name never land on each other. [Kept.Yes] means a copy exists afterwards, which
      * is also the case when there is no file yet: a region that does not exist is restored by
-     * deleting whatever gets written, and [restore] does that.
+     * deleting whatever gets written, and [restore] does that. With [live], a copy for that
+     * session's live sync, in its own folder ([Backups.LiveCopies]).
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Session? = null): Kept {
         val file = regionFile(x, z)
-        val id = "${origin.folder}|$file"
+        val id = if (live != null) "live|${origin.folder}|$file" else "${origin.folder}|$file"
         if (id in kept) return Kept.Yes
         // The copy itself is made on a thread of its own (a disk that is slow or busy must not
         // hold up a frame); until it is done the region waits, so nothing is written before it.
@@ -59,11 +61,11 @@ object MapBackup {
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         return try {
-            val into = Backups.batchFolder(label, origin) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
-            if (!current) Backups.noteUnsaved(origin, label, file)
+            val into = (if (live != null) Backups.LiveCopies.folder(live, origin) else Backups.batchFolder(label, origin)) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
+            if (!current) { if (live != null) Backups.LiveCopies.noteUnsaved(origin, file) else Backups.noteUnsaved(origin, label, file) }
             copying[id] = COPIER.submit<Kept> {
                 try {
-                    Backups.copyAside(origin.folder, into, file)
+                    if (live != null) Backups.LiveCopies.copy(origin.folder, into, file) else Backups.copyAside(origin.folder, into, file)
                     Kept.Yes
                 } catch (e: Throwable) {
                     notCopied(x, z, e)

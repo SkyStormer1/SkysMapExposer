@@ -195,6 +195,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Clickable positions** | Positions written in chat can be clicked to see them on Xaero's world map, with **[+]** to save them; see [Copying coordinates](#copying-coordinates). |
 | **Cave mode notice** | Says why BlueMap's terrain was missing while the map showed caves, once a visit. |
 | **Progress above the hotbar** | How downloads and clears are going, while the map is closed. |
+| **Progress bar at the top** | A bar at the top of the screen while a download, a far terrain fill or preparing the map runs. |
 | **Ask to set up servers** | Joining a server that is not set up yet says so in chat, with a **Set up** button. **Ask again** asks once more on the servers you turned down. |
 
 **Experimental**: settings that may get you warned, muted or kicked on some servers, so use them where you know the rules.
@@ -203,7 +204,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill source** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and a radius up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
-| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated without overwriting freshly explored chunks. **Sync radius** sets the range or **Full BlueMap**. |
+| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap terrain** is on, and copies each region before first changing it. **Sync radius** sets the range or **Full BlueMap**. |
 
 ![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -409,7 +410,7 @@ patchy wherever you have never been. BlueMap's 3D map has that land. On the **Ex
   so on 26.4 only Bobby and Distant Horizons are filled.
 
 The tab finds which of the three you have installed and gives each a switch, so you choose which
-get filled. Pick how far (250 to 4,000 blocks around you) and press the button; the line under it
+get filled. Pick how far (from 250 blocks around you up to **Full BlueMap**, everything BlueMap has mapped) and press the button; the line under it
 says how far it has got and how many chunks each mod was given. **Stop filling** stops it.
 
 - **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it

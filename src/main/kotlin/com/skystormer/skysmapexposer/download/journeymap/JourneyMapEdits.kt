@@ -20,6 +20,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
@@ -70,6 +71,8 @@ internal object JourneyMapEdits {
         val regionZ: Int,
         val cache: ((IntArray) -> Unit)? = null,
         val prepare: (() -> Unit)? = null,
+        /** Told on the game thread once the region is as [apply] made it. */
+        val wrote: (() -> Unit)? = null,
         val apply: (IntArray, Path) -> ChunkCount,
     )
 
@@ -192,10 +195,21 @@ internal object JourneyMapEdits {
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
-            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }) { pixels, _ ->
+            // The chunks that are BlueMap's all over once this is written ([DownloadedGround]).
+            val whole = ArrayList<Pair<Int, Int>>()
+            fun wholeAt(chunk: Int) {
+                if (region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) == 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
+            }
+            val noteWhole: () -> Unit = { session?.let { DownloadedGround.note(it, job.dimensionId, whole) } }
+            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
+                whole.clear()
+                if (!unexploredOnly) for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
                 // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
                 val guessed = ArrayList<Pair<Int, Int>>()
-                merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh -> if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
+                merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh ->
+                    if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
+                    if (fresh && unexploredOnly) wholeAt(chunk)
+                }
                     .also { session?.let { DownloadedGuesses.note(it, job.dimensionId, guessed) } }
             })
         }
@@ -341,7 +355,12 @@ internal object JourneyMapEdits {
                     // The chunks written: their biomes are the file's real ones now, not a download's guesses.
                     val written = ArrayList<Pair<Int, Int>>()
                     merge(pixels, picture, unexploredOnly, old) { chunk, _ -> written += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
-                        .also { session?.let { DownloadedGuesses.clear(it, file.dimensionId, written) } }
+                        .also {
+                            session?.let {
+                                DownloadedGuesses.clear(it, file.dimensionId, written)
+                                DownloadedGround.clear(it, file.dimensionId, written)
+                            }
+                        }
                 })
             ) {
                 break
@@ -519,7 +538,10 @@ internal object JourneyMapEdits {
             val done = running.written.poll() ?: break
             done.failed?.let { running.skipped.add(done.edit.regionX, done.edit.regionZ, it) }
             // A region JourneyMap held is only changed by handing it to JourneyMap, which is not done now.
-            if (done.before == null) running.counted(done.changed)
+            if (done.before == null) {
+                running.counted(done.changed)
+                if (done.failed == null) done.edit.wrote?.invoke()
+            }
         }
         if (idle) finish(running)
     }
@@ -624,7 +646,8 @@ internal object JourneyMapEdits {
     private fun afterWrite(job: Job, done: Written) {
         val edit = done.edit
         done.failed?.let { return job.skipped.add(edit.regionX, edit.regionZ, it) }
-        val pixels = done.pixels ?: return
+        // Nothing to change: the region is already as this would make it.
+        val pixels = done.pixels ?: return edit.wrote?.invoke() ?: Unit
         done.before?.let { before -> return afterHeld(job, edit, before, pixels, done.native, done.changed) }
         // JourneyMap may have opened the region while it was being written, from the file as it was:
         // handed the new picture, or it would save the old one over the file. If it will not take it,
@@ -632,7 +655,10 @@ internal object JourneyMapEdits {
         // for an undo. The rest is told of the file either way, so it matches what is on the drive.
         val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
         if (holder != null && !JourneyMapFiles.replaceHeld(holder, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
-        else job.counted(done.changed)
+        else {
+            job.counted(done.changed)
+            edit.wrote?.invoke()
+        }
         JourneyMapFiles.written(job.dimensionId, job.folder, edit.regionX, edit.regionZ, exists = true)
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
@@ -680,7 +706,7 @@ internal object JourneyMapEdits {
         val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
         val now = holder?.let(JourneyMapFiles::pixelsOf)
         // Its columns are in the chunk cache already.
-        if (holder == null || now == null) return write(job, Edit(edit.regionX, edit.regionZ, apply = edit.apply))
+        if (holder == null || now == null) return write(job, Edit(edit.regionX, edit.regionZ, wrote = edit.wrote, apply = edit.apply))
         // Nearly always nothing was drawn meanwhile, and the new picture is copied in whole; else only what changed, merged here.
         val replaced = if (native != null && now.contentEquals(before)) {
             JourneyMapFiles.replaceHeld(holder, pixels, native)
@@ -692,6 +718,7 @@ internal object JourneyMapEdits {
         // backup stays, and a later download fills it in once JourneyMap lets the region go.
         if (!replaced) return job.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
         job.counted(changed)
+        edit.wrote?.invoke()
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
 

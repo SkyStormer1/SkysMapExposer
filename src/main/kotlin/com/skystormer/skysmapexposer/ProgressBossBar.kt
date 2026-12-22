@@ -80,7 +80,7 @@ object ProgressBossBar {
             lastLevel = null
             return
         }
-        val display = choose(
+        val display = if (!Config.progressBossBar) null else choose(
             TerrainFill.bossBarSnapshot(),
             RegionJob.bossBarSnapshot(),
             MapPrep.bossBarSnapshot(),

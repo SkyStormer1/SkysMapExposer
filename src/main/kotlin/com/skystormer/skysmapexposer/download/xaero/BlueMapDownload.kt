@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Session
@@ -231,13 +232,20 @@ object BlueMapDownload {
 
     /**
      * Notes the chunks of a region just written that now have a download's guessed biomes, or a
-     * shared map file's real ones in place of such guesses ([DownloadedGuesses]). Client thread.
+     * shared map file's real ones in place of such guesses ([DownloadedGuesses]), and whose ground
+     * they now are ([DownloadedGround]). Client thread.
      */
     private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
         val session = Session.current ?: return
         when (pixels) {
-            is XaeroWriter.BlueMapPixels -> DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
-            is TerrainFormat.SharedRegion -> DownloadedGuesses.clear(session, job.dimensionId, pixels.writtenChunks)
+            is XaeroWriter.BlueMapPixels -> {
+                DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
+                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks)
+            }
+            is TerrainFormat.SharedRegion -> {
+                DownloadedGuesses.clear(session, job.dimensionId, pixels.writtenChunks)
+                DownloadedGround.clear(session, job.dimensionId, pixels.writtenChunks)
+            }
             else -> {}
         }
     }

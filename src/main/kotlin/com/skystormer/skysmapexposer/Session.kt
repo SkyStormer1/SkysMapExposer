@@ -61,6 +61,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     /** When a download last wrote a guessed biome into each chunk ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
     val guessedBiomes = VisitLog(folder, io, "guessed-biomes")
+
+    /** When BlueMap was last written into each chunk of your map ([com.skystormer.skysmapexposer.download.DownloadedGround]). */
+    val downloadedGround = VisitLog(folder, io, "downloaded-ground")
     val voxySyncIndex = VoxySyncIndex(folder, io)
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val regionAges = RegionAges(cacheWork)
@@ -281,6 +284,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     fun saveRecords() {
         visits.save()
         guessedBiomes.save()
+        downloadedGround.save()
         voxySyncIndex.save()
         worldMapSyncIndex.save()
         gaps.save()

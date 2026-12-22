@@ -16,7 +16,6 @@ object WorldMapSyncPolicy {
         SKIP,
         FILL_EMPTY,
         REPLACE,
-        REPLACE_IF_TILE_NEWER,
     }
 
     enum class WriteMode {
@@ -24,60 +23,41 @@ object WorldMapSyncPolicy {
         REPLACE,
     }
 
+    /**
+     * What live sync may do with a chunk. It writes over only what is BlueMap's already
+     * ([syncedPacked] from live sync, [isBlueMaps] from a download too), what you last saw before
+     * your "Cover map before" date ([coverBeforeMs]), and everything if you [preferBlueMap].
+     * Anything else your map has is yours or a friend's, so only empty ground is filled; that goes
+     * for ground with no date ([visitSeenMs] 0) too, since the mod cannot tell whose it is.
+     */
     fun planChunk(
         isLoadedNow: Boolean,
         syncedPacked: Int,
         isExternal: Boolean,
+        isBlueMaps: Boolean,
         visitSeenMs: Long,
         coverBeforeMs: Long,
         preferBlueMap: Boolean,
         isLiveSse: Boolean,
         checkContentHash: Boolean,
         nowMs: Long = System.currentTimeMillis(),
-    ): ChunkAction {
-        if (isLoadedNow) return ChunkAction.SKIP
-        if (syncedPacked > 0) return if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
-        if (coverBeforeMs > 0L && (visitSeenMs == 0L || visitSeenMs < coverBeforeMs)) return ChunkAction.REPLACE
-        if (visitSeenMs > 0L) {
-            if (nowMs - visitSeenMs <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS) return ChunkAction.SKIP
-            return if (preferBlueMap) ChunkAction.REPLACE else ChunkAction.REPLACE_IF_TILE_NEWER
-        }
-        if (preferBlueMap) return ChunkAction.REPLACE
-        if (isExternal) return if (isLiveSse) ChunkAction.REPLACE_IF_TILE_NEWER else ChunkAction.SKIP
-        return if (isLiveSse) ChunkAction.REPLACE_IF_TILE_NEWER else ChunkAction.FILL_EMPTY
+    ): ChunkAction = when {
+        isLoadedNow -> ChunkAction.SKIP
+        syncedPacked > 0 -> if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
+        visitSeenMs in 1 until coverBeforeMs -> ChunkAction.REPLACE
+        visitSeenMs > 0L && nowMs - visitSeenMs <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS -> ChunkAction.SKIP
+        isBlueMaps || preferBlueMap -> ChunkAction.REPLACE
+        // Known to be mapped already: looked at again only when BlueMap says it changed.
+        isExternal && !isLiveSse -> ChunkAction.SKIP
+        else -> ChunkAction.FILL_EMPTY
     }
 
-    /**
-     * Post-fetch resolution for a single worldmap chunk. Never fabricates `nowMs` over
-     * player-visited chunks (`visitSeenMs > 0L`) when `Last-Modified` is absent (`review-1.11.md` P2 #8).
-     */
-    fun resolveWrite(
-        action: ChunkAction,
-        syncedPacked: Int,
-        visitSeenMs: Long,
-        tileModifiedMs: Long,
-        tileHash24: Int,
-        isLiveSse: Boolean,
-        @Suppress("UNUSED_PARAMETER") nowMs: Long = System.currentTimeMillis(),
-    ): WriteMode? = when (action) {
+    /** How to write a chunk once its tiles are here; null when it is as last written. */
+    fun resolveWrite(action: ChunkAction, syncedPacked: Int, tileHash24: Int): WriteMode? = when (action) {
         ChunkAction.SKIP -> null
         ChunkAction.FILL_EMPTY -> WriteMode.FILL_EMPTY
-        ChunkAction.REPLACE -> {
-            if (syncedPacked > 0 && VoxySyncIndex.hashOf(syncedPacked) == tileHash24) null
-            else WriteMode.REPLACE
-        }
-        ChunkAction.REPLACE_IF_TILE_NEWER -> {
-            when {
-                tileModifiedMs > 0L -> when {
-                    visitSeenMs <= 0L -> WriteMode.REPLACE
-                    tileModifiedMs > visitSeenMs + VoxySyncPolicy.SELF_VOXEL_GRACE_MS -> WriteMode.REPLACE
-                    else -> null
-                }
-                visitSeenMs > 0L -> null
-                isLiveSse -> WriteMode.REPLACE
-                else -> WriteMode.FILL_EMPTY
-            }
-        }
+        ChunkAction.REPLACE ->
+            if (syncedPacked > 0 && VoxySyncIndex.hashOf(syncedPacked) == tileHash24) null else WriteMode.REPLACE
     }
 }
 

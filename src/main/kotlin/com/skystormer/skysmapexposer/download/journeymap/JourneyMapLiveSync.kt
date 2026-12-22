@@ -7,6 +7,8 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
@@ -50,6 +52,10 @@ internal object JourneyMapLiveSync {
     private val writer: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JM live sync"))
     private val written = ConcurrentLinkedQueue<Written>()
     private val writing = AtomicInteger()
+    /** A patch for a region JourneyMap holds, waiting for that region's copy to be made. */
+    private var afterCopy: WorldMapLivePatch? = null
+    private class Copied(val into: Path, val failed: Exception?)
+    @Volatile private var copied: Copied? = null
 
     fun queueFull(): Boolean = queue.isFull() || writing.get() >= MAX_WRITING
 
@@ -61,6 +67,8 @@ internal object JourneyMapLiveSync {
     fun forget() {
         queue.clear()
         written.clear()
+        afterCopy = null
+        copied = null
     }
 
     fun tick() {
@@ -69,17 +77,20 @@ internal object JourneyMapLiveSync {
             afterWrite(done)
         }
         val session = Session.current ?: return
-        if (!Config.worldMapLiveSync || RegionJob.running != null || Backups.restoring || Backups.copying) {
+        if (!Config.worldMapLiveSync || RegionJob.running != null || Backups.busyReason() != null) {
             return
         }
         if (writing.get() >= MAX_WRITING) return
 
-        val patch = queue.poll() ?: return
+        val patch = afterCopy ?: queue.poll() ?: return
+        afterCopy = null
         if (patch.session !== session) return
 
         val level = Minecraft.getInstance().level ?: return
         val folder = JourneyMapFiles.dayFolder(patch.dimension) ?: return
         val biomes = JourneyMapImportedBiomes.folder(patch.dimension)
+        val copies = Backups.LiveCopies.folder(session, Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server()))
+            ?: return notCopied(patch, "no folder for copies")
 
         // Re-validate loaded state and recent visit grace immediately before writing (`review-1.11.md` P1 #1).
         val skipChunks = computeFreshOrLoaded(patch, level)
@@ -91,8 +102,10 @@ internal object JourneyMapLiveSync {
             if (holder != null) {
                 val pixels = JourneyMapFiles.pixelsOf(holder)
                 if (pixels != null) {
+                    val before = pixels.copyOf()
                     val result = mergePatch(pixels, patch, oldChunks, skipChunks)
                     if (result.changed) {
+                        if (!copyHeld(patch, before, copies.resolve(JourneyMapFiles.regionFile(folder, rx, rz).fileName))) return
                         if (!JourneyMapFiles.replaceHeld(holder, pixels)) return
                         JourneyMapTerrain.changed(patch.dimension, rx, rz)
                     }
@@ -129,7 +142,10 @@ internal object JourneyMapLiveSync {
                 } else {
                     val before = pixels.copyOf()
                     val merged = mergePatch(pixels, patch, oldChunks, skipChunks)
-                    if (merged.changed) JourneyMapFiles.write(file, pixels)
+                    if (merged.changed) {
+                        Backups.LiveCopies.copy(file.parent, copies, file.fileName.toString())
+                        JourneyMapFiles.write(file, pixels)
+                    }
                     val guess = patch.picture.guess
                     if (Config.guessBiomes && guess != null && biomes != null && !merged.synced.isEmpty) {
                         runCatching {
@@ -150,6 +166,37 @@ internal object JourneyMapLiveSync {
             writing.decrementAndGet()
         }
     }
+
+    /**
+     * Whether the held region of [patch] has its copy at [into]. If not, it is made from [before]
+     * on the writer thread, a picture being too slow to write in a frame, and [patch] goes first
+     * once it is done. A copy that failed leaves the region as it was.
+     */
+    private fun copyHeld(patch: WorldMapLivePatch, before: IntArray, into: Path): Boolean {
+        if (Backups.hasFirstCopy(into.parent, into.fileName.toString())) return true
+        copied?.takeIf { it.into == into }?.failed?.let {
+            copied = null
+            notCopied(patch, it.toString())
+            return false
+        }
+        afterCopy = patch
+        writing.incrementAndGet()
+        writer.execute {
+            val failed = try {
+                Backups.LiveCopies.ready(into.parent)
+                JourneyMapFiles.backUpHeld(before, into)
+                null
+            } catch (e: Exception) {
+                e
+            }
+            copied = Copied(into, failed)
+            writing.decrementAndGet()
+        }
+        return false
+    }
+
+    private fun notCopied(patch: WorldMapLivePatch, why: String) =
+        Log.warn("Worldmap live sync: left JourneyMap region {}, {} as it was, since it could not be copied first: {}", patch.regionX, patch.regionZ, why)
 
     private fun afterWrite(done: Written) {
         if (done.patch.session !== Session.current) return
@@ -182,11 +229,13 @@ internal object JourneyMapLiveSync {
         done.patch.recordOutcome(done.synced, done.external)
     }
 
-    /** Notes the [fresh] chunks that stayed written ([synced]) as having a guessed biome, as a download's are ([DownloadedGuesses]). */
+    /** Notes the [fresh] chunks that stayed written ([synced]) as having a guessed biome, as a download's are ([DownloadedGuesses]), and all of [synced] as BlueMap's ([DownloadedGround]). */
     private fun noteGuesses(patch: WorldMapLivePatch, synced: BitSet, fresh: BitSet) {
         val session = patch.session ?: return
+        fun chunks(of: BitSet) = of.stream().toArray().map { patch.regionX * 32 + (it and 31) to patch.regionZ * 32 + (it shr 5) }
+        DownloadedGround.note(session, patch.dimension, chunks(synced))
         val guessed = (fresh.clone() as BitSet).apply { and(synced) }
-        DownloadedGuesses.note(session, patch.dimension, guessed.stream().toArray().map { patch.regionX * 32 + (it and 31) to patch.regionZ * 32 + (it shr 5) })
+        DownloadedGuesses.note(session, patch.dimension, chunks(guessed))
     }
 
     /** Reconcile a completed disk edit with a region opened or mapped in the meantime. */

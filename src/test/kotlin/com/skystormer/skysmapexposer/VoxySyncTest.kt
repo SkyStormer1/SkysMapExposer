@@ -451,7 +451,7 @@ class VoxySyncTest {
     }
 
     @Test
-    fun `WorldMapSyncPolicy protects recent visits, refuses missing Last-Modified over visited chunks, and gates external chunks`() {
+    fun `WorldMapSyncPolicy protects recent visits, leaves explored ground alone, and gates external chunks`() {
         val now = 10_000_000L
         val recentVisit = now - 30_000L
         val oldVisit = now - 600_000L
@@ -459,51 +459,43 @@ class VoxySyncTest {
 
         assertEquals(
             WorldMapSyncPolicy.ChunkAction.SKIP,
-            WorldMapSyncPolicy.planChunk(true, syncedPacked = 0, isExternal = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = true, checkContentHash = true, nowMs = now),
+            WorldMapSyncPolicy.planChunk(true, syncedPacked = 0, isExternal = false, isBlueMaps = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = true, checkContentHash = true, nowMs = now),
         )
         assertEquals(
             WorldMapSyncPolicy.ChunkAction.SKIP,
-            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, visitSeenMs = recentVisit, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = true, checkContentHash = false, nowMs = now),
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, isBlueMaps = false, visitSeenMs = recentVisit, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = true, checkContentHash = false, nowMs = now),
         )
 
-        val staleAction = WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, visitSeenMs = oldVisit, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now)
-        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, staleAction)
-        assertNull(WorldMapSyncPolicy.resolveWrite(staleAction, 0, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 10_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now))
-        // P2 #8: missing Last-Modified must NOT fabricate nowMs to overwrite visited chunks, even for live SSE.
-        assertNull(WorldMapSyncPolicy.resolveWrite(staleAction, 0, visitSeenMs = oldVisit, tileModifiedMs = 0L, tileHash24 = 0x1, isLiveSse = true, nowMs = now))
-        assertEquals(
-            WorldMapSyncPolicy.WriteMode.REPLACE,
-            WorldMapSyncPolicy.resolveWrite(staleAction, 0, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + VoxySyncPolicy.SELF_VOXEL_GRACE_MS + 1_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+        // Ground you explored stays, whatever BlueMap says of its age.
+        for (live in listOf(false, true)) assertEquals(
+            WorldMapSyncPolicy.ChunkAction.FILL_EMPTY,
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, isBlueMaps = false, visitSeenMs = oldVisit, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = live, checkContentHash = false, nowMs = now),
         )
 
         assertEquals(
             WorldMapSyncPolicy.ChunkAction.REPLACE,
-            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, visitSeenMs = oldVisit, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = false, checkContentHash = false, nowMs = now),
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = false, isBlueMaps = false, visitSeenMs = oldVisit, coverBeforeMs = 0L, preferBlueMap = true, isLiveSse = false, checkContentHash = false, nowMs = now),
         )
         assertEquals(
             WorldMapSyncPolicy.ChunkAction.REPLACE,
-            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, visitSeenMs = 1_000L, coverBeforeMs = 2_000L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now),
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, isBlueMaps = false, visitSeenMs = 1_000L, coverBeforeMs = 2_000L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now),
         )
 
-        val syncedAction = WorldMapSyncPolicy.planChunk(false, syncedPacked = syncedPacked, isExternal = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = true, checkContentHash = false, nowMs = now)
+        val syncedAction = WorldMapSyncPolicy.planChunk(false, syncedPacked = syncedPacked, isExternal = false, isBlueMaps = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = true, checkContentHash = false, nowMs = now)
         assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE, syncedAction)
-        assertNull(WorldMapSyncPolicy.resolveWrite(syncedAction, syncedPacked, 0L, tileModifiedMs = now, tileHash24 = 0xABCDEF, isLiveSse = true, nowMs = now))
+        assertNull(WorldMapSyncPolicy.resolveWrite(syncedAction, syncedPacked, tileHash24 = 0xABCDEF))
         assertEquals(
             WorldMapSyncPolicy.WriteMode.REPLACE,
-            WorldMapSyncPolicy.resolveWrite(syncedAction, syncedPacked, 0L, tileModifiedMs = now, tileHash24 = 0x111111, isLiveSse = true, nowMs = now),
+            WorldMapSyncPolicy.resolveWrite(syncedAction, syncedPacked, tileHash24 = 0x111111),
         )
 
         assertEquals(
             WorldMapSyncPolicy.ChunkAction.SKIP,
-            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now),
+            WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, isBlueMaps = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = false, checkContentHash = false, nowMs = now),
         )
-        val extLive = WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = true, checkContentHash = false, nowMs = now)
-        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, extLive)
-        // External unvisited chunk (visitSeenMs == 0L) still accepts live SSE without Last-Modified.
-        assertEquals(
-            WorldMapSyncPolicy.WriteMode.REPLACE,
-            WorldMapSyncPolicy.resolveWrite(extLive, 0, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x2, isLiveSse = true, nowMs = now),
-        )
+        val extLive = WorldMapSyncPolicy.planChunk(false, syncedPacked = 0, isExternal = true, isBlueMaps = false, visitSeenMs = 0L, coverBeforeMs = 0L, preferBlueMap = false, isLiveSse = true, checkContentHash = false, nowMs = now)
+        assertEquals(WorldMapSyncPolicy.ChunkAction.FILL_EMPTY, extLive)
+        assertEquals(WorldMapSyncPolicy.WriteMode.FILL_EMPTY, WorldMapSyncPolicy.resolveWrite(extLive, 0, tileHash24 = 0x2))
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
@@ -202,6 +203,7 @@ object VoxyLiveSync {
     fun onRealChunkLoaded(session: Session, dimension: String, chunkX: Int, chunkZ: Int) {
         session.voxySyncIndex.remove(dimension, chunkX, chunkZ)
         session.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
+        session.downloadedGround.forget(dimension, chunkX, chunkZ)
     }
 
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
@@ -631,7 +633,7 @@ object VoxyLiveSync {
     }
 
     private class PlannedChunk(val pos: ChunkPos, val action: VoxySyncPolicy.ChunkAction, val syncedPacked: Int, val seenMs: Long)
-    private class PlannedWorldMapChunk(val pos: ChunkPos, val action: WorldMapSyncPolicy.ChunkAction, val syncedPacked: Int, val seenMs: Long)
+    private class PlannedWorldMapChunk(val pos: ChunkPos, val action: WorldMapSyncPolicy.ChunkAction, val syncedPacked: Int)
 
     private fun syncHiresTile(
         job: Job,
@@ -930,6 +932,7 @@ object VoxyLiveSync {
                     isLoadedNow = false,
                     syncedPacked = synced,
                     isExternal = isExternal,
+                    isBlueMaps = DownloadedGround.isBlueMaps(job.session, job.dimension, cx, cz),
                     visitSeenMs = seenMs,
                     coverBeforeMs = coverBeforeMs,
                     preferBlueMap = preferBlueMap,
@@ -937,14 +940,14 @@ object VoxyLiveSync {
                     checkContentHash = checkContentHash,
                     nowMs = nowMs,
                 )
-                if (action != WorldMapSyncPolicy.ChunkAction.SKIP) wmPlanned += PlannedWorldMapChunk(pos, action, synced, seenMs)
+                if (action != WorldMapSyncPolicy.ChunkAction.SKIP) wmPlanned += PlannedWorldMapChunk(pos, action, synced)
             }
         }
 
         if (planned.isEmpty() && wmPlanned.isEmpty()) return false
 
         val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
-            wmPlanned.all { it.action == WorldMapSyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }
+            wmPlanned.isEmpty()
         if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] }
             if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return false
@@ -952,7 +955,6 @@ object VoxyLiveSync {
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
             val minSeenMs = buildList {
                 planned.forEach { add(it.seenMs) }
-                wmPlanned.forEach { add(it.seenMs) }
             }.minOrNull() ?: 0L
             VoxySyncPolicy.ifModifiedSinceHeader(minSeenMs, job.blueMap.serverClockOffsetMs)
         } else null
@@ -1060,11 +1062,7 @@ object VoxyLiveSync {
                 val mode = WorldMapSyncPolicy.resolveWrite(
                     action = item.action,
                     syncedPacked = item.syncedPacked,
-                    visitSeenMs = item.seenMs,
-                    tileModifiedMs = complete.minOf { it.modifiedAtMs },
                     tileHash24 = hash24,
-                    isLiveSse = forceNetwork,
-                    nowMs = stage2Now,
                 ) ?: continue
                 val regionKey = (item.pos.x() shr 5) to (item.pos.z() shr 5)
                 byRegion.getOrPut(regionKey) { ArrayList() }.add(Triple(item.pos, mode, hash24))

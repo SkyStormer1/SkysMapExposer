@@ -21,13 +21,9 @@ import xaero.map.region.MapBlock
  */
 class XaeroPalette(level: ClientLevel, dimensionId: String) : BlockGuesser(level.registryAccess(), dimensionId, { state ->
     try {
-        if (vanillaColours()) {
-            state.getMapColor(level, ORIGIN).col
-        } else {
-            val colour = ClientOnlyServices.PLATFORM.blockUtils.textureColorUtils
-                .getBlockTextureColor(state, true, level, level.registryAccess().lookupOrThrow(Registries.BLOCK), ORIGIN)
-            if (colour and 0xFFFFFF == 0) state.getMapColor(level, ORIGIN).col else colour and 0xFFFFFF
-        }
+        val colour = ClientOnlyServices.PLATFORM.blockUtils.textureColorUtils
+            .getBlockTextureColor(state, true, level, level.registryAccess().lookupOrThrow(Registries.BLOCK), ORIGIN)
+        if (colour and 0xFFFFFF == 0) state.getMapColor(level, ORIGIN).col else colour and 0xFFFFFF
     } catch (e: Throwable) {
         state.getMapColor(level, ORIGIN).col
     }
@@ -54,11 +50,6 @@ class XaeroPalette(level: ClientLevel, dimensionId: String) : BlockGuesser(level
 
     companion object {
         private val ORIGIN: BlockPos = BlockPos(0, 64, 0)
-
-        private fun vanillaColours(): Boolean = runCatching {
-            val settings = Class.forName("xaero.map.WorldMap").getField("settings").get(null) ?: return false
-            settings.javaClass.getField("colours").getInt(settings) == 1
-        }.getOrDefault(false)
 
         /**
          * How close, in squared Oklab distance, your own pixel's colour has to be to BlueMap's to be
