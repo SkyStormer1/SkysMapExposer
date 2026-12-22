@@ -219,4 +219,34 @@ class WorldMapLiveSyncTest {
         com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.landOnly(painted, columns)
         assertEquals(listOf(21 * JourneyMapFiles.REGION + 35), painted.indices.filter { painted[it] == 0 })
     }
+
+    @Test
+    fun `patches for a region keep the newest ground around their chunks`() {
+        fun tile(x: Int, grey: Int) = BlueMapPicture.Tile(x, 0, 1, intArrayOf(grey), shortArrayOf(64), byteArrayOf(0))
+        fun patch(vararg tiles: BlueMapPicture.Tile) = WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024),
+            tiles.associateByTo(HashMap()) { it.tileX to it.tileZ })
+        val (old, new, other) = listOf(tile(0, 1), tile(0, 2), tile(1, 3))
+        val merged = patch(old).also { it.mergeFrom(patch(new, other)) }
+        assertEquals(setOf(new, other), merged.ground.values.toSet())
+    }
+
+    @Test
+    fun `only the chunks touching a patch's are shaded by, past the region's edge too`() {
+        val region = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(-1, 0)
+        region.chunks[5 * 32] = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk() // Chunk -32, 5.
+        val beside = (0..12).flatMap { z -> (-35..-28).map { x -> x to z } }
+            .filter { (x, z) -> com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.besideAny(region, x, z) }
+        assertEquals((4..6).flatMap { z -> (-33..-31).map { x -> x to z } }, beside)
+    }
+
+    @Test
+    fun `a chunk is shaded by only with every tile over it`() {
+        fun tile(x: Int, z: Int) = (x to z) to BlueMapPicture.Tile(x, z, 500, IntArray(0), ShortArray(0), ByteArray(0))
+        val patch = WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024), hashMapOf(tile(0, 0), tile(0, -1)))
+        assertTrue(patch.coversChunk(0, 0))
+        assertTrue(patch.coversChunk(3, -1), "north, in the other tile")
+        assertFalse(patch.coversChunk(-1, 0), "no tile west")
+        assertFalse(patch.coversChunk(31, 0), "blocks 496 to 511, over two tiles")
+        assertFalse(WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024)).coversChunk(0, 0))
+    }
 }

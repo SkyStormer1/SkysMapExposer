@@ -74,9 +74,17 @@ class WorldMapLivePatch(
     val fillEmpty: BitSet,
     val replace: BitSet,
     val hashes: IntArray,
+    /** BlueMap's tiles over and around the chunks, by position: what JourneyMap shades their edges by. */
+    val ground: MutableMap<Pair<Int, Int>, BlueMapPicture.Tile> = HashMap(),
 ) {
     /** [picture] as JourneyMap paints it, once painted; pixels it left out are see-through. */
     @Volatile var painted: IntArray? = null
+
+    /** Whether [ground] has every tile over chunk ([chunkX], [chunkZ]) of the world, so that what is missing there BlueMap has not drawn. */
+    fun coversChunk(chunkX: Int, chunkZ: Int): Boolean {
+        val size = ground.values.firstOrNull()?.size ?: return false
+        return BlueMapPicture.tilesOver(chunkX * 16, chunkZ * 16, chunkX * 16 + 15, chunkZ * 16 + 15, size).all { it in ground }
+    }
 
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
     fun recordOutcome(synced: BitSet, external: BitSet) {
@@ -98,6 +106,7 @@ class WorldMapLivePatch(
     /** Coalesces [other] (for the same region) into this patch without losing replace flags or pixels. */
     fun mergeFrom(other: WorldMapLivePatch) {
         if (other.picture.guess != null) picture.guess = other.picture.guess
+        ground += other.ground
         for (i in 0 until CHUNKS_PER_REGION) {
             val isReplace = other.replace.get(i)
             val isFill = other.fillEmpty.get(i)

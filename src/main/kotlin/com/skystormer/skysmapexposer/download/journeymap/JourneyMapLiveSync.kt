@@ -182,7 +182,7 @@ internal object JourneyMapLiveSync {
         writing.incrementAndGet()
         writer.execute {
             try {
-                patch.painted = JourneyMapEdits.paintFlat(patch.dimension, patch.picture, registries)
+                patch.painted = JourneyMapEdits.paintLive(patch, registries)
             } catch (e: Exception) {
                 Log.warn("Worldmap live sync: could not have JourneyMap paint region {}, {}: {}", patch.regionX, patch.regionZ, e.toString())
             }

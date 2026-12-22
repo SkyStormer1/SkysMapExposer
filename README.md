@@ -367,7 +367,7 @@ map and in the action bar.
 lighting, and details such as water depth where the map format can show them. The 3D tiles use more
 bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
 be read, the download uses Standard and says so when it finishes. **Detailed water** reads the 3D tiles
-for water alone (its depth, the sea floor, seagrass and kelp) and leaves land to Standard. The quality only changes what is
+for water alone (its depth and the sea floor, and on Xaero's map seagrass and kelp) and leaves land to Standard. The quality only changes what is
 written into your map: BlueMap's terrain shown under unexplored areas always uses its flat pictures.
 
 **Look on JourneyMap**, under it, is for downloads into JourneyMap, which keeps finished pictures.

@@ -167,4 +167,20 @@ class NaturalLookTest {
         assertEquals(jungle, edits.nearestBiome(region, -1, 50), "beside a partial area")
         assertEquals(null, edits.nearestBiome(region, -300, 300))
     }
+
+    @Test
+    fun `a download that leaves a chunk as it was still draws it again for a new or removed lamp beside it`(@TempDir folder: Path) {
+        fun stamps() = listOf(33, 34, 45).map { JourneyMapLights.read(folder, 0, 0)!!.stamp(it) }
+        val dark = ByteArray(REGION * REGION)
+        val lamp = ByteArray(REGION * REGION).also { it[(16 + 8) * REGION + 32 + 8] = 14 } // In chunk 34.
+        val again = mapOf(33 to false, 34 to true, 45 to false) // Only the lamp's own chunk changed.
+        JourneyMapLights.put(folder, 0, 0, again.mapValues { true }, dark)
+        assertEquals(listOf(1, 1, 1), stamps())
+        JourneyMapLights.put(folder, 0, 0, again, lamp)
+        assertEquals(listOf(2, 2, 1), stamps(), "the chunk beside the lamp, once; not the far one")
+        JourneyMapLights.put(folder, 0, 0, again, dark)
+        assertEquals(listOf(3, 3, 1), stamps(), "and when it is gone")
+        JourneyMapLights.put(folder, 0, 0, again.mapValues { false }, dark)
+        assertEquals(listOf(3, 3, 1), stamps(), "nothing changed")
+    }
 }

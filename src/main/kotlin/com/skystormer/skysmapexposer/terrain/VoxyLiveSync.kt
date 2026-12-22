@@ -1139,13 +1139,16 @@ object VoxyLiveSync {
                 val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
                 val replace = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
                 val hashes = IntArray(WorldMapLivePatch.CHUNKS_PER_REGION)
+                val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
                 for ((pos, mode, hash24) in items) {
                     val minX = pos.minBlockX - 1
                     val maxX = pos.maxBlockX
                     val minZ = pos.minBlockZ - 1
                     val maxZ = pos.maxBlockZ
-                    for ((ntx, ntz) in BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, tileSize)) {
+                    // The chunks north and west of it too: JourneyMap shades its edge by them.
+                    for ((ntx, ntz) in BlueMapPicture.tilesOver(minX - 15, minZ - 15, maxX, maxZ, tileSize)) {
                         val tile = snapshot(ntx, ntz)?.tile ?: continue
+                        ground[ntx to ntz] = tile
                         picture.fill(tile, minX, minZ, maxX, maxZ)
                         if (minX < picture.originX || minZ < picture.originZ) picture.fillRim(tile)
                     }
@@ -1163,7 +1166,7 @@ object VoxyLiveSync {
                     }
                 }
                 if (MapMods.adapter?.enqueueLiveSync(
-                    WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes),
+                    WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes, ground),
                 ) == true) anyApplied = true
             }
         }

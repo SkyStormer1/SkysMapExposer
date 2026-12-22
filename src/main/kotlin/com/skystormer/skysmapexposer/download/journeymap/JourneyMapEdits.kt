@@ -23,6 +23,7 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.UnreadableRegion
@@ -235,11 +236,29 @@ internal object JourneyMapEdits {
         }
     }
 
-    /** BlueMap's flat [picture] of [dimension] painted by JourneyMap, for live sync; null where it cannot. Off the client thread. */
-    fun paintFlat(dimension: String, picture: BlueMapPicture.RegionPicture, registries: net.minecraft.core.RegistryAccess): IntArray? {
-        val painter = JourneyMapPainter.of(dimension) ?: return null
-        val columns = downloadColumns(picture, null, BlockGuesser(registries, dimension, JourneyMapShared::baseColour))
-        return painter.paint(columns) { _, _ -> null }?.also { landOnly(it, columns) }
+    /** The chunks of [patch] as JourneyMap paints them, for live sync; null where it cannot. Off the client thread. */
+    fun paintLive(patch: WorldMapLivePatch, registries: net.minecraft.core.RegistryAccess): IntArray? {
+        val painter = JourneyMapPainter.of(patch.dimension) ?: return null
+        val guesser = BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour)
+        val columns = downloadColumns(patch.picture, null, guesser)
+        // The picture has a strip of the chunks beside them too. JourneyMap takes the rest of such a chunk
+        // for a hole, and draws a line along it: they come from the ground around, with only the holes
+        // BlueMap has, or, where a tile of theirs could not be had, not at all.
+        for (i in columns.chunks.indices) if (!patch.replace.get(i) && !patch.fillEmpty.get(i)) columns.chunks[i] = null
+        val around = NaturalLook.Around(patch.regionX, patch.regionZ).also { patch.ground.values.forEach(it::fill) }
+        return painter.paint(columns) { cx, cz ->
+            if (besideAny(columns, cx, cz) && patch.coversChunk(cx, cz)) flatChunk(around, cx, cz, guesser, columns, live = true, guess = patch.picture.guess) else null
+        }?.also { landOnly(it, columns) }
+    }
+
+    /** Whether chunk ([chunkX], [chunkZ]) of the world touches one that [region] has. */
+    internal fun besideAny(region: SharedTerrain.Region, chunkX: Int, chunkZ: Int): Boolean {
+        val x = chunkX - region.regionX * CHUNKS
+        val z = chunkZ - region.regionZ * CHUNKS
+        for (nz in maxOf(0, z - 1)..minOf(CHUNKS - 1, z + 1)) for (nx in maxOf(0, x - 1)..minOf(CHUNKS - 1, x + 1)) {
+            if (region.chunks[nz * CHUNKS + nx] != null) return true
+        }
+        return false
     }
 
     /** Takes the water out of a [painted] region: JourneyMap draws it one flat blue, where BlueMap's flat tiles and 3D ones show depth. */
@@ -313,10 +332,7 @@ internal object JourneyMapEdits {
             // The guessed biome: JourneyMap's day pictures keep none of their own.
             guesser.decide(picture, detail, px, pz, null, pixel)
             // JourneyMap looks through a carpet, a lantern or glass to what is under it: the block BlueMap's flat colour looks like.
-            if (pixel.bed == null && !pixel.state.isSolidRender) pixel.bed =
-                // Under water that colour is the water's.
-                if (pixel.water) net.minecraft.world.level.block.Blocks.GRAVEL.defaultBlockState()
-                else guesser.pick(picture.colour[pz * BlueMapPicture.REGION + px], pixel.biome)
+            support(pixel, picture.colour[pz * BlueMapPicture.REGION + px], guesser)
             val index = (pz shr 4) * 32 + (px shr 4)
             val chunk = region.chunks[index] ?: SharedTerrain.SharedChunk().also { region.chunks[index] = it }
             val c = (px and 15) * 16 + (pz and 15)
@@ -352,8 +368,25 @@ internal object JourneyMapEdits {
         }
     }
 
-    /** Chunk ([chunkX], [chunkZ]) by BlueMap's flat ground [around] a region alone, for the slopes at the edge of [region]; its biomes are the nearest ones there, which JourneyMap blends across the edge. */
-    private fun flatChunk(around: NaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region): SharedTerrain.SharedChunk? {
+    /** Gives a block that can be seen through ([pixel]) one under it, of BlueMap's [colour] there. */
+    private fun support(pixel: BlockGuesser.Pixel, colour: Int, guesser: BlockGuesser) {
+        if (pixel.bed == null && !pixel.state.isSolidRender) pixel.bed =
+            // Under water that colour is the water's.
+            if (pixel.water) net.minecraft.world.level.block.Blocks.GRAVEL.defaultBlockState()
+            else guesser.pick(colour, pixel.biome)
+    }
+
+    /**
+     * Chunk ([chunkX], [chunkZ]) by BlueMap's flat ground [around] a region alone, for the slopes at the
+     * edge of [region]; its biomes are [guess]'s inside the region, else the nearest ones there, which
+     * JourneyMap blends across the edge. Null where there is none. For [live] sync it is as the chunk's
+     * own download would have it, being one of the region's as often as not.
+     */
+    private fun flatChunk(
+        around: NaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region,
+        live: Boolean = false, guess: com.skystormer.skysmapexposer.biomes.BiomeGuide.Guess? = null,
+    ): SharedTerrain.SharedChunk? {
+        val inside = Math.floorDiv(chunkX, CHUNKS) == region.regionX && Math.floorDiv(chunkZ, CHUNKS) == region.regionZ
         val chunk = SharedTerrain.SharedChunk()
         val pixel = BlockGuesser.Pixel()
         var any = false
@@ -362,13 +395,15 @@ internal object JourneyMapEdits {
             if (colour == 0) continue
             any = true
             val height = around.heightAt(chunkX * 16 + x, chunkZ * 16 + z)
-            guesser.decide(colour, height, null, pixel)
+            val biome = if (inside) guess?.at(x + (chunkX and 31) * 16, z + (chunkZ and 31) * 16)?.let(guesser::biomeKey) else null
+            guesser.decide(colour, height, biome, pixel)
             pixel.height = height
             pixel.light = 0
             pixel.bed = null
             pixel.bedBelow = 1
+            if (live) support(pixel, colour, guesser)
             put(chunk, x * 16 + z, pixel)
-            nearestBiome(region, chunkX * 16 + x, chunkZ * 16 + z)?.let { chunk.biome[x * 16 + z] = it }
+            if (biome == null) nearestBiome(region, chunkX * 16 + x, chunkZ * 16 + z)?.let { chunk.biome[x * 16 + z] = it }
         }
         return chunk.takeIf { any }
     }

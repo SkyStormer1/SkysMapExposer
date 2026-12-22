@@ -56,6 +56,8 @@ internal object JourneyMapLights {
         val region = had ?: Region()
         val redrawn = LinkedHashSet<Pair<Int, Int>>()
         val relit = ArrayList<Int>()
+        // Drawn again already for their own sake; one left as it was may still have a new lamp beside it.
+        val done = HashSet<Int>()
         for ((chunk, changed) in chunks) {
             val sameLight = rows(chunk).all { row -> (row until row + 16).all { region.light[it] == (light?.get(it) ?: 0) } }
             if (!sameLight) {
@@ -69,6 +71,7 @@ internal object JourneyMapLights {
                 if (!changed && sameLight && region.stamp(chunk) != 0) continue
                 region.restamp(chunk)
             }
+            done += chunk
             redrawn += rx to rz
         }
         if (redrawn.isEmpty() && relit.isEmpty()) return emptySet()
@@ -82,7 +85,7 @@ internal object JourneyMapLights {
         for ((at, reached) in near) {
             val here = at == rx to rz
             val other = (if (here) region else read(folder, at.first, at.second)) ?: continue
-            val again = reached.filter { other.stamp(it) != 0 && !(here && it in chunks) }
+            val again = reached.filter { other.stamp(it) != 0 && !(here && it in done) }
             if (again.isEmpty()) continue
             again.forEach(other::restamp)
             redrawn += at
