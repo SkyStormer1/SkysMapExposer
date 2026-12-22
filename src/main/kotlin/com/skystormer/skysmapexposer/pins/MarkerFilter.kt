@@ -137,6 +137,7 @@ object MarkerFilter {
     fun forget() {
         clear()
         waypoints.clear()
+        markers.clear()
         items.clear()
         matched.clear()
         verdicts.clear()
@@ -161,10 +162,12 @@ object MarkerFilter {
         Item(point.label, point.set, point.blockX, point.blockY, point.blockZ, kindOf(point), dyeOf(point), dimension, point)
 
     private class Waypoints(val readAt: Long, val items: List<Item>, val spots: Set<Long>)
+    private class Marked(val points: List<Markers.Point>, val items: List<Item>)
     private class Items(val points: List<Markers.Point>?, val waypoints: Waypoints, val all: List<Item>)
     private class Matched(val from: Items, val stamp: Stamp?, val near: Pair<Int, Int>?, val items: List<Item>)
 
     private val waypoints = HashMap<String, Waypoints>()
+    private val markers = HashMap<String, Marked>()
     private val items = HashMap<String, Items>()
     private val matched = HashMap<String, Matched>()
 
@@ -176,6 +179,12 @@ object MarkerFilter {
         return Waypoints(now, read, read.mapTo(HashSet()) { spot(it.x, it.z) }).also { waypoints[dimension] = it }
     }
 
+    /** [points] of [dimension] as items, made once for each list BlueMap gives: your waypoints are read far more often. */
+    internal fun markersOf(points: List<Markers.Point>, dimension: String): List<Item> {
+        markers[dimension]?.let { if (it.points === points) return it.items }
+        return points.map { itemOf(it, dimension) }.also { markers[dimension] = Marked(points, it) }
+    }
+
     /** Every marker shown and waypoint of yours in [dimension], filter or not. */
     fun all(dimension: String): List<Item> = itemsIn(dimension).all
 
@@ -183,7 +192,7 @@ object MarkerFilter {
         val points = MapPins.snapshot(dimension)?.points
         val waypoints = waypointsIn(dimension)
         items[dimension]?.let { if (it.points === points && it.waypoints === waypoints) return it }
-        return Items(points, waypoints, points.orEmpty().map { itemOf(it, dimension) } + waypoints.items).also { items[dimension] = it }
+        return Items(points, waypoints, points?.let { markersOf(it, dimension) }.orEmpty() + waypoints.items).also { items[dimension] = it }
     }
 
     /** What the filter lets in of [dimension], nearest first, by name where you have no distance. */

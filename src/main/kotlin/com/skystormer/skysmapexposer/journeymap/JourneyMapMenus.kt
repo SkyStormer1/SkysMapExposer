@@ -316,7 +316,8 @@ internal object JourneyMapMenus {
     fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean {
         val map = fullscreen
         if (map != null && from != null && from === map.screen) {
-            Ui.open(from)
+            // Not when it is up already: opened again, it would be laid out anew and its panels' lists go back to the top.
+            if (Minecraft.getInstance().gui.screen() !== from) Ui.open(from)
             showIfOther(map, dimension)
             moveTo(map, x, z)
             return true

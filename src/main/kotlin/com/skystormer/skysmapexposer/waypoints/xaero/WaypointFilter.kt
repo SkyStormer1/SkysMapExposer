@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.pins.MarkerFilter.Kind
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
 import xaero.common.minimap.waypoints.Waypoint
+import xaero.hud.minimap.BuiltInHudModules
 import xaero.hud.minimap.waypoint.WaypointPurpose
 import java.util.IdentityHashMap
 
@@ -22,7 +23,7 @@ object WaypointFilter {
     fun of(dimension: String): List<MarkerFilter.Item> {
         val world = Waypoints.worldFor(levelKey(dimension)) ?: return emptyList()
         return world.iterableWaypointSets.flatMap { set ->
-            set.waypoints.filter { !it.isThirdParty && !it.isDestination }.map { itemOf(it, WaypointShare.setName(set.name), dimension) }
+            set.waypoints.filter { !it.isThirdParty }.map { itemOf(it, WaypointShare.setName(set.name), dimension) }
         }
     }
 
@@ -36,10 +37,10 @@ object WaypointFilter {
         MarkerFilter.ofWaypoint(waypoint.waypointColor.ordinal), dimension,
     )
 
-    /** For `WorldMapWaypointsMixin`: whether the world map leaves out [waypoint], one of its own that stands for one of the minimap's. */
+    /** For `WorldMapWaypointsMixin`: whether the world map leaves out [waypoint], one of its own that stands for one of the minimap's. The one you set as your destination stays. */
     @JvmStatic
     fun hidesOnMap(waypoint: xaero.map.mods.gui.Waypoint): Boolean = MarkerFilter.hidesWaypoint(waypoint, minimap = false) { shown ->
-        (shown.original as? Waypoint)?.takeIf { !it.isThirdParty }?.let { item(it) }
+        (shown.original as? Waypoint)?.takeIf { !it.isThirdParty && !it.isDestination }?.let(::item)
     }
 
     /** For `MinimapWaypointsMixin`: whether the minimap leaves out [waypoint]. Its beam in the world stays. */
@@ -52,16 +53,20 @@ object WaypointFilter {
     private var items: Map<Waypoint, MarkerFilter.Item> = emptyMap()
     private var readAt = 0L
 
-    /** [waypoint] as the filter sees it, with its set and dimension; null for one in none of the dimension's sets. */
+    /** [waypoint] as the filter sees it, with its set and dimension; null for one in none of the sets looked in. */
     private fun item(waypoint: Waypoint): MarkerFilter.Item? {
         val now = System.currentTimeMillis()
         if (now - readAt !in 0 until READ_AGAIN_MS) {
             readAt = now
             val read = IdentityHashMap<Waypoint, MarkerFilter.Item>()
-            val dimension = MarkerElements.worldMapDimension()
-            val world = dimension?.let { Waypoints.worldFor(levelKey(it)) }
-            if (dimension != null && world != null) for (set in world.iterableWaypointSets) for (one in set.waypoints) {
-                read[one] = itemOf(one, WaypointShare.setName(set.name), dimension)
+            // Those of the dimension the map shows, and the minimap's own, which the map shows instead
+            // with Xaero's "only display current map waypoints" off.
+            val current = BuiltInHudModules.MINIMAP.currentSession?.worldManager?.currentWorld?.dimId?.identifier()?.toString()
+            for (dimension in listOfNotNull(MarkerElements.worldMapDimension(), current).distinct()) {
+                val world = Waypoints.worldFor(levelKey(dimension)) ?: continue
+                for (set in world.iterableWaypointSets) for (one in set.waypoints) {
+                    read[one] = itemOf(one, WaypointShare.setName(set.name), dimension)
+                }
             }
             items = read
         }

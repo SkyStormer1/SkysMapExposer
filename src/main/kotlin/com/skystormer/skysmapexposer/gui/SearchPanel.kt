@@ -100,7 +100,8 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
         super.isMouseOver(mouseX, mouseY) && !(search.widgetVisible && search.isMouseOver(mouseX, mouseY))
 
     override fun afterLayout() {
-        offset = offset.coerceIn(0, maxOf(0, itemCount() - shownRows))
+        // Folded, it shows no list and need not count one: the place in it is kept for when it opens.
+        if (open) offset = offset.coerceIn(0, maxOf(0, itemCount() - shownRows))
         search.widgetVisible = open
         if (!open && search.isFocused) search.isFocused = false
         // Where the box is on screen, for the mouse: its row up to whatever is beside it. It is drawn by the panel.

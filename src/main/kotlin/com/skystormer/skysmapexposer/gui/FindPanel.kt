@@ -55,7 +55,8 @@ class FindPanel(screen: Screen) : SearchPanel(
 
     override val searchRow = 1
     override val listTop = ROW * 5 + 1
-    override fun itemCount() = if (showSets) sets().size else found().size
+    /** None while folded: it is asked for every frame, and finding what matches is work. */
+    override fun itemCount() = if (!open) 0 else if (showSets) sets().size else found().size
 
     // ---- the rows of buttons ----
 

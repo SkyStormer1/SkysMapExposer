@@ -127,6 +127,8 @@ object MapExposerClient : ClientModInitializer {
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
+                // A proxy can send you on to another server without a leave. A change of dimension never comes here.
+                MarkerFilter.forget()
                 PlayerBeacon.reset()
             }
         }

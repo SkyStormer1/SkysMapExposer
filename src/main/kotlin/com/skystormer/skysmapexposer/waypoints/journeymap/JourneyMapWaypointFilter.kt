@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.waypoints.journeymap
 
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
@@ -40,11 +41,12 @@ object JourneyMapWaypointFilter {
     /**
      * For `MapStateMixin`: [waypoints] without those the filter leaves out, on the full-screen map
      * (of the dimension it shows) or the [minimap] (yours). Called where JourneyMap already gives
-     * waypoints at that dimension's scale.
+     * waypoints at that dimension's scale. With Xaero's World Map installed too, the filter is on
+     * Xaero's maps alone ([MapMods.adapter]), and JourneyMap keeps all of its waypoints.
      */
     @JvmStatic
     fun shown(waypoints: Collection<ClientWaypointImpl>, minimap: Boolean): Collection<ClientWaypointImpl> {
-        if (!MarkerFilter.active) return waypoints
+        if (!MarkerFilter.active || MapMods.adapter !== JourneyMapAdapter) return waypoints
         val api = JourneyMapAdapter.api ?: return waypoints
         val here = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf)
         val dimension = (if (minimap) here else JourneyMapDimension.shown()?.identifier()?.toString()) ?: return waypoints

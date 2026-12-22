@@ -10,7 +10,9 @@ import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -104,6 +106,33 @@ class MarkerFilterTest {
         assertEquals(8.0, MarkerFilter.scaleBetween(Config.NETHER, Config.OVERWORLD))
         assertEquals(0.125, MarkerFilter.scaleBetween(Config.OVERWORLD, Config.NETHER))
         assertNull(MarkerFilter.scaleBetween(Config.OVERWORLD, Config.END))
+    }
+
+    @Test
+    fun `markers are only looked at again when BlueMap gives new ones`() {
+        val points = listOf(point("assets/red.png", "Red base"), point("assets/shop.png", "Shop"))
+        try {
+            val first = MarkerFilter.markersOf(points, Config.OVERWORLD)
+            assertEquals(listOf("Red base", "Shop"), first.map { it.name })
+            assertSame(first, MarkerFilter.markersOf(points, Config.OVERWORLD))
+            assertEquals(Config.NETHER, MarkerFilter.markersOf(points, Config.NETHER).first().dimension, "each dimension its own")
+            assertSame(first, MarkerFilter.markersOf(points, Config.OVERWORLD), "another dimension does not undo it")
+            assertEquals(listOf("Shop"), MarkerFilter.markersOf(points.drop(1), Config.OVERWORLD).map { it.name })
+        } finally {
+            MarkerFilter.forget()
+        }
+    }
+
+    @Test
+    fun `leaving takes the filter off and lets go of the markers`() {
+        val points = listOf(point("assets/red.png"))
+        val before = MarkerFilter.markersOf(points, Config.OVERWORLD)
+        MarkerFilter.rules = Rules("red")
+        assertTrue(MarkerFilter.active)
+        MarkerFilter.forget()
+        assertFalse(MarkerFilter.active)
+        assertNotSame(before, MarkerFilter.markersOf(points, Config.OVERWORLD))
+        MarkerFilter.forget()
     }
 
     @Test
