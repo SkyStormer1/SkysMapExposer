@@ -141,7 +141,9 @@ internal object JourneyMapEdits {
         // the client thread, as the day folder is.
         val cacheFolder = if (job.cache != null) JourneyMapFiles.chunkCacheFolder(dimension) else null
         val quality = Config.downloadQuality
-        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality) }
+        val natural = Config.detailedLook == Config.DetailedLook.NATURAL
+        val lights = JourneyMapLights.folder(session.folder, dimension)
+        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, natural, lights) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.download.downloading_with_note", "")
@@ -155,14 +157,14 @@ internal object JourneyMapEdits {
      */
     private fun findDownload(
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
-        cacheFolder: Path?, quality: Config.DownloadQuality,
+        cacheFolder: Path?, quality: Config.DownloadQuality, natural: Boolean, lights: Path,
     ) {
         val session = Session.current
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
         job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
-        val detailed = job.detailed(blueMap, mapId, quality)
+        val detailed = job.detailed(blueMap, mapId, quality)?.also { it.natural = natural }
         // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
@@ -200,13 +202,25 @@ internal object JourneyMapEdits {
             fun wholeAt(chunk: Int) {
                 if (region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) == 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
             }
-            val noteWhole: () -> Unit = { session?.let { DownloadedGround.note(it, job.dimensionId, whole) } }
+            // The chunks written, whose lamps the night map draws in the Natural look ([JourneyMapLights]).
+            val lit = HashMap<Int, Boolean>()
+            val light = if (detail?.natural == null) null
+            else ByteArray(picture.size) { i -> if (detail.hasColumn(i)) detail.columns.light[i] else region.light[i] }
+            val noteWhole: () -> Unit = {
+                session?.let { DownloadedGround.note(it, job.dimensionId, whole) }
+                JourneyMapLights.note(lights, rx, rz, lit, light) { x, z -> JourneyMapOtherMaps.changed(job.dimensionId, x, z) }
+            }
             queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
                 whole.clear()
-                if (!unexploredOnly) for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
+                lit.clear()
+                if (!unexploredOnly) {
+                    for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
+                    chunksOf(picture).forEach { lit[it] = false }
+                }
                 // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
                 val guessed = ArrayList<Pair<Int, Int>>()
                 merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh ->
+                    lit[chunk] = true
                     if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh && unexploredOnly) wholeAt(chunk)
                 }
@@ -351,10 +365,20 @@ internal object JourneyMapEdits {
                 continue
             }
             val old = oldChunks(job, age, rx, rz)
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ ->
+            // A friend's map is not in the Natural look: the lamps of a download there go ([JourneyMapLights]).
+            val unlit = HashMap<Int, Boolean>()
+            val dropLights: () -> Unit = {
+                session?.let { JourneyMapLights.note(JourneyMapLights.folder(it.folder, file.dimensionId), rx, rz, unlit, null) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) } }
+            }
+            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = dropLights) { pixels, _ ->
+                    unlit.clear()
+                    if (!unexploredOnly) chunksOf(picture).forEach { unlit[it] = false }
                     // The chunks written: their biomes are the file's real ones now, not a download's guesses.
                     val written = ArrayList<Pair<Int, Int>>()
-                    merge(pixels, picture, unexploredOnly, old) { chunk, _ -> written += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
+                    merge(pixels, picture, unexploredOnly, old) { chunk, _ ->
+                        unlit[chunk] = true
+                        written += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
+                    }
                         .also {
                             session?.let {
                                 DownloadedGuesses.clear(it, file.dimensionId, written)
@@ -411,6 +435,9 @@ internal object JourneyMapEdits {
         updated.and(had)
         return ChunkCount(new = changed.cardinality() - updated.cardinality(), updated = updated.cardinality())
     }
+
+    /** The chunks [picture] has anything in. */
+    private fun chunksOf(picture: IntArray): Set<Int> = HashSet<Int>().also { for (i in picture.indices) if (picture[i] ushr 24 != 0) it += chunkOf(i) }
 
     /** The chunk (index `z * 32 + x`) of pixel [i] of a region's picture. */
     private fun chunkOf(i: Int) = (i / JourneyMapFiles.REGION shr 4) * CHUNKS + (i % JourneyMapFiles.REGION shr 4)

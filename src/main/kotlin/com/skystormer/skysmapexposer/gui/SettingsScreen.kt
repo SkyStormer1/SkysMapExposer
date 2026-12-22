@@ -625,6 +625,10 @@ object SettingsScreen {
                 selector("skysmapexposer.settings.download_quality", "skysmapexposer.settings.download_quality_tip", "downloadQuality",
                     Config.DownloadQuality.entries.toTypedArray()) { Component.literal(it.label) },
             )
+            tab.addEntry(
+                selector("skysmapexposer.settings.detailed_look", "skysmapexposer.settings.detailed_look_tip", "detailedLook",
+                    Config.DetailedLook.entries.toTypedArray()) { Component.literal(it.label) },
+            )
             // Filling Bobby, Voxy and Distant Horizons from BlueMap's 3D map ([TerrainFill]): which of them are
             // installed and switched on, how far, and a start/stop button, with how it is going underneath.
             val installed = FillTarget.installed()

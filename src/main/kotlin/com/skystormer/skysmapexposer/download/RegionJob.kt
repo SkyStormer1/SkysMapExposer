@@ -23,6 +23,7 @@ import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
+import com.skystormer.skysmapexposer.terrain.NaturalLook
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.nio.file.Path
@@ -522,6 +523,14 @@ open class RegionJob<T>(
                     .onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
             val detail = detailed?.region(picture, gaps)
+            if (detail != null && detailed.natural) {
+                val around = NaturalLook.Around(rx, rz)
+                for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) {
+                    if (cancelled) break
+                    source.tile(tx, tz)?.tile?.let(around::fill)
+                }
+                if (!cancelled) detail.natural = NaturalLook.day(picture, detail.columns, around)
+            }
             if (cancelled || !each(picture, detail)) break
         }
         if (!cancelled) downloadQualityNote = detailed?.note().orEmpty()

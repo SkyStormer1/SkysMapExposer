@@ -182,13 +182,18 @@ internal object JourneyMapCacheWrites {
             val empty = SharedTerrain.SharedChunk()
             for ((region, chunks) in byRegion) {
                 val kinds = target.kinds(region.first, region.second)
+                val gone = HashMap<Int, Boolean>()
                 for ((cx, cz) in chunks) {
                     val index = (cz - region.second * 32) * 32 + (cx - region.first * 32)
                     if (kinds[index] != Kind.ADDED) continue
                     target.put(target.build(cx, cz, empty, { false }, WITHDRAWN, evenIfEmpty = true) ?: continue)
                     taken++
+                    gone[index] = true
                 }
                 JourneyMapOtherMaps.changed(dimension, region.first, region.second)
+                JourneyMapEdits.serverFolder()?.let {
+                    JourneyMapLights.note(JourneyMapLights.folder(it, dimension), region.first, region.second, gone, null) { x, z -> JourneyMapOtherMaps.changed(dimension, x, z) }
+                }
             }
             if (left.isEmpty()) Files.deleteIfExists(ledger)
             else Files.writeString(ledger, left.flatMap { it.value }.joinToString("") { (cx, cz) -> "$cx $cz\n" })

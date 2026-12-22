@@ -45,6 +45,7 @@ class ConfigFileTest {
           "matchWaypointsToDimension": false,
           "guessBiomes": false,
           "downloadQuality": "DETAILED",
+          "detailedLook": "ORIGINAL",
           "otherDimensionCoords": false,
           "otherDimensionArrow": false,
           "barOpen": false,

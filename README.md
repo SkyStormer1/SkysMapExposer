@@ -369,6 +369,12 @@ bandwidth and take longer to read, especially for a whole map. Where they are un
 be read, the download uses Standard and says so when it finishes. The quality only changes what is
 written into your map: BlueMap's terrain shown under unexplored areas always uses its flat pictures.
 
+**Detailed look on JourneyMap**, under it, is for Detailed downloads into JourneyMap, which keeps
+finished pictures. **Natural** (the default) starts from Standard's shading and adds the shadows of
+trees, cliffs and roofs, the shape of the sea floor, and warm lamplight on the night map. **Original**
+is how Detailed looked before. Download an area again to change its look. Chunks you explore yourself
+are drawn by JourneyMap, in its own look. Xaero's map draws its own shading, so this does not change it.
+
 **What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws
 closest to BlueMap's colour, BlueMap's height, and water as deep as BlueMap's colour suggests. The

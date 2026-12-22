@@ -1,0 +1,134 @@
+package com.skystormer.skysmapexposer
+
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
+import com.skystormer.skysmapexposer.terrain.HiresSurface
+import com.skystormer.skysmapexposer.terrain.NaturalLook
+import com.skystormer.skysmapexposer.terrain.NaturalLook.Glow
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** The Natural look of Detailed downloads on JourneyMap, by day and by lamplight. */
+class NaturalLookTest {
+
+    private val grey = 0xFF808080.toInt()
+    private fun bright(colour: Int) = (colour ushr 16 and 255) + (colour ushr 8 and 255) + (colour and 255)
+
+    /** Flat ground at 64 over 1024 blocks from ([originX], 0) less [size], with what [height] and [colour] change. */
+    private fun tile(tx: Int, tz: Int, size: Int = 500, colour: (Int, Int) -> Int = { _, _ -> grey }, height: (Int, Int) -> Int) = BlueMapPicture.Tile(
+        tx, tz, size, IntArray(size * size) { colour(tx * size + it % size, tz * size + it / size) },
+        ShortArray(size * size) { height(tx * size + it % size, tz * size + it / size).toShort() }, ByteArray(size * size),
+    )
+
+    private fun day(rx: Int, columns: HiresSurface.Columns = HiresSurface.Columns(REGION * REGION), colour: (Int, Int) -> Int = { _, _ -> grey }, height: (Int, Int) -> Int): Pair<IntArray, BlueMapPicture.RegionPicture> {
+        val tiles = (-1..2).flatMap { x -> (-1..1).map { z -> tile(x, z, colour = colour, height = height) } }
+        val flat = BlueMapPicture.region(rx, 0, 500, null, null, null, null) { x, z -> tiles.firstOrNull { it.tileX == x && it.tileZ == z } }
+        val around = NaturalLook.Around(rx, 0).also { tiles.forEach(it::fill) }
+        return NaturalLook.day(flat, columns, around) to flat
+    }
+
+    @Test
+    fun `level ground is exactly Standard's, and a wall darkens the ground south-east of it only`() {
+        val (level, flat) = day(0) { _, _ -> 64 }
+        assertEquals(flat.shaded(100, 100), level[100 * REGION + 100])
+        val (walled, flatWalled) = day(0) { x, z -> if (x in 90..100 && z in 90..100) 76 else 64 }
+        val southEast = 104 * REGION + 104
+        assertTrue(bright(walled[southEast]) < bright(flatWalled.shaded(104, 104)) * 0.8)
+        assertEquals(flatWalled.shaded(60, 60), walled[60 * REGION + 60], "far from it nothing changes")
+    }
+
+    @Test
+    fun `shadows cross from one region into the next without a seam`() {
+        // A long wall along the north-west diagonal's way, just west of the border at x = 512.
+        val height = { x: Int, _: Int -> if (x in 500..510) 80 else 64 }
+        val (right, flat) = day(1, height = height)
+        val row = 200 * REGION
+        assertTrue(bright(right[row + 2]) < bright(flat.shaded(2, 200)) * 0.8, "the wall is in the other region")
+        assertEquals(flat.shaded(100, 200), right[row + 100])
+    }
+
+    @Test
+    fun `ground BlueMap lacks stays empty and throws no shadow`() {
+        val (picture, flat) = day(0, colour = { x, _ -> if (x < 50) 0 else grey }) { x, _ -> if (x < 50) 200 else 64 }
+        assertEquals(0, picture[100 * REGION + 20])
+        assertEquals(flat.shaded(55, 100), picture[100 * REGION + 55])
+    }
+
+    @Test
+    fun `shallow water shows more of its bed than deep, and water of unknown depth is drawn`() {
+        val columns = HiresSurface.Columns(REGION * REGION)
+        for (i in columns.colour.indices) {
+            val x = i % REGION
+            columns.colour[i] = grey
+            columns.height[i] = 62
+            columns.waterColour[i] = 0xB42C58A0.toInt()
+            columns.tint[i] = 0x3F76E4
+            columns.groundColour[i] = 0xFFDBCFA3.toInt()
+            columns.depth[i] = when { x < 100 -> 2; x < 200 -> 30; else -> -1 }
+        }
+        val (picture) = day(0, columns) { _, _ -> 62 }
+        val row = 100 * REGION
+        assertTrue(bright(picture[row + 50]) > bright(picture[row + 150]))
+        assertEquals(255, picture[row + 300] ushr 24)
+        assertTrue((picture[row + 300] and 255) > (picture[row + 300] ushr 16 and 255), "still blue")
+    }
+
+    @Test
+    fun `a lamp is warm close by, moonlight is blue, and a lava lake keeps its colour`() {
+        val light = ByteArray(Glow.SIZE * Glow.SIZE)
+        fun put(x: Int, z: Int, level: Int) { light[(z + Glow.REACH) * Glow.SIZE + x + Glow.REACH] = level.toByte() }
+        for (z in -14..14) for (x in -14..14) put(100 + x, 100 + z, (15 - Math.abs(x) - Math.abs(z)).coerceAtLeast(0))
+        for (z in 300..400) for (x in 300..400) put(x, z, 15)
+        val glow = Glow(light)
+        val near = glow.night(grey, 101, 100)
+        val dark = glow.night(grey, 200, 200)
+        assertTrue((near ushr 16 and 255) > (near and 255) * 1.3)
+        assertTrue((dark and 255) > (dark ushr 16 and 255))
+        assertTrue(bright(near) > bright(dark) * 2)
+        val lava = glow.night(0xFFCF5B14.toInt(), 350, 350)
+        assertTrue((lava ushr 8 and 255) < 200 && (lava and 255) < 100, "not washed out")
+    }
+
+    @Test
+    fun `lights are kept by chunk, restamped by each change and dropped by another look`(@TempDir folder: Path) {
+        val light = ByteArray(REGION * REGION) { 9 }
+        fun put(rx: Int, chunks: Map<Int, Boolean>, light: ByteArray?) = JourneyMapLights.put(folder, rx, 0, chunks, light)
+        fun stamp(rx: Int, chunk: Int) = JourneyMapLights.read(folder, rx, 0)!!.stamp(chunk)
+        val here = setOf(-1 to 0)
+        assertEquals(emptySet<Any>(), put(-1, mapOf(33 to true), null), "nothing to drop")
+        assertEquals(here, put(-1, mapOf(33 to false, 34 to true), light), "a chunk whose picture stayed the same gets its lamps too")
+        assertEquals(listOf(0, 1, 1), listOf(32, 33, 34).map { stamp(-1, it) })
+        assertEquals(9, JourneyMapLights.read(folder, -1, 0)!!.light[16 * REGION + 16].toInt())
+        assertEquals(0, JourneyMapLights.read(folder, -1, 0)!!.light[0].toInt())
+        assertEquals(emptySet<Any>(), put(-1, mapOf(33 to false, 34 to false), light), "the same again draws nothing again")
+        assertEquals(here, put(-1, mapOf(33 to true), light))
+        assertEquals(2, stamp(-1, 33))
+        assertEquals(here, put(-1, mapOf(33 to true), null))
+        assertEquals(0, stamp(-1, 33))
+        assertEquals(0, JourneyMapLights.read(folder, -1, 0)!!.light[16 * REGION + 16].toInt())
+        put(-1, mapOf(33 to true), light)
+        assertEquals(3, stamp(-1, 33), "never the stamp it was last drawn with")
+        repeat(20) { put(-1, mapOf(34 to true), light) }
+        assertTrue(stamp(-1, 34) in 1..15)
+        Files.write(folder.resolve("0,0.lights"), byteArrayOf(1, 2, 3))
+        assertNull(JourneyMapLights.read(folder, 0, 0))
+    }
+
+    @Test
+    fun `new lamps draw the chunks they shine into again, across the region's edge too`(@TempDir folder: Path) {
+        fun stamp(rx: Int, chunk: Int) = JourneyMapLights.read(folder, rx, 0)!!.stamp(chunk)
+        val dark = ByteArray(REGION * REGION)
+        val lamps = ByteArray(REGION * REGION) { 14 }
+        JourneyMapLights.put(folder, 0, 0, mapOf(31 to true, 30 to true, 20 to true), dark)
+        assertEquals(setOf(1 to 0), JourneyMapLights.put(folder, 1, 0, mapOf(5 to true), lamps), "too far from the edge")
+        assertEquals(setOf(1 to 0, 0 to 0), JourneyMapLights.put(folder, 1, 0, mapOf(0 to true), lamps))
+        assertEquals(listOf(2, 2, 1), listOf(31, 30, 20).map { stamp(0, it) })
+        assertEquals(1, stamp(1, 0))
+    }
+}

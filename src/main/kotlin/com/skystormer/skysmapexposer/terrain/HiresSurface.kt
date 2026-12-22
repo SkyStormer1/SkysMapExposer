@@ -16,6 +16,8 @@ internal object HiresSurface {
     class Columns(size: Int) {
         val colour = IntArray(size)
         val groundColour = IntArray(size)
+        /** The water's own colour with its biome's tint, 0 on land. */
+        val waterColour = IntArray(size)
         val height = ShortArray(size)
         /** 0 for land and -1 for water whose bed BlueMap could not see. */
         val depth = ShortArray(size)
@@ -29,6 +31,7 @@ internal object HiresSurface {
         fun copyFrom(from: Columns, source: Int, target: Int) {
             colour[target] = from.colour[source]
             groundColour[target] = from.groundColour[source]
+            waterColour[target] = from.waterColour[source]
             height[target] = from.height[source]
             depth[target] = from.depth[source]
             light[target] = from.light[source]
@@ -200,6 +203,7 @@ internal object HiresSurface {
         val alpha = ((coverage + 2) / 4).coerceAtLeast(1)
         out.colour[i] = (alpha shl 24) or (red / coverage shl 16) or (green / coverage shl 8) or (blue / coverage)
         out.groundColour[i] = ground.raw[s]
+        if (wet) out.waterColour[i] = top.raw[s]
         out.height[i] = topY.toShort()
         out.depth[i] = depth.toShort()
         out.light[i] = top.light[s]

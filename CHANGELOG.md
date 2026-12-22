@@ -2,6 +2,10 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## Unreleased
+
+- **Detailed** downloads into JourneyMap have a new look, **Natural**: Standard's shading with the shadows of trees, cliffs and roofs, the shape of the sea floor under the water, and warm lamplight on the night map. **Detailed look on JourneyMap** (Experimental tab) switches back to the **Original** look. Xaero's map is as before.
+
 ## 1.12.2
 
 - Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.

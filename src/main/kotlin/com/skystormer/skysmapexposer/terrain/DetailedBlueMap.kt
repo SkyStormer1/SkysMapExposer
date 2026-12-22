@@ -42,6 +42,9 @@ internal class DetailedBlueMap(
         }
     }
 
+    /** Whether to draw the [NaturalLook], which JourneyMap's pictures can show; it needs the ground around each region too. */
+    var natural = false
+
     private var loaded: Source? = null
     private var sourceLogs = 0
 
@@ -80,10 +83,15 @@ internal class DetailedBlueMap(
         private val blocks: List<BlockState?>,
         private val biomePicker: BiomePicker? = null,
     ) {
+        /** The whole region's picture in the [NaturalLook], or null for [picture]'s. */
+        var natural: IntArray? = null
+            internal set
+
         fun hasColumn(i: Int): Boolean = columns.colour[i] ushr 24 >= 128
 
         /** Uses the model's coverage to retain the standard picture under a partial or missing face. */
         fun picture(i: Int, lowres: BlueMapPicture.RegionPicture): Int {
+            natural?.let { return it[i] }
             val x = i % REGION
             val z = i / REGION
             val colour = columns.colour[i]

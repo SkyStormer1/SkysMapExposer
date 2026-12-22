@@ -37,6 +37,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import com.skystormer.skysmapexposer.terrain.NaturalLook
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 
@@ -48,7 +49,8 @@ import java.util.concurrent.Executors
  * draws them from the chunks it sees: the same colours, contour lines and shading.
  *
  * Only into a chunk's picture where it is empty, never over anything JourneyMap drew; and which
- * were drawn is kept (one byte per chunk in a file per region), so that once a download is undone
+ * were drawn is kept (one byte per chunk in a file per region: which maps, and above them the
+ * [JourneyMapLights] stamp its night was drawn with, drawn again once that changes), so that once a download is undone
  * ([JourneyMapCacheWrites.Kind.WITHDRAWN]) exactly those are wiped again. Only the map you are
  * looking at is drawn (night, topo or biome, on the full-screen map or the minimap): the regions on
  * screen first, nearest first, then the rest of JourneyMap's cache, a few at a time off the client thread ([WORKERS], each with renderers of
@@ -64,10 +66,13 @@ internal object JourneyMapOtherMaps {
     private var working = true
 
     /** Region ([regionX], [regionZ]) of [dimension] to draw into the maps [wanted] (bits of [NIGHT], [TOPO], [BIOME]). */
-    private class Job(val dimension: String, val regionX: Int, val regionZ: Int, val wanted: Int, val drawnFolder: Path)
+    private class Job(val dimension: String, val regionX: Int, val regionZ: Int, val wanted: Int, val drawnFolder: Path, val lightsFolder: Path)
 
     /** Which maps each region has been done for since it last changed, by dimension. */
     private val done = ConcurrentHashMap<String, ConcurrentHashMap<Long, Int>>()
+
+    /** How many times each region changed, to notice one changing while it is drawn. */
+    private val changes = ConcurrentHashMap<Pair<String, Long>, Int>()
 
     /** Regions being drawn. */
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
@@ -129,7 +134,8 @@ internal object JourneyMapOtherMaps {
                 if (inFlight.size >= WORKERS) return
                 val region = packXZ(x, z)
                 inFlight.add(region)
-                val job = Job(here, x, z, wanted, drawnFolder)
+                val before = changes[here to region]
+                val job = Job(here, x, z, wanted, drawnFolder, JourneyMapLights.folder(server, here))
                 worker.execute {
                     var finished = true
                     try {
@@ -142,6 +148,8 @@ internal object JourneyMapOtherMaps {
                         if (finished || tries >= MAX_TRIES) {
                             unfinishedHere.remove(region)
                             doneHere.merge(region, wanted, Int::or)
+                            // Changed while it was drawn: perhaps drawn from what was there before, so once more.
+                            if (changes[here to region] != before) doneHere.remove(region)
                         } else {
                             unfinishedHere[region] = tries to System.currentTimeMillis() + RETRY_MS
                         }
@@ -169,12 +177,14 @@ internal object JourneyMapOtherMaps {
 
     /** Region ([regionX], [regionZ]) of [dimension] changed in the cache (a download, a shared map, an undo): done again when next on screen. Any thread. */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {
+        changes.merge(dimension to packXZ(regionX, regionZ), 1, Int::plus)
         done[dimension]?.remove(packXZ(regionX, regionZ))
         unfinished[dimension]?.remove(packXZ(regionX, regionZ))
     }
 
     fun forget() {
         done.clear()
+        changes.clear()
         unfinished.clear()
         regionList = null
     }
@@ -212,12 +222,16 @@ internal object JourneyMapOtherMaps {
         }
         // Only the maps wanted just now; the others when they are shown.
         val all = types.fold(0) { bits, (bit, _) -> bits or bit } and job.wanted
+        // Chunks in the Natural look have their lamps drawn over JourneyMap's night ([NaturalLook.Glow]).
+        val lights = if (all and NIGHT != 0) JourneyMapLights.read(job.lightsFolder, job.regionX, job.regionZ) else null
+        fun stamp(i: Int) = lights?.stamp(i) ?: 0
+        fun nightStale(i: Int) = all and NIGHT != 0 && drawn[i].toInt() and NIGHT != 0 && (drawn[i].toInt() shr 4 and 15) != stamp(i)
         val toDraw = ArrayList<Int>()
         val toWipe = ArrayList<Int>()
         // A chunk to draw that JourneyMap had not loaded in time: tried again later.
         var missed = false
         for (i in 0 until CHUNKS) when (kinds[i]) {
-            Kind.ADDED -> if (all != 0 && drawn[i].toInt() and all != all) toDraw.add(i)
+            Kind.ADDED -> if (all != 0 && (drawn[i].toInt() and all != all || nightStale(i))) toDraw.add(i)
             Kind.WITHDRAWN -> if (drawn[i].toInt() != 0) toWipe.add(i)
             // Mapped by JourneyMap since: it drew all its maps of it, over whatever was there.
             else -> drawn[i] = 0
@@ -256,6 +270,7 @@ internal object JourneyMapOtherMaps {
             missed = held.size < toDraw.size
             if (otherType == null) held.forEach(DataCache.INSTANCE::addChunkMD)
             var anyDrawn = 0
+            val glow = if (lights != null && toDraw.any { stamp(it) != 0 }) JourneyMapLights.glow(job.lightsFolder, job.regionX, job.regionZ, lights) else null
             fun drawAll() {
                 for (i in toDraw) {
                     val md = md(i) ?: continue
@@ -264,18 +279,19 @@ internal object JourneyMapOtherMaps {
                     ChunkRenderContext.instance().begin(md)
                     try {
                         for ((bit, type) in types) {
-                            if (bit and all == 0 || drawn[i].toInt() and bit != 0) continue
+                            val again = bit == NIGHT && nightStale(i)
+                            if (bit and all == 0 || drawn[i].toInt() and bit != 0 && !again) continue
                             val image = set.getChunkImage(md, type) ?: continue
                             image.use {
-                                if (!empty(it)) return@use
+                                if (!again && !empty(it)) return@use
                                 val ok = when (bit) {
-                                    NIGHT -> set.getChunkImage(md, day)?.use { scratch -> renderers.get().surface.render(scratch, it, md) } ?: false
+                                    NIGHT -> set.getChunkImage(md, day)?.use { scratch -> night(scratch, it, md, glow.takeIf { stamp(i) != 0 }, i) } ?: false
                                     TOPO -> renderers.get().topo.render(it, md, null)
                                     else -> renderers.get().biome.render(it, md, null)
                                 }
                                 if (ok) {
                                     set.setChunkImage(md, type, it)
-                                    drawn[i] = (drawn[i].toInt() or bit).toByte()
+                                    drawn[i] = (if (bit == NIGHT) drawn[i].toInt() and 15 or bit or (stamp(i) shl 4) else drawn[i].toInt() or bit).toByte()
                                     anyDrawn = anyDrawn or bit
                                 }
                             }
@@ -325,6 +341,20 @@ internal object JourneyMapOtherMaps {
             else SafeFiles.write(drawnFile, drawn)
         }
         return !missed
+    }
+
+    /** Chunk [i]'s night, as JourneyMap draws it, or with [glow] from its day picture ([scratch], drawn over by JourneyMap) and its lamps. */
+    private fun night(
+        scratch: journeymap.client.texture.ComparableNativeImage, into: journeymap.client.texture.ComparableNativeImage, md: ChunkMD, glow: NaturalLook.Glow?, i: Int,
+    ): Boolean {
+        val day = if (glow == null) null else IntArray(256) { scratch.getPixel(it and 15, it shr 4) }
+        if (!renderers.get().surface.render(scratch, into, md)) return false
+        if (glow == null || day == null) return true
+        for (p in 0 until 256) {
+            if (day[p] ushr 24 == 0) continue
+            into.setPixel(p and 15, p shr 4, glow.night(day[p], (i and 31) * 16 + (p and 15), (i shr 5) * 16 + (p shr 4)))
+        }
+        return true
     }
 
     private fun empty(image: com.mojang.blaze3d.platform.NativeImage): Boolean {
