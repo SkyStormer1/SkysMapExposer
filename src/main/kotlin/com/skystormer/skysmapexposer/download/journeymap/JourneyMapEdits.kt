@@ -521,11 +521,15 @@ internal object JourneyMapEdits {
         val running = job ?: return
         running.cancel()
         job = null
-        // Writes already handed over finish; what they changed shows when you come back.
-        running.writer.shutdown()
+        // Writes already handed over finish; what they changed shows when you come back. They hand
+        // the chunk cache their columns: only after them is it closed, what it has written, and its thread ended.
+        if (!running.closing) {
+            running.writer.execute {
+                running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
+            }
+            running.writer.shutdown()
+        }
         RegionJob.last = null
-        // What was handed to the chunk cache is written, then its files let go of, and its thread ends.
-        running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
         if (running.waiting.isNotEmpty()) Log.info("{} region(s) of JourneyMap's map were still open in JourneyMap and were not changed", running.waiting.size)
     }
 
@@ -791,6 +795,9 @@ internal object JourneyMapEdits {
         }
         if (now - job.cacheSince < CACHE_STUCK_MS) return false
         Log.warn("{}: JourneyMap's chunk cache is taking too long; not waited for any more", job.title)
+        // An undo from here on must have the last word.
+        job.cache?.abandon()
+        Ui.notice(Ui.text("skysmapexposer.edit.other_maps_not_filled", job.title))
         return true
     }
 

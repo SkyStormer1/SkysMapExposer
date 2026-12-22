@@ -20,6 +20,12 @@ internal object DrawnMaps {
     /** [kept] once [map] is drawn. */
     fun drawn(kept: Byte, map: Int): Byte = ((kept.toInt() or map) and (map shl OUTDATED).inv()).toByte()
 
+    /**
+     * What to keep of a chunk that was [before] and is [now], when the world was left before its picture
+     * was saved: whichever is in the file, it is this mod's and drawn (or wiped) again.
+     */
+    fun unsure(before: Byte, now: Byte): Byte = if (before == now) before else outdated((before.toInt() or now.toInt()).toByte())
+
     /** [kept] once the chunk's land is written again: whatever was drawn is out of date. */
     fun outdated(kept: Byte): Byte = (kept.toInt() and MAPS).let { it or (it shl OUTDATED) }.toByte()
 }

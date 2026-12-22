@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer
 
 import com.mojang.serialization.Lifecycle
 import com.skystormer.skysmapexposer.download.journeymap.CacheChunkBuilder
+import com.skystormer.skysmapexposer.download.journeymap.DrawnMaps
 import com.skystormer.skysmapexposer.download.journeymap.GroundUnder
 import com.skystormer.skysmapexposer.download.journeymap.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
@@ -86,6 +88,39 @@ class CacheWritesTest {
         assertEquals(Note.NONE, JourneyMapCacheWrites.firstSeen(Kind.ADDED, listed = true, kept = false), "live sync's own, synced again")
         assertEquals(Note.NONE, JourneyMapCacheWrites.firstSeen(Kind.ADDED, listed = false, kept = true), "kept already")
         assertEquals(Note.LIST, JourneyMapCacheWrites.firstSeen(Kind.WITHDRAWN, listed = false, kept = true), "cleared since")
+    }
+
+    private fun set(vararg chunks: Int) = BitSet().apply { chunks.forEach(::set) }
+
+    @Test
+    fun `a chunk whose copy did not come out is not written over`() {
+        // 1 and 2 were to be kept, and only 1 was; 3 is new, with nothing to keep.
+        assertEquals(set(1, 3), JourneyMapCacheWrites.mayWrite(set(1, 2, 3), toKeep = set(1, 2)) { it == 1 })
+        assertEquals(set(1, 2, 3), JourneyMapCacheWrites.mayWrite(set(1, 2, 3), toKeep = set(1, 2)) { true })
+    }
+
+    @Test
+    fun `an older copy put back takes what came after it along, and brings back nothing from after it`() {
+        val listed = set(1)
+        // 2 was there before the copy; 5 came after it, and was then written over by the same job (live sync's).
+        val kept = set(2, 5)
+        val (out, back) = JourneyMapCacheWrites.undoing(listed, kept, empty = set(1, 5, 7))
+        assertEquals(set(1, 5, 7), out, "7 is a later job's")
+        assertEquals(set(2), back)
+        assertEquals(set(1) to set(2, 5), JourneyMapCacheWrites.undoing(listed, kept, empty = set()), "the newest copy")
+        assertEquals(set(1), listed, "not changed itself")
+    }
+
+    @Test
+    fun `a chunk is empty on the day map only with nothing at all on it`() {
+        val pixels = IntArray(512 * 512)
+        // One block of chunk 33 (1, 1), and the last of the region.
+        pixels[31 * 512 + 16] = 0xFF00FF00.toInt()
+        pixels[511 * 512 + 511] = 0xFF000000.toInt()
+        val empty = JourneyMapCacheWrites.emptyIn(pixels)
+        assertFalse(empty[33])
+        assertFalse(empty[1023])
+        assertEquals(1022, empty.cardinality())
     }
 
     // ---- the chunks themselves ----
@@ -190,6 +225,17 @@ class CacheWritesTest {
         assertTrue(progress.isNeeded("nether", 1L, wanted = 2, now = 9000))
         progress.changed("overworld", 1L)
         assertTrue(progress.isNeeded("overworld", 1L, wanted = 2, now = 9000))
+    }
+
+    @Test
+    fun `a chunk drawn or wiped as you left is done again, whichever picture was saved`() {
+        val drawn = DrawnMaps.drawn(0, 2)
+        for (left in listOf(DrawnMaps.unsure(0, drawn), DrawnMaps.unsure(drawn, 0))) {
+            assertTrue(DrawnMaps.isDrawn(left, 2), "this mod's, so wiped before it is drawn again")
+            assertEquals(2, DrawnMaps.toDraw(left, 2))
+        }
+        assertEquals(drawn, DrawnMaps.unsure(drawn, drawn))
+        assertEquals(0.toByte(), DrawnMaps.unsure(0, 0))
     }
 
     private companion object {

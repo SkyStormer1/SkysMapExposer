@@ -102,16 +102,20 @@ object JourneyMapBackups {
                 }
                 JourneyMapTerrain.changed(dimension, rx, rz)
             }
-            // The chunks the edit put in JourneyMap's chunk cache taken back too, and those it took out put
-            // back, off the client thread: after a restore that stopped part way, only those of the regions it put back.
-            val only = if (restored.failed != null) restored.regions.toSet() else null
+            // Its chunk cache made to match too, off the client thread: the chunks the edit put in taken back,
+            // and those it took out put back, in the regions that were put back.
             val place = JourneyMapCacheWrites.placeOf(dimension)
-            if (place != null && JourneyMapCacheWrites.concerns(preview.batch)) {
+            if (place != null && restored.regions.isNotEmpty()) {
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
                 background("SkysMapExposer JourneyMap cache restore") {
                     try {
-                        val (taken, put) = JourneyMapCacheWrites.restored(place, preview.batch, preview.batch.resolveSibling(restored.before), only)
+                        val changed = JourneyMapCacheWrites.restored(place, preview.batch, preview.batch.resolveSibling(restored.before), folder, restored.regions)
+                        if (changed == null) {
+                            Log.warn("Restore: JourneyMap's chunk cache was still being written, so it was left as it was")
+                            Ui.notice(Ui.text("skysmapexposer.edit.other_maps_still_busy", preview.name))
+                        }
+                        val (taken, put) = changed ?: (0 to 0)
                         if (taken > 0 || put > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache and put {} back in", taken, put)
                     } finally {
                         Backups.withdrawing = false

@@ -26,6 +26,7 @@ import journeymap.client.io.FileHandler
 import journeymap.client.model.chunk.ChunkMD
 import journeymap.client.model.chunk.ChunkRenderContext
 import journeymap.client.model.chunk.SnapshotChunkMD
+import journeymap.client.task.multi.MapPlayerTask
 import journeymap.client.texture.ComparableNativeImage
 import journeymap.client.model.map.MapType
 import journeymap.client.model.region.RegionCoord
@@ -232,7 +233,7 @@ internal object JourneyMapOtherMaps {
         // A dimension you are not in is drawn as that dimension ([JourneyMapOtherWorld]), read from its own cache files.
         val otherType = if (level.dimension().identifier().toString() == job.dimension) null
         else JourneyMapOtherWorld.typeOf(job.dimension, level.registryAccess()) ?: return true
-        val kinds = JourneyMapCacheWrites.kindsIn(job.dimension, job.regionX, job.regionZ) ?: return false
+        val kinds = JourneyMapCacheWrites.kindsIn(place, job.regionX, job.regionZ) ?: return false
         val drawnFile = drawnFile(job.drawnFolder, job.regionX, job.regionZ)
         val drawn = synchronized(records) { readDrawn(drawnFile) }
         val before = drawn.copyOf()
@@ -274,10 +275,12 @@ internal object JourneyMapOtherMaps {
                 loaded.await(LOAD_WAIT_S, TimeUnit.SECONDS)
             } else {
                 // Another dimension's files, which JourneyMap does not have open: read here, at that dimension's height.
-                val folder = JourneyMapFiles.chunkCacheFolder(job.dimension) ?: return false
-                JMChunkStorage(folder).use { storage ->
-                    JourneyMapOtherWorld.with(otherType, emptyMap()) { for (i in wanted) snapshots[i] = storage.read(posOf(i), level) }
-                }
+                // Not while this mod writes into them: opened twice, one would not know where the other put things.
+                JourneyMapCacheWrites.whileNotWriting {
+                    JMChunkStorage(place.folder).use { storage ->
+                        JourneyMapOtherWorld.with(otherType, emptyMap()) { for (i in wanted) snapshots[i] = storage.read(posOf(i), level) }
+                    }
+                } ?: return false
             }
             // Left meanwhile: what was read may be of another world.
             if (minecraft.level !== level) return false
@@ -315,11 +318,14 @@ internal object JourneyMapOtherMaps {
             fun yieldNear() {
                 if (near.isEmpty()) return
                 Thread.sleep(NOTED_WITHIN_MS)
+                var redraw = false
                 for (replaced in near) {
                     val pos = posOf(replaced.chunk)
                     if (minecraft.level !== level || !JourneyMapCacheWrites.isRealNow(place, pos.x, pos.z)) continue
                     drawn[replaced.chunk] = 0
                     val md = md(replaced.chunk) ?: continue
+                    // Drawn on by this mod before, so what was there may be its own.
+                    if (before[replaced.chunk].toInt() != 0) redraw = true
                     replaced.set.getChunkImage(md, replaced.type)?.use {
                         // Else drawn by JourneyMap since.
                         if (!pixels(it).contentEquals(replaced.now)) return@use
@@ -327,6 +333,8 @@ internal object JourneyMapOtherMaps {
                         replaced.set.setChunkImage(md, replaced.type, it)
                     }
                 }
+                // JourneyMap's own, afresh, of what is around you.
+                if (redraw) MapPlayerTask.forceNearbyRemap()
             }
             fun drawAll() {
                 for (i in toDraw) {
@@ -403,7 +411,10 @@ internal object JourneyMapOtherMaps {
             } finally {
                 if (otherType == null) held.forEach(DataCache.INSTANCE::removeChunkMD)
             }
-            if (anyDrawn != 0 || toWipe.isNotEmpty()) synchronized(saving) {
+            // Left meanwhile: JourneyMap saves its pictures as it closes the world, with or without the last of these.
+            if (minecraft.level !== level) {
+                for (i in 0 until CHUNKS) if (kinds[i] != Kind.REAL) drawn[i] = DrawnMaps.unsure(before[i], drawn[i])
+            } else if (anyDrawn != 0 || toWipe.isNotEmpty()) synchronized(saving) {
                 // Shown at once.
                 RegionImageCache.INSTANCE.updateTextures(false, true)
                 // Saved straight away, and only then JourneyMap's zoomed-out copies made again: it makes

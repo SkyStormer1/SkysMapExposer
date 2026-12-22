@@ -449,6 +449,11 @@ object AutoTest {
                     Log.info("AutoTest: cache {}: {} explored {} added {}; drawn {}; job running: {}", name, kinds, real, java.lang.Long.toHexString(hash), pixels, com.skystormer.skysmapexposer.download.RegionJob.running != null)
                     Log.info("AutoTest: explored without topo: {}", blank)
                 }
+                // `restorecopy n`: the nth oldest copy of the map put back by its name, as `/mapexposer restore` does.
+                "restorecopy" -> com.skystormer.skysmapexposer.backups.Backups.names().reversed().getOrNull(rest.trim().toInt())?.let {
+                    Log.info("AutoTest: restore {}", it)
+                    player.connection.sendCommand("mapexposer restore \"$it\" confirm")
+                }
                 // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it, and whether the biome your map has there is one.
                 "guessat" -> {
                     val (x, z) = rest.split(' ').map { it.toInt() }

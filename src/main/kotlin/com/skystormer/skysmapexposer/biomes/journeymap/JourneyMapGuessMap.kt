@@ -206,8 +206,9 @@ internal object JourneyMapGuessMap {
         val image = holder.image ?: return null
         val stamp = holder.imageTimestamp * 31 + System.identityHashCode(image)
         val known = drawn[region]
-        // Looked at again now and then too: around you it is drawn into as you go. Once in a look, however long that takes.
-        val fresh = known != null && known.stamp == stamp && (known.at >= map.since || map.now - known.at < HELD_MS)
+        // Looked at again now and then too: around you it is drawn into as you go. Once in a look, however
+        // often it changes meanwhile and however long that takes, for the look to come to its end.
+        val fresh = known != null && (known.at >= map.since || known.stamp == stamp && map.now - known.at < HELD_MS)
         return if (fresh) null else image to stamp
     }
 
