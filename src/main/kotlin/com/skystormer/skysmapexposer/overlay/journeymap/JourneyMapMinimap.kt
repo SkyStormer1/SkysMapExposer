@@ -21,6 +21,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.render.TextureSetup
 import net.minecraft.client.renderer.state.gui.BlitRenderState
 import net.minecraft.core.BlockPos
+import net.minecraft.util.ARGB
 import org.joml.Matrix3x2f
 import org.joml.Matrix3x2fStack
 
@@ -45,6 +46,14 @@ internal object JourneyMapMinimap {
      * so not again before their outlines. One each: a flag shared by both could skip the wrong one.
      */
     private val drawnUnderGrid: MutableSet<Renderer> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+
+    /** How see-through each map draws its own tiles over its dark ground, 0 to 1 (the minimap's is a setting of its own). */
+    private val tileAlpha = java.util.EnumMap<Context.UI, Float>(Context.UI::class.java)
+
+    @JvmStatic
+    fun setTileAlpha(renderer: Renderer, alpha: Float) {
+        renderer.context?.let { tileAlpha[it] = alpha }
+    }
 
     /** One of [ui]'s pictures came, went or changed: JourneyMap draws that map's picture again. */
     fun changed(ui: Context.UI) {
@@ -104,6 +113,8 @@ internal object JourneyMapMinimap {
             val guesses = if (renderer.uiState.mapType == Context.MapType.Biome) JourneyMapGuessMap.pictures(ui, dimension) else emptyList()
             if (terrain.isEmpty() && guesses.isEmpty() && tint.isEmpty()) return
             val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
+            // Guesses stand in for its tiles: as see-through, so a biome has one color, guessed or drawn.
+            val asTiles = ARGB.white(tileAlpha[ui] ?: 1f)
             for (pictures in arrayOf(terrain, guesses, tint)) for (picture in pictures) {
                 val view = ModTexture.viewOf(picture.texture)
                 val northWest = renderer.getBlockPixelInGridExact(BlockPos(picture.westX, 0, picture.northZ))
@@ -112,7 +123,7 @@ internal object JourneyMapMinimap {
                     VersionCompat.GUI_TEXTURED, TextureSetup.singleTexture(view, sampler), Matrix3x2f(pose),
                     Math.round(northWest.x + xOffset).toInt(), Math.round(northWest.y + yOffset).toInt(),
                     Math.round(southEast.x + xOffset).toInt(), Math.round(southEast.y + yOffset).toInt(),
-                    0f, 1f, 0f, 1f, -1, null,
+                    0f, 1f, 0f, 1f, if (pictures === guesses) asTiles else -1, null,
                 ))
             }
         }

@@ -141,38 +141,38 @@ internal object JourneyMapGuessMap {
     /** Has [square]'s picture made again if its guesses, or what JourneyMap's map has there, changed since it was. */
     private fun decide(square: SquarePictures.Square, ui: Context.UI, map: BiomeMap) {
         if (pictures.isBuilding(square, ui)) return
+        // Its regions' guesses and the ring around them, which the game's jitter reaches into at the edges.
+        val near = HashMap<Long, BiomeGrids.Grid>()
         var stamp = 0L
+        for (dz in -1..square.group) for (dx in -1..square.group) {
+            val x = square.x * square.group + dx
+            val z = square.z * square.group + dz
+            val grid = OverlayBiomes.grid(map.guesses, x, z)
+            stamp = stamp * PRIME + System.identityHashCode(grid)
+            if (grid != null) near[packXZ(x, z)] = grid
+        }
         var any = false
         val covered = HashMap<Long, BitSet>()
         square.forEachRegion { x, z ->
             val has = drawnIn(Region(square.dimension, x, z), map)
-            val grid = OverlayBiomes.grid(map.guesses, x, z)
-            if (has == null || has.full || grid == null) {
+            if (has == null || has.full || packXZ(x, z) !in near) {
                 stamp = stamp * PRIME + 7
             } else {
                 any = true
                 covered[packXZ(x, z)] = has.cells
-                stamp = (stamp * PRIME + System.identityHashCode(grid)) * PRIME + System.identityHashCode(has.cells)
+                stamp = stamp * PRIME + System.identityHashCode(has.cells)
             }
         }
         val old = pictures[square, ui]
         if (old != null && old.stamp == stamp && old.version == coloursVersion) return
         if (!any) return pictures.putNothing(square, ui, stamp, coloursVersion)
 
-        // Its regions' guesses and the ring around them, which the game's jitter reaches into at the edges.
-        val near = HashMap<Long, JourneyMapBiomes.Grid>()
-        for (dz in -1..square.group) for (dx in -1..square.group) {
-            val x = square.x * square.group + dx
-            val z = square.z * square.group + dz
-            val grid = OverlayBiomes.grid(map.guesses, x, z) ?: continue
-            near[packXZ(x, z)] = JourneyMapBiomes.Grid(grid, null, 0L)
-            for (biome in grid.palette) colours.getOrPut(biome) { opaque(biome) }
-        }
+        for (grid in near.values) for (biome in grid.palette) colours.getOrPut(biome) { opaque(biome) }
         val version = coloursVersion
         val inColours = HashMap(colours)
         val seed = BiomeZoom.seed()
         pictures.build(square, ui, stamp, version, { version == coloursVersion }) {
-            JourneyMapBiomes.picture(square, near, inColours, seed) { x, z -> isGap(covered, x, z) }
+            JourneyMapBiomes.picture(square, near.mapValues { (_, grid) -> JourneyMapBiomes.Grid(grid, null, 0L) }, inColours, seed) { x, z -> isGap(covered, x, z) }
         }
     }
 

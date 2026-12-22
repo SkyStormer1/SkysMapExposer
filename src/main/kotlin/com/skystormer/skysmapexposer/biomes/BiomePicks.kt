@@ -11,8 +11,8 @@ import net.minecraft.world.level.biome.Biome
 
 /**
  * The biomes picked to tint on the map, for either map: each see-through in the colour JourneyMap's
- * biome map has for it ([BiomeColours]), so several may share one, in the order they were picked; and the biomes the maps have that the game does not know, to pick from.
- * Client thread only.
+ * biome map has for it ([BiomeColours]), so several may share one, in the order they were picked;
+ * and the biomes the maps have that the game does not know, to pick from. Client thread only.
  */
 object BiomePicks {
 

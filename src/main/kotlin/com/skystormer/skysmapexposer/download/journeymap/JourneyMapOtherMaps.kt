@@ -168,7 +168,9 @@ internal object JourneyMapOtherMaps {
     private fun cacheRegions(dimension: String): Set<Pair<Int, Int>> {
         val now = System.currentTimeMillis()
         val known = regionList
-        if (known != null && known.first == dimension && now - listedAt < LIST_MS) return known.second
+        // One written since that is not listed (a download into new land) is looked up at once.
+        if (known != null && known.first == dimension && now - listedAt < LIST_MS && !relist) return known.second
+        relist = false
         val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return emptySet()
         val regions = SharedTerrain.regionFiles(folder, JourneyMapChunkCache.FILE_NAME)
         regionList = dimension to regions
@@ -179,11 +181,15 @@ internal object JourneyMapOtherMaps {
     private var regionList: Pair<String, Set<Pair<Int, Int>>>? = null
     private var listedAt = 0L
 
+    /** Set, by any thread, once a region was written that may be a new one. */
+    @Volatile private var relist = false
+
     /** Region ([regionX], [regionZ]) of [dimension] changed in the cache (a download, a shared map, an undo): done again when next on screen. Any thread. */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {
         changedSince.add(dimension to packXZ(regionX, regionZ))
         done[dimension]?.remove(packXZ(regionX, regionZ))
         unfinished[dimension]?.remove(packXZ(regionX, regionZ))
+        relist = true
     }
 
     /**

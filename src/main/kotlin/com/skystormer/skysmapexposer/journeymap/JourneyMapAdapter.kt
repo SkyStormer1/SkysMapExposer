@@ -89,6 +89,7 @@ object JourneyMapAdapter : MapAdapter {
         OptionalHook("journeymap.common.waypoint.WaypointImpl", "scaleOfShown", "waypoints on another dimension's map will be placed at your dimension's scale"),
         OptionalHook("journeymap.client.event.handlers.PopupMenuEventHandler", "noChatPosition", "its own Chat Position will stay on the right-click menu beside Copy coordinates"),
         OptionalHook("journeymap.client.render.draw.DrawMarkerStep", "exactHead", "players' heads will move a block at a time"),
+        OptionalHook("journeymap.client.render.map.MapRenderer", "tileAlpha", "guessed biomes on its biome map will be brighter than those it drew"),
         OptionalHook("journeymap.client.render.map.MapRenderer", "underGrid", "its grid will be hidden under BlueMap's terrain and the biome tint"),
         OptionalHook("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour", "night, topo and biome maps of a toggled dimension will not be drawn"),
         OptionalHook("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections", "night, topo and biome maps of a toggled dimension will not be drawn"),

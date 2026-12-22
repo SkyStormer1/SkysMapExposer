@@ -1,0 +1,45 @@
+package com.skystormer.skysmapexposer
+
+import com.skystormer.skysmapexposer.download.journeymap.GroundUnder
+import com.skystormer.skysmapexposer.download.journeymap.GroundUnder.Top
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+/** The ground JourneyMap's topo map finds under a downloaded chunk's trees and plants ([GroundUnder]). */
+class GroundUnderTest {
+
+    @Test
+    fun `under a tree is the nearest open ground`() {
+        val tops = Array(256) { Top.TREE }
+        val height = ShortArray(256) { 75 }
+        tops[0] = Top.GROUND
+        height[0] = 66
+        tops[255] = Top.PLANT
+        height[255] = 71
+        val under = GroundUnder.heights(tops, height)
+        assertEquals(GroundUnder.NONE, under[0], "ground needs nothing under it")
+        assertEquals(66, under[1])
+        assertEquals(70, under[254], "a plant stands a block above its ground")
+        assertEquals(70, under[255])
+    }
+
+    @Test
+    fun `with no open ground it is a trunk under the lowest treetop`() {
+        val height = ShortArray(256) { if (it == 7) 72 else 80 }
+        val under = GroundUnder.heights(Array(256) { Top.TREE }, height)
+        assertEquals(setOf(67), under.toSet())
+    }
+
+    @Test
+    fun `never at or above the top itself`() {
+        val tops = Array(256) { Top.GROUND }
+        val height = ShortArray(256) { 90 }
+        tops[17] = Top.TREE
+        height[17] = 70
+        assertEquals(69, GroundUnder.heights(tops, height)[17])
+    }
+
+    @Test
+    fun `columns with nothing known stay so`() =
+        assertEquals(setOf(GroundUnder.NONE), GroundUnder.heights(Array(256) { Top.NONE }, ShortArray(256)).toSet())
+}

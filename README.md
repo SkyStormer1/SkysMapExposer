@@ -33,8 +33,8 @@ A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server'
   left over from a previous season. While BlueMap's detailed pictures download, a blurry one
   from BlueMap's coarser tiles stands in, with a small spinner, so nothing waits on a blank map.
 - **Finds biomes.** Search for a biome in the bar on the world map and click it: every place your
-  map recorded it is tinted in its own colour, on the minimap too if you like, and in the overworld
-  places you have never been are tinted by a guess from BlueMap's colours. Pick several to see them
+  map recorded it is tinted in the colour JourneyMap's biome map gives it, on the minimap too if you
+  like, and in the overworld places you have never been are tinted by a guess from BlueMap's colours. Pick several to see them
   side by side.
 - **Shows the world border and zones.** BlueMap's outlines are drawn on both maps in their own
   colours, and update when the server changes them.
@@ -171,7 +171,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Overworld / Nether / End terrain** | Switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
 | **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **New season: Cover until now** fills in the current time. Leave blank for never. |
 | **Remove server** | Forgets the server when you save. |
-| **Guess biomes** | Guesses the biome of places you have never been from BlueMap's colours: downloads use it so grass, leaves and water come out the right shade, and the biome finder and the line under the mouse use it where BlueMap's terrain shows. Overworld only. |
+| **Guess biomes** | Guesses the biome of places you have never been from BlueMap's colours: downloads use it so grass, leaves and water come out the right shade, and the biome finder and the line under the mouse use it where BlueMap's terrain shows. JourneyMap's Biome map shows the guesses where it has nothing. Overworld only. |
 | **Download into your map: Download…** | Downloads BlueMap into your own map; see [Downloading into your own map](#downloading-into-your-own-map). While a download runs, this button stops it. |
 
 **Tiles**: how BlueMap's pictures are fetched and kept.
@@ -232,7 +232,8 @@ A small see-through panel on the world map holds the mod's switches and the biom
   the map preparation rate, with progress at the top of the world map. `/mapexposer refresh cancel`
   stops it.
 - **The biome finder** lists the biomes of the dimension the map is showing. Type to search and
-  click a biome to tint it; click again to stop, or **Clear** to stop them all. The tint shows
+  click a biome to tint it; click again to stop, or **Clear** to stop them all. Each has the colour
+  JourneyMap's biome map gives it, so some share one (forest and flower forest do). The tint shows
   wherever Xaero recorded that biome. In the overworld, where you have never been and BlueMap's
   terrain shows, it shows the biome guessed from BlueMap's colours, as a download guesses it, and the
   line under the mouse names it "(guessed)". Guesses are made in the background: first where you
@@ -582,7 +583,13 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   click, or `/mapexposer biome <name>` / `/mapexposer biome clear`; on the full-screen map and, by
   the bar's Minimap switch, the minimap. Biomes are read from JourneyMap's own chunk cache, so they
   show where JourneyMap has mapped, in whichever dimension the map shows; in the overworld, where it
-  has not, from a guess from BlueMap's colours, kept apart from JourneyMap's files.
+  has not, from a guess from BlueMap's colours, kept apart from JourneyMap's files. They are tinted
+  in JourneyMap's own biome colours, any you changed in it included.
+- **Its Biome and Topo maps:** land from a download, a shared terrain file or live sync is drawn on
+  them too, by JourneyMap itself, and goes with a clear and comes back with an undo. Topo needs real
+  heights, so it shows nothing for a guess. Where the Biome map has nothing at all, it shows the
+  biomes guessed from BlueMap's colours, as a layer that is never saved into JourneyMap's files. All
+  of it gives way to the real thing when the server sends you the chunk.
 - **Shared terrain files:** drop a `.smemap` file onto the game and it goes into JourneyMap's day
   map, coloured with JourneyMap's own block colours and shading so it looks like the rest of your
   map, with the same backups and undo. Save one from JourneyMap with "Save terrain file" on
@@ -590,7 +597,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   <z2>` or `/mapexposer terrain save all`,
   asking first and checking for room as on Xaero's: it is read from
   JourneyMap's chunk cache, so it holds the chunks JourneyMap has cached, and either map can add it.
-  A file of a cave layer only goes into Xaero's.
+  A file of a cave layer only goes into Xaero's. On a server with a BlueMap, the biomes a file
+  brings are marked "(guessed)" until you go there, on either map.
 
 ## Commands
 

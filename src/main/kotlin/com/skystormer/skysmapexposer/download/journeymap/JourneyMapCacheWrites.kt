@@ -9,6 +9,8 @@ import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import journeymap.client.model.block.BlockFlag
+import journeymap.client.model.block.BlockMD
 import journeymap.common.chunk.JMChunkCache
 import journeymap.common.chunk.JMChunkSnapshot
 import journeymap.common.chunk.JMChunkStorage
@@ -18,8 +20,11 @@ import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
+import net.minecraft.tags.BlockTags
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biome
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
@@ -31,6 +36,9 @@ import java.nio.file.StandardOpenOption
 import java.util.BitSet
 import java.util.EnumMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Downloaded and shared map areas written into JourneyMap's chunk cache, as JourneyMap writes the
@@ -78,6 +86,31 @@ internal object JourneyMapCacheWrites {
         }
     }
 
+    /**
+     * JourneyMap writes the chunks put in its cache on a thread of its own: what still waits, and
+     * whether it is at it. A flush does not wait for them, so files read right after were the old
+     * ones; and once 1024 wait, any more are dropped without a word.
+     */
+    private val queue: Pair<Map<*, *>, AtomicBoolean>? by lazy {
+        try {
+            fun held(name: String) = JMChunkCache::class.java.getDeclaredField(name).apply { isAccessible = true }.get(JMChunkCache.INSTANCE)
+            held("pendingWrites") as Map<*, *> to held("writeDrainScheduled") as AtomicBoolean
+        } catch (e: Throwable) {
+            Log.warn("Cannot tell when JourneyMap has written its chunk cache, so its topo and biome maps may lag behind: {}", e.toString())
+            null
+        }
+    }
+
+    /** Waits until at most [left] chunks wait to be written by JourneyMap; with none, until the last is in its file. */
+    private fun settle(left: Int) {
+        val (waiting, writing) = queue ?: return
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETTLE_WAIT_S)
+        while (waiting.size > left || (left == 0 && writing.get())) {
+            if (System.nanoTime() > until) return Log.warn("JourneyMap is still writing its chunk cache after {} s; going ahead", SETTLE_WAIT_S)
+            Thread.sleep(2)
+        }
+    }
+
     private fun stop(why: String, e: Throwable) {
         if (!working) return
         working = false
@@ -115,7 +148,7 @@ internal object JourneyMapCacheWrites {
         private var target: Target? = null
         @Volatile var written = 0
             private set
-        private val waiting = java.util.concurrent.atomic.AtomicInteger()
+        private val waiting = AtomicInteger()
 
         /** Regions handed over and not yet written. */
         val pending: Int get() = waiting.get()
@@ -195,6 +228,8 @@ internal object JourneyMapCacheWrites {
         }
         if (put.isEmpty) return 0
         if (lines.isNotEmpty() && ledger != null) Files.writeString(ledger, lines, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        // In the files before anything reads them to draw.
+        target.flush()
         JourneyMapOtherMaps.rewritten(target.server, target.dimension, region.regionX, region.regionZ, put)
         return put.cardinality()
     }
@@ -227,6 +262,7 @@ internal object JourneyMapCacheWrites {
             target.put(target.build(cx, cz, empty, { false }, WITHDRAWN, evenIfEmpty = true) ?: continue)
             taken++
         }
+        target.flush()
         JourneyMapOtherMaps.changed(target.dimension, rx, rz)
         return taken
     }
@@ -389,10 +425,11 @@ internal object JourneyMapCacheWrites {
             val surface = IntArray(256) { minBuild }
             val cellBiome = arrayOfNulls<Holder<Biome>>(16)
             var any = false
-            fun set(x: Int, y: Int, z: Int, state: net.minecraft.world.level.block.state.BlockState) {
+            fun set(x: Int, y: Int, z: Int, state: BlockState) {
                 if (y < minBuild || y >= maxBuild) return
                 sections[(y shr 4) - minSection].setBlockState(x, y and 15, z, state, false)
             }
+            val under = GroundUnder.heights(Array(256) { i -> topOf(chunk.state[i]) }, chunk.height)
             for (x in 0 until 16) for (z in 0 until 16) {
                 val i = x * 16 + z
                 val state = chunk.state[i] ?: continue
@@ -400,6 +437,7 @@ internal object JourneyMapCacheWrites {
                 any = true
                 val ground = chunk.height[i].toInt()
                 set(x, ground, z, state)
+                if (under[i] != GroundUnder.NONE) set(x, under[i], z, Blocks.DIRT.defaultBlockState())
                 // Over the ground, as deep as the file has it: water from the bottom, and any other
                 // layer (ice, glass, leaves) a block each at the top.
                 val overlays = chunk.overlays[i].orEmpty()
@@ -442,6 +480,18 @@ internal object JourneyMapCacheWrites {
             return make.newInstance(ChunkPos(cx, cz), sections, minSection, minBuild, maxBuild, heights, light)
         }
 
+        /** Whether JourneyMap's topo map takes [state] for ground, or looks past it to what is under it. */
+        private fun topOf(state: BlockState?): GroundUnder.Top = if (state == null) GroundUnder.Top.NONE else tops.getOrPut(state) {
+            val block = BlockMD.get(state)
+            when {
+                !block.isIgnore && !block.hasFlag(BlockFlag.NoTopo) && !block.hasAnyFlag(BlockMD.FlagsPlantAndCrop) -> GroundUnder.Top.GROUND
+                state.`is`(BlockTags.LEAVES) || state.`is`(BlockTags.LOGS) -> GroundUnder.Top.TREE
+                else -> GroundUnder.Top.PLANT
+            }
+        }
+
+        private val tops = HashMap<BlockState, GroundUnder.Top>()
+
         /** The chunks of region ([rx], [rz]) as columns, from the cache as it is now, or from a store of its kind in [from]. */
         fun columns(rx: Int, rz: Int, from: Path? = null): SharedTerrain.Region {
             if (from == null) flush()
@@ -457,6 +507,7 @@ internal object JourneyMapCacheWrites {
             if (open) {
                 // JourneyMap opened it since this began: this mod's own store lets go first.
                 letGo()
+                settle(MOST_WAITING)
                 JMChunkCache.INSTANCE.put(snapshot, registries)
             } else {
                 (store ?: JMChunkStorage(folder).also { store = it }).write(snapshot, registries)
@@ -470,7 +521,10 @@ internal object JourneyMapCacheWrites {
 
         /** What was put is in the files. */
         fun flush() {
-            if (open) JMChunkCache.INSTANCE.flush()
+            if (open) {
+                settle(0)
+                JMChunkCache.INSTANCE.flush()
+            }
             store?.flush()
         }
 
@@ -497,6 +551,11 @@ internal object JourneyMapCacheWrites {
     private val files = Any()
 
     private const val LEDGER = "journeymap-cache.txt"
+
+    /** Chunks left waiting for JourneyMap to write before more are put: well under the 1024 it holds. */
+    private const val MOST_WAITING = 512
+
+    private const val SETTLE_WAIT_S = 15L
 
     /** The folder beside a job's copies with the chunks it took out of the cache, in files as JourneyMap's own. */
     private const val KEPT = "journeymap-cache"

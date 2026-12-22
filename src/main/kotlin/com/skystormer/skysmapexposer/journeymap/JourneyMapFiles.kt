@@ -9,6 +9,8 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import journeymap.api.v2.common.Context
 import journeymap.client.io.FileHandler
 import journeymap.client.model.map.MapType
 import journeymap.client.model.region.ImageHolder
@@ -22,6 +24,8 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
 /**
@@ -198,6 +202,12 @@ internal object JourneyMapFiles {
             val world = FileHandler.getJMWorldDir(Minecraft.getInstance()) ?: return
             val coord = RegionCoord.fromRegionPos(world, regionX, regionZ, type.dimension)
             for (lod in 1..MAX_LOD) LodRegionCache.INSTANCE.invalidate(coord, type, lod)
+            // JourneyMap finds a dropped copy only when it draws its map again, which dropping one does not
+            // make it do: the last region of a clear stayed as it was until the map moved. The copy is let
+            // go of at the end of a frame, so a moment later.
+            CompletableFuture.delayedExecutor(REDRAW_MS, TimeUnit.MILLISECONDS, Minecraft.getInstance()).execute {
+                Context.UI.entries.forEach(JourneyMapMinimap::changed)
+            }
         } catch (e: Throwable) {
             if (!warnedWritten) Log.warn("Could not tell JourneyMap about a region written into its map; it shows once you rejoin: {}", e.toString())
             warnedWritten = true
@@ -208,4 +218,5 @@ internal object JourneyMapFiles {
 
     /** JourneyMap's levels of zoomed-out copies, as its own regions invalidate them. */
     private const val MAX_LOD = 7
+    private const val REDRAW_MS = 200L
 }
