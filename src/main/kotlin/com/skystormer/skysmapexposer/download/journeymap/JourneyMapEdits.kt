@@ -56,7 +56,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * isn't over until it has, as Xaero's waits for its regions to load and save, so a second edit can
  * never start under it.
  *
- * Only the day map: the night, topo and cave maps are JourneyMap's own to make as you explore.
+ * Only the day map: its night, topo and biome maps of what was added are drawn, and wiped again,
+ * from its chunk cache ([JourneyMapOtherMaps]); its cave maps are its own to make as you explore.
  */
 internal object JourneyMapEdits {
 
@@ -93,7 +94,7 @@ internal object JourneyMapEdits {
         lateinit var backups: Path
         /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
         var crashed = false
-        /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
+        /** Downloaded and shared columns into JourneyMap's chunk cache, or, for a clear, back out of it. */
         var cache: JourneyMapCacheWrites.Batch? = null
         /** Edits for regions JourneyMap held when their turn came, by region, and since when. */
         val waiting = LinkedHashMap<Pair<Int, Int>, Pair<Edit, Long>>()
@@ -258,19 +259,20 @@ internal object JourneyMapEdits {
     /**
      * BlueMap's [picture] of a region as columns for JourneyMap's chunk cache: each block BlueMap has
      * as the block [guesser] takes its colour for, at its height, over water as deep as it looks,
-     * with the guessed biome, as a download writes Xaero's map.
+     * with the guessed biome, as a download writes Xaero's map; only of [chunks] (`z * 32 + x`) if given.
      */
-    private fun downloadColumns(
-        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, guesser: BlockGuesser,
+    fun downloadColumns(
+        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, guesser: BlockGuesser, chunks: java.util.BitSet? = null,
     ): SharedTerrain.Region {
         val region = SharedTerrain.Region(picture.regionX, picture.regionZ)
         val pixel = BlockGuesser.Pixel()
         val water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()
         for (pz in 0 until BlueMapPicture.REGION) for (px in 0 until BlueMapPicture.REGION) {
             if (picture.colour[pz * BlueMapPicture.REGION + px] == 0) continue
+            val index = (pz shr 4) * 32 + (px shr 4)
+            if (chunks != null && !chunks.get(index)) continue
             // The guessed biome: JourneyMap's day pictures keep none of their own.
             guesser.decide(picture, detail, px, pz, null, pixel)
-            val index = (pz shr 4) * 32 + (px shr 4)
             val chunk = region.chunks[index] ?: SharedTerrain.SharedChunk().also { region.chunks[index] = it }
             val c = (px and 15) * 16 + (pz and 15)
             chunk.state[c] = pixel.state
@@ -426,7 +428,7 @@ internal object JourneyMapEdits {
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
     fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? {
-        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId)
+        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId, keepInCache = true)
         job ?: return cannot
         job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return null
@@ -445,7 +447,9 @@ internal object JourneyMapEdits {
                     if (rule.clears(rx * CHUNKS + chunkX, rz * CHUNKS + chunkZ)) clears.set(chunkZ * CHUNKS + chunkX)
                 }
             }
-            val handed = queue(job, Edit(rx, rz, prepare = prepare) { pixels, _ ->
+            // What downloads and shared files filled in of them on JourneyMap's other maps goes too ([JourneyMapOtherMaps]).
+            val takeOut: ((IntArray) -> Unit)? = job.cache?.let { cache -> { _ -> cache.clear(rx, rz, clears) } }
+            val handed = queue(job, Edit(rx, rz, takeOut, prepare = prepare) { pixels, _ ->
                 var cleared = 0
                 for (chunkZ in 0 until CHUNKS) for (chunkX in 0 until CHUNKS) {
                     if (!clears.get(chunkZ * CHUNKS + chunkX)) continue
@@ -485,7 +489,7 @@ internal object JourneyMapEdits {
             Log.warn("{}: could not make the folder for its copies: {}", started.title, e.toString())
             return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
         } ?: return null to Ui.text("skysmapexposer.common.no_copies_folder")
-        if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(started.backups))
+        if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, started.backups)
         job = started.also { RegionJob.last = it }
         return started to null
     }

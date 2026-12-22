@@ -35,6 +35,7 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -48,8 +49,9 @@ import java.util.concurrent.Executors
  * draws them from the chunks it sees: the same colours, contour lines and shading.
  *
  * Only into a chunk's picture where it is empty, never over anything JourneyMap drew; and which
- * were drawn is kept (one byte per chunk in a file per region), so that once a download is undone
- * ([JourneyMapCacheWrites.Kind.WITHDRAWN]) exactly those are wiped again. Only the map you are
+ * were drawn is kept (one byte per chunk in a file per region, [DrawnMaps]), so that once a download
+ * is undone or cleared ([JourneyMapCacheWrites.Kind.WITHDRAWN]) exactly those are wiped again, and
+ * once its land is written again, exactly those are drawn again. Only the map you are
  * looking at is drawn (night, topo or biome, on the full-screen map or the minimap): the regions on
  * screen first, nearest first, then the rest of JourneyMap's cache, a few at a time off the client thread ([WORKERS], each with renderers of
  * its own), of the dimension the map shows: yours, or one toggled to, drawn as that dimension ([JourneyMapOtherWorld]).
@@ -68,6 +70,12 @@ internal object JourneyMapOtherMaps {
 
     /** Which maps each region has been done for since it last changed, by dimension. */
     private val done = ConcurrentHashMap<String, ConcurrentHashMap<Long, Int>>()
+
+    /** Regions changed since a worker last began on them, by dimension and region: not done, whatever it drew. */
+    private val changedSince = ConcurrentHashMap.newKeySet<Pair<String, Long>>()
+
+    /** Held while a region's file of what was drawn is read and written back. */
+    private val records = Any()
 
     /** Regions being drawn. */
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
@@ -112,7 +120,7 @@ internal object JourneyMapOtherMaps {
             // The dimension the map shows, yours or one toggled to ([JourneyMapOtherWorld]).
             val here = JourneyMapDimension.of(state) ?: continue
             if (here != level.dimension().identifier().toString() && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
-            val drawnFolder = server.resolve("journeymap-drawn").resolve(SafeFiles.name(here))
+            val drawnFolder = drawnFolder(server, here)
             val doneHere = done.getOrPut(here) { ConcurrentHashMap() }
             val unfinishedHere = unfinished.getOrPut(here) { ConcurrentHashMap() }
             val screen = Squares(JourneyMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
@@ -132,6 +140,7 @@ internal object JourneyMapOtherMaps {
                 val job = Job(here, x, z, wanted, drawnFolder)
                 worker.execute {
                     var finished = true
+                    changedSince.remove(here to region)
                     try {
                         finished = run(job)
                     } catch (e: Throwable) {
@@ -139,7 +148,10 @@ internal object JourneyMapOtherMaps {
                     } finally {
                         // Done only once all of it was drawn; else tried again a little later, a few times.
                         val tries = (unfinishedHere[region]?.first ?: 0) + 1
-                        if (finished || tries >= MAX_TRIES) {
+                        if (changedSince.contains(here to region)) {
+                            // Changed while it was drawn: looked at again.
+                            unfinishedHere.remove(region)
+                        } else if (finished || tries >= MAX_TRIES) {
                             unfinishedHere.remove(region)
                             doneHere.merge(region, wanted, Int::or)
                         } else {
@@ -169,11 +181,43 @@ internal object JourneyMapOtherMaps {
 
     /** Region ([regionX], [regionZ]) of [dimension] changed in the cache (a download, a shared map, an undo): done again when next on screen. Any thread. */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {
+        changedSince.add(dimension to packXZ(regionX, regionZ))
         done[dimension]?.remove(packXZ(regionX, regionZ))
         unfinished[dimension]?.remove(packXZ(regionX, regionZ))
     }
 
+    /**
+     * [chunks] (`z * 32 + x`) of region ([regionX], [regionZ]) of [dimension] were written into the
+     * cache again: those drawn from what was there before are drawn again ([changed]). [server] is
+     * this mod's folder for the server. Any thread but the client's.
+     */
+    fun rewritten(server: Path?, dimension: String, regionX: Int, regionZ: Int, chunks: BitSet) {
+        if (server != null) synchronized(records) {
+            // First, so a worker finishing just now keeps what is noted here.
+            changedSince.add(dimension to packXZ(regionX, regionZ))
+            val file = drawnFile(drawnFolder(server, dimension), regionX, regionZ)
+            if (Files.isRegularFile(file)) {
+                val drawn = readDrawn(file)
+                chunks.stream().forEach { drawn[it] = DrawnMaps.outdated(drawn[it]) }
+                SafeFiles.write(file, drawn)
+            }
+        }
+        changed(dimension, regionX, regionZ)
+    }
+
+    private fun drawnFolder(server: Path, dimension: String): Path = server.resolve("journeymap-drawn").resolve(SafeFiles.name(dimension))
+
+    private fun drawnFile(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.drawn")
+
+    /** Each chunk's [DrawnMaps] byte, `z * 32 + x`; none drawn where there is no file or it does not read. */
+    private fun readDrawn(file: Path): ByteArray = try {
+        if (Files.isRegularFile(file)) Files.readAllBytes(file).takeIf { it.size == CHUNKS } ?: ByteArray(CHUNKS) else ByteArray(CHUNKS)
+    } catch (e: Exception) {
+        ByteArray(CHUNKS)
+    }
+
     fun forget() {
+        changedSince.clear()
         done.clear()
         unfinished.clear()
         regionList = null
@@ -196,12 +240,8 @@ internal object JourneyMapOtherMaps {
         val otherType = if (level.dimension().identifier().toString() == job.dimension) null
         else JourneyMapOtherWorld.typeOf(job.dimension, level.registryAccess()) ?: return true
         val kinds = JourneyMapCacheWrites.kindsIn(job.dimension, job.regionX, job.regionZ) ?: return false
-        val drawnFile = job.drawnFolder.resolve("${job.regionX},${job.regionZ}.drawn")
-        val drawn = try {
-            if (Files.isRegularFile(drawnFile)) Files.readAllBytes(drawnFile).takeIf { it.size == CHUNKS } ?: ByteArray(CHUNKS) else ByteArray(CHUNKS)
-        } catch (e: Exception) {
-            ByteArray(CHUNKS)
-        }
+        val drawnFile = drawnFile(job.drawnFolder, job.regionX, job.regionZ)
+        val drawn = synchronized(records) { readDrawn(drawnFile) }
         val before = drawn.copyOf()
         val key = levelKey(job.dimension)
         // No night map where there is no sky to have one, as JourneyMap draws none of the Nether.
@@ -217,7 +257,7 @@ internal object JourneyMapOtherMaps {
         // A chunk to draw that JourneyMap had not loaded in time: tried again later.
         var missed = false
         for (i in 0 until CHUNKS) when (kinds[i]) {
-            Kind.ADDED -> if (all != 0 && drawn[i].toInt() and all != all) toDraw.add(i)
+            Kind.ADDED -> if (DrawnMaps.toDraw(drawn[i], all) != 0) toDraw.add(i)
             Kind.WITHDRAWN -> if (drawn[i].toInt() != 0) toWipe.add(i)
             // Mapped by JourneyMap since: it drew all its maps of it, over whatever was there.
             else -> drawn[i] = 0
@@ -264,10 +304,11 @@ internal object JourneyMapOtherMaps {
                     ChunkRenderContext.instance().begin(md)
                     try {
                         for ((bit, type) in types) {
-                            if (bit and all == 0 || drawn[i].toInt() and bit != 0) continue
+                            if (DrawnMaps.toDraw(drawn[i], bit and all) == 0) continue
                             val image = set.getChunkImage(md, type) ?: continue
                             image.use {
-                                if (!empty(it)) return@use
+                                // Drawn before, from what the cache had then: this mod's own, so drawn afresh.
+                                if (DrawnMaps.isOutdated(drawn[i], bit)) wipe(it) else if (!empty(it)) return@use
                                 val ok = when (bit) {
                                     NIGHT -> set.getChunkImage(md, day)?.use { scratch -> renderers.get().surface.render(scratch, it, md) } ?: false
                                     TOPO -> renderers.get().topo.render(it, md, null)
@@ -275,7 +316,7 @@ internal object JourneyMapOtherMaps {
                                 }
                                 if (ok) {
                                     set.setChunkImage(md, type, it)
-                                    drawn[i] = (drawn[i].toInt() or bit).toByte()
+                                    drawn[i] = DrawnMaps.drawn(drawn[i], bit)
                                     anyDrawn = anyDrawn or bit
                                 }
                             }
@@ -289,9 +330,9 @@ internal object JourneyMapOtherMaps {
                     val coord = RegionCoord.fromChunkPos(world, day, md.coord.x(), md.coord.z())
                     val set = RegionImageCache.INSTANCE.getRegionImageSet(coord)
                     for ((bit, type) in types) {
-                        if (drawn[i].toInt() and bit == 0) continue
+                        if (!DrawnMaps.isDrawn(drawn[i], bit)) continue
                         set.getChunkImage(md, type)?.use {
-                            for (z in 0 until 16) for (x in 0 until 16) it.setPixel(x, z, 0)
+                            wipe(it)
                             set.setChunkImage(md, type, it)
                         }
                     }
@@ -320,11 +361,21 @@ internal object JourneyMapOtherMaps {
                 }
             }
         }
-        if (!drawn.contentEquals(before)) {
+        synchronized(records) {
+            // Written into the cache again while this drew: still to be drawn again.
+            if (changedSince.contains(job.dimension to packXZ(job.regionX, job.regionZ))) {
+                val now = readDrawn(drawnFile)
+                for (i in 0 until CHUNKS) if (DrawnMaps.isOutdated(now[i], ALL)) drawn[i] = DrawnMaps.outdated(drawn[i])
+            }
+            if (drawn.contentEquals(before)) return@synchronized
             if (drawn.all { it.toInt() == 0 }) Files.deleteIfExists(drawnFile)
             else SafeFiles.write(drawnFile, drawn)
         }
         return !missed
+    }
+
+    private fun wipe(image: com.mojang.blaze3d.platform.NativeImage) {
+        for (z in 0 until image.height) for (x in 0 until image.width) image.setPixel(x, z, 0)
     }
 
     private fun empty(image: com.mojang.blaze3d.platform.NativeImage): Boolean {
@@ -346,6 +397,7 @@ internal object JourneyMapOtherMaps {
     private const val NIGHT = 1
     private const val TOPO = 2
     private const val BIOME = 4
+    private const val ALL = NIGHT or TOPO or BIOME
 
     /** How often the list of JourneyMap's cache files is read again. */
     private const val LIST_MS = 10_000L
