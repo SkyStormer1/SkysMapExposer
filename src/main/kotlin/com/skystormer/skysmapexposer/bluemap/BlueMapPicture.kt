@@ -122,9 +122,9 @@ object BlueMapPicture {
          * region (so across tile edges too) and just outside it ([fillRim]), 0 where BlueMap has
          * nothing: what BlueMap's terrain shows.
          */
-        fun shaded(x: Int, z: Int, shading: TilePixels.Shading = TilePixels.Shading.XAERO): Int {
+        fun shaded(x: Int, z: Int): Int {
             val c = colour[z * REGION + x]
-            return if (c == 0) 0 else TilePixels.shadeAt(c, x, z, 1, shading, ::heightAt)
+            return if (c == 0) 0 else TilePixels.shadeAt(c, x, z, 1, ::heightAt)
         }
 
         /** Copies one 16×16 chunk of pixels, heights and light from [other], keeping [count] accurate. */

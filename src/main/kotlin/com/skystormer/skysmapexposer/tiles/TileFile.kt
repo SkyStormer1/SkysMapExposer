@@ -35,10 +35,9 @@ object TileFile {
     const val MAGIC = 0x534D4554 // "SMET"
     /**
      * 2: shaded the way Xaero shades its map ([TilePixels.xaeroLight]). 3: edges lit with the
-     * neighbouring tiles' ground. 4: records the [TilePixels.Shading] mode used. Older files are
-     * fetched again ([OutOfDate]).
+     * neighbouring tiles' ground. Older files are fetched again ([OutOfDate]).
      */
-    const val VERSION = 4
+    const val VERSION = 3
 
     /** The presence mask's section. */
     private const val PRESENCE = 0
@@ -50,14 +49,7 @@ object TileFile {
     val NO_NEIGHBOURS = listOf("", "", "")
 
     /** @property lit the hashes of the pictures north, west and north-west its edges were lit with, "" for none. */
-    class Header(
-        val hash: String,
-        val lit: List<String>,
-        val tileSize: Int,
-        val imageSize: Int,
-        val sections: Map<Int, LongArray>,
-        val shading: Byte = TilePixels.Shading.XAERO.id,
-    ) {
+    class Header(val hash: String, val lit: List<String>, val tileSize: Int, val imageSize: Int, val sections: Map<Int, LongArray>) {
         val factors: Set<Int> get() = sections.keys - PRESENCE - EDGES
 
         /** Whether the file keeps what lighting its edges again takes ([edges]). */
@@ -75,7 +67,6 @@ object TileFile {
     fun encode(
         hash: String, colours: IntArray, imageSize: Int, tileSize: Int, factors: List<Int>,
         lit: List<String> = NO_NEIGHBOURS, edges: TilePixels.Edges? = null,
-        shading: TilePixels.Shading = TilePixels.Shading.XAERO,
         level: Int = Deflater.DEFAULT_COMPRESSION, pack: (IntArray, Int) -> ByteArray = ::pack,
     ): ByteArray {
         val deflater = Deflater(level)
@@ -91,7 +82,6 @@ object TileFile {
             DataOutputStream(head).use { out ->
                 out.writeInt(MAGIC)
                 out.writeInt(VERSION)
-                out.writeByte(shading.id.toInt())
                 out.writeUTF(hash)
                 lit.forEach(out::writeUTF)
                 out.writeInt(tileSize)
@@ -166,7 +156,6 @@ object TileFile {
         if (input.readInt() != MAGIC) throw IOException("not a tile file")
         val version = input.readInt()
         if (version != VERSION) throw OutOfDate(version)
-        val shading = input.readByte()
         val hash = input.readUTF()
         val lit = List(3) { input.readUTF() }
         val tileSize = input.readInt()
@@ -182,7 +171,7 @@ object TileFile {
             sections[factor] = longArrayOf(offset, length)
         }
         if (PRESENCE !in sections) throw IOException("damaged tile file")
-        return Header(hash, lit, tileSize, imageSize, sections, shading)
+        return Header(hash, lit, tileSize, imageSize, sections)
     }
 
     private fun section(channel: FileChannel, header: Header, id: Int, expected: Long): ByteArray {

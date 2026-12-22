@@ -64,8 +64,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     val voxySyncIndex = VoxySyncIndex(folder, io)
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val regionAges = RegionAges(cacheWork)
-    private val shading = if (!MapMods.xaeroWorldMap && MapMods.journeyMap) TilePixels.Shading.JOURNEYMAP else TilePixels.Shading.XAERO
-    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers, shading)
+    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 

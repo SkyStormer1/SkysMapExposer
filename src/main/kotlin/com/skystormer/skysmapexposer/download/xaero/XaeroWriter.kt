@@ -385,9 +385,6 @@ object XaeroWriter {
 
         fun block(processor: MapProcessor, px: Int, pz: Int, old: MapBlock?, tally: Tally): MapBlock?
 
-        /** Allows a palette to learn colour alignment from an already-loaded [region] once. */
-        fun calibrate(palette: XaeroPalette, region: MapRegion) {}
-
         /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([MapClear]). */
         fun clears(chunkX: Int, chunkZ: Int): Boolean = false
 
@@ -420,8 +417,6 @@ object XaeroWriter {
         }
         override val regionX get() = picture.regionX
         override val regionZ get() = picture.regionZ
-
-        override fun calibrate(palette: XaeroPalette, region: MapRegion) = palette.calibrateFrom(region, picture)
 
         override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) = picture.countInChunk(chunkInRegionX, chunkInRegionZ)
 

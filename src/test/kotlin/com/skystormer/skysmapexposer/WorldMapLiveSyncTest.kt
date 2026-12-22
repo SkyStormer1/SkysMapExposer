@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
-import com.skystormer.skysmapexposer.download.ColorCalibration
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
@@ -30,11 +29,13 @@ class WorldMapLiveSyncTest {
         val patch = WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, picture, BitSet(), replacement, IntArray(1024))
         val pixels = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { original }
 
-        val result = JourneyMapLiveSync.mergePatch(pixels, patch, null, ColorCalibration.Transform.IDENTITY)
+        val result = JourneyMapLiveSync.mergePatch(pixels, patch, null)
 
         for (z in 0 until 16) for (x in 0 until 16) assertEquals(original, pixels[z * JourneyMapFiles.REGION + x])
         assertFalse(result.synced[0])
         assertTrue(result.synced[1])
+        // Written in BlueMap's own colours, as its terrain shows, whatever your map looks like around it.
+        for (z in 0 until 16) for (x in 16 until 32) assertEquals(picture.shaded(x, z), pixels[z * JourneyMapFiles.REGION + x])
         assertTrue(result.changed)
         assertEquals(original, pixels[2 * 16]) // The rest of the region was never requested.
     }

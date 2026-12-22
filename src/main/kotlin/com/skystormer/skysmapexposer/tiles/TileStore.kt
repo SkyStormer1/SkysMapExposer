@@ -71,7 +71,6 @@ class TileStore(
     private val blueMap: BlueMap,
     private val folder: Path,
     private val workers: ExecutorService,
-    private val shading: TilePixels.Shading = TilePixels.Shading.XAERO,
 ) {
 
     data class Key(val map: String, val lod: Int, val x: Int, val z: Int)
@@ -755,7 +754,6 @@ class TileStore(
             if (Files.exists(file)) {
                 val (header, present) = TileFile.presence(file)
                 val hash = meta.getProperty("hash")
-                if (header.shading != shading.id) throw IOException("tile file made for shading ${header.shading}")
                 if (header.tileSize != tile.tileSize) throw IOException(Ui.text("skysmapexposer.core.made_for_block_tiles", header.tileSize, tile.tileSize))
                 if (hash != null && header.hash != hash) throw IOException(Ui.text("skysmapexposer.core.made_from_another_picture"))
                 tile.imageSize = header.imageSize
@@ -789,10 +787,10 @@ class TileStore(
     private fun build(tile: Tile, source: IntArray, hash: String, contentMinute: Int, modifiedAtMs: Long = 0L) {
         val key = tile.key
         val (rim, lit) = rim(key, tile.tileSize)
-        val colours = TilePixels.decode(source, tile.tileSize, tile.blocksPerPixel, rim, shading)
+        val colours = TilePixels.decode(source, tile.tileSize, tile.blocksPerPixel, rim)
         val imageSize = tile.tileSize + 1
         val edges = TilePixels.Edges.of(source, tile.tileSize, tile.blocksPerPixel)
-        SafeFiles.write(tileFile(key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), lit, edges, shading))
+        SafeFiles.write(tileFile(key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), lit, edges))
         tile.imageSize = imageSize
         ready(tile, TilePixels.presence(colours), contentMinute)
         relightAround(key, tile.tileSize to lit)
@@ -835,14 +833,14 @@ class TileStore(
         try {
             val file = tileFile(key)
             val (header, edges) = TileFile.edges(file)
-            if (edges == null || header.shading != shading.id) return@locked
+            if (edges == null) return@locked
             val now = litBy(key, header.tileSize)
             if (now == header.lit) return@locked
             val (useRim, useLit) = if (now == lit && header.tileSize == tileSize) rim to lit else rim(key, header.tileSize)
             if (useLit == header.lit) return@locked
             val pixels = TileFile.pixels(file, 1) ?: return@locked
-            val colours = TilePixels.relit(pixels, TileFile.presence(file).second, header.tileSize, edges, useRim, shading)
-            SafeFiles.write(file, TileFile.encode(header.hash, colours, header.imageSize, header.tileSize, TilePixels.factorsFor(header.tileSize), useLit, edges, shading))
+            val colours = TilePixels.relit(pixels, TileFile.presence(file).second, header.tileSize, edges, useRim)
+            SafeFiles.write(file, TileFile.encode(header.hash, colours, header.imageSize, header.tileSize, TilePixels.factorsFor(header.tileSize), useLit, edges))
             if (tiles.containsKey(key)) repaintDue[key] = System.currentTimeMillis() + REPAINT_QUIET_MS
         } catch (e: Exception) {
             // Let go of or replaced meanwhile, or stopped on leaving: nothing to light.

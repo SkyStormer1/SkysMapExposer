@@ -1,12 +1,10 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.download.BlockGuesser
-import com.skystormer.skysmapexposer.download.ColorCalibration
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overColour
@@ -85,16 +83,11 @@ internal class DetailedBlueMap(
         fun hasColumn(i: Int): Boolean = columns.colour[i] ushr 24 >= 128
 
         /** Uses the model's coverage to retain the standard picture under a partial or missing face. */
-        fun picture(
-            i: Int,
-            lowres: BlueMapPicture.RegionPicture,
-            shading: TilePixels.Shading = TilePixels.Shading.XAERO,
-            calibration: ColorCalibration.Transform = ColorCalibration.Transform.IDENTITY,
-        ): Int {
+        fun picture(i: Int, lowres: BlueMapPicture.RegionPicture): Int {
             val x = i % REGION
             val z = i / REGION
             val colour = columns.colour[i]
-            if (colour ushr 24 == 0) return calibration.applyRgb(lowres.shaded(x, z, shading))
+            if (colour ushr 24 == 0) return lowres.shaded(x, z)
             val y = columns.height[i].toInt()
             fun neighbour(index: Int): Int = when {
                 hasColumn(index) -> columns.height[index].toInt()
@@ -103,11 +96,10 @@ internal class DetailedBlueMap(
             }
             val north = if (z > 0) neighbour(i - REGION) else y
             val west = if (x > 0) neighbour(i - 1) else y
-            val slopeScale = if (shading == TilePixels.Shading.JOURNEYMAP) 0.055f else 0.045f
-            val slope = ((y - north) + (y - west)).coerceIn(-4, 4) * slopeScale
-            val shaded = calibration.applyRgb(shadeColour(colour, 1 + slope))
+            val slope = ((y - north) + (y - west)).coerceIn(-4, 4) * 0.045f
+            val shaded = shadeColour(colour, 1 + slope)
             if (colour ushr 24 == 255) return shaded
-            return overColour(calibration.applyRgb(lowres.shaded(x, z, shading)), shaded, colour ushr 24)
+            return overColour(lowres.shaded(x, z), shaded, colour ushr 24)
         }
 
         fun decide(i: Int, colour: Int, biome: ResourceKey<Biome>?, guesser: BlockGuesser, into: BlockGuesser.Pixel) {

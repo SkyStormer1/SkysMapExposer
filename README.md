@@ -695,6 +695,9 @@ screenshots; those of 1.10.0 come from a test world with made-up players.
   finding a server's BlueMap by itself, player heads on Xaero's and JourneyMap's minimaps,
   **Prefer BlueMap terrain**, the update notice, the German translation, and the
   release workflow, in [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
+- **[SkyExit](https://github.com/SkyExit)** and **[SkyStormer1](https://github.com/SkyStormer1)** together made the list of
+  blocks downloads into Xaero's map choose from, SkyExit's part in
+  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8).
 
 ## License
 

@@ -7,17 +7,13 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.daemonThreads
-import com.skystormer.skysmapexposer.download.BlockGuesser
-import com.skystormer.skysmapexposer.download.ColorCalibration
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
-import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
-import com.skystormer.skysmapexposer.tiles.TilePixels
 import net.minecraft.client.Minecraft
 import java.nio.file.Path
 import java.util.BitSet
@@ -55,13 +51,6 @@ internal object JourneyMapLiveSync {
     private val written = ConcurrentLinkedQueue<Written>()
     private val writing = AtomicInteger()
 
-    private val calibrationLock = Any()
-    @Volatile private var calibration = ColorCalibration.Transform.IDENTITY
-    @Volatile private var calibrated = false
-    private var calibratedSession: Session? = null
-    private var calibratedDimension: String? = null
-    private var guesser: BlockGuesser? = null
-
     fun queueFull(): Boolean = queue.isFull() || writing.get() >= MAX_WRITING
 
     fun enqueue(patch: WorldMapLivePatch): Boolean {
@@ -72,13 +61,6 @@ internal object JourneyMapLiveSync {
     fun forget() {
         queue.clear()
         written.clear()
-        synchronized(calibrationLock) {
-            calibration = ColorCalibration.Transform.IDENTITY
-            calibrated = false
-            calibratedSession = null
-            calibratedDimension = null
-            guesser = null
-        }
     }
 
     fun tick() {
@@ -98,17 +80,6 @@ internal object JourneyMapLiveSync {
         val level = Minecraft.getInstance().level ?: return
         val folder = JourneyMapFiles.dayFolder(patch.dimension) ?: return
         val biomes = JourneyMapImportedBiomes.folder(patch.dimension)
-        val registries = level.registryAccess()
-        val activeGuesser = synchronized(calibrationLock) {
-            if (calibratedSession !== session || calibratedDimension != patch.dimension || guesser == null) {
-                calibration = ColorCalibration.Transform.IDENTITY
-                calibrated = false
-                calibratedSession = session
-                calibratedDimension = patch.dimension
-                guesser = BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour)
-            }
-            guesser!!
-        }
 
         // Re-validate loaded state and recent visit grace immediately before writing (`review-1.11.md` P1 #1).
         val skipChunks = computeFreshOrLoaded(patch, level)
@@ -120,8 +91,7 @@ internal object JourneyMapLiveSync {
             if (holder != null) {
                 val pixels = JourneyMapFiles.pixelsOf(holder)
                 if (pixels != null) {
-                    val activeCalibration = maybeCalibrate(patch, pixels, activeGuesser)
-                    val result = mergePatch(pixels, patch, oldChunks, activeCalibration, skipChunks)
+                    val result = mergePatch(pixels, patch, oldChunks, skipChunks)
                     if (result.changed) {
                         if (!JourneyMapFiles.replaceHeld(holder, pixels)) return
                         JourneyMapTerrain.changed(patch.dimension, rx, rz)
@@ -158,8 +128,7 @@ internal object JourneyMapLiveSync {
                     Written(patch, folder, null, BitSet(), BitSet())
                 } else {
                     val before = pixels.copyOf()
-                    val activeCalibration = maybeCalibrate(patch, pixels, activeGuesser)
-                    val merged = mergePatch(pixels, patch, oldChunks, activeCalibration, skipChunks)
+                    val merged = mergePatch(pixels, patch, oldChunks, skipChunks)
                     if (merged.changed) JourneyMapFiles.write(file, pixels)
                     val guess = patch.picture.guess
                     if (Config.guessBiomes && guess != null && biomes != null && !merged.synced.isEmpty) {
@@ -249,24 +218,6 @@ internal object JourneyMapLiveSync {
         return changed
     }
 
-    private fun maybeCalibrate(
-        patch: WorldMapLivePatch,
-        existing: IntArray,
-        guesser: BlockGuesser,
-    ): ColorCalibration.Transform {
-        if (calibrated) return calibration
-        synchronized(calibrationLock) {
-            if (!calibrated) {
-                val learned = JourneyMapEdits.calibrateJourneyMap(patch.picture, existing, guesser)
-                if (!learned.isIdentity) {
-                    calibration = learned
-                    calibrated = true
-                }
-            }
-            return calibration
-        }
-    }
-
     private fun computeFreshOrLoaded(patch: WorldMapLivePatch, level: net.minecraft.client.multiplayer.ClientLevel): BitSet? {
         if (level.dimension().identifier().toString() != patch.dimension) return null
         val skip = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
@@ -304,7 +255,6 @@ internal object JourneyMapLiveSync {
         pixels: IntArray,
         patch: WorldMapLivePatch,
         oldChunks: BitSet?,
-        calibration: ColorCalibration.Transform,
         skipChunks: BitSet? = null,
     ): MergeResult {
         var changed = false
@@ -326,9 +276,8 @@ internal object JourneyMapLiveSync {
             var anyWritten = false
             for (pz in z0 until z0 + 16) {
                 for (px in x0 until x0 + 16) {
-                    val shaded = patch.picture.shaded(px, pz, TilePixels.Shading.JOURNEYMAP)
-                    if (shaded == 0) continue
-                    val colour = calibration.applyRgb(shaded)
+                    val colour = patch.picture.shaded(px, pz)
+                    if (colour == 0) continue
                     val i = pz * JourneyMapFiles.REGION + px
                     val wasOpaque = pixels[i] ushr 24 != 0
                     if (wasOpaque) {

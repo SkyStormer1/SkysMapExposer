@@ -12,9 +12,7 @@ import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.BlockGuesser
-import com.skystormer.skysmapexposer.download.BlockPalette
 import com.skystormer.skysmapexposer.download.ChunkCount
-import com.skystormer.skysmapexposer.download.ColorCalibration
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.Config
@@ -29,7 +27,6 @@ import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.UnreadableRegion
 import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.daemonThreads
@@ -176,24 +173,11 @@ internal object JourneyMapEdits {
             val old = oldChunks(job, age, rx, rz)
             gaps(job.folder, rx, rz, blocks, old).also { if (old != null && !it.isEmpty) olds[rx to rz] = old }
         }
-        var calibration = ColorCalibration.Transform.IDENTITY
-        var calibrated = false
         job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed) { region, detail ->
             val rx = region.regionX
             val rz = region.regionZ
-            if (!calibrated) {
-                val existing = JourneyMapFiles.read(JourneyMapFiles.regionFile(job.folder, rx, rz))
-                if (existing != null) {
-                    calibration = calibrateJourneyMap(region, existing, guesser)
-                    if (!calibration.isIdentity) {
-                        guesser.calibration = calibration
-                        calibrated = true
-                    }
-                }
-            }
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i ->
-                detail?.picture(i, region, TilePixels.Shading.JOURNEYMAP, calibration)
-                    ?: calibration.applyRgb(region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION, TilePixels.Shading.JOURNEYMAP))
+                detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
             }
             val guess = region.guess
             if (guess != null && biomes != null) {
@@ -287,38 +271,6 @@ internal object JourneyMapEdits {
             }
         }
         return region
-    }
-
-    /**
-     * Learns an Oklab colour alignment from up to 256 flat, non-water explored pixels in [existing]
-     * against JourneyMap-shaded BlueMap pixels in [region].
-     */
-    internal fun calibrateJourneyMap(
-        region: BlueMapPicture.RegionPicture,
-        existing: IntArray,
-        guesser: BlockGuesser,
-    ): ColorCalibration.Transform {
-        val samples = ArrayList<ColorCalibration.Sample>(256)
-        for (pz in 1 until JourneyMapFiles.REGION step 3) {
-            for (px in 1 until JourneyMapFiles.REGION step 3) {
-                val i = pz * JourneyMapFiles.REGION + px
-                val target = existing[i]
-                if (target ushr 24 < 250) continue
-                val bm = region.colour[i]
-                if (bm == 0) continue
-                val h = region.height[i].toInt()
-                if (region.colour[i - 1] == 0 || region.colour[i - JourneyMapFiles.REGION] == 0) continue
-                if (region.height[i - 1].toInt() != h || region.height[i - JourneyMapFiles.REGION].toInt() != h) continue
-                if (guesser.isWater(bm, h)) continue
-                val targetLab = BlockPalette.toLab(target and 0xFFFFFF)
-                if (targetLab.b < -0.05f && targetLab.l < 0.65f) continue
-                val shadedBm = region.shaded(px, pz, TilePixels.Shading.JOURNEYMAP)
-                samples.add(ColorCalibration.Sample(shadedBm and 0xFFFFFF, target and 0xFFFFFF))
-                if (samples.size >= 256) break
-            }
-            if (samples.size >= 256) break
-        }
-        return ColorCalibration.fit(samples)
     }
 
     /**

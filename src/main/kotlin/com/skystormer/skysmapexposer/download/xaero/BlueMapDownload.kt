@@ -425,7 +425,6 @@ object BlueMapDownload {
             XaeroWriter.release(region)
             return skip(job, pending, SkippedRegions.UNREADABLE)
         }
-        if (palette != null && active.next == 0) pixels.calibrate(palette, region)
         if (active.writtenAt != 0L) {
             // Wait for Xaero to upload only the modified tile chunks before saving,
             // so MapSaveLoad does not refresh all 64 tile chunks back to blank.

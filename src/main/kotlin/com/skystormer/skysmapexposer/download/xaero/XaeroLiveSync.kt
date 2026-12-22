@@ -36,7 +36,6 @@ internal object XaeroLiveSync {
     ) {
         var region: MapRegion? = null
         var tileChunkPos = 0
-        var calibrated = false
         var writtenAt = 0L
         val since = System.currentTimeMillis()
         val tally = XaeroWriter.Tally()
@@ -73,9 +72,6 @@ internal object XaeroLiveSync {
 
         override fun block(processor: MapProcessor, px: Int, pz: Int, old: MapBlock?, tally: XaeroWriter.Tally): MapBlock? =
             delegate.block(processor, px, pz, old, tally)
-
-        override fun calibrate(palette: XaeroPalette, region: MapRegion) =
-            delegate.calibrate(palette, region)
 
         override fun mayReplace(chunkInRegionX: Int, chunkInRegionZ: Int, unexploredOnly: Boolean): Boolean {
             if (freshOrLoaded(chunkInRegionX, chunkInRegionZ)) return false
@@ -230,10 +226,6 @@ internal object XaeroLiveSync {
             current.synced,
             current.external,
         )
-        if (!current.calibrated) {
-            current.calibrated = true
-            pixels.calibrate(activePalette, region)
-        }
 
         var doneInTick = 0
         while (current.tileChunkPos < current.tileChunks.size && doneInTick < TILE_CHUNKS_PER_TICK && System.nanoTime() <= deadline) {
