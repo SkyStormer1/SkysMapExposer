@@ -274,6 +274,7 @@ class SurfaceChunkBuilder(
             LevelChunkSection(blockStates, biomeStates).also { if (s in occupied) it.recalcBlockCounts() }
         }
 
+        val tops = IntArray(256) { if (topYs[it] == Int.MIN_VALUE) -1 else topYs[it] - minY }
         val sky = Array(sectionCount) { DataLayer() }
         val blockLight = Array(sectionCount) { DataLayer() }
         val minOccupiedBlockY = (minSectionY + occupied.first) * 16
@@ -305,7 +306,7 @@ class SurfaceChunkBuilder(
             }
         }
 
-        return BuiltChunk(pos, minSectionY, sections, sky, blockLight, occupied.first, occupied.last)
+        return BuiltChunk(pos, minSectionY, sections, sky, blockLight, occupied.first, occupied.last, FlatGround(tops, ::goneIfNotDrawn))
     }
 
     private fun holderOf(key: ResourceKey<Biome>): Holder<Biome> = biomeHolders.getOrPut(key) {

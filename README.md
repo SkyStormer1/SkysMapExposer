@@ -448,6 +448,16 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
 
 - **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it
   has is left alone. When you load a chunk for real, the real one replaces the filled one as usual.
+- **Keeps what is underground.** Where Voxy holds ground you explored and BlueMap has something newer,
+  only the blocks BlueMap shows differently are written. Caves, spawners, chests and everything else it
+  cannot see stay as you saw them. From flat tiles, only columns that got higher or lower change.
+- **Voxy Server Side.** On a server that sends chunks for Voxy itself, with its mod (Voxy Server Side, or LOD Server
+  Support) installed on your side too, those go into Voxy as sent, but where the server hides ores, chests or whole
+  pieces of ground you saw yourself, yours stay. Live sync and the fill leave such chunks alone unless BlueMap is newer.
+- **What is newer than your visit.** By the date BlueMap's tiles carry. Its own web server sends none: then a change
+  counts if BlueMap told of it after you left, or if its flat map looks different from when you were last there or
+  later. It is written ten minutes after your visit at the earliest, as BlueMap can be that far behind. Changes under
+  a roof made while you were offline cannot be found this way.
 - **What it looks like.** Every face BlueMap draws belongs to one block, so the visible surface is
   rebuilt block by block: builds, trees, farms in the sky and the ground under them. Hidden ground
   is filled in below, water down to its floor, light is the light BlueMap shows, and biomes are

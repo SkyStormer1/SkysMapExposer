@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
@@ -46,14 +47,30 @@ import kotlin.math.abs
  */
 object VoxyLiveSync {
 
-    private class DecodedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long)
-    private class DecodedHires(val tile: ChunkRebuilder.Tile, val hash24: Int, val modifiedAtMs: Long)
+    private class DecodedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long, val fetchedAt: Long = System.currentTimeMillis())
+    private class DecodedHires(val tile: ChunkRebuilder.Tile, val hash24: Int, val modifiedAtMs: Long, val fetchedAt: Long)
+
+    /** A square of a flat tile that is not as [FlatRecord] has it: its 3D ground is to be looked at again. */
+    private class ChangedCell(val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long, val changedAfter: Long)
 
     private sealed interface FetchResult<out T> {
         class Hit<T>(val value: T) : FetchResult<T>
         object NotModified : FetchResult<Nothing>
         object Empty : FetchResult<Nothing>
         object Failed : FetchResult<Nothing>
+    }
+
+    /**
+     * What came of a tile: whether every chunk under it that is Voxy's to have was looked at and, where it changed,
+     * written; whether it [failed] to download; and when to look again, as you were there too
+     * recently to believe a tile without a date ([VoxySyncPolicy.lookAgainAt]), or 0.
+     */
+    internal class Looked(val settled: Boolean, val failed: Boolean = false, val againAt: Long = 0L) {
+        /** Whether it may go on record as up to date: nothing is left to do, now or later. */
+        val done: Boolean get() = settled && againAt == 0L
+
+        /** Both, as one. */
+        operator fun plus(other: Looked) = Looked(settled && other.settled, failed || other.failed, maxOf(againAt, other.againAt))
     }
 
     private class Job(
@@ -76,6 +93,23 @@ object VoxyLiveSync {
         val liveQueue = VoxySyncIndex.DebounceQueue()
         val liveHiresQueue = VoxySyncIndex.DebounceQueue()
         val sharedUpdateQueue = ArrayDeque<Pair<Int, Int>>()
+
+        /** The live 3D tile being dealt with, and when BlueMap told of it. */
+        @Volatile var hiresInWork: Pair<Pair<Int, Int>, Long>? = null
+
+        /** Whether BlueMap tells which 3D tiles it changes: it did. */
+        @Volatile var hears3d = false
+
+        /** The sizes of BlueMap's tiles, once known. */
+        @Volatile var flatTileSize = 0
+        @Volatile var hiresLayout: BlueMap.HiresLayout? = null
+        /** Whether BlueMap sends its 3D tiles without a date, as its own web server does; null until one came. */
+        @Volatile var hiresUndated: Boolean? = null
+
+        /** From when until when BlueMap was listened to without a gap, not yet put on [FlatRecord]; 0 for neither. */
+        @Volatile var heardSince = 0L
+        @Volatile var heardUntil = 0L
+        val startedAt = System.currentTimeMillis()
         val checkedNotNewerHires = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val checkedNotNewerSurface = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val syncedNow = AtomicInteger()
@@ -97,7 +131,6 @@ object VoxyLiveSync {
     @Volatile private var job: Job? = null
     @Volatile private var playerChunkX = 0
     @Volatile private var playerChunkZ = 0
-    @Volatile private var renderDistance = 12
     @Volatile private var syncRadius = Config.voxySyncRadius
     @Volatile private var gameBusy = false
 
@@ -125,7 +158,6 @@ object VoxyLiveSync {
         gameBusy = FramePacer.game.slow
         playerChunkX = player.chunkPosition().x()
         playerChunkZ = player.chunkPosition().z()
-        renderDistance = minecraft.options.effectiveRenderDistance
         syncRadius = Config.voxySyncRadius
 
         val dimension = level.dimension().identifier().toString()
@@ -168,7 +200,9 @@ object VoxyLiveSync {
         if (lod != 1) return
         val current = job ?: return
         if (!current.stopped && current.map == map) {
-            current.liveQueue.mark(tileX, tileZ, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            if (current.voxyEnabled) current.session.flatRecord.markChanged(current.dimension, tileX, tileZ, current.heardSince, now)
+            current.liveQueue.mark(tileX, tileZ, now)
         }
     }
 
@@ -176,8 +210,21 @@ object VoxyLiveSync {
     fun onLiveHiresTile(map: String, tileX: Int, tileZ: Int) {
         val current = job ?: return
         if (!current.stopped && current.voxyEnabled && current.map == map && current.source != Config.TerrainFillSource.SURFACE) {
+            current.hears3d = true
             current.liveHiresQueue.mark(tileX, tileZ, System.currentTimeMillis())
         }
+    }
+
+    /** Keeps note of how long BlueMap has been listened to; [put] on the flat tiles' record when asked, or when there was a gap. */
+    private fun noteHeard(job: Job, put: Boolean) = synchronized(job) {
+        val heard = job.session.heardOf(job.map)
+        val since = if (heard == null) 0L else maxOf(heard.first, job.startedAt)
+        if (put || since != job.heardSince) {
+            if (since == job.heardSince && heard != null) job.heardUntil = heard.second
+            if (job.voxyEnabled) job.session.flatRecord.heard(job.dimension, job.heardSince, job.heardUntil)
+        }
+        job.heardSince = since
+        job.heardUntil = heard?.second ?: 0L
     }
 
     /** Called when SSE may have dropped events or reconnected (`review-1.11.md` P2 #10). */
@@ -221,12 +268,40 @@ object VoxyLiveSync {
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
         val level = Minecraft.getInstance().level ?: return true
         if (level.dimension().identifier().toString() != dimension) return true
-        if (abs(cx - playerChunkX) <= renderDistance && abs(cz - playerChunkZ) <= renderDistance) return true
-        return runCatching { level.chunkSource.hasChunk(cx, cz) }.getOrDefault(true)
+        return runCatching { MapExposerClient.hasServersChunk(level, cx, cz) }.getOrDefault(true)
+    }
+
+    private fun isInDimension(dimension: String): Boolean =
+        Minecraft.getInstance().level?.dimension()?.identifier()?.toString() == dimension
+
+    /** Whether the game shows a chunk there, the server's or Bobby's: your map draws those itself, and live sync's writers leave them out. */
+    private fun isShownNow(cx: Int, cz: Int): Boolean =
+        runCatching { Minecraft.getInstance().level?.chunkSource?.hasChunk(cx, cz) }.getOrNull() ?: true
+
+    /** The change BlueMap told of at [saidAt] in 3D tile ([hx], [hz]) is not in Voxy: its squares are looked at again, also in a later session. Returns the flat tiles over it. */
+    private fun leaveOpen(job: Job, hx: Int, hz: Int, saidAt: Long): Set<Pair<Int, Int>> {
+        val layout = job.hiresLayout ?: return emptySet()
+        val x = layout.blockX(hx)
+        val z = layout.blockZ(hz)
+        return job.session.flatRecord.lookAgain(
+            job.dimension, x until x + layout.tileSize, z until z + layout.tileSize, job.flatTileSize, saidAt - VoxySyncPolicy.KNOWN_SLACK_MS,
+        )
+    }
+
+    /** As the job ends: the live 3D changes it did not get to. Doing it twice changes nothing. */
+    private fun leaveWaitingOpen(job: Job) {
+        job.hiresInWork?.let { (tile, saidAt) -> leaveOpen(job, tile.first, tile.second, saidAt) }
+        for ((tile, saidAt) in job.liveHiresQueue.waiting()) leaveOpen(job, tile.first, tile.second, saidAt)
+    }
+
+    /** Stops it if it works for [session], which ends. */
+    fun forget(session: Session) {
+        if (job?.session === session) forget()
     }
 
     fun forget() {
         val current = job ?: return
+        noteHeard(current, put = true)
         job = null
         current.stopped = true
         current.target?.close()
@@ -236,8 +311,10 @@ object VoxyLiveSync {
             worker.interrupt()
             if (Thread.currentThread() !== worker) runCatching { worker.join(500) }
         }
-        current.session.voxySyncIndex.save()
+        leaveWaitingOpen(current)
+        current.session.saveVoxySync()
         current.session.worldMapSyncIndex.save()
+        current.session.flatRecord.save()
         synchronized(sharedDecoded) { sharedDecoded.clear() }
     }
 
@@ -278,6 +355,9 @@ object VoxyLiveSync {
                 runCatching { job.blueMap.hiresLayout(job.map) }.getOrNull()
             } else null
 
+            job.flatTileSize = tileSize
+            job.hiresLayout = hiresLayout
+
             val guide = if (Config.guessBiomes) BiomeGuide.forDimension(job.dimension) else null
             val worldMapGuesses = lruMap<Long, BiomeGuide.Guess?>(8)
             val surfaceBuilder = if (job.voxyEnabled && job.factory != null && job.vanillaColors != null && job.standingBiome != null) {
@@ -309,6 +389,11 @@ object VoxyLiveSync {
             var backoffMs = 0L
             var nextRetryAt = 0L
             var checkContentOnSpiral = false
+            var checkedOnce = false
+            // Whether a full check was ever begun: from then on, ground you come to is checked too.
+            var checksBegun = false
+            // While looking for changes, no copy kept somewhere between BlueMap and here will do.
+            var looking = false
 
             fun recordTileSuccess() {
                 backoffMs = 0L
@@ -343,11 +428,12 @@ object VoxyLiveSync {
                 if (job.stopped) return FetchResult.Empty
                 val result: FetchResult<DecodedSurface> = try {
                     // `review-1.11.md` P2 #8: always send `Cache-Control: no-cache` on live SSE revalidation.
-                    val reply = job.blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral)
+                    val askedAt = System.currentTimeMillis()
+                    val reply = job.blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral || looking)
                     lastSurfaceFetchAt = System.currentTimeMillis()
                     when (reply) {
                         is BlueMap.TileReply.Image -> {
-                            val entry = DecodedSurface(BlueMapPicture.decode(tx, tz, tileSize, reply.bytes), reply.modifiedAtMs)
+                            val entry = DecodedSurface(BlueMapPicture.decode(tx, tz, tileSize, reply.bytes), reply.modifiedAtMs, askedAt)
                             rendered.add(tx to tz)
                             synchronized(tileCache) { tileCache[tx to tz] = entry }
                             recordTileSuccess()
@@ -368,11 +454,9 @@ object VoxyLiveSync {
                 } catch (e: Exception) {
                     // `review-1.11.md` P2 #7: never let a single bad tile kill the live sync worker.
                     recordTileFailure("surface tile ($tx, $tz)", e)
-                    if (forceNetwork) job.liveQueue.mark(tx, tz, System.currentTimeMillis())
                     FetchResult.Failed
                 } catch (e: OutOfMemoryError) {
                     MemoryGuard.game.ranOut()
-                    if (forceNetwork) job.liveQueue.mark(tx, tz, System.currentTimeMillis())
                     FetchResult.Failed
                 }
                 if (result !is FetchResult.Failed) job.surfaceRetry.done(tx to tz)
@@ -394,15 +478,18 @@ object VoxyLiveSync {
                 if (wait > 0) Thread.sleep(wait)
                 if (job.stopped) return FetchResult.Empty
                 val result: FetchResult<DecodedHires> = try {
-                    val reply = job.blueMap.fetchHires(job.map, hx, hz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral)
+                    val askedAt = System.currentTimeMillis()
+                    val reply = job.blueMap.fetchHires(job.map, hx, hz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral || looking)
                     lastHiresFetchAt = System.currentTimeMillis()
                     when (reply) {
                         is BlueMap.TileReply.Image -> {
+                            job.hiresUndated = reply.modifiedAtMs == 0L
                             val faces = HiresTile.read(BlueMap.gunzipIfNeeded(reply.bytes, MAX_HIRES_BYTES))
                             val entry = DecodedHires(
                                 ChunkRebuilder.Tile(faces, hl.blockX(hx), hl.blockZ(hz)),
                                 VoxySyncIndex.bytesHash24(reply.bytes),
                                 reply.modifiedAtMs,
+                                askedAt,
                             )
                             synchronized(hiresCache) { hiresCache[hx to hz] = entry }
                             recordTileSuccess()
@@ -423,11 +510,9 @@ object VoxyLiveSync {
                     throw e
                 } catch (e: Exception) {
                     recordTileFailure("hires tile ($hx, $hz)", e)
-                    if (forceNetwork) job.liveHiresQueue.mark(hx, hz, System.currentTimeMillis())
                     FetchResult.Failed
                 } catch (e: OutOfMemoryError) {
                     MemoryGuard.game.ranOut()
-                    if (forceNetwork) job.liveHiresQueue.mark(hx, hz, System.currentTimeMillis())
                     FetchResult.Failed
                 }
                 if (result !is FetchResult.Failed) job.hiresRetry.done(hx to hz)
@@ -438,6 +523,134 @@ object VoxyLiveSync {
             val lowresSource = LowresSource(tileSize, hasSea = job.dimension == Config.OVERWORLD) { tx, tz ->
                 if ((tx to tz) !in rendered) return@LowresSource null
                 (fetchSurfaceTile(tx, tz, forceNetwork = false, ifModifiedSince = null) as? FetchResult.Hit)?.value?.tile
+            }
+
+            /**
+             * A flat tile for [FlatRecord], or null when it could not be had. Apart from
+             * [fetchSurfaceTile], which would use up a picture the map sync is still to write.
+             */
+            fun fetchFlat(tx: Int, tz: Int): DecodedSurface? {
+                synchronized(tileCache) { tileCache[tx to tz] }?.let { return it }
+                val wait = lastSurfaceFetchAt + SURFACE_HTTP_GAP_MS - System.currentTimeMillis()
+                if (wait > 0) Thread.sleep(wait)
+                if (job.stopped) return null
+                return try {
+                    val askedAt = System.currentTimeMillis()
+                    val reply = job.blueMap.fetchTile(job.map, 1, tx, tz, revalidate = checkContentOnSpiral || looking)
+                    lastSurfaceFetchAt = System.currentTimeMillis()
+                    recordTileSuccess()
+                    (reply as? BlueMap.TileReply.Image)?.let {
+                        DecodedSurface(BlueMapPicture.decode(tx, tz, tileSize, it.bytes), it.modifiedAtMs, askedAt)
+                    }?.also { synchronized(tileCache) { tileCache[tx to tz] = it } }
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    recordTileFailure("surface tile ($tx, $tz)", e)
+                    checkedOnce = false // looked at in another check
+                    null
+                } catch (e: OutOfMemoryError) {
+                    MemoryGuard.game.ranOut()
+                    checkedOnce = false
+                    null
+                }
+            }
+
+            // Tried once each between checks, so a flat tile that cannot be read never holds up the 3D ones.
+            val flatTried = HashSet<Pair<Int, Int>>()
+
+            /** Before 3D tile ([hx], [hz]) is downloaded: the flat tiles over it go on record, if they are not yet. */
+            fun recordFlat(hx: Int, hz: Int) {
+                val hl = hiresLayout ?: return
+                val x = hl.blockX(hx)
+                val z = hl.blockZ(hz)
+                for (at in BlueMapPicture.tilesOver(x, z, x + hl.tileSize - 1, z + hl.tileSize - 1, tileSize)) {
+                    val (tx, tz) = at
+                    if (at !in rendered || job.session.flatRecord.has(job.dimension, tx, tz, tileSize) || !flatTried.add(at)) continue
+                    val flat = fetchFlat(tx, tz) ?: continue
+                    job.session.flatRecord.start(job.dimension, tx, tz, FlatRecord.hashes(flat.tile), flat.fetchedAt) { has3dGround(job, tx, tz, tileSize, it) }
+                }
+            }
+
+            // The check's own work: flat tiles to compare with the record, then the squares that differ.
+            val flatToCheck = ArrayDeque<Pair<Int, Int>>()
+            val changedCells = ArrayDeque<ChangedCell>()
+
+            // Compared since the check began; those with 3D ground changed that was out of its range then; and those
+            // to compare again once you have been gone long enough. The world map's are apart, as it has no 3D ground.
+            val flatChecked = CheckedTiles(tileSize)
+            val flatLeft = HashSet<Pair<Int, Int>>()
+            val surfaceChecked = CheckedTiles(tileSize)
+            val flatHeld = HashMap<Pair<Int, Int>, Long>()
+
+            /** Not all of a flat tile's 3D ground could be written: looked at again as you move, or once all of it is within the radius. */
+            fun flatLeftOver(tile: Pair<Int, Int>) {
+                val wasWhole = !flatChecked.due(tile, playerChunkX, playerChunkZ, syncRadius)
+                if (wasWhole) flatChecked.changed(tile)
+            }
+
+            /** Whether what live sync may write there is 3D ground, not made from the flat tiles. */
+            fun in3dRange(tx: Int, tz: Int): Boolean {
+                if (hiresLayout == null || rebuilder == null || hiresTextures == null || job.source == Config.TerrainFillSource.SURFACE) return false
+                val radius = if (job.source != Config.TerrainFillSource.HYBRID) syncRadius
+                else if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
+                return tileInRadius(tx, tz, tileSize, playerChunkX, playerChunkZ, radius)
+            }
+
+            /** Whether the 3D tiles may write over ground you explored there: past the most 3D ground, the flat ones do. */
+            fun exploredIn3d(tx: Int, tz: Int): Boolean = in3dRange(tx, tz) && !(
+                job.source == Config.TerrainFillSource.HYBRID &&
+                    job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+                )
+
+            fun compareFlat(tx: Int, tz: Int) {
+                val chunkX = playerChunkX
+                val chunkZ = playerChunkZ
+                val radius = syncRadius
+                looking = true
+                val flat = try {
+                    fetchFlat(tx, tz)
+                } finally {
+                    looking = false
+                }
+                if (flat == null) return
+                flatChecked.checked(tx to tz, chunkX, chunkZ, radius)
+                flatLeft -= tx to tz
+                val hashes = FlatRecord.hashes(flat.tile)
+                val record = job.session.flatRecord
+                val in3d = in3dRange(tx, tz)
+                val explored3d = exploredIn3d(tx, tz)
+                val fromFlat = HashMap<Int, Long>()
+                for ((cell, known) in record.compare(job.dimension, tx, tz, hashes, flat.fetchedAt)) {
+                    // A date says more than the record does.
+                    val changedAfter = if (known > 0L && flat.modifiedAtMs == 0L) known + VoxySyncPolicy.KNOWN_SLACK_MS else 0L
+                    val blueMaps = has3dGround(job, tx, tz, tileSize, cell)
+                    val explored = changedAfter > 0L && hasOlderVisit(job, tx, tz, tileSize, cell, changedAfter)
+                    if (explored && !explored3d) fromFlat[cell] = changedAfter
+                    if (in3d && (blueMaps || (explored && explored3d))) {
+                        changedCells += ChangedCell(tx, tz, cell, hashes.size, hashes[cell], flat.fetchedAt, changedAfter)
+                    } else if (!blueMaps && cell !in fromFlat) {
+                        record.set(job.dimension, tx, tz, hashes.size, cell, hashes[cell], flat.fetchedAt)
+                    } else if (blueMaps) flatLeft += tx to tz
+                }
+                if (fromFlat.isEmpty()) return
+                val looked = syncSurfaceTile(
+                    job, tx, tz, tileSize, forceNetwork = false, checkContentHash = true,
+                    minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
+                ) { changedAfterOver(it, tx, tz, tileSize, fromFlat) }
+                if (looked.againAt > 0L) flatHeld[tx to tz] = looked.againAt
+                if (looked.failed) flatChecked.changed(tx to tz)
+                if (!looked.done || job.stopped) return
+                for (cell in fromFlat.keys) {
+                    if (!has3dGround(job, tx, tz, tileSize, cell)) record.set(job.dimension, tx, tz, hashes.size, cell, hashes[cell], flat.fetchedAt)
+                }
+            }
+
+            /** The flat tiles over 3D ground, the nearest first. */
+            fun flatOver3d(): List<Pair<Int, Int>> {
+                if (rebuilder == null || hiresTextures == null) return emptyList()
+                val radius = if (job.source != Config.TerrainFillSource.HYBRID) syncRadius
+                else if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
+                return buildSurfaceSpiral(rendered, tileSize, playerChunkX, playerChunkZ, radius)
             }
 
             fun rebuildQueues(centreCx: Int, centreCz: Int, radiusBlocks: Int): Pair<List<Pair<Int, Int>>, List<Pair<Int, Int>>> {
@@ -484,7 +697,9 @@ object VoxyLiveSync {
             var hiresIndex = 0
             var surfaceIndex = 0
             var budgetFull = job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
-            var lastRevalidatedAt = System.currentTimeMillis()
+            // Checked soon after you join, for what changed while you were away; not again each time you change dimension.
+            val startedAt = System.currentTimeMillis()
+            var lastRevalidatedAt = FlatRecord.countFrom(startedAt, job.session.flatRecord.checkedAt[job.dimension])
             job.totalTiles = hiresQueue.size + surfaceQueue.size
             job.doneTiles = 0
             job.caughtUp = hiresQueue.isEmpty() && surfaceQueue.isEmpty()
@@ -492,7 +707,9 @@ object VoxyLiveSync {
             job.doneSurfaceTiles = 0
             job.worldMapCaughtUp = surfaceQueue.isEmpty()
             var spiralStep = 0
+            var checkStep = 0
             var lastSavedAt = System.currentTimeMillis()
+            var heardPutAt = lastSavedAt
 
             while (!job.stopped) {
                 while (!job.stopped && (
@@ -516,10 +733,21 @@ object VoxyLiveSync {
                 if (job.stopped) break
 
                 val now = System.currentTimeMillis()
+                // Seldom, as it touches the whole record and that is then written whole ([Session.saveRecords]).
+                noteHeard(job, put = now - heardPutAt >= PUT_HEARD_EVERY_MS)
+                if (now - heardPutAt >= PUT_HEARD_EVERY_MS) heardPutAt = now
+                if (now - lastSavedAt >= SAVE_EVERY_MS) {
+                    lastSavedAt = now
+                    job.session.saveVoxySync()
+                    job.session.worldMapSyncIndex.save()
+                }
                 // `review-1.11.md` P2 #10: catch-up after missed SSE events or periodic revalidation.
-                if (job.revalidateRequested || (job.caughtUp && now - lastRevalidatedAt >= REVALIDATE_INTERVAL_MS)) {
+                if (FlatRecord.checkDue(now - lastRevalidatedAt, job.revalidateRequested, job.caughtUp, checkedOnce, job.session.hearsChangesOf(job.map))) {
+                    checkedOnce = true
+                    checksBegun = true
                     job.revalidateRequested = false
                     lastRevalidatedAt = now
+                    job.session.flatRecord.checkedAt[job.dimension] = now
                     checkContentOnSpiral = true
                     // A missed event can mean both changed and newly rendered tiles. Drop cached
                     // revisions before checking content, otherwise the periodic pass compares old hashes.
@@ -528,7 +756,7 @@ object VoxyLiveSync {
                     synchronized(sharedDecoded) { sharedDecoded.clear() }
                     lowresSource.clear()
                     worldMapGuesses.clear()
-                    rediscover()
+                    if (now - startedAt >= SAVE_EVERY_MS) rediscover() // else just done
                     val updated = rebuildQueues(playerChunkX, playerChunkZ, syncRadius)
                     hiresQueue = updated.first
                     surfaceQueue = updated.second
@@ -540,21 +768,45 @@ object VoxyLiveSync {
                     job.totalSurfaceTiles = surfaceQueue.size
                     job.doneSurfaceTiles = 0
                     job.worldMapCaughtUp = surfaceQueue.isEmpty()
+                    // The 3D ground is checked by the flat tiles over it, not by downloading all of it again.
+                    flatTried.clear()
+                    flatToCheck.clear()
+                    changedCells.clear()
+                    flatChecked.clear()
+                    flatLeft.clear()
+                    surfaceChecked.clear()
+                    flatToCheck += flatOver3d()
                 }
 
                 val liveHires = if (job.voxyEnabled && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null) {
                     job.liveHiresQueue.pollReady(now, HIRES_DEBOUNCE_MS, HIRES_MAX_DEBOUNCE_MS)
                 } else null
                 if (liveHires != null) {
+                    val saidAt = job.liveHiresQueue.polledSaidAt
+                    job.hiresInWork = liveHires to saidAt
+                    var left = true
                     val effectiveLimit = if (job.source == Config.TerrainFillSource.HYBRID) {
                         if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
                     } else syncRadius
                     if (hiresTileInRadius(liveHires.first, liveHires.second, hiresLayout!!, playerChunkX, playerChunkZ, effectiveLimit)) {
-                        syncHiresTile(
+                        // Downloaded since, as a neighbour of another: it has the change already.
+                        var kept = synchronized(hiresCache) { hiresCache[liveHires] }?.takeIf { it.fetchedAt > saidAt }
+                        val looked = syncHiresTile(
                             job, hiresLayout, hiresTextures!!, liveHires.first, liveHires.second,
-                            forceNetwork = true, checkContentHash = true, minSectionY, rebuilder!!, emptySection!!, ::fetchHiresTile,
-                        )
-                    }
+                            forceNetwork = true, checkContentHash = true, minSectionY, rebuilder!!, emptySection!!, { x, z, force, since ->
+                                val known = kept.takeIf { force && x to z == liveHires }
+                                kept = null // once: asked again, it is not new enough
+                                if (known != null) FetchResult.Hit(known) else fetchHiresTile(x, z, force, since)
+                            },
+                        ) { saidAt }
+                        // Still the news of [saidAt], however late it is written: you may have been there since.
+                        if (looked.failed && now - saidAt < LIVE_RETRY_FOR_MS) job.liveHiresQueue.again(liveHires.first, liveHires.second, saidAt, now + LIVE_RETRY_WAIT_MS)
+                        else if (looked.againAt > 0L) job.liveHiresQueue.again(liveHires.first, liveHires.second, saidAt, looked.againAt)
+                        left = !looked.done && !job.liveHiresQueue.contains(liveHires)
+                    } else synchronized(hiresCache) { hiresCache.remove(liveHires) }
+                    // Out of range or not written: found again by its flat tile, when you get there.
+                    if (left) leaveOpen(job, liveHires.first, liveHires.second, saidAt).forEach(flatChecked::changed)
+                    if (!job.stopped) job.hiresInWork = null
                     continue
                 }
 
@@ -562,16 +814,28 @@ object VoxyLiveSync {
                 if (!worldMapQueueFull) {
                     val live = job.liveQueue.pollReady(now, DEBOUNCE_MS, MAX_DEBOUNCE_MS)
                     if (live != null) {
-                        if (tileInRadius(live.first, live.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
-                            // `review-1.11.md` P1 #2: expose tile in `rendered` & invalidate both caches BEFORE LowresSource reads it.
-                            rendered.add(live)
-                            synchronized(tileCache) { tileCache.remove(live) }
-                            lowresSource.invalidate(live.first, live.second)
-                            surfaceBuilder?.invalidateTile(live.first, live.second)
-                            syncSurfaceTile(
+                        // `review-1.11.md` P1 #2: expose tile in `rendered` & invalidate both caches BEFORE LowresSource reads it.
+                        rendered.add(live)
+                        synchronized(tileCache) { tileCache.remove(live) }
+                        lowresSource.invalidate(live.first, live.second)
+                        surfaceBuilder?.invalidateTile(live.first, live.second)
+                        // Out of range it is checked when you get there.
+                        flatChecked.changed(live)
+                        surfaceChecked.changed(live)
+                        val chunkX = playerChunkX
+                        val chunkZ = playerChunkZ
+                        val radius = syncRadius
+                        if (tileInRadius(live.first, live.second, tileSize, chunkX, chunkZ, radius)) {
+                            val saidAt = job.liveQueue.polledSaidAt
+                            val looked = syncSurfaceTile(
                                 job, live.first, live.second, tileSize, forceNetwork = true, checkContentHash = true,
                                 minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
                             )
+                            if (!looked.failed) surfaceChecked.checked(live, chunkX, chunkZ, radius)
+                            if (looked.failed && now - saidAt < LIVE_RETRY_FOR_MS) job.liveQueue.again(live.first, live.second, saidAt, now + LIVE_RETRY_WAIT_MS)
+                            // Which of its squares changed: those may be ground you explored. And what it looks like
+                            // now goes on record, so a change made while you are away stands out.
+                            else if (job.voxyEnabled && live !in flatToCheck) flatToCheck += live
                         }
                         continue
                     }
@@ -618,6 +882,48 @@ object VoxyLiveSync {
                     continue
                 }
 
+                // In turns with new ground, so neither waits for all of the other.
+                val cell = if (hiresIndex < hiresQueue.size && ++checkStep % 2 != 0) null else changedCells.removeFirstOrNull()
+                if (cell != null && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null) {
+                    // No 3D tile from before the change: only those downloaded since the flat one was, or since BlueMap says without
+                    // a gap which 3D tiles it changes, as it tells of the flat one last. What it told of and is still waiting is old.
+                    synchronized(hiresCache) {
+                        hiresCache.entries.removeIf { (tile, kept) ->
+                            kept == null || job.liveHiresQueue.contains(tile) ||
+                                !(kept.fetchedAt >= cell.seenAt || (job.hears3d && job.heardSince in 1L until kept.fetchedAt))
+                        }
+                    }
+                    val (x, z) = FlatRecord.blocks(cell.tx, cell.tz, tileSize, cell.cell)
+                    var looked = Looked(true)
+                    looking = true
+                    for ((hx, hz) in FlatRecord.hiresOver(x, z, hiresLayout)) {
+                        looked += syncHiresTile(
+                            job, hiresLayout, hiresTextures, hx, hz, forceNetwork = false, checkContentHash = true,
+                            minSectionY, rebuilder, emptySection, ::fetchHiresTile,
+                        ) { pos ->
+                            // The square changed, not all that its 3D tiles cover.
+                            if (pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last) cell.changedAfter else 0L
+                        }
+                    }
+                    looking = false
+                    if (looked.againAt > 0L) flatHeld[cell.tx to cell.tz] = looked.againAt
+                    // Anything not looked at, held back or not written stays off the record, for the next check.
+                    if (!looked.settled) flatLeftOver(cell.tx to cell.tz)
+                    if (looked.done && !job.stopped) job.session.flatRecord.set(job.dimension, cell.tx, cell.tz, cell.cells, cell.cell, cell.hash, cell.seenAt)
+                    continue
+                }
+                flatHeld.entries.firstOrNull { it.value <= now }?.key?.let { due ->
+                    flatHeld.remove(due)
+                    synchronized(tileCache) { tileCache.remove(due) }
+                    if (due !in flatToCheck) flatToCheck += due
+                }
+                val flat = flatToCheck.removeFirstOrNull()
+                if (flat != null) {
+                    if (tileInRadius(flat.first, flat.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) compareFlat(flat.first, flat.second)
+                    else flatChecked.changed(flat)
+                    continue
+                }
+
                 val reachedBudget = job.source == Config.TerrainFillSource.HYBRID && !budgetFull &&
                     job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
                 if (reachedBudget || abs(playerChunkX - spiralCenterX) >= REORDER_CHUNKS || abs(playerChunkZ - spiralCenterZ) >= REORDER_CHUNKS || spiralRadius != syncRadius) {
@@ -640,6 +946,13 @@ object VoxyLiveSync {
                     job.totalSurfaceTiles = surfaceQueue.size
                     job.doneSurfaceTiles = 0
                     job.worldMapCaughtUp = surfaceQueue.isEmpty()
+                    // While BlueMap is listened to there is no other full check, so ground you come to is checked now.
+                    if (checksBegun) {
+                        val waiting = flatToCheck.toHashSet()
+                        flatOver3d().filterTo(flatToCheck) {
+                            it !in waiting && (it in flatLeft || flatChecked.due(it, spiralCenterX, spiralCenterZ, spiralRadius))
+                        }
+                    }
                 }
 
                 val canHires = job.voxyEnabled && hiresIndex < hiresQueue.size && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null
@@ -647,10 +960,18 @@ object VoxyLiveSync {
                 val pickSurface = canSurface && (!canHires || (++spiralStep % 2 == 0))
                 if (pickSurface) {
                     val (tx, tz) = surfaceQueue[surfaceIndex++]
-                    syncSurfaceTile(
-                        job, tx, tz, tileSize, forceNetwork = false, checkContentHash = checkContentOnSpiral,
+                    val chunkX = playerChunkX
+                    val chunkZ = playerChunkZ
+                    val radius = syncRadius
+                    val check = checkContentOnSpiral || (checksBegun && surfaceChecked.due(tx to tz, chunkX, chunkZ, radius))
+                    if (check && job.voxyEnabled && flatChecked.due(tx to tz, chunkX, chunkZ, radius)) compareFlat(tx, tz)
+                    looking = check
+                    val looked = syncSurfaceTile(
+                        job, tx, tz, tileSize, forceNetwork = false, checkContentHash = check,
                         minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
                     )
+                    looking = false
+                    if (check && !looked.failed) surfaceChecked.checked(tx to tz, chunkX, chunkZ, radius)
                     job.doneTiles = hiresIndex + surfaceIndex
                     job.doneSurfaceTiles = surfaceIndex
                     if (surfaceIndex >= surfaceQueue.size) job.worldMapCaughtUp = true
@@ -659,7 +980,8 @@ object VoxyLiveSync {
                     val (hx, hz) = hiresQueue[hiresIndex++]
                     syncHiresTile(
                         job, hiresLayout, hiresTextures, hx, hz, forceNetwork = false,
-                        checkContentHash = checkContentOnSpiral, minSectionY, rebuilder, emptySection, ::fetchHiresTile,
+                        checkContentHash = false, minSectionY, rebuilder, emptySection, ::fetchHiresTile,
+                        beforeFetch = { recordFlat(hx, hz) },
                     )
                     job.doneTiles = hiresIndex + surfaceIndex
                     if (hiresIndex >= hiresQueue.size && surfaceIndex >= surfaceQueue.size) job.caughtUp = true
@@ -667,15 +989,14 @@ object VoxyLiveSync {
                     if (!canHires && surfaceIndex >= surfaceQueue.size) {
                         job.caughtUp = true
                         job.worldMapCaughtUp = true
+                        // Counted from the end of a check, so a long one is not followed at once by the next.
+                        if (checkContentOnSpiral) {
+                            lastRevalidatedAt = now
+                            job.session.flatRecord.checkedAt[job.dimension] = now
+                        }
                         checkContentOnSpiral = false
                     }
                     Thread.sleep(if (worldMapQueueFull) 150 else 500)
-                }
-
-                if (now - lastSavedAt >= SAVE_EVERY_MS) {
-                    lastSavedAt = now
-                    job.session.voxySyncIndex.save()
-                    job.session.worldMapSyncIndex.save()
                 }
             }
         } catch (_: InterruptedException) {
@@ -692,14 +1013,17 @@ object VoxyLiveSync {
         } finally {
             // `review-1.11.md` P2 #7: always mark stopped so tick() can recover if the worker dies.
             job.stopped = true
-            job.session.voxySyncIndex.save()
+            leaveWaitingOpen(job)
+            job.session.saveVoxySync()
             job.session.worldMapSyncIndex.save()
+            job.session.flatRecord.save()
         }
     }
 
     private class PlannedChunk(val pos: ChunkPos, val action: VoxySyncPolicy.ChunkAction, val syncedPacked: Int, val seenMs: Long)
     private class PlannedWorldMapChunk(val pos: ChunkPos, val action: WorldMapSyncPolicy.ChunkAction, val syncedPacked: Int)
 
+    /** [changedAfter] says for a chunk when the tile is known to have changed after, or 0 ([VoxySyncPolicy.isNewer]). */
     private fun syncHiresTile(
         job: Job,
         layout: BlueMap.HiresLayout,
@@ -712,7 +1036,9 @@ object VoxyLiveSync {
         rebuilder: ChunkRebuilder,
         emptySection: LevelChunkSection,
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires>,
-    ) {
+        beforeFetch: () -> Unit = {},
+        changedAfter: (ChunkPos) -> Long = { 0L },
+    ): Looked {
         val minBx = layout.blockX(hx)
         val maxBx = minBx + layout.tileSize - 1
         val minBz = layout.blockZ(hz)
@@ -734,15 +1060,24 @@ object VoxyLiveSync {
         val coord = hx to hz
         if (forceNetwork) synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires.remove(coord) }
 
+        var skipped = false
         val candidates = ArrayList<ChunkPos>(4)
         for (cz in minCz..maxCz) for (cx in minCx..maxCx) {
-            if (syncRadius > 0 && (abs(cx - cxCentre) > radiusChunks || abs(cz - czCentre) > radiusChunks)) continue
-            if (isLoadedNow(job.dimension, cx, cz)) continue
+            if (syncRadius > 0 && (abs(cx - cxCentre) > radiusChunks || abs(cz - czCentre) > radiusChunks)) {
+                if (VoxySyncIndex.isHires3d(index.get(job.dimension, cx, cz)) || changedAfter(ChunkPos(cx, cz)) > 0L) skipped = true
+                continue
+            }
+            // Loaded, the game keeps Voxy's own up to date.
+            if (isLoadedNow(job.dimension, cx, cz)) {
+                if (!isInDimension(job.dimension)) skipped = true
+                continue
+            }
             candidates += ChunkPos(cx, cz)
         }
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty()) return Looked(!skipped)
 
-        val target = job.target ?: return
+        val target = job.target ?: return Looked(false)
+        var againAt = 0L
         val planned = ArrayList<PlannedChunk>(candidates.size)
         for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
             var mask = -1
@@ -763,7 +1098,7 @@ object VoxyLiveSync {
                         isAir
                     }
                 }
-                val seenMs = visits.lastSeenMillis(job.dimension, pos.x(), pos.z())
+                val seenMs = job.session.seenInVoxyMillis(job.dimension, pos.x(), pos.z())
                 val action = VoxySyncPolicy.planChunk(
                     isLoadedNow = false,
                     emptyInVoxy = emptyInVoxy,
@@ -776,27 +1111,47 @@ object VoxyLiveSync {
                     checkContentHash = checkContentHash,
                     nowMs = nowMs,
                 )
+                if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(seenMs, changedAfter(pos), nowMs))
                 if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += PlannedChunk(pos, action, synced, seenMs)
             }
         }
-        if (planned.isEmpty()) return
+        fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else againAt)
+        if (planned.isEmpty()) return looked(!skipped)
 
         val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }
+        // Without a date the tile would be thrown away once downloaded ([VoxySyncPolicy.shouldApplyTile]).
+        if (job.hiresUndated == true && allTileNewer &&
+            planned.all { it.seenMs > 0L && !VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs) }
+        ) return looked(!skipped)
         if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] }
-            if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return
+            if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return Looked(true)
         }
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
             VoxySyncPolicy.ifModifiedSinceHeader(planned.minOf { it.seenMs }, job.blueMap.serverClockOffsetMs)
         } else null
 
-        val primary = when (val reply = fetchTile(hx, hz, forceNetwork, ims)) {
+        beforeFetch()
+        var settled = !skipped
+        var failed = false
+        // For ground you explored, no tile kept from before you had been gone long enough.
+        val downloadedFrom = planned.maxOf {
+            if (it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
+                it.seenMs + VoxySyncPolicy.UNDATED_GRACE_MS
+            } else 0L
+        }
+        fun fetchRecent(tx: Int, tz: Int, force: Boolean, since: String?): FetchResult<DecodedHires> {
+            val reply = fetchTile(tx, tz, force, since)
+            return if (reply is FetchResult.Hit && reply.value.fetchedAt < downloadedFrom) fetchTile(tx, tz, true, null) else reply
+        }
+        val primary = when (val reply = fetchRecent(hx, hz, forceNetwork, ims)) {
             is FetchResult.Hit -> reply.value
             is FetchResult.NotModified -> {
                 if (allTileNewer) synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] = nowMs }
-                return
+                return looked(settled)
             }
-            is FetchResult.Empty, is FetchResult.Failed -> return
+            is FetchResult.Empty -> return looked(settled && !job.stopped)
+            is FetchResult.Failed -> return looked(settled = false, failed = true)
         }
 
         val loaded = HashMap<Pair<Int, Int>, DecodedHires>(4).apply { put(hx to hz, primary) }
@@ -806,9 +1161,13 @@ object VoxyLiveSync {
         val maxTz = layout.tileZ(maxCz * 16 + 15)
         for (tx in minTx..maxTx) for (tz in minTz..maxTz) {
             if (tx == hx && tz == hz) continue
-            when (val extra = fetchTile(tx, tz, false, null)) {
+            when (val extra = fetchRecent(tx, tz, false, null)) {
                 is FetchResult.Hit -> loaded[tx to tz] = extra.value
-                is FetchResult.Failed, is FetchResult.NotModified, is FetchResult.Empty -> {}
+                is FetchResult.Failed -> {
+                    settled = false
+                    failed = true
+                }
+                is FetchResult.NotModified, is FetchResult.Empty -> {}
             }
         }
         val allTiles = loaded.values.map { it.tile }
@@ -816,9 +1175,9 @@ object VoxyLiveSync {
         val stage2Now = System.currentTimeMillis()
         var anyApplied = false
         for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
-            if (job.stopped) return
+            if (job.stopped) return looked(false)
             while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
-            if (job.stopped) return
+            if (job.stopped) return looked(false)
 
             val hashes = HashMap<ChunkPos, Int>(group.size)
             val oldMax = HashMap<ChunkPos, Int>(group.size)
@@ -846,6 +1205,7 @@ object VoxyLiveSync {
                         tileModifiedMs = maxModMs,
                         tileHash24 = combinedHash,
                         isLiveSse = forceNetwork,
+                        changedAfterMs = if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L,
                         nowMs = stage2Now,
                     )
                 ) {
@@ -861,24 +1221,52 @@ object VoxyLiveSync {
             anyApplied = true
             val built = rebuilder.build(toBuild, allTiles, textures)
             for (chunk in built) {
-                if (job.stopped) return
+                if (job.stopped) return looked(false)
                 // `review-1.11.md` P1 #1: re-validate loaded state, visit grace, and index right before accept.
-                if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
+                if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) {
+                    settled = false
+                    continue
+                }
                 val plannedSeen = seenMap[chunk.pos] ?: 0L
                 val action = actions[chunk.pos] ?: continue
-                val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                 // `review-1.11.md` P1 #3: record index only after Voxy confirms all sections were accepted.
-                if (index.ingestIfCurrent(visits, job.dimension, chunk, packedMap.getValue(chunk.pos), plannedSeen, hashes.getValue(chunk.pos), true,
-                        canIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                        ingest = { target.accept(chunk, oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) },
+                if (target.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
+                        hashes.getValue(chunk.pos), true, oldMax[chunk.pos], emptySection,
+                        canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                     )) {
                     job.syncedNow.incrementAndGet()
-                }
+                } else settled = false
             }
         }
         if (!anyApplied && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] = stage2Now }
         }
+        return looked(settled, failed)
+    }
+
+    /** Whether Voxy has a chunk from BlueMap's 3D tiles in square [cell] of flat tile ([tx], [tz]). */
+    private fun has3dGround(job: Job, tx: Int, tz: Int, tileSize: Int, cell: Int): Boolean {
+        val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
+        for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) {
+            if (VoxySyncIndex.isHires3d(job.session.voxySyncIndex.get(job.dimension, cx, cz))) return true
+        }
+        return false
+    }
+
+    /** Whether you were in a chunk under a flat tile's square, not loaded now, by [until] at the latest and not since. */
+    private fun hasOlderVisit(job: Job, tx: Int, tz: Int, tileSize: Int, cell: Int, until: Long): Boolean {
+        val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
+        for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) {
+            if (job.session.voxySyncIndex.get(job.dimension, cx, cz) > 0) continue
+            if (job.session.seenInVoxyMillis(job.dimension, cx, cz) in 1L..until && !isLoadedNow(job.dimension, cx, cz)) return true
+        }
+        return false
+    }
+
+    /** The latest of the times in [cells], by square of a flat tile, whose square has some of chunk [pos]; 0 for none. */
+    private fun changedAfterOver(pos: ChunkPos, tx: Int, tz: Int, tileSize: Int, cells: Map<Int, Long>): Long = cells.maxOf { (cell, at) ->
+        val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
+        if (pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last) at else 0L
     }
 
     private fun syncSurfaceTile(
@@ -895,7 +1283,8 @@ object VoxyLiveSync {
         guide: BiomeGuide?,
         worldMapGuesses: MutableMap<Long, BiomeGuide.Guess?>,
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedSurface>,
-    ): Boolean {
+        changedAfter: (ChunkPos) -> Long = { 0L },
+    ): Looked {
         val originX = tx * tileSize
         val originZ = tz * tileSize
         val minCx = Math.floorDiv(originX, 16)
@@ -916,13 +1305,18 @@ object VoxyLiveSync {
         val coord = tx to tz
         if (forceNetwork) synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface.remove(coord) }
 
+        // Ground changed that is too far away now is not dealt with.
+        var skipped = false
         val candidates = ArrayList<ChunkPos>(16)
         for (cz in minCz..maxCz) for (cx in minCx..maxCx) {
-            if (syncRadius > 0 && (abs(cx - cxCentre) > radiusChunks || abs(cz - czCentre) > radiusChunks)) continue
+            if (syncRadius > 0 && (abs(cx - cxCentre) > radiusChunks || abs(cz - czCentre) > radiusChunks)) {
+                if (changedAfter(ChunkPos(cx, cz)) > 0L) skipped = true
+                continue
+            }
             if (isLoadedNow(job.dimension, cx, cz)) continue
             candidates += ChunkPos(cx, cz)
         }
-        if (candidates.isEmpty()) return false
+        if (candidates.isEmpty()) return Looked(!skipped)
 
         // `review-1.11.md` P2 #6: once 3D budget is full in HYBRID mode, allow surface fallback inside the core.
         val over3dCap = job.source == Config.TerrainFillSource.HYBRID &&
@@ -937,6 +1331,7 @@ object VoxyLiveSync {
                     (abs(originX + tileSize / 2 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
                         abs(originZ + tileSize / 2 - centreBz) > TerrainFill.HYBRID_3D_RADIUS))
             )
+        var againAt = 0L
         val planned = ArrayList<PlannedChunk>(if (voxyWantsTile) candidates.size else 0)
         if (voxyWantsTile) {
             for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
@@ -966,7 +1361,7 @@ object VoxyLiveSync {
                             abs(cx * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
                                 abs(cz * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
                     }
-                    val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                    val seenMs = job.session.seenInVoxyMillis(job.dimension, cx, cz)
                     val action = VoxySyncPolicy.planChunk(
                         isLoadedNow = false,
                         emptyInVoxy = emptyInVoxy,
@@ -979,6 +1374,7 @@ object VoxyLiveSync {
                         checkContentHash = checkContentHash,
                         nowMs = nowMs,
                     )
+                    if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(seenMs, changedAfter(pos), nowMs))
                     if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += PlannedChunk(pos, action, synced, seenMs)
                 }
             }
@@ -990,6 +1386,7 @@ object VoxyLiveSync {
             for (pos in candidates) {
                 val cx = pos.x()
                 val cz = pos.z()
+                if (isShownNow(cx, cz)) continue
                 val synced = wmIndex.get(job.dimension, cx, cz)
                 val isExternal = wmIndex.isExternal(job.dimension, cx, cz)
                 val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
@@ -1009,13 +1406,13 @@ object VoxyLiveSync {
             }
         }
 
-        if (planned.isEmpty() && wmPlanned.isEmpty()) return false
+        if (planned.isEmpty() && wmPlanned.isEmpty()) return Looked(!skipped, againAt = againAt)
 
         val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
             wmPlanned.isEmpty()
         if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] }
-            if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return false
+            if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return Looked(true)
         }
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
             val minSeenMs = buildList {
@@ -1024,13 +1421,25 @@ object VoxyLiveSync {
             VoxySyncPolicy.ifModifiedSinceHeader(minSeenMs, job.blueMap.serverClockOffsetMs)
         } else null
 
-        val fetched = when (val reply = fetchTile(tx, tz, forceNetwork, ims)) {
+        // For ground you explored, no tile kept from before you had been gone long enough.
+        val downloadedFrom = planned.maxOfOrNull {
+            if (it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
+                it.seenMs + VoxySyncPolicy.UNDATED_GRACE_MS
+            } else 0L
+        } ?: 0L
+        fun fetchRecent(x: Int, z: Int, since: String?): FetchResult<DecodedSurface> {
+            val reply = fetchTile(x, z, forceNetwork, since)
+            return if (reply is FetchResult.Hit && reply.value.fetchedAt < downloadedFrom) fetchTile(x, z, true, null) else reply
+        }
+        var failed = false
+        val fetched = when (val reply = fetchRecent(tx, tz, ims)) {
             is FetchResult.Hit -> reply.value
             is FetchResult.NotModified -> {
                 if (allTileNewer) synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] = nowMs }
-                return false
+                return Looked(!skipped, againAt = againAt)
             }
-            is FetchResult.Empty, is FetchResult.Failed -> return false
+            is FetchResult.Empty -> return Looked(!skipped, againAt = againAt)
+            is FetchResult.Failed -> return Looked(false, failed = true, againAt = againAt)
         }
         // Keep LowresSource consistent with the freshly fetched tile (`review-1.11.md` P1 #2).
         source.invalidate(tx, tz)
@@ -1038,6 +1447,7 @@ object VoxyLiveSync {
 
         val stage2Now = System.currentTimeMillis()
         var anyApplied = false
+        var settled = !skipped
         // A 500-block BlueMap tile can split a game chunk. Voxy and the map writer must use
         // the same fresh snapshots from every tile crossing that chunk.
         val snapshots = HashMap<Pair<Int, Int>, DecodedSurface?>()
@@ -1045,7 +1455,9 @@ object VoxyLiveSync {
         fun snapshot(x: Int, z: Int): DecodedSurface? {
             val key = x to z
             if (!snapshots.containsKey(key)) {
-                snapshots[key] = (fetchTile(x, z, forceNetwork, null) as? FetchResult.Hit)?.value
+                val reply = fetchRecent(x, z, null)
+                if (reply is FetchResult.Failed) failed = true
+                snapshots[key] = (reply as? FetchResult.Hit)?.value
                 source.invalidate(x, z)
                 builder?.invalidateTile(x, z)
             }
@@ -1058,9 +1470,9 @@ object VoxyLiveSync {
 
         if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
             for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
-                if (job.stopped) return true
+                if (job.stopped) return Looked(false)
                 while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
-                if (job.stopped) return true
+                if (job.stopped) return Looked(false)
 
                 val hashes = HashMap<ChunkPos, Int>(group.size)
                 val oldMax = HashMap<ChunkPos, Int>(group.size)
@@ -1082,6 +1494,7 @@ object VoxyLiveSync {
                             tileModifiedMs = decoded.minOfOrNull { it.modifiedAtMs } ?: 0L,
                             tileHash24 = hash24,
                             isLiveSse = forceNetwork,
+                            changedAfterMs = if (decoded.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L,
                             nowMs = stage2Now,
                         )
                     ) {
@@ -1097,19 +1510,21 @@ object VoxyLiveSync {
                 anyApplied = true
                 val built = builder.build(toBuild, source)
                 for (chunk in built) {
-                    if (job.stopped) return true
+                    if (job.stopped) return Looked(false)
                     // `review-1.11.md` P1 #1: re-validate loaded state, visit grace, and index right before accept.
-                    if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
+                    if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) {
+                        if (!isInDimension(job.dimension)) settled = false
+                        continue
+                    }
                     val plannedSeen = seenMap[chunk.pos] ?: 0L
                     val action = actions[chunk.pos] ?: continue
-                    val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                     // `review-1.11.md` P1 #3: update index only when Voxy accepted every section.
-                    if (index.ingestIfCurrent(visits, job.dimension, chunk, packedMap.getValue(chunk.pos), plannedSeen, hashes.getValue(chunk.pos), false,
-                            canIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                            ingest = { voxyTarget.accept(chunk, oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) },
+                    if (voxyTarget.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
+                            hashes.getValue(chunk.pos), false, oldMax[chunk.pos], emptySection,
+                            canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )) {
                         job.syncedNow.incrementAndGet()
-                    }
+                    } else settled = false
                 }
             }
         }
@@ -1133,7 +1548,7 @@ object VoxyLiveSync {
                 byRegion.getOrPut(regionKey) { ArrayList() }.add(Triple(item.pos, mode, hash24))
             }
             for ((regionCoord, items) in byRegion) {
-                if (job.stopped) return true
+                if (job.stopped) return Looked(false)
                 val (rx, rz) = regionCoord
                 val picture = BlueMapPicture.RegionPicture(rx, rz)
                 val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
@@ -1173,7 +1588,7 @@ object VoxyLiveSync {
         if (!anyApplied && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] = stage2Now }
         }
-        return true
+        return Looked(settled && !failed, failed, againAt)
     }
 
     private fun buildSurfaceSpiral(
@@ -1250,16 +1665,19 @@ object VoxyLiveSync {
     private const val SURFACE_HTTP_GAP_MS = 350L
     private const val HIRES_HTTP_GAP_MS = 120L
     private const val SAVE_EVERY_MS = 60_000L
+    private const val PUT_HEARD_EVERY_MS = 10 * 60_000L
     private const val REORDER_CHUNKS = 8
     private const val MAX_INGEST_QUEUE = 400
     private const val MAX_HIRES_BYTES = 32 * 1024 * 1024
     private const val MAX_DECODED_TILES = 12
-    private const val MAX_DECODED_HIRES = 16
+    private const val MAX_DECODED_HIRES = 32
     private const val MAX_SHARED_DECODED = 16
     private const val MAX_SHARED_UPDATES = 64
     private const val MAX_CHECKED_TILES = 16_384
     private const val RECHECK_VISITED_MS = 15 * 60_000L
-    private const val REVALIDATE_INTERVAL_MS = 15 * 60_000L
+    /** How long a change BlueMap told of is tried for while its tiles do not download. */
+    private const val LIVE_RETRY_FOR_MS = 60 * 60_000L
+    private const val LIVE_RETRY_WAIT_MS = 60_000L
     private val RETRY_WAITS_MS = listOf(60_000L, 5 * 60_000L, 15 * 60_000L)
     private const val FIRST_BACKOFF_MS = 2_000L
     private const val MAX_BACKOFF_MS = 30_000L

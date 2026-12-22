@@ -357,6 +357,64 @@ class VoxySyncTest {
         assertTrue(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
     }
 
+    private val minute = 60_000L
+
+    /** Whether live sync writes a tile over ground you explored, having been there at minute 100. */
+    private fun writes(modified: Long = 0L, changedAfter: Long = 0L, now: Long = 200L, live: Boolean = false): Boolean {
+        val visit = 100 * minute
+        val action = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = visit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = live, checkContentHash = true, nowMs = now * minute)
+        return VoxySyncPolicy.shouldApplyTile(action, 0, targetHires3d = true, visitSeenMs = visit, tileModifiedMs = modified * minute, tileHash24 = 1, isLiveSse = live, changedAfterMs = changedAfter * minute, nowMs = now * minute)
+    }
+
+    @Test
+    fun `a tile with a date goes by its date`() {
+        assertTrue(writes(modified = 103))
+        assertFalse(writes(modified = 101))
+        assertFalse(writes(modified = 90))
+    }
+
+    @Test
+    fun `a tile without a date needs BlueMap to have drawn it since you were there`() {
+        assertTrue(writes(changedAfter = 150, live = true), "told of after the visit")
+        assertFalse(writes(changedAfter = 99, live = true), "told of before the visit, written late")
+        assertTrue(writes(changedAfter = 100), "as recorded when you left, not now")
+        assertFalse(writes(changedAfter = 95), "you were there after it was last as recorded")
+        assertFalse(writes(), "nothing remembered to compare with")
+        assertFalse(writes(live = true))
+        // Tiles over one chunk: an old date on one says nothing against the news of the other.
+        assertTrue(writes(modified = 90, changedAfter = 150))
+        assertFalse(writes(modified = 90, changedAfter = 99))
+    }
+
+    @Test
+    fun `BlueMap drawing what was saved before you left is waited out, and the tile looked at again after`() {
+        val visit = 100 * minute
+        assertFalse(writes(changedAfter = 101, now = 101, live = true))
+        assertFalse(writes(changedAfter = 101, now = 109, live = true))
+        assertTrue(writes(changedAfter = 101, now = 110, live = true))
+        assertEquals(110 * minute, VoxySyncPolicy.lookAgainAt(visit, 101 * minute, 101 * minute))
+        assertEquals(0L, VoxySyncPolicy.lookAgainAt(visit, 101 * minute, 110 * minute))
+        assertEquals(0L, VoxySyncPolicy.lookAgainAt(visit, 99 * minute, 101 * minute))
+        assertEquals(0L, VoxySyncPolicy.lookAgainAt(0L, 99 * minute, 101 * minute))
+    }
+
+    @Test
+    fun `trying a tile again keeps when BlueMap told of it, and only news makes it newer`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        queue.mark(1, 2, 1_000L)
+        queue.mark(1, 2, 3_000L)
+        assertEquals(1 to 2, queue.pollReady(20_000L, 10_000L, 25_000L))
+        assertEquals(3_000L, queue.polledSaidAt)
+        queue.again(1, 2, saidAt = 3_000L, atMs = 600_000L)
+        assertNull(queue.pollReady(500_000L, 10_000L, 25_000L))
+        assertEquals(1 to 2, queue.pollReady(610_000L, 10_000L, 25_000L))
+        assertEquals(3_000L, queue.polledSaidAt)
+        queue.mark(1, 2, 700_000L)
+        queue.again(1, 2, saidAt = 3_000L, atMs = 700_000L)
+        assertEquals(1 to 2, queue.pollReady(710_000L, 10_000L, 25_000L))
+        assertEquals(700_000L, queue.polledSaidAt)
+    }
+
     @Test
     fun `FillTransferTracker waits for every piece before completing shared tiles and reaching 100 percent`() {
         val tile = 0 to 0
@@ -462,6 +520,33 @@ class VoxySyncTest {
         index.put(Config.OVERWORLD, 1, 2, 0x123456, 10, hires3d = true)
         executor.shutdownNow()
         index.save()
+    }
+
+    @Test
+    fun `VisitLog save survives a closed session and keeps what it could not write`(@TempDir folder: Path) {
+        var open = false
+        val visits = VisitLog(folder, { if (open) it.run() else throw java.util.concurrent.RejectedExecutionException() })
+        visits.record("minecraft:overworld", 1, 2, 30)
+        visits.record("minecraft:the_nether", 3, 4, 40)
+        visits.save()
+        open = true
+        visits.save()
+        val reloaded = VisitLog(folder, Direct())
+        assertEquals(30, reloaded.lastSeen("minecraft:overworld", 1, 2))
+        assertEquals(40, reloaded.lastSeen("minecraft:the_nether", 3, 4))
+    }
+
+    @Test
+    fun `live 3D changes still waiting are known when the job ends, with when BlueMap told of them`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        queue.mark(1, 1, 1_000L)
+        queue.mark(2, 2, 2_000L)
+        assertEquals(1 to 1, queue.pollReady(11_000L, 10_000L, 25_000L))
+        // Held for ten minutes: still the news of then.
+        queue.again(1, 1, queue.polledSaidAt, 600_000L)
+        assertEquals(mapOf((2 to 2) to 2_000L, (1 to 1) to 1_000L), queue.waiting())
+        assertTrue(queue.contains(1 to 1))
+        assertFalse(queue.contains(3 to 3))
     }
 
     @Test

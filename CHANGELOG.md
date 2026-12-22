@@ -15,6 +15,11 @@ One section per version, newest first, written from the commits when the version
 - The right-click menu of a marker has **Show only** for its color and for its type.
 - The bar's **Set** button is now called **Settings**.
 - Light blue and light gray banners keep their color when saved as waypoints on servers whose icons are named without an underscore.
+- **Voxy live sync** updates ground you explored too when it changes on BlueMap, also on servers whose BlueMap gives no dates (its own web server never does), and finds what changed while you were offline soon after you join. It waits ten minutes after your last visit, as BlueMap can be behind. What BlueMap can't show from above, such as a change under a roof made while you were offline, is not found.
+- Over ground you explored, only blocks BlueMap shows differently are changed in Voxy: caves, spawners, chests and all else out of sight stay as you saw them.
+- Voxy live sync no longer downloads all its 3D tiles again every 15 minutes, only those where the flat map changed.
+- With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
+- With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
 
 ## 1.12.2
 

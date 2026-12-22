@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
@@ -335,7 +336,6 @@ object TerrainFill {
     @Volatile private var liveDimension: String? = null
     @Volatile private var livePlayerChunkX = 0
     @Volatile private var livePlayerChunkZ = 0
-    @Volatile private var liveRenderDistance = 12
 
     val running: Boolean get() = job?.let { !it.finished && !it.cancelled } ?: false
 
@@ -350,20 +350,18 @@ object TerrainFill {
         liveDimension = level.dimension().identifier().toString()
         livePlayerChunkX = player.chunkPosition().x()
         livePlayerChunkZ = player.chunkPosition().z()
-        liveRenderDistance = client.options.effectiveRenderDistance
     }
 
     /**
-     * Whether you have chunk ([cx], [cz]) of [dimension] loaded; yes when that cannot be told. In
+     * Whether you have chunk ([cx], [cz]) of [dimension] loaded from the server; yes when that cannot be told. In
      * another dimension none of it is: the fill goes on there with the mods that still take chunks.
      */
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
         val here = liveDimension ?: return true
         if (here != dimension) return false
-        if (abs(cx - livePlayerChunkX) <= liveRenderDistance && abs(cz - livePlayerChunkZ) <= liveRenderDistance) return true
         return runCatching {
             val level = Minecraft.getInstance().level ?: return true
-            level.dimension().identifier().toString() != dimension || level.chunkSource.hasChunk(cx, cz)
+            level.dimension().identifier().toString() != dimension || MapExposerClient.hasServersChunk(level, cx, cz)
         }.getOrDefault(true)
     }
 
@@ -843,7 +841,7 @@ object TerrainFill {
             job.cancelled = true
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
-            runCatching { job.session.voxySyncIndex.save() }
+            runCatching { job.session.saveVoxySync() }
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }
@@ -1486,8 +1484,6 @@ object TerrainFill {
         hashFor: (ChunkPos) -> Int,
     ) {
         val progress = job.progress
-        val index = job.session.voxySyncIndex
-        val visits = job.session.visits
         for (chunk in chunks) {
             if (job.cancelled) return
             val targets = plan.wanted[chunk.pos] ?: continue
@@ -1500,12 +1496,13 @@ object TerrainFill {
                 if (target is VoxyTarget) {
                     val action = plan.voxyActions[chunk.pos] ?: continue
                     val plannedPacked = plan.voxySynced[chunk.pos] ?: 0
-                    val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                     // Record index ownership only when Voxy accepted every section.
-                    val accepted = index.ingestIfCurrent(visits, job.dimension, chunk, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
-                        canIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                        ingest = { progress.use(target, nowIn()) { target.accept(chunk, plan.oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) } == true },
-                    )
+                    val accepted = progress.use(target, nowIn()) {
+                        target.deliver(job.session, job.dimension, chunk, action, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
+                            plan.oldMax[chunk.pos], emptySection,
+                            canStillIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                        )
+                    } == true
                     if (accepted) {
                         synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
                     }
@@ -1547,7 +1544,7 @@ object TerrainFill {
                         val pos = ChunkPos(cx, cz)
                         val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
                         val synced = index.get(job.dimension, cx, cz)
-                        val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+                        val seenMs = job.session.seenInVoxyMillis(job.dimension, cx, cz)
                         val action = VoxySyncPolicy.planChunk(
                             isLoadedNow = false,
                             emptyInVoxy = emptyInVoxy,
@@ -1594,7 +1591,7 @@ object TerrainFill {
                 if (target is VoxyTarget) {
                     val emptyInVoxy = progress.use(target, nowIn()) { target.wants(pos) } ?: continue
                     val synced = index.get(job.dimension, x, z)
-                    val seenMs = visits.lastSeenMillis(job.dimension, x, z)
+                    val seenMs = job.session.seenInVoxyMillis(job.dimension, x, z)
                     val action = VoxySyncPolicy.planChunk(
                         isLoadedNow = false,
                         emptyInVoxy = emptyInVoxy,

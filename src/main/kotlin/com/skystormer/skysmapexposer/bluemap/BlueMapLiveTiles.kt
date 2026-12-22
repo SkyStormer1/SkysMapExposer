@@ -29,10 +29,10 @@ internal class BlueMapLiveTiles(
         invalidate: (TileStore.Key) -> Unit,
     ) : this(blueMap, workers, invalidate, { _, _, _ -> })
 
-    private var map: String? = null
+    @Volatile private var map: String? = null
     private var root: CompletableFuture<URI?>? = null
     private var rootFailed = false
-    private var stream: TileEventStream? = null
+    @Volatile private var stream: TileEventStream? = null
     private var nextAddress: URI? = null
     private var redirects = 0
     private var retryAt = 0L
@@ -148,6 +148,20 @@ internal class BlueMapLiveTiles(
         }
     }
 
+    /** Whether BlueMap is telling us about [map]'s changes right now. Any thread. */
+    fun listeningTo(map: String): Boolean = map == this.map && stream?.let { it.opened && !it.finished } == true
+
+    /**
+     * From when until when BlueMap was listened to about [map] without missing anything, in clock time; null when it is
+     * not. Until its last sign of life, as a dead connection is noticed late. Any thread.
+     */
+    fun heardOf(map: String): Pair<Long, Long>? {
+        val current = stream ?: return null
+        if (!listeningTo(map)) return null
+        val until = System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - current.lastActivity)
+        return (current.wholeSince to until).takeIf { current.wholeSince in 1L until until }
+    }
+
     override fun close() {
         stream?.close()
         stream = null
@@ -189,13 +203,20 @@ internal class TileEventStream(val uri: URI, lodCount: Int, onTile: (TileEvent) 
     /** More events came in a second than are taken ([MAX_EVENTS_PER_SECOND]): some were left out. */
     @Volatile var overflowed = false
 
+    /** Since when (clock time) every event was taken; 0 before it opened. */
+    @Volatile var wholeSince = 0L
+        private set
+
     /** BlueMap answered with its event stream: events may have flowed, so a drop afterwards is a gap. */
     @Volatile var opened = false
         private set
 
     private val parser = TileEventParser {
         if (closed || it.lod !in 0..lodCount) return@TileEventParser
-        if (++rateEvents <= MAX_EVENTS_PER_SECOND) onTile(it) else overflowed = true
+        if (++rateEvents <= MAX_EVENTS_PER_SECOND) onTile(it) else {
+            wholeSince = System.currentTimeMillis()
+            overflowed = true
+        }
     }
 
     fun attach(request: CompletableFuture<*>) {
@@ -205,7 +226,10 @@ internal class TileEventStream(val uri: URI, lodCount: Int, onTile: (TileEvent) 
     fun subscriber(response: HttpResponse.ResponseInfo): HttpResponse.BodySubscriber<Unit> {
         val type = response.headers().firstValue("Content-Type").orElse("").substringBefore(';').trim()
         if (response.statusCode() != 200 || !type.equals("text/event-stream", ignoreCase = true)) rejected = response
-        else opened = true
+        else {
+            wholeSince = System.currentTimeMillis()
+            opened = true
+        }
         lastActivity = System.nanoTime()
         return this
     }

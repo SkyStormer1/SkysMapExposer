@@ -247,6 +247,16 @@ object MapExposerClient : ClientModInitializer {
     /** Whether [chunk] is one Bobby put back from its store rather than one the server sent. Bobby is optional, so by name. */
     fun isBobbyChunk(chunk: Any): Boolean = chunk.javaClass.name.startsWith("de.johni0702.minecraft.bobby.")
 
+    /** Whether [chunk], what the game has at some place, is there and the server's own, not one Bobby shows. */
+    fun isServersChunk(chunk: Any?): Boolean = chunk != null && !isBobbyChunk(chunk)
+
+    /**
+     * Whether the server has sent you chunk ([chunkX], [chunkZ]) and you still have it. Not told by the
+     * render distance: with Bobby that is your own setting, however little of it the server sends.
+     */
+    fun hasServersChunk(level: ClientLevel, chunkX: Int, chunkZ: Int): Boolean =
+        isServersChunk(level.chunkSource.getChunk(chunkX, chunkZ, false))
+
     private fun recordLoadedChunks(client: Minecraft, session: Session) {
         val level = client.level ?: return
         val player = client.player ?: return
@@ -259,8 +269,7 @@ object MapExposerClient : ClientModInitializer {
             for (chunkZ in centreZ - radius..centreZ + radius) {
                 // Bobby answers for the chunks it shows past the server's view, and makes the render
                 // distance yours rather than the server's: those are not you being there.
-                val chunk = level.chunkSource.getChunk(chunkX, chunkZ, false) ?: continue
-                if (!isBobbyChunk(chunk)) session.visits.record(dimension, chunkX, chunkZ, now)
+                if (hasServersChunk(level, chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
             }
         }
     }

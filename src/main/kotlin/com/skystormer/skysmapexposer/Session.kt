@@ -14,8 +14,10 @@ import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.seenByYou
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -66,7 +68,31 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** When BlueMap was last written into each chunk of your map ([com.skystormer.skysmapexposer.download.DownloadedGround]). */
     val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes)
     val voxySyncIndex = VoxySyncIndex(folder, io)
+
+    /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
+    val keptGround = VisitLog(folder, io, "voxy-kept")
+
+    /** When the server last sent each chunk for Voxy itself ([com.skystormer.skysmapexposer.terrain.ServerSideChunks]). */
+    val servedGround = VisitLog(folder, io, "voxy-served")
+
+    /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
+    fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long =
+        maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), servedGround.lastSeenMillis(dimension, chunkX, chunkZ))
+
+    /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
+    fun mayHoldSeen(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean = seenByYou(
+        synced, visits.lastSeen(dimension, chunkX, chunkZ), keptGround.lastSeen(dimension, chunkX, chunkZ), servedGround.lastSeen(dimension, chunkX, chunkZ),
+    )
+
+    /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
+    fun saveVoxySync() {
+        keptGround.save()
+        servedGround.save()
+        voxySyncIndex.save()
+    }
+
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
+    val flatRecord = FlatRecord(folder, io)
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
@@ -287,13 +313,20 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         }
     }
 
+    /** Whether BlueMap is telling us about [map]'s changes right now. Any thread. */
+    fun hearsChangesOf(map: String): Boolean = liveTiles.listeningTo(map) || playerLiveTiles.listeningTo(map)
+
+    /** From when until when BlueMap was listened to about [map] without a gap, or null ([BlueMapLiveTiles.heardOf]). */
+    fun heardOf(map: String): Pair<Long, Long>? = listOfNotNull(liveTiles.heardOf(map), playerLiveTiles.heardOf(map)).minByOrNull { it.first }
+
     /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
     fun saveRecords() {
         visits.save()
         guessedBiomes.save()
         downloadedGround.save()
-        voxySyncIndex.save()
+        saveVoxySync()
         worldMapSyncIndex.save()
+        flatRecord.save()
         gaps.save()
         gapChecks.save()
         unshowable.save()
@@ -319,6 +352,8 @@ class Session private constructor(server: Config.Server, val folder: Path) {
      */
     private fun close(restarting: Boolean) {
         try {
+            // First, so that what it was still writing is on the records before they are saved.
+            Log.guarded("Could not stop live sync") { VoxyLiveSync.forget(this) }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
             Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import net.minecraft.core.Direction
@@ -9,6 +10,7 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
@@ -30,6 +32,8 @@ class BuiltChunk(
     val blockLight: Array<DataLayer>,
     val minOccupiedSection: Int = sections.indexOfFirst { !it.hasOnlyAir() }.let { if (it < 0) 0 else it },
     val maxOccupiedSection: Int = sections.indexOfLast { !it.hasOnlyAir() },
+    /** What of it BlueMap really showed; the rest is filling. */
+    val seen: SeenGround? = null,
 )
 
 /**
@@ -61,6 +65,7 @@ class ChunkRebuilder(
     private class Voxel {
         val textures = HashSet<String>(4)
         var down = false
+        var up = false
         var edge = false
         var yMin = 1f
         var yMax = 0f
@@ -161,7 +166,7 @@ class ChunkRebuilder(
                     val step = if (n[axis] > 0) 1 else -1
                     lightKey = pack(bx + if (axis == 0) step else 0, by + if (axis == 1) step else 0, bz + if (axis == 2) step else 0)
                 }
-                if (axis == 1 && n[1] < 0) voxel.down = true
+                if (axis == 1) { if (n[1] < 0) voxel.down = true else voxel.up = true }
                 if (axis != 1 && voxel.topAxis == null) {
                     val shortTex = TextureBlocks.short(texture)
                     if (shortTex.endsWith("_top") || shortTex.endsWith("_end")) {
@@ -199,6 +204,9 @@ class ChunkRebuilder(
                 }
             }
         }
+        val marks = ByteArray(16 * 16 * height)
+        val openSky = BooleanArray(16 * 16)
+        val drawn = Int2ObjectOpenHashMap<Set<String>>()
         val tints = arrayOfNulls<BiomePicker.Tints>(16)
         var minPlacedY = Int.MAX_VALUE
         var maxPlacedY = Int.MIN_VALUE
@@ -215,9 +223,15 @@ class ChunkRebuilder(
             val caveCutoff = if (filterDeepCaves) minSurf - DEEP_CAVE_DEPTH else minY
             var fill: BlockState? = null
             var last = minY + height
+            openSky[z * 16 + x] = voxels.get(pack(wx, ownTop, wz)).maxSun >= 15
+            // Whether the space under the last drawn block is known to be open, down to the next drawn floor.
+            var openBelow = false
             for (y in ownTop downTo minY) {
                 val voxel = voxels.get(pack(wx, y, wz)) ?: continue
-                if (y < caveCutoff && voxel.maxSun == 0) continue
+                if (y < caveCutoff && voxel.maxSun == 0) {
+                    openBelow = false
+                    continue
+                }
                 if (fill != null) {
                     for (fy in y + 1 until last) {
                         states[index(x, fy, z)] = fill
@@ -225,11 +239,16 @@ class ChunkRebuilder(
                         if (fy > maxPlacedY) maxPlacedY = fy
                     }
                 }
+                if (openBelow && voxel.up) for (gap in y + 1 until last) marks[index(x, gap, z)] = DrawnGround.BETWEEN
+                openBelow = false
+                marks[index(x, y, z)] = DrawnGround.UNREAD
                 last = y
                 val half = voxel.edge && (voxel.yMax <= 0.51f || voxel.yMin >= 0.49f)
                 val block = blocks.pick(voxel.textures, half) ?: continue
                 val state = stateFor(block, voxel)
                 states[index(x, y, z)] = state
+                marks[index(x, y, z)] = DrawnGround.DRAWN
+                drawn.put(index(x, y, z), voxel.textures)
                 if (y < minPlacedY) minPlacedY = y
                 if (y > maxPlacedY) maxPlacedY = y
                 val cell = (z / 4) * 4 + x / 4
@@ -243,6 +262,7 @@ class ChunkRebuilder(
                     voxel.edge && !voxel.down -> fillerFor(block, voxel)
                     else -> null
                 }
+                openBelow = voxel.down || fill?.block is LiquidBlock
             }
             if (fill != null) {
                 for (fy in minY until last) {
@@ -251,8 +271,15 @@ class ChunkRebuilder(
                     if (fy > maxPlacedY) maxPlacedY = fy
                 }
             }
+            for (y in caveCutoff.coerceAtLeast(minY) until minY + height) {
+                val key = pack(wx, y, wz)
+                if (voxels.containsKey(key) || !light.containsKey(key)) continue
+                val state = states[index(x, y, z)]
+                if (state == null || state.block is LiquidBlock) marks[index(x, y, z)] = DrawnGround.LOOKED_INTO
+            }
         }
         if (minPlacedY > maxPlacedY) return null
+        val seen = DrawnGround(height, marks, openSky, ::goneIfNotDrawn) { cell, state -> blocks.fits(state, drawn.get(cell)) }
 
         val sectionCount = height / 16
         val minSectionY = Math.floorDiv(minY, 16)
@@ -290,7 +317,7 @@ class ChunkRebuilder(
                 blockLight[s].set(x, ly, z, value and 15)
             }
         }
-        return BuiltChunk(pos, minSectionY, sections, sky, blockLight, occupied.first, occupied.last)
+        return BuiltChunk(pos, minSectionY, sections, sky, blockLight, occupied.first, occupied.last, seen)
     }
 
     private fun stateFor(block: Block, voxel: Voxel): BlockState {

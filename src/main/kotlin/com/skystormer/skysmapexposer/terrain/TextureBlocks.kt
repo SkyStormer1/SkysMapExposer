@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.util.RandomSource
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 
@@ -18,7 +19,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
  * Ties go to the block named like the texture (`oak_planks` → oak planks, not oak stairs), and a
  * block only half a block high prefers a slab.
  */
-class TextureBlocks private constructor(
+class TextureBlocks internal constructor(
     private val textures: Map<Block, Set<String>>,
     private val byTexture: Map<String, List<Block>>,
 ) {
@@ -47,6 +48,20 @@ class TextureBlocks private constructor(
         )
         picked[key] = java.util.Optional.ofNullable(best)
         return best
+    }
+
+    /**
+     * Whether [state] could be the block whose [faces] were drawn, so there is no reason to replace it by
+     * a guess: it is water where only water was seen, the guess itself, or it has every texture seen
+     * (stairs and planks share theirs).
+     */
+    fun fits(state: BlockState, faces: Set<String>): Boolean {
+        val seen = faces - WATER - WATER_FLOW
+        if (seen.isEmpty()) return liquidOf(state) == Blocks.WATER
+        val own = textures[state.block] ?: return false
+        // Textures no block has by default (a lit furnace's front) say nothing either way.
+        val telling = seen.filter { it in byTexture }
+        return telling.isNotEmpty() && own.containsAll(telling) || state.block == pick(faces, false)
     }
 
     private fun name(block: Block): String = names.computeIfAbsent(block) { BuiltInRegistries.BLOCK.getKey(it).path }
