@@ -2,6 +2,12 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## Unreleased
+
+- Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water looks as before. Live sync into JourneyMap does the same. **Look on JourneyMap** (Experimental tab) can keep BlueMap's own shading instead (**Original**), or for Detailed add cast shadows and warm lamplight at night (**Natural**).
+- New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them.
+- **Detailed** and **Detailed water** downloads show seagrass and kelp on the sea floor of Xaero's map. **Detailed** downloads use the 3D tiles' own grass, leaf and water colours to correct a wrongly guessed biome, which left yellow or pale patches in forests, on both maps.
+
 ## 1.12.2
 
 - Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.

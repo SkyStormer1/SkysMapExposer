@@ -117,6 +117,10 @@ object SharedTerrain {
         val light = ByteArray(256)
         val glowing = BooleanArray(256)
         val overlays = arrayOfNulls<List<SharedOverlay>>(256)
+        /** What [state] stands on where it can be seen through (a sea plant, a carpet, glass), for a download into JourneyMap; not kept in files. */
+        val bed = arrayOfNulls<BlockState>(256)
+        /** How many blocks under [height] the [bed] is; read only where there is one. */
+        val bedBelow = ShortArray(256) { 1 }
     }
 
     /** A region of shared terrain: its chunks, index `z * 32 + x` within it, null where the file has none. */

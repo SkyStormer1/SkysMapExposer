@@ -74,7 +74,15 @@ class WorldMapLivePatch(
     val fillEmpty: BitSet,
     val replace: BitSet,
     val hashes: IntArray,
+    /**
+     * BlueMap's ground of the chunks and those beside them, by chunk ([keepGround]): what JourneyMap
+     * shades their edges by. Empty for a map that does not ask for it ([com.skystormer.skysmapexposer.MapAdapter.liveSyncWantsGround]).
+     */
+    val ground: MutableMap<Pair<Int, Int>, BlueMapPicture.Tile> = HashMap(),
 ) {
+    /** [picture] as JourneyMap paints it, once painted; pixels it left out are see-through. */
+    @Volatile var painted: IntArray? = null
+
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
     fun recordOutcome(synced: BitSet, external: BitSet) {
         val index = session?.worldMapSyncIndex ?: return
@@ -95,6 +103,7 @@ class WorldMapLivePatch(
     /** Coalesces [other] (for the same region) into this patch without losing replace flags or pixels. */
     fun mergeFrom(other: WorldMapLivePatch) {
         if (other.picture.guess != null) picture.guess = other.picture.guess
+        ground += other.ground
         for (i in 0 until CHUNKS_PER_REGION) {
             val isReplace = other.replace.get(i)
             val isFill = other.fillEmpty.get(i)
@@ -135,6 +144,34 @@ class WorldMapLivePatch(
 
     companion object {
         const val CHUNKS_PER_REGION = 1024
+
+        /**
+         * Adds chunk ([chunkX], [chunkZ]) of the world and those beside it to [ground], out of BlueMap's
+         * tiles of [size] blocks ([tile]). One with a tile that cannot be had is left out, so that what is
+         * missing from a chunk is what BlueMap has not drawn.
+         */
+        fun keepGround(ground: MutableMap<Pair<Int, Int>, BlueMapPicture.Tile>, chunkX: Int, chunkZ: Int, size: Int, tile: (Int, Int) -> BlueMapPicture.Tile?) {
+            for (cz in chunkZ - 1..chunkZ + 1) for (cx in chunkX - 1..chunkX + 1) {
+                if (cx to cz in ground) continue
+                val x0 = cx * 16
+                val z0 = cz * 16
+                val over = BlueMapPicture.tilesOver(x0, z0, x0 + 15, z0 + 15, size)
+                val tiles = over.mapNotNull { (x, z) -> tile(x, z) }
+                if (tiles.size != over.size) continue
+                val kept = BlueMapPicture.Tile(cx, cz, 16, IntArray(256), ShortArray(256), NO_LIGHT)
+                for (from in tiles) for (z in maxOf(z0, from.originZ)..minOf(z0 + 15, from.originZ + from.size - 1)) {
+                    for (x in maxOf(x0, from.originX)..minOf(x0 + 15, from.originX + from.size - 1)) {
+                        val i = (z - from.originZ) * from.size + x - from.originX
+                        kept.colour[(z - z0) * 16 + x - x0] = from.colour[i]
+                        kept.height[(z - z0) * 16 + x - x0] = from.height[i]
+                    }
+                }
+                ground[cx to cz] = kept
+            }
+        }
+
+        /** Shading needs none. */
+        private val NO_LIGHT = ByteArray(256)
     }
 }
 

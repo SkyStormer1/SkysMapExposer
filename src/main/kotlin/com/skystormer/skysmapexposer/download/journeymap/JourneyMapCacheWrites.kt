@@ -182,13 +182,18 @@ internal object JourneyMapCacheWrites {
             val empty = SharedTerrain.SharedChunk()
             for ((region, chunks) in byRegion) {
                 val kinds = target.kinds(region.first, region.second)
+                val gone = HashMap<Int, Boolean>()
                 for ((cx, cz) in chunks) {
                     val index = (cz - region.second * 32) * 32 + (cx - region.first * 32)
                     if (kinds[index] != Kind.ADDED) continue
                     target.put(target.build(cx, cz, empty, { false }, WITHDRAWN, evenIfEmpty = true) ?: continue)
                     taken++
+                    gone[index] = true
                 }
                 JourneyMapOtherMaps.changed(dimension, region.first, region.second)
+                JourneyMapEdits.serverFolder()?.let {
+                    JourneyMapLights.note(JourneyMapLights.folder(it, dimension), region.first, region.second, gone, null) { x, z -> JourneyMapOtherMaps.changed(dimension, x, z) }
+                }
             }
             if (left.isEmpty()) Files.deleteIfExists(ledger)
             else Files.writeString(ledger, left.flatMap { it.value }.joinToString("") { (cx, cz) -> "$cx $cz\n" })
@@ -198,6 +203,18 @@ internal object JourneyMapCacheWrites {
             try { target.close() } catch (e: Throwable) { Log.warn("Could not close JourneyMap's chunk cache store: {}", e.toString()) }
         }
         return taken
+    }
+
+    /** Makes JourneyMap's chunks of downloaded ones without keeping them ([JourneyMapPainter]). */
+    class Snapshots internal constructor(private val make: (Int, Int, SharedTerrain.SharedChunk) -> JMChunkSnapshot?) {
+        fun of(chunkX: Int, chunkZ: Int, chunk: SharedTerrain.SharedChunk): JMChunkSnapshot? = make(chunkX, chunkZ, chunk)
+    }
+
+    /** [Snapshots] of [dimension]; null if this is not working or its heights are not known. */
+    fun snapshots(dimension: String): Snapshots? {
+        if (!working || construct == null) return null
+        val target = Target.of(dimension) ?: return null
+        return Snapshots { x, z, chunk -> target.build(x, z, chunk, { true }, ADDED) }
     }
 
     /** Where [dimension]'s chunks go: JourneyMap's own open cache, or a store of the folder. */
@@ -312,6 +329,14 @@ internal object JourneyMapCacheWrites {
                 any = true
                 val ground = chunk.height[i].toInt()
                 set(x, ground, z, state)
+                // JourneyMap looks through some blocks: with nothing under them it would find the bottom of the world.
+                chunk.bed[i]?.let {
+                    // A tall plant fills the water down to it: the bed is where JourneyMap's sea floor is.
+                    val floor = ground - chunk.bedBelow[i].toInt().coerceAtLeast(1)
+                    for (y in floor + 1 until ground) set(x, y, z, state)
+                    set(x, floor, z, it)
+                    if (!it.isSolidRender) set(x, floor - 1, z, STONE)
+                }
                 // Over the ground, as deep as the file has it: water from the bottom, and any other
                 // layer (ice, glass, leaves) a block each at the top.
                 val overlays = chunk.overlays[i].orEmpty()
@@ -384,5 +409,6 @@ internal object JourneyMapCacheWrites {
     /** The ledger of a job whose backups go in [backups], listing the chunks it put in the cache. */
     fun ledgerIn(backups: Path): Path = backups.resolve(LEDGER)
 
+    private val STONE = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()
     private const val LEDGER = "journeymap-cache.txt"
 }

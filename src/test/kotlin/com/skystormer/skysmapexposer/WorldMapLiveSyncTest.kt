@@ -192,4 +192,69 @@ class WorldMapLiveSyncTest {
         assertEquals(0, ground().lastSeen(Config.OVERWORLD, 1, 1))
         assertEquals(0, ground().lastSeen(Config.OVERWORLD, 2, 2))
     }
+
+    @Test
+    fun `a live patch JourneyMap painted is written as painted`() {
+        val size = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
+        val picture = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.RegionPicture(0, 0)
+        val tile = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.Tile(0, 0, 16, IntArray(256) { 0xFF666666.toInt() }, ShortArray(256) { 63 }, ByteArray(256))
+        picture.fill(tile, 0, 0, 15, 15)
+        val all = java.util.BitSet().apply { set(0) }
+        val patch = com.skystormer.skysmapexposer.download.WorldMapLivePatch(null, "minecraft:overworld", 0, 0, picture, all, java.util.BitSet(), IntArray(1024))
+        // One pixel JourneyMap left out and one it has no colour for: BlueMap's own there.
+        patch.painted = IntArray(size * size) { 0xFF2255AA.toInt() }.also { it[0] = 0; it[1] = 0xFF000000.toInt() }
+        val pixels = IntArray(size * size)
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync.mergePatch(pixels, patch, null)
+        assertEquals(listOf(picture.shaded(0, 0), picture.shaded(1, 0), 0xFF2255AA.toInt()), pixels.take(3))
+        assertEquals(0, pixels[16], "outside the patch")
+    }
+
+    @Test
+    fun `water is left out of what JourneyMap painted`() {
+        val columns = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0)
+        val chunk = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk()
+        columns.chunks[32 + 2] = chunk // Pixels 32 to 47 across, 16 to 31 down.
+        chunk.overlays[3 * 16 + 5] = emptyList() // Water at 35, 21; the layer itself needs the game.
+        val painted = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { 0xFF2255AA.toInt() }
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.landOnly(painted, columns)
+        assertEquals(listOf(21 * JourneyMapFiles.REGION + 35), painted.indices.filter { painted[it] == 0 })
+    }
+
+    @Test
+    fun `patches for a region keep the newest ground around their chunks`() {
+        fun tile(x: Int, grey: Int) = BlueMapPicture.Tile(x, 0, 1, intArrayOf(grey), shortArrayOf(64), byteArrayOf(0))
+        fun patch(vararg tiles: BlueMapPicture.Tile) = WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024),
+            tiles.associateByTo(HashMap()) { it.tileX to it.tileZ })
+        val (old, new, other) = listOf(tile(0, 1), tile(0, 2), tile(1, 3))
+        val merged = patch(old).also { it.mergeFrom(patch(new, other)) }
+        assertEquals(setOf(new, other), merged.ground.values.toSet())
+    }
+
+    @Test
+    fun `only the chunks touching a patch's are shaded by, past the region's edge too`() {
+        val region = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(-1, 0)
+        region.chunks[5 * 32] = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk() // Chunk -32, 5.
+        val beside = (0..12).flatMap { z -> (-35..-28).map { x -> x to z } }
+            .filter { (x, z) -> com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.besideAny(region, x, z) }
+        assertEquals((4..6).flatMap { z -> (-33..-31).map { x -> x to z } }, beside)
+    }
+
+    @Test
+    fun `a patch keeps the ground of its chunk and those beside it, out of whichever tiles it is in`() {
+        val size = 500
+        // Every column's colour and height tell where it is; BlueMap drew nothing at 480, 5.
+        fun tile(tx: Int, tz: Int) = BlueMapPicture.Tile(tx, tz, size,
+            IntArray(size * size) { if (tx * size + it % size == 480 && tz * size + it / size == 5) 0 else (tx * size + it % size) * 10_000 + tz * size + it / size },
+            ShortArray(size * size) { (tz * size + it / size).toShort() }, ByteArray(size * size))
+        val tiles = listOf(tile(0, 0), tile(1, 0), tile(0, -1)).associateBy { it.tileX to it.tileZ } // Not 1, -1.
+        val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
+        WorldMapLivePatch.keepGround(ground, 30, 0, size) { x, z -> tiles[x to z] }
+        // Chunk 31 is over tiles 0 and 1, so north of it one tile is missing.
+        assertEquals(setOf(29 to -1, 30 to -1, 29 to 0, 30 to 0, 31 to 0, 29 to 1, 30 to 1, 31 to 1), ground.keys)
+        for ((at, kept) in ground) for (z in 0 until 16) for (x in 0 until 16) {
+            val (wx, wz) = at.first * 16 + x to at.second * 16 + z
+            assertEquals(if (wx == 480 && wz == 5) 0 else wx * 10_000 + wz, kept.colour[z * 16 + x], "$wx, $wz")
+            assertEquals(wz, kept.height[z * 16 + x].toInt())
+        }
+    }
 }

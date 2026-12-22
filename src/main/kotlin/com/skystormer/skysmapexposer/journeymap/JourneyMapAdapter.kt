@@ -247,6 +247,8 @@ object JourneyMapAdapter : MapAdapter {
 
     override val canLiveSync: Boolean get() = api != null
 
+    override val liveSyncWantsGround: Boolean get() = com.skystormer.skysmapexposer.Config.detailedLook == com.skystormer.skysmapexposer.Config.DetailedLook.EXPLORED
+
     override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
 
     override fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = JourneyMapLiveSync.enqueue(patch)

@@ -22,7 +22,9 @@ class BiomePicker private constructor(
     /** For chunks with no tints at all: the biome where you stand. */
     val fallback: Holder<Biome>,
 ) {
-    private class Candidate(val biome: Holder<Biome>, val grass: Int, val foliage: Int, val water: Int)
+    private class Candidate(val biome: Holder<Biome>, val grass: Int, val foliage: Int, val water: Int) {
+        fun tint(kind: Int) = when (kind) { 0 -> grass; 1 -> foliage; else -> water }
+    }
 
     /** Tints seen in one 4×4 column of a chunk. */
     class Tints {
@@ -55,9 +57,22 @@ class BiomePicker private constructor(
     /** Nearest biome key for a single tint ([kind]: 0 = grass, 1 = foliage, 2 = water). */
     fun pickKey(kind: Int, rgb: Int): ResourceKey<Biome>? = pickHolder(kind, rgb)?.unwrapKey()?.orElse(null)
 
+    /**
+     * The biome for a tint the 3D model really has, where [guess] is only a guess: the guess, unless
+     * its colour is plainly not this one and another biome's nearly is.
+     */
+    fun check(kind: Int, rgb: Int, guess: ResourceKey<Biome>?): ResourceKey<Biome>? {
+        val best = pickHolder(kind, rgb) ?: return guess
+        val guessed = guess?.let { key -> candidates.firstOrNull { it.biome.unwrapKey().orElse(null) == key } }
+            ?: return guess ?: best.unwrapKey().orElse(null)
+        val off = distance(rgb, guessed.tint(kind))
+        val bestOff = candidates.first { it.biome == best }.let { distance(rgb, it.tint(kind)) }
+        return if (off > WRONG_TINT && bestOff * 4 < off) best.unwrapKey().orElse(guess) else guess
+    }
+
     private fun pickHolder(kind: Int, colour: Int): Holder<Biome>? {
         val list = if (kind == 2) waterOnly.ifEmpty { candidates } else candidates
-        return list.minByOrNull { distance(colour, when (kind) { 0 -> it.grass; 1 -> it.foliage; else -> it.water }) }?.biome
+        return list.minByOrNull { distance(colour, it.tint(kind)) }?.biome
     }
 
     private fun distance(a: Int, b: Int): Int {
@@ -68,6 +83,9 @@ class BiomePicker private constructor(
     }
 
     companion object {
+        /** Squared: about 20 off in each channel. A swamp's two greens differ by less. */
+        private const val WRONG_TINT = 1200
+
         fun build(level: ClientLevel, standing: Holder<Biome>): BiomePicker =
             build(level.registryAccess(), level.dimension().identifier().toString(), standing)
 
