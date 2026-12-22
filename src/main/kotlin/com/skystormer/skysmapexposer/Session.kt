@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.overlay.GapChecks
 import com.skystormer.skysmapexposer.overlay.GapStore
 import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.overlay.SeaFloor
@@ -104,6 +105,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)
+
+    /** Which of your map's regions have been looked at for [gaps]. */
+    val gapChecks = GapChecks(folder.resolve("gap-checks.json"), io)
 
     /** Runs [task] on this session's workers; dropped once the session has ended. */
     fun work(task: () -> Unit) {
@@ -291,6 +295,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         voxySyncIndex.save()
         worldMapSyncIndex.save()
         gaps.save()
+        gapChecks.save()
         unshowable.save()
     }
 

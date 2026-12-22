@@ -109,6 +109,10 @@ internal object XaeroLiveSync {
 
     fun queueFull(): Boolean = queue.isFull()
 
+    /** Whether region ([x], [z]) is the one being brought up to date, or is still being saved. */
+    fun isAt(x: Int, z: Int): Boolean =
+        active?.patch?.let { it.regionX == x && it.regionZ == z } == true || saving.any { it.region.regionX == x && it.region.regionZ == z }
+
     fun enqueue(patch: WorldMapLivePatch): Boolean {
         if (Minecraft.getInstance().hasSingleplayerServer()) return false
         queue.enqueue(patch)

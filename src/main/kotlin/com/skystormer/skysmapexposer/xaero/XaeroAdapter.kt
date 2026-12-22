@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.GapFinder
 import com.skystormer.skysmapexposer.overlay.xaero.Overlay
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
@@ -236,6 +237,7 @@ object XaeroAdapter : MapAdapter {
     override fun leave() {
         BlueMapDownload.forget()
         XaeroLiveSync.forget()
+        GapFinder.forget()
         TerrainFiles.forget()
         MapView.forget()
         XaeroMenus.forget()
@@ -252,6 +254,7 @@ object XaeroAdapter : MapAdapter {
         XaeroLiveSync.tick()
         MapBackup.tick()
         TerrainFiles.tick()
+        GapFinder.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 

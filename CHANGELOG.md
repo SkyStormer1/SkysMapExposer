@@ -12,7 +12,7 @@ One section per version, newest first, written from the commits when the version
 - **Worldmap live sync** replaces ground that came from BlueMap, by live sync or a download made with 1.11.0 or later, and leaves ground you explored or got from a friend alone, unless **Prefer BlueMap over mine**, its own switch under Live sync, is on. Each region is copied before live sync first changes it, and undoing a download or adding a friend's map is no longer written over.
 - **Memory**: the far terrain fill and live sync slow down and warn you in chat when Minecraft gets close to running out of memory, pause when it is almost out, and carry on by themselves. The fill and Worldmap live sync take turns.
 - The far terrain fill works outward from where you are now, not from where you started it, and tries skipped tiles again up to three times. Live sync tries tiles it missed again too.
-- Zoomed out, parts of the map that live sync or a download had not reached yet show BlueMap instead of black holes.
+- Zoomed out, parts of the map that live sync or a download had not reached yet show BlueMap instead of black holes. While the map is open, the mod looks once at each region of your map in view to find them, nearest the middle first.
 - The 3D pictures of Detailed downloads are shaded as in 1.11.0.
 - Live map updates retain existing map pixels until complete replacement data is available, leave unchanged tiles in place, and avoid Xaero full-region refreshes (black flashes/spots) during incremental saves.
 - `XaeroLiveSync` skips reloading already-mapped regions for fill-empty-only updates, and `XaeroWriter` no longer allocates pooled tiles when skipping partial or unchanged chunks.

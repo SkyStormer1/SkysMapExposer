@@ -74,6 +74,7 @@ object Overlay {
                 // reaches past the edges, and Xaero leaves regions out there unloaded.
                 val seen = MapViewport.onScreen(matrix, cameraX, cameraZ)
                 Backfill.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
+                GapFinder.look(target, seen.minX, seen.maxX, seen.minZ, seen.maxZ)
                 if (debug) Ui.tell(Component.translatable("skysmapexposer.xaero.wrote_regions_to_log"))
             }
             val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
