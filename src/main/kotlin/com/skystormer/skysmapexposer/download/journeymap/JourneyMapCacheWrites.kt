@@ -331,8 +331,11 @@ internal object JourneyMapCacheWrites {
                 set(x, ground, z, state)
                 // JourneyMap looks through some blocks: with nothing under them it would find the bottom of the world.
                 chunk.bed[i]?.let {
-                    set(x, ground - 1, z, it)
-                    if (!it.isSolidRender) set(x, ground - 2, z, STONE)
+                    // A tall plant fills the water down to it: the bed is where JourneyMap's sea floor is.
+                    val floor = ground - chunk.bedBelow[i].toInt().coerceAtLeast(1)
+                    for (y in floor + 1 until ground) set(x, y, z, state)
+                    set(x, floor, z, it)
+                    if (!it.isSolidRender) set(x, floor - 1, z, STONE)
                 }
                 // Over the ground, as deep as the file has it: water from the bottom, and any other
                 // layer (ice, glass, leaves) a block each at the top.

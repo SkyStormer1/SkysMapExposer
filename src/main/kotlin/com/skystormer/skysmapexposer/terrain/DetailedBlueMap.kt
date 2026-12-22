@@ -134,6 +134,7 @@ internal class DetailedBlueMap(
                     into.bed = into.state
                     into.state = plant
                     into.depth = columns.height[i] - columns.plantHeight[i]
+                    into.bedBelow = columns.bedBelowPlant(i)
                 }
             } else if (!water) {
                 blocks.getOrNull(columns.material[i])?.let { into.state = it }

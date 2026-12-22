@@ -31,6 +31,9 @@ internal object HiresSurface {
         val plant = IntArray(size) { -1 }
         val plantHeight = ShortArray(size)
 
+        /** How far under the top of the sea plant in column [i] the sea floor is: more than one for a tall one. */
+        fun bedBelowPlant(i: Int): Int = (depth[i] - (height[i] - plantHeight[i])).coerceAtLeast(1)
+
         fun copyFrom(from: Columns, source: Int, target: Int) {
             colour[target] = from.colour[source]
             groundColour[target] = from.groundColour[source]

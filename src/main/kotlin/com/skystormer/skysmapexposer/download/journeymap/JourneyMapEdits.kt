@@ -353,6 +353,7 @@ internal object JourneyMapEdits {
             pixel.height = height
             pixel.light = 0
             pixel.bed = null
+            pixel.bedBelow = 1
             put(chunk, x * 16 + z, pixel)
             nearestBiome(region, chunkX * 16 + x, chunkZ * 16 + z)?.let { chunk.biome[x * 16 + z] = it }
         }
@@ -379,6 +380,7 @@ internal object JourneyMapEdits {
     private fun put(chunk: SharedTerrain.SharedChunk, c: Int, pixel: BlockGuesser.Pixel) {
         chunk.state[c] = pixel.state
         chunk.bed[c] = pixel.bed
+        chunk.bedBelow[c] = pixel.bedBelow.toShort()
         chunk.biome[c] = pixel.biome
         chunk.light[c] = pixel.light
         chunk.top[c] = pixel.height.toShort()

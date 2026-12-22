@@ -222,4 +222,13 @@ class FloorColumnsTest {
         DetailedBlueMap.project(lowres, gaps, layout, surfaceTextures, { false }, water) { x, z, _ -> asked += x to z; null }
         assertEquals(listOf(2 to 1), asked)
     }
+
+    @Test
+    fun `the sea floor is at its own depth under a tall plant`() {
+        val columns = com.skystormer.skysmapexposer.terrain.HiresSurface.Columns(2)
+        for (i in 0..1) { columns.height[i] = 62; columns.depth[i] = 10 } // The floor is at 52.
+        columns.plantHeight[0] = 53 // Seagrass
+        columns.plantHeight[1] = 58 // Kelp
+        assertEquals(listOf(1, 6), listOf(columns.bedBelowPlant(0), columns.bedBelowPlant(1)))
+    }
 }

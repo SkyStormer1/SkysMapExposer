@@ -47,6 +47,8 @@ open class BlockGuesser(
         var tinted = false
         /** What a [state] that can be seen through stands on, where known. */
         var bed: BlockState? = null
+        /** How far under [state] its [bed] is: more than one for tall seagrass and kelp. */
+        var bedBelow = 1
         /** Under water, how deep the water is taken to be. */
         var depth = 0
         /** The top: the water's surface, or the block's top on land. */
@@ -150,6 +152,7 @@ open class BlockGuesser(
         val height = (model?.columns?.height?.get(i) ?: picture.height[i]).toInt()
         val guess = if (known != null) null else picture.guess?.at(px, pz)?.let(::biomeKey)
         into.bed = null
+        into.bedBelow = 1
         into.guess = guess
         into.tinted = false
         if (model == null) decide(colour, height, known ?: guess, into) else model.decide(i, colour, known, guess, this, into)
