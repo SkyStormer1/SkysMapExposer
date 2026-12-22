@@ -87,6 +87,8 @@ import java.nio.file.Path
  * - `guessat <x> <z>` logs the overlay's guess at the biome of that block, as the line under the mouse names it
  * - `overlaycounts <map> <tileX> <tileZ>` logs the Xaero overlay's kept and blank tile frames since last asked, and that finest tile's state
  * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler; `wheel <clicks>` the wheel (negative: down)
+ * - `hover <across> <down> <text>` puts the mouse that share (0 to 1) across and down the widget reading <text>, or the panel of that id (`skysmapexposer:find`), and says if it leaves the screen
+ * - `type <text>` types into the text box that has the focus
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
  * - `join <world>` opens that singleplayer world, first making it (creative, peaceful) if needed
  * - `server <address>` joins that server
@@ -424,19 +426,45 @@ object AutoTest {
                     val window = client.window.handle()
                     if (verb == "moveto") {
                         val (x, y) = rest.split(' ').map { it.toDouble() }
-                        //? if >=26.4 {
-                        /*val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 5 }.apply { isAccessible = true }
-                        move.invoke(handler, window, x, y, 0.0, 0.0)
-                        *///?} else {
-                        val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 3 }.apply { isAccessible = true }
-                        move.invoke(handler, window, x, y)
-                        //?}
+                        // 26.3 with SDL and later also want how far it moved.
+                        val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount in setOf(3, 5) }.apply { isAccessible = true }
+                        if (move.parameterCount == 5) move.invoke(handler, window, x, y, 0.0, 0.0) else move.invoke(handler, window, x, y)
                     } else {
                         val (which, how) = rest.split(' ')
                         val press = handler.javaClass.declaredMethods.first { it.name == "onButton" && it.parameterCount == 3 }.apply { isAccessible = true }
                         press.invoke(handler, window, net.minecraft.client.input.MouseButtonInfo(if (which == "right") com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT else com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0), if (how == "down") 1 else 0)
                     }
                     Log.info("AutoTest: {} {}", verb, rest)
+                }
+                // `hover <across> <down> <text>`: the mouse put that share (0 to 1) across and down the
+                // widget reading <text>, wherever the GUI scale puts it; says if the widget leaves the screen.
+                "hover" -> {
+                    val (across, down, text) = rest.split(' ', limit = 3)
+                    val screen = client.gui.screen() ?: return
+                    val widget = screen.children().filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()
+                        .firstOrNull { it.widgetVisible && it.message.string.startsWith(text) }
+                    // On JourneyMap the panels are not the screen's own widgets: their shared records say where they are.
+                    val panel = (net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get("skysmaps:panels") as? Map<*, *>)?.values
+                        ?.firstOrNull { (it as? Map<*, *>)?.get("id") == text } as? Map<*, *>
+                    val (x, y, w, h) = when {
+                        widget != null -> listOf(widget.x, widget.y, widget.width, widget.height)
+                        panel != null -> listOf("x", "y", "w", "h").map { (panel[it] as Number).toInt() }
+                        else -> return Log.warn("AutoTest: nothing reads '{}'", text)
+                    }
+                    val inside = x >= 0 && y >= 0 && x + w <= screen.width && y + h <= screen.height
+                    Log.info("AutoTest: {} at {} {} {}x{} on {}x{}: {}", text, x, y, w, h, screen.width, screen.height, if (inside) "inside" else "OUTSIDE")
+                    val scale = client.window.guiScale.toDouble()
+                    queue.addFirst("moveto ${(x + w * across.toDouble()) * scale} ${(y + h * down.toDouble()) * scale}")
+                }
+                // `type <text>`: through Minecraft's own handler as a keyboard would send it, so
+                // the hooks on the screen hear it too.
+                "type" -> {
+                    val handler = client.keyboardHandler
+                    val typed = handler.javaClass.declaredMethods.first { m -> m.parameterTypes.any { it == net.minecraft.client.input.CharacterEvent::class.java } }.apply { isAccessible = true }
+                    for (letter in rest) {
+                        val event = net.minecraft.client.input.CharacterEvent(letter.code)
+                        if (typed.parameterCount == 1) typed.invoke(handler, event) else typed.invoke(handler, client.window.handle(), event)
+                    }
                 }
                 // `wheel <clicks>`: the mouse wheel where the mouse is, through Minecraft's own handler; negative scrolls down.
                 "wheel" -> {

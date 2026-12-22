@@ -11,7 +11,8 @@
     "GuiRightClickMenuMixin",
     "RightClickMenuAccess",
     "RightClickOptionAccess",
-    "WaypointMenuMixin"
+    "WaypointMenuMixin",
+    "WorldMapWaypointsMixin"
   ],
   "injectors": {
     "defaultRequire": 0

@@ -108,7 +108,7 @@ internal object JourneyMapWaypoints {
         }
     }
 
-    private fun isTemporary(waypoint: Waypoint): Boolean = waypoint.getCustomData(TEMPORARY) != null
+    fun isTemporary(waypoint: Waypoint): Boolean = waypoint.getCustomData(TEMPORARY) != null
 
     /**
      * Adds a waypoint. Every one is handed to JourneyMap as kept: JourneyMap drops the ones it is

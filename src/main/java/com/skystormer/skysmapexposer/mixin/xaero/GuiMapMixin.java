@@ -12,7 +12,7 @@ import com.skystormer.skysmapexposer.xaero.MapMenus;
 import com.skystormer.skysmapexposer.xaero.MapView;
 import com.skystormer.skysmapexposer.OtherDimensionCoords;
 import com.skystormer.skysmapexposer.overlay.xaero.Overlay;
-import com.skystormer.skysmapexposer.gui.MapBar;
+import com.skystormer.skysmapexposer.gui.MapPanels;
 import com.skystormer.skysmapexposer.gui.PanelClicks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -71,7 +71,7 @@ import java.util.ArrayList;
  *
  * <p>Camera: {@link MapCamera}, so the player list can move the open map to someone. Clicks over
  * a panel go to it before Xaero's buttons ({@link PanelClicks}). And the
- * mouse wheel goes to the {@link MapBar} first when it is over it, as Xaero would otherwise zoom.
+ * mouse wheel goes to the {@link MapPanels} first when it is over one, as Xaero would otherwise zoom.
  *
  * <p>The locals are taken by name, which Xaero's jar keeps. If a future Xaero renames one, MixinExtras
  * (0.5) drops that spot from the injection, and with {@code require = 0} the injection then simply
@@ -230,7 +230,7 @@ public abstract class GuiMapMixin implements MapCamera {
     @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$scrollBar(double mouseX, double mouseY, double scrollX, double scrollY, CallbackInfoReturnable<Boolean> cir) {
         try {
-            if (MapBar.scrolled(mouseX, mouseY, scrollY)) cir.setReturnValue(true);
+            if (MapPanels.scrolled(mouseX, mouseY, scrollY)) cir.setReturnValue(true);
         } catch (Throwable e) {
             HookErrors.skipped("mouse wheel hook on Xaero's map", e);
         }

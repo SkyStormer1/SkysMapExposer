@@ -1,36 +1,25 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.tiles.MapRefresh
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.widgetVisible
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
-import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents
-import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
-import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.gui.components.AbstractWidget
-import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.core.registries.Registries
-import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceKey
 import net.minecraft.tags.BiomeTags
 import net.minecraft.world.level.biome.Biome
-import java.lang.ref.WeakReference
-import kotlin.math.roundToInt
 
 /**
  * The bar on the world map, Xaero's or JourneyMap's full-screen one: this mod's switches, and a
  * biome finder.
  *
  * - The header folds the bar down to itself when clicked and moves it when dragged; **Refresh**
- *   downloads the BlueMap tiles in view again (once every 30 seconds) and **Set** opens
+ *   downloads the BlueMap tiles in view again (once every 30 seconds) and **Settings** opens
  *   the settings.
  * - The switches turn BlueMap's terrain, markers, borders and players on and off, for every
  *   server, as the settings do; **List** opens the player list.
@@ -39,17 +28,19 @@ import kotlin.math.roundToInt
  *   colour, shown beside its name. **Clear** unpicks them all.
  *
  * The list scrolls with the wheel. Moving, docking under another panel, the grips and the size
- * are [DockPanel]'s; all of it is remembered.
+ * are [DockPanel]'s, and what it shares with [FindPanel] is [SearchPanel]'s; all of it is remembered.
  */
 object MapBar {
 
     private const val ROW = DockPanel.ROW
-    private const val PAD = 2
 
-    private const val BACKGROUND = 0x80000000.toInt()
-    private const val HOVER = 0x30FFFFFF
-    private const val WHITE = 0xFFFFFFFF.toInt()
-    private const val OFF = 0xFF9A9A9A.toInt()
+    /** The bar's id among the panels docked together ([DockPanel]). */
+    const val ID = "skysmapexposer:bar"
+
+    private val PLACE = SearchPanel.Place(
+        Config::barOpen, Config::barLeft, Config::barTop, Config::barLeftShare, Config::barTopShare,
+        Config::barRows, Config::barScale, Config::barExtra, Config::barUnder,
+    )
 
     private val TITLE get() = Ui.text("skysmapexposer.bar.title")
     private val SET get() = Ui.text("skysmapexposer.bar.set")
@@ -89,246 +80,16 @@ object MapBar {
         },
     )
 
-    /** The bar on the map screen open now, for the scroll hook in `GuiMapMixin`. */
-    private var current = WeakReference<Panel>(null)
-
-    /** A bar for [screen] and its search box, wired to each other, as the bar of the map open now. */
-    private fun newBar(screen: Screen): Pair<Panel, SearchBox> {
-        val search = SearchBox()
-        val panel = Panel(screen, search)
-        search.setResponder { panel.searched() }
-        search.covered = panel::covered
-        current = WeakReference(panel)
-        return panel to search
-    }
-
-    fun addTo(screen: Screen) {
-        val widgets = Screens.getWidgets(screen)
-        val (panel, search) = newBar(screen)
-        // The panel before the box, so the box hears its own clicks once the panel passes them on.
-        widgets.add(panel)
-        widgets.add(search)
-    }
-
-    /**
-     * The bar on a screen that draws and handles only its own widgets (JourneyMap's full-screen map,
-     * which takes every widget of its screen for one of its buttons): kept off the screen's widget
-     * list, drawn after the screen and offered the mouse and keys first, through Fabric's screen
-     * events. What the bar or its search box takes, the map underneath never sees.
-     */
-    fun attachTo(screen: Screen) {
-        val (panel, search) = newBar(screen)
-        under = null
-        //? if >=26.4 {
-        /*ScreenEvents.afterExtract(screen).register { _, graphics ->
-            panel.extractRenderState(graphics)
-            // The screen drew its tooltip before this: the bar's own would be dropped with the
-            // frame, so it is drawn now, over the bar.
-            graphics.extractDeferredElements()
-        }
-        *///?} else {
-        ScreenEvents.afterExtract(screen).register { _, graphics, mouseX, mouseY, partialTick ->
-            panel.extractRenderState(graphics, mouseX, mouseY, partialTick)
-            // The screen drew its tooltip before this: the bar's own would be dropped with the
-            // frame, so it is drawn now, over the bar.
-            graphics.extractDeferredElements(mouseX, mouseY, partialTick)
-        }
-        //?}
-        ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
-            when {
-                search.widgetVisible && search.isMouseOver(event.x(), event.y()) -> {
-                    search.isFocused = true
-                    search.mouseClicked(event, false)
-                    false
-                }
-                // Any button over the bar is the bar's, as on Xaero's map ([PanelClicks]), so a
-                // right-click there does not open JourneyMap's menu for the spot under it. Only the
-                // left button does anything in the bar.
-                panel.widgetVisible && panel.isMouseOver(event.x(), event.y()) -> {
-                    panel.mouseClicked(event, false)
-                    false
-                }
-                else -> {
-                    search.isFocused = false
-                    true
-                }
-            }
-        }
-        ScreenMouseEvents.allowMouseDrag(screen).register { _, event, dragX, dragY -> !panel.mouseDragged(event, dragX, dragY) }
-        ScreenMouseEvents.allowMouseRelease(screen).register { _, event -> !panel.mouseReleased(event) }
-        ScreenMouseEvents.allowMouseScroll(screen).register { _, mouseX, mouseY, _, vertical -> !scrolled(panel, mouseX, mouseY, vertical) }
-        // While the search box has the focus, typing is the box's, not the map's keys.
-        ScreenKeyboardEvents.allowKeyPress(screen).register { _, event ->
-            if (!search.isFocused) return@register true
-            if (event.key() == InputConstants.KEY_ESCAPE) search.isFocused = false else search.keyPressed(event)
-            false
-        }
-        ScreenKeyboardEvents.allowCharType(screen).register { _, event ->
-            if (!search.isFocused) return@register true
-            search.charTyped(event)
-            false
-        }
-    }
-
-    /**
-     * The bar on a menu that opens over the map as a screen of its own (JourneyMap's right-click
-     * menu): drawn under the menu, by [drawUnder] from the menu's own drawing, and not offered the
-     * mouse, so the menu is never covered or has its clicks taken.
-     */
-    fun showUnder(screen: Screen) {
-        val panel = Panel(screen, SearchBox())
-        under = WeakReference(panel)
-    }
-
-    private var under: WeakReference<Panel>? = null
-
-    /** Draws the bar of [showUnder] for [screen], before the menu on it is drawn. */
-    @JvmStatic
-    fun drawUnder(screen: Any, graphics: GuiGraphicsExtractor, partialTick: Float) {
-        val panel = under?.get()?.takeIf { it.isOn(screen) } ?: return
-        // The mouse far away: nothing under the menu lights up or shows a tooltip.
-        //? if >=26.4 {
-        /*graphics.extractWithoutMouse { panel.extractRenderState(graphics) }
-        *///?} else {
-        panel.extractRenderState(graphics, -10_000, -10_000, partialTick)
-        //?}
-    }
-
-    /**
-     * Called before Xaero zooms the map, for the bar of the map open now: true when the wheel was
-     * over the bar and scrolled it.
-     */
-    @JvmStatic
-    fun scrolled(mouseX: Double, mouseY: Double, amount: Double): Boolean {
-        val panel = current.get() ?: return false
-        return scrolled(panel, mouseX, mouseY, amount)
-    }
-
-    /**
-     * Called before the map zooms, Xaero's through the hook above or JourneyMap's through
-     * [attachTo]: true when the wheel was over [panel] and scrolled it.
-     */
-    private fun scrolled(panel: Panel, mouseX: Double, mouseY: Double, amount: Double): Boolean {
-        if (!panel.widgetVisible || !panel.isMouseOver(mouseX, mouseY)) return false
-        panel.scroll(amount)
-        return true
-    }
-
-    /**
-     * The search box. A real widget of the screen, so that while it has the focus Xaero knows text
-     * is being typed and keeps its own keys to itself, but drawn by the panel at the panel's size.
-     */
-    class SearchBox : EditBox(Minecraft.getInstance().font, 0, 0, 0, ROW, Component.translatable("skysmapexposer.bar.search_biomes")) {
-        var covered: (Double, Double) -> Boolean = { _, _ -> false }
-        private var drawing = false
-
-        init {
-            setBordered(false)
-            setHint(Component.translatable("skysmapexposer.bar.search_biomes_hint"))
-            setMaxLength(40)
-        }
-
-        //? if >=26.4 {
-        /*override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
-            if (drawing) super.extractWidgetRenderState(graphics)
-        }
-        *///?} else {
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
-            if (drawing) super.extractWidgetRenderState(graphics, mouseX, mouseY, partialTick)
-        }
-        //?}
-
-        override fun isMouseOver(mouseX: Double, mouseY: Double): Boolean = super.isMouseOver(mouseX, mouseY) && !covered(mouseX, mouseY)
-
-        /** Draws the box at the panel's own units, then puts back where it is on screen for the mouse. */
-        fun drawAt(graphics: GuiGraphicsExtractor, left: Int, top: Int, boxWidth: Int, mouseX: Int, mouseY: Int, partialTick: Float) {
-            val sx = x
-            val sy = y
-            val sw = width
-            val sh = height
-            x = left; y = top; width = boxWidth; height = ROW
-            drawing = true
-            try {
-                //? if >=26.4 {
-                /*extractWidgetRenderState(graphics)
-                *///?} else {
-                extractWidgetRenderState(graphics, mouseX, mouseY, partialTick)
-                //?}
-            } finally {
-                drawing = false
-                x = sx; y = sy; width = sw; height = sh
-            }
-        }
-    }
-
     private class Biomes(val dimension: String?, val unknownVersion: Int, val all: List<Pair<ResourceKey<Biome>, String>>)
 
-    class Panel(screen: Screen, private val search: SearchBox) : DockPanel(screen, "skysmapexposer:bar", TITLE) {
+    class Panel(screen: Screen) : SearchPanel(
+        screen, ID, TITLE, SearchBox("skysmapexposer.bar.search_biomes", "skysmapexposer.bar.search_biomes_hint"), PLACE,
+    ) {
 
-        private var offset = 0
-        override var scrollOffset: Int
-            get() = offset
-            set(value) { offset = value }
         private var biomes = Biomes(null, 0, emptyList())
 
-        private val font get() = Minecraft.getInstance().font
-
-        // Kept as a share of the room the screen leaves (as well as in GUI units, for older
-        // versions), so the bar stays in the same place on screen at every GUI scale. A place
-        // saved only in GUI units (an older version) is taken as it is at the scale in use now.
-        override fun savedLeft(width: Int): Int {
-            val room = maxOf(0, screen.width - width)
-            if (Config.barLeftShare < 0) {
-                Config.barLeftShare = shareOf(Config.barLeft, room)
-                Config.save()
-                return Config.barLeft
-            }
-            return (Config.barLeftShare * room).roundToInt()
-        }
-        /** [place] as a share of [room], 0 to 1. */
-        private fun shareOf(place: Int, room: Int) = if (room > 0) (place.toDouble() / room).coerceIn(0.0, 1.0) else 0.0
-
-        override fun saveLeft(left: Int, width: Int) {
-            Config.barLeft = left
-            val room = screen.width - width
-            Config.barLeftShare = shareOf(left, room)
-        }
-        override var savedTop: Int
-            get() {
-                val room = maxOf(0, screen.height - ROW)
-                if (Config.barTopShare < 0) {
-                    Config.barTopShare = shareOf(Config.barTop, room)
-                    Config.save()
-                    return Config.barTop
-                }
-                return (Config.barTopShare * room).roundToInt()
-            }
-            set(value) {
-                Config.barTop = value
-                val room = screen.height - ROW
-                Config.barTopShare = shareOf(value, room)
-            }
-        override var savedRows: Int
-            get() = Config.barRows
-            set(value) { Config.barRows = value }
-        override var savedOpen: Boolean
-            get() = Config.barOpen
-            set(value) { Config.barOpen = value }
-        override var savedScale: Float
-            get() = Config.barScale
-            set(value) { Config.barScale = value }
-        override var savedExtra: Int
-            get() = Config.barExtra
-            set(value) { Config.barExtra = value }
-        override var savedUnder: String
-            get() = Config.barUnder
-            set(value) { Config.barUnder = value }
-        override val maxScale get() = Config.panelMaxScale
-        override fun save() = Config.save()
-
-        override val background = BACKGROUND
+        override val searchRow = 2
         override val listTop = ROW * 3 + 1
-        override val companions: List<AbstractWidget> get() = listOf(search)
 
         /**
          * The biomes that belong to the dimension the map is showing, by the game's own tags, by
@@ -351,7 +112,7 @@ object MapBar {
             val inDimension = tag?.let { t -> holders.filter { it.`is`(t) } }?.ifEmpty { null } ?: holders
             val all = (inDimension.map { it.key() } + BiomePicks.unknownIn(shown)).distinct()
                 .map { it to BiomePicks.nameOf(it) }.sortedBy { it.second.lowercase() }
-            if (shown != biomes.dimension) offset = 0
+            if (shown != biomes.dimension) scrollOffset = 0
             biomes = Biomes(shown, version, all)
             return all
         }
@@ -377,12 +138,6 @@ object MapBar {
             return listedCache
         }
 
-        fun searched() {
-            offset = 0
-        }
-
-        private fun switchWidth(label: String) = font.width(label) + 4
-
         private fun switchesWidth() = SWITCHES.sumOf { switchWidth(it.label) + PAD } + PAD
 
         override fun naturalWidth(): Int {
@@ -392,30 +147,7 @@ object MapBar {
 
         override fun itemCount() = listed().size
 
-        /**
-         * Not over the search box: the screen hands a click only to the first widget under the
-         * mouse, so the panel has to leave the box's rectangle to the box.
-         */
-        override fun isMouseOver(mouseX: Double, mouseY: Double): Boolean =
-            super.isMouseOver(mouseX, mouseY) && !(search.widgetVisible && search.isMouseOver(mouseX, mouseY))
-
-        private fun searchWidth() = baseWidth - 6 - (if (BiomePicks.any) switchWidth(CLEAR) + PAD else 0)
-
-        override fun afterLayout() {
-            offset = offset.coerceIn(0, maxOf(0, itemCount() - shownRows))
-            search.widgetVisible = open
-            if (!open && search.isFocused) search.isFocused = false
-            // Where the box is on screen, for the mouse: the whole row up to Clear. It is drawn by the panel.
-            search.x = x + (3 * scale).toInt()
-            search.y = y + (ROW * 2 * scale).toInt()
-            search.width = (searchWidth() * scale).toInt()
-            search.height = (ROW * scale).toInt()
-        }
-
-        fun scroll(amount: Double) {
-            if (!open) return
-            offset = (offset - Math.signum(amount).toInt()).coerceIn(0, maxOf(0, itemCount() - shownRows))
-        }
+        override fun searchWidth() = baseWidth - 6 - (if (BiomePicks.any) switchWidth(CLEAR) + PAD else 0)
 
         private val setLeft get() = baseWidth - PAD - switchWidth(SET)
         private val refreshLeft get() = setLeft - PAD - switchWidth(REFRESH)
@@ -465,9 +197,8 @@ object MapBar {
             }
 
             // The search box and the Clear button beside it.
-            val searchTop = ROW * 2
-            graphics.fill(2, searchTop + 1, baseWidth - 2, searchTop + ROW, 0x40000000)
-            search.drawAt(graphics, 3, searchTop + 2, searchWidth(), lx, ly, partialTick)
+            drawSearch(graphics, lx, ly, partialTick)
+            val searchTop = ROW * searchRow
             if (BiomePicks.any) {
                 val overClear = inside && ly in searchTop until searchTop + ROW && mx >= clearLeft
                 button(graphics, CLEAR, clearLeft, searchTop, false, overClear, lit = true)
@@ -480,7 +211,7 @@ object MapBar {
                 graphics.text(font, if (search.value.isBlank()) Ui.text("skysmapexposer.bar.no_biomes_known_yet") else Ui.text("skysmapexposer.bar.no_biome_matches"), 3, listTop + 2, OFF, false)
             }
             for (i in 0 until rows) {
-                val (biome, name) = listed.getOrNull(i + offset) ?: break
+                val (biome, name) = listed.getOrNull(i + scrollOffset) ?: break
                 val top = listTop + i * ROW
                 val colour = BiomePicks.colourOf(biome)
                 val over = idle && inside && ly >= top && ly < top + ROW
@@ -490,17 +221,6 @@ object MapBar {
                 graphics.text(font, font.plainSubstrByWidth(name, baseWidth - 18), 14, top + 2, if (colour != null) WHITE else 0xFFD0D0D0.toInt(), false)
                 if (over) tooltip(graphics, Ui.text(if (colour != null) "skysmapexposer.bar.stop_highlighting" else "skysmapexposer.bar.highlight", name), mouseX, mouseY)
             }
-        }
-
-        private fun button(graphics: GuiGraphicsExtractor, label: String, left: Int, top: Int, on: Boolean, hovered: Boolean, lit: Boolean = on) {
-            val fill = when {
-                on && hovered -> 0x80FFFFFF.toInt()
-                on -> 0x60FFFFFF
-                hovered -> 0x30FFFFFF
-                else -> 0x20FFFFFF
-            }
-            graphics.fill(left, top + 1, left + switchWidth(label), top + ROW - 1, fill)
-            graphics.text(font, label, left + 2, top + 2, if (lit) WHITE else OFF, false)
         }
 
         override fun clickLocal(lx: Double, ly: Double): Click {
@@ -524,7 +244,7 @@ object MapBar {
                 else -> {
                     val row = ((ly - listTop) / ROW).toInt()
                     val listed = listed()
-                    if (row in 0 until shownRows) listed.getOrNull(row + offset)?.let { BiomePicks.toggle(it.first) }
+                    if (row in 0 until shownRows) listed.getOrNull(row + scrollOffset)?.let { BiomePicks.toggle(it.first) }
                 }
             }
             search.isFocused = false

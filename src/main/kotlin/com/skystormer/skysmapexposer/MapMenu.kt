@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.pins.MapShapes
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.sharing.ChatShare
@@ -160,6 +161,15 @@ object MapMenu {
             entries += Entry("tmp", Ui.text("skysmapexposer.pin.set_temporary_waypoint"), why = noWaypoints) {
                 Ui.say(map.setTemporary(dimension, pin.label, pin.blockX, pin.blockY, pin.blockZ))
             }
+        }
+        if (pin is Markers.Point) {
+            // A fresh filter each: "only" means only, whatever was being searched for.
+            MarkerFilter.dyeOf(pin)?.let { dye ->
+                entries += Entry("onlycolour", Ui.text("skysmapexposer.pin.only_colour", dye.label)) { MarkerFilter.rules = MarkerFilter.Rules(dyes = setOf(dye)) }
+            }
+            val kind = MarkerFilter.kindOf(pin)
+            entries += Entry("onlytype", Ui.text("skysmapexposer.pin.only_type", kind.label)) { MarkerFilter.rules = MarkerFilter.Rules(kinds = setOf(kind)) }
+            if (MarkerFilter.active) entries += Entry("clearfilter", Ui.text("skysmapexposer.pin.show_all")) { MarkerFilter.clear() }
         }
         entries += Entry("copy", Ui.text("skysmapexposer.menu.copy_coordinates")) { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }
         if (dimension != null) {

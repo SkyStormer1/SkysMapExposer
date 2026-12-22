@@ -9,7 +9,7 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.OtherDimensionCoords
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.gui.MapBar
+import com.skystormer.skysmapexposer.gui.MapPanels
 import com.skystormer.skysmapexposer.gui.ShareScreen
 import journeymap.api.v2.client.event.FullscreenRenderEvent
 import journeymap.api.v2.client.event.PopupMenuEvent
@@ -66,13 +66,13 @@ internal object JourneyMapMenus {
         FullscreenEventRegistry.WAYPOINT_POPUP_MENU_EVENT.subscribe(JourneyMapAdapter.MOD_ID) { guard { waypointMenu(it) } }
         FullscreenEventRegistry.FULLSCREEN_RENDER_EVENT.subscribe(JourneyMapAdapter.MOD_ID) { guard { render(it) } }
         JourneyMapSelection.register()
-        // The map bar, as on Xaero's world map; also while JourneyMap's right-click menu is open,
-        // which is a screen of its own over the map, so the bar does not vanish under it: there drawn
+        // This mod's panels, as on Xaero's world map; also while JourneyMap's right-click menu is open,
+        // which is a screen of its own over the map, so they do not vanish under it: there drawn
         // under the menu (`PopupMenuMixin`), never over it.
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             when (screen) {
-                is Fullscreen -> guard { MapBar.attachTo(screen) }
-                is FullScreenPopupMenu -> guard { MapBar.showUnder(screen) }
+                is Fullscreen -> guard { MapPanels.attachTo(screen) }
+                is FullScreenPopupMenu -> guard { MapPanels.showUnder(screen) }
             }
         }
         FullscreenEventRegistry.ADDON_BUTTON_DISPLAY_EVENT.subscribe(JourneyMapAdapter.MOD_ID) { event ->
@@ -316,7 +316,8 @@ internal object JourneyMapMenus {
     fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean {
         val map = fullscreen
         if (map != null && from != null && from === map.screen) {
-            Ui.open(from)
+            // Not when it is up already: opened again, it would be laid out anew and its panels' lists go back to the top.
+            if (Minecraft.getInstance().gui.screen() !== from) Ui.open(from)
             showIfOther(map, dimension)
             moveTo(map, x, z)
             return true
