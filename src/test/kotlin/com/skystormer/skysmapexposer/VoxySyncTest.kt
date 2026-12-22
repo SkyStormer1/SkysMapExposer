@@ -297,6 +297,20 @@ class VoxySyncTest {
     }
 
     @Test
+    fun `what was noted after the last save on leaving can still be saved`(@TempDir folder: Path) {
+        val shut = java.util.concurrent.Executor { throw java.util.concurrent.RejectedExecutionException() }
+        val ground = VisitLog(folder, shut, "downloaded-ground")
+        ground.record(Config.OVERWORLD, 1, 2, 77)
+        ground.save(Direct())
+        assertEquals(77, VisitLog(folder, shut, "downloaded-ground").lastSeen(Config.OVERWORLD, 1, 2))
+        VoxySyncIndex(folder, Direct()).also { it.put(Config.OVERWORLD, 3, 4, hash24 = 5, maxSectionOffset = 1) }.save()
+        val index = VoxySyncIndex(folder, shut)
+        index.remove(Config.OVERWORLD, 3, 4)
+        index.save(Direct())
+        assertEquals(0, VoxySyncIndex(folder, shut).count(Config.OVERWORLD))
+    }
+
+    @Test
     fun `VoxySyncPolicy prioritizes recent self voxels, refuses missing Last-Modified over visited chunks, and handles upgrades and downgrades`() {
         val now = 10_000_000L
         val recentVisit = now - 30_000L

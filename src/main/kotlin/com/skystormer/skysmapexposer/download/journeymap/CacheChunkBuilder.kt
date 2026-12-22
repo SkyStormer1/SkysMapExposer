@@ -96,7 +96,8 @@ internal class CacheChunkBuilder(
                     for (y in floor + 1 until ground) set(x, y, z, state)
                     set(x, floor, z, bed)
                     // JourneyMap looks through some blocks: with nothing under them it would find the bottom of the world.
-                    if (!bed.isSolidRender) set(x, floor - 1, z, Blocks.STONE.defaultBlockState())
+                    // The topo map looks past more, planks and all else of wood among it.
+                    if (!bed.isSolidRender || !forDayMap && topOf(bed) != GroundUnder.Top.GROUND) set(x, floor - 1, z, Blocks.STONE.defaultBlockState())
                 } else if (under[i] != GroundUnder.NONE) set(x, under[i], z, Blocks.DIRT.defaultBlockState())
                 // Over the ground, as deep as the file has it: water from the bottom, and any other
                 // layer (ice, glass, leaves) a block each at the top.

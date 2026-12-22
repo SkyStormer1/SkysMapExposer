@@ -5,6 +5,10 @@ One section per version, newest first, written from the commits when the version
 ## Unreleased
 
 - Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water looks as before. Live sync into JourneyMap does the same. **Look on JourneyMap** (Experimental tab) can keep BlueMap's own shading instead (**Original**), or for Detailed add cast shadows and warm lamplight at night (**Natural**).
+- JourneyMap's **Topo** and **Biome** maps follow downloads, live sync, clears and undos of the day map. Topo no longer shows downloaded forests as the bottom of the world, and both end where BlueMap's land does.
+- JourneyMap's **Biome** map shows the biomes guessed from BlueMap's colours where it has nothing. They are never saved into JourneyMap's files, and give way to the real ones as you explore.
+- Biomes from a friend's map file are marked "(guessed)" until you go there, on both maps, on servers with a BlueMap.
+- Highlighted biomes have the colours of JourneyMap's Biome map, any you changed in JourneyMap included.
 - New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them.
 - **Detailed** and **Detailed water** downloads show seagrass and kelp on the sea floor of Xaero's map. **Detailed** downloads use the 3D tiles' own grass, leaf and water colours to correct a wrongly guessed biome, which left yellow or pale patches in forests, on both maps.
 - **Find markers**, a panel under the bar on Xaero's and JourneyMap's full-screen maps: search BlueMap's markers and your waypoints by any part of a name, and show only some types (shops, banners, other markers, waypoints, temporary ones, deaths), colors, waypoint sets, those near you, or those you have not saved yet. The rest are left off the map, and off the minimap unless you turn that off. **List** shows what matches with **Go to**, **Save** and **Copy**.

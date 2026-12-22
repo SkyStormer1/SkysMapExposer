@@ -236,6 +236,19 @@ class CacheWritesTest {
         assertTrue(day.blockAt(0, 68, 0).isAir)
     }
 
+    @Test
+    fun `under a bed the topo map looks past there is ground, however solid the bed`() {
+        val slab = Blocks.OAK_SLAB.defaultBlockState()
+        val chunk = columns(0, 1, 2, block = slab, height = 70, biome = Biomes.PLAINS)
+        for ((i, bed) in listOf(Blocks.OAK_PLANKS, Blocks.OAK_LOG, Blocks.COBBLESTONE).withIndex()) chunk.bed[i] = bed.defaultBlockState()
+        fun under(made: JourneyMapChunkCache.Chunk) = (0..2).map { z -> listOf(69, 68).map { made.blockAt(0, it, z).block } }
+        assertEquals(
+            listOf(listOf(Blocks.OAK_PLANKS, Blocks.STONE), listOf(Blocks.OAK_LOG, Blocks.STONE), listOf(Blocks.COBBLESTONE, Blocks.AIR)),
+            under(read(builder.build(null, chunk, { true })!!)),
+        )
+        assertEquals(listOf(Blocks.AIR, Blocks.AIR, Blocks.AIR), under(read(builder.build(null, chunk, { true }, forDayMap = true)!!)).map { it[1] }, "the day map's as before")
+    }
+
     // ---- the other maps ----
 
     @Test
@@ -299,8 +312,9 @@ class CacheWritesTest {
             CacheChunkBuilder(RegistryAccess.ImmutableRegistryAccess(listOf(biomes.freeze())).freeze(), MIN, MAX) { state ->
                 when (state?.block) {
                     null -> GroundUnder.Top.NONE
-                    Blocks.KELP, Blocks.TALL_GRASS -> GroundUnder.Top.PLANT
-                    Blocks.OAK_LEAVES -> GroundUnder.Top.TREE
+                    // Kelp and grass are plants to JourneyMap; what is of wood it keeps off its topo map.
+                    Blocks.KELP, Blocks.TALL_GRASS, Blocks.OAK_SLAB, Blocks.OAK_PLANKS -> GroundUnder.Top.PLANT
+                    Blocks.OAK_LEAVES, Blocks.OAK_LOG -> GroundUnder.Top.TREE
                     else -> GroundUnder.Top.GROUND
                 }
             }

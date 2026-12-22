@@ -74,7 +74,7 @@ internal object JourneyMapEdits {
         val regionZ: Int,
         val cache: ((IntArray) -> Unit)? = null,
         val prepare: (() -> Unit)? = null,
-        /** Told on the game thread once the region is as [apply] made it. */
+        /** Told once the region is as [apply] made it: on the game thread, or, if you left meanwhile, the writer's ([forget]). */
         val wrote: (() -> Unit)? = null,
         val apply: (IntArray, Path) -> ChunkCount,
     )
@@ -94,6 +94,8 @@ internal object JourneyMapEdits {
         RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
         /** Its batch of copies, named by its [label] as its [Undo] is. */
         lateinit var backups: Path
+        /** The session it began in, a friend's map or a clear too, whose records its edits note things in. */
+        var records: Session? = null
         /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
         var crashed = false
         /** Downloaded and shared columns into JourneyMap's chunk cache, or, for a clear, back out of it. */
@@ -483,12 +485,14 @@ internal object JourneyMapEdits {
         job ?: return cannot!!
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { JourneyMapFiles.age(file.dimensionId, it) } else null
-        job.findOff("SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
+        // Where the night map looks for lamps, with a BlueMap here or not.
+        val server = serverFolder()
+        job.findOff("SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age, server) }
         Log.info("Adding {} ({} regions of the {}) to JourneyMap's map{}", file.path.fileName, file.entries.size, file.dimensionId, if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.download.adding_players_map", file.from)
     }
 
-    private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?) {
+    private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?, server: Path?) {
         val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
         job.total = entries.size
@@ -515,8 +519,8 @@ internal object JourneyMapEdits {
             // A friend's map is not in the Natural look: the lamps of a download there go ([JourneyMapLights]).
             val unlit = HashMap<Int, Boolean>()
             val dropLights: () -> Unit = {
-                session?.let {
-                    JourneyMapLights.note(JourneyMapLights.folder(it.folder, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
+                server?.let {
+                    JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
                 }
             }
             if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = dropLights) { pixels, _ ->
@@ -659,6 +663,7 @@ internal object JourneyMapEdits {
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
         val started = Job(kind, session, dimension, folder)
+        started.records = Session.current
         started.backups = try {
             Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server()))
         } catch (e: java.io.IOException) {
@@ -690,6 +695,13 @@ internal object JourneyMapEdits {
         // the chunk cache their columns: only after them is it closed, what it has written, and its thread ended.
         if (!running.closing) {
             running.writer.execute {
+                // What the game thread did not get to: the lamps and records of what is in the files now. A
+                // region JourneyMap held is not: it was never handed what changed.
+                while (true) {
+                    val done = running.written.poll() ?: break
+                    if (done.before == null && done.failed == null) Log.guarded("Could not note a region written while leaving") { done.edit.wrote?.invoke() }
+                }
+                Log.guarded("Could not save what was written while leaving") { running.records?.saveLate() }
                 running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
             }
             running.writer.shutdown()

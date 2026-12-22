@@ -63,13 +63,13 @@ class VisitLog(
     @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size
 
-    /** Writes every dimension that has changed, off the client thread. */
+    /** Writes every dimension that has changed, [by] a thread that is not the client's. */
     @Synchronized
-    fun save() {
+    fun save(by: Executor = io) {
         for (dimension in changed) {
             val copy = Long2IntOpenHashMap(visitsIn(dimension))
             val path = fileFor(dimension)
-            io.execute { write(path, copy) }
+            by.execute { write(path, copy) }
         }
         changed.clear()
     }
