@@ -203,6 +203,7 @@ class VoxyTarget private constructor(
     private val world: WorldIdentifier,
     private val minY: Int,
     private val height: Int,
+    private val hasSky: Boolean,
 ) : FillTarget {
     override val name = "Voxy"
     @Volatile private var closed = false
@@ -306,6 +307,22 @@ class VoxyTarget private constructor(
         return true
     }
 
+    /**
+     * Writes only what BlueMap shows of [chunk] into what Voxy has there ([mergeSeen]). False if Voxy went
+     * away or [canWrite] stopped it part way.
+     */
+    fun merge(chunk: BuiltChunk, canWrite: () -> Boolean): Boolean {
+        val voxy = VoxyCommon.getInstance() ?: return false
+        val engine = world.nullable ?: return false
+        if (closed || !voxy.isIngestEnabled(world)) return false
+        engine.acquireRef()
+        try {
+            return mergeSeen(engine, chunk, minY, height, hasSky) { !closed && canWrite() }
+        } finally {
+            engine.releaseRef()
+        }
+    }
+
     override fun busy(): Boolean = ingestQueueSize() > 2_000
 
     companion object {
@@ -320,7 +337,7 @@ class VoxyTarget private constructor(
                 return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.switched_off_in_its")))
             }
             val world = WorldIdentifier.of(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_open")))
-            return Result.success(VoxyTarget(world, level.minY, level.height))
+            return Result.success(VoxyTarget(world, level.minY, level.height, level.dimensionType().hasSkyLight()))
         }
     }
 }

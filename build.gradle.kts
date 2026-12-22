@@ -94,6 +94,8 @@ dependencies {
 
     testImplementation("org.junit.jupiter:junit-jupiter:${property("junit_version")}")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // The tests write into a real Voxy storage, kept in memory.
+    if (localVoxy.exists()) testImplementation(files(localVoxy)) else testImplementation("maven.modrinth:voxy:${property("voxy_version")}")
 }
 
 tasks.test {

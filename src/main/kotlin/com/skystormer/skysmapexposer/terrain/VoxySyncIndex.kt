@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import net.minecraft.world.level.ChunkPos
 import java.nio.file.Path
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -84,17 +85,20 @@ class VoxySyncIndex(
         canIngest: () -> Boolean,
         ingest: () -> Boolean,
     ): Boolean = synchronized(visits) {
-        val cx = chunk.pos.x()
-        val cz = chunk.pos.z()
-        val seen = visits.lastSeenMillis(dimension, cx, cz)
-        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return@synchronized false
         synchronized(this) {
-            if (get(dimension, cx, cz) != expected || !canIngest() || !ingest()) false
+            if (!isCurrent(visits, dimension, chunk.pos, expected, seenAtPlanning) || !canIngest() || !ingest()) false
             else {
-                put(dimension, cx, cz, hash24, chunk.maxOccupiedSection, hires3d)
+                put(dimension, chunk.pos.x(), chunk.pos.z(), hash24, chunk.maxOccupiedSection, hires3d)
                 true
             }
         }
+    }
+
+    /** Whether the chunk is still as it was planned: not visited since (nor just now), and its record unchanged. */
+    internal fun isCurrent(visits: VisitLog, dimension: String, pos: ChunkPos, expected: Int, seenAtPlanning: Long): Boolean {
+        val seen = visits.lastSeenMillis(dimension, pos.x(), pos.z())
+        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return false
+        return get(dimension, pos.x(), pos.z()) == expected
     }
 
     @Synchronized
