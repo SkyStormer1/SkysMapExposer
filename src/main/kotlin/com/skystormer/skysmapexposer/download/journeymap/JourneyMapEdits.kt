@@ -141,8 +141,9 @@ internal object JourneyMapEdits {
         // The chunk cache, when the download writes into it too, for the room check: asked here, on
         // the client thread, as the day folder is.
         val cacheFolder = if (job.cache != null) JourneyMapFiles.chunkCacheFolder(dimension) else null
-        val quality = Config.downloadQuality
         val look = Config.detailedLook
+        // The Explored look keeps BlueMap's flat water, so 3D tiles for water alone would change nothing.
+        val quality = Config.downloadQuality.takeUnless { it == Config.DownloadQuality.WATER && look == Config.DetailedLook.EXPLORED } ?: Config.DownloadQuality.STANDARD
         val lights = JourneyMapLights.folder(session.folder, dimension)
         job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, look, lights) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
@@ -190,11 +191,12 @@ internal object JourneyMapEdits {
                 Log.warn("Could not work out the blocks of region {}, {} for JourneyMap: {}", rx, rz, e.toString())
                 null
             }
-            val painted = if (columns == null) null else painter?.paint(columns) { cx, cz -> region.around?.let { flatChunk(it, cx, cz, guesser, columns) } }
+            val painted = if (columns == null) null else painter?.paint(columns) { cx, cz -> region.around?.let { flatChunk(it, cx, cz, guesser, columns) } }?.also { landOnly(it, columns) }
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i ->
                 // Nothing painted, or black: a block JourneyMap has no colour for.
                 painted?.get(i)?.takeIf { isPainted(it) && region.colour[i] != 0 }
-                    ?: detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
+                    ?: detail?.takeUnless { painted != null && isWater(columns!!, i) }?.picture(i, region)
+                    ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
             }
             val guess = region.guess
             if (guess != null && biomes != null) {
@@ -238,7 +240,20 @@ internal object JourneyMapEdits {
     /** BlueMap's flat [picture] of [dimension] painted by JourneyMap, for live sync; null where it cannot. Off the client thread. */
     fun paintFlat(dimension: String, picture: BlueMapPicture.RegionPicture, registries: net.minecraft.core.RegistryAccess): IntArray? {
         val painter = JourneyMapPainter.of(dimension) ?: return null
-        return painter.paint(downloadColumns(picture, null, BlockGuesser(registries, dimension, JourneyMapShared::baseColour))) { _, _ -> null }
+        val columns = downloadColumns(picture, null, BlockGuesser(registries, dimension, JourneyMapShared::baseColour))
+        return painter.paint(columns) { _, _ -> null }?.also { landOnly(it, columns) }
+    }
+
+    /** Takes the water out of a [painted] region: JourneyMap draws it one flat blue, where BlueMap's own shows some depth. */
+    internal fun landOnly(painted: IntArray, columns: SharedTerrain.Region) {
+        for (i in painted.indices) if (isWater(columns, i)) painted[i] = 0
+    }
+
+    /** Whether pixel [i] of the region of [columns] is water, seen from above. */
+    private fun isWater(columns: SharedTerrain.Region, i: Int): Boolean {
+        val px = i % JourneyMapFiles.REGION
+        val pz = i / JourneyMapFiles.REGION
+        return columns.chunks[(pz shr 4) * CHUNKS + (px shr 4)]?.overlays?.get((px and 15) * 16 + (pz and 15)) != null
     }
 
     /** Whether JourneyMap painted [colour]: not see-through, nor black, a block it has no colour for. */

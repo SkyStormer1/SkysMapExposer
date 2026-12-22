@@ -208,4 +208,15 @@ class WorldMapLiveSyncTest {
         assertEquals(listOf(picture.shaded(0, 0), picture.shaded(1, 0), 0xFF2255AA.toInt()), pixels.take(3))
         assertEquals(0, pixels[16], "outside the patch")
     }
+
+    @Test
+    fun `water is left out of what JourneyMap painted`() {
+        val columns = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0)
+        val chunk = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk()
+        columns.chunks[32 + 2] = chunk // Pixels 32 to 47 across, 16 to 31 down.
+        chunk.overlays[3 * 16 + 5] = emptyList() // Water at 35, 21; the layer itself needs the game.
+        val painted = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { 0xFF2255AA.toInt() }
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.landOnly(painted, columns)
+        assertEquals(listOf(21 * JourneyMapFiles.REGION + 35), painted.indices.filter { painted[it] == 0 })
+    }
 }
