@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.overlay
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.chunkKey
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import java.nio.file.Path
 import java.util.concurrent.Executor
 
@@ -22,12 +23,25 @@ import java.util.concurrent.Executor
 class VisitLog(private val folder: Path, private val io: Executor, private val prefix: String = "visits") {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
+    private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
     private val changed = HashSet<String>()
 
     @Synchronized
-    fun record(dimension: String, chunkX: Int, chunkZ: Int, minute: Int) {
+    fun record(dimension: String, chunkX: Int, chunkZ: Int, minute: Int, nowMs: Long = System.currentTimeMillis()) {
+        val key = chunkKey(chunkX, chunkZ)
         val visits = visitsIn(dimension)
-        if (visits.put(chunkKey(chunkX, chunkZ), minute) != minute) changed.add(dimension)
+        if (visits.put(key, minute) != minute) changed.add(dimension)
+        recentMillis.getOrPut(dimension) { Long2LongOpenHashMap().also { it.defaultReturnValue(0L) } }.put(key, nowMs)
+    }
+
+    /** Exact millisecond timestamp if seen this session, else `lastSeen * 60_000L`, else `0L`. */
+    @Synchronized
+    fun lastSeenMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {
+        val key = chunkKey(chunkX, chunkZ)
+        val exact = recentMillis[dimension]?.get(key) ?: 0L
+        if (exact > 0L) return exact
+        val minute = visitsIn(dimension).get(key)
+        return if (minute > 0) minute.toLong() * 60_000L else 0L
     }
 
     /** Takes the chunk off the record, as if never seen. */

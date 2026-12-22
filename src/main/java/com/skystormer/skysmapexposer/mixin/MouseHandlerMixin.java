@@ -22,12 +22,20 @@ import java.util.List;
 @Mixin(MouseHandler.class)
 public class MouseHandlerMixin {
 
-    // 26.3 hands the dropped files over as path strings, which the game itself makes paths of,
-    // skipping any that are not one; 26.2 as paths already, with a count of the ones it could not read.
+    // 26.4 passes the dropped path strings alone; 26.3 also passes the window; 26.2 gives paths
+    // with a count of the ones it could not read.
     // Optional, like the hooks into Xaero: a game version that changes onDrop loses dropping files
     // (/mapexposer says so, and /mapexposer terrain open still works), not the game.
     @Inject(method = "onDrop", at = @At("HEAD"), cancellable = true, require = 0)
-    //? if >=26.3 {
+    //? if >=26.4 {
+    /*private void skysmapexposer$onDrop(List<String> paths, CallbackInfo ci) {
+        try {
+            if (MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.droppedText(paths)) ci.cancel();
+        } catch (Throwable e) {
+            HookErrors.skipped("hook for files dropped on the window", e);
+        }
+    }
+    *///?} else if >=26.3 {
     private void skysmapexposer$onDrop(long window, List<String> paths, CallbackInfo ci) {
         try {
             if (MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.droppedText(paths)) ci.cancel();

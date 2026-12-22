@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
+import com.skystormer.skysmapexposer.VersionCompat
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.mojang.blaze3d.systems.RenderSystem
@@ -16,7 +18,6 @@ import com.mojang.renderpearl.api.textures.FilterMode
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.render.TextureSetup
-import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.client.renderer.state.gui.BlitRenderState
 import net.minecraft.core.BlockPos
 import org.joml.Matrix3x2f
@@ -100,14 +101,13 @@ internal object JourneyMapMinimap {
             val terrain = JourneyMapTerrain.pictures(ui, dimension)
             val tint = JourneyMapBiomes.pictures(ui, dimension)
             if (terrain.isEmpty() && tint.isEmpty()) return
-            val textures = Minecraft.getInstance().textureManager
             val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
             for (pictures in arrayOf(terrain, tint)) for (picture in pictures) {
-                val view = textures.getTexture(picture.texture).textureView
+                val view = ModTexture.viewOf(picture.texture)
                 val northWest = renderer.getBlockPixelInGridExact(BlockPos(picture.westX, 0, picture.northZ))
                 val southEast = renderer.getBlockPixelInGridExact(BlockPos(picture.westX + picture.reach, 0, picture.northZ + picture.reach))
                 JmRenderRouter.addGuiElement(graphics, BlitRenderState(
-                    RenderPipelines.GUI_TEXTURED, TextureSetup.singleTexture(view, sampler), Matrix3x2f(pose),
+                    VersionCompat.GUI_TEXTURED, TextureSetup.singleTexture(view, sampler), Matrix3x2f(pose),
                     Math.round(northWest.x + xOffset).toInt(), Math.round(northWest.y + yOffset).toInt(),
                     Math.round(southEast.x + xOffset).toInt(), Math.round(southEast.y + yOffset).toInt(),
                     0f, 1f, 0f, 1f, -1, null,

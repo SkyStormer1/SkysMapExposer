@@ -1,10 +1,12 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.download.BlockGuesser
+import com.skystormer.skysmapexposer.download.ColorCalibration
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overColour
@@ -17,6 +19,7 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import java.util.BitSet
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** Additional 3D models for a permanent download. Each model is fetched and projected on the finding thread. */
 internal class DetailedBlueMap(
@@ -24,8 +27,11 @@ internal class DetailedBlueMap(
     private val fetch: (Int, Int) -> ByteArray?,
     private val cancelled: () -> Boolean,
     private val clock: () -> Long = System::nanoTime,
+    private val biomePicker: BiomePicker? = null,
 ) {
-    constructor(blueMap: BlueMap, map: String, cancelled: () -> Boolean) : this(blueMap, map, { x, z -> blueMap.hiresTile(map, x, z) }, cancelled)
+    constructor(blueMap: BlueMap, map: String, cancelled: () -> Boolean, biomePicker: BiomePicker? = null) : this(
+        blueMap, map, { x, z -> blueMap.hiresTile(map, x, z) }, cancelled, System::nanoTime, biomePicker,
+    )
 
     private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>) {
         /** A matching texture name is a hint, not proof of which block or state used it. */
@@ -69,16 +75,26 @@ internal class DetailedBlueMap(
     private val failures = FailurePause(FAILURE_LIMIT, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, clock)
     @Volatile private var usedDetail = false
     @Volatile private var usedStandard = false
+    val fetchedBytes = AtomicLong()
 
-    class Region internal constructor(val columns: HiresSurface.Columns, private val blocks: List<BlockState?>) {
+    class Region internal constructor(
+        val columns: HiresSurface.Columns,
+        private val blocks: List<BlockState?>,
+        private val biomePicker: BiomePicker? = null,
+    ) {
         fun hasColumn(i: Int): Boolean = columns.colour[i] ushr 24 >= 128
 
         /** Uses the model's coverage to retain the standard picture under a partial or missing face. */
-        fun picture(i: Int, lowres: BlueMapPicture.RegionPicture): Int {
+        fun picture(
+            i: Int,
+            lowres: BlueMapPicture.RegionPicture,
+            shading: TilePixels.Shading = TilePixels.Shading.XAERO,
+            calibration: ColorCalibration.Transform = ColorCalibration.Transform.IDENTITY,
+        ): Int {
             val x = i % REGION
             val z = i / REGION
             val colour = columns.colour[i]
-            if (colour ushr 24 == 0) return lowres.shaded(x, z)
+            if (colour ushr 24 == 0) return calibration.applyRgb(lowres.shaded(x, z, shading))
             val y = columns.height[i].toInt()
             fun neighbour(index: Int): Int = when {
                 hasColumn(index) -> columns.height[index].toInt()
@@ -87,17 +103,21 @@ internal class DetailedBlueMap(
             }
             val north = if (z > 0) neighbour(i - REGION) else y
             val west = if (x > 0) neighbour(i - 1) else y
-            val slope = ((y - north) + (y - west)).coerceIn(-4, 4) * 0.045f
-            val shaded = shadeColour(colour, 1 + slope)
+            val slopeScale = if (shading == TilePixels.Shading.JOURNEYMAP) 0.055f else 0.045f
+            val slope = ((y - north) + (y - west)).coerceIn(-4, 4) * slopeScale
+            val shaded = calibration.applyRgb(shadeColour(colour, 1 + slope))
             if (colour ushr 24 == 255) return shaded
-            return overColour(lowres.shaded(x, z), shaded, colour ushr 24)
+            return overColour(calibration.applyRgb(lowres.shaded(x, z, shading)), shaded, colour ushr 24)
         }
 
         fun decide(i: Int, colour: Int, biome: ResourceKey<Biome>?, guesser: BlockGuesser, into: BlockGuesser.Pixel) {
             val depth = columns.depth[i].toInt()
             val ground = columns.groundColour[i]
             val water = depth != 0
-            guesser.decide(if (water || ground == 0) colour else ground, columns.height[i].toInt(), biome, into, water)
+            val resolvedBiome = biome ?: columns.tintKind[i].toInt().takeIf { it in 1..3 }?.let { kind ->
+                biomePicker?.pickKey(kind - 1, columns.tint[i])
+            }
+            guesser.decide(if (water || ground == 0) colour else ground, columns.height[i].toInt(), resolvedBiome, into, water)
             if (depth > 0) {
                 into.depth = depth
                 into.state = blocks.getOrNull(columns.material[i]) ?: guesser.pick(ground, into.biome)
@@ -123,7 +143,7 @@ internal class DetailedBlueMap(
             usedDetail = usedDetail || covered > 0
             usedStandard = usedStandard || covered < wanted
         }
-        return columns?.let { Region(it, source.blocks) }
+        return columns?.let { Region(it, source.blocks, biomePicker) }
     }
 
     fun note(): String = when {
@@ -136,7 +156,10 @@ internal class DetailedBlueMap(
         if (cancelled() || stopped || !failures.mayTry()) return null
         val key = x to z
         return try {
-            val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also { if (it.size <= MAX_KEPT_BYTES) sent[key] = it }
+            val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also {
+                if (it.isNotEmpty()) fetchedBytes.addAndGet(it.size.toLong())
+                if (it.size <= MAX_KEPT_BYTES) sent[key] = it
+            }
             if (bytes.isEmpty()) return missing()
             val tile = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
             if (tile.triangles == 0) return missing()

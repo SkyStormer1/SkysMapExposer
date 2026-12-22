@@ -86,6 +86,10 @@ class ConfigFileTest {
           "updateCheck": false,
           "seaFloorHires": true,
           "headsAhead": true,
+          "terrainFillSource": "SURFACE",
+          "voxyLiveSync": true,
+          "worldMapLiveSync": true,
+          "voxySyncRadius": 2000,
           "prepareTilesPerSecond": 8,
           "servers": [
             {

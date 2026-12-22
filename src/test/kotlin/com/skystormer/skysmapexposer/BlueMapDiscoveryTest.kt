@@ -8,10 +8,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPOutputStream
 
 class BlueMapDiscoveryTest {
 
@@ -176,6 +178,58 @@ class BlueMapDiscoveryTest {
         val started = System.nanoTime()
         assertNull(BlueMapDiscovery.listsPlayer(slow, UUID.randomUUID(), deadlineMs = 300))
         assertTrue(System.nanoTime() - started < 1_000_000_000L, "given up on at the deadline, not when the reply came")
+    }
+
+    @Test
+    fun `Spigot Paper Folia Canvas default BlueMap world ids and gzipped hires or textures without Last-Modified work`() = serve { server, base ->
+        fun gzip(bytes: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->
+            GZIPOutputStream(out).use { it.write(bytes) }
+        }.toByteArray()
+        fun serveBytes(path: String, data: ByteArray, contentType: String, gzipped: Boolean = false) {
+            val body = if (gzipped) gzip(data) else data
+            server.createContext(path) { exchange ->
+                if (gzipped) exchange.responseHeaders.set("Content-Encoding", "gzip")
+                exchange.responseHeaders.set("Content-Type", contentType)
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+        }
+        server.serve("/bukkit/settings.json", """{"maps":["world","world_nether","world_the_end"]}""")
+        for ((id, title) in listOf("world" to "World", "world_nether" to "World Nether", "world_the_end" to "World The End")) {
+            server.serve("/bukkit/maps/$id/settings.json", """{"name":"$title","lowres":{"tileSize":[32,32],"lodFactor":4,"lodCount":3}}""")
+        }
+        val img = java.awt.image.BufferedImage(33, 66, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+            setRGB(0, 0, 0xFF44AA55.toInt())
+        }
+        val png = ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
+        serveBytes("/bukkit/maps/world/tiles/1/x0/z0.png", png, "image/png")
+        val textures = """[{"resourcePath":"minecraft:block/grass_block_top","color":[0.4,0.7,0.3,1.0]}]""".toByteArray()
+        serveBytes("/bukkit/maps/world/textures.json", textures, "application/json", gzipped = true)
+        val hires = gzip("prbm-bytes".toByteArray())
+        server.createContext("/bukkit/maps/world/tiles/0/x0/z0.prbm") { exchange ->
+            exchange.responseHeaders.set("Content-Encoding", "gzip")
+            exchange.sendResponseHeaders(200, hires.size.toLong())
+            exchange.responseBody.use { it.write(hires) }
+        }
+        val found = BlueMapDiscovery.find(listOf(base.resolve("bukkit/")))
+        assertEquals(
+            BlueMapDiscovery.Found(
+                base.resolve("bukkit/"),
+                mapOf(Config.OVERWORLD to "world", Config.NETHER to "world_nether", Config.END to "world_the_end"),
+            ),
+            found,
+        )
+        BlueMap(base.resolve("bukkit/").toString()).use { blueMap ->
+            val reply = blueMap.fetchTile("world", 1, 0, 0) as BlueMap.TileReply.Image
+            assertArrayEquals(png, reply.bytes)
+            assertNull(reply.lastModified)
+            assertEquals(0L, reply.modifiedAtMs)
+            assertEquals(1, blueMap.textureColours("world").size)
+            val hiresReply = blueMap.fetchHires("world", 0, 0) as BlueMap.TileReply.Image
+            assertArrayEquals(hires, hiresReply.bytes)
+            assertNull(hiresReply.lastModified)
+            assertEquals(0L, hiresReply.modifiedAtMs)
+        }
     }
 
     private fun serve(test: (HttpServer, URI) -> Unit) {

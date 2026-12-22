@@ -1,0 +1,358 @@
+package com.skystormer.skysmapexposer.download.journeymap
+
+import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
+import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.download.BlockGuesser
+import com.skystormer.skysmapexposer.download.ColorCalibration
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
+import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
+import com.skystormer.skysmapexposer.overlay.MapAge
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.tiles.TilePixels
+import net.minecraft.client.Minecraft
+import java.nio.file.Path
+import java.util.BitSet
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Applies [WorldMapLivePatch]es from BlueMap live sync into JourneyMap's day map, editing held
+ * regions in memory on the client thread and disk-only regions on a single background writer.
+ */
+internal object JourneyMapLiveSync {
+
+    internal class MergeResult(
+        val changed: Boolean,
+        val synced: BitSet,
+        val external: BitSet,
+        /** Of [synced], the chunks your map had nothing of before (or only from before the season): their biome is now a guess. */
+        val fresh: BitSet = BitSet(),
+    )
+
+    private class Written(
+        val patch: WorldMapLivePatch,
+        val folder: Path,
+        val pixels: IntArray?,
+        val synced: BitSet,
+        val external: BitSet,
+        val before: IntArray? = null,
+        val fresh: BitSet = BitSet(),
+    )
+
+    private val queue = WorldMapPatchQueue(MAX_QUEUE)
+    private val writer: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JM live sync"))
+    private val written = ConcurrentLinkedQueue<Written>()
+    private val writing = AtomicInteger()
+
+    private val calibrationLock = Any()
+    @Volatile private var calibration = ColorCalibration.Transform.IDENTITY
+    @Volatile private var calibrated = false
+    private var calibratedSession: Session? = null
+    private var calibratedDimension: String? = null
+    private var guesser: BlockGuesser? = null
+
+    fun queueFull(): Boolean = queue.isFull() || writing.get() >= MAX_WRITING
+
+    fun enqueue(patch: WorldMapLivePatch): Boolean {
+        queue.enqueue(patch)
+        return true
+    }
+
+    fun forget() {
+        queue.clear()
+        written.clear()
+        synchronized(calibrationLock) {
+            calibration = ColorCalibration.Transform.IDENTITY
+            calibrated = false
+            calibratedSession = null
+            calibratedDimension = null
+            guesser = null
+        }
+    }
+
+    fun tick() {
+        while (true) {
+            val done = written.poll() ?: break
+            afterWrite(done)
+        }
+        val session = Session.current ?: return
+        if (!Config.worldMapLiveSync || RegionJob.running != null || Backups.restoring || Backups.copying) {
+            return
+        }
+        if (writing.get() >= MAX_WRITING) return
+
+        val patch = queue.poll() ?: return
+        if (patch.session !== session) return
+
+        val level = Minecraft.getInstance().level ?: return
+        val folder = JourneyMapFiles.dayFolder(patch.dimension) ?: return
+        val biomes = JourneyMapImportedBiomes.folder(patch.dimension)
+        val registries = level.registryAccess()
+        val activeGuesser = synchronized(calibrationLock) {
+            if (calibratedSession !== session || calibratedDimension != patch.dimension || guesser == null) {
+                calibration = ColorCalibration.Transform.IDENTITY
+                calibrated = false
+                calibratedSession = session
+                calibratedDimension = patch.dimension
+                guesser = BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour)
+            }
+            guesser!!
+        }
+
+        // Re-validate loaded state and recent visit grace immediately before writing (`review-1.11.md` P1 #1).
+        val skipChunks = computeFreshOrLoaded(patch, level)
+        val oldChunks = computeOldChunks(patch, folder)
+        val rx = patch.regionX
+        val rz = patch.regionZ
+        if (JourneyMapFiles.held(folder.parent, rx, rz)) {
+            val holder = JourneyMapFiles.heldDay(folder.parent, patch.dimension, rx, rz)
+            if (holder != null) {
+                val pixels = JourneyMapFiles.pixelsOf(holder)
+                if (pixels != null) {
+                    val activeCalibration = maybeCalibrate(patch, pixels, activeGuesser)
+                    val result = mergePatch(pixels, patch, oldChunks, activeCalibration, skipChunks)
+                    if (result.changed) {
+                        if (!JourneyMapFiles.replaceHeld(holder, pixels)) return
+                        JourneyMapTerrain.changed(patch.dimension, rx, rz)
+                    }
+                    val guess = patch.picture.guess
+                    if (Config.guessBiomes && guess != null && biomes != null && !result.synced.isEmpty) {
+                        val syncedCopy = result.synced.clone() as BitSet
+                        writer.execute {
+                            runCatching {
+                                JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz ->
+                                    syncedCopy.get((pz shr 4) * 32 + (px shr 4)) && patch.picture.has(px, pz)
+                                }
+                            }.onFailure {
+                                Log.warn("Worldmap live sync: could not keep biomes of region {}, {}: {}", rx, rz, it.toString())
+                            }
+                        }
+                    }
+                    noteGuesses(patch, result.synced, result.fresh)
+                    patch.recordOutcome(result.synced, result.external)
+                    return
+                }
+                // This picture is owned by JourneyMap, but is still loading or unreadable.
+                // A disk-only edit here could overwrite terrain it holds and is about to save.
+                return
+            }
+        }
+
+        writing.incrementAndGet()
+        writer.execute {
+            val result = try {
+                val file = JourneyMapFiles.regionFile(folder, rx, rz)
+                val pixels = JourneyMapFiles.read(file)
+                if (pixels == null) {
+                    Written(patch, folder, null, BitSet(), BitSet())
+                } else {
+                    val before = pixels.copyOf()
+                    val activeCalibration = maybeCalibrate(patch, pixels, activeGuesser)
+                    val merged = mergePatch(pixels, patch, oldChunks, activeCalibration, skipChunks)
+                    if (merged.changed) JourneyMapFiles.write(file, pixels)
+                    val guess = patch.picture.guess
+                    if (Config.guessBiomes && guess != null && biomes != null && !merged.synced.isEmpty) {
+                        runCatching {
+                            JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz ->
+                                merged.synced.get((pz shr 4) * 32 + (px shr 4)) && patch.picture.has(px, pz)
+                            }
+                        }.onFailure {
+                            Log.warn("Worldmap live sync: could not keep biomes of region {}, {}: {}", rx, rz, it.toString())
+                        }
+                    }
+                    Written(patch, folder, pixels.takeIf { merged.changed }, merged.synced, merged.external, before.takeIf { merged.changed }, merged.fresh)
+                }
+            } catch (e: Exception) {
+                Log.warn("Worldmap live sync: could not update JourneyMap region {}, {}: {}", rx, rz, e.toString())
+                Written(patch, folder, null, BitSet(), BitSet())
+            }
+            written.add(result)
+            writing.decrementAndGet()
+        }
+    }
+
+    private fun afterWrite(done: Written) {
+        if (done.patch.session !== Session.current) return
+        val pixels = done.pixels
+        if (pixels != null) {
+            val rx = done.patch.regionX
+            val rz = done.patch.regionZ
+            JourneyMapFiles.heldDay(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
+                val now = JourneyMapFiles.pixelsOf(holder)
+                val before = done.before
+                if (now == null || before == null) {
+                    done.synced.clear()
+                    done.external.clear()
+                } else {
+                    val level = Minecraft.getInstance().level
+                    val skip = level?.let { computeFreshOrLoaded(done.patch, it) }
+                    // This region opened while the disk edit was running. Only hand JourneyMap
+                    // the committed changes where its current chunk still matches our snapshot.
+                    if (mergeDiskResult(now, before, pixels, done.synced, done.external, skip) &&
+                        !JourneyMapFiles.replaceHeld(holder, now)) {
+                        done.synced.clear()
+                        done.external.clear()
+                    }
+                }
+            }
+            JourneyMapFiles.written(done.patch.dimension, done.folder, rx, rz, exists = true)
+            JourneyMapTerrain.changed(done.patch.dimension, rx, rz)
+        }
+        noteGuesses(done.patch, done.synced, done.fresh)
+        done.patch.recordOutcome(done.synced, done.external)
+    }
+
+    /** Notes the [fresh] chunks that stayed written ([synced]) as having a guessed biome, as a download's are ([DownloadedGuesses]). */
+    private fun noteGuesses(patch: WorldMapLivePatch, synced: BitSet, fresh: BitSet) {
+        val session = patch.session ?: return
+        val guessed = (fresh.clone() as BitSet).apply { and(synced) }
+        DownloadedGuesses.note(session, patch.dimension, guessed.stream().toArray().map { patch.regionX * 32 + (it and 31) to patch.regionZ * 32 + (it shr 5) })
+    }
+
+    /** Reconcile a completed disk edit with a region opened or mapped in the meantime. */
+    internal fun mergeDiskResult(
+        current: IntArray, before: IntArray, after: IntArray, synced: BitSet, external: BitSet, skip: BitSet? = null,
+    ): Boolean {
+        var changed = false
+        for (idx in 0 until WorldMapLivePatch.CHUNKS_PER_REGION) {
+            val x0 = (idx and 31) * 16
+            val z0 = (idx shr 5) * 16
+            var matches = skip?.get(idx) != true
+            for (z in z0 until z0 + 16) for (x in x0 until x0 + 16) {
+                val i = z * JourneyMapFiles.REGION + x
+                if (current[i] != before[i] && current[i] != after[i]) matches = false
+            }
+            if (!matches) {
+                synced.clear(idx)
+                external.clear(idx)
+                continue
+            }
+            for (z in z0 until z0 + 16) for (x in x0 until x0 + 16) {
+                val i = z * JourneyMapFiles.REGION + x
+                if (before[i] != after[i] && current[i] != after[i]) {
+                    current[i] = after[i]
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    private fun maybeCalibrate(
+        patch: WorldMapLivePatch,
+        existing: IntArray,
+        guesser: BlockGuesser,
+    ): ColorCalibration.Transform {
+        if (calibrated) return calibration
+        synchronized(calibrationLock) {
+            if (!calibrated) {
+                val learned = JourneyMapEdits.calibrateJourneyMap(patch.picture, existing, guesser)
+                if (!learned.isIdentity) {
+                    calibration = learned
+                    calibrated = true
+                }
+            }
+            return calibration
+        }
+    }
+
+    private fun computeFreshOrLoaded(patch: WorldMapLivePatch, level: net.minecraft.client.multiplayer.ClientLevel): BitSet? {
+        if (level.dimension().identifier().toString() != patch.dimension) return null
+        val skip = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+        val nowMs = System.currentTimeMillis()
+        val baseCx = patch.regionX * 32
+        val baseCz = patch.regionZ * 32
+        val visits = patch.session?.visits
+        for (i in 0 until WorldMapLivePatch.CHUNKS_PER_REGION) {
+            if (!patch.fillEmpty.get(i) && !patch.replace.get(i)) continue
+            val cx = baseCx + (i and 31)
+            val cz = baseCz + (i shr 5)
+            val loaded = level.chunkSource.hasChunk(cx, cz)
+            val seen = visits?.lastSeenMillis(patch.dimension, cx, cz) ?: 0L
+            if (loaded || (seen > 0L && nowMs - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) skip.set(i)
+        }
+        return skip.takeUnless { it.isEmpty }
+    }
+
+    private fun computeOldChunks(patch: WorldMapLivePatch, folder: Path): BitSet? {
+        if (patch.fillEmpty.isEmpty) return null
+        val age = MapAge.of(patch.dimension) { x, z -> JourneyMapFiles.regionFile(folder, x, z) } ?: return null
+        if (!age.mayHoldOld(patch.regionX, patch.regionZ)) return null
+        val old = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+        val baseCx = patch.regionX * 32
+        val baseCz = patch.regionZ * 32
+        var i = patch.fillEmpty.nextSetBit(0)
+        while (i >= 0) {
+            if (age.isOld(baseCx + (i and 31), baseCz + (i shr 5))) old.set(i)
+            i = patch.fillEmpty.nextSetBit(i + 1)
+        }
+        return old.takeUnless { it.isEmpty }
+    }
+
+    internal fun mergePatch(
+        pixels: IntArray,
+        patch: WorldMapLivePatch,
+        oldChunks: BitSet?,
+        calibration: ColorCalibration.Transform,
+        skipChunks: BitSet? = null,
+    ): MergeResult {
+        var changed = false
+        val synced = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+        val external = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+        val fresh = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+        for (idx in 0 until WorldMapLivePatch.CHUNKS_PER_REGION) {
+            if (skipChunks?.get(idx) == true) continue
+            val isReplace = patch.replace.get(idx)
+            val isFill = patch.fillEmpty.get(idx)
+            if (!isReplace && !isFill) continue
+            val allowReplace = isReplace || oldChunks?.get(idx) == true
+            val cx = idx and 31
+            val cz = idx shr 5
+            if (patch.picture.countInChunk(cx, cz) != 256) continue
+            val x0 = cx * 16
+            val z0 = cz * 16
+            var existingOpaque = 0
+            var anyWritten = false
+            for (pz in z0 until z0 + 16) {
+                for (px in x0 until x0 + 16) {
+                    val shaded = patch.picture.shaded(px, pz, TilePixels.Shading.JOURNEYMAP)
+                    if (shaded == 0) continue
+                    val colour = calibration.applyRgb(shaded)
+                    val i = pz * JourneyMapFiles.REGION + px
+                    val wasOpaque = pixels[i] ushr 24 != 0
+                    if (wasOpaque) {
+                        existingOpaque++
+                        if (!allowReplace) continue
+                    }
+                    if (pixels[i] != colour) {
+                        pixels[i] = colour
+                        changed = true
+                    }
+                    anyWritten = true
+                }
+            }
+            if (allowReplace) {
+                if (anyWritten) synced.set(idx)
+            } else {
+                if (existingOpaque == 0 && anyWritten) synced.set(idx)
+                else if (existingOpaque > 0) external.set(idx)
+            }
+            if (synced.get(idx) && (existingOpaque == 0 || oldChunks?.get(idx) == true)) fresh.set(idx)
+        }
+        return MergeResult(changed, synced, external, fresh)
+    }
+
+    private const val MAX_QUEUE = 8
+    private const val MAX_WRITING = 1
+}

@@ -58,6 +58,8 @@ import java.nio.file.Path
  * - `click <text>` runs the newest chat button reading that, e.g. `click [Add waypoints]`
  * - `fill <blocks>` starts a terrain fill that far around you, as the settings button does
  * - `fillwait` waits for a terrain fill to finish, then logs how it went; `fillstop` stops it, as the settings button does
+ * - `fillsource <HYBRID|SURFACE|DETAILED_3D>` selects the source for terrain fill and live sync
+ * - `synclog [chunkX chunkZ]` logs live-sync status, and optionally the stored hashes for a chunk
  * - `mapzoom <scale>` zooms the open world map to that many pixels a block (Xaero eases to it)
  * - `refresh` presses the map bar's Refresh button
  * - `goto <x> <z> [dimension]` sends the installed map's full-screen map there, as the player list's Go to does
@@ -113,7 +115,11 @@ object AutoTest {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(
             net.minecraft.resources.Identifier.fromNamespaceAndPath("skysmapexposer", "autotest_heads"),
             object : net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement {
+                //? if >=26.4 {
+                /*override fun extractRenderState(graphics: net.minecraft.client.gui.GuiGraphicsExtractor) {
+                *///?} else {
                 override fun extractRenderState(graphics: net.minecraft.client.gui.GuiGraphicsExtractor, delta: net.minecraft.client.DeltaTracker) {
+                //?}
                     if (headLogging) logHeads()
                 }
             },
@@ -230,9 +236,14 @@ object AutoTest {
                         val x = player.blockX + random.nextInt(256) - 128
                         val z = player.blockZ + random.nextInt(256) - 128
                         val y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) - 1
-                        if (seed == null || !level.hasChunk(x shr 4, z shr 4)) return@repeat
+                        if (!level.hasChunk(x shr 4, z shr 4)) return@repeat
+                        //? if >=26.4 {
+                        /*val ours = level.getUncachedBiome(x shr 2, y shr 2, z shr 2)
+                        *///?} else {
+                        if (seed == null) return@repeat
                         val cell = BiomeZoom.cellOf(seed, x, y, z)
                         val ours = level.getNoiseBiome((cell shr 32).toInt(), y shr 2, cell.toInt())
+                        //?}
                         total++
                         if (ours.unwrapKey() == level.getBiome(net.minecraft.core.BlockPos(x, y, z)).unwrapKey()) same++
                     }
@@ -273,7 +284,7 @@ object AutoTest {
                 "press" -> {
                     val screen = client.gui.screen() ?: return Log.warn("AutoTest: no screen to press on")
                     val widget = screen.children().filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()
-                        .firstOrNull { it.visible && it.active && it.message.string.startsWith(rest) } ?: return Log.warn("AutoTest: nothing reads '{}'", rest)
+                        .firstOrNull { it.widgetVisible && it.active && it.message.string.startsWith(rest) } ?: return Log.warn("AutoTest: nothing reads '{}'", rest)
                     val event = net.minecraft.client.input.MouseButtonEvent(widget.x + widget.width / 2.0, widget.y + widget.height / 2.0,
                         net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0))
                     screen.mouseClicked(event, false)
@@ -313,6 +324,22 @@ object AutoTest {
                 "fillstop" -> {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.cancel()
                     Log.info("AutoTest: fill stop pressed")
+                }
+                "fillsource" -> {
+                    Config.terrainFillSource = Config.TerrainFillSource.valueOf(rest)
+                    Log.info("AutoTest: fill source {}", Config.terrainFillSource)
+                }
+                "synclog" -> {
+                    val session = Session.current ?: return Log.warn("AutoTest: sync has no session")
+                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val sync = com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+                    Log.info("AutoTest: sync Voxy {} ({} 3D), worldmap {}: {} / {}", session.voxySyncIndex.count(dimension),
+                        session.voxySyncIndex.countHires3d(dimension), session.worldMapSyncIndex.count(dimension), sync.status(), sync.worldMapStatus())
+                    if (rest.isNotBlank()) {
+                        val (cx, cz) = rest.split(' ').map(String::toInt)
+                        Log.info("AutoTest: sync chunk {} {} Voxy {} worldmap {}", cx, cz, session.voxySyncIndex.get(dimension, cx, cz),
+                            session.worldMapSyncIndex.get(dimension, cx, cz))
+                    }
                 }
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {
@@ -397,8 +424,12 @@ object AutoTest {
                     val window = client.window.handle()
                     if (verb == "moveto") {
                         val (x, y) = rest.split(' ').map { it.toDouble() }
+                        //? if >=26.4 {
+                        /*handler.onMove(window, x, y, x - VersionCompat.mouseX(), y - VersionCompat.mouseY())
+                        *///?} else {
                         val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 3 }.apply { isAccessible = true }
                         move.invoke(handler, window, x, y)
+                        //?}
                     } else {
                         val (which, how) = rest.split(' ')
                         val press = handler.javaClass.declaredMethods.first { it.name == "onButton" && it.parameterCount == 3 }.apply { isAccessible = true }
@@ -425,7 +456,7 @@ object AutoTest {
                     }
                     val scale = client.window.guiScale.toDouble()
                     val event = net.minecraft.client.input.MouseButtonEvent(
-                        client.mouseHandler.xpos() / scale, client.mouseHandler.ypos() / scale, net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT, 0),
+                        VersionCompat.mouseX() / scale, VersionCompat.mouseY() / scale, net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT, 0),
                     )
                     screen.mouseMoved(event.x(), event.y())
                     when (verb) {
@@ -502,7 +533,11 @@ object AutoTest {
                     val texts = rest.split('|').map(String::trim).toSet()
                     val buttons = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.AbstractButton>()
                         ?.filter { it.active && it.message.string.trim() in texts }.orEmpty()
+                    //? if >=26.4 {
+                    /*buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0, false)) }
+                    *///?} else {
                     buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)) }
+                    //?}
                     Log.info("AutoTest: pressed {} buttons reading {}", buttons.size, texts)
                 }
                 // `boxes`: every text box on the open screen, nested ones (the settings' rows) too, and what it holds.
@@ -622,7 +657,11 @@ object AutoTest {
         val messages = field.get(client.gui.hud.chat) as List<GuiMessage>
         for (message in messages) {
             var found: String? = null
+            //? if >=26.4 {
+            /*message.content().visitUnbounded({ style, part ->
+            *///?} else {
             message.content().visit({ style, part ->
+            //?}
                 val click = style.clickEvent
                 if (part.trim() == text.trim() && click is ClickEvent.RunCommand) found = click.command()
                 java.util.Optional.empty<Unit>()

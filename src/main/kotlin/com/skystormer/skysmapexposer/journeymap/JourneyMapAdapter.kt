@@ -4,7 +4,9 @@ import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
@@ -145,6 +147,7 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun leave() {
         JourneyMapEdits.forget()
+        JourneyMapLiveSync.forget()
         api?.let(JourneyMapWaypoints::forget)
         api?.removeAll(MOD_ID)
         JourneyMapPins.forget()
@@ -168,6 +171,7 @@ object JourneyMapAdapter : MapAdapter {
             JourneyMapWaypoints.tidy(api)
         }
         JourneyMapEdits.tick()
+        JourneyMapLiveSync.tick()
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
         JourneyMapBiomes.tick(api)
@@ -240,6 +244,14 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapEdits.addShared(file, unexploredOnly)
 
     override val canDownload: Boolean get() = true
+
+    override val canLiveSync: Boolean get() = api != null
+
+    override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
+
+    override fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = JourneyMapLiveSync.enqueue(patch)
+
+    override fun forgetLiveSync() = JourneyMapLiveSync.forget()
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapEdits.download(unexploredOnly, area, dimension)
 

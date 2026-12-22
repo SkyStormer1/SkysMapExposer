@@ -37,17 +37,29 @@ object BlockPalette {
      * open cave mode. A small honest palette beats an accurate mad one.
      */
     val CANDIDATES: List<String> = listOf(
-        "minecraft:grass_block", "minecraft:dirt", "minecraft:coarse_dirt",
-        "minecraft:podzol", "minecraft:mycelium", "minecraft:stone", "minecraft:andesite",
-        "minecraft:diorite", "minecraft:granite", "minecraft:deepslate", "minecraft:cobblestone",
-        "minecraft:gravel", "minecraft:sand", "minecraft:red_sand", "minecraft:sandstone",
+        "minecraft:grass_block", "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:rooted_dirt",
+        "minecraft:dirt_path", "minecraft:farmland", "minecraft:podzol", "minecraft:mycelium",
+        "minecraft:stone", "minecraft:smooth_stone", "minecraft:stone_bricks", "minecraft:andesite",
+        "minecraft:diorite", "minecraft:granite", "minecraft:tuff", "minecraft:calcite", "minecraft:dripstone_block",
+        "minecraft:deepslate", "minecraft:cobbled_deepslate", "minecraft:deepslate_bricks", "minecraft:cobblestone",
+        "minecraft:gravel", "minecraft:sand", "minecraft:red_sand", "minecraft:sandstone", "minecraft:red_sandstone",
         "minecraft:terracotta", "minecraft:white_terracotta", "minecraft:orange_terracotta",
         "minecraft:yellow_terracotta", "minecraft:red_terracotta", "minecraft:brown_terracotta",
-        "minecraft:light_gray_terracotta", "minecraft:snow_block", "minecraft:ice", "minecraft:packed_ice",
-        "minecraft:clay", "minecraft:mud", "minecraft:moss_block", "minecraft:oak_leaves",
-        "minecraft:spruce_leaves", "minecraft:jungle_leaves", "minecraft:cherry_leaves", "minecraft:oak_log", "minecraft:spruce_log",
+        "minecraft:light_gray_terracotta", "minecraft:gray_terracotta", "minecraft:cyan_terracotta",
+        "minecraft:blue_terracotta", "minecraft:green_terracotta", "minecraft:black_terracotta",
+        "minecraft:snow_block", "minecraft:ice", "minecraft:packed_ice", "minecraft:blue_ice",
+        "minecraft:clay", "minecraft:mud", "minecraft:packed_mud", "minecraft:mud_bricks", "minecraft:moss_block",
+        "minecraft:oak_leaves", "minecraft:spruce_leaves", "minecraft:birch_leaves", "minecraft:dark_oak_leaves",
+        "minecraft:jungle_leaves", "minecraft:acacia_leaves", "minecraft:mangrove_leaves",
+        "minecraft:azalea_leaves", "minecraft:cherry_leaves",
+        "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log", "minecraft:dark_oak_log",
+        "minecraft:jungle_log", "minecraft:acacia_log", "minecraft:mangrove_log", "minecraft:cherry_log",
+        "minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:birch_planks", "minecraft:dark_oak_planks",
+        "minecraft:bricks", "minecraft:oxidized_copper", "minecraft:weathered_copper",
+        "minecraft:prismarine", "minecraft:dark_prismarine",
         "minecraft:netherrack", "minecraft:warped_nylium", "minecraft:crimson_nylium",
-        "minecraft:soul_sand", "minecraft:basalt", "minecraft:blackstone", "minecraft:lava",
+        "minecraft:crimson_wart_block", "minecraft:warped_wart_block", "minecraft:magma_block",
+        "minecraft:soul_sand", "minecraft:soul_soil", "minecraft:basalt", "minecraft:blackstone", "minecraft:lava",
         "minecraft:end_stone", "minecraft:obsidian", "minecraft:bedrock",
     )
 
@@ -67,7 +79,10 @@ object BlockPalette {
             "minecraft:dappled_forest", "minecraft:forest", "minecraft:flower_forest", "minecraft:birch_forest",
             "minecraft:old_growth_birch_forest", "minecraft:dark_forest",
         ))
-    }
+    } + listOf(
+        Local("minecraft:pale_oak_leaves", setOf("minecraft:pale_garden")),
+        Local("minecraft:pale_oak_log", setOf("minecraft:pale_garden")),
+    )
 
     /**
      * A block BlueMap draws quite unlike Xaero, so matching Xaero's colour of it to BlueMap's
@@ -93,9 +108,11 @@ object BlockPalette {
      * Which entry of [palette] looks closest to [colour], or -1 if the palette is empty. Both are
      * packed 0xRRGGBB; any alpha is ignored, since the map has no transparency to speak of.
      */
-    fun nearest(colour: Int, palette: List<Lab>): Int {
+    fun nearest(colour: Int, palette: List<Lab>): Int = nearestLab(toLab(colour), palette)
+
+    /** Which entry of [palette] looks closest to [wanted] in Oklab, or -1 if [palette] is empty. */
+    fun nearestLab(wanted: Lab, palette: List<Lab>): Int {
         if (palette.isEmpty()) return -1
-        val wanted = toLab(colour)
         var best = 0
         var bestDistance = Float.MAX_VALUE
         for (index in palette.indices) {
@@ -137,9 +154,31 @@ object BlockPalette {
         )
     }
 
+    /** Oklab back to 0xRRGGBB, clamped into sRGB gamut. */
+    fun fromLab(lab: Lab): Int {
+        val lPrime = lab.l + 0.3963377774f * lab.a + 0.2158037573f * lab.b
+        val mPrime = lab.l - 0.1055613458f * lab.a - 0.0638541728f * lab.b
+        val sPrime = lab.l - 0.0894841775f * lab.a - 1.2914855480f * lab.b
+
+        val long = lPrime * lPrime * lPrime
+        val medium = mPrime * mPrime * mPrime
+        val short = sPrime * sPrime * sPrime
+
+        val r = srgb(+4.0767416621f * long - 3.3077115913f * medium + 0.2309699292f * short)
+        val g = srgb(-1.2684380046f * long + 2.6097574011f * medium - 0.3413193965f * short)
+        val b = srgb(-0.0041960863f * long - 0.7034186147f * medium + 1.7076147010f * short)
+        return (r shl 16) or (g shl 8) or b
+    }
+
     /** sRGB's transfer curve undone, so the mixing above happens on light rather than on bytes. */
     private fun linear(channel: Float): Float =
         if (channel <= 0.04045f) channel / 12.92f else ((channel + 0.055f) / 1.055f).pow(2.4f)
+
+    private fun srgb(linear: Float): Int {
+        val c = linear.coerceIn(0f, 1f)
+        val encoded = if (c <= 0.0031308f) 12.92f * c else 1.055f * c.pow(1f / 2.4f) - 0.055f
+        return (encoded * 255f + 0.5f).toInt().coerceIn(0, 255)
+    }
 
     /** Whether a colour already in Oklab, at [height], is water (see [BlockGuesser.isWater]); no game classes, so usable off the client thread and by any map. */
     fun isWater(l: Float, a: Float, b: Float, height: Int, hasSea: Boolean): Boolean {

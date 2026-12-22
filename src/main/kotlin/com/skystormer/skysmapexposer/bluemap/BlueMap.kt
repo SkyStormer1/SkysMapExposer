@@ -233,11 +233,33 @@ class BlueMap(
     /** What BlueMap said about one tile. */
     sealed interface TileReply {
         /** The picture, with what the server said to ask about it next time by, if anything. */
-        class Image(val bytes: ByteArray, val etag: String? = null, val lastModified: String? = null) : TileReply
+        class Image(
+            val bytes: ByteArray,
+            val etag: String? = null,
+            val lastModified: String? = null,
+            val modifiedAtMs: Long = 0L,
+        ) : TileReply
         /** 304: unchanged since the [Image] whose `etag` or `lastModified` was sent. */
         object NotModified : TileReply
         /** BlueMap has rendered nothing there: a 204, or a 404 while the map's settings still load ([notFound]). */
         object Empty : TileReply
+    }
+
+    /** Server-minus-local clock offset (ms) learned from HTTP `Date` headers, or null if unknown. */
+    @Volatile
+    var serverClockOffsetMs: Long? = null
+        private set
+
+    private fun updateClockOffset(response: Reply<*>) {
+        val dateMs = parseHttpDate(response.header("Date")) ?: return
+        serverClockOffsetMs = dateMs - System.currentTimeMillis()
+    }
+
+    private fun imageReply(response: Reply<ByteArray>): TileReply.Image {
+        updateClockOffset(response)
+        val lastModified = response.header("Last-Modified")
+        val modifiedAtMs = parseModifiedAtMs(lastModified, response.header("Date"))
+        return TileReply.Image(response.body(), response.header("ETag"), lastModified, modifiedAtMs)
     }
 
     /**
@@ -245,13 +267,24 @@ class BlueMap(
      * [etag] or [lastModified] of the copy already held, only asks whether it changed. Blocking.
      */
     @Throws(IOException::class)
-    fun fetchTile(map: String, lod: Int, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null, revalidate: Boolean = false): TileReply {
+    fun fetchTile(
+        map: String,
+        lod: Int,
+        tileX: Int,
+        tileZ: Int,
+        etag: String? = null,
+        lastModified: String? = null,
+        revalidate: Boolean = false,
+    ): TileReply {
         val validators = ifChanged(etag, lastModified)
         val headers = if (revalidate) validators + ("Cache-Control" to "no-cache") else validators
         val response = getBytes(tilePath(map, lod, tileX, tileZ), TILE_LIMIT, headers)
         return when (response.statusCode()) {
-            200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
-            304 -> if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
+            200 -> imageReply(response)
+            304 -> {
+                updateClockOffset(response)
+                if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
+            }
             204 -> TileReply.Empty
             404 -> notFound(map)
             else -> throw IOException(Ui.text("skysmapexposer.bluemap.http_tile", response.statusCode(), map, lod, tileX, tileZ))
@@ -345,12 +378,27 @@ class BlueMap(
      * the [etag] or [lastModified] of the copy already held, only asks whether it changed. Blocking.
      */
     @Throws(IOException::class)
-    fun fetchHires(map: String, tileX: Int, tileZ: Int, etag: String? = null, lastModified: String? = null): TileReply {
-        val headers = ifChanged(etag, lastModified)
-        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", HIRES_LIMIT, headers + askGzip)
+    fun fetchHires(
+        map: String,
+        tileX: Int,
+        tileZ: Int,
+        etag: String? = null,
+        lastModified: String? = null,
+        revalidate: Boolean = false,
+    ): TileReply {
+        val validators = ifChanged(etag, lastModified)
+        val headers = buildList {
+            add(askGzip)
+            addAll(validators)
+            if (revalidate) add("Cache-Control" to "no-cache")
+        }
+        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", HIRES_LIMIT, headers)
         return when (response.statusCode()) {
-            200 -> TileReply.Image(response.body(), response.header("ETag"), response.header("Last-Modified"))
-            304 -> if (headers.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
+            200 -> imageReply(response)
+            304 -> {
+                updateClockOffset(response)
+                if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
+            }
             204 -> TileReply.Empty
             404 -> notFound(map)
             else -> throw HttpStatus(response.statusCode(), Ui.text("skysmapexposer.bluemap.http_hires_tile", response.statusCode(), map, tileX, tileZ))
@@ -806,6 +854,26 @@ class BlueMap(
         fun gunzipIfNeeded(bytes: ByteArray, limit: Int): ByteArray {
             if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) return bytes
             return GZIPInputStream(ByteArrayInputStream(bytes)).use { readAll(it, limit, Ui.text("skysmapexposer.bluemap.unpacks_too_big")) }
+        }
+
+        /** Parses an HTTP-date header into epoch milliseconds, or null if absent/invalid. */
+        fun parseHttpDate(value: String?): Long? {
+            if (value.isNullOrBlank()) return null
+            return runCatching { java.time.ZonedDateTime.parse(value.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()
+        }
+
+        /** Formats epoch milliseconds as an RFC-1123 HTTP-date header value (GMT). */
+        fun formatHttpDate(epochMs: Long): String =
+            java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(epochMs).atZone(java.time.ZoneOffset.UTC))
+
+        /**
+         * Normalizes a response's `Last-Modified` timestamp into the local clock using the server's
+         * `Date` header when available. Returns `0L` if `Last-Modified` is missing or invalid.
+         */
+        fun parseModifiedAtMs(lastModifiedHeader: String?, dateHeader: String?, localNowMs: Long = System.currentTimeMillis()): Long {
+            val modifiedMs = parseHttpDate(lastModifiedHeader) ?: return 0L
+            val serverNowMs = parseHttpDate(dateHeader)
+            return if (serverNowMs != null) modifiedMs + (localNowMs - serverNowMs) else modifiedMs
         }
 
         private fun splitDigits(value: Int): String {

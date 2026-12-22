@@ -24,7 +24,9 @@ import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.ListTag
 import net.minecraft.nbt.NbtOps
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.chunk.UpgradeData
 import net.minecraft.world.ticks.LevelChunkTicks
@@ -197,41 +199,117 @@ class VoxyTarget private constructor(
     private val height: Int,
 ) : FillTarget {
     override val name = "Voxy"
+    @Volatile private var closed = false
+
+    fun close() {
+        closed = true
+    }
 
     override fun wants(pos: ChunkPos): Boolean {
-        // Voxy's world not loaded is not knowing what it has, never "nothing": the fill drops Voxy
-        // and says why, rather than building over what Voxy has saved.
+        if (closed) return false
+        val bit = ((pos.z() and 1) shl 1) or (pos.x() and 1)
+        return (wantsSectionColumn(pos.x() shr 1, pos.z() shr 1) and (1 shl bit)) != 0
+    }
+
+    /**
+     * Returns a 4-bit mask (`bit = ((z and 1) shl 1) or (x and 1)`) of the chunks inside the 2×2
+     * Voxy section column ([sectionX], [sectionZ]) that are completely air. Acquires each 32-block
+     * cube once instead of four times.
+     */
+    fun wantsSectionColumn(sectionX: Int, sectionZ: Int): Int {
+        if (closed) return 0
+        // Voxy's world not loaded is not knowing what it has, never "nothing".
         val engine = world.nullable ?: throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
-        val offsetX = (pos.x() and 1) * 16
-        val offsetZ = (pos.z() and 1) * 16
+        var emptyMask = ALL_FOUR
         for (cubeY in Math.floorDiv(minY, 32)..Math.floorDiv(minY + height - 1, 32)) {
-            val cube = engine.acquireIfExists(0, pos.x() shr 1, cubeY, pos.z() shr 1) ?: continue
+            if (closed) return 0
+            val cube = engine.acquireIfExists(0, sectionX, cubeY, sectionZ) ?: continue
             try {
                 if (cube.nonEmptyBlockCount == 0) continue
                 val data = cube._unsafeGetRawDataArray()
-                for (y in 0 until 32) for (z in offsetZ until offsetZ + 16) for (x in offsetX until offsetX + 16) {
-                    if (!Mapper.isAir(data[WorldSection.getIndex(x, y, z)])) return false
+                for (q in 0 until 4) {
+                    val bit = 1 shl q
+                    if ((emptyMask and bit) == 0) continue
+                    val offsetX = (q and 1) * 16
+                    val offsetZ = (q shr 1) * 16
+                    loop@ for (y in 0 until 32) for (z in offsetZ until offsetZ + 16) for (x in offsetX until offsetX + 16) {
+                        if (!Mapper.isAir(data[WorldSection.getIndex(x, y, z)])) {
+                            emptyMask = emptyMask and bit.inv()
+                            break@loop
+                        }
+                    }
                 }
+                if (emptyMask == 0) return 0
             } finally {
                 cube.release()
+            }
+        }
+        return emptyMask
+    }
+
+    override fun accept(chunk: BuiltChunk, prepared: Any?) {
+        accept(chunk, clearAboveMaxSectionY = null, emptySection = null, replaceExisting = false)
+    }
+
+    /**
+     * Ingests [chunk] into Voxy, returning `true` only if the target is still open and every
+     * required section (including any clearing sections when upgrading/downgrading quality) was
+     * accepted by [VoxelIngestService.rawIngest].
+     */
+    fun accept(
+        chunk: BuiltChunk,
+        clearAboveMaxSectionY: Int? = null,
+        emptySection: LevelChunkSection? = null,
+        replaceExisting: Boolean = false,
+    ): Boolean {
+        if (closed || world.nullable == null) return false
+        // Submit the replacement terrain before clearing any old sections. If Voxy rejects the
+        // new data, retain the old sections and let the next sync retry the chunk.
+        for (i in chunk.sections.indices) {
+            if (closed) return false
+            val section = chunk.sections[i]
+            if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue
+            if (!VoxelIngestService.rawIngest(
+                    world, section, chunk.pos.x(), chunk.minSectionY + i, chunk.pos.z(),
+                    chunk.blockLight[i], chunk.skyLight[i],
+                )
+            ) {
+                return false
+            }
+        }
+        if (replaceExisting && emptySection != null) {
+            val minSy = chunk.minSectionY
+            val maxSy = maxOf(minSy + height / 16 - 1, clearAboveMaxSectionY ?: Int.MIN_VALUE)
+            for (sy in minSy..maxSy) {
+                if (closed) return false
+                val idx = sy - minSy
+                if (idx in chunk.sections.indices && (!chunk.sections[idx].hasOnlyAir() || !chunk.blockLight[idx].isEmpty)) continue
+                if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) return false
+            }
+            return true
+        }
+        if (clearAboveMaxSectionY != null && emptySection != null) {
+            val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
+            for (sy in (newMaxSy + 1)..clearAboveMaxSectionY) {
+                if (closed) return false
+                if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
+                    return false
+                }
             }
         }
         return true
     }
 
-    override fun accept(chunk: BuiltChunk, prepared: Any?) {
-        for (i in chunk.sections.indices) {
-            val section = chunk.sections[i]
-            if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue
-            VoxelIngestService.rawIngest(world, section, chunk.pos.x(), chunk.minSectionY + i, chunk.pos.z(),
-                chunk.blockLight[i], chunk.skyLight[i])
-        }
-    }
-
-    override fun busy(): Boolean = (VoxyCommon.getInstance()?.ingestService?.taskCount ?: 0) > 2_000
+    override fun busy(): Boolean = ingestQueueSize() > 2_000
 
     companion object {
-        fun create(level: ClientLevel): Result<FillTarget> {
+        private const val ALL_FOUR = 0b1111
+        private val EMPTY_BLOCK_LIGHT = DataLayer()
+        private val FULL_SKY_LIGHT = DataLayer(ByteArray(2048) { 0xFF.toByte() })
+
+        fun ingestQueueSize(): Int = VoxyCommon.getInstance()?.ingestService?.taskCount ?: 0
+
+        fun create(level: ClientLevel): Result<VoxyTarget> {
             if (!VoxyCommon.isAvailable() || VoxyCommon.getInstance() == null) {
                 return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.switched_off_in_its")))
             }

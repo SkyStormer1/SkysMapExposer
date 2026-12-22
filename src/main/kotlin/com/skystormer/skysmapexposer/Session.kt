@@ -13,6 +13,8 @@ import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -59,22 +61,44 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     /** When a download last wrote a guessed biome into each chunk ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
     val guessedBiomes = VisitLog(folder, io, "guessed-biomes")
+    val voxySyncIndex = VoxySyncIndex(folder, io)
+    val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val regionAges = RegionAges(cacheWork)
-    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
+    private val shading = if (!MapMods.xaeroWorldMap && MapMods.journeyMap) TilePixels.Shading.JOURNEYMAP else TilePixels.Shading.XAERO
+    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers, shading)
     val markers = Markers(blueMap, workers)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 
     init {
         tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
         tiles.pictureArrived = { key, source -> OverlayBiomes.pictureArrived(this, key, source) }
+        tiles.lowresArrived = { key, size, source, modified -> VoxyLiveSync.onDecodedLowresTile(this, key, size, source, modified) }
     }
     private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
         tiles.invalidate(key)
+        VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
         // A finest tile BlueMap rendered, anywhere: regions it had nothing in there are guessed now, not on the next join.
         if (key.lod == 1) OverlayBiomes.rendered(this, key)
-    }, seaFloor::invalidateHires).apply {
-        missed = { tiles.refreshVisible(System.currentTimeMillis()) }
+    }, { map, x, z ->
+        seaFloor.invalidateHires(map, x, z)
+        VoxyLiveSync.onLiveHiresTile(map, x, z)
+    }).apply {
+        missed = {
+            tiles.refreshVisible(System.currentTimeMillis())
+            lastShownLiveMap?.let(VoxyLiveSync::onLiveEventsMissed)
+        }
     }
+    // Second SSE subscription for the player's own dimension when no worldmap is installed or the
+    // worldmap is displaying a different BlueMap map (`review-1.11.md` P2 #5).
+    private val playerLiveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
+        VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
+    }, { map, x, z ->
+        VoxyLiveSync.onLiveHiresTile(map, x, z)
+    }).apply {
+        missed = { lastPlayerLiveMap?.let(VoxyLiveSync::onLiveEventsMissed) }
+    }
+    @Volatile private var lastShownLiveMap: String? = null
+    @Volatile private var lastPlayerLiveMap: String? = null
     val locks = Locks(folder.resolve("locks.json"), io)
 
     val gaps = GapStore(folder, io)
@@ -156,10 +180,21 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAsked = AskOnce()
 
-    /** Follows the part of BlueMap whose terrain the installed map is showing. Client thread. */
-    fun tickLiveTiles(dimension: String?) {
-        val map = if (Config.enabled) dimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
-        liveTiles.tick(map, map?.let(::layout)?.lodCount)
+    /**
+     * Follows the BlueMap map shown on the worldmap and, if live sync needs a different map (or no
+     * worldmap mod is installed), opens a second subscription for the player's current dimension
+     * (`review-1.11.md` P2 #5). Client thread.
+     */
+    fun tickLiveTiles(shownDimension: String?, playerDimension: String? = null) {
+        val wantSync = Config.voxyLiveSync || Config.worldMapLiveSync
+        val shownMap = if (Config.enabled || wantSync) shownDimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        lastShownLiveMap = shownMap
+        liveTiles.tick(shownMap, shownMap?.let(::layout)?.lodCount)
+
+        val playerMap = if (wantSync) playerDimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
+        val separatePlayerMap = playerMap?.takeIf { it != shownMap }
+        lastPlayerLiveMap = separatePlayerMap
+        playerLiveTiles.tick(separatePlayerMap, separatePlayerMap?.let(::layout)?.lodCount)
     }
 
     /** How [map] lays out its tiles, or null while that is still being asked (retried each minute). */
@@ -247,6 +282,8 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     fun saveRecords() {
         visits.save()
         guessedBiomes.save()
+        voxySyncIndex.save()
+        worldMapSyncIndex.save()
         gaps.save()
         unshowable.save()
     }
@@ -261,6 +298,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     private fun close(restarting: Boolean) {
         try {
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
+            Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
             Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }
             Log.guarded("Could not save this server's records") { saveRecords() }
             Log.guarded("Could not let go of BlueMap's tiles") { tiles.clear() }

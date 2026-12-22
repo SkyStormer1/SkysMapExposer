@@ -4,7 +4,9 @@ import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
 import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
 import com.skystormer.skysmapexposer.download.xaero.MapClear
+import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.xaero.Backfill
 import com.skystormer.skysmapexposer.overlay.xaero.Overlay
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
@@ -37,7 +39,9 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
+//? if <26.4 {
 import net.minecraft.client.DeltaTracker
+//?}
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
@@ -156,7 +160,11 @@ object XaeroAdapter : MapAdapter {
         addToMapScreen()
         // Every frame, even under a screen: saving a terrain file reads a thin slice of your map.
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("skysmapexposer", "terrain_save"), object : HudElement {
+            //? if >=26.4 {
+            /*override fun extractRenderState(graphics: GuiGraphicsExtractor) = TerrainFiles.frame()
+            *///?} else {
             override fun extractRenderState(graphics: GuiGraphicsExtractor, delta: DeltaTracker) = TerrainFiles.frame()
+            //?}
         })
     }
 
@@ -227,6 +235,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun leave() {
         BlueMapDownload.forget()
+        XaeroLiveSync.forget()
         TerrainFiles.forget()
         MapView.forget()
         XaeroMenus.forget()
@@ -240,6 +249,7 @@ object XaeroAdapter : MapAdapter {
         MapView.tick(client)
         XaeroMenus.tick(client)
         BlueMapDownload.tick()
+        XaeroLiveSync.tick()
         MapBackup.tick()
         TerrainFiles.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
@@ -327,6 +337,14 @@ object XaeroAdapter : MapAdapter {
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
 
     override val canDownload: Boolean get() = true
+
+    override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
+
+    override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
+
+    override fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = XaeroLiveSync.enqueue(patch)
+
+    override fun forgetLiveSync() = XaeroLiveSync.forget()
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String =
         BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)

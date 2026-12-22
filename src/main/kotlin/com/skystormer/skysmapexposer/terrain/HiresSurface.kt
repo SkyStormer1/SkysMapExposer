@@ -22,6 +22,9 @@ internal object HiresSurface {
         val light = ByteArray(size)
         /** The texture number of the ground, or -1. */
         val material = IntArray(size) { -1 }
+        /** Biome tint from the 3D face (0xRRGGBB) and kind (0 none, 1 grass, 2 foliage, 3 water). */
+        val tint = IntArray(size)
+        val tintKind = ByteArray(size)
 
         fun copyFrom(from: Columns, source: Int, target: Int) {
             colour[target] = from.colour[source]
@@ -30,6 +33,8 @@ internal object HiresSurface {
             depth[target] = from.depth[source]
             light[target] = from.light[source]
             material[target] = from.material[source]
+            tint[target] = from.tint[source]
+            tintKind[target] = from.tintKind[source]
         }
     }
 
@@ -44,6 +49,8 @@ internal object HiresSurface {
         val raw = IntArray(capacity)
         val lit = IntArray(capacity)
         val light = ByteArray(capacity)
+        val tint = IntArray(capacity)
+        val tintKind = ByteArray(capacity)
 
         fun reset(size: Int): Samples {
             y.fill(Float.NEGATIVE_INFINITY, 0, size)
@@ -51,6 +58,8 @@ internal object HiresSurface {
             raw.fill(0, 0, size)
             lit.fill(0, 0, size)
             light.fill(0, 0, size)
+            tint.fill(0, 0, size)
+            tintKind.fill(0, 0, size)
             return this
         }
     }
@@ -108,7 +117,15 @@ internal object HiresSurface {
             val ao2 = tile.occlusion(t, 2)
             val blockLight = tile.blocklight(t)
             val daylight = maxOf(tile.sunlight(t), blockLight) / 15f
-            val brightness = (0.62f + 0.38f * daylight) * (0.82f + 0.18f * up)
+            val brightness = (0.78f + 0.22f * daylight) * (0.88f + 0.12f * up)
+            val rawTint = tile.color(t)
+            val shortName = TextureBlocks.short(texture.path)
+            val kind: Byte = when {
+                texture.plainWater -> 3
+                shortName in GRASS_TINTS -> 1
+                shortName in FOLIAGE_TINTS -> 2
+                else -> 0
+            }
             val layer = if (texture.plainWater || alpha < 255) overlay else solid
             for (sz in minZ until maxZ) for (sx in minX until maxX) {
                 val dx = sx * 0.5f + 0.25f - x0
@@ -123,8 +140,10 @@ internal object HiresSurface {
                 layer.material[i] = textureId
                 layer.raw[i] = raw
                 layer.light[i] = blockLight.toByte()
+                layer.tint[i] = rawTint
+                layer.tintKind[i] = kind
                 val ao = ao0 + (ao1 - ao0) * b + (ao2 - ao0) * c
-                layer.lit[i] = shadeColour(raw, brightness * (0.60f + 0.40f * ao))
+                layer.lit[i] = shadeColour(raw, brightness * (0.78f + 0.22f * ao))
             }
         }
 
@@ -185,6 +204,9 @@ internal object HiresSurface {
         out.depth[i] = depth.toShort()
         out.light[i] = top.light[s]
         out.material[i] = ground.material[s]
+        val tintSample = if (wet) top else ground
+        out.tint[i] = tintSample.tint[s]
+        out.tintKind[i] = tintSample.tintKind[s]
     }
 
     private fun hasBed(solid: Samples, water: Samples, i: Int): Boolean =
@@ -195,4 +217,6 @@ internal object HiresSurface {
     private const val EPSILON = 0.0001f
     private const val WATER_DARK_DEPTH = 10f
     private const val MAX_SAMPLES = 16_000_000
+    private val GRASS_TINTS = setOf("grass_block_top", "short_grass", "tall_grass_top", "tall_grass_bottom", "fern", "large_fern_top")
+    private val FOLIAGE_TINTS = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
 }

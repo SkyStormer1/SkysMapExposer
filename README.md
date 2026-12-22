@@ -3,7 +3,7 @@
 <h1 align="center">BlueMap Unlocked: Sky's Map Exposer</h1>
 
 <p align="center">
-A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>BlueMap</b> into
+A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server's <b>BlueMap</b> into
 <b>Xaero's World Map</b>, <b>Xaero's Minimap</b> or <b>JourneyMap</b>, and more.
 </p>
 
@@ -15,7 +15,7 @@ A client-side Fabric mod for Minecraft 26.2 and 26.3 that brings a server's <b>B
 </p>
 
 <p align="center">
-  <img alt="Minecraft 26.2 and 26.3" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3-blue?style=flat-square">
+  <img alt="Minecraft 26.2, 26.3 and 26.4" src="https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3%20%7C%2026.4-blue?style=flat-square">
   <img alt="Fabric" src="https://img.shields.io/badge/Loader-Fabric-lightgrey?style=flat-square">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/Licence-MIT-green?style=flat-square"></a>
   <a href="https://github.com/SkyStormer1/SkysMapExposer/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/SkyStormer1/SkysMapExposer/total?style=flat-square&label=downloads"></a>
@@ -87,12 +87,14 @@ was, and wherever you go, Xaero maps the area again and your own map takes over 
 
 You need:
 
-- Minecraft **26.2** (Fabric Loader 0.18.4 or newer) or **26.3** (Fabric Loader 0.19.3 or newer), with the jar made for it
+- Minecraft **26.2** (Fabric Loader 0.18.4 or newer), **26.3** (Fabric Loader 0.19.3 or newer) or **26.4** (Fabric Loader 0.20.0 or newer), with the jar made for it
 - **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
-- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer
-  ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
+- One map mod: **Xaero's World Map** 1.46.1 (26.2), 1.47.0 (26.3) or 1.47.3 (26.4) or newer,
+  or **JourneyMap** 6.0.10 or newer (6.0.12 on 26.4) ([what works with JourneyMap](#with-journeymap)).
+  With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
+- On 26.4, Voxy integration requires a Voxy build for that version. The currently available Voxy builds support up to Minecraft 26.3.
 
 Then **[download the latest `.jar`](https://github.com/SkyStormer1/SkysMapExposer/releases/latest)**
 and put it in your `mods` folder with the others.
@@ -200,7 +202,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | Setting | What it does |
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
-| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill source** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and a radius up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated without overwriting freshly explored chunks. **Sync radius** sets the range or **Full BlueMap**. |
 
 ![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -617,6 +620,8 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
 | `biome <name>` · `biome clear` | Highlights a biome on the map, or clears the highlight |
+| `voxy [on|off|radius <blocks>|full]` | Shows status, toggles Voxy live sync, or sets its sync radius (or full BlueMap) |
+| `worldmap [on|off]` | Shows status or toggles continuous live sync into Xaero's World Map or JourneyMap |
 
 ## Limits
 
@@ -642,8 +647,8 @@ language, in a resource pack or sent as a pull request, translates the mod, and 
 as it likes. The map bar, settings tabs and menu editor follow a change of language without a
 restart.
 
-A German translation (`de_de.json`) covers the setup line, the update notice and the minimap
-players setting so far, thanks to SkyExit.
+A German translation (`de_de.json`) covers the setup line, the update notice, the minimap
+players setting, and the live sync and far-terrain options, thanks to SkyExit.
 
 ## Building
 

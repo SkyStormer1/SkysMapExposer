@@ -219,6 +219,35 @@ object Config {
     /** Experimental: the mods ("Bobby", "Voxy", "Distant Horizons") the terrain fill is switched off for. */
     val fillOff: MutableSet<String> = HashSet()
 
+    /** Which BlueMap source fills far-terrain mods (Bobby, Voxy, Distant Horizons). */
+    enum class TerrainFillSource(val key: String) {
+        HYBRID("skysmapexposer.settings.fill_source_hybrid"),
+        SURFACE("skysmapexposer.settings.fill_source_surface"),
+        DETAILED_3D("skysmapexposer.settings.fill_source_3d"),
+        ;
+
+        val label: String get() = Ui.text(key)
+    }
+
+    var terrainFillSource by setting(
+        TerrainFillSource.HYBRID,
+        { element -> TerrainFillSource.valueOf(element.asString) },
+        { JsonPrimitive(it.name) },
+    )
+
+    /** Client-only Voxy live sync powered by BlueMap (`VoxyLiveSync`). */
+    var voxyLiveSync by bool(false)
+
+    /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
+    var worldMapLiveSync by bool(false)
+
+    /** Radius in blocks around the player for [voxyLiveSync] and [worldMapLiveSync] (`0` = Full BlueMap). */
+    var voxySyncRadius by setting(
+        4000,
+        { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },
+        ::JsonPrimitive,
+    )
+
     /** Servers, by address as [normalise] writes it, whose "not set up" line ([SetupPrompt]) you turned off. */
     val setupDeclined: MutableSet<String> = HashSet()
 
@@ -555,6 +584,10 @@ object Config {
 
     const val MIN_SHRINK_CHUNKS = 4
     const val MAX_SHRINK_CHUNKS = 256
+
+    const val MIN_VOXY_SYNC_RADIUS = 250
+    const val MAX_VOXY_SYNC_RADIUS = 10_000
+    val VOXY_SYNC_RADII = listOf(500, 1000, 2000, 3000, 4000, 5000, 0)
 
     const val OVERWORLD = "minecraft:overworld"
     const val NETHER = "minecraft:the_nether"

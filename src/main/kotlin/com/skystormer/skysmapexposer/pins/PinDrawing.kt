@@ -8,7 +8,8 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 import com.mojang.blaze3d.vertex.BufferBuilder
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.renderer.RenderPipelines
+import com.skystormer.skysmapexposer.ModTexture
+import com.skystormer.skysmapexposer.VersionCompat
 import net.minecraft.resources.Identifier
 import net.minecraft.util.Util
 import org.joml.Matrix4f
@@ -65,7 +66,7 @@ object PinDrawing {
 
     /** [picture] as a quad's texture and corners ([quad]). Client thread. */
     fun icon(picture: MapPins.Picture): Icon {
-        val view = Minecraft.getInstance().textureManager.getTexture(picture.texture).textureView
+        val view = ModTexture.viewOf(picture.texture)
         val w = picture.textureWidth.toFloat()
         val h = picture.textureHeight.toFloat()
         return Icon(view, picture.x / w, picture.y / h, (picture.x + picture.width) / w, (picture.y + picture.height) / h, picture.width, picture.height)
@@ -92,8 +93,8 @@ object PinDrawing {
             graphics.fill(x, y, x + size, y + size, NO_SKIN)
             return
         }
-        graphics.blit(RenderPipelines.GUI_TEXTURED, skin, x, y, 8f, 8f, size, size, 8, 8, 64, 64, -1)
-        graphics.blit(RenderPipelines.GUI_TEXTURED, skin, x, y, 40f, 8f, size, size, 8, 8, 64, 64, -1)
+        graphics.blit(VersionCompat.GUI_TEXTURED, skin, x, y, 8f, 8f, size, size, 8, 8, 64, 64, -1)
+        graphics.blit(VersionCompat.GUI_TEXTURED, skin, x, y, 40f, 8f, size, size, 8, 8, 64, 64, -1)
     }
 
     private const val NO_SKIN = 0xFF7F7F7F.toInt()
