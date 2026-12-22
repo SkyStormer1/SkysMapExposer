@@ -67,6 +67,16 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** When BlueMap was last written into each chunk of your map ([com.skystormer.skysmapexposer.download.DownloadedGround]). */
     val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes)
     val voxySyncIndex = VoxySyncIndex(folder, io)
+
+    /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
+    val keptGround = VisitLog(folder, io, "voxy-kept")
+
+    /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
+    fun saveVoxySync() {
+        keptGround.save()
+        voxySyncIndex.save()
+    }
+
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val flatRecord = FlatRecord(folder, io)
     val regionAges = RegionAges(cacheWork)
@@ -297,7 +307,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         visits.save()
         guessedBiomes.save()
         downloadedGround.save()
-        voxySyncIndex.save()
+        saveVoxySync()
         worldMapSyncIndex.save()
         flatRecord.save()
         gaps.save()

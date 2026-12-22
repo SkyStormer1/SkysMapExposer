@@ -243,7 +243,7 @@ object VoxyLiveSync {
             worker.interrupt()
             if (Thread.currentThread() !== worker) runCatching { worker.join(500) }
         }
-        current.session.voxySyncIndex.save()
+        current.session.saveVoxySync()
         current.session.worldMapSyncIndex.save()
         current.session.flatRecord.save()
         synchronized(sharedDecoded) { sharedDecoded.clear() }
@@ -592,7 +592,7 @@ object VoxyLiveSync {
                 val now = System.currentTimeMillis()
                 if (now - lastSavedAt >= SAVE_EVERY_MS) {
                     lastSavedAt = now
-                    job.session.voxySyncIndex.save()
+                    job.session.saveVoxySync()
                     job.session.worldMapSyncIndex.save()
                     job.session.flatRecord.save()
                 }
@@ -806,7 +806,7 @@ object VoxyLiveSync {
         } finally {
             // `review-1.11.md` P2 #7: always mark stopped so tick() can recover if the worker dies.
             job.stopped = true
-            job.session.voxySyncIndex.save()
+            job.session.saveVoxySync()
             job.session.worldMapSyncIndex.save()
             job.session.flatRecord.save()
         }
@@ -999,11 +999,10 @@ object VoxyLiveSync {
                 }
                 val plannedSeen = seenMap[chunk.pos] ?: 0L
                 val action = actions[chunk.pos] ?: continue
-                val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                 // `review-1.11.md` P1 #3: record index only after Voxy confirms all sections were accepted.
-                if (index.ingestIfCurrent(visits, job.dimension, chunk, packedMap.getValue(chunk.pos), plannedSeen, hashes.getValue(chunk.pos), true,
+                if (target.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
+                        hashes.getValue(chunk.pos), true, oldMax[chunk.pos], emptySection,
                         canIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                        ingest = { target.accept(chunk, oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) },
                     )) {
                     job.syncedNow.incrementAndGet()
                 } else settled = false
@@ -1246,11 +1245,10 @@ object VoxyLiveSync {
                     if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
                     val plannedSeen = seenMap[chunk.pos] ?: 0L
                     val action = actions[chunk.pos] ?: continue
-                    val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                     // `review-1.11.md` P1 #3: update index only when Voxy accepted every section.
-                    if (index.ingestIfCurrent(visits, job.dimension, chunk, packedMap.getValue(chunk.pos), plannedSeen, hashes.getValue(chunk.pos), false,
+                    if (voxyTarget.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
+                            hashes.getValue(chunk.pos), false, oldMax[chunk.pos], emptySection,
                             canIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                            ingest = { voxyTarget.accept(chunk, oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) },
                         )) {
                         job.syncedNow.incrementAndGet()
                     }

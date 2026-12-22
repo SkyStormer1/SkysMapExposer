@@ -841,7 +841,7 @@ object TerrainFill {
             job.cancelled = true
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
-            runCatching { job.session.voxySyncIndex.save() }
+            runCatching { job.session.saveVoxySync() }
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }
@@ -1484,8 +1484,6 @@ object TerrainFill {
         hashFor: (ChunkPos) -> Int,
     ) {
         val progress = job.progress
-        val index = job.session.voxySyncIndex
-        val visits = job.session.visits
         for (chunk in chunks) {
             if (job.cancelled) return
             val targets = plan.wanted[chunk.pos] ?: continue
@@ -1498,12 +1496,13 @@ object TerrainFill {
                 if (target is VoxyTarget) {
                     val action = plan.voxyActions[chunk.pos] ?: continue
                     val plannedPacked = plan.voxySynced[chunk.pos] ?: 0
-                    val replaceExisting = action != VoxySyncPolicy.ChunkAction.FILL_EMPTY
                     // Record index ownership only when Voxy accepted every section.
-                    val accepted = index.ingestIfCurrent(visits, job.dimension, chunk, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
-                        canIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                        ingest = { progress.use(target, nowIn()) { target.accept(chunk, plan.oldMax[chunk.pos], emptySection, replaceExisting = replaceExisting) } == true },
-                    )
+                    val accepted = progress.use(target, nowIn()) {
+                        target.deliver(job.session, job.dimension, chunk, action, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
+                            plan.oldMax[chunk.pos], emptySection,
+                            canIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                        )
+                    } == true
                     if (accepted) {
                         synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
                     }
