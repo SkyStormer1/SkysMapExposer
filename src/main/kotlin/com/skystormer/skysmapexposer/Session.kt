@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.seenByYou
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -77,6 +78,11 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
     fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long =
         maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), servedGround.lastSeenMillis(dimension, chunkX, chunkZ))
+
+    /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
+    fun mayHoldSeen(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean = seenByYou(
+        synced, visits.lastSeen(dimension, chunkX, chunkZ), keptGround.lastSeen(dimension, chunkX, chunkZ), servedGround.lastSeen(dimension, chunkX, chunkZ),
+    )
 
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
     fun saveVoxySync() {
@@ -335,6 +341,8 @@ class Session private constructor(server: Config.Server, val folder: Path) {
      */
     private fun close(restarting: Boolean) {
         try {
+            // First, so that what it was still writing is on the records before they are saved.
+            Log.guarded("Could not stop live sync") { VoxyLiveSync.forget(this) }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
             Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }

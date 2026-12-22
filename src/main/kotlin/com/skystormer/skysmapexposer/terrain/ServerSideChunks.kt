@@ -21,7 +21,7 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory
  * Such a chunk is the real one, so it is taken as it comes, but the server may hide blocks from it: it puts the
  * most common block around in place of ores, chests or whatever its owner lists. Where you saw one of
  * those, yours is kept. So are whole pieces of ground sent as one single block. A block that was mined comes
- * as air, not as hidden, and is taken.
+ * as air, not as hidden, and is taken. Ground only the server ever sent is not yours, and is taken as it comes.
  */
 object ServerSideChunks {
 
@@ -31,7 +31,7 @@ object ServerSideChunks {
         val engine = WorldIdentifier.of(level)?.getOrCreateEngine() ?: return column
         val session = Session.current
         val synced = session?.voxySyncIndex?.get(dimension, chunkX, chunkZ) ?: 0
-        val explored = session == null || session.mayHoldExplored(dimension, chunkX, chunkZ, synced)
+        val explored = session == null || session.mayHoldSeen(dimension, chunkX, chunkZ, synced)
         val mapper = engine.mapper
         engine.acquireRef()
         val ground = try {
@@ -40,7 +40,11 @@ object ServerSideChunks {
             engine.releaseRef()
         }
         val air = Blocks.AIR.defaultBlockState()
-        val sections = if (ground.all(Mapper::isAir)) column.sections() else {
+        val empty = ground.all(Mapper::isAir)
+        val minute = (System.currentTimeMillis() / 60_000L).toInt()
+        // Remembered apart: after this the record says "from the server".
+        if (explored && !empty) session?.keptGround?.record(dimension, chunkX, chunkZ, minute)
+        val sections = if (empty) column.sections() else {
             // Sections of nothing but air are not sent; what Voxy has there would stay.
             val all = withAir(column.sections(), Math.floorDiv(level.minY, 16), level.height / 16) {
                 LevelChunkSection(PalettedContainerFactory.create(level.registryAccess()))
@@ -51,7 +55,7 @@ object ServerSideChunks {
             }
         }
         // From now on it is the server's ground, not BlueMap's, as new as a visit.
-        session?.servedGround?.record(dimension, chunkX, chunkZ, (System.currentTimeMillis() / 60_000L).toInt())
+        session?.servedGround?.record(dimension, chunkX, chunkZ, minute)
         session?.voxySyncIndex?.remove(dimension, chunkX, chunkZ)
         return VoxelColumnData(sections, column.columnTimestamp())
     }

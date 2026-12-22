@@ -138,9 +138,17 @@ internal fun liquidOf(state: BlockState): Block? =
 internal fun goneIfNotDrawn(state: BlockState): Boolean =
     state.block is LiquidBlock || (!state.hasBlockEntity() && state.renderShape != RenderShape.INVISIBLE)
 
-/** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced]. */
+/**
+ * Whether Voxy may hold ground you saw yourself at a chunk. Given its sync record [synced] and the minutes, 0 for never,
+ * it was [visited], [kept] under what was written there later, and [served] by the server. Ground that did
+ * not come from BlueMap is yours unless the server is known to have sent it.
+ */
+internal fun seenByYou(synced: Int, visited: Int, kept: Int, served: Int): Boolean =
+    visited != 0 || kept != 0 || (synced <= 0 && served == 0)
+
+/** Whether Voxy may hold real ground at the chunk, seen by you or sent by the server: more than BlueMap knows. */
 internal fun Session.mayHoldExplored(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean =
-    synced <= 0 || visits.lastSeen(dimension, chunkX, chunkZ) != 0 || keptGround.lastSeen(dimension, chunkX, chunkZ) != 0
+    synced <= 0 || mayHoldSeen(dimension, chunkX, chunkZ, synced) || servedGround.lastSeen(dimension, chunkX, chunkZ) != 0
 
 /**
  * Gives [chunk] to Voxy and records it as synced: whole where Voxy has nothing or only BlueMap's ground,
@@ -167,7 +175,10 @@ internal fun VoxyTarget.deliver(
     val canIngest = { canStillIngest() && session.seenInVoxyMillis(dimension, cx, cz) <= seenAtPlanning }
     val fillsEmpty = action == VoxySyncPolicy.ChunkAction.FILL_EMPTY
     if (fillsEmpty || !session.mayHoldExplored(dimension, cx, cz, synced)) {
-        if (fillsEmpty) session.keptGround.forget(dimension, cx, cz)
+        if (fillsEmpty) {
+            session.keptGround.forget(dimension, cx, cz)
+            session.servedGround.forget(dimension, cx, cz)
+        }
         return index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) {
             accept(chunk, oldMaxSectionY, emptySection, replaceExisting = !fillsEmpty)
         }
@@ -176,7 +187,7 @@ internal fun VoxyTarget.deliver(
     // the client thread needs. Written first and recorded after: a visit in between leaves it unrecorded.
     if (!index.isCurrent(session.visits, dimension, chunk.pos, synced, seenAtPlanning) || !canIngest()) return false
     // From here on the record says "from BlueMap", so what is under it has to be remembered apart.
-    session.keptGround.record(dimension, cx, cz, (System.currentTimeMillis() / 60_000L).toInt())
+    if (session.mayHoldSeen(dimension, cx, cz, synced)) session.keptGround.record(dimension, cx, cz, (System.currentTimeMillis() / 60_000L).toInt())
     if (!merge(chunk, canIngest)) return false
     return index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) { true }
 }
