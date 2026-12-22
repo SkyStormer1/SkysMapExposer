@@ -2,6 +2,11 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## Unreleased
+
+- **Bobby live sync** and **Distant Horizons live sync** (Terrain tab, Live sync, both off at first): the far terrain this mod filled in there is rebuilt when BlueMap redraws it, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled.
+- For Distant Horizons this works for ground filled from this version on. For older ground it can't be told whether it came from BlueMap or from you, so it is left alone.
+
 ## 1.12.2
 
 - Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.

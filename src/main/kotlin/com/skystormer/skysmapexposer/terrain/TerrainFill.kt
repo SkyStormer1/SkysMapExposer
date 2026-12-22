@@ -842,6 +842,7 @@ object TerrainFill {
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
             runCatching { job.session.saveVoxySync() }
+            runCatching { job.session.saveCopies() }
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }

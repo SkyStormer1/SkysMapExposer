@@ -25,8 +25,10 @@ import java.util.concurrent.RejectedExecutionException
  * tiles no date, so this is what tells a change made since you were there from one you have seen
  * ([VoxySyncPolicy.isNewer]). While BlueMap says itself what changes, silence keeps a square known
  * ([heard]); so what you explored just before you left the server is still told apart when you come back.
+ *
+ * Bobby and Distant Horizons have a record each under another [prefix], for the ground filled in there ([CopySync]).
  */
-class FlatRecord(private val folder: Path, private val io: Executor) {
+class FlatRecord(private val folder: Path, private val io: Executor, private val prefix: String = "voxy-flat") {
 
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()
     private val times = HashMap<String, Long2ObjectOpenHashMap<LongArray>>()
@@ -159,11 +161,11 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
         return times.getValue(dimension)
     }
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "voxy-flat", dimension)
+    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
 
     private fun read(path: Path, known: Long2ObjectOpenHashMap<LongArray>): Long2ObjectOpenHashMap<IntArray> {
         val tiles = Long2ObjectOpenHashMap<IntArray>()
-        SafeFiles.readRecord(path, MAGIC, "Voxy flat tile") { input ->
+        SafeFiles.readRecord(path, MAGIC, "flat tile") { input ->
             repeat(input.readInt()) {
                 val key = input.readLong()
                 val cells = input.readInt()

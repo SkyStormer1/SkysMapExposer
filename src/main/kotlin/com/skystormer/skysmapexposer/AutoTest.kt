@@ -350,6 +350,30 @@ object AutoTest {
                     val id = ground[com.skystormer.skysmapexposer.terrain.DrawnGround.cell(x and 15, y - level.minY, z and 15)]
                     Log.info("AutoTest: Voxy at {}: {}", rest, engine.mapper.getBlockStateFromBlockId(me.cortex.voxy.common.world.other.Mapper.getBlockId(id)).block.descriptionId)
                 }
+                "bobbyblock" -> {
+                    val pos = rest.split(' ').map(String::toInt).let { (x, y, z) -> net.minecraft.core.BlockPos(x, y, z) }
+                    val chunk = net.minecraft.world.level.ChunkPos(pos.x shr 4, pos.z shr 4)
+                    val manager = (client.level?.chunkSource as? de.johni0702.minecraft.bobby.ext.ClientChunkCacheExt)?.bobby_getFakeChunkManager() ?: return Log.warn("AutoTest: no Bobby here")
+                    val saved = manager.storage.loadTag(chunk).get().map(com.skystormer.skysmapexposer.terrain.BobbyTarget::isOurs)
+                    Log.info("AutoTest: Bobby at {}: shows {}, saved chunk is ours: {}", rest, manager.getChunk(chunk.x(), chunk.z())?.getBlockState(pos)?.block?.descriptionId, saved)
+                }
+                "dhblock" -> {
+                    val (x, y, z) = rest.split(' ').map(String::toInt)
+                    val level = client.level ?: return
+                    val api = com.seibel.distanthorizons.api.DhApi.Delayed.terrainRepo
+                    val wrapper = com.seibel.distanthorizons.api.DhApi.Delayed.worldProxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level } ?: return Log.warn("AutoTest: no DH here")
+                    // Not on the game's thread: DH may need that to answer.
+                    background("AutoTest DH") {
+                        val ours = com.skystormer.skysmapexposer.terrain.DhTarget.create(level).getOrThrow().let { dh ->
+                            dh.ours(listOf(net.minecraft.world.level.ChunkPos(x shr 4, z shr 4))).isNotEmpty().also { dh.close() }
+                        }
+                        api.createSoftCache().use { cache ->
+                            val point = api.getSingleDataPointAtBlockPos(wrapper, x, y, z, cache)
+                            Log.info("AutoTest: DH at {}: {}, chunk is ours: {}", rest, point.payload?.blockStateWrapper?.serialString ?: point.message, ours)
+                        }
+                    }
+                }
+                "copylog" -> Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.VoxyLiveSync.copiesStatus())
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {
                         queue.addFirst(step)
