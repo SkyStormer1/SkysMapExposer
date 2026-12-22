@@ -4,7 +4,9 @@ One section per version, newest first, written from the commits when the version
 
 ## 1.12.2
 
-- Added Minecraft 26.4 support alongside 26.2 and 26.3, using the upstream port and updated map-mod dependencies. Voxy support on 26.4 depends on a compatible Voxy release.
+- Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.
+- On 26.4, terrain filled from BlueMap's flat tiles gets its biomes at every block too, as the 3D tiles' does.
+- On 26.4, the map's buttons keep drawing if hiding their tooltips under a panel fails. Thank you to [SkyExit](https://github.com/SkyExit) (in [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8)).
 - Live map updates retain existing map pixels until complete replacement data is available, leave unchanged tiles in place, and avoid Xaero full-region refreshes (black flashes/spots) during incremental saves.
 - `XaeroLiveSync` skips reloading already-mapped regions for fill-empty-only updates, and `XaeroWriter` no longer allocates pooled tiles when skipping partial or unchanged chunks.
 - Fixed periodic BlueMap revalidation, discovery after moving or reconnecting, and Voxy sync across tile boundaries. Incomplete 3D or surface data cannot erase existing Voxy terrain.
@@ -41,6 +43,13 @@ Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11â€
 - P2 #11: Shared `TerrainFill.discoverSurfaceTiles` used by both `TerrainFill` and `VoxyLiveSync`.
 
 ## 1.11.0
+
+**Minecraft 26.4**
+- Minecraft 26.4 is supported, beside 26.2 and 26.3: a jar for 26.4 (Fabric Loader 0.20.0, Fabric API 0.169.4, Xaero's World Map 1.47.5 and Cloth Config 26.4.173 or newer). JourneyMap support on 26.4 is built for JourneyMap 26.4-6.0.12, the far terrain fill for Bobby 5.2.18 and Distant Horizons 3.4.1.
+- Voxy has no 26.4 build yet, so filling Voxy is for 26.2 and 26.3 only until it does; on 26.4 the far terrain fill leaves Voxy out.
+- JourneyMap for 26.4 keeps a biome per block in its chunk cache, as 26.4 itself does; the biome guide and highlight read that, and areas downloaded or shared into JourneyMap's cache get their biomes at every block. The far terrain fill's chunks for Bobby and Distant Horizons get theirs the same way.
+- 26.4 no longer blurs biome borders: a block shows its 4-block cell's biome. Biome borders on JourneyMap stay in 4-block steps on 26.4, as the game's own now are.
+- 26.4's new **ice caves** lie underground, so the biome guide, which reads BlueMap's picture from above, needed nothing new for them.
 
 **Settings screen**
 - The settings screen is built with **Cloth Config**, which is now needed beside the mod (as Fabric API is). Map Exposer's own screen code is gone, and its jar is about a tenth smaller than 1.10.0's (1.95 MB, from 2.14 MB).

@@ -1,18 +1,16 @@
 package com.skystormer.skysmapexposer.biomes
 
-//? if <26.4 {
 import com.skystormer.skysmapexposer.Log
-//?}
 import com.skystormer.skysmapexposer.packXZ
 //? if <26.4 {
 import net.minecraft.client.Minecraft
-import net.minecraft.world.level.biome.BiomeManager
 //?}
+import net.minecraft.world.level.biome.BiomeManager
 
 /**
  * The game's own rule for which biome each block shows. The game keeps one biome per 4 × 4 × 4
  * blocks, and each block takes the biome of one of the eight nearest of those cells, picked by a
- * jitter from the world's zoom seed (BiomeManager.getBiome), so borders wander block by block
+ * jitter from the world's zoom seed ([BiomeManager.getBiome]), so borders wander block by block
  * instead of running in 4-block steps. Xaero's map records each block's biome that way; a map that
  * has only the 4-block cells (JourneyMap's chunk cache) gets the same borders through this.
  *
@@ -33,7 +31,6 @@ object BiomeZoom {
     }
     //?}
 
-    //? if <26.4 {
     private val seedField by lazy {
         try {
             BiomeManager::class.java.getDeclaredField("biomeZoomSeed").apply { isAccessible = true }
@@ -42,8 +39,6 @@ object BiomeZoom {
             null
         }
     }
-
-    //?}
 
     /** The cell (quarter-block coordinates, x then z, packed by [packXZ]) whose biome block ([x], [y], [z]) shows. */
     fun cellOf(seed: Long, x: Int, y: Int, z: Int): Long {

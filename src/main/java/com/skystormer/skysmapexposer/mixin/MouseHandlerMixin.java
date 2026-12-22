@@ -22,8 +22,9 @@ import java.util.List;
 @Mixin(MouseHandler.class)
 public class MouseHandlerMixin {
 
-    // 26.4 passes the dropped path strings alone; 26.3 also passes the window; 26.2 gives paths
-    // with a count of the ones it could not read.
+    // 26.4 hands the dropped files over as path strings alone, which the game itself makes paths of,
+    // skipping any that are not one; 26.3 with the window too; 26.2 as paths already, with a count of
+    // the ones it could not read.
     // Optional, like the hooks into Xaero: a game version that changes onDrop loses dropping files
     // (/mapexposer says so, and /mapexposer terrain open still works), not the game.
     @Inject(method = "onDrop", at = @At("HEAD"), cancellable = true, require = 0)

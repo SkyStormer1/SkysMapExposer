@@ -425,7 +425,8 @@ object AutoTest {
                     if (verb == "moveto") {
                         val (x, y) = rest.split(' ').map { it.toDouble() }
                         //? if >=26.4 {
-                        /*handler.onMove(window, x, y, x - VersionCompat.mouseX(), y - VersionCompat.mouseY())
+                        /*val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 5 }.apply { isAccessible = true }
+                        move.invoke(handler, window, x, y, 0.0, 0.0)
                         *///?} else {
                         val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 3 }.apply { isAccessible = true }
                         move.invoke(handler, window, x, y)
@@ -534,10 +535,11 @@ object AutoTest {
                     val buttons = client.gui.screen()?.let(::nested)?.filterIsInstance<net.minecraft.client.gui.components.AbstractButton>()
                         ?.filter { it.active && it.message.string.trim() in texts }.orEmpty()
                     //? if >=26.4 {
-                    /*buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0, false)) }
+                    /*val enter = net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0, false)
                     *///?} else {
-                    buttons.forEach { it.onPress(net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)) }
+                    val enter = net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0)
                     //?}
+                    buttons.forEach { it.onPress(enter) }
                     Log.info("AutoTest: pressed {} buttons reading {}", buttons.size, texts)
                 }
                 // `boxes`: every text box on the open screen, nested ones (the settings' rows) too, and what it holds.

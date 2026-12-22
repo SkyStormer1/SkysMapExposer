@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.skystormer.skysmapexposer.widgetVisible
 import com.mojang.blaze3d.platform.InputConstants
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.Config
@@ -8,6 +7,7 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.tiles.MapRefresh
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.widgetVisible
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents

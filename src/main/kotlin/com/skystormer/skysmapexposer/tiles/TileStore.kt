@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.tiles
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -15,7 +16,6 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 //?} else {
 /*import com.mojang.blaze3d.textures.GpuTextureView
 *///?}
-import com.skystormer.skysmapexposer.ModTexture
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

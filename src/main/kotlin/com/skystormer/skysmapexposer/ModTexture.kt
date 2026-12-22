@@ -4,8 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 //? if >=26.4 {
-/*import com.mojang.blaze3d.systems.RenderSystem
-import net.minecraft.client.renderer.texture.ExternalTextureProvider
+/*import net.minecraft.client.renderer.texture.ExternalTextureProvider
 import net.minecraft.client.renderer.texture.TextureResources
 *///?} else {
 import net.minecraft.client.renderer.texture.DynamicTexture
@@ -21,16 +20,13 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
  * 26.4 dropped `DynamicTexture` for a texture held by whoever made it and lent to the texture
  * manager by name; this is either, as the version has it.
  *
- * Takes ownership of [image]. On 26.4 it is closed after upload unless [mutable] is set, in
- * which case [update] can repaint it. Older versions keep it inside the texture. Client thread only.
+ * Takes [image]: 26.4 uploads it and closes it at once, older versions keep it inside the texture
+ * and close it with it. Either way the caller must not use it afterwards. Client thread only.
  */
-class ModTexture(label: String, image: NativeImage, mutable: Boolean = false) : AutoCloseable {
-
-    private val mutableImage = image.takeIf { mutable }
-    private var closed = false
+class ModTexture(label: String, image: NativeImage) : AutoCloseable {
 
     //? if >=26.4 {
-    /*private val texture = TextureResources.from2dImage({ label }, image).also { if (!mutable) image.close() }
+    /*private val texture = TextureResources.from2dImage({ label }, image).also { image.close() }
     val view: GpuTextureView get() = texture.textureView()
     *///?} else {
     private val texture = DynamicTexture({ label }, image)
@@ -51,28 +47,13 @@ class ModTexture(label: String, image: NativeImage, mutable: Boolean = false) : 
         return this
     }
 
-    /** Repaints and uploads a mutable texture while keeping its registered name and GPU allocation. */
-    fun update(draw: (NativeImage) -> Unit) {
-        check(!closed)
-        val image = checkNotNull(mutableImage)
-        draw(image)
-        //? if >=26.4 {
-        /*image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), texture.texture())
-        *///?} else {
-        texture.upload()
-        //?}
-    }
-
     /** Frees the texture, and its name if it has one. */
     override fun close() {
-        if (closed) return
-        closed = true
         val registered = location
         location = null
         if (registered != null) Minecraft.getInstance().textureManager.release(registered)
         //? if >=26.4 {
         /*texture.close()
-        mutableImage?.close()
         *///?} else {
         // Releasing the name closed it already.
         if (registered == null) texture.close()

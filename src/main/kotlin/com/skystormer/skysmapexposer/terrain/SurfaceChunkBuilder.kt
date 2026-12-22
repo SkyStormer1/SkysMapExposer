@@ -270,9 +270,7 @@ class SurfaceChunkBuilder(
                     blockStates.getAndSetUnchecked(x, y, z, state)
                 }
             }
-            for (y in 0 until 4) for (z in 0 until 4) for (x in 0 until 4) {
-                biomeStates.getAndSetUnchecked(x, y, z, cellBiomes[z * 4 + x] ?: defaultBiome)
-            }
+            fillBiomes(biomeStates, cellBiomes, defaultBiome)
             LevelChunkSection(blockStates, biomeStates).also { if (s in occupied) it.recalcBlockCounts() }
         }
 

@@ -750,6 +750,8 @@
   "skysmapexposer.fill.this_cant_be_undone": "This cannot be undone: %s will keep this terrain until you visit those areas yourself, or clear their data for this server.",
   "skysmapexposer.fill.confirm": "Fill %s blocks around you: %s.\n\n%s",
   "skysmapexposer.fill.terrain_fill_already_running": "A terrain fill is already running",
+  "skysmapexposer.fill.install_bobby_voxy_distant": "Install Bobby, Voxy or Distant Horizons to use this",
+  "skysmapexposer.fill.install_bobby_distant": "Install Bobby or Distant Horizons to use this (Voxy has no 26.4 version yet)",
   "skysmapexposer.fill.nothing_fill": "Nothing to fill: %s",
   "skysmapexposer.fill.starting": "Starting…",
   "skysmapexposer.fill.bluemap_stopped_answering": "BlueMap stopped answering for a minute (%s); run the fill again to fill the rest, it skips what is already filled",

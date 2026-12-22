@@ -6,10 +6,10 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 /*import com.mojang.blaze3d.textures.GpuTextureView
 *///?}
 import com.mojang.blaze3d.vertex.BufferBuilder
-import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.GuiGraphicsExtractor
 import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.VersionCompat
+import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
 import net.minecraft.util.Util
 import org.joml.Matrix4f

@@ -89,12 +89,12 @@ You need:
 
 - Minecraft **26.2** (Fabric Loader 0.18.4 or newer), **26.3** (Fabric Loader 0.19.3 or newer) or **26.4** (Fabric Loader 0.20.0 or newer), with the jar made for it
 - **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
-- One map mod: **Xaero's World Map** 1.46.1 (26.2), 1.47.0 (26.3) or 1.47.3 (26.4) or newer,
+- One map mod: **Xaero's World Map** 1.46.1 (26.2), 1.47.0 (26.3) or 1.47.5 (26.4) or newer,
   or **JourneyMap** 6.0.10 or newer (6.0.12 on 26.4) ([what works with JourneyMap](#with-journeymap)).
   With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
-- On 26.4, Voxy integration requires a Voxy build for that version. The currently available Voxy builds support up to Minecraft 26.3.
+- Voxy has no version for 26.4 yet, so filling Voxy and **Voxy live sync** work on 26.2 and 26.3 only
 
 Then **[download the latest `.jar`](https://github.com/SkyStormer1/SkysMapExposer/releases/latest)**
 and put it in your `mods` folder with the others.
@@ -405,7 +405,8 @@ patchy wherever you have never been. BlueMap's 3D map has that land. On the **Ex
 
 - **Bobby** saves them as cached chunks, so they show inside your render distance where the server
   sends nothing.
-- **Voxy** and **Distant Horizons** take them as far-away terrain.
+- **Voxy** and **Distant Horizons** take them as far-away terrain. Voxy has no build for 26.4 yet,
+  so on 26.4 only Bobby and Distant Horizons are filled.
 
 The tab finds which of the three you have installed and gives each a switch, so you choose which
 get filled. Pick how far (250 to 4,000 blocks around you) and press the button; the line under it
@@ -697,7 +698,8 @@ screenshots; those of 1.10.0 come from a test world with made-up players.
   release workflow, in [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
 - **[SkyExit](https://github.com/SkyExit)** and **[SkyStormer1](https://github.com/SkyStormer1)** together made the list of
   blocks downloads into Xaero's map choose from, SkyExit's part in
-  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8).
+  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8). From the same pull request, SkyExit made
+  the 26.4 version keep drawing the map's buttons if hiding their tooltips under a panel fails.
 
 ## License
 

@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 import net.minecraft.world.level.block.state.properties.SlabType
 import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunkSection
+import net.minecraft.world.level.chunk.PalettedContainer
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.io.IOException
 import kotlin.math.abs
@@ -268,9 +269,7 @@ class ChunkRebuilder(
                     blockStates.getAndSetUnchecked(x, y, z, state)
                 }
             }
-            for (y in 0 until 4) for (z in 0 until 4) for (x in 0 until 4) {
-                biomeStates.getAndSetUnchecked(x, y, z, cellBiomes[z * 4 + x] ?: fallback)
-            }
+            fillBiomes(biomeStates, cellBiomes, fallback)
             LevelChunkSection(blockStates, biomeStates).also { if (s in occupied) it.recalcBlockCounts() }
         }
 
@@ -339,5 +338,20 @@ class ChunkRebuilder(
         private val FOLIAGE = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
         private val DIRT_TOPS = setOf(Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.MYCELIUM, Blocks.DIRT_PATH, Blocks.FARMLAND, Blocks.SNOW, Blocks.MOSS_CARPET, Blocks.ROOTED_DIRT)
         private val IN_WATER = setOf(Blocks.KELP, Blocks.KELP_PLANT, Blocks.SEAGRASS, Blocks.TALL_SEAGRASS, Blocks.BUBBLE_COLUMN)
+    }
+}
+
+/** Puts the biome of each 4 × 4 cell of columns ([cells], z * 4 + x; [fallback] where unknown) into a section, at every height. */
+internal fun fillBiomes(into: PalettedContainer<Holder<Biome>>, cells: Array<Holder<Biome>?>, fallback: Holder<Biome>) {
+    for (cell in 0 until 16) {
+        val biome = cells[cell] ?: fallback
+        val x = cell and 3
+        val z = cell shr 2
+        //? if >=26.4 {
+        /*// 26.4 keeps a biome per block.
+        into.fillUnchecked(x * 4, 0, z * 4, x * 4 + 3, 15, z * 4 + 3, biome)
+        *///?} else {
+        for (y in 0 until 4) into.getAndSetUnchecked(x, y, z, biome)
+        //?}
     }
 }

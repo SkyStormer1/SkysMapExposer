@@ -2,11 +2,11 @@ package com.skystormer.skysmapexposer.pins
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import net.minecraft.resources.Identifier
 import com.google.gson.JsonObject
 import com.mojang.blaze3d.platform.NativeImage
-import com.skystormer.skysmapexposer.ModTexture
 import java.awt.image.BufferedImage
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +93,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         var image: NativeImage? = null
         /** The uploaded texture, under the name it is registered by, so every map draws the same one. */
         var picture: MapPins.Picture? = null
+        /** The texture behind [picture], freed (with its name) by [close]. */
         var texture: ModTexture? = null
         @Volatile
         var retryAt = Long.MAX_VALUE
@@ -225,6 +226,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     fun close() {
         closed = true
         (icons.values.asSequence() + heads.values.asSequence()).forEach { slot ->
+            // Takes the registered name back as well.
             slot.texture?.close()
             synchronized(slot) {
                 slot.image?.close()

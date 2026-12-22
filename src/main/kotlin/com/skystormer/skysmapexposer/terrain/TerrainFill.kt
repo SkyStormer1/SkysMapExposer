@@ -448,8 +448,20 @@ object TerrainFill {
         val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
         session.server.markersFor(level.dimension().identifier().toString())
             ?: return Ui.text("skysmapexposer.fill.no_bluemap_map_set")
-        if (FillTarget.chosen().isEmpty()) return Ui.text("skysmapexposer.fill.switch_on_at_least")
-        return null
+        return noneChosen()
+    }
+
+    /** That no mod to fill is installed, or none is switched on; null when one is. */
+    private fun noneChosen(): String? = when {
+        FillTarget.installed().isEmpty() -> {
+            //? if >=26.4 {
+            /*Ui.text("skysmapexposer.fill.install_bobby_distant")
+            *///?} else {
+            Ui.text("skysmapexposer.fill.install_bobby_voxy_distant")
+            //?}
+        }
+        FillTarget.chosen().isEmpty() -> Ui.text("skysmapexposer.fill.switch_on_at_least")
+        else -> null
     }
 
     class Estimate(val text: String)
@@ -462,8 +474,8 @@ object TerrainFill {
         val session = Session.current ?: return done(Ui.text("skysmapexposer.common.no_bluemap"), null)
         val map = session.server.markersFor(level.dimension().identifier().toString())
             ?: return done(Ui.text("skysmapexposer.fill.no_bluemap_map_set"), null)
+        noneChosen()?.let { return done(it, null) }
         val chosen = FillTarget.chosen()
-        if (chosen.isEmpty()) return done(Ui.text("skysmapexposer.fill.switch_on_at_least"), null)
         val x = player.blockX
         val z = player.blockZ
         val blocks = radius

@@ -69,7 +69,13 @@ interface FillTarget {
     fun finished() {}
 
     companion object {
-        fun isInstalled(mod: String): Boolean = FabricLoader.getInstance().isModLoaded(mod)
+        /** Whether [mod] is here to be filled or kept in sync. Never Voxy on 26.4: it has no 26.4 build yet, and nothing may touch another version's. */
+        fun isInstalled(mod: String): Boolean {
+            //? if >=26.4 {
+            /*if (mod == "voxy") return false
+            *///?}
+            return FabricLoader.getInstance().isModLoaded(mod)
+        }
 
         /** The installed mods switched on in the settings. */
         fun chosen(): List<String> = installed().filter { it !in Config.fillOff }

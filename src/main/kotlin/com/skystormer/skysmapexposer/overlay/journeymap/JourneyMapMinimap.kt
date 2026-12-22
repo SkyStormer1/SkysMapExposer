@@ -1,12 +1,12 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
-import com.skystormer.skysmapexposer.VersionCompat
-import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.mojang.blaze3d.systems.RenderSystem
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ModTexture
+import com.skystormer.skysmapexposer.VersionCompat
 import journeymap.api.v2.common.Context
 import journeymap.client.render.JmRenderRouter
 import journeymap.client.render.map.Renderer
