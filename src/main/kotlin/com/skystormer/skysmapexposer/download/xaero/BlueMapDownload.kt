@@ -232,7 +232,7 @@ object BlueMapDownload {
 
     /**
      * Notes the chunks of a region just written that now have a download's guessed biomes, or a
-     * shared map file's real ones in place of such guesses ([DownloadedGuesses]), and whose ground
+     * shared map file's, unconfirmed until you load them ([DownloadedGuesses]), and whose ground
      * they now are ([DownloadedGround]). Client thread.
      */
     private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
@@ -243,7 +243,8 @@ object BlueMapDownload {
                 DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks)
             }
             is TerrainFormat.SharedRegion -> {
-                DownloadedGuesses.clear(session, job.dimensionId, pixels.writtenChunks)
+                // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
+                if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
                 DownloadedGround.clear(session, job.dimensionId, pixels.writtenChunks)
             }
             else -> {}

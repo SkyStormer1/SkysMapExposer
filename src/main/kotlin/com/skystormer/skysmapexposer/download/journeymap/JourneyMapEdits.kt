@@ -354,12 +354,18 @@ internal object JourneyMapEdits {
             }
             val old = oldChunks(job, age, rx, rz)
             if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ ->
-                    // The chunks written: their biomes are the file's real ones now, not a download's guesses.
+                    // The chunks written, and those your map had nothing of (or only from before the
+                    // season), whose biomes are now the file's, unconfirmed until you load them.
                     val written = ArrayList<Pair<Int, Int>>()
-                    merge(pixels, picture, unexploredOnly, old) { chunk, _ -> written += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
+                    val unconfirmed = ArrayList<Pair<Int, Int>>()
+                    merge(pixels, picture, unexploredOnly, old) { chunk, fresh ->
+                        val at = rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
+                        written += at
+                        if (fresh) unconfirmed += at
+                    }
                         .also {
                             session?.let {
-                                DownloadedGuesses.clear(it, file.dimensionId, written)
+                                DownloadedGuesses.note(it, file.dimensionId, unconfirmed)
                                 DownloadedGround.clear(it, file.dimensionId, written)
                             }
                         }
