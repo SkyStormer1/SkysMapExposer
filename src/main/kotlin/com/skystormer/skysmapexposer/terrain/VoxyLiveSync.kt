@@ -246,11 +246,18 @@ object VoxyLiveSync {
         if (!current.voxyEnabled) return null
         if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
         current.error?.let { return Ui.text("skysmapexposer.voxy.sync_error", it) }
-        val totalKnown = current.session.voxySyncIndex.count(current.dimension)
-        val queued = current.liveHiresQueue.size() + current.liveQueue.size()
         return when {
-            current.caughtUp -> Ui.text("skysmapexposer.voxy.sync_watching", totalKnown, queued)
-            current.totalTiles > 0 -> Ui.text("skysmapexposer.voxy.sync_progress", current.doneTiles, current.totalTiles, totalKnown)
+            current.caughtUp -> Ui.text(
+                "skysmapexposer.voxy.sync_watching",
+                current.session.voxySyncIndex.count(current.dimension),
+                current.liveHiresQueue.size() + current.liveQueue.size(),
+            )
+            current.totalTiles > 0 -> Ui.text(
+                "skysmapexposer.voxy.sync_progress",
+                current.doneTiles,
+                current.totalTiles,
+                current.session.voxySyncIndex.count(current.dimension),
+            )
             else -> Ui.text("skysmapexposer.voxy.sync_starting")
         }
     }
@@ -261,11 +268,18 @@ object VoxyLiveSync {
         if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
         if (!TerrainFill.syncMayWork() && wantsTurn) return Ui.text("skysmapexposer.worldmap.sync_fills_turn")
         current.error?.let { return Ui.text("skysmapexposer.worldmap.sync_error", it) }
-        val totalKnown = current.session.worldMapSyncIndex.count(current.dimension)
-        val queued = current.liveQueue.size()
         return when {
-            current.worldMapCaughtUp -> Ui.text("skysmapexposer.worldmap.sync_watching", totalKnown, queued)
-            current.totalSurfaceTiles > 0 -> Ui.text("skysmapexposer.worldmap.sync_progress", current.doneSurfaceTiles, current.totalSurfaceTiles, totalKnown)
+            current.worldMapCaughtUp -> Ui.text(
+                "skysmapexposer.worldmap.sync_watching",
+                current.session.worldMapSyncIndex.count(current.dimension),
+                current.liveQueue.size(),
+            )
+            current.totalSurfaceTiles > 0 -> Ui.text(
+                "skysmapexposer.worldmap.sync_progress",
+                current.doneSurfaceTiles,
+                current.totalSurfaceTiles,
+                current.session.worldMapSyncIndex.count(current.dimension),
+            )
             else -> Ui.text("skysmapexposer.worldmap.sync_starting")
         }
     }
@@ -485,6 +499,9 @@ object VoxyLiveSync {
             var surfaceIndex = 0
             var budgetFull = job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
             var lastRevalidatedAt = System.currentTimeMillis()
+            // Warm the active sync indexes on the worker thread so the settings screen never reads them from disk.
+            if (job.voxyEnabled) job.session.voxySyncIndex.count(job.dimension)
+            if (job.worldMapEnabled) job.session.worldMapSyncIndex.count(job.dimension)
             job.totalTiles = hiresQueue.size + surfaceQueue.size
             job.doneTiles = 0
             job.caughtUp = hiresQueue.isEmpty() && surfaceQueue.isEmpty()
