@@ -253,6 +253,16 @@ object XaeroWriter {
     fun saved(region: MapRegion): Boolean = !region.isResaving
 
     /**
+     * Notes which chunks of [region] are still empty, now that it is open in full: written into only in
+     * part, it has a file from here on, and zoomed out the overlay would take all of it for mapped and
+     * leave the rest black. Client thread.
+     */
+    fun rememberGaps(session: Session, dimension: String, layer: Int, region: MapRegion) {
+        val empty = synchronized(region) { gaps(region, null, null) }
+        session.gaps.learnRegion(session.gapRecord(dimension, layer), region.regionX, region.regionZ, empty)
+    }
+
+    /**
      * The chunks of [region] (index `z * 32 + x`) a download filling only unexplored chunks would
      * write into: within [area] (all of the region when null), and not mapped, or mapped before the
      * season ([age]). Empty when the region is mapped everywhere it would write. The caller holds

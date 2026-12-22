@@ -121,7 +121,8 @@ object VoxyLiveSync {
             return
         }
 
-        gameBusy = FramePacer.game.paused
+        // Memory is [MemoryGuard]'s to judge: what is in use at one moment is mostly high in a small game.
+        gameBusy = FramePacer.game.slow
         playerChunkX = player.chunkPosition().x()
         playerChunkZ = player.chunkPosition().z()
         renderDistance = minecraft.options.effectiveRenderDistance
@@ -643,7 +644,7 @@ object VoxyLiveSync {
 
                 val canHires = job.voxyEnabled && hiresIndex < hiresQueue.size && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null
                 val canSurface = surfaceIndex < surfaceQueue.size && !worldMapQueueFull
-                val pickSurface = canSurface && (!canHires || (++spiralStep % 3 == 0))
+                val pickSurface = canSurface && (!canHires || (++spiralStep % 2 == 0))
                 if (pickSurface) {
                     val (tx, tz) = surfaceQueue[surfaceIndex++]
                     syncSurfaceTile(

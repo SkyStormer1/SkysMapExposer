@@ -177,7 +177,10 @@ class Session private constructor(server: Config.Server, val folder: Path) {
      * gaps are not another's.
      */
     fun xaeroGapsIn(dimension: String, layer: Int): LongOpenHashSet =
-        gaps.gapsIn(if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer")
+        gaps.gapsIn(gapRecord(dimension, layer))
+
+    /** The name a layer's gaps are kept under in [gaps]. */
+    fun gapRecord(dimension: String, layer: Int): String = if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer"
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAsked = AskOnce()

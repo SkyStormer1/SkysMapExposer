@@ -470,6 +470,7 @@ object BlueMapDownload {
             }
             next >= TILE_CHUNKS -> {
                 noteBiomes(job, pixels)
+                Session.current?.let { XaeroWriter.rememberGaps(it, job.dimensionId, job.layer, region) }
                 if (active.changed.any) {
                     if (job.coloured) {
                         if (!XaeroWriter.liveCacheReady(region)) {

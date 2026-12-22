@@ -243,6 +243,7 @@ internal object XaeroLiveSync {
         }
         if (!current.toWrite) {
             // Loaded to see whether anything is to be written: a region with nothing to fill is never copied.
+            XaeroWriter.rememberGaps(session, current.patch.dimension, MapLayers.SURFACE, region)
             XaeroWriter.release(region)
             if (current.patch.replace.isEmpty && allFillEmptyAlreadyMapped(processor, current)) {
                 current.external.or(current.patch.fillEmpty)
@@ -283,6 +284,7 @@ internal object XaeroLiveSync {
                 // Let Xaero upload only the modified tile chunks and mark the region's cache prepared
                 // before triggering save, so MapSaveLoad never calls requestRefresh on all 64 chunks.
                 if (!XaeroWriter.liveCacheReady(region) && now - current.writtenAt < CACHE_PREPARE_WAIT) return
+                XaeroWriter.rememberGaps(session, current.patch.dimension, MapLayers.SURFACE, region)
                 XaeroWriter.finishLive(region)
                 saving.add(Saving(region, current, now))
             } else {

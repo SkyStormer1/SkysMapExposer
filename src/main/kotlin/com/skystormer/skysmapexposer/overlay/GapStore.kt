@@ -2,9 +2,11 @@ package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.chunkKey
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.concurrent.Executor
 
 /**
@@ -44,6 +46,15 @@ class GapStore(private val folder: Path, private val io: Executor) {
 
     fun gapsIn(record: String): LongOpenHashSet = byRecord.getOrPut(record) {
         read(fileFor(record)).also { saved[record] = LongOpenHashSet(it) }
+    }
+
+    /** Takes in what is known of a whole region of [record]: [empty] has the chunks (`z * 32 + x`) nothing is mapped in, all others are mapped. */
+    fun learnRegion(record: String, regionX: Int, regionZ: Int, empty: BitSet) {
+        val gaps = gapsIn(record)
+        for (i in 0 until 1024) {
+            val key = chunkKey(regionX * 32 + (i and 31), regionZ * 32 + (i shr 5))
+            if (empty.get(i)) gaps.add(key) else gaps.remove(key)
+        }
     }
 
     /** Writes every record changed since it was read or last written, off the client thread. */

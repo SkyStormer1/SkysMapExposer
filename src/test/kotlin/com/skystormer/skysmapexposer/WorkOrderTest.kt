@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.overlay.GapStore
 import com.skystormer.skysmapexposer.terrain.FillProgress
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.MemoryGuard.Level
@@ -12,6 +13,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.util.BitSet
 
 /** The fill's and live sync's order of work: nearest first, tries again later, and waits when memory is low. */
 class WorkOrderTest {
@@ -108,5 +112,20 @@ class WorkOrderTest {
         assertEquals(0, progress.unreadable)
         progress.batch(4, listOf("timed out"))
         assertEquals(1, progress.unreadable)
+    }
+
+    @Test
+    fun `a region filled in part keeps the rest as gaps, until they are filled too`(@TempDir folder: Path) {
+        val store = GapStore(folder, Runnable::run)
+        val empty = BitSet().apply { set(0, 1024); clear(33) }
+        store.learnRegion("minecraft:overworld", -1, 2, empty)
+        val gaps = store.gapsIn("minecraft:overworld")
+        assertEquals(1023, gaps.size)
+        assertFalse(gaps.contains(chunkKey(-31, 65)))
+        assertTrue(gaps.contains(chunkKey(-32, 64)))
+        store.save()
+        assertEquals(gaps, GapStore(folder, Runnable::run).gapsIn("minecraft:overworld"))
+        store.learnRegion("minecraft:overworld", -1, 2, BitSet())
+        assertTrue(gaps.isEmpty())
     }
 }
