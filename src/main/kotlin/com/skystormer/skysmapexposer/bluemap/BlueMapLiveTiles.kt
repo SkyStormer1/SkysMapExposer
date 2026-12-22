@@ -29,10 +29,10 @@ internal class BlueMapLiveTiles(
         invalidate: (TileStore.Key) -> Unit,
     ) : this(blueMap, workers, invalidate, { _, _, _ -> })
 
-    private var map: String? = null
+    @Volatile private var map: String? = null
     private var root: CompletableFuture<URI?>? = null
     private var rootFailed = false
-    private var stream: TileEventStream? = null
+    @Volatile private var stream: TileEventStream? = null
     private var nextAddress: URI? = null
     private var redirects = 0
     private var retryAt = 0L
@@ -147,6 +147,9 @@ internal class BlueMapLiveTiles(
             }
         }
     }
+
+    /** Whether BlueMap is telling us about [map]'s changes right now. Any thread. */
+    fun listeningTo(map: String): Boolean = map == this.map && stream?.let { it.opened && !it.finished } == true
 
     override fun close() {
         stream?.close()

@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.tiles.MapPrep
@@ -67,6 +68,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes)
     val voxySyncIndex = VoxySyncIndex(folder, io)
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
+    val flatRecord = FlatRecord(folder, io)
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
@@ -287,6 +289,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         }
     }
 
+    /** Whether BlueMap is telling us about [map]'s changes right now. Any thread. */
+    fun hearsChangesOf(map: String): Boolean = liveTiles.listeningTo(map) || playerLiveTiles.listeningTo(map)
+
     /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
     fun saveRecords() {
         visits.save()
@@ -294,6 +299,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         downloadedGround.save()
         voxySyncIndex.save()
         worldMapSyncIndex.save()
+        flatRecord.save()
         gaps.save()
         gapChecks.save()
         unshowable.save()

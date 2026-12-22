@@ -342,12 +342,12 @@ class DhTarget private constructor(
     private val cache = DhApi.Delayed.terrainRepo.createSoftCache()
 
     /**
-     * Only where DH has nothing but air for the chunk, and never a chunk you have loaded: DH takes
+     * Only where DH has nothing but air for the chunk, and never a chunk the server sent you: DH takes
      * those in itself, but not at once, and until then it has nothing for them either.
      */
     override fun wants(pos: ChunkPos): Boolean {
         // Found in game: just after joining, the chunks around you were filled over.
-        if (level.chunkSource.hasChunk(pos.x(), pos.z())) return false
+        if (MapExposerClient.hasServersChunk(level, pos.x(), pos.z())) return false
         val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
         if (!result.success) {
             // DH's own answer for ground it has nothing of. Any other failure (no world loaded yet,

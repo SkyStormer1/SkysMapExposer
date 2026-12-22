@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
@@ -335,7 +336,6 @@ object TerrainFill {
     @Volatile private var liveDimension: String? = null
     @Volatile private var livePlayerChunkX = 0
     @Volatile private var livePlayerChunkZ = 0
-    @Volatile private var liveRenderDistance = 12
 
     val running: Boolean get() = job?.let { !it.finished && !it.cancelled } ?: false
 
@@ -350,20 +350,18 @@ object TerrainFill {
         liveDimension = level.dimension().identifier().toString()
         livePlayerChunkX = player.chunkPosition().x()
         livePlayerChunkZ = player.chunkPosition().z()
-        liveRenderDistance = client.options.effectiveRenderDistance
     }
 
     /**
-     * Whether you have chunk ([cx], [cz]) of [dimension] loaded; yes when that cannot be told. In
+     * Whether you have chunk ([cx], [cz]) of [dimension] loaded from the server; yes when that cannot be told. In
      * another dimension none of it is: the fill goes on there with the mods that still take chunks.
      */
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
         val here = liveDimension ?: return true
         if (here != dimension) return false
-        if (abs(cx - livePlayerChunkX) <= liveRenderDistance && abs(cz - livePlayerChunkZ) <= liveRenderDistance) return true
         return runCatching {
             val level = Minecraft.getInstance().level ?: return true
-            level.dimension().identifier().toString() != dimension || level.chunkSource.hasChunk(cx, cz)
+            level.dimension().identifier().toString() != dimension || MapExposerClient.hasServersChunk(level, cx, cz)
         }.getOrDefault(true)
     }
 
