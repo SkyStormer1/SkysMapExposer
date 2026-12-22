@@ -30,3 +30,6 @@ logs/
 *.log
 *.hprof
 .kotlin/
+
+# Natives the tests unpack for Voxy
+.lwjgl/
