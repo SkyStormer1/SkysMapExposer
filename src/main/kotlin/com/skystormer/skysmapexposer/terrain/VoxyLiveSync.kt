@@ -1145,10 +1145,8 @@ object VoxyLiveSync {
                     val maxX = pos.maxBlockX
                     val minZ = pos.minBlockZ - 1
                     val maxZ = pos.maxBlockZ
-                    // The chunks north and west of it too: JourneyMap shades its edge by them.
-                    for ((ntx, ntz) in BlueMapPicture.tilesOver(minX - 15, minZ - 15, maxX, maxZ, tileSize)) {
+                    for ((ntx, ntz) in BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, tileSize)) {
                         val tile = snapshot(ntx, ntz)?.tile ?: continue
-                        ground[ntx to ntz] = tile
                         picture.fill(tile, minX, minZ, maxX, maxZ)
                         if (minX < picture.originX || minZ < picture.originZ) picture.fillRim(tile)
                     }
@@ -1156,6 +1154,7 @@ object VoxyLiveSync {
                     if (picture.countInChunk(idx and 31, idx shr 5) != 256) continue
                     if (mode == WorldMapSyncPolicy.WriteMode.REPLACE) replace.set(idx) else fillEmpty.set(idx)
                     hashes[idx] = hash24
+                    if (MapMods.adapter?.liveSyncWantsGround == true) WorldMapLivePatch.keepGround(ground, pos.x(), pos.z(), tileSize) { x, z -> snapshot(x, z)?.tile }
                 }
                 if (replace.isEmpty && fillEmpty.isEmpty) continue
                 if (guide != null) {

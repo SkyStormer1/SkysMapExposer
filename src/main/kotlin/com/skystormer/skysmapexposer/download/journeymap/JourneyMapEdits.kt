@@ -243,11 +243,11 @@ internal object JourneyMapEdits {
         val columns = downloadColumns(patch.picture, null, guesser)
         // The picture has a strip of the chunks beside them too. JourneyMap takes the rest of such a chunk
         // for a hole, and draws a line along it: they come from the ground around, with only the holes
-        // BlueMap has, or, where a tile of theirs could not be had, not at all.
+        // BlueMap has, or not at all ([WorldMapLivePatch.ground]).
         for (i in columns.chunks.indices) if (!patch.replace.get(i) && !patch.fillEmpty.get(i)) columns.chunks[i] = null
         val around = NaturalLook.Around(patch.regionX, patch.regionZ).also { patch.ground.values.forEach(it::fill) }
         return painter.paint(columns) { cx, cz ->
-            if (besideAny(columns, cx, cz) && patch.coversChunk(cx, cz)) flatChunk(around, cx, cz, guesser, columns, live = true, guess = patch.picture.guess) else null
+            if (besideAny(columns, cx, cz)) flatChunk(around, cx, cz, guesser, columns, patch.picture.guess) else null
         }?.also { landOnly(it, columns) }
     }
 
@@ -379,12 +379,11 @@ internal object JourneyMapEdits {
     /**
      * Chunk ([chunkX], [chunkZ]) by BlueMap's flat ground [around] a region alone, for the slopes at the
      * edge of [region]; its biomes are [guess]'s inside the region, else the nearest ones there, which
-     * JourneyMap blends across the edge. Null where there is none. For [live] sync it is as the chunk's
-     * own download would have it, being one of the region's as often as not.
+     * JourneyMap blends across the edge. Null where there is none.
      */
-    private fun flatChunk(
+    internal fun flatChunk(
         around: NaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region,
-        live: Boolean = false, guess: com.skystormer.skysmapexposer.biomes.BiomeGuide.Guess? = null,
+        guess: com.skystormer.skysmapexposer.biomes.BiomeGuide.Guess? = null,
     ): SharedTerrain.SharedChunk? {
         val inside = Math.floorDiv(chunkX, CHUNKS) == region.regionX && Math.floorDiv(chunkZ, CHUNKS) == region.regionZ
         val chunk = SharedTerrain.SharedChunk()
@@ -401,7 +400,7 @@ internal object JourneyMapEdits {
             pixel.light = 0
             pixel.bed = null
             pixel.bedBelow = 1
-            if (live) support(pixel, colour, guesser)
+            support(pixel, colour, guesser)
             put(chunk, x * 16 + z, pixel)
             if (biome == null) nearestBiome(region, chunkX * 16 + x, chunkZ * 16 + z)?.let { chunk.biome[x * 16 + z] = it }
         }

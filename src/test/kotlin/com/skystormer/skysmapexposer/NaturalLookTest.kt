@@ -169,6 +169,19 @@ class NaturalLookTest {
     }
 
     @Test
+    fun `ice past a region's edge stands on something, so JourneyMap does not take it for a hole`() {
+        net.minecraft.SharedConstants.tryDetectVersion()
+        net.minecraft.server.Bootstrap.bootStrap()
+        val ice = net.minecraft.world.level.block.Blocks.ICE
+        val guesser = com.skystormer.skysmapexposer.download.BlockGuesser(net.minecraft.core.RegistryAccess.EMPTY, Config.OVERWORLD) { if (it.block == ice) 0xA0C0FF else 0x604020 }
+        val around = NaturalLook.Around(0, 0)
+        around.fill(BlueMapPicture.Tile(-1, 0, 16, IntArray(256) { 0xFFA0C0FF.toInt() }, ShortArray(256) { 70 }, ByteArray(256)))
+        val chunk = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.flatChunk(around, -1, 0, guesser, com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0))!!
+        assertEquals(ice, chunk.state[0]!!.block)
+        assertTrue(chunk.bed.all { it != null })
+    }
+
+    @Test
     fun `a download that leaves a chunk as it was still draws it again for a new or removed lamp beside it`(@TempDir folder: Path) {
         fun stamps() = listOf(33, 34, 45).map { JourneyMapLights.read(folder, 0, 0)!!.stamp(it) }
         val dark = ByteArray(REGION * REGION)

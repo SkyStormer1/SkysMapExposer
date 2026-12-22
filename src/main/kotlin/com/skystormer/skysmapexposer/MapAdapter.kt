@@ -151,6 +151,9 @@ interface MapAdapter {
     /** Whether live BlueMap surface sync can write into this map ([enqueueLiveSync]). */
     val canLiveSync: Boolean get() = false
 
+    /** Whether [enqueueLiveSync]'s patches are to have the ground around their chunks ([WorldMapLivePatch.ground]). */
+    val liveSyncWantsGround: Boolean get() = false
+
     /** Whether this map's live sync patch queue is full and the worker should wait. */
     fun liveSyncQueueFull(): Boolean = false
 

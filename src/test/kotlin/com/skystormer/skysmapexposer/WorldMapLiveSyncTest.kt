@@ -240,13 +240,21 @@ class WorldMapLiveSyncTest {
     }
 
     @Test
-    fun `a chunk is shaded by only with every tile over it`() {
-        fun tile(x: Int, z: Int) = (x to z) to BlueMapPicture.Tile(x, z, 500, IntArray(0), ShortArray(0), ByteArray(0))
-        val patch = WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024), hashMapOf(tile(0, 0), tile(0, -1)))
-        assertTrue(patch.coversChunk(0, 0))
-        assertTrue(patch.coversChunk(3, -1), "north, in the other tile")
-        assertFalse(patch.coversChunk(-1, 0), "no tile west")
-        assertFalse(patch.coversChunk(31, 0), "blocks 496 to 511, over two tiles")
-        assertFalse(WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024)).coversChunk(0, 0))
+    fun `a patch keeps the ground of its chunk and those beside it, out of whichever tiles it is in`() {
+        val size = 500
+        // Every column's colour and height tell where it is; BlueMap drew nothing at 480, 5.
+        fun tile(tx: Int, tz: Int) = BlueMapPicture.Tile(tx, tz, size,
+            IntArray(size * size) { if (tx * size + it % size == 480 && tz * size + it / size == 5) 0 else (tx * size + it % size) * 10_000 + tz * size + it / size },
+            ShortArray(size * size) { (tz * size + it / size).toShort() }, ByteArray(size * size))
+        val tiles = listOf(tile(0, 0), tile(1, 0), tile(0, -1)).associateBy { it.tileX to it.tileZ } // Not 1, -1.
+        val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
+        WorldMapLivePatch.keepGround(ground, 30, 0, size) { x, z -> tiles[x to z] }
+        // Chunk 31 is over tiles 0 and 1, so north of it one tile is missing.
+        assertEquals(setOf(29 to -1, 30 to -1, 29 to 0, 30 to 0, 31 to 0, 29 to 1, 30 to 1, 31 to 1), ground.keys)
+        for ((at, kept) in ground) for (z in 0 until 16) for (x in 0 until 16) {
+            val (wx, wz) = at.first * 16 + x to at.second * 16 + z
+            assertEquals(if (wx == 480 && wz == 5) 0 else wx * 10_000 + wz, kept.colour[z * 16 + x], "$wx, $wz")
+            assertEquals(wz, kept.height[z * 16 + x].toInt())
+        }
     }
 }

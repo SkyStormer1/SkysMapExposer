@@ -8,12 +8,17 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.blaze3d.platform.NativeImage
 import journeymap.client.cartography.render.SurfaceRenderer
+import journeymap.client.log.StatTimer
+import journeymap.client.model.block.BlockFlag
+import journeymap.client.model.block.BlockMD
 import journeymap.client.model.chunk.ChunkMD
 import journeymap.client.model.chunk.ChunkRenderContext
 import journeymap.client.texture.ComparableNativeImage
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.dimension.DimensionType
 
 /**
@@ -31,7 +36,18 @@ internal class JourneyMapPainter private constructor(
     private val hands: List<Hand>,
 ) {
     /** What one thread draws with, never shared. */
-    private class Hand(val snapshots: JourneyMapCacheWrites.Snapshots, val renderer: SurfaceRenderer = SurfaceRenderer())
+    private class Hand(val snapshots: JourneyMapCacheWrites.Snapshots, val renderer: SurfaceRenderer)
+
+    /** With timers of its own: JourneyMap's are one for all, and warn in its log when two renderers run at once. */
+    private class TimedRenderer : SurfaceRenderer() {
+        init {
+            renderSurfaceTimer = StatTimer.getDisposable("SkysMapExposer.renderSurface")
+            renderSurfacePrepassTimer = StatTimer.getDisposable("SkysMapExposer.renderSurface-prepass")
+        }
+    }
+
+    /** The blocks [meet] has seen to. */
+    private val met = HashSet<BlockState>()
 
     private val key = levelKey(dimension)
     private var working = true
@@ -44,10 +60,18 @@ internal class JourneyMapPainter private constructor(
         if (!working) return null
         try {
             val out = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
-            val lock = Any()
-            val edges = { x: Int, z: Int -> synchronized(lock) { around(x, z) } }
             val rows = (0 until 32).filter { z -> (0 until 32).any { x -> region.chunks[z * 32 + x] != null } }
             if (rows.isEmpty()) return out
+            // Everything the threads share is made before they start, and only read by them.
+            val edges = HashMap<Long, SharedTerrain.SharedChunk>()
+            for (z in rows.flatMap { listOf(it - 1, it, it + 1) }.distinct()) for (x in -1..32) {
+                if (x in 0..31 && z in 0..31 && region.chunks[z * 32 + x] != null) continue
+                val cx = region.regionX * 32 + x
+                val cz = region.regionZ * 32 + z
+                around(cx, cz)?.let { edges[ChunkPos.pack(cx, cz)] = it }
+            }
+            region.chunks.forEach { it?.let(::meet) }
+            edges.values.forEach(::meet)
             val bands = rows.chunked((rows.size + hands.size - 1) / hands.size)
             val others = bands.drop(1).mapIndexed { i, band -> threads.submit { paintRows(hands[i + 1], band, region, edges, out) } }
             try {
@@ -65,9 +89,29 @@ internal class JourneyMapPainter private constructor(
         }
     }
 
+    /**
+     * Has JourneyMap work out the blocks of [chunk] it has not drawn before, and their colours: it
+     * keeps those in plain maps, which must not be changed by several threads.
+     */
+    private fun meet(chunk: SharedTerrain.SharedChunk) {
+        fun meet(state: BlockState?) {
+            if (state == null || !met.add(state)) return
+            val md = BlockMD.get(state)
+            if (md.isIgnore) return
+            md.textureColor
+            if (md.hasFlag(BlockFlag.HasBlockEntity)) md.generateColor()
+        }
+        if (met.isEmpty()) for (block in listOf(Blocks.AIR, Blocks.STONE, Blocks.WATER, Blocks.GRAVEL)) BlockMD.get(block.defaultBlockState())
+        for (i in chunk.state.indices) {
+            meet(chunk.state[i])
+            meet(chunk.bed[i])
+            chunk.overlays[i]?.forEach { meet(it.state) }
+        }
+    }
+
     /** Paints the chunks of [rows] (0 to 31, in order) of [region] into [out]. */
     private fun paintRows(
-        hand: Hand, rows: List<Int>, region: SharedTerrain.Region, around: (Int, Int) -> SharedTerrain.SharedChunk?, out: IntArray,
+        hand: Hand, rows: List<Int>, region: SharedTerrain.Region, edges: Map<Long, SharedTerrain.SharedChunk>, out: IntArray,
     ) {
         // Three rows of chunks at a time: a whole region of them takes a lot of memory.
         val loaded = java.util.TreeMap<Int, Map<Long, ChunkMD>>()
@@ -77,7 +121,7 @@ internal class JourneyMapPainter private constructor(
                 val cx = region.regionX * 32 + x
                 val cz = region.regionZ * 32 + z
                 val own = if (x in 0..31 && z in 0..31) region.chunks[z * 32 + x] else null
-                val snapshot = (own ?: around(cx, cz))?.let { hand.snapshots.of(cx, cz, it) } ?: continue
+                val snapshot = (own ?: edges[ChunkPos.pack(cx, cz)])?.let { hand.snapshots.of(cx, cz, it) } ?: continue
                 // JourneyMap looks its neighbours up by its own packed position.
                 JourneyMapOtherWorld.OtherChunk(level, snapshot, key, type).let { row[it.coord.pack()] = it }
             }
@@ -125,7 +169,16 @@ internal class JourneyMapPainter private constructor(
                 if (MapExposerClient.dimensionOf(it) == dimension) it.dimensionType().takeIf { JourneyMapOtherWorld.hooked }
                 else JourneyMapOtherWorld.typeOf(dimension, it.registryAccess())
             }
-            val hands = if (type == null) emptyList() else List(HANDS) { JourneyMapCacheWrites.snapshots(dimension)?.let { Hand(it) } }.filterNotNull()
+            // One with JourneyMap's shared timers, where they are not as expected, works alone.
+            val timed = try {
+                TimedRenderer()
+                true
+            } catch (e: LinkageError) {
+                false
+            }
+            val hands = if (type == null) emptyList() else List(if (timed) HANDS else 1) {
+                JourneyMapCacheWrites.snapshots(dimension)?.let { Hand(it, if (timed) TimedRenderer() else SurfaceRenderer()) }
+            }.filterNotNull()
             if (level == null || type == null || hands.isEmpty()) null else JourneyMapPainter(dimension, level, type, hands)
         } catch (e: Throwable) {
             Log.warn("JourneyMap's painter is not as expected: {}", e.toString())
