@@ -4,7 +4,9 @@ One section per version, newest first, written from the commits when the version
 
 ## Unreleased
 
-- **Detailed** downloads into JourneyMap have a new look, **Natural**: Standard's shading with the shadows of trees, cliffs and roofs, the shape of the sea floor under the water, and warm lamplight on the night map. **Detailed look on JourneyMap** (Experimental tab) switches back to the **Original** look. Xaero's map is as before.
+- **Detailed** downloads into JourneyMap look like ground you explored: JourneyMap paints the downloaded blocks itself, so there is no line in the sea or change of shading where your own map ends. **Detailed look on JourneyMap** (Experimental tab) has two others: **Natural**, with cast shadows and warm lamplight at night, and **Original**, how Detailed looked before.
+- New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them.
+- **Detailed** downloads show seagrass and kelp on the sea floor, on both maps, and use the 3D tiles' own grass, leaf and water colours to correct a wrongly guessed biome, which left yellow or pale patches in forests.
 
 ## 1.12.2
 

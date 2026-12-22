@@ -131,4 +131,40 @@ class NaturalLookTest {
         assertEquals(listOf(2, 2, 1), listOf(31, 30, 20).map { stamp(0, it) })
         assertEquals(1, stamp(1, 0))
     }
+
+    @Test
+    fun `blocks without a tint take the biome their neighbours' tints proved`() {
+        net.minecraft.SharedConstants.tryDetectVersion()
+        net.minecraft.server.Bootstrap.bootStrap()
+        val biomes = net.minecraft.world.level.biome.Biomes.SWAMP to net.minecraft.world.level.biome.Biomes.FOREST
+        val chunk = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk()
+        val votes = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.BiomeVotes()
+        fun column(c: Int, tinted: Boolean, guess: net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>?, biome: net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>) {
+            chunk.biome[c] = biome
+            votes.add(c, com.skystormer.skysmapexposer.download.BlockGuesser.Pixel().also { it.guess = guess; it.tinted = tinted; it.biome = biome })
+        }
+        column(0, true, biomes.first, biomes.second)
+        column(1, false, biomes.first, biomes.first)
+        column(2, false, biomes.second, biomes.second)
+        column(3, false, null, net.minecraft.world.level.biome.Biomes.PLAINS)
+        column(4, true, null, biomes.second)
+        votes.settle(chunk)
+        assertEquals(biomes.second, chunk.biome[3], "no guess at all: the tints around it")
+        assertEquals(biomes.second, chunk.biome[1], "planks in a forest guessed to be a swamp")
+        assertEquals(biomes.second, chunk.biome[2], "a guess nothing spoke against stays")
+    }
+
+    @Test
+    fun `ground past a region's edge has the biome at the edge`() {
+        net.minecraft.SharedConstants.tryDetectVersion()
+        net.minecraft.server.Bootstrap.bootStrap()
+        val region = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(-1, 0)
+        val jungle = net.minecraft.world.level.biome.Biomes.JUNGLE
+        // Chunk (-1, 2), its column at x = -1, z = 37.
+        region.chunks[2 * 32 + 31] = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk().also { it.biome[15 * 16 + 5] = jungle; it.biome[15 * 16 + 15] = jungle }
+        val edits = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+        assertEquals(jungle, edits.nearestBiome(region, 3, 37))
+        assertEquals(jungle, edits.nearestBiome(region, -1, 50), "beside a partial area")
+        assertEquals(null, edits.nearestBiome(region, -300, 300))
+    }
 }

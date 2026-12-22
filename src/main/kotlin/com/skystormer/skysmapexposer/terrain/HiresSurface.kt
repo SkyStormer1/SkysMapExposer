@@ -27,6 +27,9 @@ internal object HiresSurface {
         /** Biome tint from the 3D face (0xRRGGBB) and kind (0 none, 1 grass, 2 foliage, 3 water). */
         val tint = IntArray(size)
         val tintKind = ByteArray(size)
+        /** The texture number of a sea plant standing under the water, or -1, and the height of its top block. */
+        val plant = IntArray(size) { -1 }
+        val plantHeight = ShortArray(size)
 
         fun copyFrom(from: Columns, source: Int, target: Int) {
             colour[target] = from.colour[source]
@@ -38,6 +41,8 @@ internal object HiresSurface {
             material[target] = from.material[source]
             tint[target] = from.tint[source]
             tintKind[target] = from.tintKind[source]
+            plant[target] = from.plant[source]
+            plantHeight[target] = from.plantHeight[source]
         }
     }
 
@@ -86,12 +91,28 @@ internal object HiresSurface {
         val samplesWide = width * 2
         val (solid, overlay) = samples(width * height * 4)
         var left = MAX_SAMPLES
+        val plants = IntArray(width * height) { -1 }
+        val plantTops = FloatArray(width * height)
         for (t in 0 until tile.triangles) {
             if (t % 1024 == 0 && cancelled()) break
             val up = tile.normal(t, 1)
-            if (up <= 0f) continue
             val textureId = tile.texture(t)
             val texture = textures.getOrNull(textureId) ?: continue
+            if (texture.seaPlant) {
+                // Upright leaves, which no view from above shows: only noted, by the middle of the face.
+                val px = floor((tile.x(t, 0) + tile.x(t, 1) + tile.x(t, 2)) / 3 - x)
+                val pz = floor((tile.z(t, 0) + tile.z(t, 1) + tile.z(t, 2)) / 3 - z)
+                val top = maxOf(tile.y(t, 0), tile.y(t, 1), tile.y(t, 2))
+                if (px >= 0 && px < width && pz >= 0 && pz < height && top.isFinite()) {
+                    val i = pz.toInt() * width + px.toInt()
+                    if (plants[i] < 0 || top > plantTops[i]) {
+                        plants[i] = textureId
+                        plantTops[i] = top
+                    }
+                }
+                continue
+            }
+            if (up <= 0f) continue
             val raw = multiplyColour(texture.colour, tile.color(t))
             val alpha = raw ushr 24
             if (alpha == 0) continue
@@ -154,7 +175,14 @@ internal object HiresSurface {
         for (pz in 0 until height) {
             if (cancelled()) break
             for (px in 0 until width) {
-                resolve(out, pz * width + px, (pz * samplesWide + px) * 2, samplesWide, solid, overlay, textures)
+                val i = pz * width + px
+                resolve(out, i, (pz * samplesWide + px) * 2, samplesWide, solid, overlay, textures)
+                if (plants[i] < 0 || out.depth[i] <= 0) continue
+                val top = columnY(plantTops[i])
+                if (top < out.height[i] && top > out.height[i] - out.depth[i]) {
+                    out.plant[i] = plants[i]
+                    out.plantHeight[i] = top.toShort()
+                }
             }
         }
         return out

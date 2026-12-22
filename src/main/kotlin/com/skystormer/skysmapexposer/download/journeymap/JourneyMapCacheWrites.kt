@@ -205,6 +205,18 @@ internal object JourneyMapCacheWrites {
         return taken
     }
 
+    /** Makes JourneyMap's chunks of downloaded ones without keeping them ([JourneyMapPainter]). */
+    class Snapshots internal constructor(private val make: (Int, Int, SharedTerrain.SharedChunk) -> JMChunkSnapshot?) {
+        fun of(chunkX: Int, chunkZ: Int, chunk: SharedTerrain.SharedChunk): JMChunkSnapshot? = make(chunkX, chunkZ, chunk)
+    }
+
+    /** [Snapshots] of [dimension]; null if this is not working or its heights are not known. */
+    fun snapshots(dimension: String): Snapshots? {
+        if (!working || construct == null) return null
+        val target = Target.of(dimension) ?: return null
+        return Snapshots { x, z, chunk -> target.build(x, z, chunk, { true }, ADDED) }
+    }
+
     /** Where [dimension]'s chunks go: JourneyMap's own open cache, or a store of the folder. */
     private class Target(
         private val dimension: String,
@@ -317,6 +329,11 @@ internal object JourneyMapCacheWrites {
                 any = true
                 val ground = chunk.height[i].toInt()
                 set(x, ground, z, state)
+                // JourneyMap looks through some blocks: with nothing under them it would find the bottom of the world.
+                chunk.bed[i]?.let {
+                    set(x, ground - 1, z, it)
+                    if (!it.isSolidRender) set(x, ground - 2, z, STONE)
+                }
                 // Over the ground, as deep as the file has it: water from the bottom, and any other
                 // layer (ice, glass, leaves) a block each at the top.
                 val overlays = chunk.overlays[i].orEmpty()
@@ -389,5 +406,6 @@ internal object JourneyMapCacheWrites {
     /** The ledger of a job whose backups go in [backups], listing the chunks it put in the cache. */
     fun ledgerIn(backups: Path): Path = backups.resolve(LEDGER)
 
+    private val STONE = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()
     private const val LEDGER = "journeymap-cache.txt"
 }

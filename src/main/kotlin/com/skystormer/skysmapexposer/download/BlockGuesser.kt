@@ -42,6 +42,11 @@ open class BlockGuesser(
         lateinit var biome: ResourceKey<Biome>
         /** The block, or under water the bed. */
         lateinit var state: BlockState
+        /** The biome guessed here before the 3D model had its say, and whether its own tint then settled [biome]. */
+        var guess: ResourceKey<Biome>? = null
+        var tinted = false
+        /** What a [state] that can be seen through stands on, where known. */
+        var bed: BlockState? = null
         /** Under water, how deep the water is taken to be. */
         var depth = 0
         /** The top: the water's surface, or the block's top on land. */
@@ -143,8 +148,11 @@ open class BlockGuesser(
         val colour = picture.colour[i]
         val model = detail?.takeIf { it.hasColumn(i) }
         val height = (model?.columns?.height?.get(i) ?: picture.height[i]).toInt()
-        val biome = known ?: picture.guess?.at(px, pz)?.let(::biomeKey)
-        if (model == null) decide(colour, height, biome, into) else model.decide(i, colour, biome, this, into)
+        val guess = if (known != null) null else picture.guess?.at(px, pz)?.let(::biomeKey)
+        into.bed = null
+        into.guess = guess
+        into.tinted = false
+        if (model == null) decide(colour, height, known ?: guess, into) else model.decide(i, colour, known, guess, this, into)
         into.height = height
         into.light = model?.columns?.light?.get(i) ?: picture.light[i]
         return model

@@ -32,6 +32,7 @@ import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
+import com.skystormer.skysmapexposer.terrain.NaturalLook
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
@@ -141,9 +142,9 @@ internal object JourneyMapEdits {
         // the client thread, as the day folder is.
         val cacheFolder = if (job.cache != null) JourneyMapFiles.chunkCacheFolder(dimension) else null
         val quality = Config.downloadQuality
-        val natural = Config.detailedLook == Config.DetailedLook.NATURAL
+        val look = Config.detailedLook
         val lights = JourneyMapLights.folder(session.folder, dimension)
-        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, natural, lights) }
+        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, look, lights) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.download.downloading_with_note", "")
@@ -157,14 +158,19 @@ internal object JourneyMapEdits {
      */
     private fun findDownload(
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
-        cacheFolder: Path?, quality: Config.DownloadQuality, natural: Boolean, lights: Path,
+        cacheFolder: Path?, quality: Config.DownloadQuality, look: Config.DetailedLook, lights: Path,
     ) {
         val session = Session.current
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
         job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
-        val detailed = job.detailed(blueMap, mapId, quality)?.also { it.natural = natural }
+        val detailed = job.detailed(blueMap, mapId, quality)?.also {
+            it.natural = look == Config.DetailedLook.NATURAL
+            it.explored = look == Config.DetailedLook.EXPLORED
+        }
+        // In the Explored look JourneyMap paints the day map from the blocks itself.
+        val painter = if (detailed?.explored == true) JourneyMapPainter.of(job.dimensionId) else null
         // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
@@ -181,19 +187,23 @@ internal object JourneyMapEdits {
         job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed) { region, detail ->
             val rx = region.regionX
             val rz = region.regionZ
+            val paint = painter.takeIf { detail != null }
+            val columns = if (job.cache == null && paint == null) null else try {
+                downloadColumns(region, detail, guesser)
+            } catch (e: Exception) {
+                Log.warn("Could not work out the blocks of region {}, {} for JourneyMap: {}", rx, rz, e.toString())
+                null
+            }
+            val painted = if (columns == null) null else paint?.paint(columns) { cx, cz -> detail?.around?.let { flatChunk(it, cx, cz, guesser, columns) } }
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i ->
-                detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
+                // Nothing painted, or black: a block JourneyMap has no colour for.
+                painted?.get(i)?.takeIf { (detail?.onlyWater != true || detail.hasColumn(i)) && it ushr 24 == 255 && it and 0xFFFFFF != 0 && region.colour[i] != 0 }
+                    ?: detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
             }
             val guess = region.guess
             if (guess != null && biomes != null) {
                 runCatching { JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz -> picture[pz * JourneyMapFiles.REGION + px] ushr 24 != 0 } }
                     .onFailure { Log.warn("Could not keep the biomes of region {}, {}: {}", rx, rz, it.toString()) }
-            }
-            val columns = if (job.cache == null) null else try {
-                downloadColumns(region, detail, guesser)
-            } catch (e: Exception) {
-                Log.warn("Could not work out the blocks of region {}, {} for JourneyMap's chunk cache: {}", rx, rz, e.toString())
-                null
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
@@ -279,26 +289,100 @@ internal object JourneyMapEdits {
     ): SharedTerrain.Region {
         val region = SharedTerrain.Region(picture.regionX, picture.regionZ)
         val pixel = BlockGuesser.Pixel()
-        val water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()
+        val votes = arrayOfNulls<BiomeVotes>(CHUNKS * CHUNKS)
         for (pz in 0 until BlueMapPicture.REGION) for (px in 0 until BlueMapPicture.REGION) {
             if (picture.colour[pz * BlueMapPicture.REGION + px] == 0) continue
             // The guessed biome: JourneyMap's day pictures keep none of their own.
             guesser.decide(picture, detail, px, pz, null, pixel)
+            // JourneyMap looks through a carpet, a lantern or glass to what is under it: the block BlueMap's flat colour looks like.
+            if (pixel.bed == null && !pixel.state.isSolidRender) pixel.bed =
+                // Under water that colour is the water's.
+                if (pixel.water) net.minecraft.world.level.block.Blocks.GRAVEL.defaultBlockState()
+                else guesser.pick(picture.colour[pz * BlueMapPicture.REGION + px], pixel.biome)
             val index = (pz shr 4) * 32 + (px shr 4)
             val chunk = region.chunks[index] ?: SharedTerrain.SharedChunk().also { region.chunks[index] = it }
             val c = (px and 15) * 16 + (pz and 15)
-            chunk.state[c] = pixel.state
-            chunk.biome[c] = pixel.biome
-            chunk.light[c] = pixel.light
-            chunk.top[c] = pixel.height.toShort()
-            chunk.height[c] = pixel.ground.toShort()
-            if (pixel.water) {
-                chunk.overlays[c] = listOf(SharedTerrain.SharedOverlay(water, pixel.light, false, pixel.waterOpacity))
-            } else {
-                chunk.glowing[c] = pixel.glowing
+            put(chunk, c, pixel)
+            if (detail != null) (votes[index] ?: BiomeVotes().also { votes[index] = it }).add(c, pixel)
+        }
+        for (index in votes.indices) votes[index]?.settle(region.chunks[index]!!)
+        return region
+    }
+
+    /**
+     * A chunk's biome guesses against the tints of its 3D model: a block with no tint of its own
+     * (planks, stone) keeps the guess, so where the tinted ones around it proved that guess wrong it
+     * takes theirs. JourneyMap mixes neighbouring biomes' colours, and would show the wrong one.
+     */
+    internal class BiomeVotes {
+        /** A guess, or none, over land or water: an ocean must not settle the land beside it. */
+        private data class Guess(val biome: net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>?, val water: Boolean)
+
+        private val guesses = arrayOfNulls<Guess>(256)
+        private val found = HashMap<Guess, HashMap<net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>, Int>>()
+
+        fun add(column: Int, pixel: BlockGuesser.Pixel) {
+            val guess = Guess(pixel.guess, pixel.water)
+            if (pixel.tinted) found.getOrPut(guess) { HashMap() }.merge(pixel.biome, 1, Int::plus) else guesses[column] = guess
+        }
+
+        fun settle(chunk: SharedTerrain.SharedChunk) {
+            for (c in guesses.indices) {
+                val guess = guesses[c] ?: continue
+                found[guess]?.maxByOrNull { it.value }?.let { chunk.biome[c] = it.key }
             }
         }
-        return region
+    }
+
+    /** Chunk ([chunkX], [chunkZ]) by BlueMap's flat ground [around] a region alone, for the slopes at the edge of [region]; its biomes are the nearest ones there, which JourneyMap blends across the edge. */
+    private fun flatChunk(around: NaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region): SharedTerrain.SharedChunk? {
+        val chunk = SharedTerrain.SharedChunk()
+        val pixel = BlockGuesser.Pixel()
+        var any = false
+        for (x in 0 until 16) for (z in 0 until 16) {
+            val colour = around.colourAt(chunkX * 16 + x, chunkZ * 16 + z)
+            if (colour == 0) continue
+            any = true
+            val height = around.heightAt(chunkX * 16 + x, chunkZ * 16 + z)
+            guesser.decide(colour, height, null, pixel)
+            pixel.height = height
+            pixel.light = 0
+            pixel.bed = null
+            put(chunk, x * 16 + z, pixel)
+            nearestBiome(region, chunkX * 16 + x, chunkZ * 16 + z)?.let { chunk.biome[x * 16 + z] = it }
+        }
+        return chunk.takeIf { any }
+    }
+
+    /** The biome of [region]'s column nearest to block ([x], [z]) of the world, or null where it has none there. */
+    internal fun nearestBiome(region: SharedTerrain.Region, x: Int, z: Int): net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>? {
+        val px = (x - region.regionX * JourneyMapFiles.REGION).coerceIn(0, JourneyMapFiles.REGION - 1)
+        val pz = (z - region.regionZ * JourneyMapFiles.REGION).coerceIn(0, JourneyMapFiles.REGION - 1)
+        region.chunks[(pz shr 4) * CHUNKS + (px shr 4)]?.let { return it.biome[(px and 15) * 16 + (pz and 15)] }
+        // Outside a partial area: the edge of a chunk next to it.
+        for ((dx, dz) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1, -1 to -1, 1 to -1, -1 to 1, 1 to 1)) {
+            val cx = (px shr 4) + dx
+            val cz = (pz shr 4) + dz
+            if (cx !in 0 until CHUNKS || cz !in 0 until CHUNKS) continue
+            val chunk = region.chunks[cz * CHUNKS + cx] ?: continue
+            return chunk.biome[px.coerceIn(cx * 16, cx * 16 + 15).and(15) * 16 + pz.coerceIn(cz * 16, cz * 16 + 15).and(15)]
+        }
+        return null
+    }
+
+    /** Column [c] of [chunk] as [pixel] has it. */
+    private fun put(chunk: SharedTerrain.SharedChunk, c: Int, pixel: BlockGuesser.Pixel) {
+        chunk.state[c] = pixel.state
+        chunk.bed[c] = pixel.bed
+        chunk.biome[c] = pixel.biome
+        chunk.light[c] = pixel.light
+        chunk.top[c] = pixel.height.toShort()
+        chunk.height[c] = pixel.ground.toShort()
+        if (pixel.water) {
+            chunk.overlays[c] = listOf(SharedTerrain.SharedOverlay(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(), pixel.light, false, pixel.waterOpacity))
+        } else {
+            chunk.glowing[c] = pixel.glowing
+        }
     }
 
     /**

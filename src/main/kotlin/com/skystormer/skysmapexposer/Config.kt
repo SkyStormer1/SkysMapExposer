@@ -127,10 +127,11 @@ object Config {
         { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
 
     /** How a Detailed download looks on JourneyMap, which keeps finished pictures; Xaero's map draws its own. */
-    var detailedLook by setting(DetailedLook.NATURAL,
+    var detailedLook by setting(DetailedLook.EXPLORED,
         { element -> DetailedLook.valueOf(element.asString) }, { JsonPrimitive(it.name) })
 
     enum class DetailedLook(private val key: String) {
+        EXPLORED("skysmapexposer.settings.detailed_look_explored"),
         NATURAL("skysmapexposer.settings.detailed_look_natural"),
         ORIGINAL("skysmapexposer.settings.detailed_look_original"),
         ;
@@ -140,6 +141,8 @@ object Config {
 
     enum class DownloadQuality(private val key: String) {
         STANDARD("skysmapexposer.settings.download_quality_standard"),
+        /** The 3D tiles for water alone; land is Standard's. */
+        WATER("skysmapexposer.settings.download_quality_water"),
         DETAILED("skysmapexposer.settings.download_quality_detailed"),
         ;
 

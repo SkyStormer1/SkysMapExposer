@@ -27,11 +27,17 @@ internal object NaturalLook {
         val maxX = minX + WIDE - 1
         val maxZ = minZ + WIDE - 1
         internal val heights = IntArray(WIDE * WIDE) { TilePixels.NONE }
+        private val colours = IntArray(WIDE * WIDE)
+
+        /** BlueMap's flat colour at block ([x], [z]) of the world, inside the margin; 0 where it has nothing. */
+        fun colourAt(x: Int, z: Int): Int = colours[(z - minZ) * WIDE + x - minX]
+        fun heightAt(x: Int, z: Int): Int = heights[(z - minZ) * WIDE + x - minX]
 
         fun fill(tile: BlueMapPicture.Tile) {
             for (z in maxOf(minZ, tile.originZ)..minOf(maxZ, tile.originZ + tile.size - 1)) {
                 for (x in maxOf(minX, tile.originX)..minOf(maxX, tile.originX + tile.size - 1)) {
                     heights[(z - minZ) * WIDE + x - minX] = tile.heightAt(x - tile.originX, z - tile.originZ)
+                    colours[(z - minZ) * WIDE + x - minX] = tile.colour[(z - tile.originZ) * tile.size + x - tile.originX]
                 }
             }
         }
