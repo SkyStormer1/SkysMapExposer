@@ -509,6 +509,33 @@ class VoxySyncTest {
     }
 
     @Test
+    fun `VisitLog save survives a closed session and keeps what it could not write`(@TempDir folder: Path) {
+        var open = false
+        val visits = VisitLog(folder, { if (open) it.run() else throw java.util.concurrent.RejectedExecutionException() })
+        visits.record("minecraft:overworld", 1, 2, 30)
+        visits.record("minecraft:the_nether", 3, 4, 40)
+        visits.save()
+        open = true
+        visits.save()
+        val reloaded = VisitLog(folder, Direct())
+        assertEquals(30, reloaded.lastSeen("minecraft:overworld", 1, 2))
+        assertEquals(40, reloaded.lastSeen("minecraft:the_nether", 3, 4))
+    }
+
+    @Test
+    fun `live 3D changes still waiting are known when the job ends, with when BlueMap told of them`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        queue.mark(1, 1, 1_000L)
+        queue.mark(2, 2, 2_000L)
+        assertEquals(1 to 1, queue.pollReady(11_000L, 10_000L, 25_000L))
+        // Held for ten minutes: still the news of then.
+        queue.again(1, 1, queue.polledSaidAt, 600_000L)
+        assertEquals(mapOf((2 to 2) to 2_000L, (1 to 1) to 1_000L), queue.waiting())
+        assertTrue(queue.contains(1 to 1))
+        assertFalse(queue.contains(3 to 3))
+    }
+
+    @Test
     fun `WorldMapSyncPolicy protects recent visits, leaves explored ground alone, and gates external chunks`() {
         val now = 10_000_000L
         val recentVisit = now - 30_000L

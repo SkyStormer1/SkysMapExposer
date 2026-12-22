@@ -843,6 +843,8 @@ object TerrainFill {
             Thread.interrupted()
             runCatching { job.session.saveVoxySync() }
             runCatching { job.session.saveCopies() }
+            // Live sync looks at it soon, as it can only find changes in ground it has on record.
+            if (Config.bobbyLiveSync || Config.dhLiveSync) job.session.flatRecord.checkedAt.remove(job.dimension)
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }

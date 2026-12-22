@@ -27,7 +27,7 @@ class CopySyncTest {
     private val size = 64
 
     /** Four squares of 32 blocks, 2 by 2 chunks each. */
-    private val hashes = intArrayOf(1, 2, 3, 4)
+    private val hashes = intArrayOf(1, 5, 3, 4)
     private val layout = BlueMap.HiresLayout(32, 0, 0)
 
     private class Copy(folder: Path, io: Executor, val mine: Set<ChunkPos>) : LiveCopy {
@@ -67,6 +67,18 @@ class CopySyncTest {
         assertEquals(listOf(1), copy.flat.differing(world, 0, 0, later))
         sync.compare(0, 0, size, later, 30L)
         assertEquals(1, sync.cells.size, "asked for once, however often it is found")
+    }
+
+    @Test
+    fun `a 3D change that was not written is found again, though the flat tile looks the same`(@TempDir folder: Path) {
+        val copy = Copy(folder, direct, setOf(ChunkPos(2, 0)))
+        val sync = CopySync(world, listOf(copy)) { false }
+        sync.compare(0, 0, size, hashes, 10L)
+        copy.flat.lookAgain(world, 32..63, 0..31, size, 15L)
+        copy.flat.save()
+        val rejoined = CopySync(world, listOf(Copy(folder, direct, copy.mine))) { false }
+        rejoined.compare(0, 0, size, hashes, 20L)
+        assertEquals(listOf(1), rejoined.cells.map { it.cell })
     }
 
     @Test

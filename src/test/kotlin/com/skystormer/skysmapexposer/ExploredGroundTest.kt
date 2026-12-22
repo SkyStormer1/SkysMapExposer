@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.terrain.TextureBlocks
 import com.skystormer.skysmapexposer.terrain.goneIfNotDrawn
 import com.skystormer.skysmapexposer.terrain.mergeSeen
 import com.skystormer.skysmapexposer.terrain.readGround
+import com.skystormer.skysmapexposer.terrain.seenByYou
 import dev.vox.lss.api.VoxelColumnData.SectionData
 import me.cortex.voxy.common.config.section.SectionSerializationStorage
 import me.cortex.voxy.common.config.storage.inmemory.MemoryStorageBackend
@@ -40,6 +41,7 @@ import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
@@ -339,5 +341,16 @@ class ExploredGroundTest {
             )
             blocks = TextureBlocks(textures, textures.entries.flatMap { (b, t) -> t.map { it to b } }.groupBy({ it.first }, { it.second }))
         }
+    }
+
+    @Test
+    fun `ground only the server ever sent is not taken for ground you saw`() {
+        assertFalse(seenByYou(synced = 0, visited = 0, kept = 0, served = 100))
+        assertFalse(seenByYou(synced = 5, visited = 0, kept = 0, served = 0))
+        // There before this mod kept count, a visit, or something of yours kept under what was sent.
+        assertTrue(seenByYou(synced = 0, visited = 0, kept = 0, served = 0))
+        assertTrue(seenByYou(synced = -1, visited = 0, kept = 0, served = 0))
+        assertTrue(seenByYou(synced = 0, visited = 90, kept = 0, served = 100))
+        assertTrue(seenByYou(synced = 0, visited = 0, kept = 90, served = 100))
     }
 }

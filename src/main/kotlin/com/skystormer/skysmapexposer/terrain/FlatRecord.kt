@@ -87,7 +87,6 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
     fun heard(dimension: String, since: Long, until: Long) {
         if (since <= 0L || until <= since) return
         for (entry in timesIn(dimension).long2ObjectEntrySet()) hearTile(dimension, entry.longKey, entry.value, since, until)
-        changed.add(dimension)
     }
 
     /** BlueMap said at [at] that it changed a flat tile, having been listened to from [since]. */
@@ -101,8 +100,34 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
     private fun hearTile(dimension: String, key: Long, known: LongArray, since: Long, until: Long) {
         if (stale[dimension]?.containsKey(key) == true) return
         for (cell in known.indices) {
-            if (known[cell] in since until until && Triple(dimension, key, cell) !in open) known[cell] = until
+            if (known[cell] !in since until until || Triple(dimension, key, cell) in open) continue
+            known[cell] = until
+            changed.add(dimension)
         }
+    }
+
+    /**
+     * BlueMap changed the blocks [x], [z] after [at], and that is not in the ground yet: the squares over them, in flat tiles of
+     * [size] blocks, count as changed until they are [set]. The change may be one that cannot be seen from above. Returns those flat tiles.
+     */
+    @Synchronized
+    fun lookAgain(dimension: String, x: IntRange, z: IntRange, size: Int, at: Long): Set<Pair<Int, Int>> {
+        val tiles = HashSet<Pair<Int, Int>>()
+        for (tileX in Math.floorDiv(x.first, size)..Math.floorDiv(x.last, size)) for (tileZ in Math.floorDiv(z.first, size)..Math.floorDiv(z.last, size)) {
+            tiles += tileX to tileZ
+            val hashes = stored(dimension, tileX, tileZ, cells(size)) ?: continue
+            val key = packXZ(tileX, tileZ)
+            val known = timesIn(dimension).get(key)
+            for (cell in hashes.indices) {
+                val (xs, zs) = blocks(tileX, tileZ, size, cell)
+                if (xs.last < x.first || xs.first > x.last || zs.last < z.first || zs.first > z.last || hashes[cell] == UNKNOWN) continue
+                known[cell] = if (hashes[cell] == AGAIN) maxOf(known[cell], at) else at
+                hashes[cell] = AGAIN
+                open.add(Triple(dimension, key, cell))
+                changed.add(dimension)
+            }
+        }
+        return tiles
     }
 
     private fun lookedAt(dimension: String, key: Long, at: Long) {
@@ -192,6 +217,9 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
         /** Blocks along a square's side: about a 3D tile. */
         const val CELL = 32
         const val UNKNOWN = 0
+
+        /** The hash of a square known to have changed ([lookAgain]). */
+        private const val AGAIN = 2
         private const val MAGIC = 0x56464C32 // "VFL2"
         private const val MAX_CELLS = 1 shl 16
 
@@ -208,7 +236,7 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
                 (tileZ * size + z until tileZ * size + minOf(z + CELL, size))
         }
 
-        /** Each square's hash of [tile]'s colours, heights and light; never [UNKNOWN]. */
+        /** Each square's hash of [tile]'s colours, heights and light; never one that stands for something else. */
         fun hashes(tile: BlueMapPicture.Tile): IntArray {
             val side = side(tile.size)
             val hashes = IntArray(side * side) { 0x811C9DC5.toInt() }
@@ -220,7 +248,7 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
                 hash = (hash xor tile.height[i].toInt()) * 0x01000193
                 hashes[cell] = (hash xor tile.light[i].toInt()) * 0x01000193
             }
-            for (i in hashes.indices) if (hashes[i] == UNKNOWN) hashes[i] = 1
+            for (i in hashes.indices) if (hashes[i] == UNKNOWN || hashes[i] == AGAIN) hashes[i] = 1
             return hashes
         }
 

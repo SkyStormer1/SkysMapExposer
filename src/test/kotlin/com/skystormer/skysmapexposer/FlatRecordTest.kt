@@ -2,7 +2,9 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.terrain.CheckedTiles
 import com.skystormer.skysmapexposer.terrain.FlatRecord
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -143,5 +145,75 @@ class FlatRecordTest {
         record.set(Config.OVERWORLD, 0, 0, changedAt18.size, 18, changedAt18[18], 91 * minute)
         record.heard(Config.OVERWORLD, 5 * minute, 120 * minute)
         assertEquals(120 * minute, record.changedAfter(FlatRecord.hashes(tile()), 130 * minute)[18])
+    }
+
+    @Test
+    fun `a change held back or out of reach is not on record as done, also after a restart`(@TempDir folder: Path) {
+        assertTrue(VoxyLiveSync.Looked(true).done)
+        // Written nothing yet, only because you were there minutes ago.
+        assertFalse(VoxyLiveSync.Looked(true, againAt = 20 * minute).done)
+        assertFalse((VoxyLiveSync.Looked(true, againAt = 20 * minute) + VoxyLiveSync.Looked(true)).done)
+        assertFalse((VoxyLiveSync.Looked(true) + VoxyLiveSync.Looked(false)).done)
+
+        // One that cannot be seen from above: the flat tile looks the same before and after.
+        val record = recorded(folder, 10 * minute)
+        record.heard(Config.OVERWORLD, 5 * minute, 60 * minute)
+        repeat(2) {
+            assertEquals(setOf(0 to 0), record.lookAgain(Config.OVERWORLD, 64..95, 32..63, size, 40 * minute))
+        }
+        record.heard(Config.OVERWORLD, 5 * minute, 70 * minute)
+        record.save()
+        val reloaded = FlatRecord(folder, direct)
+        assertEquals(mapOf(18 to 40 * minute), reloaded.changedAfter(FlatRecord.hashes(tile()), 90 * minute))
+        reloaded.set(Config.OVERWORLD, 0, 0, changedAt18.size, 18, FlatRecord.hashes(tile())[18], 90 * minute)
+        assertEquals(emptyMap<Int, Long>(), reloaded.changedAfter(FlatRecord.hashes(tile()), 95 * minute))
+    }
+
+    @Test
+    fun `a changed 3D tile over the corner of four flat tiles opens a square in each`(@TempDir folder: Path) {
+        val record = FlatRecord(folder, direct)
+        val hashes = FlatRecord.hashes(tile())
+        for (x in -1..0) for (z in -1..0) record.start(Config.OVERWORLD, x, z, hashes, minute) { false }
+        assertEquals(setOf(-1 to -1, -1 to 0, 0 to -1, 0 to 0), record.lookAgain(Config.OVERWORLD, -2..29, -2..29, size, 2 * minute))
+        assertEquals(listOf(0), record.differing(Config.OVERWORLD, 0, 0, hashes))
+        assertEquals(listOf(255), record.differing(Config.OVERWORLD, -1, -1, hashes))
+        // Not on record: nothing to open, and nothing made up.
+        record.lookAgain(Config.OVERWORLD, 5000..5031, 0..31, size, 2 * minute)
+        assertFalse(record.has(Config.OVERWORLD, 10, 0, size))
+    }
+
+    @Test
+    fun `hearing that nothing changed writes no file when there is nothing on record`(@TempDir folder: Path) {
+        var writes = 0
+        val record = FlatRecord(folder, { writes++; it.run() })
+        record.heard(Config.OVERWORLD, 5 * minute, 60 * minute)
+        record.save()
+        assertEquals(0, writes)
+    }
+
+    @Test
+    fun `ground you come to is checked once, and a tile partly out of range again when it is all in`() {
+        val checked = CheckedTiles(size)
+        val far = 20 to 0 // blocks 10000 to 10499
+        assertTrue(checked.due(0 to 0, 0, 0, 1000))
+        checked.checked(0 to 0, 0, 0, 1000)
+        assertFalse(checked.due(0 to 0, 40, 0, 1000))
+        assertTrue(checked.due(far, 625, 0, 1000))
+
+        // From x 9200 the radius ends at 10200, in the middle of the tile.
+        checked.checked(far, 575, 16, 1000)
+        assertFalse(checked.due(far, 576, 16, 1000))
+        assertTrue(checked.due(far, 640, 16, 1000))
+        checked.checked(far, 640, 16, 1000)
+        assertFalse(checked.due(far, 575, 16, 1000))
+
+        // BlueMap changes it while you are elsewhere.
+        checked.changed(far)
+        assertTrue(checked.due(far, 640, 16, 1000))
+        // Never wholly within a small radius: looked at each time.
+        checked.checked(far, 640, 16, 128)
+        assertTrue(checked.due(far, 640, 16, 128))
+        checked.checked(far, 0, 0, 0)
+        assertFalse(checked.due(far, 640, 16, 0))
     }
 }

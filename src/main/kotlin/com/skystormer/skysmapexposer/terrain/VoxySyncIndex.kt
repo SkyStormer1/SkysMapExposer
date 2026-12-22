@@ -209,6 +209,13 @@ class VoxySyncIndex(
             return null
         }
 
+        /** The tiles still waiting, each with when BlueMap last told of it. */
+        @Synchronized
+        fun waiting(): Map<Pair<Int, Int>, Long> = entries.mapValues { it.value.saidAt }
+
+        @Synchronized
+        fun contains(tile: Pair<Int, Int>): Boolean = tile in entries
+
         @Synchronized
         fun size(): Int = entries.size
 
