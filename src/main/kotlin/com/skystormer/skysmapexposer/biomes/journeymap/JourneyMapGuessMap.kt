@@ -129,18 +129,38 @@ internal object JourneyMapGuessMap {
             look = Look(wanted, now).also { looks[ui] = it }
         }
         if (look.next >= wanted.size) return
-        val map = BiomeMap(guesses, folder.resolve("biome"), JourneyMapFiles.heldRegions(folder), MapType.biome(levelKey(dimension)), now)
-        val started = System.nanoTime()
-        while (look.next < wanted.size && System.nanoTime() - started < slice) decide(wanted[look.next++], ui, map)
+        val map = BiomeMap(
+            guesses, folder.resolve("biome"), JourneyMapFiles.heldRegions(folder), MapType.biome(levelKey(dimension)), now, look.since, System.nanoTime() + slice,
+        )
+        while (look.next < wanted.size && System.nanoTime() < map.until && decide(wanted[look.next], ui, map)) look.next++
         if (drawn.size > MAX_REMEMBERED) drawn.values.removeIf { now - it.at > FORGET_MS }
     }
 
-    /** What squares are decided against this tick: the folders of the guesses and of JourneyMap's biome map, and the regions of it in memory. */
-    private class BiomeMap(val guesses: Path, val folder: Path, val held: Map<Long, RegionImageSet>, val type: MapType, val now: Long)
+    /**
+     * What squares are decided against this tick: the folders of the guesses and of JourneyMap's biome
+     * map, and the regions of it in memory; and the look they are part of, begun at [since], with time
+     * for it [until] then (nanoseconds).
+     */
+    private class BiomeMap(
+        val guesses: Path, val folder: Path, val held: Map<Long, RegionImageSet>, val type: MapType, val now: Long, val since: Long, val until: Long,
+    ) {
+        /** Pictures in memory gone through this tick: always one, so a look always gets on. */
+        var scanned = 0
+    }
 
-    /** Has [square]'s picture made again if its guesses, or what JourneyMap's map has there, changed since it was. */
-    private fun decide(square: SquarePictures.Square, ui: Context.UI, map: BiomeMap) {
-        if (pictures.isBuilding(square, ui)) return
+    /**
+     * Has [square]'s picture made again if its guesses, or what JourneyMap's map has there, changed since
+     * it was. False if the tick's time ran out first: zoomed out, a square is of many regions, and it is
+     * gone on with next tick.
+     */
+    private fun decide(square: SquarePictures.Square, ui: Context.UI, map: BiomeMap): Boolean {
+        if (pictures.isBuilding(square, ui)) return true
+        square.forEachRegion { x, z ->
+            val region = Region(square.dimension, x, z)
+            if (toScan(region, map) == null) return@forEachRegion
+            if (map.scanned > 0 && System.nanoTime() > map.until) return false
+            scan(region, map)
+        }
         // Its regions' guesses and the ring around them, which the game's jitter reaches into at the edges.
         val near = HashMap<Long, BiomeGrids.Grid>()
         var stamp = 0L
@@ -164,8 +184,11 @@ internal object JourneyMapGuessMap {
             }
         }
         val old = pictures[square, ui]
-        if (old != null && old.stamp == stamp && old.version == coloursVersion) return
-        if (!any) return pictures.putNothing(square, ui, stamp, coloursVersion)
+        if (old != null && old.stamp == stamp && old.version == coloursVersion) return true
+        if (!any) {
+            pictures.putNothing(square, ui, stamp, coloursVersion)
+            return true
+        }
 
         for (grid in near.values) for (biome in grid.palette) colours.getOrPut(biome) { opaque(biome) }
         val version = coloursVersion
@@ -174,6 +197,26 @@ internal object JourneyMapGuessMap {
         pictures.build(square, ui, stamp, version, { version == coloursVersion }) {
             JourneyMapBiomes.picture(square, near.mapValues { (_, grid) -> JourneyMapBiomes.Grid(grid, null, 0L) }, inColours, seed) { x, z -> isGap(covered, x, z) }
         }
+        return true
+    }
+
+    /** JourneyMap's picture of [region] in memory and its stamp, if it is to be gone through (again). */
+    private fun toScan(region: Region, map: BiomeMap): Pair<com.mojang.blaze3d.platform.NativeImage, Long>? {
+        val holder = map.held[packXZ(region.x, region.z)]?.getExistingHolder(map.type) ?: return null
+        val image = holder.image ?: return null
+        val stamp = holder.imageTimestamp * 31 + System.identityHashCode(image)
+        val known = drawn[region]
+        // Looked at again now and then too: around you it is drawn into as you go. Once in a look, however long that takes.
+        val fresh = known != null && known.stamp == stamp && (known.at >= map.since || map.now - known.at < HELD_MS)
+        return if (fresh) null else image to stamp
+    }
+
+    private fun scan(region: Region, map: BiomeMap) {
+        val (image, stamp) = toScan(region, map) ?: return
+        map.scanned++
+        val width = image.width
+        val height = image.height
+        keep(region, drawn[region], stamp, map.now, blocksOf { x, z -> image.getPixel(x * width / REGION, z * height / REGION) })
     }
 
     /** Whether block ([x], [z]) is in a region of [covered] (what JourneyMap's map has, by region), where it has nothing. */
@@ -185,16 +228,8 @@ internal object JourneyMapGuessMap {
     /** What JourneyMap's biome map has in [region]; null until that is known. */
     private fun drawnIn(region: Region, map: BiomeMap): Drawn? {
         val known = drawn[region]
-        val holder = map.held[packXZ(region.x, region.z)]?.getExistingHolder(map.type)
-        val image = holder?.image
-        if (image != null) {
-            val stamp = holder.imageTimestamp * 31 + System.identityHashCode(image)
-            // Looked at again now and then too: around you it is drawn into as you go.
-            if (known != null && known.stamp == stamp && map.now - known.at < HELD_MS) return known
-            val width = image.width
-            val height = image.height
-            return keep(region, known, stamp, map.now, blocksOf { x, z -> image.getPixel(x * width / REGION, z * height / REGION) })
-        }
+        // Gone through already ([decide]).
+        if (map.held[packXZ(region.x, region.z)]?.getExistingHolder(map.type)?.image != null) return known
         if (!ages.isKnown(map.folder)) return known
         val minute = ages.minuteOf(map.folder, region.x, region.z)
         if (minute == 0) {

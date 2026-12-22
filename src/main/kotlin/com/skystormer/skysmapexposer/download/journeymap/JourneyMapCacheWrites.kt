@@ -3,10 +3,7 @@ package com.skystormer.skysmapexposer.download.journeymap
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
-import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.daemonThreads
-import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import journeymap.client.model.block.BlockFlag
@@ -15,30 +12,27 @@ import journeymap.common.chunk.JMChunkCache
 import journeymap.common.chunk.JMChunkSnapshot
 import journeymap.common.chunk.JMChunkStorage
 import net.minecraft.client.Minecraft
-import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.Identifier
-import net.minecraft.resources.ResourceKey
 import net.minecraft.tags.BlockTags
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.biome.Biome
-import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunkSection
-import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.levelgen.Heightmap
+import java.io.IOException
+import java.lang.ref.WeakReference
 import java.lang.reflect.Constructor
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.BitSet
 import java.util.EnumMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Downloaded and shared map areas written into JourneyMap's chunk cache, as JourneyMap writes the
@@ -52,8 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * real thing. Each is marked in the block light of its lowest layer (which lies in bedrock or void
  * in any real chunk, unlit), so it can be told apart: [ADDED], or [WITHDRAWN] once an undo has taken
  * it back, or a clear has. JourneyMap's cache cannot drop a chunk, so an undo writes an empty one in
- * its place ([Batch.clear], [restored]), which saving leaves out; what was there is kept beside the
- * copy of the map made just then ([KEPT]), so undoing a clear, or a redo, puts it back too.
+ * its place ([Batch.clear], [restored]), which saving leaves out; what was there of this mod's, or was
+ * written over, is kept beside the copy of the map made just then ([KEPT]), so an undo puts it back too.
  *
  * Written through JourneyMap's own cache for the dimension it has open (the one you are in), and
  * through a cache store of its kind for any other, which JourneyMap does not have open then.
@@ -131,7 +125,8 @@ internal object JourneyMapCacheWrites {
         return kindByLight { x, z -> chunk.lightAt(x, chunk.minBuild, z) }
     }
 
-    private fun kindOf(snapshot: JMChunkSnapshot): Kind = try {
+    /** Which kind [snapshot], as JourneyMap holds it, is. */
+    fun kindOf(snapshot: JMChunkSnapshot): Kind = try {
         val bottom = snapshot.getBlockLight(0)
         if (bottom == null) Kind.REAL else kindByLight { x, z -> bottom.get(x, 0, z) }
     } catch (e: Throwable) {
@@ -148,53 +143,56 @@ internal object JourneyMapCacheWrites {
     }
 
     /**
-     * One job's writes into [dimension]'s cache, on a thread of their own, in the order handed over;
+     * One job's writes into the cache at [place], on a thread of their own, in the order handed over;
      * the chunks written are listed beside its copies in [backups] for an undo ([restored]).
      */
-    class Batch(private val dimension: String, private val backups: Path) {
-        private val thread = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JourneyMap cache"))
-        private var target: Target? = null
+    class Batch(private val place: Place, private val backups: Path) {
+        private val work = InOrder("SkysMapExposer JourneyMap cache")
+        private val target by lazy { Target.of(place) }
         @Volatile var written = 0
             private set
-        private val waiting = AtomicInteger()
+        private val over = CountDownLatch(1)
+
+        init {
+            underway[backups] = over
+        }
 
         /** Regions handed over and not yet written. */
-        val pending: Int get() = waiting.get()
+        val pending: Int get() = work.pending
 
         /**
          * The columns of [region] that [keep] (`x * 16 + z` within each chunk, by chunk index) allows,
          * into the cache wherever it has no chunk of its own.
          */
         fun add(region: SharedTerrain.Region, keep: (chunkIndex: Int, column: Int) -> Boolean) =
-            hand(region.regionX, region.regionZ) { written += putIn(it, region, ledgerIn(backups), keep) }
+            hand(region.regionX, region.regionZ) { written += putIn(it, region, backups, keep) }
 
         /** Takes back what is in the cache of [chunks] (`z * 32 + x`) of region ([regionX], [regionZ]), cleared off the map: only this mod's. */
         fun clear(regionX: Int, regionZ: Int, chunks: BitSet) =
             hand(regionX, regionZ) { takeOut(it, regionX, regionZ, chunks, backups) }
 
-        private fun hand(regionX: Int, regionZ: Int, write: (Target) -> Unit) {
-            if (!working) return
-            waiting.incrementAndGet()
-            thread.execute {
-                try {
-                    val target = target ?: Target.of(dimension)?.also { target = it } ?: return@execute
-                    synchronized(files) { target.use(write) }
-                } catch (e: Throwable) {
-                    stop(Ui.text("skysmapexposer.jm.writing_region", regionX, regionZ), e)
-                } finally {
-                    waiting.decrementAndGet()
-                }
-            }
+        private fun hand(regionX: Int, regionZ: Int, write: (Target) -> Unit) = work.hand({ failed(regionX, regionZ, it) }) {
+            if (working) target?.let { target -> synchronized(files) { target.use(write) } }
         }
 
-        /** Once everything handed over is written: the files closed, and [done] told how many chunks went in. */
-        fun close(done: (Int) -> Unit) {
-            thread.execute {
-                try { target?.flush() } catch (e: Throwable) { Log.warn("Could not save JourneyMap's chunk cache: {}", e.toString()) }
+        /** Once everything handed over is written, or could not be, [done] is told how many chunks went in. Only the first close counts. */
+        fun close(done: (Int) -> Unit) = work.close {
+            try {
                 done(written)
+            } finally {
+                underway.remove(backups, over)
+                over.countDown()
             }
-            thread.shutdown()
         }
+    }
+
+    /** Jobs' writes not yet over, by where their copies go: an undo of one waits for it ([restored]). */
+    private val underway = ConcurrentHashMap<Path, CountDownLatch>()
+
+    /** A region that could not be written: not put down to JourneyMap's classes if its cache just was not open. */
+    private fun failed(regionX: Int, regionZ: Int, e: Throwable) {
+        if (e is NotOpened) Log.warn("Did not keep region {}, {} in JourneyMap's chunk cache: {}", regionX, regionZ, e.message)
+        else stop(Ui.text("skysmapexposer.jm.writing_region", regionX, regionZ), e)
     }
 
     /**
@@ -202,96 +200,136 @@ internal object JourneyMapCacheWrites {
      * as [Batch.add], listed beside the copies in [backups], or nowhere if null (its region has no
      * copy there to be undone from).
      */
-    fun add(dimension: String, region: SharedTerrain.Region, backups: Path?, keep: (chunkIndex: Int, column: Int) -> Boolean) {
+    fun add(place: Place, region: SharedTerrain.Region, backups: Path?, keep: (chunkIndex: Int, column: Int) -> Boolean) {
         if (!working) return
         try {
-            val target = Target.of(dimension) ?: return
-            synchronized(files) { target.use { putIn(it, region, backups?.let(::ledgerIn), keep) } }
-            target.flush()
+            val target = Target.of(place) ?: return
+            synchronized(files) { target.use { putIn(it, region, backups, keep) } }
         } catch (e: Throwable) {
-            stop(Ui.text("skysmapexposer.jm.writing_region", region.regionX, region.regionZ), e)
+            failed(region.regionX, region.regionZ, e)
+        }
+    }
+
+    /** What becomes of a chunk about to be written, for an undo ([firstSeen]). */
+    enum class Note { LIST, KEEP, NONE }
+
+    /**
+     * How a chunk that is [kind] in the cache is noted before a job first writes it: listed, to be
+     * taken out again, where there was none of this mod's; or kept as it is, to be put back. Not
+     * again if this job [listed] it as its own, or has [kept] it: what was there first is what an
+     * undo brings back, however often a job writes the same chunk, as live sync does.
+     */
+    fun firstSeen(kind: Kind, listed: Boolean, kept: Boolean): Note = when {
+        kind != Kind.ADDED -> Note.LIST
+        listed || kept -> Note.NONE
+        else -> Note.KEEP
+    }
+
+    /**
+     * Notes the chunks [about] to be written of region ([rx], [rz]) beside the copies in [backups]
+     * ([firstSeen]): those listed go in its ledger, and those kept, as they are in [held], in files as
+     * JourneyMap's own. Before any is written, so a crash part way loses nothing.
+     */
+    private fun note(target: Target, backups: Path, rx: Int, rz: Int, about: BitSet, kinds: Array<Kind>, held: Array<JourneyMapChunkCache.Chunk?>) {
+        val ledger = ledgerIn(backups)
+        val listed = (if (Files.isRegularFile(ledger)) listed(Files.readAllLines(ledger))[rx to rz] else null) ?: BitSet()
+        val folder = backups.resolve(KEPT)
+        val kept = JourneyMapChunkCache.chunksIn(JourneyMapChunkCache.file(folder, rx, rz))
+        val notes = about.stream().toArray().groupBy { firstSeen(kinds[it], listed[it], kept[it]) }
+        notes[Note.LIST]?.let { new ->
+            Files.writeString(ledger, lines(rx to rz, BitSet().apply { new.forEach(::set) }), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        }
+        val keep = notes[Note.KEEP] ?: return
+        Files.createDirectories(folder)
+        JMChunkStorage(folder).use { store ->
+            for (index in keep) target.copy(rx, rz, index, held[index] ?: continue)?.let { target.write(store, it) }
+            store.flush()
         }
     }
 
     /**
-     * The columns of [region] that [keep] allows, into [target] wherever it has no chunk of its own;
-     * those that were not this mod's already are listed in [ledger]: undoing a second download of
-     * the same land leaves the first's. How many chunks were written.
+     * The columns of [region] that [keep] allows, into [target] wherever it has no chunk of its own,
+     * over what this mod has there already, and noted in [backups] for an undo ([note]). How many
+     * chunks were written.
      */
-    private fun putIn(target: Target, region: SharedTerrain.Region, ledger: Path?, keep: (chunkIndex: Int, column: Int) -> Boolean): Int {
-        val kinds = target.kinds(region.regionX, region.regionZ)
-        val lines = StringBuilder()
-        val put = BitSet(32 * 32)
-        for (index in 0 until 32 * 32) {
+    private fun putIn(target: Target, region: SharedTerrain.Region, backups: Path?, keep: (chunkIndex: Int, column: Int) -> Boolean): Int {
+        val rx = region.regionX
+        val rz = region.regionZ
+        val kinds = target.kinds(rx, rz)
+        val about = BitSet(CHUNKS)
+        for (index in 0 until CHUNKS) {
             val chunk = region.chunks[index] ?: continue
-            if (kinds[index] == Kind.REAL) continue
-            val cx = region.regionX * 32 + (index and 31)
-            val cz = region.regionZ * 32 + (index shr 5)
-            val snapshot = target.build(cx, cz, chunk, { keep(index, it) }, ADDED) ?: continue
-            // JourneyMap may have mapped it for real since the region was read.
-            if (!target.stillFree(cx, cz)) continue
-            target.put(snapshot)
-            put.set(index)
-            if (kinds[index] != Kind.ADDED) lines.append(cx).append(' ').append(cz).append('\n')
+            if (kinds[index] != Kind.REAL && (0 until 256).any { chunk.state[it] != null && keep(index, it) }) about.set(index)
         }
+        if (about.isEmpty) return 0
+        val held = target.read(rx, rz, ours(about, kinds))
+        if (backups != null) note(target, backups, rx, rz, about, kinds, held)
+        return put(target, rx, rz, about) { index -> target.build(rx, rz, index, held[index], region.chunks[index], { keep(index, it) }, ADDED) }
+    }
+
+    /** Those of [chunks] that are this mod's by [kinds]. */
+    private fun ours(chunks: BitSet, kinds: Array<Kind>): BitSet =
+        BitSet(CHUNKS).apply { chunks.stream().forEach { if (kinds[it] == Kind.ADDED) set(it) } }
+
+    /** Writes what [make] makes of [chunks] of region ([rx], [rz]), and has the other maps draw them again. How many were written. */
+    private fun put(target: Target, rx: Int, rz: Int, chunks: BitSet, make: (Int) -> JMChunkSnapshot?): Int {
+        val put = BitSet(CHUNKS)
+        chunks.stream().forEach { index -> if (make(index)?.let(target::putIfFree) == true) put.set(index) }
         if (put.isEmpty) return 0
-        if (lines.isNotEmpty() && ledger != null) Files.writeString(ledger, lines, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
         // In the files before anything reads them to draw.
         target.flush()
-        JourneyMapOtherMaps.rewritten(target.server, target.dimension, region.regionX, region.regionZ, put)
+        JourneyMapOtherMaps.rewritten(target.place, rx, rz, put)
         return put.cardinality()
     }
 
     /**
      * Takes back those of [chunks] (`z * 32 + x`) of region ([rx], [rz]) that are this mod's: each
-     * becomes an empty marked one, once what it held is kept in [keepIn] ([KEPT]). One explored
-     * since is left alone. How many were taken back.
+     * becomes an empty marked one, once what it held is noted in [backups]. One explored since is
+     * left alone. How many were taken back.
      */
-    private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, keepIn: Path): Int {
+    private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, backups: Path): Int {
         val kinds = target.kinds(rx, rz)
-        val ours = chunks.stream().filter { kinds[it] == Kind.ADDED }.toArray()
-        if (ours.isEmpty()) return 0
-        val held = target.columns(rx, rz)
-        val folder = keepIn.resolve(KEPT)
-        Files.createDirectories(folder)
-        JMChunkStorage(folder).use { kept ->
-            for (index in ours) {
-                val columns = held.chunks[index] ?: continue
-                target.build(rx * 32 + (index and 31), rz * 32 + (index shr 5), columns, { true }, ADDED)?.let { target.write(kept, it) }
-            }
-            kept.flush()
-        }
-        val empty = SharedTerrain.SharedChunk()
+        val ours = ours(chunks, kinds)
+        if (ours.isEmpty) return 0
+        note(target, backups, rx, rz, ours, kinds, target.read(rx, rz, ours))
         var taken = 0
-        for (index in ours) {
-            val cx = rx * 32 + (index and 31)
-            val cz = rz * 32 + (index shr 5)
-            if (!target.stillFree(cx, cz)) continue
-            target.put(target.build(cx, cz, empty, { false }, WITHDRAWN, evenIfEmpty = true) ?: continue)
-            taken++
-        }
+        ours.stream().forEach { index -> if (target.build(rx, rz, index, null, null, { false }, WITHDRAWN)?.let(target::putIfFree) == true) taken++ }
         target.flush()
-        JourneyMapOtherMaps.changed(target.dimension, rx, rz)
+        JourneyMapOtherMaps.changed(target.place.dimension, rx, rz)
         return taken
     }
 
+    /** Puts back the chunks of region ([rx], [rz]) kept in [from] ([KEPT]) just as they were, noting in [before] what they replace. How many. */
+    private fun putBack(target: Target, rx: Int, rz: Int, from: Path, before: Path): Int {
+        val kept = target.readFrom(from, rx, rz)
+        val kinds = target.kinds(rx, rz)
+        val about = BitSet(CHUNKS)
+        for (index in 0 until CHUNKS) if (kept[index] != null && kinds[index] != Kind.REAL) about.set(index)
+        if (about.isEmpty) return 0
+        note(target, before, rx, rz, about, kinds, target.read(rx, rz, ours(about, kinds)))
+        return put(target, rx, rz, about) { index -> target.copy(rx, rz, index, kept[index]!!) }
+    }
+
     /** Whether restoring the copies in [batch] has anything to change in the cache ([restored]). */
-    fun concerns(batch: Path): Boolean = Files.isRegularFile(ledgerIn(batch)) || Files.isDirectory(batch.resolve(KEPT))
+    fun concerns(batch: Path): Boolean = underway.containsKey(batch) || Files.isRegularFile(ledgerIn(batch)) || Files.isDirectory(batch.resolve(KEPT))
 
     /**
      * After the copies in [from] were put back, those of before being in [before]: the chunks the
-     * undone job wrote (its ledger) are taken back from [dimension]'s cache, and those it took back
-     * itself ([KEPT]) are put in again; and [before] is given the same the other way round, for a
-     * redo. With [only], just those regions' chunks (a restore that stopped part way put back no
-     * others), and the rest stay in the ledger for a later restore. Off the client thread; how many
-     * were taken back and put in.
+     * undone job added (its ledger) are taken back from the cache at [place], and those it wrote over
+     * or took back itself ([KEPT]) are put in again as they were; and [before] is given the same the
+     * other way round, for a redo. With [only], just those regions' chunks (a restore that stopped
+     * part way put back no others), and the rest stay in the ledger for a later restore. Off the
+     * client thread; how many were taken back and put in.
      */
-    fun restored(dimension: String, from: Path, before: Path, only: Set<Pair<Int, Int>>? = null): Pair<Int, Int> {
+    fun restored(place: Place, from: Path, before: Path, only: Set<Pair<Int, Int>>? = null): Pair<Int, Int> {
         if (!working) return 0 to 0
         var taken = 0
         var put = 0
         try {
-            val target = Target.of(dimension) ?: return 0 to 0
+            // Its own writes first, should any still be on their way: a job left behind on leaving the world, or live sync's.
+            if (underway[from]?.await(UNDERWAY_WAIT_S, TimeUnit.SECONDS) == false) Log.warn("Still writing into JourneyMap's chunk cache what is being undone; going ahead")
+            JourneyMapLiveSync.awaitWrites(UNDERWAY_WAIT_S)
+            val target = Target.of(place) ?: return 0 to 0
             synchronized(files) {
                 target.use {
                     val ledger = ledgerIn(from)
@@ -303,12 +341,12 @@ internal object JourneyMapCacheWrites {
                     }
                     val kept = from.resolve(KEPT)
                     if (Files.isDirectory(kept)) for (region in SharedTerrain.regionFiles(kept, JourneyMapChunkCache.FILE_NAME)) {
-                        if (only != null && region !in only) continue
-                        put += putIn(it, it.columns(region.first, region.second, kept), ledgerIn(before)) { _, _ -> true }
+                        if (only == null || region in only) put += putBack(it, region.first, region.second, kept, before)
                     }
                 }
             }
-            target.flush()
+        } catch (e: NotOpened) {
+            Log.warn("Could not take what was undone back out of JourneyMap's chunk cache: {}", e.message)
         } catch (e: Throwable) {
             stop(Ui.text("skysmapexposer.jm.taking_back_undone_jobs"), e)
         }
@@ -330,39 +368,98 @@ internal object JourneyMapCacheWrites {
     internal fun lines(region: Pair<Int, Int>, chunks: BitSet): String =
         chunks.stream().toArray().joinToString("") { "${region.first * 32 + (it and 31)} ${region.second * 32 + (it shr 5)}\n" }
 
-    /** Where [dimension]'s chunks go: JourneyMap's own open cache, or a store of the folder. */
-    private class Target(
+    /**
+     * A dimension's chunk cache, as it was found when a job began: writes go to this folder whatever
+     * world or dimension you are in by the time they are made.
+     */
+    class Place internal constructor(
         val dimension: String,
         /** This mod's folder for the server, where what was drawn is noted ([JourneyMapOtherMaps]). */
         val server: Path?,
-        private val folder: Path,
-        private val registries: RegistryAccess,
-        private val minBuild: Int,
-        private val maxBuild: Int,
-    ) {
-        /**
-         * Whether JourneyMap has this dimension's cache open (you are in it), asked at each use: a
-         * trip through a portal during a job changes it, and its files must never have two writers.
-         */
-        private val open: Boolean
-            get() = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) == dimension
+        internal val folder: Path,
+        internal val registries: RegistryAccess,
+        /** Its build heights, if you were in it. */
+        internal val heights: Pair<Int, Int>?,
+    )
 
-        private val factory = PalettedContainerFactory.create(registries)
-        private val biomes = registries.lookupOrThrow(Registries.BIOME)
-        private val holders = HashMap<ResourceKey<Biome>, Holder<Biome>?>()
+    /** Where [dimension]'s chunks go in the world you are in; null outside one. */
+    fun placeOf(dimension: String): Place? {
+        val level = Minecraft.getInstance().level ?: return null
+        val folder = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain) ?: return null
+        val heights = if (level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
+        return Place(dimension, JourneyMapEdits.serverFolder(), folder, level.registryAccess(), heights)
+    }
+
+    /** Whose a cache folder is just now: JourneyMap's, about to be, or nobody's, so this mod's to write itself. */
+    enum class Holder { JOURNEYMAP, OPENING, NOBODY }
+
+    /**
+     * Who has [folder], with [opened] the one JourneyMap has open and [here] that of the dimension you
+     * are in. JourneyMap opens a dimension's cache a moment after you are in it, and still has the last
+     * one's open until then.
+     */
+    fun holderOf(folder: Path, opened: Path?, here: Path?): Holder = when (folder) {
+        opened -> Holder.JOURNEYMAP
+        here -> Holder.OPENING
+        else -> Holder.NOBODY
+    }
+
+    /** JourneyMap never opened the cache of the dimension you are in (its chunk cache is off). */
+    private class NotOpened : IOException("JourneyMap does not have it open")
+
+    private val storageField by lazy { JMChunkCache::class.java.getDeclaredField("storage").apply { isAccessible = true } }
+    private val folderField by lazy { JMChunkStorage::class.java.getDeclaredField("folderPath").apply { isAccessible = true } }
+
+    /** The storage JourneyMap has open, and its folder. */
+    private fun opened(): Pair<Any, Path>? = storageField.get(JMChunkCache.INSTANCE)?.let { it to plain(folderField.get(it) as Path) }
+
+    /** [folder] written one way, to be compared. */
+    private fun plain(folder: Path): Path = folder.toAbsolutePath().normalize()
+
+    /** The cache folder of the dimension you are in, asked of JourneyMap once per world and dimension. */
+    private fun hereFolder(): Path? {
+        val level = Minecraft.getInstance().level ?: return null
+        hereNow?.let { (of, folder) -> if (of.get() === level) return folder }
+        val folder = JourneyMapFiles.chunkCacheFolder(MapExposerClient.dimensionOf(level))?.let(::plain) ?: return null
+        hereNow = WeakReference<Any>(level) to folder
+        return folder
+    }
+
+    @Volatile private var hereNow: Pair<WeakReference<Any>, Path>? = null
+
+    /** The folder JourneyMap was waited for to open once and did not: not waited for again until it has. */
+    @Volatile private var neverOpened: Path? = null
+
+    /** What [use] answers with the storage JourneyMap has [folder] open in, which it cannot close or change meanwhile; null if it does not have it open. */
+    private inline fun <T> whileOpen(folder: Path, use: (storage: Any) -> T): T? = synchronized(JMChunkCache.INSTANCE) {
+        opened()?.takeIf { it.second == folder }?.let { use(it.first) }
+    }
+
+    /**
+     * Whether JourneyMap now holds a chunk of its own at ([cx], [cz]) in memory of the cache at
+     * [place]: you were there, so nothing of this mod's belongs there any more.
+     */
+    fun isRealNow(place: Place, cx: Int, cz: Int): Boolean =
+        whileOpen(place.folder) { JMChunkCache.INSTANCE.getMemOnly(ChunkPos(cx, cz)) }?.let(::kindOf) == Kind.REAL
+
+    /** Where chunks go: JourneyMap's own open cache, or a store of the folder. */
+    private class Target(val place: Place, private val minBuild: Int, private val maxBuild: Int) {
+        private val folder = place.folder
+        private val registries = place.registries
+        private val builder = CacheChunkBuilder(registries, minBuild, maxBuild, ::topOf)
         private var store: JMChunkStorage? = null
 
+        /** What JourneyMap was given and has not been seen to write, and the storage it had open then: it drops them if it closes that first. */
+        private val given = LinkedHashMap<Long, JMChunkSnapshot>()
+        private var givenTo: Any? = null
+
         companion object {
-            /** Where [dimension]'s chunks go; null, after saying so once in the log, if its build heights are not known. */
-            fun of(dimension: String): Target? {
-                val level = Minecraft.getInstance().level ?: return null
-                val folder = JourneyMapFiles.chunkCacheFolder(dimension) ?: return null
-                val open = level.dimension().identifier().toString() == dimension
-                val (min, max) = (if (open) level.minY to level.maxY + 1 else heights(level.registryAccess(), folder, dimension))
-                    ?: return null.also {
-                        if (unknownHeights.add(dimension)) Log.warn("Not keeping downloaded and shared areas of {} in JourneyMap's chunk cache: its build heights are not known until you visit it", dimension)
-                    }
-                return Target(dimension, JourneyMapEdits.serverFolder(), folder, level.registryAccess(), min, max)
+            /** For the cache at [place]; null, after saying so once in the log, if its build heights are not known. */
+            fun of(place: Place): Target? {
+                val (min, max) = place.heights ?: heights(place.registries, place.folder, place.dimension) ?: return null.also {
+                    if (unknownHeights.add(place.dimension)) Log.warn("Not keeping downloaded and shared areas of {} in JourneyMap's chunk cache: its build heights are not known until you visit it", place.dimension)
+                }
+                return Target(place, min, max)
             }
 
             private val unknownHeights = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -404,89 +501,40 @@ internal object JourneyMapCacheWrites {
         fun kinds(rx: Int, rz: Int): Array<Kind> {
             // Only the light is needed, for the mark: the blocks are left undecoded.
             val read = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(folder, rx, rz), registries, withLight = true)
-            val kinds = Array(32 * 32) { kindOf(read[it]) }
-            if (open) for (i in kinds.indices) {
-                val snapshot = JMChunkCache.INSTANCE.getMemOnly(ChunkPos(rx * 32 + (i and 31), rz * 32 + (i shr 5))) ?: continue
-                kinds[i] = kindOf(snapshot)
+            val kinds = Array(CHUNKS) { kindOf(read[it]) }
+            whileOpen(folder) {
+                for (i in kinds.indices) JMChunkCache.INSTANCE.getMemOnly(ChunkPos(rx * 32 + (i and 31), rz * 32 + (i shr 5)))?.let { kinds[i] = kindOf(it) }
             }
             return kinds
         }
 
-        /** False if JourneyMap now holds a chunk of its own at ([cx], [cz]) in memory. */
-        fun stillFree(cx: Int, cz: Int): Boolean {
-            if (!open) return true
-            val held = JMChunkCache.INSTANCE.getMemOnly(ChunkPos(cx, cz)) ?: return true
-            return kindOf(held) != Kind.REAL
+        /** The chunks [only] of region ([rx], [rz]) as they are in the cache now. */
+        fun read(rx: Int, rz: Int, only: BitSet): Array<JourneyMapChunkCache.Chunk?> {
+            if (only.isEmpty) return arrayOfNulls(CHUNKS)
+            flush()
+            return readFrom(folder, rx, rz, only)
         }
 
-        /**
-         * Chunk ([cx], [cz]) holding the columns of [chunk] that [keep] allows, marked [mark]; null
-         * if none are, unless [evenIfEmpty].
-         */
-        fun build(cx: Int, cz: Int, chunk: SharedTerrain.SharedChunk, keep: (Int) -> Boolean, mark: IntArray, evenIfEmpty: Boolean = false): JMChunkSnapshot? {
+        /** As [read], from files of its kind in [from]. */
+        fun readFrom(from: Path, rx: Int, rz: Int, only: BitSet? = null): Array<JourneyMapChunkCache.Chunk?> =
+            JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(from, rx, rz), registries, withBlocks = true, only = only)
+
+        /** Chunk [index] of region ([rx], [rz]) with the columns of [added] that [keep] allows over [base]'s ([CacheChunkBuilder.build]), marked [mark]. */
+        fun build(
+            rx: Int, rz: Int, index: Int, base: JourneyMapChunkCache.Chunk?, added: SharedTerrain.SharedChunk?, keep: (Int) -> Boolean, mark: IntArray,
+        ): JMChunkSnapshot? {
             val make = construct ?: return null
-            val count = (maxBuild - minBuild) shr 4
-            val minSection = minBuild shr 4
-            val biomeLayers = Array(count) { factory.createForBiomes() }
-            val sections = Array(count) { LevelChunkSection(factory.createForBlockStates(), biomeLayers[it]) }
-            val light = arrayOfNulls<DataLayer>(count)
-            val surface = IntArray(256) { minBuild }
-            val cellBiome = arrayOfNulls<Holder<Biome>>(16)
-            var any = false
-            fun set(x: Int, y: Int, z: Int, state: BlockState) {
-                if (y < minBuild || y >= maxBuild) return
-                sections[(y shr 4) - minSection].setBlockState(x, y and 15, z, state, false)
-            }
-            val under = GroundUnder.heights(Array(256) { i -> topOf(chunk.state[i]) }, chunk.height)
-            for (x in 0 until 16) for (z in 0 until 16) {
-                val i = x * 16 + z
-                val state = chunk.state[i] ?: continue
-                if (!keep(i)) continue
-                any = true
-                val ground = chunk.height[i].toInt()
-                set(x, ground, z, state)
-                if (under[i] != GroundUnder.NONE) set(x, under[i], z, Blocks.DIRT.defaultBlockState())
-                // Over the ground, as deep as the file has it: water from the bottom, and any other
-                // layer (ice, glass, leaves) a block each at the top.
-                val overlays = chunk.overlays[i].orEmpty()
-                var top = maxOf(ground, chunk.top[i].toInt())
-                if (top == ground && overlays.isNotEmpty()) top = ground + overlays.sumOf { if (isWaterBlock(it.state)) it.opacity.coerceAtLeast(1) else 1 }
-                val solid = overlays.filterNot { isWaterBlock(it.state) }
-                val water = overlays.firstOrNull { isWaterBlock(it.state) }
-                var y = ground + 1
-                val waterTop = top - solid.size
-                if (water != null) while (y <= waterTop) set(x, y++, z, water.state)
-                for (layer in solid) set(x, y++, z, layer.state)
-                val highest = maxOf(ground, y - 1)
-                surface[x + z * 16] = (highest + 1).coerceIn(minBuild, maxBuild)
-                val lit = chunk.light[i].toInt() and 15
-                if (lit > 0 && highest + 1 < maxBuild) {
-                    val above = highest + 1
-                    (light[(above shr 4) - minSection] ?: DataLayer().also { light[(above shr 4) - minSection] = it }).set(x, above and 15, z, lit)
-                }
-                val cell = (x shr 2) * 4 + (z shr 2)
-                if (cellBiome[cell] == null) cellBiome[cell] = chunk.biome[i]?.let(::holder)
-            }
-            if (!any && !evenIfEmpty) return null
-            // Each 4 × 4 cell of columns gets the biome of the first column of it known, at every height.
-            for (cell in 0 until 16) {
-                val biome = cellBiome[cell] ?: continue
-                //? if >=26.4 {
-                /*// 26.4 keeps a biome per block: the cell's 4 × 4 columns, every height of each section.
-                val bx = (cell shr 2) * 4
-                val bz = (cell and 3) * 4
-                for (layer in biomeLayers) layer.fillUnchecked(bx, 0, bz, bx + 3, 15, bz + 3, biome)
-                *///?} else {
-                for (layer in biomeLayers) for (by in 0 until 4) layer.set(cell shr 2, by, cell and 3, biome)
-                //?}
-            }
-            val bottom = light[0] ?: DataLayer().also { light[0] = it }
+            val built = builder.build(base, added, keep, evenIfEmpty = mark === WITHDRAWN) ?: return null
+            val bottom = built.light[0] ?: DataLayer().also { built.light[0] = it }
             for (m in MARK_AT.indices) bottom.set(MARK_AT[m][0], 0, MARK_AT[m][1], mark[m])
             val heights = EnumMap<Heightmap.Types, IntArray>(Heightmap.Types::class.java)
-            heights[Heightmap.Types.WORLD_SURFACE] = surface
-            heights[Heightmap.Types.MOTION_BLOCKING] = surface.copyOf()
-            return make.newInstance(ChunkPos(cx, cz), sections, minSection, minBuild, maxBuild, heights, light)
+            heights[Heightmap.Types.WORLD_SURFACE] = built.surface
+            heights[Heightmap.Types.MOTION_BLOCKING] = built.surface.copyOf()
+            return make.newInstance(ChunkPos(rx * 32 + (index and 31), rz * 32 + (index shr 5)), built.sections, minBuild shr 4, minBuild, maxBuild, heights, built.light)
         }
+
+        /** [chunk], one of this mod's, just as it is. */
+        fun copy(rx: Int, rz: Int, index: Int, chunk: JourneyMapChunkCache.Chunk): JMChunkSnapshot? = build(rx, rz, index, chunk, null, { false }, ADDED)
 
         /** Whether JourneyMap's topo map takes [state] for ground, or looks past it to what is under it. */
         private fun topOf(state: BlockState?): GroundUnder.Top = if (state == null) GroundUnder.Top.NONE else tops.getOrPut(state) {
@@ -500,25 +548,66 @@ internal object JourneyMapCacheWrites {
 
         private val tops = HashMap<BlockState, GroundUnder.Top>()
 
-        /** The chunks of region ([rx], [rz]) as columns, from the cache as it is now, or from a store of its kind in [from]. */
-        fun columns(rx: Int, rz: Int, from: Path? = null): SharedTerrain.Region {
-            if (from == null) flush()
-            val region = SharedTerrain.Region(rx, rz)
-            JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(from ?: folder, rx, rz), registries, withBlocks = true)
-                .forEachIndexed { i, chunk -> region.chunks[i] = chunk?.let(JourneyMapTerrainSave::columns) }
-            return region
-        }
-
         fun write(into: JMChunkStorage, snapshot: JMChunkSnapshot) = into.write(snapshot, registries)
 
-        fun put(snapshot: JMChunkSnapshot) {
-            if (open) {
-                // JourneyMap opened it since this began: this mod's own store lets go first.
-                letGo()
-                settle(MOST_WAITING)
-                JMChunkCache.INSTANCE.put(snapshot, registries)
-            } else {
-                (store ?: JMChunkStorage(folder).also { store = it }).write(snapshot, registries)
+        /**
+         * Writes [snapshot], unless JourneyMap has a chunk of its own there by now. Who has the folder is
+         * looked at for each: a trip through a portal, or to another world, changes it, and its files
+         * must never have two writers. False if it was not written.
+         */
+        fun putIfFree(snapshot: JMChunkSnapshot): Boolean {
+            // Before the look at what is there: this can take a while.
+            settle(MOST_WAITING)
+            if (given.isNotEmpty() && opened()?.first !== givenTo) resendDropped()
+            while (true) {
+                val put = whileOpen(folder) { storage ->
+                    letGo()
+                    val pos = snapshot.chunkPos
+                    if (JMChunkCache.INSTANCE.getMemOnly(pos)?.let(::kindOf) == Kind.REAL) return false
+                    JMChunkCache.INSTANCE.put(snapshot, registries)
+                    givenTo = storage
+                    given[pos.pack()] = snapshot
+                }
+                if (put != null) return true
+                if (!awaitOpening()) {
+                    write(store ?: JMChunkStorage(folder).also { store = it }, snapshot)
+                    return true
+                }
+            }
+        }
+
+        /** Waits while JourneyMap is about to open the folder, this mod's own store let go of: true once it has, false if it is not going to. */
+        private fun awaitOpening(): Boolean {
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(OPEN_WAIT_S)
+            while (true) {
+                when (holderOf(folder, opened()?.second, hereFolder())) {
+                    Holder.JOURNEYMAP -> {
+                        neverOpened = null
+                        return true
+                    }
+                    Holder.NOBODY -> return false
+                    Holder.OPENING -> {
+                        letGo()
+                        if (neverOpened == folder) throw NotOpened()
+                        if (System.nanoTime() > until) {
+                            neverOpened = folder
+                            throw NotOpened()
+                        }
+                        Thread.sleep(20)
+                    }
+                }
+            }
+        }
+
+        /** What JourneyMap was given and closed its storage before writing, into the files by whoever has them now. */
+        private fun resendDropped() {
+            if (given.isEmpty()) return
+            val dropped = given.values.toList()
+            given.clear()
+            givenTo = null
+            dropped.groupBy { it.chunkPos.let { at -> (at.x shr 5) to (at.z shr 5) } }.forEach { (region, chunks) ->
+                val kinds = kinds(region.first, region.second)
+                for (chunk in chunks) if (kinds[(chunk.chunkPos.z and 31) * 32 + (chunk.chunkPos.x and 31)] != Kind.REAL) putIfFree(chunk)
             }
         }
 
@@ -529,9 +618,15 @@ internal object JourneyMapCacheWrites {
 
         /** What was put is in the files. */
         fun flush() {
-            if (open) {
+            if (given.isNotEmpty()) {
                 settle(0)
-                JMChunkCache.INSTANCE.flush()
+                val written = whileOpen(folder) { storage -> (storage === givenTo).also { if (it) JMChunkCache.INSTANCE.flush() } } == true
+                if (written) given.clear()
+                else {
+                    resendDropped()
+                    settle(0)
+                    whileOpen(folder) { JMChunkCache.INSTANCE.flush() }
+                }
             }
             store?.flush()
         }
@@ -541,15 +636,13 @@ internal object JourneyMapCacheWrites {
             store = null
             held.use { it.flush() }
         }
-
-        private fun holder(key: ResourceKey<Biome>): Holder<Biome>? = holders.getOrPut(key) { biomes.get(key).orElse(null) }
     }
 
     /** Each chunk of region ([rx], [rz]) of [dimension] by kind, `z * 32 + x`; null if this is not working or its cache is not known. Off the client thread. */
     fun kindsIn(dimension: String, rx: Int, rz: Int): Array<Kind>? {
         if (!working) return null
         // Only read: nothing to close.
-        return Target.of(dimension)?.kinds(rx, rz)
+        return placeOf(dimension)?.let(Target::of)?.kinds(rx, rz)
     }
 
     /** The ledger of a job whose backups go in [backups], listing the chunks it put in the cache. */
@@ -565,6 +658,14 @@ internal object JourneyMapCacheWrites {
 
     private const val SETTLE_WAIT_S = 15L
 
-    /** The folder beside a job's copies with the chunks it took out of the cache, in files as JourneyMap's own. */
+    /** For JourneyMap to open the cache of a dimension you just came into. */
+    private const val OPEN_WAIT_S = 15L
+
+    /** For a job's own writes to be over before it is undone. */
+    private const val UNDERWAY_WAIT_S = 60L
+
+    private const val CHUNKS = 32 * 32
+
+    /** The folder beside a job's copies with this mod's chunks it wrote over or took out of the cache, in files as JourneyMap's own. */
     private const val KEPT = "journeymap-cache"
 }

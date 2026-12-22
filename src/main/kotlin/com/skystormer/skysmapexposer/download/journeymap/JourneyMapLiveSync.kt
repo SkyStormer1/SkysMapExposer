@@ -25,6 +25,8 @@ import java.util.BitSet
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -257,6 +259,8 @@ internal object JourneyMapLiveSync {
         val copies = patch.session?.let { Backups.LiveCopies.folder(it, Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server())) }
             // Listed for an undo only beside a copy of the region, as an undo puts back only those.
             ?.takeIf { Backups.hasFirstCopy(it, JourneyMapFiles.regionFile(folder, patch.regionX, patch.regionZ).fileName.toString()) }
+        // Where it goes, as it is now: you may have left the world by the time it is written.
+        val place = JourneyMapCacheWrites.placeOf(patch.dimension) ?: return
         val registries = level.registryAccess()
         writing.incrementAndGet()
         writer.execute {
@@ -264,12 +268,21 @@ internal object JourneyMapLiveSync {
                 val key = registries to patch.dimension
                 val guesser = guesser?.takeIf { it.first == key }?.second
                     ?: BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour).also { guesser = key to it }
-                JourneyMapCacheWrites.add(patch.dimension, JourneyMapEdits.downloadColumns(patch.picture, null, guesser, chunks), copies) { _, _ -> true }
+                JourneyMapCacheWrites.add(place, JourneyMapEdits.downloadColumns(patch.picture, null, guesser, chunks), copies) { _, _ -> true }
             } catch (e: Exception) {
                 Log.warn("Worldmap live sync: could not keep region {}, {} in JourneyMap's chunk cache: {}", patch.regionX, patch.regionZ, e.toString())
             } finally {
                 writing.decrementAndGet()
             }
+        }
+    }
+
+    /** Waits, up to [seconds], for the writes handed to [writer] so far. Off the client thread. */
+    fun awaitWrites(seconds: Long) {
+        try {
+            writer.submit {}.get(seconds, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            Log.warn("Worldmap live sync: still writing after {} s", seconds)
         }
     }
 

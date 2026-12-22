@@ -96,6 +96,13 @@ internal object JourneyMapEdits {
         var crashed = false
         /** Downloaded and shared columns into JourneyMap's chunk cache, or, for a clear, back out of it. */
         var cache: JourneyMapCacheWrites.Batch? = null
+        /** Everything is written but what [cache] still has: the job is not over, nor can it be undone, until that is ([finish]). */
+        var closing = false
+        /** Set once [cache] is done, off the game thread. */
+        @Volatile var cacheOver = false
+        /** What [cache] had left when last looked at, and since when ([closed]). */
+        var cacheLeft = 0
+        var cacheSince = 0L
         /** Edits for regions JourneyMap held when their turn came, by region, and since when. */
         val waiting = LinkedHashMap<Pair<Int, Int>, Pair<Edit, Long>>()
         var retriedAt = 0L
@@ -495,7 +502,9 @@ internal object JourneyMapEdits {
             Log.warn("{}: could not make the folder for its copies: {}", started.title, e.toString())
             return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
         } ?: return null to Ui.text("skysmapexposer.common.no_copies_folder")
-        if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, started.backups)
+        if (keepInCache && JourneyMapCacheWrites.working) {
+            started.cache = JourneyMapCacheWrites.placeOf(dimension)?.let { JourneyMapCacheWrites.Batch(it, started.backups) }
+        }
         job = started.also { RegionJob.last = it }
         return started to null
     }
@@ -527,6 +536,10 @@ internal object JourneyMapEdits {
      */
     fun tick() {
         val running = job ?: return
+        if (running.closing) {
+            if (closed(running)) end(running)
+            return
+        }
         if (running.crashed) return drain(running)
         TickGuard.run(running.title, { why ->
             running.crashed = true
@@ -740,18 +753,51 @@ internal object JourneyMapEdits {
         }
     }
 
-    /** The end, once nothing is left to write: the job's end line ([RegionJob.end]), unless it ended before writing. */
+    /**
+     * Nothing is left to write into the map: the job ends ([end]) once the chunk cache has what it was
+     * handed too, whether or not that went well. Undone before then, what was still on its way there
+     * would go in after the undo.
+     */
     private fun finish(job: Job) {
-        this.job = null
         job.writer.shutdown()
         // A copy with no regions in it would only be in the way of the next restore: gone once the cache is done with it.
         val dropIfEmpty = { if (!Backups.hasCopies(job.backups)) runCatching { job.backups.toFile().deleteRecursively() } }
         val cache = job.cache
-        if (cache == null) dropIfEmpty()
-        else cache.close { chunks ->
-            if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks)
+        if (cache == null) {
             dropIfEmpty()
+            return end(job)
         }
+        job.closing = true
+        job.cacheSince = System.currentTimeMillis()
+        job.waitingFor = Ui.text("skysmapexposer.edit.filling_other_maps", job.title)
+        cache.close { chunks ->
+            try {
+                if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks)
+                dropIfEmpty()
+            } finally {
+                job.cacheOver = true
+            }
+        }
+    }
+
+    /** Whether the chunk cache is done with [job]; or it has got no further in [CACHE_STUCK_MS], for the map never to stay busy for good. */
+    private fun closed(job: Job): Boolean {
+        if (job.cacheOver) return true
+        val left = job.cache?.pending ?: 0
+        val now = System.currentTimeMillis()
+        if (left != job.cacheLeft) {
+            job.cacheLeft = left
+            job.cacheSince = now
+        }
+        if (now - job.cacheSince < CACHE_STUCK_MS) return false
+        Log.warn("{}: JourneyMap's chunk cache is taking too long; not waited for any more", job.title)
+        return true
+    }
+
+    /** The job's end line ([RegionJob.end]), unless it ended before writing. */
+    private fun end(job: Job) {
+        this.job = null
+        job.waitingFor = null
         job.end()
     }
 
@@ -770,4 +816,6 @@ internal object JourneyMapEdits {
     private val KEPT_OPEN get() = Ui.text("skysmapexposer.edit.kept_open")
     private val WRITTEN_KEPT_OPEN get() = Ui.text("skysmapexposer.edit.written_kept_open")
     private const val MAX_CACHE_BEHIND = 3
+    /** One region into the chunk cache takes seconds at the most, or as long as JourneyMap is waited for there. */
+    private const val CACHE_STUCK_MS = 120_000L
 }

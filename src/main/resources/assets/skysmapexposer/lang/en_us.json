@@ -795,6 +795,7 @@
   "skysmapexposer.edit.journeymap_has_no_map": "JourneyMap has no map folder for this world yet",
   "skysmapexposer.edit.restore_still_putting_regions": "A restore is still putting regions back; try again in a moment",
   "skysmapexposer.edit.copy_map_being_made": "A copy of the map is being made; try again in a moment",
+  "skysmapexposer.edit.filling_other_maps": "%s: filling in JourneyMap's other maps…",
   "skysmapexposer.edit.waiting_for_journeymap_let.one": "%2$s: waiting for JourneyMap to let go of a region…",
   "skysmapexposer.edit.waiting_for_journeymap_let.other": "%2$s: waiting for JourneyMap to let go of %1$s regions…",
   "skysmapexposer.edit.couldnt_make_copies_folder": "Nothing changed: could not make the folder for its copies (%s)",

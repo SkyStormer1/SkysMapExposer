@@ -105,12 +105,13 @@ object JourneyMapBackups {
             // The chunks the edit put in JourneyMap's chunk cache taken back too, and those it took out put
             // back, off the client thread: after a restore that stopped part way, only those of the regions it put back.
             val only = if (restored.failed != null) restored.regions.toSet() else null
-            if (JourneyMapCacheWrites.concerns(preview.batch)) {
+            val place = JourneyMapCacheWrites.placeOf(dimension)
+            if (place != null && JourneyMapCacheWrites.concerns(preview.batch)) {
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
                 background("SkysMapExposer JourneyMap cache restore") {
                     try {
-                        val (taken, put) = JourneyMapCacheWrites.restored(dimension, preview.batch, preview.batch.resolveSibling(restored.before), only)
+                        val (taken, put) = JourneyMapCacheWrites.restored(place, preview.batch, preview.batch.resolveSibling(restored.before), only)
                         if (taken > 0 || put > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache and put {} back in", taken, put)
                     } finally {
                         Backups.withdrawing = false
