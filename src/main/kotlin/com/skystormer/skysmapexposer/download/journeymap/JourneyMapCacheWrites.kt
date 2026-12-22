@@ -101,14 +101,22 @@ internal object JourneyMapCacheWrites {
         }
     }
 
+    /** JourneyMap was too slow to write once ([settle]): not waited for again until it has caught up, or each chunk would wait as long. */
+    @Volatile private var behind = false
+
     /** Waits until at most [left] chunks wait to be written by JourneyMap; with none, until the last is in its file. */
     private fun settle(left: Int) {
         val (waiting, writing) = queue ?: return
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETTLE_WAIT_S)
         while (waiting.size > left || (left == 0 && writing.get())) {
-            if (System.nanoTime() > until) return Log.warn("JourneyMap is still writing its chunk cache after {} s; going ahead", SETTLE_WAIT_S)
+            if (behind) return
+            if (System.nanoTime() > until) {
+                behind = true
+                return Log.warn("JourneyMap is still writing its chunk cache after {} s; going ahead", SETTLE_WAIT_S)
+            }
             Thread.sleep(2)
         }
+        behind = false
     }
 
     private fun stop(why: String, e: Throwable) {

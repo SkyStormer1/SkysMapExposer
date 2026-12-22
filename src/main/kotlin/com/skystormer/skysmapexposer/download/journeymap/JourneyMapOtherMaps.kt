@@ -33,6 +33,7 @@ import journeymap.common.chunk.JMChunkStorage
 import net.minecraft.client.Minecraft
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
+import net.minecraft.world.level.levelgen.Heightmap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.BitSet
@@ -321,6 +322,7 @@ internal object JourneyMapOtherMaps {
                                     else -> renderers.get().biome.render(it, md, null)
                                 }
                                 if (ok) {
+                                    snapshots[i]?.let { chunk -> blankEmpty(it, chunk) }
                                     set.setChunkImage(md, type, it)
                                     drawn[i] = DrawnMaps.drawn(drawn[i], bit)
                                     anyDrawn = anyDrawn or bit
@@ -382,6 +384,16 @@ internal object JourneyMapOtherMaps {
 
     private fun wipe(image: com.mojang.blaze3d.platform.NativeImage) {
         for (z in 0 until image.height) for (x in 0 until image.width) image.setPixel(x, z, 0)
+    }
+
+    /**
+     * Takes out of [image] the columns [chunk] holds nothing in, as at the edge of BlueMap's land:
+     * JourneyMap draws them as plains at the bottom of the world.
+     */
+    private fun blankEmpty(image: com.mojang.blaze3d.platform.NativeImage, chunk: JMChunkSnapshot) {
+        for (z in 0 until minOf(16, image.height)) for (x in 0 until minOf(16, image.width)) {
+            if (chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) <= chunk.minBuildHeight) image.setPixel(x, z, 0)
+        }
     }
 
     private fun empty(image: com.mojang.blaze3d.platform.NativeImage): Boolean {

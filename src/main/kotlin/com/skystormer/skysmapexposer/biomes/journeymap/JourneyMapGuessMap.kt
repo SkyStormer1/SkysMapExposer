@@ -45,9 +45,9 @@ internal object JourneyMapGuessMap {
 
     private data class Region(val dimension: String, val x: Int, val z: Int)
 
-    /** The [cells] (4 blocks each, z by x) JourneyMap's biome map has something in, of one region, from its picture of [stamp] as read at [at]. */
-    private class Drawn(val cells: BitSet, val stamp: Long, val at: Long) {
-        val full = cells.cardinality() == CELLS * CELLS
+    /** The [blocks] (z by x) JourneyMap's biome map has something in, of one region, from its picture of [stamp] as read at [at]. */
+    private class Drawn(val blocks: BitSet, val stamp: Long, val at: Long) {
+        val full = blocks.cardinality() == REGION * REGION
     }
 
     private val drawn = HashMap<Region, Drawn>()
@@ -159,8 +159,8 @@ internal object JourneyMapGuessMap {
                 stamp = stamp * PRIME + 7
             } else {
                 any = true
-                covered[packXZ(x, z)] = has.cells
-                stamp = stamp * PRIME + System.identityHashCode(has.cells)
+                covered[packXZ(x, z)] = has.blocks
+                stamp = stamp * PRIME + System.identityHashCode(has.blocks)
             }
         }
         val old = pictures[square, ui]
@@ -176,10 +176,10 @@ internal object JourneyMapGuessMap {
         }
     }
 
-    /** Whether block ([x], [z]) is in a region of [covered] (what JourneyMap's map has, by region), in a cell it has nothing in. */
+    /** Whether block ([x], [z]) is in a region of [covered] (what JourneyMap's map has, by region), where it has nothing. */
     fun isGap(covered: Map<Long, BitSet>, x: Int, z: Int): Boolean {
-        val cells = covered[packXZ(BiomeGrids.regionOf(x), BiomeGrids.regionOf(z))] ?: return false
-        return !cells[(Math.floorMod(z, REGION) shr 2) * CELLS + (Math.floorMod(x, REGION) shr 2)]
+        val blocks = covered[packXZ(BiomeGrids.regionOf(x), BiomeGrids.regionOf(z))] ?: return false
+        return !blocks[Math.floorMod(z, REGION) * REGION + Math.floorMod(x, REGION)]
     }
 
     /** What JourneyMap's biome map has in [region]; null until that is known. */
@@ -193,13 +193,13 @@ internal object JourneyMapGuessMap {
             if (known != null && known.stamp == stamp && map.now - known.at < HELD_MS) return known
             val width = image.width
             val height = image.height
-            return keep(region, known, stamp, map.now, cellsOf { x, z -> image.getPixel(x * width / REGION, z * height / REGION) })
+            return keep(region, known, stamp, map.now, blocksOf { x, z -> image.getPixel(x * width / REGION, z * height / REGION) })
         }
         if (!ages.isKnown(map.folder)) return known
         val minute = ages.minuteOf(map.folder, region.x, region.z)
         if (minute == 0) {
             // No file, or one written since they were listed: what was last seen in memory holds until the next listing.
-            if (known != null && !known.cells.isEmpty && map.now - known.at < LISTED_MS) return known
+            if (known != null && !known.blocks.isEmpty && map.now - known.at < LISTED_MS) return known
             return if (known?.stamp == 0L) known else keep(region, known, 0L, map.now, NOTHING)
         }
         // A file written this very minute may be written again within it: read again a little later.
@@ -210,26 +210,38 @@ internal object JourneyMapGuessMap {
             reader.execute {
                 val pixels = JourneyMapFiles.read(JourneyMapFiles.regionFile(map.folder, region.x, region.z))
                 // One that does not read is left alone: nothing is drawn over it.
-                val cells = if (pixels == null) EVERYTHING else cellsOf { x, z -> pixels[z * REGION + x] }
+                val blocks = if (pixels == null) EVERYTHING else blocksOf { x, z -> pixels[z * REGION + x] }
                 Minecraft.getInstance().execute {
                     if (generation != this.generation) return@execute
                     reading.remove(region)
-                    keep(region, drawn[region], stamp, System.currentTimeMillis(), cells)
+                    keep(region, drawn[region], stamp, System.currentTimeMillis(), blocks)
                 }
             }
         }
         return known
     }
 
-    /** The same cells as before are kept as the same set, so a square's stamp stands. */
-    private fun keep(region: Region, known: Drawn?, stamp: Long, at: Long, cells: BitSet): Drawn =
-        Drawn(if (known?.cells == cells) known.cells else if (cells.isEmpty) NOTHING else cells, stamp, at).also { drawn[region] = it }
+    /** The same blocks as before are kept as the same set, so a square's stamp stands. */
+    private fun keep(region: Region, known: Drawn?, stamp: Long, at: Long, blocks: BitSet): Drawn =
+        Drawn(if (known?.blocks == blocks) known.blocks else if (blocks.isEmpty) NOTHING else blocks, stamp, at).also { drawn[region] = it }
 
-    /** The cells of a region with something in the middle, by the pixel [at] a block (x, z) of it. */
-    fun cellsOf(at: (Int, Int) -> Int): BitSet {
-        val cells = BitSet(CELLS * CELLS)
-        for (z in 0 until CELLS) for (x in 0 until CELLS) if (at(x * 4 + 2, z * 4 + 2) ushr 24 != 0) cells.set(z * CELLS + x)
-        return cells
+    /**
+     * The blocks of a region with something, by the pixel [at] a block (x, z) of it. Exact, as BlueMap's
+     * land can end partway through a chunk, but looked at in cells of 4 blocks: one with something in
+     * every corner is taken as full, in none as empty, and only the others are gone through.
+     */
+    fun blocksOf(at: (Int, Int) -> Int): BitSet {
+        val blocks = BitSet(REGION * REGION)
+        fun has(x: Int, z: Int) = at(x, z) ushr 24 != 0
+        for (z in 0 until REGION step 4) for (x in 0 until REGION step 4) {
+            val corners = (0..3).count { has(x + (it and 1) * 3, z + (it shr 1) * 3) }
+            if (corners == 0) continue
+            for (row in z until z + 4) {
+                if (corners == 4) blocks.set(row * REGION + x, row * REGION + x + 4)
+                else for (column in x until x + 4) if (has(column, row)) blocks.set(row * REGION + column)
+            }
+        }
+        return blocks
     }
 
     /** [ui]'s guesses on [dimension]'s biome map, for [com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap] to draw. */
@@ -246,13 +258,12 @@ internal object JourneyMapGuessMap {
         ages = RegionAges(reader, JourneyMapFiles.REGION_NAMES)
     }
 
-    private const val CELLS = BiomeGrids.CELLS
     private const val OPAQUE = 0xFF shl 24
     private const val PRIME = 1_000_003L
 
     /** Shared, never changed. */
     private val NOTHING = BitSet(0)
-    private val EVERYTHING = BitSet(CELLS * CELLS).apply { set(0, CELLS * CELLS) }
+    private val EVERYTHING = BitSet(REGION * REGION).apply { set(0, REGION * REGION) }
 
     private const val LOOK_MS = 500L
     private const val HELD_MS = 2_000L

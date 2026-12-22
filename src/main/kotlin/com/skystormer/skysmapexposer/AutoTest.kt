@@ -395,13 +395,13 @@ object AutoTest {
                 }
                 // `pickbiome minecraft:plains`: the biome picked for the highlight, as the map bar would.
                 "pickbiome" -> BiomeGrids.keyOf(rest)?.let { if (!BiomePicks.isPicked(it)) BiomePicks.toggle(it) }
-                // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it.
+                // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it, and whether the biome your map has there is one.
                 "guessat" -> {
                     val (x, z) = rest.split(' ').map { it.toInt() }
                     val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     val session = Session.current ?: return
                     val guess = session.server.mapFor(dimension)?.let { OverlayBiomes.biomeAt(OverlayBiomes.folder(session, it), x, z) }
-                    Log.info("AutoTest: guess at {} {}: {}", x, z, guess?.identifier())
+                    Log.info("AutoTest: guess at {} {}: {}; the map's own a guess: {}", x, z, guess?.identifier(), com.skystormer.skysmapexposer.biomes.DownloadedGuesses.isGuess(dimension, x, z))
                 }
                 "goto" -> {
                     val parts = rest.split(' ')
