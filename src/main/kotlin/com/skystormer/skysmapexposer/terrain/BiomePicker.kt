@@ -2,7 +2,9 @@ package com.skystormer.skysmapexposer.terrain
 
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.Holder
+import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.Registries
+import net.minecraft.resources.ResourceKey
 import net.minecraft.tags.BiomeTags
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.biome.Biome
@@ -45,11 +47,17 @@ class BiomePicker private constructor(
     fun pick(tints: Tints): Holder<Biome>? {
         for (kind in 0..2) {
             if (tints.count(kind) == 0) continue
-            val colour = tints.average(kind)
-            val list = if (kind == 2) waterOnly.ifEmpty { candidates } else candidates
-            return list.minByOrNull { distance(colour, when (kind) { 0 -> it.grass; 1 -> it.foliage; else -> it.water }) }?.biome
+            return pickHolder(kind, tints.average(kind))
         }
         return null
+    }
+
+    /** Nearest biome key for a single tint ([kind]: 0 = grass, 1 = foliage, 2 = water). */
+    fun pickKey(kind: Int, rgb: Int): ResourceKey<Biome>? = pickHolder(kind, rgb)?.unwrapKey()?.orElse(null)
+
+    private fun pickHolder(kind: Int, colour: Int): Holder<Biome>? {
+        val list = if (kind == 2) waterOnly.ifEmpty { candidates } else candidates
+        return list.minByOrNull { distance(colour, when (kind) { 0 -> it.grass; 1 -> it.foliage; else -> it.water }) }?.biome
     }
 
     private fun distance(a: Int, b: Int): Int {
@@ -60,11 +68,14 @@ class BiomePicker private constructor(
     }
 
     companion object {
-        fun build(level: ClientLevel, standing: Holder<Biome>): BiomePicker {
-            val registry = level.registryAccess().lookupOrThrow(Registries.BIOME)
-            val tag = when (level.dimension()) {
-                Level.NETHER -> BiomeTags.IS_NETHER
-                Level.END -> BiomeTags.IS_END
+        fun build(level: ClientLevel, standing: Holder<Biome>): BiomePicker =
+            build(level.registryAccess(), level.dimension().identifier().toString(), standing)
+
+        fun build(registries: RegistryAccess, dimensionId: String, fallback: Holder<Biome>? = null): BiomePicker {
+            val registry = registries.lookupOrThrow(Registries.BIOME)
+            val tag = when (dimensionId) {
+                Level.NETHER.identifier().toString() -> BiomeTags.IS_NETHER
+                Level.END.identifier().toString() -> BiomeTags.IS_END
                 else -> BiomeTags.IS_OVERWORLD
             }
             val all = registry.listElements().toList()
@@ -76,7 +87,7 @@ class BiomePicker private constructor(
             val watery = candidates.filter { c ->
                 c.biome.`is`(BiomeTags.IS_OCEAN) || c.biome.unwrapKey().map { it.identifier().path.contains("swamp") }.orElse(false)
             }
-            return BiomePicker(candidates, watery, standing)
+            return BiomePicker(candidates, watery, fallback ?: candidates.first().biome)
         }
     }
 }

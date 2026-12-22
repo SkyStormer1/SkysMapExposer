@@ -4,8 +4,11 @@ import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
 import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
 import com.skystormer.skysmapexposer.download.xaero.MapClear
+import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.GapFinder
 import com.skystormer.skysmapexposer.overlay.xaero.Overlay
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
@@ -233,6 +236,8 @@ object XaeroAdapter : MapAdapter {
 
     override fun leave() {
         BlueMapDownload.forget()
+        XaeroLiveSync.forget()
+        GapFinder.forget()
         TerrainFiles.forget()
         MapView.forget()
         XaeroMenus.forget()
@@ -246,8 +251,10 @@ object XaeroAdapter : MapAdapter {
         MapView.tick(client)
         XaeroMenus.tick(client)
         BlueMapDownload.tick()
+        XaeroLiveSync.tick()
         MapBackup.tick()
         TerrainFiles.tick()
+        GapFinder.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
@@ -333,6 +340,14 @@ object XaeroAdapter : MapAdapter {
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
 
     override val canDownload: Boolean get() = true
+
+    override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
+
+    override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
+
+    override fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = XaeroLiveSync.enqueue(patch)
+
+    override fun forgetLiveSync() = XaeroLiveSync.forget()
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String =
         BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)

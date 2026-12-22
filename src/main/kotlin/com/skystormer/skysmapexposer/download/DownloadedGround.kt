@@ -1,0 +1,55 @@
+package com.skystormer.skysmapexposer.download
+
+import com.skystormer.skysmapexposer.Clock
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.overlay.VisitLog
+import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+
+/**
+ * Which chunks of your map came whole from BlueMap: written by a download or by live sync, and not
+ * loaded by you since. Live sync may write over these ([WorldMapSyncPolicy]); ground with no record
+ * is yours or came from a friend, and stays as it is.
+ *
+ * Kept apart from the record of guessed biomes ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]),
+ * which cannot answer this: filling Bobby notes its chunks there too, whether or not your map
+ * already has ground of your own in them. But it is all there is of downloads made before this
+ * record was kept, so this one starts from it, once for each dimension: a few chunks Bobby was
+ * filled with before then may be taken for BlueMap's. Kept beside your visits, in the same form
+ * ([Session.downloadedGround]); a chunk comes off once you load it.
+ */
+object DownloadedGround {
+
+    /** Notes that [chunks] (x, z) of [dimension] are now BlueMap's. Any thread. */
+    fun note(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+        val now = Clock.nowMinutes()
+        for ((chunkX, chunkZ) in chunks) session.downloadedGround.record(dimension, chunkX, chunkZ, now)
+    }
+
+    /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there. Any thread. */
+    fun clear(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+        for ((chunkX, chunkZ) in chunks) {
+            session.downloadedGround.forget(dimension, chunkX, chunkZ)
+            session.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
+        }
+    }
+
+    fun isBlueMaps(session: Session, dimension: String, chunkX: Int, chunkZ: Int): Boolean =
+        session.downloadedGround.lastSeen(dimension, chunkX, chunkZ) != 0
+
+    /**
+     * [regions] of [dimension] were put back from a copy made at [copiedAt] (milliseconds; null: not
+     * known): what was written since is gone from them, so what is there may be yours again. Any thread.
+     */
+    fun restored(session: Session, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) =
+        restored(session.downloadedGround, session.worldMapSyncIndex, dimension, regions, copiedAt)
+
+    internal fun restored(ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) {
+        val since = copiedAt?.let(Clock::minutesOf) ?: 0
+        for ((regionX, regionZ) in regions) for (i in 0 until 1024) {
+            val chunkX = regionX * 32 + (i and 31)
+            val chunkZ = regionZ * 32 + (i shr 5)
+            synced.remove(dimension, chunkX, chunkZ)
+            if (ground.lastSeen(dimension, chunkX, chunkZ) >= since) ground.forget(dimension, chunkX, chunkZ)
+        }
+    }
+}

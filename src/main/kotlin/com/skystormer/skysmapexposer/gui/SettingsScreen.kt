@@ -19,6 +19,7 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import me.shedaniel.clothconfig2.api.AbstractConfigListEntry
 import me.shedaniel.clothconfig2.api.ConfigBuilder
 import me.shedaniel.clothconfig2.api.ConfigCategory
@@ -568,6 +569,7 @@ object SettingsScreen {
             tab.addEntry(toggle("skysmapexposer.settings.chat_positions", "skysmapexposer.settings.chat_positions_tip", "chatPositions"))
             tab.addEntry(toggle("skysmapexposer.settings.cave_notice", "skysmapexposer.settings.cave_notice_tip", "caveNotice"))
             tab.addEntry(toggle("skysmapexposer.settings.progress_lines", "skysmapexposer.settings.progress_lines_tip", "progressLines"))
+            tab.addEntry(toggle("skysmapexposer.settings.progress_boss_bar", "skysmapexposer.settings.progress_boss_bar_tip", "progressBossBar"))
             tab.addEntry(toggle("skysmapexposer.settings.update_check", "skysmapexposer.settings.update_check_tip", "updateCheck"))
             val prompt = toggle("skysmapexposer.settings.setup_prompt", "skysmapexposer.settings.setup_prompt_tip", "setupPrompt")
             tab.addEntry(prompt)
@@ -596,7 +598,12 @@ object SettingsScreen {
         private var fillSaid = ""
         private var checkingFill = false
         private val fillSwitches = LinkedHashMap<String, BooleanListEntry>()
-        private lateinit var fillRadius: SelectionListEntry<Int>
+        /** How far to fill, as a place in [fillRadii]: the far end is everything BlueMap has. */
+        private lateinit var fillRadius: IntegerSliderEntry
+        private var fillRadii: Array<Int> = emptyArray()
+
+        private fun chosenRadius(): Int = fillRadii[fillRadius.value]
+        private lateinit var fillSource: SelectionListEntry<Config.TerrainFillSource>
 
         /** The mods switched on here to be filled, whether saved yet or not. */
         private fun chosenFill(): List<String> = fillSwitches.filterValues { it.value }.keys.toList()
@@ -639,11 +646,22 @@ object SettingsScreen {
                 list += switch
             }
             val radii = choices(TerrainFill.RADII, TerrainFill.radius)
-            fillRadius = entries.startSelector(Component.translatable("skysmapexposer.settings.around_you"), radii, TerrainFill.radius)
-                .setDefaultValue(TerrainFill.DEFAULT_RADIUS)
-                .setNameProvider { Component.translatable("skysmapexposer.settings.blocks", it) }
+            fillRadii = radii
+            fillRadius = entries.startIntSlider(Component.translatable("skysmapexposer.settings.around_you"), radii.indexOf(TerrainFill.radius), 0, radii.size - 1)
+                .setDefaultValue(radii.indexOf(TerrainFill.DEFAULT_RADIUS))
+                .setTextGetter {
+                    if (radii[it] == 0) Component.translatable("skysmapexposer.settings.full_bluemap")
+                    else Component.translatable("skysmapexposer.settings.blocks", radii[it])
+                }
                 .setTooltip(*tip("skysmapexposer.settings.how_far_from_where"))
                 .build()
+            fillSource = selector(
+                "skysmapexposer.settings.fill_source",
+                "skysmapexposer.settings.fill_source_tip",
+                "terrainFillSource",
+                Config.TerrainFillSource.entries.toTypedArray(),
+            ) { Component.literal(it.label) }
+            list += fillSource
             list += fillRadius
             list += ButtonsEntry(
                 Component.translatable("skysmapexposer.settings.rebuild_around_you"),
@@ -652,18 +670,31 @@ object SettingsScreen {
                     // Known not to work here (no 3D tiles): greyed out, saying why.
                     tip = {
                         if (TerrainFill.running) null
-                        else TerrainFill.knownProblem() ?: Ui.text(
+                        else TerrainFill.knownProblem(fillSource.value) ?: Ui.text(
                             "skysmapexposer.settings.rebuilds_chunks_around_you",
                             chosenFill().joinToString(Ui.text("skysmapexposer.common.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
                         )
                     },
-                    active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem() == null && !checkingFill) },
+                    active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem(fillSource.value) == null && !checkingFill) },
                 ) {
                     if (TerrainFill.running) TerrainFill.cancel() else askToFill()
                 },
             )
             list += StatusEntry({ TerrainFill.status() ?: fillSaid })
             tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.far_terrain"), list).setExpanded(true).build())
+
+            val liveList = ArrayList<AbstractConfigListEntry<*>>()
+            val voxySyncEntry = toggle("skysmapexposer.settings.voxy_live_sync", "skysmapexposer.settings.voxy_live_sync_tip", "voxyLiveSync")
+            val worldMapSyncEntry = toggle("skysmapexposer.settings.worldmap_live_sync", "skysmapexposer.settings.worldmap_live_sync_tip", "worldMapLiveSync")
+            liveList += voxySyncEntry
+            liveList += worldMapSyncEntry
+            liveList += toggle("skysmapexposer.settings.live_sync_prefer_bluemap", "skysmapexposer.settings.live_sync_prefer_bluemap_tip", "liveSyncPreferBlueMap", worldMapSyncEntry)
+            liveList += choice("skysmapexposer.settings.live_sync_radius", "skysmapexposer.settings.live_sync_radius_tip", "voxySyncRadius", Config.VOXY_SYNC_RADII) {
+                if (it == 0) Ui.text("skysmapexposer.settings.full_bluemap") else Ui.text("skysmapexposer.settings.blocks", it)
+            }
+            liveList += StatusEntry({ VoxyLiveSync.status() ?: "" })
+            liveList += StatusEntry({ VoxyLiveSync.worldMapStatus() ?: "" })
+            tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.live_sync_group"), liveList).setExpanded(true).build())
         }
 
         /** The far-terrain mods switched on or off here, put into effect. */
@@ -677,7 +708,7 @@ object SettingsScreen {
          */
         private fun askToFill() {
             applyFillSwitches()
-            TerrainFill.radius = fillRadius.value
+            TerrainFill.radius = chosenRadius()
             // Nothing to fill here: say so, rather than estimate and ask about a fill that cannot start.
             TerrainFill.cannotStart()?.let {
                 fillSaid = it
@@ -685,7 +716,8 @@ object SettingsScreen {
             }
             checkingFill = true
             fillSaid = Ui.text("skysmapexposer.settings.checking_bluemaps_3d_tiles")
-            TerrainFill.check { problem, estimate ->
+            val source = fillSource.value
+            TerrainFill.check(source) { problem, estimate ->
                 checkingFill = false
                 if (problem != null || estimate == null) {
                     fillSaid = problem ?: ""
@@ -695,7 +727,7 @@ object SettingsScreen {
                 minecraft.gui.setScreen(
                     ConfirmScreen(
                         { start ->
-                            fillSaid = if (start) TerrainFill.start().also { Log.info("Terrain fill: {}", it) } else Ui.text("skysmapexposer.settings.not_started_nothing_was")
+                            fillSaid = if (start) TerrainFill.start(source).also { Log.info("Terrain fill: {}", it) } else Ui.text("skysmapexposer.settings.not_started_nothing_was")
                             minecraft.gui.setScreen(screen)
                         },
                         Component.translatable("skysmapexposer.settings.fill_from_bluemap_ask"),
@@ -714,7 +746,7 @@ object SettingsScreen {
             if (Config.seaFloorHires && !edits.get<Boolean>("seaFloorHires")) Session.current?.seaFloor?.clear()
             edits.apply()
             applyFillSwitches()
-            if (!TerrainFill.running) TerrainFill.radius = fillRadius.value
+            if (!TerrainFill.running) TerrainFill.radius = chosenRadius()
             Config.servers = rows.mapNotNull { it.toServer() }
             // A failed save would otherwise be lost at the next restart without a word.
             if (!Config.trySave()) Ui.tell(Ui.text("skysmapexposer.chat.settings_save_failed"))

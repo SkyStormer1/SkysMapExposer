@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
@@ -146,6 +147,18 @@ interface MapAdapter {
 
     /** Whether BlueMap can be downloaded into this map ([download]). */
     val canDownload: Boolean get() = false
+
+    /** Whether live BlueMap surface sync can write into this map ([enqueueLiveSync]). */
+    val canLiveSync: Boolean get() = false
+
+    /** Whether this map's live sync patch queue is full and the worker should wait. */
+    fun liveSyncQueueFull(): Boolean = false
+
+    /** Queues one region patch from [com.skystormer.skysmapexposer.terrain.VoxyLiveSync]. */
+    fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = false
+
+    /** Clears pending live sync patches (session end / live sync disabled). */
+    fun forgetLiveSync() {}
 
     /**
      * Downloads BlueMap into this map, the chunks of [area] or everywhere BlueMap has the map, all of

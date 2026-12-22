@@ -82,7 +82,7 @@ dependencies {
     if ("bobby" in testMods) modLocalRuntime("maven.modrinth:bobby:${property("bobby_version")}")
     if ("dh" in testMods) modLocalRuntime("maven.modrinth:distanthorizons:${property("distanthorizons_version")}")
     if ("voxy" in testMods) {
-        modLocalRuntime("maven.modrinth:voxy:${property("voxy_version")}")
+        if (localVoxy.exists()) modLocalRuntime(files(localVoxy)) else modLocalRuntime("maven.modrinth:voxy:${property("voxy_version")}")
         modLocalRuntime("maven.modrinth:sodium:${property("sodium_version")}")
     }
     if ("litematica" in testMods) {

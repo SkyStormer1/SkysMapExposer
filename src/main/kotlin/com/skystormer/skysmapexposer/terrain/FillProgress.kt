@@ -27,9 +27,9 @@ class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
     private var earlyAsked = 0
     private var earlyFailed = 0
 
-    /** One batch's tiles: [asked] were tried, and these [failed] (one reason each). */
-    fun batch(asked: Int, failed: List<String>) {
-        unreadable += failed.size
+    /** One batch's tiles: [asked] were tried, and these [failed] (one reason each), counted as unreadable unless they get another try ([again]). */
+    fun batch(asked: Int, failed: List<String>, again: Boolean = false) {
+        if (!again) unreadable += failed.size
         for (reason in failed) if (reasons.size < SHOWN_REASONS) reasons.add(reason)
         if (asked > 0 && earlyBatches < EARLY_BATCHES) {
             earlyBatches++

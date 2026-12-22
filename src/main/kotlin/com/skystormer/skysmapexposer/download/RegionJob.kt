@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
@@ -20,6 +21,7 @@ import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
@@ -72,6 +74,8 @@ open class RegionJob<T>(
     /** Where you were when it started, which the regions are ordered around. */
     val centreX: Int
     val centreZ: Int
+    /** The registry of the world the download started in, captured on the client thread. */
+    private val registries = session?.let { Minecraft.getInstance().level?.registryAccess() }
 
     init {
         val player = Minecraft.getInstance().player
@@ -206,6 +210,7 @@ open class RegionJob<T>(
     ) {
         /** How many tiles [tile] has fetched from BlueMap, for the log. */
         val fetched = AtomicInteger()
+        val fetchedBytes = java.util.concurrent.atomic.AtomicLong()
 
         /**
          * Tiles as BlueMap sent them, compressed, a few hundred KB each: a tile neighbouring regions
@@ -222,6 +227,7 @@ open class RegionJob<T>(
                 // An empty one stands for a tile BlueMap had nothing in, so that is not asked again either.
                 val fetchedNow = blueMap.tile(mapId, 1, tx, tz) ?: NOTHING
                 fetched.incrementAndGet()
+                if (fetchedNow.isNotEmpty()) fetchedBytes.addAndGet(fetchedNow.size.toLong())
                 synchronized(sent) { sent[key] = fetchedNow }
                 fetchedNow
             }
@@ -233,8 +239,11 @@ open class RegionJob<T>(
      * BlueMap's 3D tiles for [mapId], read alongside its pictures for a [Config.DownloadQuality.DETAILED]
      * download; null otherwise. Set up the same way on every map; stops with the job. Finding thread.
      */
-    internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? =
-        if (quality == Config.DownloadQuality.DETAILED) DetailedBlueMap(blueMap, mapId) { cancelled } else null
+    internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? {
+        if (quality != Config.DownloadQuality.DETAILED) return null
+        val picker = registries?.let { BiomePicker.build(it, dimensionId) }
+        return DetailedBlueMap(blueMap, mapId, { cancelled }, picker)
+    }
 
     /**
      * Asks BlueMap what it has of map [mapId]: every finest tile under [area], or, with no area, the
@@ -592,6 +601,48 @@ open class RegionJob<T>(
 
         /** What the map's status line says of the last job: how it goes, or how it ended, for a while. */
         fun status(): String? = last?.status()
+
+        /** Snapshot for [ProgressBossBar]; only shown for downloads from BlueMap (not clears or local file imports). */
+        fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+            val job = last?.takeIf { it.session != null } ?: return null
+            val active = job.endedAt == 0L
+            val found = job.onBlueMap
+            val doneTiles = found?.fetched?.get() ?: 0
+            val totalTiles = found?.finest?.size ?: 0
+            val bytes = found?.fetchedBytes?.get() ?: 0L
+            val fraction = when {
+                job.total > 0 -> (job.done.get().toFloat() / job.total).coerceIn(0f, 1f)
+                totalTiles > 0 -> (doneTiles.toFloat() / totalTiles).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            val title = when {
+                !active -> job.endLine ?: job.title
+                job.finding -> Ui.text("skysmapexposer.download.finding_regions", job.title)
+                totalTiles > 0 -> {
+                    val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                        doneTiles = doneTiles,
+                        totalTiles = totalTiles,
+                        fetchedTiles = doneTiles,
+                        downloadedBytes = bytes,
+                        seedAvgBytes = SEED_TILE_BYTES,
+                    )
+                    val transfer = ProgressBossBar.formatTransfer(bytes, estTotal)
+                    val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+                    Ui.text("skysmapexposer.bossbar.tiles_transfer", job.title, minOf(doneTiles, totalTiles), totalTiles, transfer, pct)
+                }
+                else -> job.status() ?: job.title
+            }
+            return ProgressBossBar.Snapshot(
+                title = title,
+                fraction = fraction,
+                active = active,
+                done = !active && !job.failed && !job.cancelled,
+                failed = !active && job.failed,
+                endedAt = job.endedAt,
+            )
+        }
+
+        private const val SEED_TILE_BYTES = 180L * 1024L
 
         /** Stops the job under way after its region; false if there is none. */
         fun cancelRunning(): Boolean = running?.cancel() != null

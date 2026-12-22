@@ -246,7 +246,7 @@ object MarkerElements {
 
     /** What hovering [pin] says ([MapPins.details]): its label, and the rest in grey. */
     fun describe(pin: Markers.Pin): Component =
-        Component.literal(pin.label).append(Component.literal(MapPins.details(pin)).withStyle { it.withColor(0xAAAAAA) })
+        Component.literal(pin.label).append(Component.literal(MapPins.details(pin).replace("\n", " \n ")).withStyle { it.withColor(0xAAAAAA) })
 
     /** [pin]'s picture ([MapPins.picture]) for Xaero's renderers; null for a plain square of [dotColour]. */
     fun iconFor(pin: Markers.Pin): PinDrawing.Icon? = MapPins.picture(pin)?.let(PinDrawing::icon)

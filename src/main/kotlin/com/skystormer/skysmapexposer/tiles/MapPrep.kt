@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.tiles
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -39,7 +40,7 @@ import java.util.BitSet
  */
 object MapPrep {
 
-    private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean) {
+    private class Job(val session: Session, val maps: List<Pair<String, String>>, val refresh: Boolean, val manual: Boolean) {
         @Volatile var cancelled = false
         /** Preparing only: waiting for a refresh to end. */
         @Volatile var paused = false
@@ -47,6 +48,8 @@ object MapPrep {
         @Volatile var finding = true
         @Volatile var done = 0
         @Volatile var total = 0
+        @Volatile var fetchedTiles = 0
+        @Volatile var downloadedBytes = 0L
         @Volatile var ended: String? = null
         @Volatile var endedAt = 0L
         val left = ArrayList<String>()
@@ -62,6 +65,7 @@ object MapPrep {
         var askedAt = 0L
         var failures = 0
         var consecutiveFailures = 0
+        @Volatile var failed = false
     }
 
     @Volatile private var prep: Job? = null
@@ -117,7 +121,7 @@ object MapPrep {
     }
 
     /** Starts (again) for [session], the map of [here] first. Returns what to tell the player. */
-    fun start(session: Session, here: String?, refresh: Boolean = false): String {
+    fun start(session: Session, here: String?, refresh: Boolean = false, manual: Boolean = refresh): String {
         statusAt = 0L
         if (refresh && refreshing) return Ui.text("skysmapexposer.prep.refresh_already_running")
         if (!refresh && preparing) return Ui.text("skysmapexposer.prep.already_preparing")
@@ -126,7 +130,7 @@ object MapPrep {
         val maps = dimensions.mapNotNull { dimension -> session.server.mapFor(dimension)?.let { dimension to it } }.distinctBy { it.second }
         if (maps.isEmpty()) return Ui.text("skysmapexposer.prep.no_terrain_used")
         if (refresh) startedFor = session
-        val started = Job(session, maps, refresh)
+        val started = Job(session, maps, refresh, manual)
         if (refresh) {
             refreshJob = started
             prep?.paused = true
@@ -191,6 +195,32 @@ object MapPrep {
         return statusLine
     }
 
+    /** Snapshot for [ProgressBossBar]; only non-null for manually started prepare/refresh jobs. */
+    fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
+        val current = job?.takeIf { it.manual } ?: return null
+        val done = current.ended != null
+        val active = !done && !current.cancelled
+        val fraction = if (current.total == 0) 0f else (current.done.toFloat() / current.total).coerceIn(0f, 1f)
+        val title = when {
+            done -> current.ended ?: ""
+            current.finding -> Ui.text("skysmapexposer.prep.finding_tiles", Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map))
+            else -> {
+                val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                    doneTiles = current.done,
+                    totalTiles = current.total,
+                    fetchedTiles = current.fetchedTiles,
+                    downloadedBytes = current.downloadedBytes,
+                    seedAvgBytes = SEED_SURFACE_BYTES,
+                )
+                val transfer = ProgressBossBar.formatTransfer(current.downloadedBytes, estTotal)
+                val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+                val head = Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map)
+                Ui.text("skysmapexposer.bossbar.tiles_transfer", head, current.done, current.total, transfer, pct)
+            }
+        }
+        return ProgressBossBar.Snapshot(title, fraction, active, done && !current.cancelled && !current.failed, current.failed, current.endedAt)
+    }
+
     private fun makeStatus(): String? {
         val current = job ?: return null
         current.ended?.let { ended ->
@@ -231,6 +261,7 @@ object MapPrep {
         } catch (e: Exception) {
             if (job.cancelled) return
             Log.warn("Map preparation stopped: {}", e.toString())
+            job.failed = true
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
             end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
         } finally {
@@ -320,7 +351,10 @@ object MapPrep {
             }
             if (!waitTurn(job)) return true
             if (caveDimension == dimension) return false
-            val prepared = store.prepare(key, 1, layout.tileSize)
+            val prepared = store.prepare(key, 1, layout.tileSize) { bytes ->
+                job.downloadedBytes += bytes
+                job.fetchedTiles++
+            }
             if (prepared != TileStore.Prepared.NOT_ASKED) job.askedAt = System.nanoTime()
             job.done++
             if (prepared == TileStore.Prepared.FAILED) {
@@ -368,7 +402,15 @@ object MapPrep {
      * ([inTurn]): where BlueMap's picture has anything, or null.
      */
     private fun refetch(job: Job, key: TileStore.Key, layout: BlueMap.MapLayout, cacheEmpty: Boolean = true): BitSet? =
-        inTurn(job, key) { job.session.tiles.refreshForPreparation(key, layout.blocksPerPixel(key.lod), layout.tileSize, cacheEmpty) { job.cancelled } to true }
+        inTurn(job, key) {
+            job.session.tiles.refreshForPreparation(
+                key, layout.blocksPerPixel(key.lod), layout.tileSize, cacheEmpty,
+                onBytes = { bytes ->
+                    job.downloadedBytes += bytes
+                    job.fetchedTiles++
+                },
+            ) { job.cancelled } to true
+        }
 
     /**
      * Gets [key] from the store by [ask] in its turn ([waitTurn]): where the tile has anything, or
@@ -403,6 +445,7 @@ object MapPrep {
     private const val STATUS_EVERY_MS = 1_000L
     private const val MAX_CONSECUTIVE_FAILURES = 5
     private const val FAILURES_BEFORE_PAUSE = 5
+    private const val SEED_SURFACE_BYTES = 180L * 1024L
     private val FIRST_PAUSE_NS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
     private val LONGEST_PAUSE_NS = java.util.concurrent.TimeUnit.MINUTES.toNanos(5)
 }

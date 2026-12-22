@@ -102,6 +102,23 @@ class LowresSource(
         }
     }
 
+    /** Removes tile ([tileX], [tileZ]) from both the single-entry fast slot and the LRU cache. */
+    fun invalidate(tileX: Int, tileZ: Int) {
+        val key = packXZ(tileX, tileZ)
+        if (key == lastKey) {
+            lastKey = Long.MIN_VALUE
+            last = null
+        }
+        cache.remove(key)
+    }
+
+    /** Clears all cached tiles. */
+    fun clear() {
+        lastKey = Long.MIN_VALUE
+        last = null
+        cache.clear()
+    }
+
     override fun sample(x: Int, z: Int, out: FloatArray): Boolean {
         val lowres = tile(Math.floorDiv(x, size), Math.floorDiv(z, size)) ?: return false
         val i = Math.floorMod(z, size) * size + Math.floorMod(x, size)

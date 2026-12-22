@@ -13,10 +13,12 @@ import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.TerrainSave
+import com.skystormer.skysmapexposer.terrain.MemoryGuard
+import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
-import com.skystormer.skysmapexposer.terrain.TerrainFill
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents
@@ -135,7 +137,9 @@ object MapExposerClient : ClientModInitializer {
             client.execute {
                 SetupPrompt.left()
                 leaving("the BlueMap session") { Session.end() }
+                leaving("live sync") { VoxyLiveSync.forget() }
                 leaving("terrain fill") { TerrainFill.forget() }
+                leaving("progress bossbar") { ProgressBossBar.forget() }
                 leaving("chat sharing") { ChatShare.forget() }
                 leaving("shared map files") { SharedTerrain.forget() }
                 leaving("the terrain file being saved") { TerrainSave.forget() }
@@ -158,6 +162,14 @@ object MapExposerClient : ClientModInitializer {
             session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
             // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
             session.guessedBiomes.forget(dimension, chunk.pos.x(), chunk.pos.z())
+            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+        }
+        ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
+            val session = Session.current ?: return@register
+            if (isBobbyChunk(chunk)) return@register
+            val dimension = dimensionOf(level)
+            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
+            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
@@ -202,9 +214,13 @@ object MapExposerClient : ClientModInitializer {
         FramePacer.game.tick()
         PictureUploads.tick()
         MapPrep.tick(Session.current)
+        MemoryGuard.tickGame()
+        TerrainFill.tick(client)
+        VoxyLiveSync.tick(Session.current)
+        ProgressBossBar.tick(client)
         CaveNotice.tick(client)
         val session = Session.current ?: return
-        session.tickLiveTiles(MapMods.adapter?.shownDimension())
+        session.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
         if (ticks % 400 == 0L) recordLoadedChunks(client, session)

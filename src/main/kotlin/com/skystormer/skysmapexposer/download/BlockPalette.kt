@@ -37,17 +37,29 @@ object BlockPalette {
      * open cave mode. A small honest palette beats an accurate mad one.
      */
     val CANDIDATES: List<String> = listOf(
-        "minecraft:grass_block", "minecraft:dirt", "minecraft:coarse_dirt",
-        "minecraft:podzol", "minecraft:mycelium", "minecraft:stone", "minecraft:andesite",
-        "minecraft:diorite", "minecraft:granite", "minecraft:deepslate", "minecraft:cobblestone",
-        "minecraft:gravel", "minecraft:sand", "minecraft:red_sand", "minecraft:sandstone",
+        "minecraft:grass_block", "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:rooted_dirt",
+        "minecraft:dirt_path", "minecraft:farmland", "minecraft:podzol", "minecraft:mycelium",
+        "minecraft:stone", "minecraft:smooth_stone", "minecraft:stone_bricks", "minecraft:andesite",
+        "minecraft:diorite", "minecraft:granite", "minecraft:tuff", "minecraft:calcite", "minecraft:dripstone_block",
+        "minecraft:deepslate", "minecraft:cobbled_deepslate", "minecraft:deepslate_bricks", "minecraft:cobblestone",
+        "minecraft:gravel", "minecraft:sand", "minecraft:red_sand", "minecraft:sandstone", "minecraft:red_sandstone",
         "minecraft:terracotta", "minecraft:white_terracotta", "minecraft:orange_terracotta",
         "minecraft:yellow_terracotta", "minecraft:red_terracotta", "minecraft:brown_terracotta",
-        "minecraft:light_gray_terracotta", "minecraft:snow_block", "minecraft:ice", "minecraft:packed_ice",
-        "minecraft:clay", "minecraft:mud", "minecraft:moss_block", "minecraft:oak_leaves",
-        "minecraft:spruce_leaves", "minecraft:jungle_leaves", "minecraft:cherry_leaves", "minecraft:oak_log", "minecraft:spruce_log",
+        "minecraft:light_gray_terracotta", "minecraft:gray_terracotta", "minecraft:cyan_terracotta",
+        "minecraft:blue_terracotta", "minecraft:green_terracotta", "minecraft:black_terracotta",
+        "minecraft:snow_block", "minecraft:ice", "minecraft:packed_ice", "minecraft:blue_ice",
+        "minecraft:clay", "minecraft:mud", "minecraft:packed_mud", "minecraft:mud_bricks", "minecraft:moss_block",
+        "minecraft:oak_leaves", "minecraft:spruce_leaves", "minecraft:birch_leaves", "minecraft:dark_oak_leaves",
+        "minecraft:jungle_leaves", "minecraft:acacia_leaves", "minecraft:mangrove_leaves",
+        "minecraft:azalea_leaves", "minecraft:cherry_leaves",
+        "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log", "minecraft:dark_oak_log",
+        "minecraft:jungle_log", "minecraft:acacia_log", "minecraft:mangrove_log", "minecraft:cherry_log",
+        "minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:birch_planks", "minecraft:dark_oak_planks",
+        "minecraft:red_mushroom_block", "minecraft:bricks", "minecraft:oxidized_copper", "minecraft:weathered_copper",
+        "minecraft:prismarine", "minecraft:dark_prismarine",
         "minecraft:netherrack", "minecraft:warped_nylium", "minecraft:crimson_nylium",
-        "minecraft:soul_sand", "minecraft:basalt", "minecraft:blackstone", "minecraft:lava",
+        "minecraft:crimson_wart_block", "minecraft:warped_wart_block", "minecraft:magma_block",
+        "minecraft:soul_sand", "minecraft:soul_soil", "minecraft:basalt", "minecraft:blackstone", "minecraft:lava",
         "minecraft:end_stone", "minecraft:obsidian", "minecraft:bedrock",
     )
 
@@ -67,7 +79,10 @@ object BlockPalette {
             "minecraft:dappled_forest", "minecraft:forest", "minecraft:flower_forest", "minecraft:birch_forest",
             "minecraft:old_growth_birch_forest", "minecraft:dark_forest",
         ))
-    }
+    } + listOf(
+        Local("minecraft:pale_oak_leaves", setOf("minecraft:pale_garden")),
+        Local("minecraft:pale_oak_log", setOf("minecraft:pale_garden")),
+    )
 
     /**
      * A block BlueMap draws quite unlike Xaero, so matching Xaero's colour of it to BlueMap's

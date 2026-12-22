@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.download.DownloadCheck
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -192,6 +193,56 @@ object Backups {
         val noted = (origins[label] ?: origin).withUnsaved(region)
         origins[label] = noted
         runCatching { noted.write(into) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
+    }
+
+    // ---- live sync's copies ----
+
+    /**
+     * Live sync's own copies: each region as it was before live sync first wrote to it since you
+     * joined, in one folder a map. Apart from a job's batch, so undoing a download never takes live
+     * sync's changes with it, nor the other way round.
+     */
+    object LiveCopies {
+        private var of: Session? = null
+        private val batches = HashMap<Path, Pair<Path, Origin>>()
+
+        /** The folder for copies of [origin]'s regions, made once the first copy is ([ready]); null with no server folder. */
+        @Synchronized
+        fun folder(session: Session, origin: Origin): Path? {
+            if (of !== session) batches.clear()
+            of = session
+            batches[origin.folder]?.let { return it.first }
+            val root = backupRoot() ?: return null
+            val name = "${LocalDateTime.now().format(STAMP)}-live-sync-${SafeFiles.name(label(origin.dimensionId, origin.layer))}"
+            val folder = root.resolve(name)
+            batches[origin.folder] = folder to origin
+            return folder
+        }
+
+        /** Notes that [region] was copied without the map's newest exploring. */
+        @Synchronized
+        fun noteUnsaved(origin: Origin, region: String) {
+            val (folder, noted) = batches[origin.folder] ?: return
+            val now = noted.withUnsaved(region)
+            batches[origin.folder] = folder to now
+            if (Files.exists(folder)) runCatching { now.write(folder) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
+        }
+
+        /** Makes [folder], one [folder] gave, with its [INFO], before its first copy goes in. Any thread. */
+        @Synchronized
+        fun ready(folder: Path) {
+            if (Files.exists(folder.resolve(INFO))) return
+            Files.createDirectories(folder)
+            batches.values.firstOrNull { it.first == folder }?.second?.write(folder)
+        }
+
+        /** Copies [region] of folder [from] into [into] unless it is there already; throws [NoRoom] rather than fill the drive. */
+        fun copy(from: Path, into: Path, region: String) {
+            if (hasFirstCopy(into, region)) return
+            roomFor(into, from, listOf(region))?.let { throw NoRoom(it) }
+            ready(into)
+            copyAside(from, into, region)
+        }
     }
 
     /**
@@ -412,6 +463,7 @@ object Backups {
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
+                    Session.current?.let { DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created) }
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->

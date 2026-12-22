@@ -288,7 +288,7 @@ class SettingsAndScheduleTest {
     fun `cache sizes read naturally`() {
         assertEquals("%,d MB".format(412), TileCache.megabytes(412L * 1024 * 1024))
         assertEquals("%.1f GB".format(1.5), TileCache.megabytes(1536L * 1024 * 1024))
-        assertEquals("%,d MB · %,d tiles".format(0, 3180), TileCache.Size(1000, 3180).toString())
+        assertEquals("${"%,d".format(0)} MB · ${Ui.number(3180)} tiles", TileCache.Size(1000, 3180).toString())
     }
 
     @Test

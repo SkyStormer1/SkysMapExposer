@@ -58,6 +58,8 @@ import java.nio.file.Path
  * - `click <text>` runs the newest chat button reading that, e.g. `click [Add waypoints]`
  * - `fill <blocks>` starts a terrain fill that far around you, as the settings button does
  * - `fillwait` waits for a terrain fill to finish, then logs how it went; `fillstop` stops it, as the settings button does
+ * - `fillsource <HYBRID|SURFACE|DETAILED_3D>` selects the source for terrain fill and live sync
+ * - `synclog [chunkX chunkZ]` logs live-sync status, and optionally the stored hashes for a chunk
  * - `mapzoom <scale>` zooms the open world map to that many pixels a block (Xaero eases to it)
  * - `refresh` presses the map bar's Refresh button
  * - `goto <x> <z> [dimension]` sends the installed map's full-screen map there, as the player list's Go to does
@@ -234,11 +236,12 @@ object AutoTest {
                         val x = player.blockX + random.nextInt(256) - 128
                         val z = player.blockZ + random.nextInt(256) - 128
                         val y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) - 1
-                        if (seed == null || !level.hasChunk(x shr 4, z shr 4)) return@repeat
-                        val cell = BiomeZoom.cellOf(seed, x, y, z)
+                        if (!level.hasChunk(x shr 4, z shr 4)) return@repeat
                         //? if >=26.4 {
-                        /*val ours = level.getUncachedBiome((cell shr 32).toInt(), y shr 2, cell.toInt())
+                        /*val ours = level.getUncachedBiome(x shr 2, y shr 2, z shr 2)
                         *///?} else {
+                        if (seed == null) return@repeat
+                        val cell = BiomeZoom.cellOf(seed, x, y, z)
                         val ours = level.getNoiseBiome((cell shr 32).toInt(), y shr 2, cell.toInt())
                         //?}
                         total++
@@ -321,6 +324,22 @@ object AutoTest {
                 "fillstop" -> {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.cancel()
                     Log.info("AutoTest: fill stop pressed")
+                }
+                "fillsource" -> {
+                    Config.terrainFillSource = Config.TerrainFillSource.valueOf(rest)
+                    Log.info("AutoTest: fill source {}", Config.terrainFillSource)
+                }
+                "synclog" -> {
+                    val session = Session.current ?: return Log.warn("AutoTest: sync has no session")
+                    val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
+                    val sync = com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+                    Log.info("AutoTest: sync Voxy {} ({} 3D), worldmap {}: {} / {}", session.voxySyncIndex.count(dimension),
+                        session.voxySyncIndex.countHires3d(dimension), session.worldMapSyncIndex.count(dimension), sync.status(), sync.worldMapStatus())
+                    if (rest.isNotBlank()) {
+                        val (cx, cz) = rest.split(' ').map(String::toInt)
+                        Log.info("AutoTest: sync chunk {} {} Voxy {} worldmap {}", cx, cz, session.voxySyncIndex.get(dimension, cx, cz),
+                            session.worldMapSyncIndex.get(dimension, cx, cz))
+                    }
                 }
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {

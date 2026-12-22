@@ -89,10 +89,12 @@ You need:
 
 - Minecraft **26.2** (Fabric Loader 0.18.4 or newer), **26.3** (Fabric Loader 0.19.3 or newer) or **26.4** (Fabric Loader 0.20.0 or newer), with the jar made for it
 - **Fabric API**, **Fabric Language Kotlin** and **Cloth Config** (the settings screen is built with it)
-- One map mod: **Xaero's World Map** 1.47 or newer, or **JourneyMap** 6.0.10 or newer (6.0.12 on Minecraft 26.4)
-  ([what works with JourneyMap](#with-journeymap)). With both installed, Xaero's is used.
+- One map mod: **Xaero's World Map** 1.46.1 (26.2), 1.47.0 (26.3) or 1.47.5 (26.4) or newer,
+  or **JourneyMap** 6.0.10 or newer (6.0.12 on 26.4) ([what works with JourneyMap](#with-journeymap)).
+  With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
+- Voxy has no version for 26.4 yet, so filling Voxy and **Voxy live sync** work on 26.2 and 26.3 only
 
 Then **[download the latest `.jar`](https://github.com/SkyStormer1/SkysMapExposer/releases/latest)**
 and put it in your `mods` folder with the others.
@@ -193,6 +195,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Clickable positions** | Positions written in chat can be clicked to see them on Xaero's world map, with **[+]** to save them; see [Copying coordinates](#copying-coordinates). |
 | **Cave mode notice** | Says why BlueMap's terrain was missing while the map showed caves, once a visit. |
 | **Progress above the hotbar** | How downloads and clears are going, while the map is closed. |
+| **Progress bar at the top** | A bar at the top of the screen while a download, a far terrain fill or preparing the map runs. |
 | **Ask to set up servers** | Joining a server that is not set up yet says so in chat, with a **Set up** button. **Ask again** asks once more on the servers you turned down. |
 
 **Experimental**: settings that may get you warned, muted or kicked on some servers, so use them where you know the rules.
@@ -200,7 +203,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | Setting | What it does |
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
-| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill with** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and **Fill distance**, up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
+| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. **Sync radius** sets the range or **Full BlueMap**. |
 
 ![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -406,7 +410,7 @@ patchy wherever you have never been. BlueMap's 3D map has that land. On the **Ex
   so on 26.4 only Bobby and Distant Horizons are filled.
 
 The tab finds which of the three you have installed and gives each a switch, so you choose which
-get filled. Pick how far (250 to 4,000 blocks around you) and press the button; the line under it
+get filled. Pick the **Fill distance** (from 250 blocks around you up to **Full BlueMap**, everything BlueMap has mapped) and press the button; the line under it
 says how far it has got and how many chunks each mod was given. **Stop filling** stops it.
 
 - **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it
@@ -416,8 +420,11 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
   is filled in below, water down to its floor, light is the light BlueMap shows, and biomes are
   guessed from the colour of grass, leaves and water. Stairs keep their default facing, and chests,
   signs and other block entities are left out. Caves BlueMap leaves out stay solid.
-- **Light on memory and the server.** It works a few chunks at a time, nearest first, so memory use
-  stays the same however far you fill, and waits whenever a mod falls behind. BlueMap's 3D tiles
+- **Light on memory and the server.** It works a few chunks at a time, nearest first, from where you
+  are now as you move, so memory use stays the same however far you fill, and waits whenever a mod
+  falls behind. When Minecraft gets close to running out of memory it slows down and warns you in
+  chat, and when it is almost out it pauses until there is room; live sync does the same. With
+  Worldmap live sync on, the two take turns. BlueMap's 3D tiles
   are downloaded three at a time, since BlueMap usually runs on the game server, and not saved: a
   few thousand blocks of them come to several GB, more than the mods keep of the same land.
 - **Asks first.** Before the fill starts it checks (with a few downloads) that BlueMap has 3D tiles where you are
@@ -425,7 +432,8 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
   and stays greyed out for that map until you rejoin), then shows roughly how many tiles and
   megabytes the fill would download, and that it can't be undone: the mods keep the filled terrain
   until you visit those places yourself or clear their data for the server. **Start** or **Cancel**.
-- **Carries on.** A tile that can't be downloaded or read is skipped and counted in the last line;
+- **Carries on.** A tile that can't be downloaded or read is tried again up to three times over the
+  next few minutes, and only then skipped and counted in the last line;
   only if every tile fails at the start does the fill stop. Going through a portal, it carries on
   in the dimension it started in for the mods that still can (Voxy usually), and says which
   dropped out (Bobby and Distant Horizons close a dimension's storage when you leave it).
@@ -618,6 +626,8 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
 | `biome <name>` · `biome clear` | Highlights a biome on the map, or clears the highlight |
+| `voxy [on|off|radius <blocks>|full]` | Shows status, toggles Voxy live sync, or sets its sync radius (or full BlueMap) |
+| `worldmap [on|off]` | Shows status or toggles continuous live sync into Xaero's World Map or JourneyMap |
 
 ## Limits
 
@@ -643,8 +653,8 @@ language, in a resource pack or sent as a pull request, translates the mod, and 
 as it likes. The map bar, settings tabs and menu editor follow a change of language without a
 restart.
 
-A German translation (`de_de.json`) covers the setup line, the update notice and the minimap
-players setting so far, thanks to SkyExit.
+A German translation (`de_de.json`) covers the setup line, the update notice, the minimap
+players setting, and the live sync and far-terrain options, thanks to SkyExit.
 
 ## Building
 
@@ -691,6 +701,10 @@ screenshots; those of 1.10.0 come from a test world with made-up players.
   finding a server's BlueMap by itself, player heads on Xaero's and JourneyMap's minimaps,
   **Prefer BlueMap terrain**, the update notice, the German translation, and the
   release workflow, in [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
+- **[SkyExit](https://github.com/SkyExit)** and **[SkyStormer1](https://github.com/SkyStormer1)** together made the list of
+  blocks downloads into Xaero's map choose from, SkyExit's part in
+  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8). From the same pull request, SkyExit made
+  the 26.4 version keep drawing the map's buttons if hiding their tooltips under a panel fails.
 
 ## License
 

@@ -83,9 +83,15 @@ class ConfigFileTest {
           "chatPositions": false,
           "setupPrompt": false,
           "progressLines": false,
+          "progressBossBar": false,
           "updateCheck": false,
           "seaFloorHires": true,
           "headsAhead": true,
+          "terrainFillSource": "SURFACE",
+          "voxyLiveSync": true,
+          "worldMapLiveSync": true,
+          "liveSyncPreferBlueMap": true,
+          "voxySyncRadius": 2000,
           "prepareTilesPerSecond": 8,
           "servers": [
             {

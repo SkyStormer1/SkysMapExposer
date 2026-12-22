@@ -127,6 +127,31 @@ object BlueMapPicture {
             return if (c == 0) 0 else TilePixels.shadeAt(c, x, z, 1, ::heightAt)
         }
 
+        /** Copies one 16×16 chunk of pixels, heights and light from [other], keeping [count] accurate. */
+        fun copyChunkFrom(other: RegionPicture, chunkInRegionX: Int, chunkInRegionZ: Int) {
+            val x0 = chunkInRegionX * 16
+            val z0 = chunkInRegionZ * 16
+            fun copyPixel(x: Int, z: Int, onlyIfAbsent: Boolean) {
+                val i = z * REGION + x
+                val c = other.colour[i]
+                if (c == 0) return
+                if (onlyIfAbsent && colour[i] != 0) return
+                if (colour[i] == 0) count++
+                colour[i] = c
+                height[i] = other.height[i]
+                light[i] = other.light[i]
+            }
+            if (z0 > 0) {
+                for (x in maxOf(0, x0 - 1) until x0 + 16) copyPixel(x, z0 - 1, onlyIfAbsent = true)
+            }
+            if (x0 > 0) {
+                for (z in z0 until z0 + 16) copyPixel(x0 - 1, z, onlyIfAbsent = true)
+            }
+            for (z in z0 until z0 + 16) {
+                for (x in x0 until x0 + 16) copyPixel(x, z, onlyIfAbsent = false)
+            }
+        }
+
         private fun heightAt(x: Int, z: Int): Int = when {
             z < 0 -> northRim[x + 1]
             x < 0 -> westRim[z]

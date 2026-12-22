@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Session
@@ -90,6 +91,8 @@ object BlueMapDownload {
         var backedUp = false
         /** What has been written into it so far. */
         var changed = ChunkCount()
+        /** When the last tile chunk was written for an incremental save waiting on cache preparation. */
+        var writtenAt = 0L
     }
 
     private class Job(
@@ -229,13 +232,20 @@ object BlueMapDownload {
 
     /**
      * Notes the chunks of a region just written that now have a download's guessed biomes, or a
-     * shared map file's real ones in place of such guesses ([DownloadedGuesses]). Client thread.
+     * shared map file's real ones in place of such guesses ([DownloadedGuesses]), and whose ground
+     * they now are ([DownloadedGround]). Client thread.
      */
     private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
         val session = Session.current ?: return
         when (pixels) {
-            is XaeroWriter.BlueMapPixels -> DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
-            is TerrainFormat.SharedRegion -> DownloadedGuesses.clear(session, job.dimensionId, pixels.writtenChunks)
+            is XaeroWriter.BlueMapPixels -> {
+                DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
+                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks)
+            }
+            is TerrainFormat.SharedRegion -> {
+                DownloadedGuesses.clear(session, job.dimensionId, pixels.writtenChunks)
+                DownloadedGround.clear(session, job.dimensionId, pixels.writtenChunks)
+            }
             else -> {}
         }
     }
@@ -265,9 +275,12 @@ object BlueMapDownload {
      */
     private fun crashed(job: Job, why: String) {
         val unwritten = job.active?.takeIf { it.pixels == null }
+        val pendingSave = job.active?.takeIf { it.writtenAt != 0L }?.region
         job.stopOnError(why)
         end(job)
-        if (unwritten != null) {
+        if (pendingSave != null) {
+            XaeroWriter.finishLive(pendingSave)
+        } else if (unwritten != null) {
             unwritten.region?.let(XaeroWriter::release)
                 ?: release(WorldMapSession.getCurrentSession()?.mapProcessor, job, unwritten.pending.regionX, unwritten.pending.regionZ)
         }
@@ -420,6 +433,17 @@ object BlueMapDownload {
             XaeroWriter.release(region)
             return skip(job, pending, SkippedRegions.UNREADABLE)
         }
+        if (active.writtenAt != 0L) {
+            // Wait for Xaero to upload only the modified tile chunks before saving,
+            // so MapSaveLoad does not refresh all 64 tile chunks back to blank.
+            if (!XaeroWriter.liveCacheReady(region) && now - active.writtenAt < LIVE_CACHE_WAIT) return
+            XaeroWriter.finishLive(region)
+            job.saving.add(region to now)
+            job.counted(active.changed)
+            job.done.incrementAndGet()
+            job.active = null
+            return
+        }
         val tally = XaeroWriter.Tally()
         // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
         val deadline = System.nanoTime() + WRITE_BUDGET
@@ -445,9 +469,23 @@ object BlueMapDownload {
                 active.next = 0
             }
             next >= TILE_CHUNKS -> {
-                XaeroWriter.finish(processor, region)
                 noteBiomes(job, pixels)
-                job.saving.add(region to now)
+                Session.current?.let { XaeroWriter.rememberGaps(it, job.dimensionId, job.layer, region) }
+                if (active.changed.any) {
+                    if (job.coloured) {
+                        if (!XaeroWriter.liveCacheReady(region)) {
+                            active.writtenAt = now
+                            active.next = TILE_CHUNKS
+                            return
+                        }
+                        XaeroWriter.finishLive(region)
+                    } else {
+                        XaeroWriter.finish(processor, region)
+                    }
+                    job.saving.add(region to now)
+                } else {
+                    XaeroWriter.release(region)
+                }
                 job.counted(active.changed)
                 job.done.incrementAndGet()
                 job.active = null
@@ -488,6 +526,7 @@ object BlueMapDownload {
     /** Time spent writing into your map per tick, so the game keeps its frame rate. */
     private const val WRITE_BUDGET = 4_000_000L
     private const val MAX_SAVING = 3
+    private const val LIVE_CACHE_WAIT = 1_500L
     private const val LOAD_WAIT = 60_000L
     private const val SAVE_WAIT = 120_000L
 }

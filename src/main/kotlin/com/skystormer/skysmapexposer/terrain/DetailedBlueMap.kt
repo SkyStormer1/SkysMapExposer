@@ -17,6 +17,7 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import java.util.BitSet
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** Additional 3D models for a permanent download. Each model is fetched and projected on the finding thread. */
 internal class DetailedBlueMap(
@@ -24,8 +25,11 @@ internal class DetailedBlueMap(
     private val fetch: (Int, Int) -> ByteArray?,
     private val cancelled: () -> Boolean,
     private val clock: () -> Long = System::nanoTime,
+    private val biomePicker: BiomePicker? = null,
 ) {
-    constructor(blueMap: BlueMap, map: String, cancelled: () -> Boolean) : this(blueMap, map, { x, z -> blueMap.hiresTile(map, x, z) }, cancelled)
+    constructor(blueMap: BlueMap, map: String, cancelled: () -> Boolean, biomePicker: BiomePicker? = null) : this(
+        blueMap, map, { x, z -> blueMap.hiresTile(map, x, z) }, cancelled, System::nanoTime, biomePicker,
+    )
 
     private class Source(val layout: BlueMap.HiresLayout, val textures: List<FloorColumns.Texture>) {
         /** A matching texture name is a hint, not proof of which block or state used it. */
@@ -69,8 +73,13 @@ internal class DetailedBlueMap(
     private val failures = FailurePause(FAILURE_LIMIT, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, clock)
     @Volatile private var usedDetail = false
     @Volatile private var usedStandard = false
+    val fetchedBytes = AtomicLong()
 
-    class Region internal constructor(val columns: HiresSurface.Columns, private val blocks: List<BlockState?>) {
+    class Region internal constructor(
+        val columns: HiresSurface.Columns,
+        private val blocks: List<BlockState?>,
+        private val biomePicker: BiomePicker? = null,
+    ) {
         fun hasColumn(i: Int): Boolean = columns.colour[i] ushr 24 >= 128
 
         /** Uses the model's coverage to retain the standard picture under a partial or missing face. */
@@ -97,7 +106,10 @@ internal class DetailedBlueMap(
             val depth = columns.depth[i].toInt()
             val ground = columns.groundColour[i]
             val water = depth != 0
-            guesser.decide(if (water || ground == 0) colour else ground, columns.height[i].toInt(), biome, into, water)
+            val resolvedBiome = biome ?: columns.tintKind[i].toInt().takeIf { it in 1..3 }?.let { kind ->
+                biomePicker?.pickKey(kind - 1, columns.tint[i])
+            }
+            guesser.decide(if (water || ground == 0) colour else ground, columns.height[i].toInt(), resolvedBiome, into, water)
             if (depth > 0) {
                 into.depth = depth
                 into.state = blocks.getOrNull(columns.material[i]) ?: guesser.pick(ground, into.biome)
@@ -123,7 +135,7 @@ internal class DetailedBlueMap(
             usedDetail = usedDetail || covered > 0
             usedStandard = usedStandard || covered < wanted
         }
-        return columns?.let { Region(it, source.blocks) }
+        return columns?.let { Region(it, source.blocks, biomePicker) }
     }
 
     fun note(): String = when {
@@ -136,7 +148,10 @@ internal class DetailedBlueMap(
         if (cancelled() || stopped || !failures.mayTry()) return null
         val key = x to z
         return try {
-            val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also { if (it.size <= MAX_KEPT_BYTES) sent[key] = it }
+            val bytes = sent[key] ?: (fetch(x, z) ?: EMPTY).also {
+                if (it.isNotEmpty()) fetchedBytes.addAndGet(it.size.toLong())
+                if (it.size <= MAX_KEPT_BYTES) sent[key] = it
+            }
             if (bytes.isEmpty()) return missing()
             val tile = HiresTile.read(BlueMap.gunzipIfNeeded(bytes, MAX_TILE_BYTES))
             if (tile.triangles == 0) return missing()

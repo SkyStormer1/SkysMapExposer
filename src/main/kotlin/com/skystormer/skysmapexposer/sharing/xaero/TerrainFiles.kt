@@ -49,6 +49,9 @@ object TerrainFiles {
 
     private var saving: Saving? = null
 
+    /** Whether your map is being read to a file just now. */
+    val readingMap: Boolean get() = saving != null
+
     /**
      * Saves the terrain of the chunks of [wanted] (inclusive), or of the whole map of the dimension
      * and layer shown when null, to a file, as [TerrainSave] says; read from your map a slice at a

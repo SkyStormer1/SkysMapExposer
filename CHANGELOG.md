@@ -2,6 +2,53 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.12.2
+
+- Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.
+- On 26.4, terrain filled from BlueMap's flat tiles gets its biomes at every block too, as the 3D tiles' does.
+- On 26.4, the map's buttons keep drawing if hiding their tooltips under a panel fails. Thank you to [SkyExit](https://github.com/SkyExit) (in [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8)).
+- **Fill distance**, for filling far terrain (it was **Around you**), is a slider: all the way right fills everything BlueMap has mapped.
+- **Progress bar at the top** (Chat tab) turns the bar at the top of the screen off.
+- **Worldmap live sync** replaces ground that came from BlueMap, by live sync or a download made with 1.11.0 or later, and leaves ground you explored or got from a friend alone, unless **Prefer BlueMap over Explored**, its own switch under Live sync, is on. Each region is copied before live sync first changes it, and undoing a download or adding a friend's map is no longer written over.
+- **Memory**: the far terrain fill and live sync slow down and warn you in chat when Minecraft gets close to running out of memory, pause when it is almost out, and carry on by themselves. The fill and Worldmap live sync take turns.
+- The far terrain fill works outward from where you are now, not from where you started it, and tries skipped tiles again up to three times. Live sync tries tiles it missed again too.
+- Zoomed out, parts of the map that live sync or a download had not reached yet show BlueMap instead of black holes. While the map is open, the mod looks once at each region of your map in view to find them, nearest the middle first.
+- The 3D pictures of Detailed downloads are shaded as in 1.11.0.
+- Live map updates retain existing map pixels until complete replacement data is available, leave unchanged tiles in place, and avoid Xaero full-region refreshes (black flashes/spots) during incremental saves.
+- `XaeroLiveSync` skips reloading already-mapped regions for fill-empty-only updates, and `XaeroWriter` no longer allocates pooled tiles when skipping partial or unchanged chunks.
+- Fixed periodic BlueMap revalidation, discovery after moving or reconnecting, and Voxy sync across tile boundaries. Incomplete 3D or surface data cannot erase existing Voxy terrain.
+- Voxy ingests replacement terrain before clearing obsolete sections, coordinates writes with chunk visits, and persists the loss of BlueMap ownership.
+- The far-terrain fill uses the selected source from the settings screen immediately. Detailed downloads keep the original world's registry.
+
+## 1.12.1
+
+Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11–1.12 features as hybrids, and resolved all 11 findings from `review-1.11.md`.
+
+**Merged from upstream (`clean-ups` / 1.11.0)**
+- New Cloth Config settings screen (`cloth-config` is now required) with six tabs, collapsible groups, search, per-setting Reset, validation, and unsaved-changes confirmation.
+- Reorganized package structure (`bluemap`, `biomes`, `download`, `gui`, `journeymap`, `overlay`, `terrain`, `tiles`, `xaero`) and full i18n coverage (`TranslationKeysTest`, `CommandsDocTest`, `SettingsScreenNamesTest`, `ktlintCheck`).
+- Single-owner `RegionJob` coordination, `FloorColumns.hiresOf` sea-floor handling, `FailurePause` resilience for detailed 3D downloads, and upstream `texture.plainWater` fix (modded blocks like water wheels stay land).
+- Upgraded Gradle/Loom (`1.16.3`) and Fabric/Cloth Config compatibility for Minecraft 26.2 and 26.3.
+
+**Fork features preserved & improved as hybrids**
+- **Far terrain fill (`TerrainFill`)**: Combined upstream's pipelined `SharedTiles`, `FillTransferTracker`, `DownloadCheck.room`, `orderSurfacePiecesByTile`, `FillTarget.finished()`, and `BobbyTarget`/`DhTarget` with `HYBRID` / `SURFACE` / `DETAILED_3D` fill sources, **Full BlueMap** radius (`0`), `SurfaceDiscovery`, `ChunkRebuilder` deep-cave filtering, and `ProgressBossBar` integration.
+- **Voxy & Worldmap Live-Sync (`VoxyLiveSync`, `XaeroLiveSync`, `JourneyMapLiveSync`)**: Added continuous SSE-driven syncing with per-tile exponential backoff, periodic 15-minute revalidation, missed SSE catch-up, zero-double-decode bridge via `TileStore.lowresArrived`, and a dedicated second `playerLiveTiles` subscription around the player.
+- **More blocks to match with**: Downloads into Xaero's map choose from about twice as many blocks, so red and brown mushrooms, pale oak trees and buildings come out closer to BlueMap. Colours, hill shading and water depth stay as they were in 1.11.0. Block list by [SkyExit](https://github.com/SkyExit) (in [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8)) and [SkyStormer1](https://github.com/SkyStormer1).
+- **Native Bossbar (`ProgressBossBar`)**: Shows live progress, tile counts, transfer speed, and ETA for manual prepare/refresh, world/region downloads, and terrain fills (never for automatic background preparation).
+- **Networking & timestamps**: `Accept-Encoding: gzip` on `fetchHires`/`textureColours`, `Cache-Control: no-cache` revalidation support, `Last-Modified` server clock-offset tracking (`serverClockOffsetMs`), and `VisitLog.lastSeenMillis`.
+- **CI workflow**: Hybrid `.github/workflows/build.yml` keeping upstream SHA-pinned actions and `--prerelease` draft release detection while adding `workflow_dispatch` and flat `dist/*.jar` artifact staging.
+
+**Bug fixes from `review-1.11.md`**
+- P1 #1: `XaeroLiveSync` and `JourneyMapLiveSync` re-validate freshly explored/loaded chunks right before writing (`freshOrLoaded` / `skipChunks`).
+- P1 #2–#4: Fixed `VoxyLiveSync` SSE/index lifecycle, `VoxyTarget.accept(...)` checking every `VoxelIngestService.rawIngest` boolean including clearing sections, and clean `close()`/shutdown coordination.
+- P2 #5: Dedicated `playerLiveTiles` SSE subscription tracks player surroundings independently of the world map camera.
+- P2 #6: Incremental O(1) `hires3dCounts` tracking in `VoxySyncIndex`.
+- P2 #7: Per-tile backoff and guaranteed `job.stopped = true` cleanup on `VoxyLiveSync` workers.
+- P2 #8: Missing `Last-Modified` never fabricates `nowMs` over player-visited chunks in `VoxySyncPolicy` or `WorldMapSyncPolicy`.
+- P2 #9: Order-independent `VoxySyncIndex.combineHashes24`.
+- P2 #10: Periodic 15-minute revalidation and missed SSE event catch-up in `VoxyLiveSync`.
+- P2 #11: Shared `TerrainFill.discoverSurfaceTiles` used by both `TerrainFill` and `VoxyLiveSync`.
+
 ## 1.11.0
 
 **Minecraft 26.4**

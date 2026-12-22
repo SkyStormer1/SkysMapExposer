@@ -28,7 +28,15 @@ public class ScreenHoverMixin {
     )
     private void skysmapexposer$noHoverUnderPanels(Renderable renderable, GuiGraphicsExtractor graphics, Operation<Void> original) {
         Screen screen = (Screen) (Object) this;
-        if (screen.getClass().getName().equals("xaero.map.gui.GuiMap") && PanelClicks.hidesHover(screen, renderable, graphics.mouseX(), graphics.mouseY())) {
+        boolean hidden = false;
+        if (screen.getClass().getName().equals("xaero.map.gui.GuiMap")) {
+            try {
+                hidden = PanelClicks.hidesHover(screen, renderable, graphics.mouseX(), graphics.mouseY());
+            } catch (Throwable e) {
+                HookErrors.skipped("hover under the map bar's panels", e);
+            }
+        }
+        if (hidden) {
             graphics.extractWithoutMouse(() -> original.call(renderable, graphics));
         } else {
             original.call(renderable, graphics);
