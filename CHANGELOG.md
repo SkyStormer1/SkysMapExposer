@@ -9,7 +9,7 @@ One section per version, newest first, written from the commits when the version
 - On 26.4, the map's buttons keep drawing if hiding their tooltips under a panel fails. Thank you to [SkyExit](https://github.com/SkyExit) (in [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8)).
 - **Around you**, for filling far terrain, is a slider: all the way right fills everything BlueMap has mapped.
 - **Progress bar at the top** (Chat tab) turns the bar at the top of the screen off.
-- **Worldmap live sync** replaces ground that came from BlueMap, by live sync or a download, older ones included, and leaves ground you explored or got from a friend alone, unless **Prefer BlueMap terrain** is on. Each region is copied before live sync first changes it, and undoing a download or adding a friend's map is no longer written over.
+- **Worldmap live sync** replaces ground that came from BlueMap, by live sync or a download made with 1.11.0 or later, and leaves ground you explored or got from a friend alone, unless **Prefer BlueMap terrain** is on. Each region is copied before live sync first changes it, and undoing a download or adding a friend's map is no longer written over.
 - The 3D pictures of Detailed downloads are shaded as in 1.11.0.
 - Live map updates retain existing map pixels until complete replacement data is available, leave unchanged tiles in place, and avoid Xaero full-region refreshes (black flashes/spots) during incremental saves.
 - `XaeroLiveSync` skips reloading already-mapped regions for fill-empty-only updates, and `XaeroWriter` no longer allocates pooled tiles when skipping partial or unchanged chunks.
