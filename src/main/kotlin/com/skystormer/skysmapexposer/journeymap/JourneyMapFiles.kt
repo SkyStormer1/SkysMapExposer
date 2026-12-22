@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.levelKey
+import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.SafeFiles
@@ -15,6 +16,7 @@ import journeymap.client.model.region.LodChainRegistry
 import journeymap.client.model.region.LodRegionCache
 import journeymap.client.model.region.RegionCoord
 import journeymap.client.model.region.RegionImageCache
+import journeymap.client.model.region.RegionImageSet
 import net.minecraft.client.Minecraft
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -67,6 +69,24 @@ internal object JourneyMapFiles {
 
     /** Whether JourneyMap holds region ([regionX], [regionZ]) of the dimension folder [dimensionFolder] in memory. Client thread. */
     fun held(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean = heldSet(dimensionFolder, regionX, regionZ) != null
+
+    /** The regions JourneyMap holds in memory just now, and draws, of the dimension whose folder is [dimensionFolder], by region key. Client thread. */
+    fun heldRegions(dimensionFolder: Path): Map<Long, RegionImageSet> {
+        return try {
+            val found = HashMap<Long, RegionImageSet>()
+            for (set in RegionImageCache.INSTANCE.regionImageSets) {
+                val coord = set.regionCoord ?: continue
+                if (coord.dimDir == dimensionFolder) found[packXZ(coord.regionX, coord.regionZ)] = set
+            }
+            found
+        } catch (e: LinkageError) {
+            if (!warnedMemory) Log.warn("This JourneyMap keeps its map differently; BlueMap's terrain shows wherever BlueMap has something: {}", e.toString())
+            warnedMemory = true
+            emptyMap()
+        }
+    }
+
+    private var warnedMemory = false
 
     private fun heldSet(dimensionFolder: Path, regionX: Int, regionZ: Int) =
         RegionImageCache.INSTANCE.regionImageSets.firstOrNull { set ->

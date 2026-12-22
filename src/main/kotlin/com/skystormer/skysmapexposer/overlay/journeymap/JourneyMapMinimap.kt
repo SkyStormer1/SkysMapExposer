@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.overlay.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapGuessMap
 import com.mojang.blaze3d.systems.RenderSystem
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Log
@@ -24,8 +25,8 @@ import org.joml.Matrix3x2f
 import org.joml.Matrix3x2fStack
 
 /**
- * This mod's pictures on JourneyMap's maps: BlueMap's terrain ([JourneyMapTerrain]) and the biome
- * tint ([JourneyMapBiomes]), as Xaero's maps show both; and what the minimap shows ([area]).
+ * This mod's pictures on JourneyMap's maps: BlueMap's terrain ([JourneyMapTerrain]), the guesses on
+ * its biome map ([JourneyMapGuessMap]) and the biome tint ([JourneyMapBiomes]), as Xaero's maps show both; and what the minimap shows ([area]).
  *
  * JourneyMap draws a map's tiles, then its grid, then its outlines into a picture of its own, which
  * on the minimap it then cuts to shape and turns; picture overlays it draws afterwards straight onto
@@ -97,12 +98,13 @@ internal object JourneyMapMinimap {
             renderers[ui] = renderer
             if (ui == Context.UI.Minimap) measure(renderer)
             val dimension = JourneyMapDimension.of(renderer.uiState) ?: return
-            // Terrain first, the tint over it; each list as kept, not joined into a new one every frame.
+            // Terrain first, or guesses on its biome map, and the tint over it; each list as kept, not joined into a new one every frame.
             val terrain = JourneyMapTerrain.pictures(ui, dimension)
             val tint = JourneyMapBiomes.pictures(ui, dimension)
-            if (terrain.isEmpty() && tint.isEmpty()) return
+            val guesses = if (renderer.uiState.mapType == Context.MapType.Biome) JourneyMapGuessMap.pictures(ui, dimension) else emptyList()
+            if (terrain.isEmpty() && guesses.isEmpty() && tint.isEmpty()) return
             val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
-            for (pictures in arrayOf(terrain, tint)) for (picture in pictures) {
+            for (pictures in arrayOf(terrain, guesses, tint)) for (picture in pictures) {
                 val view = ModTexture.viewOf(picture.texture)
                 val northWest = renderer.getBlockPixelInGridExact(BlockPos(picture.westX, 0, picture.northZ))
                 val southEast = renderer.getBlockPixelInGridExact(BlockPos(picture.westX + picture.reach, 0, picture.northZ + picture.reach))

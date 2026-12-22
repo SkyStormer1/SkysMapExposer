@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapGuessMap
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
@@ -158,6 +159,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapPins.forget()
         JourneyMapTerrain.forget()
         JourneyMapBiomes.forget()
+        JourneyMapGuessMap.forget()
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
         OverlayBiomes.forget()
@@ -180,6 +182,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
         JourneyMapBiomes.tick(api)
+        JourneyMapGuessMap.tick(api)
         JourneyMapOtherMaps.tick(api)
     }
 
