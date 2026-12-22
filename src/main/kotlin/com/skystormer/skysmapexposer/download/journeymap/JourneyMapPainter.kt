@@ -16,7 +16,7 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.dimension.DimensionType
 
 /**
- * The Explored look of a Detailed download: the day picture of its blocks, painted by JourneyMap's
+ * The Explored look of a download: the day picture of its blocks, painted by JourneyMap's
  * own surface renderer, so downloaded ground has the colours and shading of ground you walked over.
  * It is the picture a download writes, before anything is written: undo, "unexplored only" and
  * writing it again work as for any other look.

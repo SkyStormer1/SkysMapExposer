@@ -42,9 +42,6 @@ internal class DetailedBlueMap(
         }
     }
 
-    /** Whether regions keep the flat ground around them ([Region.around]), for the Explored look. */
-    var explored = false
-
     /** Whether to draw the [NaturalLook], which JourneyMap's pictures can show; it needs the ground around each region too. */
     var natural = false
 
@@ -91,10 +88,6 @@ internal class DetailedBlueMap(
     ) {
         /** The whole region's picture in the [NaturalLook], or null for [picture]'s. */
         var natural: IntArray? = null
-            internal set
-
-        /** BlueMap's flat ground over and around the region, where asked for ([explored]). */
-        var around: NaturalLook.Around? = null
             internal set
 
         /** Whether the model is of the water alone, land being left to the flat picture. */

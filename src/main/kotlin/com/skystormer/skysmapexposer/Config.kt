@@ -126,7 +126,7 @@ object Config {
     var downloadQuality by setting(DownloadQuality.STANDARD,
         { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
 
-    /** How a Detailed download looks on JourneyMap, which keeps finished pictures; Xaero's map draws its own. */
+    /** How a download looks on JourneyMap, which keeps finished pictures; Xaero's map draws its own. */
     var detailedLook by setting(DetailedLook.EXPLORED,
         { element -> DetailedLook.valueOf(element.asString) }, { JsonPrimitive(it.name) })
 

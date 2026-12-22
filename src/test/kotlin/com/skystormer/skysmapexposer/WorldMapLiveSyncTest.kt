@@ -192,4 +192,20 @@ class WorldMapLiveSyncTest {
         assertEquals(0, ground().lastSeen(Config.OVERWORLD, 1, 1))
         assertEquals(0, ground().lastSeen(Config.OVERWORLD, 2, 2))
     }
+
+    @Test
+    fun `a live patch JourneyMap painted is written as painted`() {
+        val size = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
+        val picture = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.RegionPicture(0, 0)
+        val tile = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.Tile(0, 0, 16, IntArray(256) { 0xFF666666.toInt() }, ShortArray(256) { 63 }, ByteArray(256))
+        picture.fill(tile, 0, 0, 15, 15)
+        val all = java.util.BitSet().apply { set(0) }
+        val patch = com.skystormer.skysmapexposer.download.WorldMapLivePatch(null, "minecraft:overworld", 0, 0, picture, all, java.util.BitSet(), IntArray(1024))
+        // One pixel JourneyMap left out and one it has no colour for: BlueMap's own there.
+        patch.painted = IntArray(size * size) { 0xFF2255AA.toInt() }.also { it[0] = 0; it[1] = 0xFF000000.toInt() }
+        val pixels = IntArray(size * size)
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync.mergePatch(pixels, patch, null)
+        assertEquals(listOf(picture.shaded(0, 0), picture.shaded(1, 0), 0xFF2255AA.toInt()), pixels.take(3))
+        assertEquals(0, pixels[16], "outside the patch")
+    }
 }

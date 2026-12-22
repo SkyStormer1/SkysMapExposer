@@ -165,12 +165,9 @@ internal object JourneyMapEdits {
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
         job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
-        val detailed = job.detailed(blueMap, mapId, quality)?.also {
-            it.natural = look == Config.DetailedLook.NATURAL
-            it.explored = look == Config.DetailedLook.EXPLORED
-        }
+        val detailed = job.detailed(blueMap, mapId, quality)?.also { it.natural = look == Config.DetailedLook.NATURAL }
         // In the Explored look JourneyMap paints the day map from the blocks itself.
-        val painter = if (detailed?.explored == true) JourneyMapPainter.of(job.dimensionId) else null
+        val painter = if (look == Config.DetailedLook.EXPLORED) JourneyMapPainter.of(job.dimensionId) else null
         // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
@@ -184,20 +181,19 @@ internal object JourneyMapEdits {
             val old = oldChunks(job, age, rx, rz)
             gaps(job.folder, rx, rz, blocks, old).also { if (old != null && !it.isEmpty) olds[rx to rz] = old }
         }
-        job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed) { region, detail ->
+        job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed, keepAround = painter != null) { region, detail ->
             val rx = region.regionX
             val rz = region.regionZ
-            val paint = painter.takeIf { detail != null }
-            val columns = if (job.cache == null && paint == null) null else try {
+            val columns = if (job.cache == null && painter == null) null else try {
                 downloadColumns(region, detail, guesser)
             } catch (e: Exception) {
                 Log.warn("Could not work out the blocks of region {}, {} for JourneyMap: {}", rx, rz, e.toString())
                 null
             }
-            val painted = if (columns == null) null else paint?.paint(columns) { cx, cz -> detail?.around?.let { flatChunk(it, cx, cz, guesser, columns) } }
+            val painted = if (columns == null) null else painter?.paint(columns) { cx, cz -> region.around?.let { flatChunk(it, cx, cz, guesser, columns) } }
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i ->
                 // Nothing painted, or black: a block JourneyMap has no colour for.
-                painted?.get(i)?.takeIf { (detail?.onlyWater != true || detail.hasColumn(i)) && it ushr 24 == 255 && it and 0xFFFFFF != 0 && region.colour[i] != 0 }
+                painted?.get(i)?.takeIf { isPainted(it) && region.colour[i] != 0 }
                     ?: detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
             }
             val guess = region.guess
@@ -238,6 +234,15 @@ internal object JourneyMapEdits {
             })
         }
     }
+
+    /** BlueMap's flat [picture] of [dimension] painted by JourneyMap, for live sync; null where it cannot. Off the client thread. */
+    fun paintFlat(dimension: String, picture: BlueMapPicture.RegionPicture, registries: net.minecraft.core.RegistryAccess): IntArray? {
+        val painter = JourneyMapPainter.of(dimension) ?: return null
+        return painter.paint(downloadColumns(picture, null, BlockGuesser(registries, dimension, JourneyMapShared::baseColour))) { _, _ -> null }
+    }
+
+    /** Whether JourneyMap painted [colour]: not see-through, nor black, a block it has no colour for. */
+    fun isPainted(colour: Int): Boolean = colour ushr 24 == 255 && colour and 0xFFFFFF != 0
 
     /**
      * The chunks of region ([rx], [rz]) a fill of only unexplored chunks writes into (index `z * 32 + x`):

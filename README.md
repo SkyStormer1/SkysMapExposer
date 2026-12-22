@@ -370,12 +370,12 @@ be read, the download uses Standard and says so when it finishes. **Detailed wat
 for water alone (its depth, the sea floor, seagrass and kelp) and leaves land to Standard. The quality only changes what is
 written into your map: BlueMap's terrain shown under unexplored areas always uses its flat pictures.
 
-**Detailed look on JourneyMap**, under it, is for Detailed (and Detailed water) downloads into JourneyMap, which keeps
-finished pictures. **Explored** (the default) has JourneyMap paint the downloaded blocks itself, day and
-night, so they look like ground you explored. **Natural** starts from Standard's shading and adds the shadows of
-trees, cliffs and roofs, the shape of the sea floor, and warm lamplight on the night map. **Original**
-is how Detailed looked before. Download an area again to change its look. Chunks you explore yourself
-are drawn by JourneyMap, in its own look. Xaero's map draws its own shading, so this does not change it.
+**Look on JourneyMap**, under it, is for downloads into JourneyMap, which keeps finished pictures.
+**Explored** (the default) has JourneyMap paint the downloaded blocks itself, day and night, so they look
+like ground you explored, at every quality. **Natural** and **Original** keep BlueMap's own shading; for a
+Detailed download, **Natural** adds the shadows of trees, cliffs and roofs, the shape of the sea floor, and
+warm lamplight on the night map. Download an area again to change its look. Xaero's map draws its own
+shading, so this does not change it.
 
 **What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws

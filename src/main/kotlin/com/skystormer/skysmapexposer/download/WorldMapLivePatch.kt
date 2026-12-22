@@ -75,6 +75,9 @@ class WorldMapLivePatch(
     val replace: BitSet,
     val hashes: IntArray,
 ) {
+    /** [picture] as JourneyMap paints it, once painted; pixels it left out are see-through. */
+    @Volatile var painted: IntArray? = null
+
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
     fun recordOutcome(synced: BitSet, external: BitSet) {
         val index = session?.worldMapSyncIndex ?: return

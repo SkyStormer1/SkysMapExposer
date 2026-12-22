@@ -52,6 +52,8 @@ internal object JourneyMapLiveSync {
     private val writer: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JM live sync"))
     private val written = ConcurrentLinkedQueue<Written>()
     private val writing = AtomicInteger()
+    /** Patches off the queue, painted by JourneyMap where it can ([WorldMapLivePatch.painted]). */
+    private val painted = ConcurrentLinkedQueue<WorldMapLivePatch>()
     /** A patch for a region JourneyMap holds, waiting for that region's copy to be made. */
     private var afterCopy: WorldMapLivePatch? = null
     private class Copied(val into: Path, val failed: Exception?)
@@ -67,6 +69,7 @@ internal object JourneyMapLiveSync {
     fun forget() {
         queue.clear()
         written.clear()
+        painted.clear()
         afterCopy = null
         copied = null
     }
@@ -82,7 +85,7 @@ internal object JourneyMapLiveSync {
         }
         if (writing.get() >= MAX_WRITING) return
 
-        val patch = afterCopy ?: queue.poll() ?: return
+        val patch = afterCopy ?: painted.poll() ?: return paintNext(session)
         afterCopy = null
         if (patch.session !== session) return
 
@@ -163,6 +166,27 @@ internal object JourneyMapLiveSync {
                 Written(patch, folder, null, BitSet(), BitSet())
             }
             written.add(result)
+            writing.decrementAndGet()
+        }
+    }
+
+    /** The next patch of the queue, painted on the writer thread as a download is, so what it changes looks like the ground around it. */
+    private fun paintNext(session: Session) {
+        val patch = queue.poll() ?: return
+        if (patch.session !== session) return
+        val registries = Minecraft.getInstance().level?.registryAccess() ?: return
+        if (Config.detailedLook != Config.DetailedLook.EXPLORED) {
+            painted.add(patch)
+            return
+        }
+        writing.incrementAndGet()
+        writer.execute {
+            try {
+                patch.painted = JourneyMapEdits.paintFlat(patch.dimension, patch.picture, registries)
+            } catch (e: Exception) {
+                Log.warn("Worldmap live sync: could not have JourneyMap paint region {}, {}: {}", patch.regionX, patch.regionZ, e.toString())
+            }
+            painted.add(patch)
             writing.decrementAndGet()
         }
     }
@@ -325,9 +349,10 @@ internal object JourneyMapLiveSync {
             var anyWritten = false
             for (pz in z0 until z0 + 16) {
                 for (px in x0 until x0 + 16) {
-                    val colour = patch.picture.shaded(px, pz)
-                    if (colour == 0) continue
+                    val flat = patch.picture.shaded(px, pz)
+                    if (flat == 0) continue
                     val i = pz * JourneyMapFiles.REGION + px
+                    val colour = patch.painted?.get(i)?.takeIf(JourneyMapEdits::isPainted) ?: flat
                     val wasOpaque = pixels[i] ushr 24 != 0
                     if (wasOpaque) {
                         existingOpaque++

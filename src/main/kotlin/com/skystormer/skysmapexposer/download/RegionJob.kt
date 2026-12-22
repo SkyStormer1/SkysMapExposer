@@ -483,7 +483,7 @@ open class RegionJob<T>(
      */
     internal fun forEachBlueMapRegion(
         found: Found, area: BlockArea?, guide: BiomeGuide?, gapsOf: ((Int, Int) -> java.util.BitSet?)?,
-        detailed: DetailedBlueMap?, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
+        detailed: DetailedBlueMap?, keepAround: Boolean = false, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
     ) {
         onBlueMap = found
         total = found.regions.size
@@ -532,14 +532,15 @@ open class RegionJob<T>(
                     .onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
             val detail = detailed?.region(picture, gaps)
-            if (detail != null && (detailed.natural || detailed.explored)) {
+            val natural = detail != null && detailed.natural
+            if (natural || keepAround) {
                 val around = NaturalLook.Around(rx, rz)
                 for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) {
                     if (cancelled) break
                     source.tile(tx, tz)?.tile?.let(around::fill)
                 }
-                if (detailed.explored) detail.around = around
-                if (!cancelled && detailed.natural) detail.natural = NaturalLook.day(picture, detail.columns, around).also { day ->
+                if (keepAround) picture.around = around
+                if (!cancelled && natural) detail.natural = NaturalLook.day(picture, detail.columns, around).also { day ->
                     if (detail.onlyWater) for (i in day.indices) if (!detail.hasColumn(i)) day[i] = picture.shaded(i % BlueMapPicture.REGION, i / BlueMapPicture.REGION)
                 }
             }
