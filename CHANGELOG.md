@@ -4,8 +4,8 @@ One section per version, newest first, written from the commits when the version
 
 ## Unreleased
 
-- Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water keeps BlueMap's colours, as before. Live sync into JourneyMap does the same. **Look on JourneyMap** (Experimental tab) can keep BlueMap's own shading instead (**Original**), or for Detailed add cast shadows and warm lamplight at night (**Natural**).
-- New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them. It is for Xaero's map; on JourneyMap it changes water only in the Natural and Original looks.
+- Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water looks as before. Live sync into JourneyMap does the same. **Look on JourneyMap** (Experimental tab) can keep BlueMap's own shading instead (**Original**), or for Detailed add cast shadows and warm lamplight at night (**Natural**).
+- New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them.
 - **Detailed** downloads show seagrass and kelp on the sea floor, on both maps, and use the 3D tiles' own grass, leaf and water colours to correct a wrongly guessed biome, which left yellow or pale patches in forests.
 
 ## 1.12.2

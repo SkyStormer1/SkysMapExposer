@@ -372,8 +372,8 @@ written into your map: BlueMap's terrain shown under unexplored areas always use
 
 **Look on JourneyMap**, under it, is for downloads into JourneyMap, which keeps finished pictures.
 **Explored** (the default) has JourneyMap paint the downloaded land itself, day and night, so it looks like
-ground you explored, at every quality. Water keeps BlueMap's own colours, which show some depth where
-JourneyMap's is one flat blue; so **Detailed water** is the same as Standard there, and reads no 3D tiles.
+ground you explored, at every quality. Water, which JourneyMap draws one flat blue, keeps the colours of the
+download quality: BlueMap's own with Standard, the 3D tiles' with **Detailed water** and **Detailed**.
 **Natural** and **Original** keep BlueMap's own shading for land too; for a Detailed download, **Natural** adds
 the shadows of trees, cliffs and roofs, the shape of the sea floor, and warm lamplight on the night map.
 Download an area again to change its look. Xaero's map draws its own shading, so this does not change it.
