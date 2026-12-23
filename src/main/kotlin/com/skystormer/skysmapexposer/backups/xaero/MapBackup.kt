@@ -348,21 +348,24 @@ object MapBackup {
         val region = dimension.layeredMapRegions.getLeaf(layer, x, z)
         if (processor == null) true
         // A network moved you to another of its worlds meanwhile: what Xaero holds now is that one's, and not to be let go of.
-        else if (!XaeroWriter.isFolderNow(dimension, layer, folder)) putBackAgain() || triesLeft <= 0
-        else if (region == null) (putBackAgain() || triesLeft <= 0).also { if (it) found(dimension, x, z, layer, file) }
+        else if (!XaeroWriter.isFolderNow(dimension, layer, folder)) putBackAgain()
+        else if (region == null) putBackAgain().also { if (it) found(dimension, x, z, layer, file) }
         else if (!XaeroWriter.letGo(processor, region, Files.exists(file))) false.also { XaeroWriter.holdSave(region) }
         // Xaero may have been saving it as it was put back, too slow to wait for: put back again now it holds nothing of it.
-        else putBackAgain() || triesLeft <= 0
+        else putBackAgain()
     } catch (e: Throwable) {
         Log.error("Could not have Xaero read region ${x}_$z again after putting it back", e)
         --triesLeft <= 0
     }
 
-    /** Whether the region's file is the copy's; put back once more if not, while tries are left. */
+    /** Whether this is done with: the region's file is the copy's, or no tries are left. Put back once more if not. */
     private fun LetGo.putBackAgain(): Boolean {
         if (Backups.isPutBack(batch, folder, entry)) return true
-        if (triesLeft-- > 0) putBackOne(batch, folder, entry)
-        else Log.warn("Region {}_{} did not stay as it was put back", x, z)
+        if (triesLeft-- <= 0) {
+            Log.warn("Region {}_{} did not stay as it was put back", x, z)
+            return true
+        }
+        putBackOne(batch, folder, entry)
         return false
     }
 
