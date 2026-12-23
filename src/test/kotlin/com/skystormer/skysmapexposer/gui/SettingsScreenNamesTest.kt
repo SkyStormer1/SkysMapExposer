@@ -19,7 +19,7 @@ class SettingsScreenNamesTest {
     private val code: String by lazy {
         val root = generateSequence(Paths.get("").toAbsolutePath()) { it.parent }
             .first { Files.isRegularFile(it.resolve("README.md")) && Files.isDirectory(it.resolve("src/main/kotlin")) }
-        root.resolve("src/main/kotlin/com/skystormer/skysmapexposer/gui/SettingsScreen.kt").readText()
+        root.resolve("src/main/kotlin/com/skystormer/skysmapexposer/gui/SettingsScreen.kt").readText().replace("\r\n", "\n")
     }
 
     /** What each kind of entry edits: a switch a Boolean, a slider or a choice a whole number, a size a Float. */
