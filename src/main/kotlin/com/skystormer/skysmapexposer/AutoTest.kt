@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.FillEstimate
 import com.skystormer.skysmapexposer.download.xaero.XaeroDownload
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomePicks
@@ -323,7 +324,7 @@ object AutoTest {
                 }
                 "fillcheck" -> {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.radius = rest.toInt()
-                    com.skystormer.skysmapexposer.terrain.TerrainFill.check { problem, estimate -> Log.info("AutoTest: fill check: {}", problem ?: estimate?.text) }
+                    com.skystormer.skysmapexposer.terrain.FillEstimate.check { problem, estimate -> Log.info("AutoTest: fill check: {}", problem ?: estimate?.text) }
                 }
                 "fillstop" -> {
                     com.skystormer.skysmapexposer.terrain.TerrainFill.cancel()

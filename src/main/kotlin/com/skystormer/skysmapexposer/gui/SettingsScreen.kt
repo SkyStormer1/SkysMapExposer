@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.skystormer.skysmapexposer.terrain.FillEstimate
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.Config
@@ -608,12 +609,12 @@ object SettingsScreen {
                     // Known not to work here (no 3D tiles): greyed out, saying why.
                     tip = {
                         if (TerrainFill.running) null
-                        else TerrainFill.knownProblem(fillSource.value) ?: Ui.text(
+                        else FillEstimate.knownProblem(fillSource.value) ?: Ui.text(
                             "skysmapexposer.settings.rebuilds_chunks_around_you",
                             chosenFill().joinToString(Ui.text("skysmapexposer.common.and")).ifEmpty { Ui.text("skysmapexposer.settings.mods_switched_on_above") },
                         )
                     },
-                    active = { TerrainFill.running || (chosenFill().isNotEmpty() && TerrainFill.knownProblem(fillSource.value) == null && !checkingFill) },
+                    active = { TerrainFill.running || (chosenFill().isNotEmpty() && FillEstimate.knownProblem(fillSource.value) == null && !checkingFill) },
                 ) {
                     if (TerrainFill.running) TerrainFill.cancel() else askToFill()
                 },
@@ -655,7 +656,7 @@ object SettingsScreen {
             checkingFill = true
             fillSaid = Ui.text("skysmapexposer.settings.checking_bluemaps_3d_tiles")
             val source = fillSource.value
-            TerrainFill.check(source) { problem, estimate ->
+            FillEstimate.check(source) { problem, estimate ->
                 checkingFill = false
                 if (problem != null || estimate == null) {
                     fillSaid = problem ?: ""

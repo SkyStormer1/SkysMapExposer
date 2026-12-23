@@ -486,7 +486,7 @@ object VoxyLiveSync {
             val minSectionY = Math.floorDiv(job.minY, 16)
 
             // Found the same way as the fill finds them, so both agree on which tiles there are.
-            val rendered = TerrainFill.discoverSurfaceTiles(
+            val rendered = FillPieces.discoverSurfaceTiles(
                 job.blueMap, job.map, layout, playerChunkX * 16 + 8, playerChunkZ * 16 + 8, syncRadius,
             ) { job.stopped }.tiles.toMutableSet()
             if (job.stopped) return
@@ -846,7 +846,7 @@ object VoxyLiveSync {
                 val cx = playerChunkX
                 val cz = playerChunkZ
                 val radius = syncRadius
-                rendered.addAll(TerrainFill.discoverSurfaceTiles(job.blueMap, job.map, layout, cx * 16 + 8, cz * 16 + 8, radius) { job.stopped }.tiles)
+                rendered.addAll(FillPieces.discoverSurfaceTiles(job.blueMap, job.map, layout, cx * 16 + 8, cz * 16 + 8, radius) { job.stopped }.tiles)
                 discoveredAtX = cx
                 discoveredAtZ = cz
                 discoveredRadius = radius
