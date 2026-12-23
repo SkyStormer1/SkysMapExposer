@@ -48,6 +48,17 @@ class RestoreTest {
     }
 
     @Test
+    fun `new land with no file yet is part of the map, blank ones not and none twice`() {
+        val folder = Files.createTempDirectory("regions")
+        file(folder, "0_0.zip", "explored")
+        file(folder, "1_0.zip", "explored")
+        val held = listOf(0 to 0, 2 to 0, 3 to 0)
+        assertEquals(setOf(0 to 0, 1 to 0, 2 to 0), Backups.regionsAnd(folder, held) { it != 3 to 0 }.toSet())
+        assertEquals(3, Backups.regionsAnd(folder, held) { it != 3 to 0 }.size)
+        assertEquals(listOf(2 to 0), Backups.regionsAnd(folder.resolve("none yet"), listOf(2 to 0)) { true })
+    }
+
+    @Test
     fun `a batch of only regions that had no file still has something to put back`(@TempDir root: Path) {
         val batch = root.resolve("batch")
         Files.createDirectories(batch)

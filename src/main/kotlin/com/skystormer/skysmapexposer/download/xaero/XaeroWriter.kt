@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.xaero
 
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
@@ -228,6 +229,17 @@ object XaeroWriter {
         val held = processor.mapWorld?.currentDimension?.layeredMapRegions?.unsyncedSet ?: return emptySet()
         // Xaero adds to and takes from it under its own lock.
         return synchronized(held) { held.filter { it is MapRegion && it.caveLayer == layer }.mapTo(HashSet()) { it.regionX to it.regionZ } }
+    }
+
+    /**
+     * Every region of the map [shown]: those with a file, and new land Xaero holds but has not saved yet, which has
+     * no file for its first minute. Client thread.
+     */
+    fun regions(shown: Shown): List<Pair<Int, Int>> {
+        val dimension = shown.processor.mapWorld?.currentDimension
+        return Backups.regionsAnd(shown.folder, inMemory(shown.processor, shown.layer)) { (x, z) ->
+            dimension?.layeredMapRegions?.getLeaf(shown.layer, x, z)?.let(::mayBeUnsaved) == true
+        }
     }
 
     /**

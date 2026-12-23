@@ -34,7 +34,7 @@ object JourneyMapBackups {
      */
     fun backUpWholeMap(): String {
         val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        val regions = Backups.regionsIn(target.folder)
+        val regions = JourneyMapFiles.regions(target.dimensionId, target.folder)
         val files = regions.map { (rx, rz) -> JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString() }
         val held = heldPixels(target.folder.parent, target.dimensionId, files.zip(regions))
         return Backups.copyWholeMap(Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server()), files, held, JourneyMapFiles::write)

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.overlay.MapAge
@@ -88,6 +89,17 @@ internal object JourneyMapFiles {
             if (!warnedMemory) Log.warn("This JourneyMap keeps its map differently; BlueMap's terrain shows wherever BlueMap has something: {}", e.toString())
             warnedMemory = true
             emptyMap()
+        }
+    }
+
+    /**
+     * Every region of [dimension]'s day map, whose folder is [folder]: those with a file, and new land JourneyMap holds
+     * but has not saved yet, which has no file for its first minute. Client thread.
+     */
+    fun regions(dimension: String, folder: Path): List<Pair<Int, Int>> {
+        val held = heldRegions(folder.parent)
+        return Backups.regionsAnd(folder, held.values.map { it.regionCoord.regionX to it.regionCoord.regionZ }) { (x, z) ->
+            heldDay(folder.parent, dimension, x, z)?.let(::pixelsOf)?.any { it ushr 24 != 0 } == true
         }
     }
 

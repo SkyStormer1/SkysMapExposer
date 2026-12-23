@@ -196,7 +196,7 @@ object MapBackup {
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
             // Those Xaero has not saved once yet too: new land has no file for its first minute.
-            val regions = (Backups.regionsIn(shown.folder) + XaeroWriter.inMemory(shown.processor, shown.layer)).distinct()
+            val regions = XaeroWriter.regions(shown)
             val saving = afterSaving(origin, regions, { Ui.tell(Ui.text("skysmapexposer.backup.could_not_copy_map")) }) { saved ->
                 Ui.tell(Backups.copyWholeMap(saved, Backups.regionsIn(saved.folder).map { (x, z) -> regionFile(x, z) }))
             }
