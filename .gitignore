@@ -30,3 +30,8 @@ logs/
 *.log
 *.hprof
 .kotlin/
+
+# Notes never go in the repo: only these two at the top level
+/*.md
+!/README.md
+!/CHANGELOG.md
