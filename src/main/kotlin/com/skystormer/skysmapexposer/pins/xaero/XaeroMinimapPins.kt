@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
-import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import net.minecraft.client.Minecraft
 import xaero.common.HudMod
@@ -128,14 +127,9 @@ object XaeroMinimapPins {
             pose.translate(partialX, partialY, 0.0)
             val size = sizeOf(pin)
             pose.scale(scale * size, scale * size, 1f)
-            if (pin is Markers.Ping) PinDrawing.beam(pin, HALF, BEAM_HEIGHT) { x1, y1, x2, y2, colour -> graphics.fill(x1, y1, x2, y2, colour) }
-            val icon = XaeroPins.iconFor(pin)
             val renderer = context.iconRenderer
-            if (icon != null && renderer != null) {
-                PinDrawing.quad(renderer.begin(icon.view), pose.last().pose(), icon, 12f)
-            } else {
-                graphics.fill(-HALF + 2, -HALF + 2, HALF - 2, HALF - 2, 0xFF000000.toInt())
-                graphics.fill(-HALF + 3, -HALF + 3, HALF - 3, HALF - 3, XaeroPins.dotColour(pin))
+            XaeroPins.drawPin(pin, HALF, 12f, BEAM_HEIGHT, pose, renderer != null, { renderer!!.begin(it.view) }) { x1, y1, x2, y2, colour ->
+                graphics.fill(x1, y1, x2, y2, colour)
             }
             pose.popPose()
             return true

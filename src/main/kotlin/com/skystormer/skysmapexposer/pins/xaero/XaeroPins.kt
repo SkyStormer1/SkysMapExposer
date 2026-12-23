@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.pins.xaero
 
+import com.mojang.blaze3d.vertex.PoseStack
+import com.mojang.blaze3d.vertex.BufferBuilder
 import com.skystormer.skysmapexposer.xaero.XaeroMapMenus
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.Config
@@ -188,16 +190,11 @@ object XaeroPins {
             pose.translate(partialX, partialY, 0.0)
             pose.scale(scale, scale, 1f)
             val half = halfOf(pin)
-            val icon = iconFor(pin)
             // Drawn first and a little bigger than the face, which is batched and lands on top.
             if (pin is Markers.Player && pin.uuid == MapPins.goneTo) rainbowOutline(graphics, half)
-            if (pin is Markers.Ping) PinDrawing.beam(pin, half, BEAM_HEIGHT) { x1, y1, x2, y2, colour -> graphics.fill(x1, y1, x2, y2, colour) }
             val renderer = context.iconRenderer
-            if (icon != null && renderer != null) {
-                PinDrawing.quad(renderer.begin(icon.view), pose.last().pose(), icon, sizeOf(pin))
-            } else {
-                graphics.fill(-half + 2, -half + 2, half - 2, half - 2, 0xFF000000.toInt())
-                graphics.fill(-half + 3, -half + 3, half - 3, half - 3, dotColour(pin))
+            drawPin(pin, half, sizeOf(pin), BEAM_HEIGHT, pose, renderer != null, { renderer!!.begin(it.view) }) { x1, y1, x2, y2, colour ->
+                graphics.fill(x1, y1, x2, y2, colour)
             }
             if (hovered) {
                 val font = Minecraft.getInstance().font
@@ -248,6 +245,25 @@ object XaeroPins {
     /** What hovering [pin] says ([MapPins.details]): its label, and the rest in grey. */
     fun describe(pin: Markers.Pin): Component =
         Component.literal(pin.label).append(Component.literal(MapPins.details(pin).replace("\n", " \n ")).withStyle { it.withColor(0xAAAAAA) })
+
+    /**
+     * [pin] itself, centred: a ping's beam, then its picture [size] across, or a square with [half] to each side
+     * until that has loaded. The same on the world map and the minimap ([XaeroMinimapPins]), which are two mods with a
+     * renderer each: [begin] and [fill] go through it, [begin] only when it is [ready].
+     */
+    internal inline fun drawPin(
+        pin: Markers.Pin, half: Int, size: Float, beamHeight: Int, pose: PoseStack, ready: Boolean, begin: (PinDrawing.Icon) -> BufferBuilder,
+        crossinline fill: (x1: Int, y1: Int, x2: Int, y2: Int, colour: Int) -> Unit,
+    ) {
+        if (pin is Markers.Ping) PinDrawing.beam(pin, half, beamHeight) { x1, y1, x2, y2, colour -> fill(x1, y1, x2, y2, colour) }
+        val icon = iconFor(pin)
+        if (icon != null && ready) {
+            PinDrawing.quad(begin(icon), pose.last().pose(), icon, size)
+        } else {
+            fill(-half + 2, -half + 2, half - 2, half - 2, 0xFF000000.toInt())
+            fill(-half + 3, -half + 3, half - 3, half - 3, dotColour(pin))
+        }
+    }
 
     /** [pin]'s picture ([MapPins.picture]) for Xaero's renderers; null for a plain square of [dotColour]. */
     fun iconFor(pin: Markers.Pin): PinDrawing.Icon? = MapPins.picture(pin)?.let(PinDrawing::icon)
