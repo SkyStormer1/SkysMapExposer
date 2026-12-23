@@ -166,7 +166,7 @@ tasks.processResources {
 }
 
 tasks.jar {
-    from(rootProject.file("LICENSE")) { rename { "${it}_${base.archivesName.get()}" } }
+    from(listOf(rootProject.file("LICENSE"), rootProject.file("THIRD-PARTY-NOTICES"))) { rename { "${it}_${base.archivesName.get()}" } }
 }
 
 // The test driver (AutoTest) is left out of the jar unless asked for: `-Pautotest` builds a jar for

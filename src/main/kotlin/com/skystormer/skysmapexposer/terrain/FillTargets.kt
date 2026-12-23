@@ -6,6 +6,8 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
+import com.skystormer.skysmapexposer.serverdata.SavedChunk
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.seibel.distanthorizons.core.api.internal.SharedApi
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector
@@ -28,8 +30,6 @@ import net.minecraft.SharedConstants
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.nbt.CompoundTag
-import net.minecraft.nbt.ListTag
-import net.minecraft.nbt.NbtOps
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunk
@@ -229,39 +229,13 @@ class BobbyTarget private constructor(
     }
 
     private fun tag(chunk: BuiltChunk): CompoundTag {
-        val root = CompoundTag()
-        root.putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version())
-        root.putInt("xPos", chunk.pos.x())
-        root.putInt("yPos", chunk.minSectionY)
-        root.putInt("zPos", chunk.pos.z())
-        root.putBoolean("isLightOn", true)
-        root.putString("Status", "full")
-        root.putBoolean(MARKER, true)
-        val sections = ListTag()
-        val blockCodec = factory.blockStatesContainerCodec()
-        val biomeCodec = factory.biomeContainerCodec()
-        for (i in chunk.sections.indices) {
-            val section = CompoundTag()
-            section.putByte("Y", (chunk.minSectionY + i).toByte())
-            section.put("block_states", blockCodec.encodeStart(NbtOps.INSTANCE, chunk.sections[i].states).getOrThrow())
-            section.put("biomes", biomeCodec.encodeStart(NbtOps.INSTANCE, chunk.sections[i].biomes).getOrThrow())
-            if (!chunk.blockLight[i].isEmpty) section.putByteArray("BlockLight", chunk.blockLight[i].data)
-            if (!chunk.skyLight[i].isEmpty) section.putByteArray("SkyLight", chunk.skyLight[i].data)
-            sections.add(section)
-        }
-        // Open sky over the top of the world.
-        val above = CompoundTag()
-        above.putByte("Y", (chunk.minSectionY + chunk.sections.size).toByte())
-        above.putByteArray("SkyLight", ByteArray(2048) { 0xFF.toByte() })
-        sections.add(above)
-        root.put("sections", sections)
-        root.put("block_entities", ListTag())
-        return root
+        val sections = Array(chunk.sections.size) { Section(chunk.minSectionY + it, chunk.sections[it], chunk.blockLight[it], chunk.skyLight[it]) }
+        return SavedChunk(factory, chunk.minSectionY, sections.size).write(chunk.pos, sections) { it.putBoolean(MARKER, true) }
     }
 
     companion object {
         /** Marks a chunk this mod made, so other tools can tell it from a real one. */
-        const val MARKER = "skysmapexposer_bluemap"
+        const val MARKER = SavedChunk.BLUEMAP
         private const val SHOW_FOR_MS = 30_000L
 
         fun isOurs(saved: CompoundTag): Boolean = saved.getBooleanOr(MARKER, false)

@@ -721,8 +721,9 @@ the test's comment says how to run it. It holds colours, heights and biome names
 
 ## Originality
 
-Written from scratch; no code was copied from any other project. Contributions are welcome and
-credited below.
+Written from scratch, except for one part: reading the land a server sends uses code from
+[LOD Server Support](https://github.com/VoX/lod-server-support) (MIT, © 2026 VoX), also called Voxy Server Side. Its
+notice is in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) and inside the jar. Contributions are welcome and credited below.
 
 - [MapLink](https://github.com/thebuildcraft/MapLink) (GPL-3.0) does similar things. It was looked
   at only to see what it does, not how.
