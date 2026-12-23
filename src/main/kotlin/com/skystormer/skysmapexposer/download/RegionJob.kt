@@ -421,6 +421,18 @@ open class RegionJob<T>(
         Ui.tell(chatLine(line, batch?.let { BackupCommands.undoButton() }))
     }
 
+    /** Where its copies go: asked for now, as the server is gone once you leave it. */
+    private val backupRoot = Backups.backupRoot()
+
+    /**
+     * You left with it under way: what to do once nothing more is written of it, so `undo` finds what
+     * it had changed when you come back, though there is no chat to say so in.
+     */
+    fun whenLeft(): () -> Unit {
+        val name = Backups.batchName(label)
+        return { undoable(backupRoot, name)?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it, root = backupRoot) } }
+    }
+
     /** What the map's status line says of it: its question, what it waits for, how far it has got; its end line for a while after. */
     fun status(): String? {
         endLine?.let { line -> return line.takeIf { System.currentTimeMillis() - endedAt <= if (failed) FAILED_SHOWN else ENDED_SHOWN } }

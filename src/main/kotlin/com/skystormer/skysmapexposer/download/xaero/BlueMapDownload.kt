@@ -200,7 +200,10 @@ object BlueMapDownload {
 
     /** Leaving the server: nothing more can be written, and Xaero saves what it holds itself. */
     fun forget() {
-        job?.cancel()
+        job?.let { left ->
+            left.cancel()
+            Log.guarded("Could not note the download you left for undo", left.whenLeft())
+        }
         job = null
         RegionJob.last = null
     }
