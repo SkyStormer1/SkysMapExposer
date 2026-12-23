@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.BobbyCopies
@@ -315,6 +316,48 @@ class BackupRulesTest {
         assertEquals(listOf("1_0.zip" + Backups.ABSENT), plan.files)
         assertEquals(mapOf((0 to 0) to bits(0)), plan.clear)
         assertEquals(2, plan.cleared)
+    }
+
+    @Test
+    fun `in the Nether what you saw since stays, and a region going back whole says what goes with it`() {
+        val batch = undoBatch(100 * MINUTE)
+        for (region in listOf("0_0.zip", "1_0.zip")) Files.writeString(batch.resolve(region + Backups.ABSENT), "")
+        for (region in listOf("2_0.zip", "3_0.zip")) Files.writeString(batch.resolve(region), "before")
+        records.downloadedGround.record(world, 0, 0, 101)
+        records.downloadedGround.record(world, 9, 0, 101)
+        records.visits.record(world, 9, 0, 105)
+        // On another layer, before any of this.
+        records.visits.record(world, 40, 0, 50)
+        records.visits.record(world, 64, 0, 105)
+        records.visits.record(world, 96, 0, 50)
+        val plan = UndoPlan.of(preview(batch), records, sure = false, redo = false)
+        assertEquals(listOf("1_0.zip" + Backups.ABSENT, "2_0.zip", "3_0.zip"), plan.files)
+        assertEquals(mapOf((0 to 0) to bits(0)), plan.clear)
+        assertEquals(listOf(2, 1, 1), listOf(plan.cleared, plan.stays, plan.newer))
+        val said = plan.describe(redo = false)
+        assertTrue("1 region had no land you were in" in said, said)
+        assertTrue("What you saw there stays" in said, said)
+        assertTrue("What your map drew there since goes too" in said, said)
+    }
+
+    @Test
+    fun `an undo the game closes on can be undone itself`() {
+        val batch = undoBatch(1)
+        for (region in listOf("0_0.zip", "1_0.zip")) {
+            Files.writeString(batch.resolve(region), "before")
+            Files.writeString(map.resolve(region), "after")
+        }
+        BackupCommands.changed(".zip", "a download", batch.fileName.toString(), root = root)
+        val undoing = preview(batch).also { it.started = BackupCommands.beginning(root, ".zip", "a download", redo = false) }
+        assertThrows(Error::class.java) {
+            Backups.putBack(root, undoing, "here") { from, into, entry ->
+                if (entry.startsWith("1")) throw Error("the game closes")
+                Backups.putBackFile(from, into, entry)
+            }
+        }
+        val left = root.resolve(BackupCommands.newestBatches(root).single())
+        assertNotEquals(batch, left)
+        assertEquals("after", Files.readString(left.resolve("0_0.zip")))
     }
 
     @Test

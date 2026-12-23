@@ -27,6 +27,7 @@ import com.skystormer.skysmapexposer.backups.Backups.server
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
@@ -285,6 +286,19 @@ object BackupCommands {
         save(root, history)
     }
 
+    /**
+     * To be told the copy of before once an undo, or a [redo], of [what] has put its first region back: noted as a change of
+     * its own right then, so if the game closes on it, undo still finds what was there. Once only.
+     */
+    internal fun beginning(root: Path, extension: String, what: String, redo: Boolean): (String) -> Unit {
+        val noted = AtomicBoolean()
+        return { before ->
+            if (noted.compareAndSet(false, true)) {
+                changed(extension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", what), before, keepRedo = true, root = root)
+            }
+        }
+    }
+
     /** The copies `undo` would use now, for either map. */
     @Synchronized
     fun newestBatches(root: Path): Set<String> = history(root).let { h -> listOf(".zip", ".png").mapNotNullTo(HashSet()) { h.toUndo(it)?.batch } }
@@ -338,7 +352,10 @@ object BackupCommands {
                 )
                 return@plan
             }
-            // Nothing else can change the history meanwhile: no job or other restore starts while this runs.
+            // Nothing else can change the history meanwhile: no job or other restore starts while this runs. Once it is
+            // over, [history] is saved over what is noted while it is not.
+            val begun = beginning(root, adapter.regionExtension, step.what, redo)
+            preview.started = begun
             carryOut(adapter, plan) { restored, note ->
                 if (restored == null) {
                     context.source.sendError(Component.literal(note!!))
@@ -347,7 +364,7 @@ object BackupCommands {
                 if (restored.failed != null) {
                     // Not undone or redone after all: what it did put back is a change of its own, undone
                     // first; what could be redone, this step included, still can be.
-                    changed(adapter.regionExtension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", step.what), restored.before, keepRedo = true)
+                    begun(restored.before)
                     return@carryOut stoppedPartWay(context, restored, note)
                 }
                 if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)

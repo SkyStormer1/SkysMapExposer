@@ -89,6 +89,10 @@ class VisitedLand(
         fun hasYourOwn(records: ServerRecords, dimension: String, rx: Int, rz: Int): Boolean =
             (0 until CHUNKS).any { !mayTakeOff(records, dimension, rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
 
+        /** Whether you were in region ([rx], [rz]) at [minute] or after, on whichever layer. */
+        fun visitedSince(records: ServerRecords, dimension: String, rx: Int, rz: Int, minute: Int): Boolean =
+            (0 until CHUNKS).any { records.visits.lastSeen(dimension, rx * 32 + (it and 31), rz * 32 + (it shr 5)) >= minute }
+
         private fun writtenAt(records: ServerRecords, dimension: String, x: Int, z: Int): Int = maxOf(
             records.downloadedGround.lastSeen(dimension, x, z),
             records.mapServedAt.lastSeen(dimension, x, z),

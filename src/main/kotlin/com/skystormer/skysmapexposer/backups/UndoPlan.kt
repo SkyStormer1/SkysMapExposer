@@ -34,6 +34,10 @@ class UndoPlan(
     val copySize: Long,
     /** The bytes there are for it, or null if there is no limit. */
     val room: Long? = null,
+    /** Regions of [cleared] where you were since, so what you saw stays and only the rest goes. */
+    val stays: Int = 0,
+    /** Regions of [back] where you were since. They go back whole, with what your map drew there since. */
+    val newer: Int = 0,
 ) {
     /** Whether it would change anything. */
     val any: Boolean get() = files.isNotEmpty() || clear.isNotEmpty()
@@ -41,7 +45,9 @@ class UndoPlan(
     /** In plain words what goes back and what does not. Each part ends in a space. */
     fun describe(redo: Boolean, limit: Long? = room): String = buildString {
         if (back > 0) append(Ui.plural("skysmapexposer.backup.part_back", back))
-        if (cleared > 0) append(Ui.plural("skysmapexposer.backup.part_cleared", cleared))
+        if (newer > 0) append(Ui.plural("skysmapexposer.backup.part_newer", newer))
+        if (cleared > stays) append(Ui.plural("skysmapexposer.backup.part_cleared", cleared - stays))
+        if (stays > 0) append(Ui.plural("skysmapexposer.backup.part_stays", stays))
         if (lost > 0) append(Ui.plural(if (redo) "skysmapexposer.backup.part_not_redone" else "skysmapexposer.backup.part_lost", lost))
         if (noRoom > 0) append(Ui.plural("skysmapexposer.backup.part_no_room", noRoom))
         if (BackupLimit.isOver(copySize, limit)) append(Ui.text("skysmapexposer.backup.part_not_back"))
@@ -78,24 +84,31 @@ class UndoPlan(
             val clear = LinkedHashMap<Pair<Int, Int>, BitSet>()
             var back = 0
             var cleared = 0
+            var stays = 0
+            var newer = 0
+            val created = preview.origin?.created
+            fun wasThereSince(region: Pair<Int, Int>) =
+                records != null && created != null && VisitedLand.visitedSince(records, dimension, region.first, region.second, Clock.minutesOf(created))
             fun clearSince(region: Pair<Int, Int>, at: Long, map: Path? = preview.target.folder): Boolean {
-                if (records == null || !sure) return false
+                if (records == null) return false
                 val chunks = VisitedLand.writtenSince(records, dimension, region.first, region.second, map, Clock.minutesOf(at))
                 if (!chunks.isEmpty) clear[region] = chunks
                 return true
             }
             for (entry in preview.regions) {
+                val region = Backups.regionOf(entry.removeSuffix(ABSENT))
                 if (!entry.endsWith(ABSENT)) {
                     files += entry
                     back++
+                    if (region != null && wasThereSince(region)) newer++
                     continue
                 }
                 cleared++
-                val region = Backups.regionOf(entry.removeSuffix(ABSENT)) ?: continue
-                // It had no file, so its file goes. Unless you were there since: then only what was written goes.
-                val yours = sure && records != null && VisitedLand.hasYourOwn(records, dimension, region.first, region.second)
-                val at = preview.origin?.created
-                if (!yours || at == null || !clearSince(region, at, map = null)) files += entry
+                region ?: continue
+                // It had no file, so its file goes. Unless you were there since: then only what was written goes. In the Nether
+                // and in caves the records don't say which layer you were on, so there only a visit since then counts.
+                val yours = records != null && if (sure) VisitedLand.hasYourOwn(records, dimension, region.first, region.second) else wasThereSince(region)
+                if (yours && created != null && clearSince(region, created, map = null)) stays++ else files += entry
             }
             var lost = 0
             var noRoom = 0
@@ -103,7 +116,7 @@ class UndoPlan(
                 val region = Backups.regionOf(note.region) ?: continue
                 when {
                     redo || note.why == NotCopied.Why.TAKEN_OFF || note.at == null -> lost++
-                    !clearSince(region, note.at) -> lost++
+                    !sure || !clearSince(region, note.at) -> lost++
                     note.why == NotCopied.Why.NO_ROOM -> noRoom++
                     region in clear -> cleared++
                     // Written before this mod noted which map it went into, so it can't be told what may go.
@@ -112,7 +125,7 @@ class UndoPlan(
                 }
             }
             val size = files.sumOf { entry -> preview.target.folder.resolve(entry.removeSuffix(ABSENT)).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
-            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)))
+            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)), stays, newer)
         }
     }
 }
