@@ -25,11 +25,17 @@ internal class SentChunk(val pos: ChunkPos, val time: Long, unpack: () -> Array<
 /** The mod is too busy right now. Nothing is wrong with the chunk, so it is asked for again. */
 internal class TryLater : Exception("busy")
 
+/** The mod can't say what blocks it has where you were, so it is left as it is. Asked for again after a while, a few times. */
+internal class CantRead : Exception("it can't say what it has there")
+
 /** How saving a chunk to every ticked mod went. */
 internal sealed interface Saved {
     /** Every mod has it, or had something better. The oldest copy is from second [time], 0 if we can't tell. */
     class At(val time: Long) : Saved
     data object LATER : Saved
+
+    /** One could not say what it has there ([CantRead]). */
+    data object UNREAD : Saved
     data object FAILED : Saved
 }
 
@@ -62,6 +68,9 @@ internal fun saveTo(mods: List<LandTarget>, chunk: SentChunk, about: () -> Unit,
             }
         } catch (_: TryLater) {
             Saved.LATER
+        } catch (e: CantRead) {
+            went(mod, e)
+            Saved.UNREAD
         } catch (e: LinkageError) {
             went(mod, e)
             Saved.LATER
@@ -69,7 +78,7 @@ internal fun saveTo(mods: List<LandTarget>, chunk: SentChunk, about: () -> Unit,
             went(mod, if (e is IllegalStateException) RuntimeException(e.message, e) else e)
             Saved.FAILED
         }
-        if (result != null && worst != Saved.FAILED) worst = result
+        if (result != null && (worst == null || worst == Saved.LATER || result == Saved.FAILED)) worst = result
     }
     return worst ?: Saved.At(Rules.askWith(now) ?: 0L)
 }
@@ -158,8 +167,10 @@ internal class DhLand(
     override fun held(positions: List<ChunkPos>): List<Held> = positions.map { pos ->
         val (x, z) = pos.x() to pos.z()
         val hash = dh.hashOrNull(pos) ?: 0
-        // A hash means DH once took a chunk there. Looking at the land itself takes much longer.
-        val empty = hash == 0 && synchronized(dh) { dh.wants(pos) }
+        // A hash means DH once took a chunk there. Looking at the land itself takes much longer. Where you or the server
+        // brought it land, it is looked at as it is now, or it would look empty and be written over.
+        val mayHave = records.visits.lastSeen(dimension, x, z) != 0 || records.dhServed.lastSeen(dimension, x, z) != 0
+        val empty = hash == 0 && synchronized(dh) { if (mayHave) dh.wantsNow(pos) else dh.wants(pos) }
         Rules.heldByRecords(
             empty, records.dhGround.isOurs(dimension, x, z, hash), records.visits.lastSeen(dimension, x, z),
             kept = 0, served = 0, servedTime = records.dhServed.lastSeen(dimension, x, z),
@@ -169,7 +180,9 @@ internal class DhLand(
     override fun write(chunk: SentChunk, merge: Boolean, mayWrite: () -> Boolean): Boolean {
         val (pos, x, z) = Triple(chunk.pos, chunk.pos.x(), chunk.pos.z())
         if (isInLine(pos)) throw TryLater()
-        val sections = if (merge) KeepSeen.merge(chunk.sections, own(chunk) ?: return true) else chunk.sections
+        // The last one is not in what DH can be asked for yet, and would be missing from the merge.
+        if (merge && given.containsKey(pos)) throw TryLater()
+        val sections = if (merge) KeepSeen.merge(chunk.sections, own(chunk) ?: throw CantRead()) else chunk.sections
         val prepared = dh.prepare(
             BuiltChunk(pos, sections.first().y, Array(sections.size) { sections[it].blocks }, Array(sections.size) { sections[it].skyLight ?: DataLayer() }, Array(sections.size) { sections[it].blockLight ?: DataLayer() }),
         )

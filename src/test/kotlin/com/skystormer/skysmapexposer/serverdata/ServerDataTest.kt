@@ -319,6 +319,7 @@ class ServerDataTest {
             Mod("busy", { throw TryLater() }) to Saved.LATER,
             Mod("closed", { error("no world") }) to Saved.LATER,
             Mod("gone", { throw NoSuchMethodError("x") }) to Saved.LATER,
+            Mod("silent", { Held(Origin.SEEN, 50) }, { throw CantRead() }) to Saved.UNREAD,
             Mod("fails", { Held.NOTHING }, { throw java.io.IOException("x") }) to Saved.FAILED,
             Mod("refuses", { Held.NOTHING }, { error("x") }) to Saved.FAILED,
         )
@@ -443,6 +444,22 @@ class ServerDataTest {
             wanted.saved(at, null)
         }
         assertFalse(at in wanted.fresh(0).chunks)
+    }
+
+    @Test
+    fun `land a mod cannot read is asked for again after a wait, a few times, and once it changes`() {
+        val at = Protocol.pack(0, 0)
+        val wanted = Wanted().known(0, time = 5)
+        for (n in 1L..Wanted.MAX_TRIES) {
+            assertTrue(at in wanted.fresh(0).chunks)
+            wanted.arrived(at)
+            wanted.notRead(at)
+            assertFalse(at in wanted.fresh(0).chunks, "not right away")
+            repeat((Wanted.UNREAD_TICKS * n).toInt()) { wanted.next(0, 0, 0) { false } }
+        }
+        assertFalse(at in wanted.fresh(0).chunks)
+        wanted.changed(at)
+        assertEquals(0L, wanted.fresh(0).let { it.times[it.chunks.indexOf(at)] }, "never counted as saved")
     }
 
     @Test

@@ -346,6 +346,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
                         when (val end = result) {
                             Saved.LATER -> wanted.notSaved(at)
                             Saved.FAILED -> wanted.saved(at, null)
+                            Saved.UNREAD -> wanted.notRead(at)
                             is Saved.At -> wanted.saved(at, end.time)
                         }
                     }
@@ -362,6 +363,9 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
             when (e) {
                 is LinkageError -> drop(target, e, broke = true)
                 is IllegalStateException -> drop(target, e, broke = false)
+                is CantRead -> if (cantRead.add(target.name)) {
+                    Log.warn("{} can't say what it has at chunk {}, {}, where you were: places like it stay as they are, and are tried again later", target.name, chunk.pos.x(), chunk.pos.z())
+                }
                 else -> say("Could not save chunk {}, {}: {}", chunk.pos, e)
             }
         }
@@ -370,6 +374,9 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         if (result is Saved.At) saved.incrementAndGet()
         return result
     }
+
+    /** The mods that could not say what they have somewhere, each said once. */
+    private val cantRead = ConcurrentHashMap.newKeySet<String>()
 
     private fun say(message: String, pos: ChunkPos, e: Throwable) {
         if (!closed && failed.incrementAndGet() <= MAX_SAID) Log.warn(message, pos.x(), pos.z(), e.toString())

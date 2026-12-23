@@ -38,6 +38,10 @@ class Wanted {
     private val waiting = LongOpenHashSet()
     private val failures = Long2LongOpenHashMap()
 
+    /** Not to be asked for again before this many [ticks] ([notRead]). */
+    private val notBefore = Long2LongOpenHashMap()
+    private var ticks = 0L
+
     /** Every chunk in this many rings around you is done, so they are not gone through again each time. */
     private var doneRings = 0
     private var centreX = 0
@@ -57,6 +61,7 @@ class Wanted {
      * [skip] says which chunks are none of our business right now.
      */
     fun next(centreX: Int, centreZ: Int, distance: Int, skip: (Long) -> Boolean): Next? {
+        ticks++
         sinceAsked++
         val soon = sinceAsked >= FAST_TICKS && waiting.size <= lastAsked / 20
         if (!soon && sinceAsked < SLOW_TICKS) return null
@@ -71,7 +76,7 @@ class Wanted {
             if (settled.contains(at) || skip(at)) return@nearestFirst true
             firstOpen = minOf(firstOpen, ringOf(at))
             when {
-                saving.contains(at) -> {}
+                saving.contains(at) || notBefore.get(at) > ticks -> {}
                 held.containsKey(at) -> {
                     chunks.add(at)
                     times.add(if (lost.contains(at)) 0L else held.get(at))
@@ -125,6 +130,7 @@ class Wanted {
         held.keys.removeIf(far)
         settled.removeIf(far)
         failures.keys.removeIf(far)
+        notBefore.keys.removeIf(far)
         changedMeanwhile.removeIf(far)
         // Not [lost]: the server remembers what it sent until you leave, so we have to remember what we lost of it.
         // There are never many of those.
@@ -149,6 +155,7 @@ class Wanted {
         held.clear()
         settled.clear()
         failures.clear()
+        notBefore.clear()
     }
 
     /** The same for one chunk. */
@@ -173,6 +180,7 @@ class Wanted {
         if (time != null) {
             held.put(at, time)
             failures.remove(at)
+            notBefore.remove(at)
             // Unless a second copy came in between: that one was not saved.
             if (!again) lost.remove(at)
         } else {
@@ -181,6 +189,12 @@ class Wanted {
             if (failures.addTo(at, 1L) + 1L < MAX_TRIES) return
         }
         if (!again) settled.add(at)
+    }
+
+    /** A mod can't say what it has there, so it was left alone. Asked for again after a while, and after [MAX_TRIES] only once it changes. */
+    fun notRead(at: Long) {
+        saved(at, null)
+        if (!settled.contains(at)) notBefore.put(at, ticks + UNREAD_TICKS * failures.get(at))
     }
 
     /** It was sent, but we had to drop it. Nothing is wrong with the chunk itself, so it is asked for again. */
@@ -210,6 +224,7 @@ class Wanted {
         if (saving.contains(at) || waiting.contains(at)) changedMeanwhile.add(at)
         reopen(at)
         failures.remove(at)
+        notBefore.remove(at)
     }
 
     /** You had the real chunk until [time]. Your mods save that one themselves. */
@@ -224,6 +239,9 @@ class Wanted {
         const val SLOW_TICKS = 20
         const val MAX_LOOKING_UP = 2048
         const val MAX_TRIES = 3L
+
+        /** 20 seconds, longer after each try. */
+        const val UNREAD_TICKS = 400L
         const val FORGET_EVERY = 8
 
         /** Calls [visit] for the square of [distance] chunks around a chunk, ring by ring from ring [from], until it says false. */

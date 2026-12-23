@@ -79,7 +79,7 @@ internal class BobbyLand(
                 val old = storage.read(chunk.pos).get(WAIT_S, TimeUnit.SECONDS).orElse(null)
                 // One the server's land is in already was kept when that happened.
                 yours = old?.takeIf { SavedChunk.held(it).origin == Origin.SEEN }
-                merged(chunk, old) ?: return true
+                merged(chunk, old) ?: throw CantRead()
             } else tag(chunk, chunk.sections)
         } catch (_: TimeoutException) {
             throw TryLater()

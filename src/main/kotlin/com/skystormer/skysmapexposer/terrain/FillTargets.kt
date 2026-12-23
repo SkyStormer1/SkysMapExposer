@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.serverdata.Origin
 import com.skystormer.skysmapexposer.serverdata.Rules
 import com.skystormer.skysmapexposer.serverdata.SavedChunk
 import com.skystormer.skysmapexposer.serverdata.Section
+import com.seibel.distanthorizons.api.interfaces.data.IDhApiTerrainDataCache
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.seibel.distanthorizons.core.api.internal.SharedApi
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector
@@ -484,7 +485,22 @@ class DhTarget private constructor(
      * Only where DH has nothing but air for the chunk, and never a chunk the server sent you: DH takes
      * those in itself, but not at once, and until then it has nothing for them either.
      */
-    override fun wants(pos: ChunkPos): Boolean {
+    override fun wants(pos: ChunkPos): Boolean = isEmpty(pos, cache)
+
+    /** [wants], not from [cache], which goes on saying what DH had when it was first asked. */
+    internal fun wantsNow(pos: ChunkPos): Boolean = freshly { isEmpty(pos, it) }
+
+    /** [ask] with a cache of its own, so the answer is what DH has now. Slower, as DH reads its files again. */
+    private fun <T> freshly(ask: (IDhApiTerrainDataCache) -> T): T {
+        val fresh = DhApi.Delayed.terrainRepo.createSoftCache()
+        return try {
+            ask(fresh)
+        } finally {
+            fresh.close()
+        }
+    }
+
+    private fun isEmpty(pos: ChunkPos, cache: IDhApiTerrainDataCache): Boolean {
         // Found in game: just after joining, the chunks around you were filled over.
         if (MapExposerClient.hasServersChunk(level, pos.x(), pos.z())) return false
         val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
@@ -510,10 +526,11 @@ class DhTarget private constructor(
 
     /**
      * The blocks DH has of the chunk, in [sectionCount] sections, in the order [DrawnGround.cell] gives. Null when it
-     * can't give every block, as for land it only keeps roughly.
+     * can't give every block, as for land it only keeps roughly. Always as it is now: an older copy could be the server's,
+     * without the ores you saw since.
      */
     internal fun blocks(pos: ChunkPos, sectionCount: Int): Array<BlockState>? {
-        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
+        val result = freshly { DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), it) }
         val columns = result.payload?.takeIf { result.success && it.size == 16 } ?: return null
         val height = sectionCount * 16
         val blocks = Array(height * 256) { Blocks.AIR.defaultBlockState() }
