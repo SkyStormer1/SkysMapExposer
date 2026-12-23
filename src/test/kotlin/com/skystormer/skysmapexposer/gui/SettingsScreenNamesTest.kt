@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.google.gson.JsonParser
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.gui.TicksEntry.Place
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,9 +17,12 @@ import kotlin.io.path.readText
  */
 class SettingsScreenNamesTest {
 
-    private val code: String by lazy {
-        val root = generateSequence(Paths.get("").toAbsolutePath()) { it.parent }
+    private val root by lazy {
+        generateSequence(Paths.get("").toAbsolutePath()) { it.parent }
             .first { Files.isRegularFile(it.resolve("README.md")) && Files.isDirectory(it.resolve("src/main/kotlin")) }
+    }
+
+    private val code: String by lazy {
         root.resolve("src/main/kotlin/com/skystormer/skysmapexposer/gui/SettingsScreen.kt").readText().replace("\r\n", "\n")
     }
 
@@ -83,6 +87,37 @@ class SettingsScreenNamesTest {
             "SourceLines.text(Sources.now)", "VoxyLiveSync.status()", "VoxyLiveSync.worldMapStatus()", "VoxyLiveSync.copiesStatus()", "TerrainFill.status()",
         )
         for (line in status) assertEquals(1, code.split("StatusEntry({ $line").size - 1, line)
+    }
+
+    /** How wide [text] is in the game's own font. */
+    private fun width(text: String): Int = text.sumOf { c ->
+        when (c) {
+            '!', '\'', ',', '.', ':', ';', 'i', '|' -> 2
+            '`', 'l' -> 3
+            ' ', 'I', '[', ']', 't' -> 4
+            '"', '(', ')', '*', '<', '>', 'f', 'k', '{', '}' -> 5
+            '@', '~' -> 7
+            else -> 6
+        }
+    }
+
+    @Test
+    fun `the longest text of every slider fits on it, in every language`() {
+        val longest = mapOf(
+            "chunks" to "512", "chunks.other" to "512", "rows.other" to "40", "percent" to "400", "seconds" to "10.5", "tiles_a_second.other" to "50",
+            "blocks" to "5000", "full_bluemap" to "", "server_data_furthest" to "", "no_limit" to "",
+        )
+        fun texts(language: String) = JsonParser.parseString(root.resolve("src/main/resources/assets/skysmapexposer/lang/$language.json").readText()).asJsonObject
+        val english = texts("en_us")
+        // Cloth Config's Reset button is beside it, as wide as its text in that language.
+        for ((language, reset) in listOf("en_us" to "Reset", "de_de" to "Zur\u00fccksetzen")) {
+            val room = SettingsColumn.FULL - (width(reset) + 6) - 2 - 4
+            for ((name, value) in longest) {
+                val key = "skysmapexposer.settings.$name"
+                val text = (texts(language).get(key) ?: english.get(key)).asString.replace("%s", value).replace("%%", "%")
+                assertTrue(width(text) <= room, "$language: \"$text\" is ${width(text)} wide, and there is room for $room")
+            }
+        }
     }
 
     @Test
