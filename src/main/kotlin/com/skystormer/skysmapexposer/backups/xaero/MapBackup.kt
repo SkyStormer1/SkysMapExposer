@@ -387,7 +387,7 @@ object MapBackup {
         }
     }
 
-    /** The restore under way, until Xaero has let go of all of it. */
+    /** The restore under way, until Xaero has dropped its old picture of all of it. */
     private var putting: Putting? = null
 
     /** The land around you, if you are in [dimension]. */
@@ -415,7 +415,7 @@ object MapBackup {
         }
     }
 
-    /** Has Xaero let go of [entries] of [batch], put back by [putting], a few a tick. */
+    /** Has Xaero drop what it holds of [entries] of [batch], put back by [putting], a few a tick. */
     private fun letGo(dimension: MapDimension, putting: Putting, batch: Path, entries: List<String>) {
         this.putting = putting
         for (entry in entries) {

@@ -1,5 +1,5 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Only the package was changed. See THIRD-PARTY-NOTICES.
+// Only the package and the comments were changed. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 import java.util.ArrayList;
@@ -8,24 +8,14 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * The protocol-20 canonical identity form (cross-version-identity-encoding-plan §2.1):
- * {@code namespace:path[k1=v1,k2=v2]} — ALL properties, sorted by property name, no
- * spaces; bare {@code namespace:path} when the state has none. Biomes are bare
- * identifiers. This is a NEW strict wire form — deliberately NOT
- * {@code BlockState.toString()} (which {@code RegistryFingerprint} uses and persists
- * in store meta; that stringifier stays untouched).
+ * The text form of a block state or biome in what the server sends: {@code namespace:path[k1=v1,k2=v2]}, with all
+ * properties, sorted by name and without spaces. Without properties, and for a biome, it is just {@code
+ * namespace:path}. By name, and not by number, it means the same in every version of the game.
  *
- * <p><b>Charset safety is validated, not assumed</b> (the plan's pin): Minecraft's
- * identifier charset ({@code [a-z0-9_.-]} namespace, {@code [a-z0-9_./-]} path) and
- * serialized property names/values cannot contain the four structural characters
- * {@code [ ] , =} or spaces, so the form needs no escaping. {@link #validate} enforces
- * the full grammar; the platform-side table generators run every registry entry
- * through it, so an out-of-charset modded value fails loudly at table build, never as
- * silent wire corruption.
+ * <p>Names in Minecraft can't have any of {@code [ ] , =} or a space in them, so nothing needs escaping. {@link
+ * #validate} checks that, so an odd name of a mod's is refused instead of being read as something else.
  *
- * <p>{@link #parse} accepts ONLY the canonical form (strictly ascending property
- * names, no duplicates) — a decoder that tolerated non-canonical spellings would
- * make two wire dictionaries encode one state, breaking dictionary determinism.
+ * <p>{@link #parse} takes only this exact form. Otherwise the same block could be written in two ways.
  */
 public final class IdentityCodec {
     private IdentityCodec() {}
@@ -33,10 +23,7 @@ public final class IdentityCodec {
     /** A parsed identity: {@code name} is {@code namespace:path}; properties sorted. */
     public record ParsedIdentity(String name, List<Map.Entry<String, String>> properties) {}
 
-    /**
-     * Builds the canonical form from a registry name ({@code namespace:path}) and a
-     * property map (any iteration order — sorted here). Validates the result.
-     */
+    /** Puts the text together from a name ({@code namespace:path}) and its properties, in any order, and checks it. */
     public static String canonical(String name, Map<String, String> properties) {
         String identity;
         if (properties == null || properties.isEmpty()) {
@@ -47,8 +34,7 @@ public final class IdentityCodec {
             boolean first = true;
             for (var e : sorted.entrySet()) {
                 if (e.getKey() == null || e.getValue() == null) {
-                    // StringBuilder would render a null as the literal "null", which
-                    // then VALIDATES — a silent-corruption path in a fail-loud class.
+                    // Else the text would say "null", which looks like a name.
                     throw new IllegalArgumentException("null property key/value for " + name);
                 }
                 if (!first) {
@@ -63,15 +49,15 @@ public final class IdentityCodec {
         return identity;
     }
 
-    /** Throws {@link IllegalArgumentException} unless {@code identity} is canonical. */
+    /** Throws {@link IllegalArgumentException} unless {@code identity} is in the exact form. */
     public static void validate(String identity) {
         parse(identity);
     }
 
     /**
-     * Strict parse of the canonical form. Rejects: missing/multiple {@code :},
-     * empty segments, out-of-charset characters, an empty {@code []}, unsorted or
-     * duplicate property names, and any structural malformation.
+     * Reads the text form. Throws {@link IllegalArgumentException} for anything else: a {@code :} missing or too
+     * many, an empty part, a letter that is not allowed, an empty {@code []}, or properties that are out of order
+     * or there twice.
      */
     public static ParsedIdentity parse(String identity) {
         if (identity == null || identity.isEmpty()) {
@@ -118,11 +104,8 @@ public final class IdentityCodec {
         return new ParsedIdentity(name, List.copyOf(props));
     }
 
-    // Charsets: namespace/path follow Minecraft's Identifier rules; property names are
-    // Minecraft's lowercase serialized names, values their getName(T) output (booleans,
-    // non-negative ints, lowercase enum names — '+' '.' '-' allowed defensively for
-    // modded numeric-ish values). None admit '[' ']' ',' '=' or whitespace — the
-    // no-escaping premise, enforced here and pinned by IdentityCodecTest.
+    // The letters allowed in each part, as Minecraft has them. For values also '+', '.' and '-', which a mod may use in
+    // numbers. None may have '[', ']', ',', '=' or a space.
     private static final boolean[] NAMESPACE_CHARS = charset("abcdefghijklmnopqrstuvwxyz0123456789_.-");
     private static final boolean[] PATH_CHARS = charset("abcdefghijklmnopqrstuvwxyz0123456789_./-");
     private static final boolean[] PROP_NAME_CHARS = charset("abcdefghijklmnopqrstuvwxyz0123456789_");

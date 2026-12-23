@@ -125,7 +125,7 @@ object JourneyMapBackups {
                             Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
                         }
                     } finally {
-                        Log.guarded("Could not let go of copies that are not needed") { Backups.slim(before, restored) }
+                        Log.guarded("Could not delete copies that are not needed") { Backups.slim(before, restored) }
                         Backups.withdrawing = false
                     }
                 }
@@ -158,7 +158,7 @@ object JourneyMapBackups {
 
     /**
      * Sees that [entries] of [preview] stay put back. JourneyMap saves what it holds in memory over the files, some of
-     * it a moment after it let go of it: what it holds is changed there, and a file it saved over put right again, always
+     * it a moment after it dropped it: what it holds is changed there, and a file it saved over put right again, always
      * from the copy and never from the map's own file. Looks up to [rounds] times, until nothing was wrong for
      * [QUIET_ROUNDS] in a row; how many were still wrong at the last look. Off the client thread.
      */

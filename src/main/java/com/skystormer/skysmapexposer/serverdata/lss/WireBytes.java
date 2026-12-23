@@ -1,24 +1,17 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Only the package was changed. See THIRD-PARTY-NOTICES.
+// Only the package and the comments were changed. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
- * Minecraft-wire-format primitives over plain {@code byte[]} — the {@code common/}
- * module has no Minecraft dependency, so the VarInt and big-endian scalar codecs are
- * hand-rolled here to be BIT-IDENTICAL to {@code FriendlyByteBuf}'s
- * ({@code writeVarInt}/{@code readVarInt}, netty big-endian shorts/longs, and the
- * {@code writeUtf} shape of VarInt byte-length + UTF-8). Equivalence is pinned by a
- * Fabric-side parity test against the real {@code FriendlyByteBuf}, which common
- * cannot reference.
+ * Reads and writes the simple parts of Minecraft's messages, the same way {@code FriendlyByteBuf} does, but on a
+ * plain array of bytes.
  *
- * <p>{@link Reader} is a bounds-checked cursor: every violation throws
- * {@link WireFormatException}; it never throws {@code ArrayIndexOutOfBoundsException}
- * and never allocates from an unvalidated wire-claimed count (callers bound-check
- * counts against {@link Reader#remaining()} before sizing anything).
- * {@link Writer} is a growable buffer with the matching write shapes.
+ * <p>{@link Reader} checks that there is enough left before it reads, and throws {@link WireFormatException} if
+ * not. A count that was read is only a claim: compare it with {@link Reader#remaining()} before making room for
+ * that many. {@link Writer} grows as needed.
  */
 public final class WireBytes {
     private WireBytes() {}

@@ -35,7 +35,7 @@ object BackupLimit {
 
     private val held = HashMap<Path, Int>()
 
-    /** Keeps [batch] from being deleted until it is let go of as often as it was held ([letGo]). */
+    /** Keeps [batch] from being deleted until [letGo] is called as often as this was. */
     @Synchronized
     fun hold(batch: Path) {
         held.merge(plain(batch), 1, Int::plus)

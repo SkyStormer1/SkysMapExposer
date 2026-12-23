@@ -497,7 +497,7 @@ object Backups {
      * put them all back.
      */
     class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size) {
-        /** The copies of before with no land in them that you were in, by region file, to be let go of ([slim]). */
+        /** The copies of before with no land in them that you were in, by region file. They are not needed ([slim]). */
         internal var needless: List<String> = emptyList()
 
         /** The chunks (x, z) whose guessed biomes are off the map again. */
@@ -513,7 +513,7 @@ object Backups {
             NotCopied.write(batch, region, NotCopied.Why.NOT_VISITED)
             Files.deleteIfExists(batch.resolve(region))
         } catch (e: Exception) {
-            Log.warn("Could not let go of a copy that is not needed, {}: {}", region, e.toString())
+            Log.warn("Could not delete a copy that is not needed, {}: {}", region, e.toString())
         }
         BackupLimit.look()
     }

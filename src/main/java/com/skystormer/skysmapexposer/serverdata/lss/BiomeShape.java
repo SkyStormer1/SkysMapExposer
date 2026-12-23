@@ -1,25 +1,14 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Only the package was changed. See THIRD-PARTY-NOTICES.
+// Only the package and the comments were changed. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 /**
- * The geometry of one section's biome container: how many entries it holds, and the
- * widest palette that is still INDEXED (a wider container holds registry ids directly).
+ * How the biomes of one section are stored: how many there are, and up to how many bits each may take while they
+ * still point into a short list (a palette). Above that, the game's own numbers for the biomes are stored
+ * directly.
  *
- * <p>Vanilla has had two, and they are the only two this record accepts:
- * <ul>
- *   <li>{@link #PER_CELL} — 64 entries, one per 4x4x4 cell, palettes up to 3 bits. The
- *       native shape up to Minecraft 26.3, the shape of a chunk saved by those versions,
- *       and the shape v20 carries on EVERY line (wire spec).</li>
- *   <li>{@link #PER_BLOCK} — 4096 entries, one per block, palettes up to 8 bits. The
- *       native shape from 26.4 ({@code Strategy.createForBiomes} went from 2 to 4 bits
- *       an axis there) and the shape of a chunk 26.4 saved.</li>
- * </ul>
- *
- * <p>Which of the two a line's NATIVE layout uses is line data
- * ({@link NativeSectionShape#NATIVE_BIOMES}). The cursor and the translators take it as
- * an argument with the line's own as the default, so the shape this line does not have
- * is tested here all the same.
+ * <p>Minecraft has had two ways, and only those are taken here: {@link #PER_CELL} up to 26.3, which is also how
+ * the server always sends them, and {@link #PER_BLOCK} from 26.4.
  */
 public record BiomeShape(int entries, int maxIndexedBits) {
 
@@ -37,8 +26,7 @@ public record BiomeShape(int entries, int maxIndexedBits) {
         }
     }
 
-    /** True for the per-block shape: the one that is reduced to 64 cells for v20 and
-     *  that 64 cells are expanded to. */
+    /** Whether there is a biome for every block, and not one for each 4x4x4 blocks. */
     public boolean perBlock() {
         return this.entries == 4096;
     }

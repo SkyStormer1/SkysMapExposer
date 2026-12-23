@@ -1,46 +1,30 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Only the package was changed. See THIRD-PARTY-NOTICES.
+// Only the package and the comments were changed. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 import java.util.Arrays;
 
 /**
- * Sky light for one 16x16 column that arrived without any (chunks saved without light, for
- * example after a world upgrade: vanilla's {@code ChunkDeleteLightFix} removes every light
- * array and the server's disk path serves the chunk as it is).
- *
- * <p>The rule is vanilla's, restricted to the column:
+ * Works out the sky light of one chunk that came without any, by the game's own rules:
  * <ul>
- * <li><b>Sources</b> ({@code ChunkSkyLightSources.findLowestSourceY}): per (x, z), from the
- * top of the range down, a cell is a source (15) while its light dampening is 0 and the
- * faces between it and the cell above do not close the gap. An all-air section is passed
- * without that face check, as vanilla does.</li>
- * <li><b>Spread</b> ({@code SkyLightEngine.propagateIncrease}): from a lit cell into each of
- * the six neighbours, the step costs {@code max(1, dampening of the cell entered)} and is
- * blocked when the two touching faces close the gap ({@code Shapes.faceShapeOccludes}: one
- * of them is a full face, or both are partial and together cover it).</li>
+ * <li>Light falls straight down from the top at full strength (15), until a block takes some of it away or its
+ * shape is in the way.</li>
+ * <li>From there it spreads to all six sides. Each step takes away at least 1, or as much as the block it enters
+ * takes away. It can't pass where the two sides that touch leave no gap.</li>
  * </ul>
- * Nothing outside the column is read. Light that vanilla would bring in across the chunk
- * border is missing, so a result can be darker than vanilla near the border and is never
- * brighter: every value here is reached along a path vanilla's engine also has.
+ * Only this chunk is looked at. Light that would come in from the chunks beside it is missing, so near the edge it
+ * can be darker than in the game, but never brighter.
  *
- * <p>Cells are described by a small descriptor, {@link #descriptor(int, int, int)}: the
- * light dampening (0..15) and, per face, whether the occlusion shape fills the face or only
- * part of it. A block without a light-occluding shape (stone, leaves, water, glass, air)
- * has no face bits; its dampening alone decides. This class has no Minecraft types; the
- * caller supplies the descriptors.
+ * <p>There are no Minecraft classes here. The caller describes each block by a number ({@link #descriptor(int,
+ * int, int)}): how much light it takes away, and which of its sides its shape covers, wholly or partly. Stone,
+ * leaves, water, glass and air have no such shape, so only the first counts.
  *
- * <p><b>Bounded work.</b> One column may spend {@link #DEFAULT_BUDGET} units: one per cell
- * read (source pass and spread alike), one per spread step, and {@link #PAIR_COST} for
- * every pair of partial faces the caller has to decide. A pair that carries identities
- * ({@link #withIdentity}) is decided once per column and remembered. When the budget is
- * used up the work stops where it is: every value written so far stands, the rest stays
- * dark. A stopped result is darker than the full one, never brighter, because it only
- * holds source cells the full pass also finds and spread steps the full spread also takes.
+ * <p>There is a limit to the work for one chunk ({@link #DEFAULT_BUDGET}). Reading a block and one step of light
+ * count as one each, and comparing the shapes of two sides as {@link #PAIR_COST}. Blocks with an identity ({@link
+ * #withIdentity}) are only compared once per chunk. If it is too much, it stops there: what is lit stays, and the
+ * rest is dark.
  *
- * <p>Not thread-safe: one instance holds the working buffers and is reused column after
- * column by one thread. Nothing is allocated per cell; a layer array is allocated only for
- * a section the caller asks for with {@link #layer(int)}.
+ * <p>Not for several threads at once, as it uses the same memory for chunk after chunk.
  */
 public final class SkyLightEstimate {
     /** Directions, in vanilla's {@code Direction} data-value order. */
@@ -57,14 +41,14 @@ public final class SkyLightEstimate {
     /** The largest identity {@link #withIdentity} can carry. */
     public static final int MAX_IDENTITY = (1 << 14) - 1;
     /**
-     * Work units one column may spend (see the class comment). Real terrain needs a few
-     * tens of thousands at most (the measurement is in the plan's as-built section); a
-     * column of stairs or piston heads through the full height would otherwise cost
-     * hundreds of thousands of cell reads and shape comparisons on the one decode thread.
+     * How much work one chunk may be (see above). Real land needs a few tens of thousands at most. A chunk full of
+     * stairs or piston heads would need hundreds of thousands, and hold up everything after it.
      */
     public static final int DEFAULT_BUDGET = 1 << 17;
-    /** What deciding one pair of partial faces costs, in cell reads: the caller compares
-     *  two shapes, which is two orders of magnitude slower than reading a cell. */
+    /**
+     * What comparing the shapes of two sides counts as, as it is about a hundred times slower than reading a
+     * block.
+     */
     static final int PAIR_COST = 64;
 
     private static final int CELLS = 4096;
@@ -73,8 +57,10 @@ public final class SkyLightEstimate {
     private static final int ALL_DIRECTIONS = 0x3F;
     private static final int IDENTITY_SHIFT = 16;
     private static final int INITIAL_QUEUE = 1024, RETAINED_QUEUE = 1 << 16;
-    /** The pair memo: open addressing, at most half full. Its limit is the number of pairs
-     *  the budget can pay for, so a full memo and a spent budget come together. */
+    /**
+     * What came of comparing two sides, kept in a table that is never more than half full. It has room for as many
+     * as the limit on the work allows.
+     */
     private static final int MEMO_SLOTS = 4096, MEMO_LIMIT = DEFAULT_BUDGET / PAIR_COST;
 
     /** The cells of one column, sections counted from the top (0) down. */
@@ -87,11 +73,9 @@ public final class SkyLightEstimate {
         int descriptor(int section, int cell);
 
         /**
-         * Whether two PARTIAL faces that touch close the gap between cell A and its
-         * neighbour B in {@code direction} (from A to B). Asked only when both touching
-         * faces are partial. The default says closed, which can only make a result darker.
-         * When both descriptors carry an identity the answer is remembered for the column
-         * and this is not asked again for the same two identities on the same axis.
+         * Whether two sides that touch leave no gap, where each is only partly covered. {@code direction} is from
+         * A to B. If not told otherwise they leave none, which is too dark at worst. For two blocks with an
+         * identity, the answer is kept for the whole chunk.
          */
         default boolean partialFacesClose(int sectionA, int cellA, int sectionB, int cellB, int direction) {
             return true;
@@ -110,10 +94,9 @@ public final class SkyLightEstimate {
     }
 
     /**
-     * The descriptor with an identity: a number from 1 to {@link #MAX_IDENTITY} the caller
-     * gives to one block state for the length of a column. Two cells with the same identity
-     * must be the same block state, so a decision about their partial faces holds for every
-     * such pair. Any other number means "no identity": such a cell's pairs are always asked.
+     * Adds an identity: a number from 1 to {@link #MAX_IDENTITY} that stands for one kind of block, for as long as
+     * this chunk is worked on. The same number has to mean the same kind of block. Any other number means none,
+     * and the block is asked about every time.
      */
     public static int withIdentity(int descriptor, int identity) {
         int kept = identity >= 1 && identity <= MAX_IDENTITY ? identity : 0;
@@ -308,9 +291,8 @@ public final class SkyLightEstimate {
     }
 
     /**
-     * The caller's decision for two touching partial faces, remembered per column for a
-     * pair that carries identities. The key is the two descriptors and the axis: a pair
-     * seen from B is the same pair seen from A in the opposite direction.
+     * What the caller says about two sides that are partly covered, kept for blocks with an identity. A pair seen
+     * from the other side is the same pair.
      */
     private boolean partialFacesClose(int from, int fromSection, int fromCell,
                                       int entered, int toSection, int toCell, int direction) {
@@ -339,9 +321,8 @@ public final class SkyLightEstimate {
     }
 
     /**
-     * Queue every source cell that has a darker cell beside it (vanilla
-     * {@code propagateLightSources}): the cells of a source run that lie below a
-     * neighbouring run's lowest source.
+     * Light that has fallen straight down also spreads sideways, under what is beside it. This finds the places to
+     * start from.
      */
     private void seedSides() {
         int top = this.sections << 4;

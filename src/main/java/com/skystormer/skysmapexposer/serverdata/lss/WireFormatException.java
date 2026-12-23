@@ -1,14 +1,11 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Only the package was changed. See THIRD-PARTY-NOTICES.
+// Only the package and the comments were changed. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 /**
- * Structural violation while reading or writing a wire-format byte body (truncation,
- * negative or over-bounds counts, oversized VarInts, layout-rule violations). Unchecked
- * so byte-domain helpers compose without checked-exception plumbing; every hostile-input
- * path in {@link WireSectionCursor} is pinned to throw THIS (never
- * {@code ArrayIndexOutOfBoundsException}, never {@code NegativeArraySizeException},
- * never {@code OutOfMemoryError} from a wire-claimed allocation).
+ * What was received can't be right: it is cut off, a number in it is too big or negative, or it breaks a rule of
+ * the layout. Whatever a server sends, reading it ends in this and in no other error, and never uses up the
+ * memory.
  */
 public final class WireFormatException extends RuntimeException {
     public WireFormatException(String message) {

@@ -1,5 +1,5 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Only the package was changed. See THIRD-PARTY-NOTICES.
+// Only the package and the comments were changed. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 import java.nio.charset.StandardCharsets;
@@ -7,60 +7,38 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Structural walker for the column SECTION-ARRAY body in both wire layouts — the
- * transcoder's layout knowledge factored out (cross-version-identity-encoding-plan
- * §4.2) so the settling measurement, the legacy egress translators, and the store
- * migration walk all share one parser/emitter instead of three.
+ * Reads and writes the sections of a chunk, in two layouts.
  *
- * <p><b>NATIVE layout</b> (protocol ≤19 section bytes, what `SectionSerializer` /
- * `NbtSectionSerializer` emit today):
+ * <p><b>NATIVE</b> is Minecraft's own:
  * <pre>
  * VarInt sectionCount
  * repeat: byte sectionY; short nonEmptyBlockCount; short fluidCount;
- *         blocks container(4096 entries); biomes container(64 entries; 4096
- *         where the line's {@link NativeSectionShape#NATIVE_BIOMES} says so);
- *         bool hasBlockLight [+2048 B]; bool hasSkyLight [+2048 B]
+ *         blocks container (4096 entries); biomes container (as {@link NativeSectionShape#NATIVE_BIOMES} says);
+ *         bool hasBlockLight [+2048 bytes]; bool hasSkyLight [+2048 bytes]
  * container: byte bits;
- *   bits==0            -> VarInt single palette value, no data words
- *   0&lt;bits&lt;=threshold  -> VarInt paletteCount + paletteCount VarInt values, then data
- *   bits&gt;threshold     -> DIRECT: NO palette list, data holds registry ids
- * data: ceil(entries / (64/bits)) raw big-endian longs, NO length prefix
- * thresholds: blocks 8, biomes 3 (vanilla's width→shape strategy tables)
+ *   bits==0            -> VarInt, the only value there is, and no data
+ *   0&lt;bits&lt;=threshold  -> VarInt paletteCount, that many VarInt values, then data
+ *   bits&gt;threshold     -> no palette: the data has the game's own numbers
+ * data: ceil(entries / (64/bits)) longs, with no length before them
+ * thresholds: blocks 8, biomes 3
  * </pre>
- * Vanilla's width→shape tables also make some widths ILLEGAL on the wire even
- * below the threshold: an indexed BLOCK container is only ever emitted at bits
- * 4-8 (1-3 map to the 4-bit linear shape, so a bits-1..3 frame desyncs a real
- * {@code section.read} — 26.2 {@code Strategy$1} disassembly). The cursor
- * enforces that on BOTH parse and emit, so "the cursor accepted it" implies
- * "vanilla can read it". Biomes have no such gap (1/2/3-bit linear shapes exist).
+ * Minecraft can't read a block container with 1 to 3 bits, so those are refused both when reading and when
+ * writing.
  *
- * <p><b>V20 layout</b> (§2.1): a leading shared identity dictionary, then the same
- * section shape with palettes of VarInt DICTIONARY INDICES and NO DIRECT mode:
+ * <p><b>V20</b> is what the server sends (version 20 of its messages). It begins with a list of names ({@link
+ * IdentityCodec}), and the palettes point into that list:
  * <pre>
- * VarInt dictCount; repeat: VarInt len + UTF-8 canonical identity
- * VarInt sectionCount; sections as above, but every bits&gt;0 container carries a
- * palette list (widths: blocks 0 or 4-12, biomes 0-6; bits==0 single index)
+ * VarInt dictCount; repeat: VarInt length + UTF-8 name
+ * VarInt sectionCount; sections as above, but there is always a palette when bits&gt;0
+ * (blocks 0 or 4-12 bits, biomes 0-6)
  * </pre>
- * The §2.1 block width FLOOR (4) is enforced along with the ceilings, and every
- * palette value is range-checked against the dictionary — referential integrity
- * is the cursor's job, not each consumer's.
  *
- * <p>Hostile-input containment (the plan's hostile-allocation pin, held here for
- * every consumer at once): all failures throw {@link WireFormatException}; no
- * wire-claimed count sizes an allocation before it is bounded — palette counts are
- * capped by the container's entry count, dictionary entries and light reads are
- * bounded by bytes actually remaining, and the dictionary list grows dynamically
- * (dictCount never pre-sizes anything). {@code parse -> emit} is byte-identity on
- * well-formed input (both layouts, corpus-pinned); VarInts are canonical on emit,
- * so only a non-minimally-encoded (hence non-native) input can re-emit differently.
+ * <p>A server may send anything, so everything is checked as it is read, and what is wrong throws {@link
+ * WireFormatException}. No room is made for a number of things only because the message claims that many. Whether
+ * a name is one the game knows is not checked here: a newer server may have blocks we don't, and whoever uses the
+ * names decides what to do then.
  *
- * <p>The records expose their backing arrays WITHOUT defensive copies — the
- * translator's verbatim-longs pass-through depends on it. Consumers must treat
- * {@code palette()}/{@code data()}/light arrays as immutable; mutating one corrupts
- * whatever shares it. Dictionary entries are deliberately NOT
- * {@code IdentityCodec}-validated at parse: an unknown-but-well-formed identity
- * from a newer peer must reach the §3 fallback ladder, not die here — do not
- * "fix" this into a validating parse.
+ * <p>The arrays in the records are not copies, so don't change them.
  */
 public final class WireSectionCursor {
     private WireSectionCursor() {}
@@ -68,28 +46,34 @@ public final class WireSectionCursor {
     public enum Layout { NATIVE, V20 }
 
     static final int BLOCK_ENTRIES = 4096;
-    /** v20 carries one biome per 4x4x4 cell on EVERY line (wire spec: a literal, like
-     *  the v20 widths below). The NATIVE count and its indexed width are line data
-     *  ({@link NativeSectionShape#NATIVE_BIOMES}) and reach the walk as an argument. */
+    /**
+     * The server always sends one biome for each 4x4x4 blocks. How many Minecraft itself has differs by version
+     * ({@link NativeSectionShape#NATIVE_BIOMES}).
+     */
     static final int V20_BIOME_ENTRIES = 64;
     static final int NATIVE_BLOCK_PALETTE_MAX_BITS = 8;
-    /** Indexed block containers exist only at 4-8 bits in vanilla's shape table —
-     *  1-3 desync a real {@code section.read} (blocks only; biome linear shapes
-     *  cover 1-3). Shared by both layouts: v20 keeps the same floor (§2.1). */
+    /**
+     * Minecraft has no block containers with 1 to 3 bits and can't read them. The same goes for what the server
+     * sends.
+     */
     static final int BLOCK_MIN_INDEXED_BITS = 4;
-    /** v20 palette width ceilings (§2.1); parse-enforced so a hostile width cannot
-     *  claim absurd data lengths, emit-enforced so we never produce one. */
+    /**
+     * The most bits the server may use. Checked when reading, so a bad message can't claim a huge size, and when
+     * writing.
+     */
     static final int V20_BLOCK_MAX_BITS = 12;
     static final int V20_BIOME_MAX_BITS = 6;
     private static final int LIGHT_BYTES = 2048;
-    /** Identity strings are short (~20-40 B measured); 4 KiB tolerates absurd modded
-     *  names while bounding a hostile length claim. Enforced on parse AND emit. */
+    /**
+     * The longest name allowed. Real ones are about 20 to 40 bytes, so this leaves plenty of room for odd ones of
+     * mods.
+     */
     static final int MAX_IDENTITY_BYTES = 4096;
 
     /**
-     * One palette container. {@code palette == null} means DIRECT (native layout
-     * only): the data words hold registry ids at {@code bits} width. A single-value
-     * container is {@code bits == 0}, one palette entry, empty data.
+     * The blocks or biomes of a section. {@code palette == null} means there is none, and the data has the game's
+     * own numbers at {@code bits} each (NATIVE only). With {@code bits == 0} it is all one value: one palette
+     * entry and no data.
      */
     public record WireContainer(int bits, int[] palette, long[] data) {
         public boolean isDirect() {
@@ -112,9 +96,8 @@ public final class WireSectionCursor {
     }
 
     /**
-     * {@link #parse(byte[], Layout)} with the NATIVE biome shape given instead of the
-     * line's own: what lets a line read (and its tests pin) the native layout of the
-     * shape it does not have. The shape plays no part in the V20 layout.
+     * {@link #parse(byte[], Layout)} for biomes stored as another version of Minecraft does. That only matters for
+     * NATIVE.
      */
     public static WireColumn parse(byte[] body, Layout layout, BiomeShape nativeBiomes) {
         var in = new WireBytes.Reader(body);
@@ -126,10 +109,8 @@ public final class WireSectionCursor {
     }
 
     /**
-     * Walks one column body without retaining it, returning the consumed byte count
-     * (the skip primitive: same validations as {@link #parse}, allocations are
-     * transient). The {@code limit} overload walks a body embedded in a larger
-     * buffer with a known end.
+     * Reads past one chunk with all the same checks, but keeps nothing. Returns how many bytes it was. With {@code
+     * limit}, the chunk ends there at the latest.
      */
     public static int scan(byte[] body, int offset, Layout layout) {
         return scan(body, offset, body.length, layout);
@@ -149,8 +130,7 @@ public final class WireSectionCursor {
             if (dictCount > in.remaining()) {  // every entry is >= 1 byte
                 throw new WireFormatException("dictCount " + dictCount + " exceeds remaining bytes");
             }
-            // Grows dynamically — the wire-claimed count must never pre-size an
-            // allocation (§2.3's hostile-allocation pin, dictCount included).
+            // Grows as names come in: the count is only a claim, so no room is made for it.
             var dict = new ArrayList<String>();
             for (int i = 0; i < dictCount; i++) {
                 dict.add(in.readUtf(MAX_IDENTITY_BYTES));
@@ -162,8 +142,7 @@ public final class WireSectionCursor {
             throw new WireFormatException("clear-column invariant violated: dictCount="
                     + dictionary.size() + " sectionCount=" + sectionCount);
         }
-        // Sections accumulate dynamically, bounded by buffer exhaustion — the claimed
-        // count never sizes anything (each section is >= 8 bytes on the wire).
+        // The same goes for the sections.
         if (sectionCount > in.remaining()) {
             throw new WireFormatException("sectionCount " + sectionCount + " exceeds remaining bytes");
         }
@@ -172,9 +151,7 @@ public final class WireSectionCursor {
         for (int i = 0; i < sectionCount; i++) {
             int sectionY = in.readByte();
             int nonEmpty = in.readShort();
-            // V-2/S1: the second count short is NATIVE-per-line (26.x carries the
-            // split pair, 1.21.x one short — NativeSectionShape); V20 ALWAYS carries
-            // both (line-invariant wire spec, never descriptor-derived).
+            // Older versions of Minecraft have only one count. The server always sends both.
             int fluid = (layout == Layout.V20
                     || NativeSectionShape.NATIVE_COUNT_SHORTS == 2) ? in.readShort() : 0;
             WireContainer blocks = readContainer(in, layout, BLOCK_ENTRIES, true, dictSize,
@@ -199,8 +176,7 @@ public final class WireSectionCursor {
             var single = new WireContainer(0,
                     new int[] { readPaletteValue(in, layout, isBlocks, dictSize) }, EMPTY_DATA);
             if (layout == Layout.NATIVE && NativeSectionShape.NATIVE_LONG_ARRAY_PREFIXED) {
-                // Prefixed lines (1.21.1): vanilla's single-value container still writes
-                // its (empty) long array through writeLongArray — one VarInt 0 on the wire.
+                // Where Minecraft writes the length of the data (1.21.1), it also does if there is none.
                 int len = in.readVarIntCount("longCount");
                 if (len != 0) {
                     throw new WireFormatException("single-value container longCount " + len);
@@ -222,8 +198,7 @@ public final class WireSectionCursor {
         int valuesPerLong = 64 / bits;
         int longCount = (entries + valuesPerLong - 1) / valuesPerLong;
         if (layout == Layout.NATIVE && NativeSectionShape.NATIVE_LONG_ARRAY_PREFIXED) {
-            // Prefixed lines: the wire carries the VarInt long count; vanilla's
-            // readLongArray hard-fails a mismatch, and so does the cursor.
+            // Where Minecraft writes the length of the data, it has to be right.
             int claimed = in.readVarIntCount("longCount");
             if (claimed != longCount) {
                 throw new WireFormatException("container longCount " + claimed
@@ -237,8 +212,10 @@ public final class WireSectionCursor {
         return new WireContainer(bits, palette, data);
     }
 
-    /** Palette values are registry ids (native) or dictionary indices (v20) — never
-     *  negative, and v20 indices must reference the dictionary that precedes them. */
+    /**
+     * A value of a palette: one of the game's own numbers, or in V20 a place in the list of names, which has to be
+     * there.
+     */
     private static int readPaletteValue(WireBytes.Reader in, Layout layout,
                                         boolean isBlocks, int dictSize) {
         int v = in.readVarIntCount((isBlocks ? "block" : "biome") + " palette value");
@@ -248,11 +225,11 @@ public final class WireSectionCursor {
         return v;
     }
 
-    /** The width/shape legality shared by parse and emit (see class javadoc). */
+    /** Whether a container may have this many bits, for reading and for writing (see above). */
     private static void checkWidth(int bits, Layout layout, boolean isBlocks) {
         int maxBits = layout == Layout.V20
                 ? (isBlocks ? V20_BLOCK_MAX_BITS : V20_BIOME_MAX_BITS)
-                : 31;  // native DIRECT width is registry-derived; cap only for sanity
+                : 31;  // how many Minecraft uses depends on how many blocks there are
         if (bits > maxBits) {
             throw new WireFormatException((isBlocks ? "block" : "biome")
                     + " container width " + bits + " exceeds " + layout + " max " + maxBits);
@@ -272,8 +249,7 @@ public final class WireSectionCursor {
         return emit(column, layout, NativeSectionShape.NATIVE_BIOMES);
     }
 
-    /** {@link #emit(WireColumn, Layout)} with the NATIVE biome shape given (see
-     *  {@link #parse(byte[], Layout, BiomeShape)}). */
+    /** {@link #emit(WireColumn, Layout)} for biomes stored as another version of Minecraft does. */
     public static byte[] emit(WireColumn column, Layout layout, BiomeShape nativeBiomes) {
         var out = new WireBytes.Writer(estimateSize(column));
         int dictSize = column.dictionary().size();
@@ -305,13 +281,7 @@ public final class WireSectionCursor {
                 out.writeShort(s.nonEmptyBlockCount());
                 out.writeShort(s.fluidCount());
             } else {
-                // One-short NATIVE emit: the LINE-level fold (V-2 review MAJOR-1 —
-                // recorded 1.21.11: nonEmpty + fluid, because that line's vanilla
-                // counts fluid cells into its single count and the consumer of
-                // cursor-emitted native bytes is always a CLIENT of that line).
-                // A line rule, deliberately not a family fold: this cursor is common
-                // and serves BOTH families' v20→native egress. The folded SUM gets
-                // its own range check (the recorded flavor's rule).
+                // Older versions of Minecraft have one count for both.
                 int folded = NativeSectionShape.foldedCountForNativeHeader(
                         s.nonEmptyBlockCount(), s.fluidCount());
                 checkShortRange(folded, "foldedCount");
@@ -349,14 +319,13 @@ public final class WireSectionCursor {
             }
             out.writeVarInt(checkPaletteValue(c.palette()[0], layout, isBlocks, dictSize));
             if (layout == Layout.NATIVE && NativeSectionShape.NATIVE_LONG_ARRAY_PREFIXED) {
-                out.writeVarInt(0); // prefixed lines: the empty writeLongArray prefix
+                out.writeVarInt(0); // the length of no data, where Minecraft writes it
             }
             return;
         }
         if (!c.isDirect()) {
             if (layout == Layout.NATIVE && bits > paletteThreshold) {
-                // Asymmetry guard (review C1-16): parse treats bits>threshold as DIRECT,
-                // so an indexed container at that width would re-parse as garbage.
+                // With this many bits it would be read as one without a palette.
                 throw new WireFormatException("indexed " + (isBlocks ? "block" : "biome")
                         + " container at DIRECT width " + bits);
             }
@@ -372,7 +341,7 @@ public final class WireSectionCursor {
                     + " longs, layout implies " + expected);
         }
         if (layout == Layout.NATIVE && NativeSectionShape.NATIVE_LONG_ARRAY_PREFIXED) {
-            out.writeVarInt(expected); // prefixed lines: vanilla's writeLongArray prefix
+            out.writeVarInt(expected); // the length of the data, where Minecraft writes it
         }
         for (long l : c.data()) {
             out.writeLong(l);
@@ -399,7 +368,7 @@ public final class WireSectionCursor {
         out.writeBytes(light);
     }
 
-    /** Close-enough writer pre-size so a real column pays no growth copies. */
+    /** About how big it will be, so that the writer seldom has to grow. */
     private static int estimateSize(WireColumn column) {
         int size = 16;
         for (String identity : column.dictionary()) {
@@ -416,12 +385,11 @@ public final class WireSectionCursor {
         return 1 + 5 + (c.isDirect() ? 0 : c.palette().length * 3) + c.data().length * 8;
     }
 
-    // ---- packed-array helpers (SimpleBitStorage semantics) ---------------------
+    // ---- packed values --------------------------------------------------------
 
     /**
-     * Unpacks {@code entries} values at {@code bits} width: LSB-first within each
-     * long, no value crosses a long boundary — vanilla {@code SimpleBitStorage} /
-     * the transcoder's histogram walk.
+     * Takes {@code entries} values of {@code bits} bits each out of the longs. The first is in the lowest bits,
+     * and none is split over two longs, as in Minecraft's {@code SimpleBitStorage}.
      */
     public static int[] unpack(long[] data, int bits, int entries) {
         if (bits <= 0 || bits > 32) {
@@ -440,7 +408,7 @@ public final class WireSectionCursor {
         return out;
     }
 
-    /** Inverse of {@link #unpack}; values must fit {@code bits}. */
+    /** The other way around from {@link #unpack}. Each value has to fit in {@code bits}. */
     public static long[] pack(int[] values, int bits) {
         if (bits <= 0 || bits > 32) {
             throw new WireFormatException("pack width " + bits);

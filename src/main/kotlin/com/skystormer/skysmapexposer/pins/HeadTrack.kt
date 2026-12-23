@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  *     drawn as far behind as the next report takes to come ([pathDelay]), so there is always a
  *     next one to go towards: it runs at the player's speed, stops where they stopped and turns
  *     where they turned, never past. Seconds behind, as BlueMap's own web map is.
- *   - **Up to date** (Experimental): between reports the head keeps going the way the last two
+ *   - **Up to date**: between reports the head keeps going the way the last two
  *     put it, for about as long as the next report takes to come ([horizon]), then waits for it:
  *     where the player most likely is now, running on a little past a stop or a turn.
  *

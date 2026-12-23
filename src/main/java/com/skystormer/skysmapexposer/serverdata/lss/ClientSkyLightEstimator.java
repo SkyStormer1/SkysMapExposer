@@ -1,5 +1,5 @@
 // From LOD Server Support (https://github.com/VoX/lod-server-support), Copyright (c) 2026 VoX, MIT License.
-// Changed: the package, public access, and this mod's own Section and empty sections. See THIRD-PARTY-NOTICES.
+// Changed: the package, the comments, public access, and this mod's own Section and empty sections. See THIRD-PARTY-NOTICES.
 package com.skystormer.skysmapexposer.serverdata.lss;
 
 import com.skystormer.skysmapexposer.serverdata.Section;
@@ -15,51 +15,37 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.Arrays;
 
 /**
- * Sky light for a column that arrived with terrain and no sky light at all (issue #382: a
- * chunk saved without light, which the server's disk path serves as it is). The rule is
- * vanilla's and lives in {@link SkyLightEstimate}; this class is the Minecraft side of it:
- * which sections take part, what a block state's light properties are, and where the
- * result goes.
+ * Works out the sky light of a chunk the server sent without any. That happens with chunks it has saved without
+ * light, for example after the world was updated. How light spreads is in {@link SkyLightEstimate}; this is the
+ * part that knows Minecraft: which sections take part, how a block lets light through, and where the result goes.
  *
- * <p>A block state's properties are asked from the state itself, once per state and column.
- * They are never kept in a table indexed by state id: client ids are remapped by registry
- * sync, and a state's cached light values are rebuilt when tags reload. A state whose own
- * light or shape method throws is treated as opaque. Each state also gets an identity for
- * the length of the column (its place in the column's map), so the routine compares two
- * touching partial faces once per pair of states and axis, not once per pair of cells.
+ * <p>Each kind of block is asked once per chunk how it lets light through. That is not kept for longer, as it can
+ * change when the game reloads its data. A block of a mod's that throws an error when asked counts as letting none
+ * through.
  *
- * <p>Nothing here trusts a section's block count: see {@link #holdsOnlyAir}.
- *
- * <p>One instance per decode thread (it holds the working buffers).
- *
- * <p>Per-line surface: {@link #VANILLA}, the three calls on a block state (light dampening
- * is {@code getLightDampening()} on 26.x, {@code getLightBlock()} on 1.21.10/1.21.11 and
- * the two-argument {@code getLightBlock} on 1.21.1; the face-occlusion call takes a getter
- * and position on 1.21.1), and the section constructor seam.
+ * <p>It keeps its working memory, so each thread needs one of its own.
  */
 public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
     /**
-     * What {@link #estimate} did to a column. {@code sections} is the column to use;
-     * {@code work} is what the estimate cost in {@link SkyLightEstimate}'s units and
-     * {@code capped} says it ran into its budget (the column may then be darker than the
-     * rule gives).
+     * What {@link #estimate} made of a chunk. {@code sections} is what to use from now on, {@code work} is how
+     * much work it was, and {@code capped} means it was too much to finish, so some of it may be too dark.
      */
     public record Result(Section[] sections, int litSections, int addedSections,
                   int work, boolean capped) {}
 
     /** What vanilla's light engine reads from a block state. */
     interface StateLight {
-        /** {@code LightEngine.getOpacity}'s input, 0..15. */
+        /** How much light the block takes away, 0 to 15. */
         int dampening(BlockState state);
 
-        /** The negation of {@code LightEngine.isEmptyShape}: the state's occlusion shape counts. */
+        /** Whether the block's shape stops light, as with slabs and stairs. */
         boolean occludesByShape(BlockState state);
 
-        /** The state's occlusion shape on one face. */
+        /** What the block covers of one of its sides. */
         VoxelShape faceShape(BlockState state, Direction direction);
     }
 
-    /** This line's calls. */
+    /** As the game itself says it. */
     static final StateLight VANILLA = new StateLight() {
         @Override public int dampening(BlockState state) {
             return state.getLightDampening();
@@ -82,7 +68,7 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
     private final StateLight stateLight;
     private final SkyLightEstimate estimate = new SkyLightEstimate();
     private final Reference2IntOpenHashMap<BlockState> descriptors = new Reference2IntOpenHashMap<>();
-    /** The working range, top section first; null is an absent or all-air section. */
+    /** The sections, the top one first. Null for one that is missing or only air. */
     private LevelChunkSection[] slots = new LevelChunkSection[32];
     private boolean[] present = new boolean[32];
     private BlockState lastState;
@@ -92,29 +78,24 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
         this(VANILLA);
     }
 
-    /** Test seam: a state reader other than this line's vanilla calls. */
+    /** For tests, which say themselves how blocks let light through. */
     ClientSkyLightEstimator(StateLight stateLight) {
         this.stateLight = stateLight;
         this.descriptors.defaultReturnValue(UNKNOWN);
     }
 
     /**
-     * Whether a section really holds only air. {@code hasOnlyAir()} is the block count in
-     * the section's header, and that came from the wire: a section with blocks and a count
-     * of zero (a faulty or hostile server, a store row from an odd build) would pass for
-     * air and let the sky through a roof. So a zero count is confirmed against the block
-     * container's palette. The palette can list a state no cell uses; such a section is
-     * then read cell by cell, which costs time and nothing else.
+     * Whether a section really has nothing but air. The game goes by a count, which here comes from the server and
+     * could be wrong. Then light would shine through a roof. So if the count says there are no blocks, the palette
+     * is looked at too.
      */
     static boolean holdsOnlyAir(LevelChunkSection section) {
         return section.hasOnlyAir() && !section.getStates().maybeHas(NOT_AIR);
     }
 
     /**
-     * True when the column has blocks and none of its sections carries a non-zero sky
-     * nibble. A layer that is present and all zero counts as none: a correctly lit column
-     * with any open-sky cell has a non-zero nibble somewhere, so a column without one is
-     * either unlit or truly dark, and for a truly dark one the estimate is all zero too.
+     * Whether the chunk has blocks but no sky light anywhere. Light that is there but all zero counts as none. If
+     * a chunk really is that dark, working it out again gives zero too.
      */
     public static boolean lacksSkyLight(Section[] sections) {
         boolean content = false;
@@ -127,12 +108,11 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
     }
 
     /**
-     * Estimate sky light for a column that {@link #lacksSkyLight}. Content sections, and
-     * all-air sections that were sent, receive their layer. An all-air section is ADDED
-     * only directly above or below a content section (what vanilla stores), inside the
-     * level's own section range, and only when it received light.
+     * Works out the sky light of a chunk that {@link #lacksSkyLight}. Sections that were sent get their light. A
+     * section of air that was not sent is added if it is right above or below one with blocks, lies within the
+     * world and got any light, as the game keeps those too.
      *
-     * @return null when nothing received light (the column is used unchanged)
+     * @return null if no light came in anywhere: then the chunk is used as it is
      */
     public Result estimate(Section[] sections, int levelSectionCount, int minSectionY,
                     PalettedContainerFactory factory) {
@@ -190,7 +170,7 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
             return new Result(out.toArray(new Section[0]), lit, added,
                     this.estimate.work(), this.estimate.exhausted());
         } finally {
-            Arrays.fill(this.slots, 0, count, null);   // do not pin the column's sections
+            Arrays.fill(this.slots, 0, count, null);   // else the chunk would stay in memory
             this.lastState = null;
         }
     }
@@ -206,8 +186,7 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
         if (state == this.lastState) return this.lastDescriptor;
         int descriptor = this.descriptors.getInt(state);
         if (descriptor == UNKNOWN) {
-            // The state's place in this column's map is its identity: the routine then
-            // decides a pair of partial faces once per pair of states and axis.
+            // Numbered in the order they are met, so that each two kinds of blocks are only compared once.
             descriptor = SkyLightEstimate.withIdentity(describe(state, this.stateLight), this.descriptors.size() + 1);
             this.descriptors.put(state, descriptor);
         }
@@ -225,15 +204,13 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
             return Shapes.faceShapeOccludes(this.stateLight.faceShape(a, towards),
                     this.stateLight.faceShape(b, towards.getOpposite()));
         } catch (RuntimeException e) {
-            return true;   // closed: darker at worst
+            return true;   // no light through it: too dark at worst
         }
     }
 
     /**
-     * A state's light properties as vanilla's light engine reads them
-     * ({@code LightEngine.getOpacity} / {@code getOcclusionShape}): the dampening, and
-     * for a state that occludes by shape (slabs, stairs, snow layers, farmland...) which
-     * faces its occlusion shape fills or partly covers.
+     * How a block lets light through, as the game's own light engine sees it: how much it takes away, and for
+     * slabs, stairs, snow and the like which sides its shape covers, wholly or partly.
      */
     static int describe(BlockState state, StateLight stateLight) {
         try {
@@ -243,15 +220,14 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
                 for (int direction = 0; direction < 6; direction++) {
                     VoxelShape face = stateLight.faceShape(state, DIRECTIONS[direction]);
                     if (face.isEmpty()) continue;
-                    // Alone against an empty face it closes the gap exactly when it fills the face.
+                    // Next to a side that covers nothing, it only stops light if it covers all of its own.
                     if (Shapes.faceShapeOccludes(face, Shapes.empty())) full |= 1 << direction;
                     else partial |= 1 << direction;
                 }
             }
             return SkyLightEstimate.descriptor(dampening, full, partial);
         } catch (RuntimeException e) {
-            // A modded block whose light or shape method fails off the main thread or
-            // without a world: no light through it, which can only make the result darker.
+            // A block of a mod's that can't be asked here. No light through it, which is too dark at worst.
             return SkyLightEstimate.OPAQUE;
         }
     }
