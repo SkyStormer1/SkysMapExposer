@@ -227,6 +227,23 @@ class RestoreTest {
     }
 
     @Test
+    fun `a region saved over while it was put back is seen`(@TempDir root: Path) {
+        val world = World(root)
+        val batch = batch(world, "copy", null, "0_0.zip" to "explored", "1_0.zip" to null)
+        file(world.overworld, "0_0.zip", "download", date = 2_000_000L)
+        file(world.overworld, "1_0.zip", "download")
+        val entries = listOf("0_0.zip", "1_0.zip" + Backups.ABSENT)
+        for (entry in entries) {
+            assertFalse(Backups.isPutBack(batch, world.overworld, entry), entry)
+            Backups.putBackFile(batch, world.overworld, entry)
+            assertTrue(Backups.isPutBack(batch, world.overworld, entry), entry)
+        }
+        file(world.overworld, "0_0.zip", "explored", date = 1_000_000L)
+        file(world.overworld, "1_0.zip", "download")
+        for (entry in entries) assertFalse(Backups.isPutBack(batch, world.overworld, entry), entry)
+    }
+
+    @Test
     fun `a restore that fails part way says how far it got, and its copy of before can undo that`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "a now")
