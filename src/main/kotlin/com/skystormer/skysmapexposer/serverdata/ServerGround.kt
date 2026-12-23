@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.serverdata
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.overlay.CoverDates
 import java.nio.file.Path
 import kotlin.math.abs
@@ -39,7 +40,7 @@ object ServerGround {
         val guessed = records.guessedBiomes.lastSeen(dimension, x, z)
         return Known(
             blueMaps = records.downloadedGround.lastSeen(dimension, x, z) != 0 || synced.get(dimension, x, z) > 0 ||
-                (visited == 0 && guessed != 0 && MapSkip.drewBlueMaps(dimension, x, z)),
+                (visited == 0 && guessed != 0 && MapSkip.drewBlueMaps(dimension, x, z)) || DownloadedGround.isEdge(records, dimension, x, z),
             visited = if (visited < season) 0 else visited,
             atTheEdge = visited != 0 && (-1..1).any { dz -> (-1..1).any { dx -> visited(x + dx, z + dz) == 0 } },
             guessed = guessed,

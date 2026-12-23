@@ -123,6 +123,38 @@ class ServerGroundTest {
         assertFalse(ServerGround.isServers(records, dim, 2, 2), "BlueMap's is replaced anyway")
     }
 
+    @Test
+    fun `the edge of an old download makes way for the server, a friends land and yours do not`(@TempDir folder: Path) = withRecords(folder) { records ->
+        val minute = 29_967_708
+        val older = minute * 60L - 5000
+        // Else it starts as a copy of the guesses.
+        records.downloadedGround.count(dim)
+        fun mayGo(x: Int, z: Int = 0) = ServerGround.mayReplace(records, dim, x, z, older)
+        records.guessedBiomes.record(dim, 0, 0, minute)
+        assertFalse(mayGo(0), "a guess alone may be from a friend or Bobby")
+        records.downloadedGround.record(dim, 1, 0, minute + 1)
+        records.guessedBiomes.record(dim, 1, 0, minute + 1)
+        assertTrue(mayGo(0))
+        // Its neighbour made way already.
+        ServerGround.note(records, dim, 1, 0, older, biomesKnown = true, map = null)
+        assertTrue(mayGo(0))
+        records.visits.record(dim, 0, 0, minute + 2)
+        assertFalse(mayGo(0))
+
+        // Beside a download, but from another time or a friend who was there.
+        records.downloadedGround.record(dim, 11, 0, minute)
+        records.guessedBiomes.record(dim, 10, 0, minute - 60)
+        assertFalse(mayGo(10))
+        records.guessedBiomes.record(dim, 12, 0, minute)
+        records.givenLand.note(dim, 12, 0, minute)
+        assertFalse(mayGo(12))
+        // A friend's land beside what the server sent into nothing, newer than that land.
+        records.guessedBiomes.record(dim, 20, 0, minute)
+        records.guessedBiomes.record(dim, 21, 0, minute)
+        ServerGround.note(records, dim, 21, 0, minute * 60L + 100, biomesKnown = true, map = null)
+        assertFalse(mayGo(20))
+    }
+
     // --- Guessed biomes ---
 
     @Test

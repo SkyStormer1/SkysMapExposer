@@ -11,7 +11,7 @@ import java.util.BitSet
 import kotlin.math.abs
 
 /**
- * Which chunks of your map came whole from BlueMap: written by a download or by live sync, and not
+ * Which chunks of your map have nothing but BlueMap's land: written by a download or by live sync, and not
  * loaded by you since. Live sync may write over these ([WorldMapSyncPolicy]); ground with no record
  * is yours or came from a friend, and stays as it is.
  *
@@ -50,16 +50,6 @@ object DownloadedGround {
         }
     }
 
-    /** Notes that a download filled part of [chunks], where the map had nothing. What is there is not land you were in. Any thread. */
-    fun notePart(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>, map: Path) {
-        val now = Clock.nowMinutes()
-        val written = records.writtenIn(map)
-        for ((x, z) in chunks) {
-            if (records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, -now)
-            written.note(dimension, x, z, now)
-        }
-    }
-
     /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there, or they were cleared. [map] has its region files. Any thread. */
     fun clear(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>, map: Path) {
         val written = records.writtenIn(map)
@@ -73,7 +63,31 @@ object DownloadedGround {
     }
 
     fun isBlueMaps(session: Session, dimension: String, chunkX: Int, chunkZ: Int): Boolean =
-        session.downloadedGround.lastSeen(dimension, chunkX, chunkZ) != 0
+        session.downloadedGround.lastSeen(dimension, chunkX, chunkZ) != 0 || isEdge(session.records, dimension, chunkX, chunkZ)
+
+    /**
+     * Whether the chunk is at the edge of a download into JourneyMap, which older versions wrote a part of without a note
+     * here. They did note its biomes as guessed. So do a friend's file and Bobby, so that alone says nothing: a chunk
+     * beside it has to be BlueMap's from the same minutes, or the server's now where only BlueMap's could make way for it.
+     * If that is wrong after all, no record says the land is not yours, so it is copied before anything goes over it.
+     */
+    fun isEdge(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean {
+        val guessed = records.guessedBiomes.lastSeen(dimension, x, z)
+        if (guessed == 0 || records.visits.lastSeen(dimension, x, z) != 0 || records.givenLand.lastSeen(dimension, x, z) != 0) return false
+        if (ServerGround.isServers(records, dimension, x, z)) return false
+        fun near(minute: Int) = minute != 0 && abs(minute - guessed) <= SAME_DOWNLOAD
+        for (dz in -1..1) for (dx in -1..1) {
+            if (dx == 0 && dz == 0) continue
+            if (near(records.downloadedGround.lastSeen(dimension, x + dx, z + dz))) return true
+            val served = abs(records.mapServed.lastSeen(dimension, x + dx, z + dz).toLong())
+            // From before the download, so it did not go over a friend's land, which only makes way for something newer.
+            if (served > 1L && served <= guessed * 60L - 60L && near(records.guessedBiomes.lastSeen(dimension, x + dx, z + dz))) return true
+        }
+        return false
+    }
+
+    /** How many minutes apart a download writes two chunks beside each other, at most. */
+    private const val SAME_DOWNLOAD = 5
 
     /**
      * [regions] of [dimension], on the map with its region files in [map], were put back from a copy made at [copiedAt] (milliseconds; null: not

@@ -218,10 +218,9 @@ internal object JourneyMapEdits {
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
-            // The chunks that are BlueMap's all over once this is written ([DownloadedGround]).
+            // The chunks with nothing but BlueMap's land once this is written ([DownloadedGround]). Also those at the edge of the
+            // download, of which it has only a part, where your map had nothing.
             val whole = ArrayList<Pair<Int, Int>>()
-            // The new ones it only has a part of: not BlueMap's all over, but nobody's either.
-            val parts = ArrayList<Pair<Int, Int>>()
             fun wholeAt(chunk: Int) {
                 if (region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) == 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
             }
@@ -235,13 +234,11 @@ internal object JourneyMapEdits {
                 session?.let {
                     DownloadedGuesses.note(it, job.dimensionId, guessed)
                     DownloadedGround.note(it, job.dimensionId, whole, job.folder)
-                    DownloadedGround.notePart(it.records, job.dimensionId, parts, job.folder)
                 }
                 JourneyMapLights.note(lights, rx, rz, lit, light, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(job.dimensionId, x, z) }
             }
             queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
                 whole.clear()
-                parts.clear()
                 guessed.clear()
                 lit.clear()
                 if (!unexploredOnly) {
@@ -250,7 +247,7 @@ internal object JourneyMapEdits {
                 }
                 merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh ->
                     lit[chunk] = true
-                    if (fresh && old?.get(chunk) != true && region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) != 256) parts += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
+                    if (fresh && old?.get(chunk) != true && region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) != 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh && unexploredOnly) wholeAt(chunk)
                 }
