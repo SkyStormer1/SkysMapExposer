@@ -25,8 +25,10 @@ import java.util.concurrent.RejectedExecutionException
  * tiles no date, so this is what tells a change made since you were there from one you have seen
  * ([VoxySyncPolicy.isNewer]). While BlueMap says itself what changes, silence keeps a square known
  * ([heard]); so what you explored just before you left the server is still told apart when you come back.
+ *
+ * Bobby and Distant Horizons have a record each under another [prefix], for the ground filled in there ([CopySync]).
  */
-class FlatRecord(private val folder: Path, private val io: Executor) {
+class FlatRecord(private val folder: Path, private val io: Executor, private val prefix: String = "voxy-flat") {
 
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()
     private val times = HashMap<String, Long2ObjectOpenHashMap<LongArray>>()
@@ -54,6 +56,22 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
         timesIn(dimension).put(key, LongArray(hashes.size) { if (had(it)) 0L else at })
         lookedAt(dimension, key, at)
         changed.add(dimension)
+    }
+
+    /**
+     * New ground is about to be filled from 3D tiles still to be downloaded, or from this flat tile itself. Its squares go on
+     * record as they are now, so a change from here on stands out; those that [had] older ground changed since are to be looked at again.
+     */
+    @Synchronized
+    fun beforeFill(dimension: String, tileX: Int, tileZ: Int, hashes: IntArray, at: Long, had: (Int) -> Boolean) {
+        val old = stored(dimension, tileX, tileZ, hashes.size) ?: return start(dimension, tileX, tileZ, hashes, at, had)
+        for (cell in hashes.indices) {
+            if (old[cell] == hashes[cell] || old[cell] == UNKNOWN) continue
+            if (had(cell)) {
+                old[cell] = AGAIN
+                changed.add(dimension)
+            } else set(dimension, tileX, tileZ, hashes.size, cell, hashes[cell], at)
+        }
     }
 
     /**
@@ -184,11 +202,11 @@ class FlatRecord(private val folder: Path, private val io: Executor) {
         return times.getValue(dimension)
     }
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "voxy-flat", dimension)
+    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
 
     private fun read(path: Path, known: Long2ObjectOpenHashMap<LongArray>): Long2ObjectOpenHashMap<IntArray> {
         val tiles = Long2ObjectOpenHashMap<IntArray>()
-        SafeFiles.readRecord(path, MAGIC, "Voxy flat tile") { input ->
+        SafeFiles.readRecord(path, MAGIC, "flat tile") { input ->
             repeat(input.readInt()) {
                 val key = input.readLong()
                 val cells = input.readInt()

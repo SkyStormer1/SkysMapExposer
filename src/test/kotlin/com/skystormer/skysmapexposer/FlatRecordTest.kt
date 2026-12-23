@@ -185,7 +185,7 @@ class FlatRecordTest {
     @Test
     fun `hearing that nothing changed writes no file when there is nothing on record`(@TempDir folder: Path) {
         var writes = 0
-        val record = FlatRecord(folder) { writes++; it.run() }
+        val record = FlatRecord(folder, { writes++; it.run() })
         record.heard(Config.OVERWORLD, 5 * minute, 60 * minute)
         record.save()
         assertEquals(0, writes)

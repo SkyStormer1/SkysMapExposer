@@ -842,6 +842,9 @@ object TerrainFill {
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
             runCatching { job.session.saveVoxySync() }
+            runCatching { job.session.saveCopies() }
+            // Live sync looks at it soon, as it can only find changes in ground it has on record.
+            if (Config.bobbyLiveSync || Config.dhLiveSync) job.session.flatRecord.checkedAt.remove(job.dimension)
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }
@@ -978,7 +981,7 @@ object TerrainFill {
         val (_, seedSurface) = seedAverages(job)
         val tracker = TransferTracker(job, emptyList(), pieceTiles, 0L, seedSurface)
         val counts = Counts()
-        runSurfacePieces(job, blueMap, downloads, layout, discovery.tiles, pieces, pieceTiles, counts, tracker)
+        runSurfacePieces(job, blueMap, downloads, layout, discovery.tiles, pieces, pieceTiles, counts, tracker, FlatBefore(job, blueMap, layout.tileSize, discovery.tiles))
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = false)
     }
 
@@ -987,12 +990,13 @@ object TerrainFill {
         val textures = ChunkRebuilder.Textures(blueMap.textures(job.map))
         val lowres = runCatching { blueMap.layout(job.map) }.getOrNull()
         val discovery = lowres?.let { discoverSurfaceTiles(blueMap, job.map, it, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, job.radiusChunks * 16) { job.cancelled } }
+        val flatBefore = if (lowres != null && discovery != null) FlatBefore(job, blueMap, lowres.tileSize, discovery.tiles) else null
         val pieces = buildHiresPieces(hires, lowres, discovery?.tiles, job.centre, job.radiusChunks)
         val pieceTiles = pieces.map { pieceHiresTiles(it, hires, job.centre, job.radiusChunks).toSet() }
         val (seedHires, _) = seedAverages(job)
         val tracker = TransferTracker(job, pieceTiles, emptyList(), seedHires, 0L)
         val counts = Counts()
-        runHiresPieces(job, blueMap, downloads, builders, hires, textures, pieces, pieceTiles, counts, tracker, chunkCap = Int.MAX_VALUE)
+        runHiresPieces(job, blueMap, downloads, builders, hires, textures, pieces, pieceTiles, counts, tracker, flatBefore, chunkCap = Int.MAX_VALUE)
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = true)
     }
 
@@ -1002,6 +1006,7 @@ object TerrainFill {
         val lowres = blueMap.layout(job.map)
         val radiusBlocks = job.radiusChunks * 16
         val discovery = discoverSurfaceTiles(blueMap, job.map, lowres, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, radiusBlocks) { job.cancelled }
+        val flatBefore = FlatBefore(job, blueMap, lowres.tileSize, discovery.tiles)
         val radius3dChunks = if (job.radiusChunks == 0) HYBRID_3D_RADIUS / 16 else minOf(job.radiusChunks, HYBRID_3D_RADIUS / 16)
         val hiresPieces = buildHiresPieces(hires, lowres, discovery.tiles, job.centre, radius3dChunks)
         val surfacePieces = if (job.radiusChunks == 0 || radiusBlocks > HYBRID_3D_RADIUS) {
@@ -1016,13 +1021,76 @@ object TerrainFill {
         val tracker = TransferTracker(job, hiresPieceTiles, surfacePieceTiles, seedHires, seedSurface)
         val counts = Counts()
         runHiresPieces(
-            job, blueMap, downloads, builders, hires, textures, hiresPieces, hiresPieceTiles, counts, tracker,
+            job, blueMap, downloads, builders, hires, textures, hiresPieces, hiresPieceTiles, counts, tracker, flatBefore,
             chunkCap = HYBRID_3D_CHUNK_CAP,
         )
         if (!job.cancelled && job.progress.active.isNotEmpty() && surfacePieces.isNotEmpty()) {
-            runSurfacePieces(job, blueMap, downloads, lowres, discovery.tiles, surfacePieces, surfacePieceTiles, counts, tracker)
+            runSurfacePieces(job, blueMap, downloads, lowres, discovery.tiles, surfacePieces, surfacePieceTiles, counts, tracker, flatBefore)
         }
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = hiresPieces.isNotEmpty())
+    }
+
+    /**
+     * Puts what the flat tiles look like on the records of the mods live sync can keep up to date ([LiveCopy.flat]), before ground
+     * is filled under them: only then does a change made during the fill, or before live sync first looks, stand out later.
+     * Kept whether live sync is on or not. On the fill's own thread.
+     */
+    private class FlatBefore(private val job: Job, private val blueMap: BlueMap, private val tileSize: Int, private val rendered: Set<Pair<Int, Int>>) {
+        private val copies = job.targets.filterIsInstance<LiveCopy>().filter { it.unfit() == null }
+
+        /** What each tile was last put on record as, this fill. */
+        private val done = HashMap<Pair<Int, Int>, Int>()
+
+        /** Before the 3D tiles under [chunks] are downloaded. One that cannot be had stays off the record: all of its ground is looked at then. */
+        fun download(chunks: List<ChunkPos>) {
+            if (copies.isEmpty()) return
+            for (at in tilesOver(chunks)) {
+                if (at in done || at !in rendered || job.cancelled) continue
+                done[at] = 0
+                try {
+                    val asked = System.currentTimeMillis()
+                    val reply = job.outage.ask(packXZ(at.first, at.second)) { blueMap.fetchTile(job.map, 1, at.first, at.second, revalidate = true) }
+                    if (reply is BlueMap.TileReply.Image) put(at, BlueMapPicture.decode(at.first, at.second, tileSize, reply.bytes), asked)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.warn("Terrain fill: BlueMap surface tile {} is not on record for live sync: {}", at, e.toString())
+                } catch (e: OutOfMemoryError) {
+                    MemoryGuard.game.ranOut()
+                }
+            }
+        }
+
+        /** Before [chunks] built from the flat tiles themselves are handed over. */
+        fun use(chunks: List<ChunkPos>, tile: (Int, Int) -> BlueMapPicture.Tile?) {
+            if (copies.isEmpty()) return
+            for (at in tilesOver(chunks)) tile(at.first, at.second)?.let { put(at, it, System.currentTimeMillis()) }
+        }
+
+        private fun put(at: Pair<Int, Int>, tile: BlueMapPicture.Tile, seenAt: Long) {
+            val hashes = FlatRecord.hashes(tile)
+            // The same again: what was filled under it since is no older ground.
+            if (done.put(at, hashes.contentHashCode()) == hashes.contentHashCode()) return
+            for (copy in copies) {
+                val ours by lazy { oursUnder(copy, at) }
+                copy.flat.beforeFill(job.dimension, at.first, at.second, hashes, seenAt) { cell ->
+                    ours?.let { known -> CopySync.chunksIn(at.first, at.second, tileSize, cell).any { it in known } } ?: true
+                }
+            }
+        }
+
+        /** What was filled there before, or null when the mod cannot say: then all of it may be. */
+        private fun oursUnder(copy: LiveCopy, at: Pair<Int, Int>): Set<ChunkPos>? = try {
+            copy.ours((0 until FlatRecord.cells(tileSize)).flatMap { CopySync.chunksIn(at.first, at.second, tileSize, it) }.distinct())
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+
+        private fun tilesOver(chunks: List<ChunkPos>): List<Pair<Int, Int>> = if (chunks.isEmpty()) emptyList() else BlueMapPicture.tilesOver(
+            chunks.minOf { it.minBlockX }, chunks.minOf { it.minBlockZ }, chunks.maxOf { it.maxBlockX }, chunks.maxOf { it.maxBlockZ }, tileSize,
+        )
     }
 
     /** A piece of the area on its way: what is to be built of it, and the rebuild under way. */
@@ -1123,6 +1191,7 @@ object TerrainFill {
         pieceTilesList: List<Set<Pair<Int, Int>>>,
         counts: Counts,
         tracker: TransferTracker,
+        flatBefore: FlatBefore?,
         chunkCap: Int,
     ) {
         val tb = job.textureBlocks ?: return
@@ -1187,6 +1256,7 @@ object TerrainFill {
                 updateFillMessage(job)
                 continue
             }
+            flatBefore?.download(plan.chunks)
             val needed = LinkedHashSet<Pair<Int, Int>>()
             for (pos in plan.chunks) needed += tilesUnder(pos, layout)
             val fetches = needed.map { it to tiles.get(it.first, it.second) }
@@ -1304,6 +1374,7 @@ object TerrainFill {
         pieceTilesList: List<Set<Pair<Int, Int>>>,
         counts: Counts,
         tracker: TransferTracker,
+        flatBefore: FlatBefore,
     ) {
         val tileSize = layout.tileSize
         val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
@@ -1464,6 +1535,7 @@ object TerrainFill {
                 continue
             }
             counts.empty += buildChunks.size - done.size
+            flatBefore.use(done.map { it.pos }) { x, z -> lowresSource.tile(x, z)?.tile }
             deliverChunks(job, done, plan, emptySection, is3d = false) { pos ->
                 surfaceHashes.getValue(pos)
             }

@@ -238,6 +238,7 @@ object Commands {
             MapPrep.status()?.let { source.sendFeedback(Component.literal(it)) }
             VoxyLiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
             VoxyLiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
+            VoxyLiveSync.copiesStatus()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
         if (locked > 0) say(Ui.plural("skysmapexposer.cmd.locked_on_players", locked))
@@ -419,7 +420,7 @@ object Commands {
     private fun setVoxySync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         Config.voxyLiveSync = on
         Config.save()
-        if (!on && !Config.worldMapLiveSync) VoxyLiveSync.forget()
+        if (!Config.anyLiveSync) VoxyLiveSync.forget()
         val r = Config.voxySyncRadius
         return Ui.reply(
             context,
@@ -451,7 +452,7 @@ object Commands {
     private fun setWorldMapSync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         Config.worldMapLiveSync = on
         Config.save()
-        if (!on && !Config.voxyLiveSync) VoxyLiveSync.forget()
+        if (!Config.anyLiveSync) VoxyLiveSync.forget()
         val r = Config.voxySyncRadius
         return Ui.reply(
             context,

@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
@@ -93,6 +94,18 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val flatRecord = FlatRecord(folder, io)
+    val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
+    val dhFlat = FlatRecord(folder, io, "dh-flat")
+
+    /** The chunks this mod gave Distant Horizons. */
+    val dhGround = DhGround(folder, io)
+
+    /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
+    fun saveCopies() {
+        dhGround.save()
+        bobbyFlat.save()
+        dhFlat.save()
+    }
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
@@ -221,7 +234,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
      * (`review-1.11.md` P2 #5). Client thread.
      */
     fun tickLiveTiles(shownDimension: String?, playerDimension: String? = null) {
-        val wantSync = Config.voxyLiveSync || Config.worldMapLiveSync
+        val wantSync = Config.anyLiveSync
         val shownMap = if (Config.enabled || wantSync) shownDimension?.let(server::mapFor)?.takeIf(BlueMap::isMapId) else null
         lastShownLiveMap = shownMap
         liveTiles.tick(shownMap, shownMap?.let(::layout)?.lodCount)
@@ -327,6 +340,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         saveVoxySync()
         worldMapSyncIndex.save()
         flatRecord.save()
+        saveCopies()
         gaps.save()
         gapChecks.save()
         unshowable.save()

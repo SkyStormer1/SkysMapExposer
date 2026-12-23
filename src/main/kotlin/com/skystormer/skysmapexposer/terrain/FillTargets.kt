@@ -7,7 +7,14 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
+import com.seibel.distanthorizons.core.api.internal.SharedApi
+import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector
+import com.seibel.distanthorizons.core.pos.DhChunkPos
+import com.seibel.distanthorizons.core.world.DhClientWorld
+import com.seibel.distanthorizons.core.wrapperInterfaces.IWrapperFactory
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper
 import com.skystormer.skysmapexposer.Ui
+import de.johni0702.minecraft.bobby.ChunkSerializer
 import de.johni0702.minecraft.bobby.FakeChunkManager
 import de.johni0702.minecraft.bobby.FakeChunkStorage
 import de.johni0702.minecraft.bobby.ext.ClientChunkCacheExt
@@ -31,6 +38,8 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.chunk.UpgradeData
 import net.minecraft.world.ticks.LevelChunkTicks
 import java.util.concurrent.TimeUnit
+import java.util.function.Supplier
+import com.seibel.distanthorizons.core.config.Config as DhConfig
 
 /**
  * Somewhere rebuilt chunks go: Bobby, Voxy or Distant Horizons. Each is touched only when that mod
@@ -113,12 +122,19 @@ class BobbyTarget private constructor(
     private val manager: FakeChunkManager,
     private val storage: FakeChunkStorage,
     private val factory: PalettedContainerFactory,
-) : FillTarget {
+) : FillTarget, LiveCopy {
     override val name = "Bobby"
     private var lastReload = 0L
 
     /** The session the fill is for: a chunk finished after you left notes nothing in the next one. */
     private val session = Session.current
+    private val dimension = MapExposerClient.dimensionOf(level)
+
+    override val flat: FlatRecord get() = checkNotNull(session).bobbyFlat
+
+    /** A chunk live sync wrote, ready to be shown instead of the old one, if Bobby does so before [until]. */
+    private class Fresh(val chunk: Supplier<LevelChunk>, val until: Long)
+    private val toShow = LinkedHashMap<ChunkPos, Fresh>()
 
     override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
@@ -134,7 +150,7 @@ class BobbyTarget private constructor(
         storage.save(chunk.pos, prepared as CompoundTag)
         // Its biomes are guessed from BlueMap's colours, and Bobby shows the chunk to your map as if
         // the server sent it: noted, so the map says "(guessed)" until you go there yourself.
-        session?.let { DownloadedGuesses.note(it, MapExposerClient.dimensionOf(level), listOf(chunk.pos.x() to chunk.pos.z())) }
+        session?.let { DownloadedGuesses.note(it, dimension, listOf(chunk.pos.x() to chunk.pos.z())) }
     }
 
     override fun afterBatch(last: Boolean) {
@@ -147,6 +163,64 @@ class BobbyTarget private constructor(
         // Only into the level this was made for: by the time the task runs, you may have left it
         // or changed dimension, and its manager would load into a world that is gone.
         Minecraft.getInstance().execute { if (Minecraft.getInstance().level === level) manager.loadMissingChunksFromCache() }
+    }
+
+    /**
+     * Bobby saves the real chunk over ours when you leave it, without our [MARKER]. That takes a moment,
+     * so what you only just left is not ours, whatever is saved there.
+     */
+    override fun ours(positions: List<ChunkPos>): Set<ChunkPos> {
+        val visits = checkNotNull(session).visits
+        val asked = positions.filterNot { visits.seenJustNow(dimension, it.x(), it.z()) }.map { it to storage.loadTag(it) }
+        return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).map(::isOurs).orElse(false) }.mapTo(HashSet()) { it.first }
+    }
+
+    override fun replace(chunk: BuiltChunk, canWrite: () -> Boolean): LiveCopy.Written {
+        val visits = checkNotNull(session).visits
+        val seen = visits.lastSeenMillis(dimension, chunk.pos.x(), chunk.pos.z())
+        val saved = storage.loadTag(chunk.pos).get(30, TimeUnit.SECONDS).orElse(null)
+        if (saved == null || !isOurs(saved)) return LiveCopy.Written.NOT_OURS
+        val tag = tag(chunk)
+        if (saved == tag) return LiveCopy.Written.SAME
+        // A real chunk is noted in the visits, under this lock, when it comes and when it goes; Bobby saves it after that.
+        synchronized(visits) {
+            if (visits.lastSeenMillis(dimension, chunk.pos.x(), chunk.pos.z()) != seen ||
+                visits.seenJustNow(dimension, chunk.pos.x(), chunk.pos.z()) || !canWrite()
+            ) return LiveCopy.Written.NOT_OURS
+            accept(chunk, tag)
+        }
+        if (manager.shouldBeLoaded(chunk.pos.x(), chunk.pos.z())) {
+            // As Bobby makes one it loads; what is left of it is for the client thread.
+            val fresh = Fresh(ChunkSerializer.deserialize(chunk.pos, tag, level).right, System.currentTimeMillis() + SHOW_FOR_MS)
+            synchronized(toShow) {
+                toShow.remove(chunk.pos)
+                toShow[chunk.pos] = fresh
+            }
+        }
+        return LiveCopy.Written.WRITTEN
+    }
+
+    /**
+     * Puts a chunk just written in place of the old one Bobby shows, one a tick. Only that one: having Bobby look for
+     * what it is missing goes through all of its view and starts the loads under way again.
+     */
+    override fun tick() {
+        if (Minecraft.getInstance().level !== level) return
+        val (pos, fresh) = synchronized(toShow) {
+            val first = toShow.entries.firstOrNull() ?: return
+            toShow.remove(first.key)
+            first.key to first.value
+        }
+        val (x, z) = pos.x() to pos.z()
+        if (MapExposerClient.hasServersChunk(level, x, z)) return
+        if (manager.getChunk(x, z) == null) {
+            // Still being loaded, maybe from what was saved before: once it is there it is replaced.
+            if (manager.shouldBeLoaded(x, z) && System.currentTimeMillis() < fresh.until) synchronized(toShow) { toShow.putIfAbsent(pos, fresh) }
+            return
+        }
+        // In this order: the old one takes its light with it, and making the new one puts its own there.
+        manager.unload(x, z, false)
+        manager.load(x, z, fresh.chunk.get())
     }
 
     private fun tag(chunk: BuiltChunk): CompoundTag {
@@ -183,8 +257,11 @@ class BobbyTarget private constructor(
     companion object {
         /** Marks a chunk this mod made, so other tools can tell it from a real one. */
         const val MARKER = "skysmapexposer_bluemap"
+        private const val SHOW_FOR_MS = 30_000L
 
-        fun create(level: ClientLevel, factory: PalettedContainerFactory): Result<FillTarget> {
+        fun isOurs(saved: CompoundTag): Boolean = saved.getBooleanOr(MARKER, false)
+
+        fun create(level: ClientLevel, factory: PalettedContainerFactory): Result<BobbyTarget> {
             val manager = (level.chunkSource as? ClientChunkCacheExt)?.bobby_getFakeChunkManager()
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
             val storage = manager.storage
@@ -345,12 +422,26 @@ class VoxyTarget private constructor(
 /**
  * Distant Horizons: each chunk is handed to its API as a chunk of the level you are in, which DH
  * turns into its own far-away terrain as if the chunk had been loaded.
+ *
+ * What was given is noted with DH's own hash of it ([DhGround]), so live sync can tell it from ground you
+ * explored. That hash is not in DH's API: a DH that has it no more is still filled, only not kept up to date.
+ * Neither is one whose hashes say nothing: on a server that sends DH its terrain, or with DH's check for unchanged
+ * chunks switched off ([whyNotKept]).
  */
 class DhTarget private constructor(
     private val level: ClientLevel,
     private val wrapper: IDhApiLevelWrapper,
-) : FillTarget {
+) : FillTarget, LiveCopy {
     override val name = "Distant Horizons"
+    private val session = Session.current
+    private val dimension = MapExposerClient.dimensionOf(level)
+
+    override val flat: FlatRecord get() = checkNotNull(session).dhFlat
+
+    override fun unfit(): String? = whyNotKept()
+
+    /** A chunk in DH's form, with the hash DH will have for it, or null when it does not say. */
+    private class Prepared(val chunk: LevelChunk, val hash: Int?)
 
     /**
      * DH's own cache of what it has, for this fill. DH answers no question about its terrain without
@@ -386,22 +477,110 @@ class DhTarget private constructor(
         cache.close()
     }
 
+    override fun close() = finished()
+
     /** DH keeps the chunk it is given, so it gets its own copy of the sections, made on a rebuilding thread. */
     override fun prepare(chunk: BuiltChunk): Any {
         val sections = Array(chunk.sections.size) { chunk.sections[it].copy() }
-        return LevelChunk(level, chunk.pos, UpgradeData.EMPTY, LevelChunkTicks(), LevelChunkTicks(), 0L, sections, null, null)
+        val copy = LevelChunk(level, chunk.pos, UpgradeData.EMPTY, LevelChunkTicks(), LevelChunkTicks(), 0L, sections, null, null)
+        return Prepared(copy, orNull { hashOf(copy) })
     }
 
     override fun accept(chunk: BuiltChunk, prepared: Any?) {
-        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(prepared as LevelChunk, level))
+        prepared as Prepared
+        val before = if (prepared.hash == null || !isNoted(chunk.pos)) null else orNull { hashNow(chunk.pos) }
+        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(prepared.chunk, level))
         if (!result.success) throw IllegalStateException(result.message)
+        if (prepared.hash != null && before != null) session?.dhGround?.gave(dimension, chunk.pos.x(), chunk.pos.z(), prepared.hash, before)
+    }
+
+    /** Whether DH's hash will tell this chunk is ours: not where the server sends terrain, nor while DH has another in line there, as it drops this one. */
+    private fun isNoted(pos: ChunkPos): Boolean = try {
+        !serverSendsTerrain() && !isInLine(pos)
+    } catch (e: LinkageError) {
+        noHash(e)
+        false
+    }
+
+    private fun isInLine(pos: ChunkPos): Boolean = SharedApi.isChunkAtChunkPosAlreadyUpdating(wrapper as ILevelWrapper, pos.x(), pos.z())
+
+    /** The hash DH will have for [chunk], made the way it does: with its own height maps, as the hash looks at the blocks on top. */
+    private fun hashOf(chunk: LevelChunk): Int {
+        val wrapped = SingletonInjector.INSTANCE.get(IWrapperFactory::class.java).createChunkWrapper(arrayOf<Any>(chunk, level))
+        wrapped.createDhHeightMaps()
+        return wrapped.blockBiomeHashCode
+    }
+
+    /** DH's hash of the last chunk it took in there, 0 for none. DH writes it down only when it saves that ground, some seconds later. */
+    private fun hashNow(pos: ChunkPos): Int =
+        checkNotNull((wrapper as ILevelWrapper).dhLevel) { Ui.text("skysmapexposer.fill.has_no_world_loaded") }.getChunkHash(DhChunkPos(pos.x(), pos.z()))
+
+    /** What is not in DH's API may go with any version of it; the fill does without. */
+    private fun orNull(ask: () -> Int): Int? = try {
+        ask()
+    } catch (e: Exception) {
+        noHash(e)
+    } catch (e: LinkageError) {
+        noHash(e)
+    }
+
+    private fun noHash(why: Throwable): Int? {
+        if (!saidNoHash) Log.warn("Distant Horizons does not say its chunk hashes ({}): live sync leaves what is filled now alone", why.toString())
+        saidNoHash = true
+        return null
+    }
+
+    override fun ours(positions: List<ChunkPos>): Set<ChunkPos> {
+        val session = checkNotNull(session)
+        whyNotKept()?.let { throw IllegalStateException(it) }
+        return positions.filterTo(HashSet()) {
+            session.dhGround.knows(dimension, it.x(), it.z()) && !session.visits.seenJustNow(dimension, it.x(), it.z()) && session.dhGround.isOurs(dimension, it.x(), it.z(), hashNow(it))
+        }
+    }
+
+    override fun replace(chunk: BuiltChunk, canWrite: () -> Boolean): LiveCopy.Written {
+        val session = checkNotNull(session)
+        val (x, z) = chunk.pos.x() to chunk.pos.z()
+        if (whyNotKept() != null) return LiveCopy.Written.LATER
+        val hash = hashNow(chunk.pos)
+        if (!session.dhGround.isOurs(dimension, x, z, hash)) return LiveCopy.Written.NOT_OURS
+        // DH drops a chunk while it has another for the same place in line, whoever gave it: the fill, live sync or the game.
+        if (session.dhGround.isTakingIn(dimension, x, z, hash) || isInLine(chunk.pos)) return LiveCopy.Written.LATER
+        val prepared = prepare(chunk) as Prepared
+        if (prepared.hash == null) return LiveCopy.Written.NOT_OURS
+        if (hash == prepared.hash) return LiveCopy.Written.SAME
+        synchronized(session.visits) {
+            if (session.visits.seenJustNow(dimension, x, z) || !canWrite()) return LiveCopy.Written.NOT_OURS
+            accept(chunk, prepared)
+        }
+        // On record only once DH has its hash: the next look finds it the SAME then.
+        return LiveCopy.Written.GIVEN
     }
 
     companion object {
         /** How DH 3.3 begins its failure for a place it has no data of, found in its own code. */
         private const val DH_HAS_NOTHING = "Unable to find/generate any data"
 
-        fun create(level: ClientLevel): Result<FillTarget> {
+        @Volatile private var saidNoHash = false
+
+        /**
+         * Whether the server runs DH too and sends its terrain. That goes in without a hash, so ground of ours
+         * it replaced would still look like ours. And DH takes each chunk only once a session then.
+         */
+        fun serverSendsTerrain(): Boolean = (SharedApi.tryGetDhClientWorld() as? DhClientWorld)?.networkState?.isReady == true
+
+        /** Why DH's hashes do not say whose its ground is, or null when they do. */
+        fun whyNotKept(): String? = when {
+            serverSendsTerrain() -> Ui.text("skysmapexposer.copies.dh_server")
+            DhConfig.Common.LodBuilding.disableUnchangedChunkCheck.get() -> Ui.text("skysmapexposer.copies.dh_no_check")
+            else -> null
+        }
+
+        /** For live sync: only while DH says whose its ground is. */
+        fun live(level: ClientLevel): Result<DhTarget> =
+            whyNotKept()?.let { Result.failure(IllegalStateException(it)) } ?: create(level)
+
+        fun create(level: ClientLevel): Result<DhTarget> {
             val proxy = DhApi.Delayed.worldProxy
             if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))
             val wrapper = proxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level }

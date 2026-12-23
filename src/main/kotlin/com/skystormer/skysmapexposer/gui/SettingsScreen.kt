@@ -695,11 +695,14 @@ object SettingsScreen {
             liveList += voxySyncEntry
             liveList += worldMapSyncEntry
             liveList += toggle("skysmapexposer.settings.live_sync_prefer_bluemap", "skysmapexposer.settings.live_sync_prefer_bluemap_tip", "liveSyncPreferBlueMap", worldMapSyncEntry)
+            liveList += toggle("skysmapexposer.settings.bobby_live_sync", "skysmapexposer.settings.bobby_live_sync_tip", "bobbyLiveSync")
+            liveList += toggle("skysmapexposer.settings.dh_live_sync", "skysmapexposer.settings.dh_live_sync_tip", "dhLiveSync")
             liveList += choice("skysmapexposer.settings.live_sync_radius", "skysmapexposer.settings.live_sync_radius_tip", "voxySyncRadius", Config.VOXY_SYNC_RADII) {
                 if (it == 0) Ui.text("skysmapexposer.settings.full_bluemap") else Ui.text("skysmapexposer.settings.blocks", it)
             }
             liveList += StatusEntry({ VoxyLiveSync.status() ?: "" })
             liveList += StatusEntry({ VoxyLiveSync.worldMapStatus() ?: "" })
+            liveList += StatusEntry({ VoxyLiveSync.copiesStatus() ?: "" })
             tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.live_sync_group"), liveList).setExpanded(true).build())
         }
 

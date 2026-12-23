@@ -273,13 +273,21 @@ object Config {
     /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
     var worldMapLiveSync by bool(false)
 
+    /** Whether the ground filled in Bobby is kept up to date from BlueMap (`CopySync`). */
+    var bobbyLiveSync by bool(false)
+
+    /** Whether the ground filled in Distant Horizons is kept up to date from BlueMap (`CopySync`). */
+    var dhLiveSync by bool(false)
+
+    val anyLiveSync: Boolean get() = voxyLiveSync || worldMapLiveSync || bobbyLiveSync || dhLiveSync
+
     /**
      * Whether [worldMapLiveSync] also writes BlueMap over ground you explored. Apart from
      * [preferBlueMapTerrain], which only draws over your map and never changes it.
      */
     var liveSyncPreferBlueMap by bool(false)
 
-    /** Radius in blocks around the player for [voxyLiveSync] and [worldMapLiveSync] (`0` = Full BlueMap). */
+    /** Radius in blocks around the player for every live sync (`0` = Full BlueMap). */
     var voxySyncRadius by setting(
         4000,
         { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },

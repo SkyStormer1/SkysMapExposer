@@ -101,6 +101,8 @@ class ConfigFileTest {
           "terrainFillSource": "SURFACE",
           "voxyLiveSync": true,
           "worldMapLiveSync": true,
+          "bobbyLiveSync": true,
+          "dhLiveSync": true,
           "liveSyncPreferBlueMap": true,
           "voxySyncRadius": 2000,
           "prepareTilesPerSecond": 8,
