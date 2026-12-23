@@ -313,6 +313,7 @@ object MapBackup {
         }
         if (toLetGo.isNotEmpty() && System.currentTimeMillis() - letGoLast > LET_GO_GIVE_UP) {
             Log.warn("Gave up on Xaero letting go of {} regions put back", toLetGo.size)
+            notStayed += toLetGo.size
             toLetGo.clear()
         }
         if (toLetGo.isEmpty() && notStayed > 0) {
@@ -374,7 +375,9 @@ object MapBackup {
         return try {
             readAgain(now)
         } catch (e: Throwable) {
-            Log.error("Could not have Xaero read region ${x}_$z again after putting it back", e)
+            // In full once: a file another program has open fails the same way each time.
+            if (notBefore == 0L) Log.error("Could not have Xaero read region ${x}_$z again after putting it back", e)
+            else Log.warn("Region {}_{} again: {}", x, z, e.toString())
             // Putting it back has counted itself already.
             if (triesLeft == tries) triesLeft--
             notBefore = now + TRY_AGAIN_MS
@@ -409,8 +412,8 @@ object MapBackup {
             notStayed++
             return true
         }
-        notBefore = now + TRY_AGAIN_MS
         putBackOne(batch, folder, entry)
+        notBefore = now + TRY_AGAIN_MS
         return false
     }
 
