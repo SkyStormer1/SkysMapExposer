@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.terrain.PiecesLeft
 import com.skystormer.skysmapexposer.terrain.RetryLater
 import com.skystormer.skysmapexposer.terrain.WorkTurns
 import com.skystormer.skysmapexposer.terrain.orderPiecesByDistance
+import com.skystormer.skysmapexposer.tiles.FramePacer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -153,6 +154,47 @@ class WorkOrderTest {
     }
 
     @Test
+    fun `tenuredSnapshot ignores full Eden on G1GC and respects Old Gen max`() {
+        val mb = 1024L * 1024L
+        val g1 = listOf(
+            FramePacer.PoolSample("G1 Eden Space", 900 * mb, 1000 * mb),
+            FramePacer.PoolSample("G1 Survivor Space", 100 * mb, 100 * mb),
+            FramePacer.PoolSample("G1 Old Gen", 1500 * mb, 4096 * mb),
+        )
+        val g1Snap = FramePacer.tenuredSnapshot(g1, 2500 * mb, 4096 * mb)
+        assertEquals(1500 * mb, g1Snap.used)
+        assertEquals(4096 * mb, g1Snap.max)
+
+        val parallel = listOf(
+            FramePacer.PoolSample("PS Eden Space", 800 * mb, 1000 * mb),
+            FramePacer.PoolSample("PS Survivor Space", 50 * mb, 100 * mb),
+            FramePacer.PoolSample("PS Old Gen", 1800 * mb, 2048 * mb),
+        )
+        val parallelSnap = FramePacer.tenuredSnapshot(parallel, 2650 * mb, 4096 * mb)
+        assertEquals(1800 * mb, parallelSnap.used)
+        assertEquals(2048 * mb, parallelSnap.max)
+    }
+
+    @Test
+    fun `tenuredSnapshot falls back to runtime heap on non-generational GCs or undefined max`() {
+        val mb = 1024L * 1024L
+        val nonGen = listOf(
+            FramePacer.PoolSample("ZHeap", 2000 * mb, 4096 * mb),
+        )
+        val nonGenSnap = FramePacer.tenuredSnapshot(nonGen, 2200 * mb, 4096 * mb)
+        assertEquals(2200 * mb, nonGenSnap.used)
+        assertEquals(4096 * mb, nonGenSnap.max)
+
+        val undefinedMax = listOf(
+            FramePacer.PoolSample("G1 Eden Space", 500 * mb, -1L),
+            FramePacer.PoolSample("G1 Old Gen", 1200 * mb, -1L),
+        )
+        val undefinedSnap = FramePacer.tenuredSnapshot(undefinedMax, 1700 * mb, 4096 * mb)
+        assertEquals(1200 * mb, undefinedSnap.used)
+        assertEquals(4096 * mb, undefinedSnap.max)
+    }
+
+    @Test
     fun `low memory is told of once, as the fill ends, and once for live sync`() {
         val notices = com.skystormer.skysmapexposer.terrain.MemoryNotices()
         fun tick(level: Level, fill: Boolean, sync: Boolean = false) = notices.tick(level, fill, sync)
@@ -169,5 +211,80 @@ class WorkOrderTest {
         assertEquals(Level.LOW, syncOnly.tick(Level.LOW, false, true))
         assertEquals(null, syncOnly.tick(Level.FINE, false, true))
         assertEquals(null, syncOnly.tick(Level.LOW, false, true))
+    }
+
+    @Test
+    fun `a reclaim skipped while nothing works does not use up the cooldown`() {
+        var t = 0L
+        var working = false
+        var reclaims = 0
+        val g = MemoryGuard({ 0.95 }, { t }, onStuckLow = {
+            if (working) reclaims++
+            working
+        })
+        repeat(20_000 / 50) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(0, reclaims)
+
+        working = true
+        t += 50
+        g.tick()
+        assertEquals(1, reclaims)
+
+        // Once one has run, the next waits out the cooldown.
+        repeat(60_000 / 50) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(1, reclaims)
+    }
+
+    @Test
+    fun `stuck in LOW triggers reclaim once per cooldown and recovers after heap drops`() {
+        var t = 0L
+        var heap = 0.95
+        var reclaims = 0
+        val g = MemoryGuard({ heap }, { t }, onStuckLow = {
+            reclaims++
+            heap = 0.5
+            true
+        })
+        repeat((9_000 / 50)) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(Level.LOW, g.level)
+        assertEquals(0, reclaims)
+
+        repeat((11_000 / 50)) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(1, reclaims)
+
+        repeat((10_000 / 50)) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(Level.FINE, g.level)
+
+        // Stay LOW again within cooldown: should not trigger another reclaim yet.
+        heap = 0.95
+        repeat((20_000 / 50)) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(Level.LOW, g.level)
+        assertEquals(1, reclaims)
+
+        // After cooldown expires, reclaim triggers again.
+        repeat((MemoryGuard.RECLAIM_COOLDOWN_MS / 50).toInt()) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(2, reclaims)
+        assertEquals(Level.FINE, g.level)
     }
 }

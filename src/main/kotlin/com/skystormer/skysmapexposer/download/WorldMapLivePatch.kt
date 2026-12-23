@@ -76,21 +76,8 @@ class WorldMapLivePatch(
     val hashes: IntArray,
 ) {
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
-    fun recordOutcome(synced: BitSet, external: BitSet) {
-        val index = session?.worldMapSyncIndex ?: return
-        val baseCx = regionX * 32
-        val baseCz = regionZ * 32
-        var i = synced.nextSetBit(0)
-        while (i >= 0) {
-            index.put(dimension, baseCx + (i and 31), baseCz + (i shr 5), hashes[i], 0, hires3d = false)
-            i = synced.nextSetBit(i + 1)
-        }
-        var j = external.nextSetBit(0)
-        while (j >= 0) {
-            if (!synced.get(j)) index.markExternal(dimension, baseCx + (j and 31), baseCz + (j shr 5))
-            j = external.nextSetBit(j + 1)
-        }
-    }
+    fun recordOutcome(synced: BitSet, external: BitSet) =
+        recordOutcome(session, dimension, regionX, regionZ, hashes, synced, external)
 
     /** Coalesces [other] (for the same region) into this patch without losing replace flags or pixels. */
     fun mergeFrom(other: WorldMapLivePatch) {
@@ -135,6 +122,31 @@ class WorldMapLivePatch(
 
     companion object {
         const val CHUNKS_PER_REGION = 1024
+
+        /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain without retaining the patch picture. */
+        fun recordOutcome(
+            session: Session?,
+            dimension: String,
+            regionX: Int,
+            regionZ: Int,
+            hashes: IntArray,
+            synced: BitSet,
+            external: BitSet,
+        ) {
+            val index = session?.worldMapSyncIndex ?: return
+            val baseCx = regionX * 32
+            val baseCz = regionZ * 32
+            var i = synced.nextSetBit(0)
+            while (i >= 0) {
+                index.put(dimension, baseCx + (i and 31), baseCz + (i shr 5), hashes[i], 0, hires3d = false)
+                i = synced.nextSetBit(i + 1)
+            }
+            var j = external.nextSetBit(0)
+            while (j >= 0) {
+                if (!synced.get(j)) index.markExternal(dimension, baseCx + (j and 31), baseCz + (j shr 5))
+                j = external.nextSetBit(j + 1)
+            }
+        }
     }
 }
 

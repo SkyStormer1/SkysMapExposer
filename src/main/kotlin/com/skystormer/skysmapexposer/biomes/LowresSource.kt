@@ -56,8 +56,8 @@ class LowresSource(
         val water: BooleanArray get() = lab.water
     }
 
-    /** Twice the tiles one region and the ground around it reach, so the next region finds its shared ones kept. */
-    private val cache = lruMap<Long, Lowres?>(maxOf(KEEP, 2 * across(size) * across(size)))
+    /** Enough tiles for one region and the ground around it, so shared edges stay cached without bloating RAM. */
+    private val cache = lruMap<Long, Lowres?>(maxOf(KEEP, across(size) * across(size)))
 
     private var lastKey = Long.MIN_VALUE
     private var last: Lowres? = null
@@ -132,8 +132,8 @@ class LowresSource(
     }
 
     private companion object {
-        /** At least this many tiles kept: a region and the ground around it reach at most 3 by 3 of BlueMap's usual tiles; a few more for the next region. */
-        const val KEEP = 12
+        /** Minimum tiles kept for small working sets. */
+        const val KEEP = 6
 
         /** The most tiles of [size] blocks across that one region and the ground [BiomeGuide.guess] reads around it reach. */
         fun across(size: Int) = (BlueMapPicture.REGION + 2 * BiomeGuide.REACH + size - 1) / size + 1

@@ -93,4 +93,34 @@ class TerrainFillTest {
         assertTrue(tiles.get(4L) { fetched++; pending } === tiles.get(4L) { fetched++; pending })
         assertEquals(5, fetched)
     }
+
+    @Test
+    fun `a tile still being fetched is never let go of for room, so it is not downloaded twice`() {
+        val tiles = SharedTiles<Int>(2)
+        val underWay = (1L..5L).associateWith { java.util.concurrent.CompletableFuture<Int>() }
+        for ((key, tile) in underWay) tiles.get(key) { tile }
+        for ((key, tile) in underWay) assertTrue(tiles.get(key) { throw AssertionError("asked for twice") } === tile)
+        // Once they are in, only as many as it keeps stay.
+        for (tile in underWay.values) tile.complete(1)
+        tiles.get(6L) { java.util.concurrent.CompletableFuture.completedFuture(1) }
+        assertEquals(listOf(5L, 6L), (1L..6L).filter { tiles.peek(it) != null })
+    }
+
+    @Test
+    fun `SharedTiles evicts oldest completed entries past byte cap and keeps in-flight futures`() {
+        val tiles = SharedTiles<Int>(keep = 16, maxBytes = 100L) { it.toLong() }
+        val inFlight = java.util.concurrent.CompletableFuture<Int>()
+        tiles.get(1L) { java.util.concurrent.CompletableFuture.completedFuture(40) }
+        tiles.get(2L) { inFlight }
+        tiles.get(3L) { java.util.concurrent.CompletableFuture.completedFuture(40) }
+        tiles.get(4L) { java.util.concurrent.CompletableFuture.completedFuture(40) }
+        // 40 + 40 + 40 = 120 > 100, so oldest completed (1L) is evicted while in-flight (2L) stays.
+        assertEquals(null, tiles.peek(1L))
+        assertTrue(tiles.peek(2L) === inFlight)
+        assertEquals(40, tiles.peek(3L)?.join())
+        assertEquals(40, tiles.peek(4L)?.join())
+
+        tiles.remove(3L)
+        assertEquals(null, tiles.peek(3L))
+    }
 }

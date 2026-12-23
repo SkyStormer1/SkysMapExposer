@@ -351,6 +351,6 @@ internal object JourneyMapLiveSync {
         return MergeResult(changed, synced, external, fresh)
     }
 
-    private const val MAX_QUEUE = 8
+    private const val MAX_QUEUE = 4
     private const val MAX_WRITING = 1
 }

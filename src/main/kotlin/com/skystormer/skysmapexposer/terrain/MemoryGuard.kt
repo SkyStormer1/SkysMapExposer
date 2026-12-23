@@ -3,8 +3,11 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.tiles.FramePacer
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * How close the game is to running out of memory, for the terrain fill and live sync: they slow down
@@ -15,8 +18,13 @@ import com.skystormer.skysmapexposer.tiles.FramePacer
  */
 class MemoryGuard(
     /** The share of the memory the game may have that is in use, 0 to 1. */
-    private val used: () -> Double = { 1 - FramePacer.freeHeapShare() },
+    private val used: () -> Double = { FramePacer.heapSnapshot().usedShare },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    /**
+     * Called when stuck in [Level.LOW] so idle old-gen garbage can be collected. Whether it did: only
+     * then does [RECLAIM_COOLDOWN_MS] begin, otherwise it is called again the next tick.
+     */
+    private val onStuckLow: () -> Boolean = { false },
 ) {
     enum class Level { FINE, CLOSE, LOW }
 
@@ -30,6 +38,8 @@ class MemoryGuard(
     private var started = false
     private var least = 1.0
     private var leastBefore: Double? = null
+    private var lowSince: Long? = null
+    private var lastReclaimAt = Long.MIN_VALUE / 4
 
     /** When memory last ran out altogether; [Level.LOW] for [RAN_OUT_MS] after it, whatever is measured. */
     @Volatile
@@ -48,6 +58,12 @@ class MemoryGuard(
             started = true
             bucketAt = now
         }
+        if (level == Level.LOW) {
+            val since = lowSince ?: now.also { lowSince = it }
+            if (now - since >= RECLAIM_AFTER_MS && now - lastReclaimAt >= RECLAIM_COOLDOWN_MS) {
+                if (onStuckLow()) lastReclaimAt = now
+            }
+        }
         least = minOf(least, used())
         if (now - bucketAt < BUCKET_MS) return
         val lasting = minOf(least, leastBefore ?: least)
@@ -57,6 +73,7 @@ class MemoryGuard(
         if (lowUntil?.let { now < it } == true) return
         lowUntil = null
         level = judge(level, lasting)
+        lowSince = if (level == Level.LOW) lowSince ?: now else null
     }
 
     companion object {
@@ -66,6 +83,8 @@ class MemoryGuard(
         const val LOW_UNTIL = 0.80
         const val BUCKET_MS = 3_000L
         const val RAN_OUT_MS = 30_000L
+        const val RECLAIM_AFTER_MS = 10_000L
+        const val RECLAIM_COOLDOWN_MS = 2 * 60_000L
 
         /** The level [lasting] memory use means, coming from [now]: each is left further down than it is reached, so it does not flicker. */
         fun judge(now: Level, lasting: Double): Level = when {
@@ -75,15 +94,32 @@ class MemoryGuard(
         }
 
         /** The game's own. */
-        val game = MemoryGuard()
+        val game = MemoryGuard(onStuckLow = ::reclaimIfWorking)
+
+        private val reclaiming = AtomicBoolean(false)
 
         /** When to say in chat that memory ran short. */
         private val notices = MemoryNotices()
 
+        private fun working() = TerrainFill.running || VoxyLiveSync.working || VoxyLiveSync.waitingForMemory
+
+        /** False when nothing is waiting for the memory, or the last one is still going. */
+        private fun reclaimIfWorking(): Boolean {
+            if (!(working() || OverlayBiomes.working) || !reclaiming.compareAndSet(false, true)) return false
+            background("SkysMapExposer memory reclaim") {
+                try {
+                    System.gc()
+                } finally {
+                    reclaiming.set(false)
+                }
+            }
+            return true
+        }
+
         /** Client thread, each tick: measures, and says in chat, seldom, that the fill or live sync ran short of memory ([MemoryNotices]). */
         fun tickGame() {
             game.tick()
-            val worst = notices.tick(game.level, TerrainFill.running, VoxyLiveSync.working) ?: return
+            val worst = notices.tick(game.level, TerrainFill.running, VoxyLiveSync.working || VoxyLiveSync.waitingForMemory) ?: return
             val key = when (worst) {
                 Level.LOW -> "skysmapexposer.memory.was_low"
                 else -> "skysmapexposer.memory.was_close"
@@ -95,10 +131,10 @@ class MemoryGuard(
 
         /** For the bar at the top, while live sync alone waits; the fill's own bar says it itself. */
         fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
-            if (!game.low || TerrainFill.running || !VoxyLiveSync.working) return null
+            if (!game.low || TerrainFill.running || !(VoxyLiveSync.working || VoxyLiveSync.waitingForMemory)) return null
             return ProgressBossBar.Snapshot(
                 title = Ui.text("skysmapexposer.memory.sync_paused"),
-                fraction = (1 - FramePacer.freeHeapShare()).toFloat(),
+                fraction = FramePacer.heapSnapshot().usedShare.toFloat(),
                 active = true,
                 done = false,
                 failed = false,

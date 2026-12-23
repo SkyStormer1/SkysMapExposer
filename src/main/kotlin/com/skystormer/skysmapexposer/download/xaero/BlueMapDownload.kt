@@ -506,6 +506,7 @@ object BlueMapDownload {
         job.probes.clear()
         job.probing.forEach { letGo(processor, job, it) }
         job.probing.clear()
+        job.palette = null
         val t = job.tally
         job.end("; ${t.written} pixels written, ${t.kept} of yours kept as they matched, ${t.partialSkipped} unmapped chunks skipped for being only partly on BlueMap")
     }

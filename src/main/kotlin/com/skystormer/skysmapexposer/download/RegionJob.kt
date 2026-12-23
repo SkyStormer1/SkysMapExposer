@@ -75,7 +75,7 @@ open class RegionJob<T>(
     val centreX: Int
     val centreZ: Int
     /** The registry of the world the download started in, captured on the client thread. */
-    private val registries = session?.let { Minecraft.getInstance().level?.registryAccess() }
+    private var registries = session?.let { Minecraft.getInstance().level?.registryAccess() }
 
     init {
         val player = Minecraft.getInstance().player
@@ -178,6 +178,7 @@ open class RegionJob<T>(
             if (cancelled && finding) refuse(Ui.text("skysmapexposer.download.cancelled_before_writing", title))
             finding = false
             found = true
+            registries = null
             closeBlueMap()
         }
     }
@@ -218,6 +219,11 @@ open class RegionJob<T>(
          * MB each, so only a handful of those are kept, by whoever decodes them.
          */
         private val sent = lruMap<Pair<Int, Int>, ByteArray>(KEEP_SENT)
+
+        /** Releases cached raw PNG payloads once the job is done with them. */
+        fun clearCache() {
+            synchronized(sent) { sent.clear() }
+        }
 
         /** Finest tile ([tx], [tz]) fetched (once) and decoded, or null where BlueMap has nothing worth reading. */
         fun tile(tx: Int, tz: Int): BlueMapPicture.Tile? {
@@ -382,6 +388,8 @@ open class RegionJob<T>(
      */
     fun refuse(why: String) {
         if (endedAt != 0L) return
+        onBlueMap?.clearCache()
+        registries = null
         failed = !cancelled
         endLine = why
         endedAt = System.currentTimeMillis()
@@ -397,6 +405,8 @@ open class RegionJob<T>(
     fun end(details: String = "") {
         if (endedAt != 0L) return
         endedAt = System.currentTimeMillis()
+        onBlueMap?.clearCache()
+        registries = null
         measureWrites()
         failed = error != null
         val line = endLine(title, took(), changed, regionsChanged, kind.clears, cancelled, error, kind.nothing, skipped.size) + downloadQualityNote
@@ -482,47 +492,52 @@ open class RegionJob<T>(
         // Decoded tiles, kept while neighbouring regions still need them; and their colours for the biomes.
         val source = LowresSource(size, hasSea = dimensionId == Config.OVERWORLD, found::tile)
         var sinceRoomChecked = 0
-        for ((rx, rz) in found.regions) {
-            if (cancelled) break
-            // The drive filling up as it writes (with something else writing too): stopped before it is
-            // full. Said plainly at the end, as a reason rather than a failure: there is nothing more to log.
-            if (++sinceRoomChecked >= ROOM_EVERY) {
-                sinceRoomChecked = 0
-                val free = DownloadCheck.room(writesTo).first
-                if (free != null && free < DownloadCheck.ROOM_SPARE) {
-                    error = Ui.text("skysmapexposer.download.stopped_because", title, Ui.text("skysmapexposer.download.drive_nearly_full", SharedTerrain.size(free)))
-                    Log.warn("{}: stopped, {} free on the drive", title, SharedTerrain.size(free))
-                    break
+        try {
+            for ((rx, rz) in found.regions) {
+                if (cancelled) break
+                // The drive filling up as it writes (with something else writing too): stopped before it is
+                // full. Said plainly at the end, as a reason rather than a failure: there is nothing more to log.
+                if (++sinceRoomChecked >= ROOM_EVERY) {
+                    sinceRoomChecked = 0
+                    val free = DownloadCheck.room(writesTo).first
+                    if (free != null && free < DownloadCheck.ROOM_SPARE) {
+                        error = Ui.text("skysmapexposer.download.stopped_because", title, Ui.text("skysmapexposer.download.drive_nearly_full", SharedTerrain.size(free)))
+                        Log.warn("{}: stopped, {} free on the drive", title, SharedTerrain.size(free))
+                        break
+                    }
                 }
-            }
-            val gaps = gapsOf?.invoke(rx, rz)
-            if (cancelled) break
-            if (gaps != null && gaps.isEmpty) {
-                alreadyMapped++
-                done.incrementAndGet()
-                continue
-            }
-            val picture = BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
-                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
-            }
-            if (picture.count == 0) {
-                done.incrementAndGet()
-                continue
-            }
-            if (guide != null) {
-                // Outside a world (between servers on a network) no biome can be told: the region is
-                // skipped and named at the end, not written for good without its guessed biomes.
-                val inThisGame = BiomeGrids.inThisGame()
-                if (inThisGame == null) {
-                    skipped.add(rx, rz, SkippedRegions.NO_WORLD)
+                val gaps = gapsOf?.invoke(rx, rz)
+                if (cancelled) break
+                if (gaps != null && gaps.isEmpty) {
+                    alreadyMapped++
                     done.incrementAndGet()
                     continue
                 }
-                picture.guess = runCatching { guide.guess(source, rx, rz, inThisGame) }
-                    .onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+                val picture = BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
+                    if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+                }
+                if (picture.count == 0) {
+                    done.incrementAndGet()
+                    continue
+                }
+                if (guide != null) {
+                    // Outside a world (between servers on a network) no biome can be told: the region is
+                    // skipped and named at the end, not written for good without its guessed biomes.
+                    val inThisGame = BiomeGrids.inThisGame()
+                    if (inThisGame == null) {
+                        skipped.add(rx, rz, SkippedRegions.NO_WORLD)
+                        done.incrementAndGet()
+                        continue
+                    }
+                    picture.guess = runCatching { guide.guess(source, rx, rz, inThisGame) }
+                        .onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
+                }
+                val detail = detailed?.region(picture, gaps)
+                if (cancelled || !each(picture, detail)) break
             }
-            val detail = detailed?.region(picture, gaps)
-            if (cancelled || !each(picture, detail)) break
+        } finally {
+            source.clear()
+            found.clearCache()
         }
         if (!cancelled) downloadQualityNote = detailed?.note().orEmpty()
     }

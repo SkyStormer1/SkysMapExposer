@@ -13,6 +13,8 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.packXZ
+import com.skystormer.skysmapexposer.terrain.MemoryGuard
+import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileStore
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
@@ -100,6 +102,9 @@ object OverlayBiomes {
     /** Regions on screen found to have nothing under them ([mayGuess]), and when: not asked about again for [RETRY_MS]. */
     private val emptyAt = ConcurrentHashMap<Path, Long>()
     private val running = AtomicBoolean()
+
+    /** Whether anything is being guessed, or waits to be. Any thread. */
+    val working: Boolean get() = running.get()
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer overlay biomes"))
 
     /** Loads a region's tiles at once for the worker ([LowresSource.loadAhead]); BlueMap's own limit on requests still holds. */
@@ -565,8 +570,9 @@ object OverlayBiomes {
             settling.remove(ready.key)
             return true
         }
-        // A busy game, and tiles you are looking at, come first.
-        while (MapPrep.gameBusyNow || source.tiles.busy.get() > 0) {
+        // A busy game, low memory, and tiles you are looking at come first.
+        while (MapPrep.gameBusyNow || MemoryGuard.game.low || source.tiles.busy.get() > 0) {
+            if (MemoryGuard.game.low || FramePacer.game.heapLow) releaseSource()
             if (wanted.get() != null || sources[folder] !== source) return true
             Thread.sleep(200)
         }
@@ -733,8 +739,7 @@ object OverlayBiomes {
         } finally {
             announce()
             // Nothing left to do: the tiles held for guessing (a few MB each) are let go of.
-            source = null
-            loadedPictures.clear()
+            releaseSource()
             running.set(false)
         }
         // A wake that came while this was stopping found it still running: tiles waiting get one of their own.
@@ -761,6 +766,12 @@ object OverlayBiomes {
             readFar(file(job.source.folder, (region shr 32).toInt(), region.toInt()))
         }
         announce()
+        if (MemoryGuard.game.low) {
+            // Still wanted: looked at again shortly, waiting here rather than going round without a rest.
+            releaseSource()
+            Thread.sleep(200)
+            return true
+        }
         val now = System.currentTimeMillis()
         val next = job.regions.firstOrNull {
             val path = file(job.source.folder, (it shr 32).toInt(), it.toInt())
@@ -832,8 +843,9 @@ object OverlayBiomes {
                 swept++
                 continue
             }
-            // A busy game, and tiles you are looking at, come first.
-            while (MapPrep.gameBusyNow || job.source.tiles.busy.get() > 0) {
+            // A busy game, low memory, and tiles you are looking at come first.
+            while (MapPrep.gameBusyNow || MemoryGuard.game.low || job.source.tiles.busy.get() > 0) {
+                if (MemoryGuard.game.low || FramePacer.game.heapLow) releaseSource()
                 if (sweeping !== job || wanted.get() != null) return true
                 Thread.sleep(200)
             }
@@ -929,8 +941,7 @@ object OverlayBiomes {
         } catch (e: Exception) {
             // BlueMap out of reach, most likely: asked again a while later.
             failedAt[path] = System.currentTimeMillis()
-            source = null
-            loadedPictures.clear()
+            releaseSource()
             Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
@@ -957,7 +968,13 @@ object OverlayBiomes {
         synchronized(sweepLock) { clearAll() }
     }
 
+    private fun releaseSource() {
+        source = null
+        loadedPictures.clear()
+    }
+
     private fun clearAll() {
+        tilesChanged = true
         lastNamed = null
         wanted.set(null)
         sweeping = null

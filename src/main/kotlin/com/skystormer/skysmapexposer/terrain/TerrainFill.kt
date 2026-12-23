@@ -47,19 +47,57 @@ import kotlin.math.max
  * Tiles being fetched and read, or lately read (the last [keep]), so pieces side by side share
  * them. A tile that failed is asked for again by the next piece, not shared as a hole. One thread.
  */
-internal class SharedTiles<T>(keep: Int) {
-    private val tiles = lruMap<Long, CompletableFuture<T>>(keep)
+internal class SharedTiles<T>(
+    private val keep: Int,
+    private val maxBytes: Long = Long.MAX_VALUE,
+    private val sizeOf: (T) -> Long = { 0L },
+) {
+    /** The least recently used first. One still being fetched is never let go of for room: it would be downloaded twice. */
+    private val tiles = LinkedHashMap<Long, CompletableFuture<T>>(16, 0.75f, true)
 
     /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
     fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
-        tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also { tiles[key] = it }
+        tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also {
+            tiles[key] = it
+            trimCount()
+            trimBytes()
+        }
 
     /** Tile [key] as being fetched or read, if it still is, without starting anything or marking it used. */
     fun peek(key: Long): CompletableFuture<T>? = tiles.entries.firstOrNull { it.key == key }?.value
 
+    /** Drops [key] from the cache so it can be collected once active callers finish with it. */
+    fun remove(key: Long) {
+        tiles.remove(key)
+    }
+
     /** Lets go of every tile that is not still being fetched. */
     fun release() {
         tiles.values.removeIf { it.isDone }
+    }
+
+    private fun trimCount() {
+        val iter = tiles.values.iterator()
+        while (tiles.size > keep && iter.hasNext()) if (iter.next().isDone) iter.remove()
+    }
+
+    private fun trimBytes() {
+        if (maxBytes == Long.MAX_VALUE) return
+        var total = 0L
+        for (future in tiles.values) {
+            if (future.isDone && !future.isCompletedExceptionally && !future.isCancelled) {
+                total += sizeOf(future.join())
+            }
+        }
+        if (total <= maxBytes) return
+        val iter = tiles.entries.iterator()
+        while (total > maxBytes && iter.hasNext()) {
+            val future = iter.next().value
+            if (future.isDone && !future.isCompletedExceptionally && !future.isCancelled) {
+                total -= sizeOf(future.join())
+                iter.remove()
+            }
+        }
     }
 }
 
@@ -260,7 +298,8 @@ object TerrainFill {
 
     /** Pieces downloaded and rebuilt ahead of the one the mods are taking: enough to keep every thread busy, few enough to hold little memory. */
     private val AHEAD = BUILDERS + 3
-    private const val KEPT_TILES = 48
+    private const val KEPT_TILES = 16
+    private const val MAX_KEPT_HIRES_BYTES = 64L * 1024L * 1024L
 
     /** BlueMap's coarsest tiles a fill's size guess reads at most to leave out land BlueMap never drew; past this it counts every 3D tile. */
     private const val MAX_ESTIMATE_READS = 48
@@ -278,7 +317,7 @@ object TerrainFill {
     private const val CHECK_RINGS = 2
     private const val MAX_CHECK_SAMPLES = 12
     private const val LOGGED_FAILURES = 5
-    private const val MAX_DECODED_LOWRES = 16
+    private const val MAX_DECODED_LOWRES = 8
     private const val DEFAULT_HIRES_BYTES = 200_000L
     private const val DEFAULT_SURFACE_BYTES = 64_000L
     private const val PIECE_WAIT_MINUTES = 10L
@@ -289,22 +328,46 @@ object TerrainFill {
     private class CachedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long)
     private class HiresTileEntry(val tile: ChunkRebuilder.Tile, val hash24: Int, val modifiedAtMs: Long)
 
-    private class Job(
+    private class JobResources(
         val session: Session,
-        val map: String,
-        val dimension: String,
-        val centre: ChunkPos,
-        val radiusChunks: Int,
-        val source: Config.TerrainFillSource,
         val factory: PalettedContainerFactory,
         val registries: net.minecraft.core.RegistryAccess,
         val standingBiome: Holder<Biome>,
         val vanillaColors: (BlockState) -> Int,
         val textureBlocks: TextureBlocks?,
+        val targets: List<FillTarget>,
+        val progress: FillProgress,
+    )
+
+    private class Job(
+        session: Session,
+        val map: String,
+        val dimension: String,
+        val centre: ChunkPos,
+        val radiusChunks: Int,
+        val source: Config.TerrainFillSource,
+        factory: PalettedContainerFactory,
+        registries: net.minecraft.core.RegistryAccess,
+        standingBiome: Holder<Biome>,
+        vanillaColors: (BlockState) -> Int,
+        textureBlocks: TextureBlocks?,
         val minY: Int,
         val height: Int,
-        val targets: List<FillTarget>,
+        targets: List<FillTarget>,
     ) {
+        @Volatile private var resources: JobResources? = JobResources(
+            session, factory, registries, standingBiome, vanillaColors, textureBlocks, targets,
+            FillProgress(targets, Ui.dimensionName(dimension) ?: dimension),
+        )
+        private fun res(): JobResources = resources ?: throw IllegalStateException("Terrain fill resources already released")
+        val session: Session get() = res().session
+        val factory: PalettedContainerFactory get() = res().factory
+        val registries: net.minecraft.core.RegistryAccess get() = res().registries
+        val standingBiome: Holder<Biome> get() = res().standingBiome
+        val vanillaColors: (BlockState) -> Int get() = res().vanillaColors
+        val textureBlocks: TextureBlocks? get() = res().textureBlocks
+        val targets: List<FillTarget> get() = res().targets
+        val progress: FillProgress get() = res().progress
         @Volatile var cancelled = false
         @Volatile var finished = false
         @Volatile var failed = false
@@ -325,10 +388,15 @@ object TerrainFill {
         var aroundX = centre.x()
         var aroundZ = centre.z()
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
-        val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
         @Volatile var endedAt = 0L
         @Volatile var thread: Thread? = null
         @Volatile var blueMap: BlueMap? = null
+
+        fun releaseResources() {
+            resources = null
+            thread = null
+            blueMap = null
+        }
     }
 
     @Volatile private var job: Job? = null
@@ -855,6 +923,7 @@ object TerrainFill {
             // downloads still under way have stopped (they write no spare once cancelled).
             runCatching { downloads.awaitTermination(10, TimeUnit.SECONDS) }
             deleteFolder(sparesOf(job.session))
+            job.releaseResources()
             job.endedAt = System.currentTimeMillis()
             job.finished = true
         }
@@ -1056,7 +1125,9 @@ object TerrainFill {
         private val tracker: TransferTracker,
         pieces: List<Set<Pair<Int, Int>>>,
     ) {
-        private val shared = SharedTiles<HiresTileEntry?>(KEPT_TILES)
+        private val shared = SharedTiles<HiresTileEntry?>(KEPT_TILES, MAX_KEPT_HIRES_BYTES) {
+            it?.tile?.faces?.memoryBytes ?: 0L
+        }
         private val spare = sparesOf(job.session)
 
         /** How many pieces not yet started read each tile. */
@@ -1110,7 +1181,10 @@ object TerrainFill {
 
         /** After the piece has asked for its own: [keys] with no fetch under way go now; a fetch still under way deletes its file itself. */
         fun lastUsed(keys: List<Long>) {
-            for (key in keys) if (shared.peek(key)?.isDone != false) runCatching { Files.deleteIfExists(file(key)) }
+            for (key in keys) {
+                if (shared.peek(key)?.isDone != false) runCatching { Files.deleteIfExists(file(key)) }
+                shared.remove(key)
+            }
         }
     }
 
@@ -1353,6 +1427,7 @@ object TerrainFill {
             if (MemoryGuard.game.low) {
                 synchronized(tileCache) { tileCache.clear() }
                 lowresSource.clear()
+                builder.clearGuesses()
             }
             beforePiece(job)
             if (job.cancelled) break

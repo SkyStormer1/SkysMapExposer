@@ -48,6 +48,9 @@ class HiresTile private constructor(private val data: ByteBuffer, val triangles:
     /** The texture number (into the map's texture list), or -1. */
     fun texture(triangle: Int): Int = textureOf[triangle]
 
+    /** Approximate heap bytes retained by this decoded tile. */
+    val memoryBytes: Long get() = data.capacity().toLong() + textureOf.size.toLong() * 4L
+
     companion object {
         private const val MAX_CORNERS = 3 * 500_000
 
