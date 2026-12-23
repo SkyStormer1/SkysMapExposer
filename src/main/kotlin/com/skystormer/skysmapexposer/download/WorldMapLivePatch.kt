@@ -1,9 +1,13 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import net.minecraft.client.multiplayer.ClientLevel
 import java.util.BitSet
 
 /**
@@ -62,29 +66,135 @@ object WorldMapSyncPolicy {
 }
 
 /**
- * One region's worth of surface updates queued for the active worldmap writer (`XaeroLiveSync` or
- * `JourneyMapLiveSync`). Chunk bits use index `chunkInRegionZ * 32 + chunkInRegionX` (`0..1023`).
+ * One region's worth of new land for the live writer of the map in use (`XaeroLiveSync` or `JourneyMapLiveSync`),
+ * wherever it comes from. Chunk bits use index `chunkInRegionZ * 32 + chunkInRegionX` (`0..1023`).
  */
-class WorldMapLivePatch(
-    val session: Session?,
+abstract class LivePatch(
     val dimension: String,
     val regionX: Int,
     val regionZ: Int,
-    val picture: BlueMapPicture.RegionPicture,
+    /** Chunks to write only where your map has nothing. */
     val fillEmpty: BitSet,
+    /** Chunks to write whatever your map has there. */
     val replace: BitSet,
+) {
+    /** The records of the server it is for. */
+    abstract val records: ServerRecords?
+
+    /** Whether you are still on the server it was made for. If not, it is thrown away. */
+    abstract val isCurrent: Boolean
+
+    /** Whether you still want it on your map. */
+    abstract val switchedOn: Boolean
+
+    /** How many of the 256 blocks of the chunk this has. */
+    abstract fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int
+
+    /** Its colour at a pixel of JourneyMap's picture, where [painted] has none. */
+    abstract fun flatColour(px: Int, pz: Int): Int
+
+    /** The region as JourneyMap paints it, once painted; pixels it left out are see-through. */
+    @Volatile var painted: IntArray? = null
+
+    /** Whether the chunk must not be written after all. Asked right before writing, on the client thread. */
+    abstract fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean
+
+    /** [chunks] (x, z) are on your map now, and those of [newBiomes] have a biome your map did not have. Client thread. */
+    abstract fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>)
+
+    /** The region is saved. [synced] is on your map now, and [external] was left alone because your map had land there. */
+    abstract fun recordOutcome(synced: BitSet, external: BitSet)
+
+    /** It could not be written now. It goes back in line, unless it [failed] too often. */
+    abstract fun putBack(failed: Boolean)
+
+    /** Sorted Xaero 64-block tile chunk indices (`0..63`, `tileChunkX * 8 + tileChunkZ`) touched by this patch. */
+    fun targetTileChunks(): IntArray {
+        var mask = 0L
+        var i = fillEmpty.nextSetBit(0)
+        while (i >= 0) {
+            val tc = ((i and 31) shr 2) * 8 + ((i shr 5) shr 2)
+            mask = mask or (1L shl tc)
+            i = fillEmpty.nextSetBit(i + 1)
+        }
+        var j = replace.nextSetBit(0)
+        while (j >= 0) {
+            val tc = ((j and 31) shr 2) * 8 + ((j shr 5) shr 2)
+            mask = mask or (1L shl tc)
+            j = replace.nextSetBit(j + 1)
+        }
+        val out = IntArray(java.lang.Long.bitCount(mask))
+        var k = 0
+        for (tc in 0 until 64) {
+            if ((mask and (1L shl tc)) != 0L) out[k++] = tc
+        }
+        return out
+    }
+
+    companion object {
+        const val CHUNKS_PER_REGION = 1024
+
+        /** How often a patch that can't be written is tried, and how long it waits after each time. */
+        const val MAX_TRIES = 5
+        const val TRY_AGAIN_MS = 5_000L
+    }
+}
+
+/** A [LivePatch] of BlueMap's picture, from live sync. */
+class WorldMapLivePatch(
+    val session: Session?,
+    dimension: String,
+    regionX: Int,
+    regionZ: Int,
+    val picture: BlueMapPicture.RegionPicture,
+    fillEmpty: BitSet,
+    replace: BitSet,
     val hashes: IntArray,
     /**
      * BlueMap's ground of the chunks and those beside them, by chunk ([keepGround]): what JourneyMap
      * shades their edges by. Empty for a map that does not ask for it ([com.skystormer.skysmapexposer.MapAdapter.liveSyncWantsGround]).
      */
     val ground: MutableMap<Pair<Int, Int>, BlueMapPicture.Tile> = HashMap(),
-) {
-    /** [picture] as JourneyMap paints it, once painted; pixels it left out are see-through. */
-    @Volatile var painted: IntArray? = null
+) : LivePatch(dimension, regionX, regionZ, fillEmpty, replace) {
+    override val records: ServerRecords? get() = session?.records
+    override val isCurrent: Boolean get() = session === Session.current
+    override val switchedOn: Boolean get() = Config.worldMapLiveSync
+
+    /** The queue it came from ([putBack]). */
+    internal var queue: WorldMapPatchQueue? = null
+    internal var tries = 0
+    internal var notBefore = 0L
+
+    override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int = picture.countInChunk(chunkInRegionX, chunkInRegionZ)
+
+    override fun flatColour(px: Int, pz: Int): Int = picture.shaded(px, pz)
+
+    /** Your own chunk is there now, or was a moment ago. */
+    override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean {
+        if (level != null && level.dimension().identifier().toString() != dimension) return false
+        if (level?.chunkSource?.hasChunk(chunkX, chunkZ) == true) return true
+        val seen = session?.visits?.lastSeenMillis(dimension, chunkX, chunkZ) ?: 0L
+        return seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
+    }
+
+    /** A guessed biome written here is noted, as a download's is, so the map says "(guessed)". */
+    override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) {
+        val session = session ?: return
+        DownloadedGround.note(session, dimension, chunks)
+        DownloadedGuesses.note(session, dimension, newBiomes)
+    }
+
+    override fun putBack(failed: Boolean) {
+        val queue = queue ?: return
+        if (failed) {
+            if (++tries >= MAX_TRIES) return
+            notBefore = System.currentTimeMillis() + TRY_AGAIN_MS * tries
+        }
+        queue.putBack(this)
+    }
 
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
-    fun recordOutcome(synced: BitSet, external: BitSet) {
+    override fun recordOutcome(synced: BitSet, external: BitSet) {
         val index = session?.worldMapSyncIndex ?: return
         val baseCx = regionX * 32
         val baseCz = regionZ * 32
@@ -119,31 +229,8 @@ class WorldMapLivePatch(
         }
     }
 
-    /** Sorted Xaero 64-block tile chunk indices (`0..63`, `tileChunkX * 8 + tileChunkZ`) touched by this patch. */
-    fun targetTileChunks(): IntArray {
-        var mask = 0L
-        var i = fillEmpty.nextSetBit(0)
-        while (i >= 0) {
-            val tc = ((i and 31) shr 2) * 8 + ((i shr 5) shr 2)
-            mask = mask or (1L shl tc)
-            i = fillEmpty.nextSetBit(i + 1)
-        }
-        var j = replace.nextSetBit(0)
-        while (j >= 0) {
-            val tc = ((j and 31) shr 2) * 8 + ((j shr 5) shr 2)
-            mask = mask or (1L shl tc)
-            j = replace.nextSetBit(j + 1)
-        }
-        val out = IntArray(java.lang.Long.bitCount(mask))
-        var k = 0
-        for (tc in 0 until 64) {
-            if ((mask and (1L shl tc)) != 0L) out[k++] = tc
-        }
-        return out
-    }
-
     companion object {
-        const val CHUNKS_PER_REGION = 1024
+        const val CHUNKS_PER_REGION = LivePatch.CHUNKS_PER_REGION
 
         /**
          * Adds chunk ([chunkX], [chunkZ]) of the world and those beside it to [ground], out of BlueMap's
@@ -185,15 +272,22 @@ class WorldMapPatchQueue(private val maxQueued: Int = 8) {
         val key = Triple(patch.dimension, patch.regionX, patch.regionZ)
         val existing = entries[key]
         if (existing != null) existing.mergeFrom(patch)
-        else entries[key] = patch
+        else entries[key] = patch.also { it.queue = this }
     }
 
+    /** Back in line, last. What came for the same region in the meantime is newer, and goes over it. */
     @Synchronized
-    fun poll(): WorldMapLivePatch? {
-        val iter = entries.entries.iterator()
-        if (!iter.hasNext()) return null
-        val patch = iter.next().value
-        iter.remove()
+    fun putBack(patch: WorldMapLivePatch) {
+        val key = Triple(patch.dimension, patch.regionX, patch.regionZ)
+        entries.remove(key)?.let(patch::mergeFrom)
+        entries[key] = patch.also { it.queue = this }
+    }
+
+    /** The next one in line that is not waiting to be tried again. */
+    @Synchronized
+    fun poll(now: Long = System.currentTimeMillis()): WorldMapLivePatch? {
+        val patch = entries.values.firstOrNull { it.notBefore <= now } ?: return null
+        entries.values.remove(patch)
         return patch
     }
 

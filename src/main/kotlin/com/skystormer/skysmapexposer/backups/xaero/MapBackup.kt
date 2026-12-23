@@ -8,7 +8,6 @@ import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import xaero.map.WorldMapSession
 import xaero.map.file.RegionDetection
@@ -41,10 +40,10 @@ object MapBackup {
      * batch, into this batch's folder for [label] — the dimension, so that two dimensions' regions
      * of the same name never land on each other. [Kept.Yes] means a copy exists afterwards, which
      * is also the case when there is no file yet: a region that does not exist is restored by
-     * deleting whatever gets written, and [restore] does that. With [live], a copy for that
-     * session's live sync, in its own folder ([Backups.LiveCopies]).
+     * deleting whatever gets written, and [restore] does that. With [live], a copy for the
+     * live sync of that owner, in its own folder ([Backups.LiveCopies]).
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Session? = null): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Any? = null): Kept {
         val file = regionFile(x, z)
         val id = if (live != null) "live|${origin.folder}|$file" else "${origin.folder}|$file"
         if (id in kept) return Kept.Yes

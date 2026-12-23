@@ -3,7 +3,9 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -21,6 +23,34 @@ import java.nio.file.Path
 import java.util.BitSet
 
 class WorldMapLiveSyncTest {
+
+    @Test
+    fun `a patch that could not be written is tried again later, under anything newer`() {
+        fun patch(hash: Int, vararg chunks: Int) = WorldMapLivePatch(
+            null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0),
+            BitSet(), BitSet().apply { chunks.forEach(::set) }, IntArray(1024) { hash },
+        )
+        val queue = WorldMapPatchQueue()
+        queue.enqueue(patch(1, 0, 1))
+        val first = queue.poll()!!
+        queue.enqueue(patch(2, 1, 2))
+        // Something else had the map for a moment. That does not count against it.
+        first.putBack(failed = false)
+        assertEquals(1, queue.size())
+        val again = queue.poll()!!
+        assertEquals(listOf(1, 2, 2), again.hashes.take(3), "the newer copy of a chunk goes over the older one")
+        assertEquals(3, again.replace.cardinality())
+
+        val start = System.currentTimeMillis()
+        again.putBack(failed = true)
+        assertNull(queue.poll(start), "not at once")
+        var tries = 1
+        while (true) {
+            queue.poll(start + 3_600_000L)?.putBack(failed = true) ?: break
+            tries++
+        }
+        assertEquals(LivePatch.MAX_TRIES, tries, "a region that never works is given up")
+    }
 
     @Test
     fun `incomplete live patches preserve mapped terrain and only complete chunks become synced`() {

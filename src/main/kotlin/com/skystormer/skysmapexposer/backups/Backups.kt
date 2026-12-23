@@ -203,14 +203,17 @@ object Backups {
      * sync's changes with it, nor the other way round.
      */
     object LiveCopies {
-        private var of: Session? = null
+        private var of: Any? = null
         private val batches = HashMap<Path, Pair<Path, Origin>>()
+
+        /** Who the live copies are for: the session, or the server's records where it has no BlueMap. Each starts copies of its own. */
+        fun owner(): Any? = Session.current ?: ServerRecords.current
 
         /** The folder for copies of [origin]'s regions, made once the first copy is ([ready]); null with no server folder. */
         @Synchronized
-        fun folder(session: Session, origin: Origin): Path? {
-            if (of !== session) batches.clear()
-            of = session
+        fun folder(owner: Any, origin: Origin): Path? {
+            if (of !== owner) batches.clear()
+            of = owner
             batches[origin.folder]?.let { return it.first }
             val root = backupRoot() ?: return null
             val name = "${LocalDateTime.now().format(STAMP)}-live-sync-${SafeFiles.name(label(origin.dimensionId, origin.layer))}"
