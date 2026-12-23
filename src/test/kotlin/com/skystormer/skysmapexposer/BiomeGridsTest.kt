@@ -39,6 +39,18 @@ class BiomeGridsTest {
     }
 
     @Test
+    fun `only the chunks an undo took back lose their biomes`() {
+        val all = BiomeGrids.merged(null, overKept = true) { _, _ -> plains }!!
+        val left = BiomeGrids.without(all, setOf(2 * 32 + 1))!!
+        assertNull(left.atBlock(16, 32))
+        assertNull(left.atBlock(31, 47))
+        assertEquals(plains, left.atBlock(15, 32))
+        assertEquals(plains, left.atBlock(32, 47))
+        assertNull(BiomeGrids.without(left, setOf(2 * 32 + 1)), "nothing left there")
+        assertNull(BiomeGrids.without(BiomeGrids.EMPTY, setOf(1)))
+    }
+
+    @Test
     fun `nothing to put in changes nothing`() {
         assertNull(BiomeGrids.merged(null, overKept = true) { _, _ -> null })
     }

@@ -499,6 +499,9 @@ object Backups {
     class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size) {
         /** The copies of before with no land in them that you were in, by region file, to be let go of ([slim]). */
         internal var needless: List<String> = emptyList()
+
+        /** The chunks (x, z) whose guessed biomes are off the map again. */
+        internal var guessesGone: List<Pair<Int, Int>> = emptyList()
     }
 
     /**
@@ -557,7 +560,7 @@ object Backups {
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
-                    ServerRecords.current?.let { DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder) }
+                    ServerRecords.current?.let { restored.guessesGone = DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder) }
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->

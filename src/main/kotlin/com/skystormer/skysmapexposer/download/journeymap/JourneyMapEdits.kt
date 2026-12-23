@@ -225,12 +225,15 @@ internal object JourneyMapEdits {
             fun wholeAt(chunk: Int) {
                 if (region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) == 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
             }
+            // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
+            val guessed = ArrayList<Pair<Int, Int>>()
             // The chunks written, whose lamps the night map draws in the Natural look ([JourneyMapLights]).
             val lit = HashMap<Int, Boolean>()
             val light = if (detail?.natural == null) null
             else ByteArray(picture.size) { i -> if (detail.hasColumn(i)) detail.columns.light[i] else region.light[i] }
             val noteWhole: () -> Unit = {
                 session?.let {
+                    DownloadedGuesses.note(it, job.dimensionId, guessed)
                     DownloadedGround.note(it, job.dimensionId, whole, job.folder)
                     DownloadedGround.notePart(it.records, job.dimensionId, parts, job.folder)
                 }
@@ -239,20 +242,18 @@ internal object JourneyMapEdits {
             queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
                 whole.clear()
                 parts.clear()
+                guessed.clear()
                 lit.clear()
                 if (!unexploredOnly) {
                     for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
                     chunksOf(picture).forEach { lit[it] = false }
                 }
-                // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
-                val guessed = ArrayList<Pair<Int, Int>>()
                 merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh ->
                     lit[chunk] = true
                     if (fresh && old?.get(chunk) != true && region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) != 256) parts += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh && unexploredOnly) wholeAt(chunk)
                 }
-                    .also { session?.let { DownloadedGuesses.note(it, job.dimensionId, guessed) } }
             })
         }
     }
@@ -568,28 +569,29 @@ internal object JourneyMapEdits {
             val old = oldChunks(job, age, rx, rz)
             // A friend's map is not in the Natural look: the lamps of a download there go ([JourneyMapLights]).
             val unlit = HashMap<Int, Boolean>()
-            val dropLights: () -> Unit = {
+            // The chunks written, and those your map had nothing of (or only from before the
+            // season), whose biomes are now the file's, unconfirmed until you load them.
+            val written = ArrayList<Pair<Int, Int>>()
+            val unconfirmed = ArrayList<Pair<Int, Int>>()
+            // Noted once the region is written, so one that could not be copied first is not taken for the friend's.
+            val noteWritten: () -> Unit = {
+                session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
+                job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored, job.folder) }
                 server?.let {
                     JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
                 }
             }
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = dropLights) { pixels, _ ->
+            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = noteWritten) { pixels, _ ->
                     unlit.clear()
                     if (!unexploredOnly) chunksOf(picture).forEach { unlit[it] = false }
-                    // The chunks written, and those your map had nothing of (or only from before the
-                    // season), whose biomes are now the file's, unconfirmed until you load them.
-                    val written = ArrayList<Pair<Int, Int>>()
-                    val unconfirmed = ArrayList<Pair<Int, Int>>()
+                    written.clear()
+                    unconfirmed.clear()
                     merge(pixels, picture, unexploredOnly, old) { chunk, fresh ->
                         unlit[chunk] = true
                         val at = rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                         written += at
                         if (fresh) unconfirmed += at
                     }
-                        .also {
-                            session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
-                            job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored, job.folder) }
-                        }
                 })
             ) {
                 break

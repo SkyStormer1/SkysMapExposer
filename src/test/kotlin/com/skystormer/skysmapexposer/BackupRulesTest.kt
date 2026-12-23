@@ -623,6 +623,16 @@ class BackupRulesTest {
         assertNotEquals(0, records.givenLand.lastSeen(world, 2, 0))
     }
 
+    @Test
+    fun `putting a copy back forgets the biomes guessed since`() {
+        records.guessedBiomes.record(world, 1, 0, 101)
+        records.visits.record(world, 1, 0, 90)
+        records.guessedBiomes.record(world, 2, 0, 99)
+        assertEquals(listOf(1 to 0), DownloadedGround.restored(records, world, listOf(0 to 0), copiedAt = 100 * MINUTE, map = map))
+        assertEquals(0, records.guessedBiomes.lastSeen(world, 1, 0), "your own biomes are back")
+        assertEquals(99, records.guessedBiomes.lastSeen(world, 2, 0))
+    }
+
     private companion object {
         const val SURFACE = Int.MAX_VALUE
         const val MINUTE = 60_000L

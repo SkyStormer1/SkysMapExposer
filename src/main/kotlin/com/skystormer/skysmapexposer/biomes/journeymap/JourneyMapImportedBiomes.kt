@@ -74,6 +74,16 @@ internal object JourneyMapImportedBiomes {
         keep(folder, regionX, regionZ, overKept = false) { x, z -> if (drawn(x, z)) keyAt(x, z) else null }
     }
 
+    /** Takes the biomes of [chunks] (x, z) back out, as an undo took the land they came with. Off the client thread. */
+    fun remove(folder: Path, chunks: Collection<Pair<Int, Int>>) {
+        for ((region, inIt) in chunks.groupBy { (x, z) -> (x shr 5) to (z shr 5) }) {
+            val path = file(folder, region.first, region.second)
+            val grid = BiomeGrids.without(gridAt(path), inIt.mapTo(HashSet()) { (x, z) -> (z and 31) * 32 + (x and 31) }) ?: continue
+            BiomeGrids.write(path, grid)
+            cache[path] = grid
+        }
+    }
+
     /** Region ([regionX], [regionZ])'s grid, or null where no shared file left any biomes. Any thread; reads the file the first time. */
     fun read(folder: Path, regionX: Int, regionZ: Int): Grid? {
         return gridAt(file(folder, regionX, regionZ)).takeIf { it.palette.isNotEmpty() }

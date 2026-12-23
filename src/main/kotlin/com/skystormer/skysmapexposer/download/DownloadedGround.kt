@@ -77,15 +77,23 @@ object DownloadedGround {
 
     /**
      * [regions] of [dimension], on the map with its region files in [map], were put back from a copy made at [copiedAt] (milliseconds; null: not
-     * known): what was written since is gone from them, so what is there may be yours again. Any thread.
+     * known): what was written since is gone from them, so what is there may be yours again. Returns the chunks (x, z)
+     * whose guessed biomes went with that. Any thread.
      */
-    fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?, map: Path) {
+    fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?, map: Path): List<Pair<Int, Int>> {
         val written = records.writtenIn(map)
+        val guesses = ArrayList<Pair<Int, Int>>()
         restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
             if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
             if (abs(records.givenLand.lastSeen(dimension, x, z)) >= since) records.givenLand.forget(dimension, x, z)
             if (written.lastSeen(dimension, x, z) >= since) written.forget(dimension, x, z)
+            // It would call the real biome that is back a guess, and what you saw as old as that guess.
+            if (records.guessedBiomes.lastSeen(dimension, x, z).let { it != 0 && it >= since }) {
+                records.guessedBiomes.forget(dimension, x, z)
+                guesses += x to z
+            }
         }
+        return guesses
     }
 
     internal fun restored(

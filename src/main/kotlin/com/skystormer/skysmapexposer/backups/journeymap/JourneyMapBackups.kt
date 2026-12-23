@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -110,12 +111,14 @@ object JourneyMapBackups {
                 val entries = restored.regions.filter { it !in stuck }.mapNotNull(byRegion::get)
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
+                val biomes = JourneyMapImportedBiomes.folder(dimension)
                 background("SkysMapExposer JourneyMap restore") {
                     try {
                         settle(preview, before, entries, rounds = 1)
                         // Its chunk cache made to match too: the chunks the edit put in taken back, and those
                         // it took out put back, in the regions that were put back.
                         if (place != null) restoreCache(place, preview, before, restored.regions)
+                        Log.guarded("Could not take guessed biomes back out") { biomes?.let { JourneyMapImportedBiomes.remove(it, restored.guessesGone) } }
                         val wrong = settle(preview, before, entries, SETTLE_ROUNDS)
                         if (wrong > 0) {
                             Log.warn("{} regions of JourneyMap's map did not stay as they were put back", wrong)

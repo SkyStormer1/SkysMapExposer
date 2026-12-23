@@ -141,8 +141,8 @@ class ServerGroundTest {
         assertFalse(isGuess(1))
         assertTrue(isGuess(2), "a biome this game does not know")
 
-        // Put back from a copy made 20 minutes ago: chunk 0 was written since, chunk 1 before.
-        DownloadedGround.restored(records, dim, listOf(0 to 0), (now - 20) * 60_000L, folder)
+        // Put back from a copy made just before chunk 0 was written. Chunk 1 was written long before.
+        DownloadedGround.restored(records, dim, listOf(0 to 0), now * 60_000L, folder)
         assertTrue(isGuess(0), "the old guess is on the map again")
         assertFalse(isGuess(1))
         assertFalse(ServerGround.isServers(records, dim, 0, 0))
