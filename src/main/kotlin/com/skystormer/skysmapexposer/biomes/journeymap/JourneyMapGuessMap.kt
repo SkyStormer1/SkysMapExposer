@@ -195,7 +195,7 @@ internal object JourneyMapGuessMap {
         val inColours = HashMap(colours)
         val seed = BiomeZoom.seed()
         pictures.build(square, ui, stamp, version, { version == coloursVersion }) {
-            JourneyMapBiomes.picture(square, near.mapValues { (_, grid) -> JourneyMapBiomes.Grid(grid, null, 0L) }, inColours, seed) { x, z -> isGap(covered, x, z) }
+            JourneyMapBiomes.picture(square, near.mapValues { (_, grid) -> JourneyMapBiomeGrids.Grid(grid, null, 0L) }, inColours, seed) { x, z -> isGap(covered, x, z) }
         }
         return true
     }

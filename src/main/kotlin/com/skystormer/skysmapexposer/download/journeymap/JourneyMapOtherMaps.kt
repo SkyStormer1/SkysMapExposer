@@ -190,7 +190,7 @@ internal object JourneyMapOtherMaps {
      * [chunks] (`z * 32 + x`) of region ([regionX], [regionZ]) of the cache at [place] were written
      * again: those drawn from what was there before are drawn again ([changed]). Any thread but the client's.
      */
-    fun rewritten(place: JourneyMapCacheWrites.Place, regionX: Int, regionZ: Int, chunks: BitSet) {
+    fun rewritten(place: JourneyMapCacheFiles.Place, regionX: Int, regionZ: Int, chunks: BitSet) {
         val dimension = place.dimension
         if (place.server != null) synchronized(records) {
             // First, so a worker finishing just now keeps what is noted here.
@@ -229,7 +229,7 @@ internal object JourneyMapOtherMaps {
         val level = job.level
         // Where the chunks are read from and drawn to are both JourneyMap's for the world you are in.
         if (minecraft.level !== level) return false
-        val place = JourneyMapCacheWrites.placeOf(job.dimension) ?: return false
+        val place = JourneyMapCacheFiles.placeOf(job.dimension) ?: return false
         // A dimension you are not in is drawn as that dimension ([JourneyMapOtherWorld]), read from its own cache files.
         val otherType = if (level.dimension().identifier().toString() == job.dimension) null
         else JourneyMapOtherWorld.typeOf(job.dimension, level.registryAccess()) ?: return true

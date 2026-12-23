@@ -212,7 +212,7 @@ internal object JourneyMapRegionJob {
             return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
         } ?: return null to Ui.text("skysmapexposer.common.no_copies_folder")
         if (keepInCache && JourneyMapCacheWrites.working) {
-            started.cache = JourneyMapCacheWrites.placeOf(dimension)?.let { JourneyMapCacheWrites.Batch(it, started.backups) }
+            started.cache = JourneyMapCacheFiles.placeOf(dimension)?.let { JourneyMapCacheWrites.Batch(it, started.backups) }
         }
         job = started.also { RegionJob.last = it }
         return started to null

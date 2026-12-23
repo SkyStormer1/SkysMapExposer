@@ -1,12 +1,13 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles
 import com.mojang.serialization.Lifecycle
 import com.skystormer.skysmapexposer.download.journeymap.CacheChunkBuilder
 import com.skystormer.skysmapexposer.download.journeymap.DrawnMaps
 import com.skystormer.skysmapexposer.download.journeymap.GroundUnder
 import com.skystormer.skysmapexposer.download.journeymap.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Holder
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.Holder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Kind
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Note
 import com.skystormer.skysmapexposer.download.journeymap.RegionProgress
@@ -75,14 +76,14 @@ class CacheWritesTest {
         val home = Path.of("one", "overworld")
         val nether = Path.of("one", "nether")
         val other = Path.of("two", "overworld")
-        assertEquals(Holder.JOURNEYMAP, JourneyMapCacheWrites.holderOf(home, opened = home, here = home))
+        assertEquals(Holder.JOURNEYMAP, JourneyMapCacheFiles.holderOf(home, opened = home, here = home))
         // Another server's cache of the same dimension.
-        assertEquals(Holder.NOBODY, JourneyMapCacheWrites.holderOf(home, opened = other, here = other))
+        assertEquals(Holder.NOBODY, JourneyMapCacheFiles.holderOf(home, opened = other, here = other))
         // Through a portal: the last one's stays JourneyMap's until it lets go, the next one's is about to be.
-        assertEquals(Holder.JOURNEYMAP, JourneyMapCacheWrites.holderOf(home, opened = home, here = nether))
-        assertEquals(Holder.OPENING, JourneyMapCacheWrites.holderOf(nether, opened = home, here = nether))
-        assertEquals(Holder.NOBODY, JourneyMapCacheWrites.holderOf(home, opened = nether, here = nether))
-        assertEquals(Holder.NOBODY, JourneyMapCacheWrites.holderOf(home, opened = null, here = null))
+        assertEquals(Holder.JOURNEYMAP, JourneyMapCacheFiles.holderOf(home, opened = home, here = nether))
+        assertEquals(Holder.OPENING, JourneyMapCacheFiles.holderOf(nether, opened = home, here = nether))
+        assertEquals(Holder.NOBODY, JourneyMapCacheFiles.holderOf(home, opened = nether, here = nether))
+        assertEquals(Holder.NOBODY, JourneyMapCacheFiles.holderOf(home, opened = null, here = null))
     }
 
     // ---- what an undo brings back ----

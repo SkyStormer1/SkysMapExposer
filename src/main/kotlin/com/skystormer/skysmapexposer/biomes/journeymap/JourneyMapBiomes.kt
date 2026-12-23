@@ -1,5 +1,18 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.Grid
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.Area
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.gridOf
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.withImported
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.saved
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.loadSaved
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.save
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.cacheFile
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.fileTime
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.sliceY
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.SEA_LEVEL
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.CELLS
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.CHUNKS
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
@@ -23,7 +36,6 @@ import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.biomes.BiomeZoom
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
@@ -62,39 +74,6 @@ import java.util.concurrent.Executors
  * once for each time JourneyMap writes it.
  */
 internal object JourneyMapBiomes {
-
-    /** A region of a dimension, at the surface ([layer] null) or a cave slice. */
-    private data class Area(val dimension: String, val x: Int, val z: Int, val layer: Int?)
-
-    /**
-     * An area's [biomes], one cell per 4 blocks, as the overlay's guesses and shared map files keep
-     * them ([BiomeGrids]); on the surface, the height of each cell's middle column ([NO_HEIGHT] where
-     * unknown); and when JourneyMap last wrote the cache file they were read from. Coarse ([coarse])
-     * as its biomes are, for regions drawn only zoomed far out.
-     */
-    class Grid(val biomes: BiomeGrids.Grid, val heights: ShortArray?, val fileTime: Long) {
-        /** The files' part of [fileTime] ([fileStamp]) and when the guesses in it were made, set as it is read. */
-        var filePart = 0L
-        var guessedAt = 0L
-
-        val shift: Int get() = biomes.shift
-
-        /** The height at cell ([cellX], [cellZ]), or null where unknown. */
-        fun height(cellX: Int, cellZ: Int): Int? =
-            heights?.get((cellZ shr shift) * (CELLS shr shift) + (cellX shr shift))?.toInt()?.takeIf { it != NO_HEIGHT.toInt() }
-
-        /** This grid with a cell per 16 blocks, each its middle fine cell ([BiomeGrids.coarseCells]): a sixteenth of the memory. */
-        fun coarse(): Grid {
-            if (shift == COARSE) return this
-            return Grid(biomes.coarse(), heights?.let(BiomeGrids::coarseCells), fileTime).also {
-                it.filePart = filePart
-                it.guessedAt = guessedAt
-            }
-        }
-
-        /** Whether every cell has a biome, worked out once: asked of every region on screen twice a second. */
-        val complete: Boolean by lazy(LazyThreadSafetyMode.NONE) { biomes.complete }
-    }
 
     /**
      * Grids read: at most [MAX_GRIDS] besides those on screen ([onScreen]), the longest read let go
@@ -513,14 +492,6 @@ internal object JourneyMapBiomes {
         return (fileTime(cacheFolder, area) * 31 + imported) * 31 + guessed
     }
 
-    private fun cacheFile(folder: Path, area: Area): Path = JourneyMapChunkCache.file(folder, area.x, area.z)
-
-    /** The height a cave slice is read at: its middle. */
-    private fun sliceY(layer: Int?): Int? = layer?.let { it * 16 + 8 }
-
-    /** When JourneyMap last wrote [area]'s cache file, or 0 if it has none. */
-    private fun fileTime(folder: Path, area: Area): Long = BiomeGrids.fileTime(cacheFile(folder, area))
-
     /**
      * The cell (world cells, packed) whose biome block ([x], [z]) shows: by the game's jitter
      * ([BiomeZoom]) with the world's [seed], at the cave [sliceY], else at the surface height kept
@@ -595,60 +566,6 @@ internal object JourneyMapBiomes {
                     changedFor.values.forEach { it.add(area) }
                 }
             }
-        }
-    }
-
-    private fun gridOf(chunks: Array<JourneyMapChunkCache.Chunk?>, layer: Int?, fileTime: Long): Grid {
-        val heights = if (layer == null) ShortArray(CELLS * CELLS) { NO_HEIGHT } else null
-        val y = sliceY(layer)
-        // Each cell read at its middle block, and on the surface that column's height kept beside it.
-        val biomes = BiomeGrids.merged(null, overKept = false) { x, z ->
-            val chunk = chunks[(z shr 4) * CHUNKS + (x shr 4)] ?: return@merged null
-            chunk.biomeAt(x and 15, z and 15, y)?.also {
-                chunk.surface?.let { surface -> heights?.set(cellIndex(x shr 2, z shr 2), (surface[(x and 15) + (z and 15) * 16] - 1).toShort()) }
-            }
-        }
-        return Grid(biomes ?: BiomeGrids.blank(), heights, fileTime)
-    }
-
-    /** [grid] with a shared map file's (or the overlay's) biomes where JourneyMap knows none. */
-    private fun withImported(grid: Grid, imported: BiomeGrids.Grid): Grid =
-        if (imported.isEmpty) grid else BiomeGrids.merged(grid.biomes, overKept = false) { x, z -> imported.atBlock(x, z) }?.let { Grid(it, grid.heights, grid.fileTime) } ?: grid
-
-    /** Where [area]'s grid is kept between games, in this mod's folder for the server; null outside one. Client thread. */
-    private fun saved(area: Area): Path? = Session.folderHere()?.resolve("journeymap-biome-grids")?.resolve(SafeFiles.name(area.dimension))
-        ?.resolve(area.layer?.let { "cave$it" } ?: "surface")?.resolve("${area.x},${area.z}.grid")
-
-    /**
-     * The grid kept in [file], if it was read from JourneyMap's files as they are now ([fileTime]);
-     * else null. "SMEG", format 2, then deflated: the file time, the biomes as [BiomeGrids] keeps them
-     * ([BiomeGrids.writeBody]), and on the surface each cell's height. Format 1 files are read again
-     * from JourneyMap's.
-     */
-    private fun loadSaved(file: Path?, fileTime: Long): Grid? {
-        if (file == null) return null
-        return try {
-            BiomeGrids.readFramed(file, SAVED_MAGIC, SAVED_FORMAT) { input ->
-                if (input.readLong() != fileTime) return@readFramed null
-                val biomes = BiomeGrids.readBody(input) ?: return@readFramed null
-                val heights = if (input.readBoolean()) ShortArray(CELLS * CELLS) { input.readShort() } else null
-                Grid(biomes, heights, fileTime)
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun save(file: Path, grid: Grid) {
-        try {
-            BiomeGrids.writeFramed(file, SAVED_MAGIC, SAVED_FORMAT) { out ->
-                out.writeLong(grid.fileTime)
-                BiomeGrids.writeBody(out, grid.biomes)
-                out.writeBoolean(grid.heights != null)
-                grid.heights?.forEach { out.writeShort(it.toInt()) }
-            }
-        } catch (e: Exception) {
-            Log.warn("Could not keep the biomes of {}: {}", file.fileName, e.toString())
         }
     }
 
@@ -761,13 +678,9 @@ internal object JourneyMapBiomes {
             (if (note.isEmpty()) "" else " ($note)") + Ui.text("skysmapexposer.jm.on_the_minimap", pictures.regionsOn(Context.UI.Minimap))
     }
 
-    private fun cellIndex(x: Int, z: Int) = z * CELLS + x
-
     /** Every region with nothing to read (no cache file, shared biomes or guesses): one grid for all, no biome and no height. */
     private val NOTHING_HERE by lazy { Grid(BiomeGrids.blank(), null, 0L) }
 
-    private const val CHUNKS = REGION / 16
-    private const val CELLS = REGION / 4
 
     /**
      * As many regions on screen as the overlay's guesses are kept fine for. 32 KB each for the
@@ -776,8 +689,6 @@ internal object JourneyMapBiomes {
     private const val MAX_GRIDS = OverlayBiomes.MAX_ON_SCREEN
     /** Regions kept coarse beyond the nearest [MAX_GRIDS] ([coarseGrids]), as many as the overlay's far guesses: 4 KB each. */
     private const val MAX_COARSE = OverlayBiomes.MAX_FAR
-    /** A coarse grid's cell is this many fine ones across, as a shift: 16 blocks. */
-    private const val COARSE = BiomeGrids.COARSE
     private val READERS = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(3, 6)
     private const val BUILDERS = 2
     private const val PER_TICK = 8
@@ -786,11 +697,6 @@ internal object JourneyMapBiomes {
     /** A square whose regions keep being read again is made again at most this often. */
     private const val REBUILD_MS = 1_500L
     private const val MAX_STALE = 4096
-    private const val NO_HEIGHT: Short = Short.MIN_VALUE
-    /** The height a block of unknown height is taken at, for the game's jitter. */
-    private const val SEA_LEVEL = 63
-    private const val SAVED_MAGIC = 0x534D4547
-    private const val SAVED_FORMAT = 2
     /** How often, in ticks, [biomeAt]'s folders are worked out again: a setting or the world may have changed. */
     private const val FOLDERS_TICKS = 20
 

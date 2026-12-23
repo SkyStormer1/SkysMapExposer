@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups.journeymap
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
@@ -98,7 +99,7 @@ object JourneyMapBackups {
             // Those JourneyMap has open and would not take another picture of.
             val stuck = restored.regions.filter { (rx, rz) -> JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz)?.let(JourneyMapFiles::canReplace) == false }.toSet()
             if (shown) for ((rx, rz) in restored.regions) JourneyMapRegionReturn.tell(dimension, folder, rx, rz)
-            val place = JourneyMapCacheWrites.placeOf(dimension, folder.parent)
+            val place = JourneyMapCacheFiles.placeOf(dimension, folder.parent)
             if (restored.regions.isNotEmpty()) {
                 val before = preview.batch.resolveSibling(restored.before)
                 val byRegion = preview.regions.associateBy { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
@@ -131,7 +132,7 @@ object JourneyMapBackups {
         }
     }
 
-    private fun restoreCache(place: JourneyMapCacheWrites.Place, preview: Backups.Preview, before: Path, regions: List<Pair<Int, Int>>) {
+    private fun restoreCache(place: JourneyMapCacheFiles.Place, preview: Backups.Preview, before: Path, regions: List<Pair<Int, Int>>) {
         val folder = preview.target.folder
         val changed = JourneyMapCacheWrites.restored(place, preview.batch, before, folder, regions)
         // After it, as it takes lamps out with the chunks: those of what was put back, for the night map.

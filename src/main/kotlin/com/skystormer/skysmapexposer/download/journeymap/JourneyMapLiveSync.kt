@@ -350,7 +350,7 @@ internal object JourneyMapLiveSync {
         if (synced.isEmpty) return
         val chunks = synced.clone() as BitSet
         // Where it goes, as it is now: you may have left the world by the time it is written.
-        val place = if (JourneyMapCacheWrites.working) JourneyMapCacheWrites.placeOf(patch.dimension) else null
+        val place = if (JourneyMapCacheWrites.working) JourneyMapCacheFiles.placeOf(patch.dimension) else null
         val registries = level.registryAccess()
         writing.incrementAndGet()
         writer.execute {
@@ -379,7 +379,7 @@ internal object JourneyMapLiveSync {
         val doubtful = withGuess(patch, synced)
         if (doubtful.isEmpty) return
         patch.oldBiomes = doubtful
-        val place = JourneyMapCacheWrites.placeOf(patch.dimension) ?: return
+        val place = JourneyMapCacheFiles.placeOf(patch.dimension) ?: return
         writer.execute {
             val right = JourneyMapCacheWrites.sameBiomes(place, patch.land, doubtful)
             Minecraft.getInstance().execute { if (patch.isCurrent) patch.biomesAreRight(right) }
