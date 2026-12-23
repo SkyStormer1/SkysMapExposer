@@ -664,7 +664,7 @@
   "skysmapexposer.backup.no_room": "Not copying: it would take about %s, and the drive has %s free. Make room on the drive first.",
   "skysmapexposer.backup.takes_this_back_mapexposer": "Takes this back; /mapexposer redo puts it back again.",
   "skysmapexposer.backup.no_copies_map_yet": "No copies of the map yet; /mapexposer backup takes one",
-  "skysmapexposer.backup.copies_map_newest_first": "Copies of the map, newest first:",
+  "skysmapexposer.backup.copies_map_newest_first": "Copies, newest first:",
   "skysmapexposer.backup.and_more": "  §7and %s more",
   "skysmapexposer.backup.there_are_no_copies": "There are no copies to put back",
   "skysmapexposer.backup.the": "%sthe %s",

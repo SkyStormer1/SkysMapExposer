@@ -14,6 +14,8 @@ import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.serverdata.BobbyPutBack
 import com.skystormer.skysmapexposer.serverdata.Origin
 import com.skystormer.skysmapexposer.serverdata.ServerGround
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.nbt.CompoundTag
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -483,6 +485,18 @@ class BackupRulesTest {
         assertTrue(UnfinishedUndo.read(root)!!.restore)
         Files.writeString(root.resolve("undo-begun.json"), "??")
         assertNull(UnfinishedUndo.read(root))
+    }
+
+    @Test
+    fun `without a map mod Bobby's copies are still listed, put back and limited`() {
+        val commands = LiteralArgumentBuilder.literal<FabricClientCommandSource>("mapexposer").also(BackupCommands::commands).build()
+        assertEquals(setOf("backup", "backups", "undo", "redo", "restore"), commands.children.mapTo(HashSet()) { it.name })
+        assertEquals(setOf("yes", "none"), commands.getChild("backups").getChild("limit").children.mapTo(HashSet()) { it.name })
+        assertNull(BackupCommands.newestOfBobbys(root))
+        for ((name, file) in listOf("2026-01-05_10-00-00-a" to BobbyCopies.FILE, "2026-01-05_11-00-00-b" to BobbyCopies.FILE, "2026-01-05_12-00-00-c" to "0_0.zip")) {
+            Files.writeString(Files.createDirectories(root.resolve(name)).resolve(file), "")
+        }
+        assertEquals("2026-01-05_11-00-00-b", BackupCommands.newestOfBobbys(root))
     }
 
     // --- Live sync and the server's land ---

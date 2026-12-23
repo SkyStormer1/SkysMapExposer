@@ -42,7 +42,8 @@ object BackupCommands {
      * `backup` copies the whole map on screen; `backups` lists the copies; `restore [name]` says what
      * putting a copy back (the newest, without a name) would do, with a button, and `restore <name>
      * confirm` does it; `undo` takes back the last change to this map and `redo` puts back the last
-     * one undone, walking the history of changes ([UndoHistory]).
+     * one undone, walking the history of changes ([UndoHistory]). Without a map mod, `backups` and `restore` are there for
+     * the chunks kept from Bobby ([BobbyCopies]), and the rest says there is no map.
      */
     fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
@@ -106,15 +107,20 @@ object BackupCommands {
     private fun restoreButton(name: String, tip: String): Component =
         ChatButton.of(Ui.text("skysmapexposer.backup.restore_button"), "/mapexposer restore \"$name\" confirm", tip)
 
-    /** This map's newest copy: one of the other map's would only be refused. */
-    private fun newest(): String? = MapMods.adapter?.regionExtension?.let(::newestOf)
+    /** This map's newest copy: one of the other map's would only be refused. Bobby's newest if there is no map. */
+    private fun newest(): String? {
+        val map = MapMods.adapter ?: return backupRoot()?.let(::newestOfBobbys)
+        return newestOf(map.regionExtension)
+    }
+
+    internal fun newestOfBobbys(root: Path): String? = names(root).firstOrNull { BobbyCopies.isOne(root.resolve(it)) }
 
     private fun list(context: CommandContext<FabricClientCommandSource>): Int {
         val root = backupRoot()
         // A copy with no regions in it has nothing to put back. Each copy's kind is looked up once,
         // as it means reading its folder.
         val all = root?.let { r -> names(r).mapNotNull { n -> (extensionOf(r, n) ?: BobbyCopies.KIND.takeIf { BobbyCopies.isOne(r.resolve(n)) })?.let { n to it } } }.orEmpty()
-        if (all.isEmpty()) return Ui.reply(context, Ui.text("skysmapexposer.backup.no_copies_map_yet"))
+        if (all.isEmpty()) return Ui.reply(context, Ui.text(if (MapMods.any) "skysmapexposer.backup.no_copies_map_yet" else "skysmapexposer.backup.there_are_no_copies"))
         context.source.sendFeedback(Component.translatable("skysmapexposer.backup.copies_map_newest_first"))
         all.take(10).forEach { (name, extension) -> context.source.sendFeedback(Component.literal("  §b$name§7  (${if (extension == BobbyCopies.KIND) extension else mapName(extension)})")) }
         if (all.size > 10) Ui.reply(context, Ui.text("skysmapexposer.backup.and_more", all.size - 10))
@@ -127,7 +133,7 @@ object BackupCommands {
      * that does not say where it came from.
      */
     private fun restore(context: CommandContext<FabricClientCommandSource>, name: String?, plain: Boolean, confirmed: Boolean): Int {
-        val adapter = MapMods.adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
+        val adapter = MapMods.adapter
         if (name == null) {
             context.source.sendError(Component.translatable("skysmapexposer.backup.there_are_no_copies"))
             return 0
@@ -137,10 +143,11 @@ object BackupCommands {
             context.source.sendError(Component.translatable("skysmapexposer.common.no_copies_folder"))
             return 0
         }
-        if (!plain && name in names(root) && BobbyCopies.isOne(root.resolve(name))) {
+        if ((!plain || adapter == null) && name in names(root) && BobbyCopies.isOne(root.resolve(name))) {
             BobbyCopies.command(context, root.resolve(name), confirmed)
             return 1
         }
+        adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
         val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
         if (preview == null) {
             context.source.sendError(Component.literal(why!!))
