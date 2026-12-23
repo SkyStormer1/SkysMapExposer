@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Log
 import com.mojang.serialization.Codec
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.core.Holder
+import net.minecraft.core.HolderGetter
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.Registries
 import net.minecraft.nbt.CompoundTag
@@ -16,6 +17,7 @@ import net.minecraft.nbt.NbtUtils
 import net.minecraft.nbt.StringTag
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
+import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.DataLayer
@@ -259,22 +261,13 @@ internal object JourneyMapChunkCache {
                 val name = input.readUTF()
                 val properties = CompoundTag()
                 repeat(input.readUnsignedByte()) { properties.putString(input.readUTF(), input.readUTF()) }
-                if (withBlocks) palette.add(blockState(name, properties))
+                if (withBlocks) palette.add(blockState(blockLookup, name, properties))
             }
             if (!withBlocks) {
                 input.skipNBytes(4096L * 2)
                 return null
             }
             return SectionBlocks(palette.toTypedArray(), ShortArray(4096) { input.readShort() })
-        }
-
-        private fun blockState(name: String, properties: CompoundTag): BlockState = try {
-            val tag = CompoundTag()
-            tag.putString("Name", name)
-            if (!properties.isEmpty) tag.put("Properties", properties)
-            NbtUtils.readBlockState(blockLookup, tag)
-        } catch (e: Exception) {
-            AIR
         }
 
         /** A section's biomes, as the game keeps them: a palette of names and the packed indices into it. */
@@ -293,6 +286,22 @@ internal object JourneyMapChunkCache {
             if (count !in 0..max) throw IOException(Ui.text("skysmapexposer.jm.bad_count", count))
             return count
         }
+    }
+
+    /** The block [name] with [properties], as JourneyMap writes them; air for one this game does not know. */
+    internal fun blockState(blocks: HolderGetter<Block>, name: String, properties: CompoundTag): BlockState = try {
+        val tag = CompoundTag()
+        // The game's own names for the two, which 26.3 changed: under the old ones every block is air.
+        //? if >=26.3 {
+        tag.putString("id", name)
+        if (!properties.isEmpty) tag.put("properties", properties)
+        //?} else {
+        /*tag.putString("Name", name)
+        if (!properties.isEmpty) tag.put("Properties", properties)
+        *///?}
+        NbtUtils.readBlockState(blocks, tag)
+    } catch (e: Exception) {
+        AIR
     }
 
     private val AIR: BlockState = Blocks.AIR.defaultBlockState()
