@@ -9,6 +9,7 @@ One section per version, newest first, written from the commits when the version
 - Live sync and land from the server copy a region again only if land you visited there changed since the last copy, not each time you join. Once their copies reach the limit, they leave land you explored alone until you join again, and say so.
 - Land you explored gets newer copies from the server in Distant Horizons right away, not only after you rejoin.
 - JourneyMap no longer keeps a dark outline where a BlueMap download ended once the server's land is there. Outlines from before go too.
+- On a server with several worlds behind one address, land you explored in Voxy and Distant Horizons is no longer replaced because the same place in another world was filled by this mod or the server. Not on 26.4, where worlds can't be told apart.
 - After a crash of the game, the mod still knows which land you visited: it is noted every 20 seconds now, not every 5 minutes.
 - Before land from the server first changes a chunk you visited in **Bobby**, that chunk is kept. `/mapexposer backups` lists those copies, and `/mapexposer restore <name>` puts them back, only into the world they are from.
 - **Map files say which chunks were explored** and which came from BlueMap, the server or another friend. No dates or times, so nobody learns when you were where. Land your friend explored counts as explored for your backups too. Older versions of this mod still open these files, and files from older versions count as not explored.

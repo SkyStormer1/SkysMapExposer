@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.FarWorlds
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
@@ -48,6 +49,12 @@ class ServerRecords(val folder: Path) {
      */
     val voxyServed = VisitLog(folder, io, "voxy-served-time")
     val dhServed = VisitLog(folder, io, "dh-served-time")
+
+    /** Which of the server's worlds the records above are about, for each chunk. */
+    private val voxyWorldLog = VisitLog(folder, io, "voxy-world")
+    private val dhWorldLog = VisitLog(folder, io, "dh-world")
+    val voxyWorlds = FarWorlds(voxyWorldLog)
+    val dhWorlds = FarWorlds(dhWorldLog)
 
     /**
      * The land from the server on your map ([com.skystormer.skysmapexposer.serverdata.ServerGround]): the second the server's
@@ -122,7 +129,7 @@ class ServerRecords(val folder: Path) {
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, voxySyncIndex, worldMapSyncIndex) + written.values
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog) + written.values
 
     /**
      * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
@@ -137,12 +144,12 @@ class ServerRecords(val folder: Path) {
     private fun saveTogether(records: List<SavedRecord>) = later { records.reversed().map { it.takeAll() }.reversed().forEach { one -> one.forEach { it() } } }
 
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
-    fun saveVoxySync() = saveTogether(listOf(keptGround, servedGround, voxyServed, voxySyncIndex))
+    fun saveVoxySync() = saveTogether(listOf(keptGround, servedGround, voxyServed, voxySyncIndex, voxyWorldLog))
 
     /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
     fun saveCopies() {
         dhGround.save()
-        dhServed.save()
+        saveTogether(listOf(dhServed, dhWorldLog))
         bobbyFlat.save()
         dhFlat.save()
     }

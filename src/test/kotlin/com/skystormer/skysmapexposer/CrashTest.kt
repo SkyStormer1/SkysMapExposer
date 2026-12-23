@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.overlay.VisitLog
+import com.skystormer.skysmapexposer.terrain.FarWorlds
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -45,6 +46,27 @@ class CrashTest {
         waitFor(after)
         assertEquals(emptyList<Path>(), small, "all in the whole files now")
         assertEquals(60, ServerRecords(folder).visits.lastSeen(world, 1, 0))
+    }
+
+    @Test
+    fun `records of far terrain say nothing about another world of the server`() {
+        val records = ServerRecords(folder)
+        val (one, two) = FarWorlds.idOf(1234L) to FarWorlds.idOf(5678L)
+        val worlds = records.voxyWorlds
+        assertTrue(worlds.isAbout(world, 1, 0, one), "from before, and this is the only world so far")
+        assertFalse(worlds.isAbout(world, 1, 0, two))
+        worlds.note(world, 1, 0, two)
+        assertTrue(worlds.isAbout(world, 1, 0, two))
+        assertFalse(worlds.isAbout(world, 1, 0, one), "written in the other since")
+        assertTrue(worlds.isAbout(world, 2, 0, one))
+        assertTrue(records.dhWorlds.isAbout(world, 1, 0, two), "each mod by itself")
+        worlds.note(world, 3, 0, FarWorlds.UNKNOWN)
+        assertFalse(worlds.isAbout(world, 3, 0, one) || worlds.isAbout(world, 3, 0, FarWorlds.UNKNOWN))
+        records.saveNew()
+        waitFor(records)
+        val after = ServerRecords(folder).voxyWorlds
+        assertFalse(after.isAbout(world, 1, 0, one))
+        assertTrue(after.isAbout(world, 2, 0, one))
     }
 
     @Test

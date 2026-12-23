@@ -118,7 +118,9 @@ internal class VoxyLand(private val level: ClientLevel, private val dimension: S
 
     override fun held(positions: List<ChunkPos>): List<Held> = voxy.empty(positions).mapIndexed { i, empty ->
         val (x, z) = positions[i].x() to positions[i].z()
-        Rules.heldByRecords(
+        // From another of the server's worlds they say nothing about this one.
+        if (!records.voxyWorlds.isAbout(dimension, x, z, voxy.worldId)) Rules.heldByRecords(empty, blueMaps = false, records.visits.lastSeen(dimension, x, z), kept = 0, served = 0, servedTime = 0)
+        else Rules.heldByRecords(
             empty, records.voxySyncIndex.get(dimension, x, z) > 0, records.visits.lastSeen(dimension, x, z),
             records.keptGround.lastSeen(dimension, x, z), records.servedGround.lastSeen(dimension, x, z), records.voxyServed.lastSeen(dimension, x, z),
         )
@@ -173,7 +175,7 @@ internal class DhLand(
         val empty = hash == 0 && synchronized(dh) { if (mayHave) dh.wantsNow(pos) else dh.wants(pos) }
         Rules.heldByRecords(
             empty, records.dhGround.isOurs(dimension, x, z, hash), records.visits.lastSeen(dimension, x, z),
-            kept = 0, served = 0, servedTime = records.dhServed.lastSeen(dimension, x, z),
+            kept = 0, served = 0, servedTime = if (records.dhWorlds.isAbout(dimension, x, z, dh.worldId)) records.dhServed.lastSeen(dimension, x, z) else 0,
         )
     }
 
@@ -188,6 +190,7 @@ internal class DhLand(
         )
         if (!mayWrite()) return true
         records.dhServed.note(dimension, x, z, GIVEN)
+        records.dhWorlds.note(dimension, x, z, dh.worldId)
         records.dhGround.forget(dimension, x, z)
         dh.giveSent(prepared)
         given[pos] = Given(dh.hashOfPrepared(prepared), chunk.time.toInt() * if (chunk.allAir) -1 else 1, System.currentTimeMillis())

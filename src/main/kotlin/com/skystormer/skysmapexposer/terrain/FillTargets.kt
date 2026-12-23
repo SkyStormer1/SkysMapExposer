@@ -290,6 +290,8 @@ class VoxyTarget private constructor(
     private val minY: Int,
     private val height: Int,
     private val hasSky: Boolean,
+    /** Which of the server's worlds this is ([FarWorlds]). */
+    internal val worldId: Int,
 ) : FillTarget {
     override val name = "Voxy"
     @Volatile private var closed = false
@@ -445,7 +447,7 @@ class VoxyTarget private constructor(
                 return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.switched_off_in_its")))
             }
             val world = WorldIdentifier.of(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_open")))
-            return Result.success(VoxyTarget(world, level.minY, level.height, level.dimensionType().hasSkyLight()))
+            return Result.success(VoxyTarget(world, level.minY, level.height, level.dimensionType().hasSkyLight(), FarWorlds.idOf(level)))
         }
     }
 }
@@ -466,6 +468,9 @@ class DhTarget private constructor(
     override val name = "Distant Horizons"
     private val session = Session.current
     private val dimension = MapExposerClient.dimensionOf(level)
+
+    /** Which of the server's worlds this is ([FarWorlds]). */
+    internal val worldId = FarWorlds.idOf(level)
 
     override val flat: FlatRecord get() = checkNotNull(session).dhFlat
 
@@ -631,10 +636,10 @@ class DhTarget private constructor(
         return positions.mapNotNull { pos -> serversFrom(pos)?.let { pos to it } }.toMap()
     }
 
-    /** The second the server's copy is from, or null if there is something else, or you were ever there. */
+    /** The second the server's copy is from, or null if there is something else, you were ever there, or it was sent in another world. */
     private fun serversFrom(pos: ChunkPos): Long? {
         val records = checkNotNull(session).records
-        if (records.visits.lastSeen(dimension, pos.x(), pos.z()) != 0) return null
+        if (records.visits.lastSeen(dimension, pos.x(), pos.z()) != 0 || !records.dhWorlds.isAbout(dimension, pos.x(), pos.z(), worldId)) return null
         return records.dhServed.lastSeen(dimension, pos.x(), pos.z()).takeIf { it != 0 }?.let { kotlin.math.abs(it.toLong()) }
     }
 

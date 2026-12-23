@@ -40,7 +40,8 @@ object ServerSideChunks {
         val engine = WorldIdentifier.of(level)?.getOrCreateEngine() ?: return null
         val records = ServerRecords.current
         val synced = records?.voxySyncIndex?.get(dimension, chunkX, chunkZ) ?: 0
-        val explored = records == null || records.mayHoldSeen(dimension, chunkX, chunkZ, synced)
+        val world = FarWorlds.idOf(level)
+        val explored = records == null || !records.voxyWorlds.isAbout(dimension, chunkX, chunkZ, world) || records.mayHoldSeen(dimension, chunkX, chunkZ, synced)
         val mapper = engine.mapper
         engine.acquireRef()
         val ground = try {
@@ -66,6 +67,7 @@ object ServerSideChunks {
         // From now on it is the server's ground, not BlueMap's, as new as a visit.
         records?.servedGround?.record(dimension, chunkX, chunkZ, minute)
         records?.voxySyncIndex?.remove(dimension, chunkX, chunkZ)
+        records?.voxyWorlds?.note(dimension, chunkX, chunkZ, world)
         return sections
     }
 
