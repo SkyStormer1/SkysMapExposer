@@ -11,7 +11,6 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import xaero.map.WorldMapSession
-import xaero.map.region.MapRegion
 import xaero.map.file.RegionDetection
 import xaero.map.world.MapDimension
 import java.nio.file.Files
@@ -152,7 +151,7 @@ object MapBackup {
     /** Each client tick: carries on with a copy waiting for Xaero to save. */
     fun tick() {
         step()
-        holding.forEach(XaeroWriter::holdSave)
+        hold()
         if (toLetGo.isNotEmpty()) letGo()
     }
 
@@ -224,20 +223,28 @@ object MapBackup {
         val origin = Origin(target.dimensionId, target.layer, target.folder, Backups.server())
         afterSaving(origin, regions, { e -> done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName)) }) { saved ->
             // Until Xaero is told, it must not save what it holds of them over the files put back.
-            dimensionShowing(target)?.let { dimension -> holding = regions.mapNotNull { (x, z) -> dimension.layeredMapRegions.getLeaf(target.layer, x, z) } }
+            holding = target to regions
+            hold()
             // The files go back off the game thread; Xaero is told on it once they are in.
-            Backups.putBackInBackground(preview, saved.unsaved, putBackOne = { batch, folder, entry ->
-                Backups.putBackFile(batch, folder, entry)
-                forgetPicture(folder, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
-            }, after = { reread(preview, it) }, done = { restored, said ->
-                holding = emptyList()
-                done(restored, said)
-            })?.let {
-                holding = emptyList()
-                done(null, it)
+            try {
+                Backups.putBackInBackground(preview, saved.unsaved, putBackOne = ::putBackOne, after = { reread(preview, it) }, done = { restored, said ->
+                    holding = null
+                    done(restored, said)
+                })?.let {
+                    holding = null
+                    done(null, it)
+                }
+            } catch (e: Throwable) {
+                holding = null
+                throw e
             }
         }
         return null
+    }
+
+    private fun putBackOne(batch: Path, folder: Path, entry: String) {
+        Backups.putBackFile(batch, folder, entry)
+        forgetPicture(folder, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
     }
 
     /** Client thread: has Xaero read the restored regions again; the note for the player. */
@@ -246,7 +253,9 @@ object MapBackup {
             // Of another world by now (moved on by a network, or left): the files are back, and Xaero reads them once it
             // has that world's map again. Told now, it would take them for this world's, and save this one into them.
             dimensionShowing(preview.target)?.let { dimension ->
-                for ((x, z) in restored.regions) toLetGo += LetGo(dimension, preview.target.layer, x, z, preview.target.folder.resolve(regionFile(x, z)))
+                val entries = preview.regions.associateBy { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
+                for (region in restored.regions) toLetGo += LetGo(dimension, preview.target.layer, region.first, region.second, preview.batch, preview.target.folder, entries[region] ?: continue)
+                letGoSince = System.currentTimeMillis()
                 letGo()
             }
             Ui.text("skysmapexposer.edit.zoom_in_over_them")
@@ -256,23 +265,40 @@ object MapBackup {
         }
     }
 
-    /** The regions being put back that Xaero holds: kept from being saved meanwhile. */
-    private var holding: List<MapRegion> = emptyList()
+    /** The regions being put back, and where: what Xaero holds of them is kept from being saved meanwhile ([hold]). */
+    private var holding: Pair<Backups.Target, List<Pair<Int, Int>>>? = null
 
-    /** A region put back that Xaero is still to let go of ([XaeroWriter.letGo]). */
-    private class LetGo(val dimension: MapDimension, val layer: Int, val x: Int, val z: Int, val file: Path) {
-        val until = System.currentTimeMillis() + LET_GO_WAIT
+    private fun hold() {
+        val (target, regions) = holding ?: return
+        val dimension = dimensionShowing(target) ?: return
+        for ((x, z) in regions) dimension.layeredMapRegions.getLeaf(target.layer, x, z)?.let(XaeroWriter::holdSave)
     }
 
-    private val toLetGo = ArrayList<LetGo>()
+    /** A region put back that Xaero is still to let go of ([XaeroWriter.letGo]). */
+    private class LetGo(val dimension: MapDimension, val layer: Int, val x: Int, val z: Int, val batch: Path, val folder: Path, val entry: String) {
+        val file: Path = folder.resolve(regionFile(x, z))
+    }
+
+    private val toLetGo = ArrayDeque<LetGo>()
+    private var letGoSince = 0L
     private const val LET_GO_WAIT = 30_000L
+    private const val LET_GO_BUDGET = 5_000_000L
 
     /** Client thread, each tick while any are left: Xaero may be loading or redrawing one just now. */
     private fun letGo() {
-        val now = System.currentTimeMillis()
-        toLetGo.removeAll { it.reread() || (now > it.until).also { late -> if (late) Log.warn("Xaero did not let go of region {}_{} after it was put back", it.x, it.z) } }
-        // Nothing else reads or writes them until then: Xaero would still give what was there before.
+        val until = System.nanoTime() + LET_GO_BUDGET
+        repeat(toLetGo.size) {
+            if (System.nanoTime() > until) return@repeat
+            val next = toLetGo.removeFirst()
+            if (!next.reread()) toLetGo.addLast(next)
+        }
+        // Nothing else reads or writes them until then: Xaero would still give what was there before. Said once if it takes long.
         Backups.withdrawing = toLetGo.isNotEmpty()
+        if (Backups.withdrawing && letGoSince != 0L && System.currentTimeMillis() - letGoSince > LET_GO_WAIT) {
+            letGoSince = 0L
+            Log.warn("Xaero has not let go of {} regions put back, {}_{} the first", toLetGo.size, toLetGo.first().x, toLetGo.first().z)
+            Ui.notice(Ui.text("skysmapexposer.edit.back_after_restart"))
+        }
     }
 
     /** Xaero's map of [target]'s dimension, if it is of [target]'s world just now. */
@@ -318,8 +344,14 @@ object MapBackup {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         val region = dimension.layeredMapRegions.getLeaf(layer, x, z)
         if (processor == null) true
-        else if (region == null) true.also { found(dimension, x, z, layer, file) }
-        else XaeroWriter.letGo(processor, region, Files.exists(file)) || false.also { XaeroWriter.holdSave(region) }
+        else if (region == null) true.also {
+            if (!Backups.isPutBack(batch, folder, entry)) putBackOne(batch, folder, entry)
+            found(dimension, x, z, layer, file)
+        }
+        else if (!XaeroWriter.letGo(processor, region, Files.exists(file))) false.also { XaeroWriter.holdSave(region) }
+        // Xaero may have been saving it as it was put back, too slow to wait for: put back again now it holds nothing of it.
+        else if (!Backups.isPutBack(batch, folder, entry)) false.also { putBackOne(batch, folder, entry) }
+        else true
     } catch (e: Throwable) {
         Log.error("Could not have Xaero read region ${x}_$z again after putting it back", e)
         true
@@ -349,7 +381,7 @@ object MapBackup {
         forget()
         if (waiting != null) Backups.copying = false
         waiting = null
-        holding = emptyList()
+        holding = null
         if (toLetGo.isNotEmpty()) Backups.withdrawing = false
         toLetGo.clear()
     }

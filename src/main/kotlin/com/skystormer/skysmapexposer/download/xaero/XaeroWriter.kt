@@ -204,10 +204,14 @@ object XaeroWriter {
             synchronized(region) {
                 val state = region.loadState.toInt()
                 if (state == LOADED) {
-                    if (!region.isResting || region.isRefreshing || region.isResaving) return false
+                    // On its list to be saved: it goes through with that, or stops the game if the mark is gone by then.
+                    if (!region.isResting || region.isRefreshing || region in processor.mapSaveLoad.toSave) return false
                     markedByUs.remove(region)
+                    region.setResaving(false)
                     region.setBeingWritten(false)
                     region.clearRegion(processor)
+                    // Its next load puts it on this list again.
+                    processor.removeToProcess(region)
                 } else if (state != UNLOADED && state != CLEARED) {
                     return false
                 }

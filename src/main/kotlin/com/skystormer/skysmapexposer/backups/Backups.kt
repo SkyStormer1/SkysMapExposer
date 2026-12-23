@@ -538,6 +538,14 @@ object Backups {
         return Restored(restored, before)
     }
 
+    /** Whether [entry] of [batch] is in [target] as [putBackFile] put it there: the same file, by its size and date, or none for an [ABSENT] one. */
+    fun isPutBack(batch: Path, target: Path, entry: String): Boolean {
+        val file = target.resolve(entry.removeSuffix(ABSENT))
+        if (entry.endsWith(ABSENT)) return Files.notExists(file)
+        val copy = batch.resolve(entry)
+        return Files.exists(file) && Files.size(file) == Files.size(copy) && Files.getLastModifiedTime(file) == Files.getLastModifiedTime(copy)
+    }
+
     /**
      * Puts one region back into [target] from [batch]: its copy, or no file for an [ABSENT] one. The
      * copy goes in whole, as every file of this mod's does ([SafeFiles.copyWhole]): never a region
