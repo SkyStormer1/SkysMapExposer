@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import net.minecraft.client.multiplayer.ClientLevel
+import java.nio.file.Path
 import java.util.BitSet
 
 /**
@@ -104,6 +105,9 @@ abstract class LivePatch(
 
     /** The region as JourneyMap paints it, once painted; pixels it left out are see-through. */
     @Volatile var painted: IntArray? = null
+
+    /** The folder with the region files of the map it is being written into, once that is known. */
+    @Volatile var map: Path? = null
 
     /** Whether the chunk must not be written after all. Asked right before writing, on the client thread. */
     abstract fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean
@@ -202,7 +206,7 @@ class WorldMapLivePatch(
     /** A guessed biome written here is noted, as a download's is, so the map says "(guessed)". */
     override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) {
         val session = session ?: return
-        DownloadedGround.note(session, dimension, chunks)
+        DownloadedGround.note(session, dimension, chunks, map)
         DownloadedGuesses.note(session, dimension, newBiomes)
     }
 

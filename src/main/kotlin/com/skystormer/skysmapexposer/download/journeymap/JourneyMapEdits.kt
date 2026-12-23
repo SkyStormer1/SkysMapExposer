@@ -231,8 +231,8 @@ internal object JourneyMapEdits {
             else ByteArray(picture.size) { i -> if (detail.hasColumn(i)) detail.columns.light[i] else region.light[i] }
             val noteWhole: () -> Unit = {
                 session?.let {
-                    DownloadedGround.note(it, job.dimensionId, whole)
-                    DownloadedGround.notePart(it.records, job.dimensionId, parts)
+                    DownloadedGround.note(it, job.dimensionId, whole, job.folder)
+                    DownloadedGround.notePart(it.records, job.dimensionId, parts, job.folder)
                 }
                 JourneyMapLights.note(lights, rx, rz, lit, light, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(job.dimensionId, x, z) }
             }
@@ -588,7 +588,7 @@ internal object JourneyMapEdits {
                     }
                         .also {
                             session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
-                            job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored) }
+                            job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored, job.folder) }
                         }
                 })
             ) {
@@ -887,7 +887,7 @@ internal object JourneyMapEdits {
     }
 
     /** On the writer thread, before [edit] is applied, which changes the records: whose land its region has. */
-    private fun visitedIn(job: Job, edit: Edit) = VisitedLand.of(job.records, job.dimensionId, edit.regionX, edit.regionZ, job.sure)
+    private fun visitedIn(job: Job, edit: Edit) = VisitedLand.of(job.records, job.dimensionId, edit.regionX, edit.regionZ, job.folder, job.sure)
 
     /**
      * On the writer thread: region [file], whose picture was [was], copied by [copy]; or only noted, if it has no land you

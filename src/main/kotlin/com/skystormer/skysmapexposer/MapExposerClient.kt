@@ -269,6 +269,7 @@ object MapExposerClient : ClientModInitializer {
         TerrainFill.tick(client)
         VoxyLiveSync.tick(Session.current)
         ServerData.tick(client)
+        MapSkip.tick(client.level)
         // Not once the world is gone: Voxy's queue is then empty because it was thrown away.
         if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
         ProgressBossBar.tick(client)

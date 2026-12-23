@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.backups
 
 import com.skystormer.skysmapexposer.ServerRecords
+import java.nio.file.Path
 import java.util.BitSet
 import kotlin.math.abs
 
@@ -31,11 +32,14 @@ class VisitedLand(
         const val CHUNKS = 1024
 
         /**
-         * Region ([rx], [rz]) of [dimension], by [records]. Without records nothing is known. [sure] is false where the
+         * Region ([rx], [rz]) of [dimension] on the map with its region files in [map], by [records]. Without records nothing
+         * is known. Land only counts as someone else's if it was written into this very map ([ServerRecords.writtenIn]):
+         * records from before that was kept, or about another map, don't say what this one has. [sure] is false where the
          * records can't be trusted to be about this map: they don't say which cave layer a chunk was written into. Any
          * thread but the client's, as the first look at a record reads it from disk.
          */
-        fun of(records: ServerRecords?, dimension: String, rx: Int, rz: Int, sure: Boolean = true): VisitedLand {
+        fun of(records: ServerRecords?, dimension: String, rx: Int, rz: Int, map: Path, sure: Boolean = true): VisitedLand {
+            val written = records?.writtenIn(map)
             val yours = BitSet(CHUNKS)
             val notKnown = BitSet(CHUNKS)
             val minutes = IntArray(CHUNKS)
@@ -49,7 +53,7 @@ class VisitedLand(
                         yours.set(i)
                         minutes[i] = maxOf(visited, given)
                     }
-                    records == null || !sure || !isOthers(records, dimension, x, z) -> notKnown.set(i)
+                    records == null || !sure || written?.lastSeen(dimension, x, z) == 0 || !isOthers(records, dimension, x, z) -> notKnown.set(i)
                 }
             }
             return VisitedLand(yours, notKnown, minutes)
@@ -63,13 +67,16 @@ class VisitedLand(
         /**
          * The chunks of a region written since [minute] that an undo may take off your map: a record says they came from a
          * download, the server or a friend, and you were not there. Never one you visited, nor one nothing is known of.
+         * Only those written into the map in [map]. Null for any of the server's: that is for a region that had no file
+         * then, so whatever is there now came since.
          */
-        fun writtenSince(records: ServerRecords, dimension: String, rx: Int, rz: Int, minute: Int): BitSet {
+        fun writtenSince(records: ServerRecords, dimension: String, rx: Int, rz: Int, map: Path?, minute: Int): BitSet {
             val found = BitSet(CHUNKS)
+            val written = map?.let(records::writtenIn)
             for (i in 0 until CHUNKS) {
                 val x = rx * 32 + (i and 31)
                 val z = rz * 32 + (i shr 5)
-                if (mayTakeOff(records, dimension, x, z) && writtenAt(records, dimension, x, z) >= minute) found.set(i)
+                if (mayTakeOff(records, dimension, x, z) && (written?.lastSeen(dimension, x, z) ?: writtenAt(records, dimension, x, z)) >= minute) found.set(i)
             }
             return found
         }

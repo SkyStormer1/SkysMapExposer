@@ -189,6 +189,7 @@ internal object XaeroLiveSync {
                 val tileChunks = next.targetTileChunks()
                 if (tileChunks.isEmpty()) return
                 val folder = XaeroWriter.layerFolder(base, MapLayers.SURFACE)
+                next.map = folder
                 active = Active(next, folder, tileChunks, MapBackup.age(next.dimension, folder))
             }
         }

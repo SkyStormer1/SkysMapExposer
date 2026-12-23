@@ -329,7 +329,7 @@ object Backups {
     fun estimate(folder: Path, regions: Collection<String>, records: ServerRecords?, dimension: String, sure: Boolean): Long = regions.sumOf { region ->
         val file = folder.resolve(region)
         val (x, z) = regionOf(region) ?: return@sumOf 0L
-        if (!Files.isRegularFile(file) || !VisitedLand.of(records, dimension, x, z, sure).worthCopying(null)) 0L else Files.size(file)
+        if (!Files.isRegularFile(file) || !VisitedLand.of(records, dimension, x, z, folder, sure).worthCopying(null)) 0L else Files.size(file)
     }
 
     /**
@@ -516,7 +516,7 @@ object Backups {
         val server = server()
         val records = ServerRecords.current
         val sure = isSure(preview.target.dimensionId, preview.target.layer)
-        val worth = { copy: Path, x: Int, z: Int -> VisitedLand.of(records, preview.target.dimensionId, x, z, sure).let { it.worthCopying(null) && it.worthCopying(landIn(copy)) } }
+        val worth = { copy: Path, x: Int, z: Int -> VisitedLand.of(records, preview.target.dimensionId, x, z, preview.target.folder, sure).let { it.worthCopying(null) && it.worthCopying(landIn(copy)) } }
         BackupLimit.hold(preview.batch)
         restoring = true
         background("SkysMapExposer map restore") {
@@ -526,7 +526,7 @@ object Backups {
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
-                    ServerRecords.current?.let { DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created) }
+                    ServerRecords.current?.let { DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder) }
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->

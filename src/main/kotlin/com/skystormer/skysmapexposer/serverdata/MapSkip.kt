@@ -3,8 +3,10 @@ package com.skystormer.skysmapexposer.serverdata
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
+import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.chunk.LevelChunk
+import java.nio.file.Path
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -63,9 +65,10 @@ object MapSkip {
         if (!note.servers && ServerGround.isServers(records, dimension, x, z)) return true
         if (!note.offered) {
             note.offered = true
-            if (note.servers) ServerGround.noteOffered(records, dimension, x, z)
+            val map = shown?.takeIf { it.level === chunk.level }?.folder
+            if (note.servers) ServerGround.noteOffered(records, dimension, x, z, map)
             else {
-                ServerGround.noteBlueMapOffered(records, dimension, x, z)
+                ServerGround.noteBlueMapOffered(records, dimension, x, z, map)
                 blueMaps.add(dimension to Protocol.pack(x, z))
             }
         }
@@ -75,7 +78,25 @@ object MapSkip {
     /** Whether your map may have drawn BlueMap's land there by itself, because Bobby showed it. */
     internal fun drewBlueMaps(dimension: String, x: Int, z: Int): Boolean = (dimension to Protocol.pack(x, z)) in blueMaps
 
-    fun left() = blueMaps.clear()
+    /** Which map draws [level] now, by the folder of its region files. */
+    private class Shown(val level: Any, val folder: Path)
+
+    @Volatile private var shown: Shown? = null
+    private var ticks = 0
+
+    /** Client thread, every tick: looks now and then which map is being drawn, for the notes made on the map's own threads. */
+    fun tick(level: ClientLevel?) {
+        if (shown != null && shown?.level !== level) shown = null
+        if (++ticks % LOOK_TICKS != 0 || level == null) return
+        shown = MapMods.adapter?.mappedFolder(MapExposerClient.dimensionOf(level))?.let { Shown(level, it) }
+    }
+
+    private const val LOOK_TICKS = 20
+
+    fun left() {
+        blueMaps.clear()
+        shown = null
+    }
 
     /** If we can't tell where Bobby's chunks are from, none of them is drawn. */
     internal inline fun skips(bobbys: Boolean, bobbyTells: Boolean, servers: () -> Boolean): Boolean = bobbys && (!bobbyTells || servers())

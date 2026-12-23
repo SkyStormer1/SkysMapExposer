@@ -123,7 +123,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
             for ((x, z) in chunks) {
                 val index = MapQueue.indexOf(x, z)
                 val seen = batch[index] ?: continue
-                ServerGround.note(records, dimension, x, z, seen.time, seen.biomesKnown && oldBiomes?.get(index) != true)
+                ServerGround.note(records, dimension, x, z, seen.time, seen.biomesKnown && oldBiomes?.get(index) != true, map)
             }
         }
 
@@ -132,7 +132,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
             val seen = batch[index] ?: return@forEach
             val (x, z) = regionX * 32 + (index and 31) to regionZ * 32 + (index shr 5)
             // Not if something else was written there since.
-            if (seen.biomesKnown && records.mapServed.lastSeen(dimension, x, z) == -seen.time.toInt()) ServerGround.note(records, dimension, x, z, seen.time, biomesKnown = true)
+            if (seen.biomesKnown && records.mapServed.lastSeen(dimension, x, z) == -seen.time.toInt()) ServerGround.note(records, dimension, x, z, seen.time, biomesKnown = true, map)
         }
 
         override fun recordOutcome(synced: BitSet, external: BitSet) {

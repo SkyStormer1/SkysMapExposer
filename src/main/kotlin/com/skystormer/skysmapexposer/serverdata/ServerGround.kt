@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.overlay.CoverDates
+import java.nio.file.Path
 import kotlin.math.abs
 
 /**
@@ -77,15 +78,16 @@ object ServerGround {
     fun isServers(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean = records.mapServed.lastSeen(dimension, x, z) != 0
 
     /**
-     * The server's copy from second [time] is on your map now. [biomesKnown] is false if it has a biome this version of the
+     * The server's copy from second [time] is on your map now, the one with its region files in [map]. [biomesKnown] is false if it has a biome this version of the
      * game does not know, or if the map may still name an older one. It is then marked "(guessed)" ([isGuess]).
      */
-    fun note(records: ServerRecords, dimension: String, x: Int, z: Int, time: Long, biomesKnown: Boolean, now: Int = Clock.nowMinutes()) {
+    fun note(records: ServerRecords, dimension: String, x: Int, z: Int, time: Long, biomesKnown: Boolean, map: Path?, now: Int = Clock.nowMinutes()) {
         records.mapServed.note(dimension, x, z, time.toInt().coerceAtLeast(1) * if (biomesKnown) 1 else -1)
         records.mapServedAt.note(dimension, x, z, now)
         records.downloadedGround.forget(dimension, x, z)
         records.givenLand.forget(dimension, x, z)
         records.worldMapSyncIndex.remove(dimension, x, z)
+        noteWritten(records, dimension, x, z, map, now)
         // From this same minute, but it was there first ([isGuess]).
         if (records.guessedBiomes.lastSeen(dimension, x, z) >= now) records.guessedBiomes.note(dimension, x, z, now - 1)
     }
@@ -93,9 +95,10 @@ object ServerGround {
     /**
      * The map was offered a chunk of the server's that Bobby shows, and draws it by itself, or not. Without a note its land
      * would count as nobody's from then on. So it counts as the server's, but as old as can be, and with biomes that are
-     * not sure: the server is still asked for it, and what comes is written over it.
+     * not sure: the server is still asked for it, and what comes is written over it. [map] has the map's region files, or is
+     * null if that can't be told just now: then the land counts as yours when it comes to copies.
      */
-    fun noteOffered(records: ServerRecords, dimension: String, x: Int, z: Int, now: Int = Clock.nowMinutes()) {
+    fun noteOffered(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path?, now: Int = Clock.nowMinutes()) {
         val known = known(records, dimension, x, z)
         if (known.blueMaps || known.served != 0L) return
         // Your map had land there that nothing says whose it is. It still counts as yours, or it could be lost without a copy.
@@ -103,16 +106,23 @@ object ServerGround {
         records.mapServed.note(dimension, x, z, -1)
         records.mapServedAt.note(dimension, x, z, now)
         records.worldMapSyncIndex.remove(dimension, x, z)
+        noteWritten(records, dimension, x, z, map, now)
+    }
+
+    private fun noteWritten(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path?, now: Int) {
+        if (map != null) records.writtenIn(map).note(dimension, x, z, now)
     }
 
     /**
      * The same for a chunk of BlueMap's that Bobby shows. Only where nothing is known of the land your map has there, or
      * it could be yours.
      */
-    fun noteBlueMapOffered(records: ServerRecords, dimension: String, x: Int, z: Int, now: Int = Clock.nowMinutes()) {
+    fun noteBlueMapOffered(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path?, now: Int = Clock.nowMinutes()) {
         val known = known(records, dimension, x, z)
         if (known.blueMaps || known.served != 0L || known.mapped || records.visits.lastSeen(dimension, x, z) != 0) return
-        if (records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, -now)
+        if (records.givenLand.lastSeen(dimension, x, z) != 0) return
+        records.givenLand.note(dimension, x, z, -now)
+        noteWritten(records, dimension, x, z, map, now)
     }
 
     /** Something else is there now. */

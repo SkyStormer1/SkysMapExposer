@@ -251,14 +251,14 @@ object BlueMapDownload {
         when (pixels) {
             is XaeroWriter.BlueMapPixels -> if (session != null) {
                 DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
-                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks)
+                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks, job.folder)
             }
             is TerrainFormat.SharedRegion -> {
                 // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
                 if (job.layer == MapLayers.SURFACE && session != null) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
                 ServerRecords.current?.let {
-                    if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored)
-                    else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks)
+                    if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
+                    else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks, job.folder)
                 }
             }
             else -> job.regionDone(pixels.regionX, pixels.regionZ)

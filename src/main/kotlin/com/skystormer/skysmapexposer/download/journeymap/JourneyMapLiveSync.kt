@@ -107,6 +107,7 @@ internal object JourneyMapLiveSync {
         val origin = Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server())
         val sure = Backups.isSure(patch.dimension, MapLayers.SURFACE)
         val copies = LiveCopies.of(owner) ?: return notCopied(patch, "no folder for copies")
+        patch.map = folder
 
         // Re-validate loaded state and recent visit grace immediately before writing (`review-1.11.md` P1 #1).
         val skipChunks = computeFreshOrLoaded(patch, level)
@@ -158,7 +159,7 @@ internal object JourneyMapLiveSync {
                     var merged = mergePatch(pixels, patch, oldChunks, skipChunks)
                     if (merged.changed) {
                         val minute = Clock.nowMinutes()
-                        val leave = copies.before(origin, file.fileName.toString(), visitedIn(patch, sure), JourneyMapFiles.landIn(before), merged.synced, minute)
+                        val leave = copies.before(origin, file.fileName.toString(), visitedIn(patch, origin, sure), JourneyMapFiles.landIn(before), merged.synced, minute)
                         if (!leave.isEmpty) {
                             before.copyInto(pixels)
                             merged = mergePatch(pixels, patch, oldChunks, both(skipChunks, leave))
@@ -177,7 +178,8 @@ internal object JourneyMapLiveSync {
         }
     }
 
-    private fun visitedIn(patch: LivePatch, sure: Boolean) = VisitedLand.of(patch.records, patch.dimension, patch.regionX, patch.regionZ, sure)
+    private fun visitedIn(patch: LivePatch, origin: Backups.Origin, sure: Boolean) =
+        VisitedLand.of(patch.records, patch.dimension, patch.regionX, patch.regionZ, origin.folder, sure)
 
     private fun both(a: BitSet?, b: BitSet): BitSet = (b.clone() as BitSet).apply { a?.let(::or) }
 
@@ -249,7 +251,7 @@ internal object JourneyMapLiveSync {
                 val file = JourneyMapFiles.regionFile(origin.folder, patch.regionX, patch.regionZ)
                 val name = file.fileName.toString()
                 val minute = Clock.nowMinutes()
-                Copied(patch, copies.before(origin, name, visitedIn(patch, sure), JourneyMapFiles.landIn(before), touched, minute) { JourneyMapFiles.backUpHeld(before, it.resolve(name)) }, null)
+                Copied(patch, copies.before(origin, name, visitedIn(patch, origin, sure), JourneyMapFiles.landIn(before), touched, minute) { JourneyMapFiles.backUpHeld(before, it.resolve(name)) }, null)
             } catch (e: Exception) {
                 Copied(patch, BitSet(), e)
             }

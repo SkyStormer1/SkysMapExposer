@@ -105,7 +105,7 @@ object MapBackup {
             // It needs a copy: Xaero saves what it holds first, as for a job.
             if (result === Kept.Wait) toCopy.add(id) else return result
         }
-        fun visited() = VisitedLand.of(records, origin.dimensionId, x, z, sure)
+        fun visited() = VisitedLand.of(records, origin.dimensionId, x, z, origin.folder, sure)
         if (id !in toCopy) return submit(id, x, z, origin.folder) { if (copies.needed(origin, file, visited(), land, touched)) Kept.Wait else Kept.Yes }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         toCopy.remove(id)
@@ -146,7 +146,7 @@ object MapBackup {
         worth[id]?.let { return it }
         // With no file there is nothing to copy: that is what gets noted then.
         if (records == null || !sure || Files.notExists(origin.folder.resolve(regionFile(x, z)))) return true
-        val asked = looking.getOrPut(id) { Looking(COPIER.submit(java.util.concurrent.Callable { VisitedLand.of(records, origin.dimensionId, x, z) })) }
+        val asked = looking.getOrPut(id) { Looking(COPIER.submit(java.util.concurrent.Callable { VisitedLand.of(records, origin.dimensionId, x, z, origin.folder) })) }
         if (!asked.visited.isDone) return null
         val answer = try {
             val visited = asked.visited.get()

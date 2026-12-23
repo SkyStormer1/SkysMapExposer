@@ -34,7 +34,7 @@ class CrashTest {
 
         // Nothing else was saved.
         val after = ServerRecords(folder)
-        assertTrue(VisitedLand.of(after, world, 0, 0).yours[1])
+        assertTrue(VisitedLand.of(after, world, 0, 0, folder).yours[1])
         assertEquals(0, after.downloadedGround.lastSeen(world, 1, 0))
         assertEquals(50, after.downloadedGround.lastSeen(world, 2, 0))
         assertEquals(0, after.worldMapSyncIndex.get(world, 1, 0))

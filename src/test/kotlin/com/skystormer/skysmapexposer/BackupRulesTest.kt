@@ -41,11 +41,14 @@ class BackupRulesTest {
     private val origin by lazy { Backups.Origin(world, SURFACE, map, "here") }
 
     private fun bits(vararg chunks: Int) = BitSet().apply { chunks.forEach(::set) }
-    private fun land() = VisitedLand.of(records, world, 0, 0)
+    private fun land(at: Path = map) = VisitedLand.of(records, world, 0, 0, at)
 
     /** Every chunk of region 0, 0 known to be BlueMap's. */
     private fun allDownloaded(minute: Int = 50) {
-        for (i in 0 until 1024) records.downloadedGround.record(world, i and 31, i shr 5, minute)
+        for (i in 0 until 1024) {
+            records.downloadedGround.record(world, i and 31, i shr 5, minute)
+            records.writtenIn(map).note(world, i and 31, i shr 5, minute)
+        }
     }
 
     // --- Whose land it is ---
@@ -78,8 +81,8 @@ class BackupRulesTest {
     @Test
     fun `without records, or where they can't be trusted, everything counts`() {
         allDownloaded()
-        assertTrue(VisitedLand.of(null, world, 0, 0).worthCopying(null))
-        assertTrue(VisitedLand.of(records, world, 0, 0, sure = false).worthCopying(null))
+        assertTrue(VisitedLand.of(null, world, 0, 0, map).worthCopying(null))
+        assertTrue(VisitedLand.of(records, world, 0, 0, map, sure = false).worthCopying(null))
     }
 
     @Test
@@ -89,20 +92,20 @@ class BackupRulesTest {
         records.downloadedGround.save(Runnable::run)
         val file = Files.list(folder.resolve("records")).use { all -> all.toList().single { "downloaded-ground" in it.toString() } }
         Files.write(file, byteArrayOf(1, 2, 3))
-        assertTrue(VisitedLand.of(ServerRecords(folder.resolve("records")), world, 0, 0).worthCopying(null))
+        assertTrue(VisitedLand.of(ServerRecords(folder.resolve("records")), world, 0, 0, map).worthCopying(null))
     }
 
     @Test
     fun `land your map had before Bobby showed the servers still counts`() {
         records.worldMapSyncIndex.markExternal(world, 5, 0)
-        ServerGround.noteOffered(records, world, 5, 0)
-        ServerGround.noteOffered(records, world, 6, 0)
-        ServerGround.noteBlueMapOffered(records, world, 7, 0)
+        ServerGround.noteOffered(records, world, 5, 0, map)
+        ServerGround.noteOffered(records, world, 6, 0, map)
+        ServerGround.noteBlueMapOffered(records, world, 7, 0, map)
         assertTrue(land().yours[5])
         assertFalse(land().yours[6] || land().notKnown[6])
         assertFalse(land().yours[7] || land().notKnown[7])
         // Written over for real, and so copied before.
-        ServerGround.note(records, world, 5, 0, 1000, true)
+        ServerGround.note(records, world, 5, 0, 1000, true, map)
         assertFalse(land().yours[5])
     }
 
@@ -232,6 +235,7 @@ class BackupRulesTest {
         records.givenLand.note(world, 5, 0, 101)
         records.givenLand.note(world, 6, 0, ServerRecords.LAND_BEFORE)
         records.mapServedAt.note(world, 6, 0, 101)
+        for ((x, minute) in listOf(90, 100, 101, 101, 101, 101, 101).withIndex()) records.writtenIn(map).note(world, x, 0, minute)
         assertTrue(Backups.hasCopies(batch))
         val plan = UndoPlan.of(preview(batch), records, sure = true, redo = false)
         assertEquals(mapOf((0 to 0) to bits(1, 2, 3, 5)), plan.clear)
@@ -275,6 +279,53 @@ class BackupRulesTest {
         val plan = UndoPlan.of(preview(batch), records, sure = true, redo = false)
         assertFalse(plan.any)
         assertEquals(1, plan.lost)
+    }
+
+    // --- One map or another ---
+
+    @Test
+    fun `land downloaded into one map says nothing about another`() {
+        allDownloaded()
+        assertFalse(land().worthCopying(null))
+        // JourneyMap beside Xaero's, or another world behind the same address.
+        val other = Files.createDirectories(folder.resolve("other map"))
+        assertTrue(land(other).worthCopying(null))
+        assertFalse(land(other).worthCopying(BitSet()), "it has no land there")
+        Files.write(other.resolve("0_0.zip"), ByteArray(300))
+        assertEquals(300, Backups.estimate(other, listOf("0_0.zip"), records, world, sure = true))
+        ServerGround.note(records, world, 5, 0, 1000, true, other)
+        assertFalse(land(other).notKnown[5])
+        assertTrue(land(other).notKnown[6])
+        // An undo there leaves alone what the other map had written.
+        val batch = undoBatch(100 * MINUTE)
+        records.downloadedGround.record(world, 1, 0, 101)
+        records.writtenIn(other).note(world, 1, 0, 101)
+        NotCopied.write(batch, "0_0.zip", NotCopied.Why.NOT_VISITED, 100 * MINUTE)
+        val plan = UndoPlan.of(preview(batch), records, sure = true, redo = false)
+        assertFalse(plan.any)
+        assertEquals(1, plan.lost)
+    }
+
+    @Test
+    fun `records from before the map was noted are not sure enough to go without a copy`() {
+        // Started from the guessed biomes, which also has chunks that only went into Bobby.
+        records.guessedBiomes.record(world, 1, 0, 50)
+        assertEquals(50, records.downloadedGround.lastSeen(world, 1, 0), "still BlueMap's for live sync")
+        assertTrue(land().worthCopying(bits(1)))
+    }
+
+    @Test
+    fun `which map land was written into survives a restart, and a restore takes it back`() {
+        val chunks = listOf(1 to 0, 2 to 0)
+        DownloadedGround.noteFriends(records, world, 0, 0, chunks, BitSet(), map)
+        assertEquals(bits(1, 2), VisitedLand.of(records, world, 0, 0, map).notKnown.apply { flip(0, 1024) })
+        records.save()
+        records.close()
+        val again = ServerRecords(folder.resolve("records"))
+        assertFalse(VisitedLand.of(again, world, 0, 0, map).notKnown[1])
+        DownloadedGround.restored(again, world, listOf(0 to 0), copiedAt = 0, map = map)
+        assertTrue(VisitedLand.of(again, world, 0, 0, map).notKnown[1])
+        again.close()
     }
 
     @Test
@@ -414,7 +465,7 @@ class BackupRulesTest {
     fun `putting a copy back forgets who gave the land since`() {
         records.givenLand.note(world, 1, 0, -200)
         records.givenLand.note(world, 2, 0, 50)
-        DownloadedGround.restored(records, world, listOf(0 to 0), copiedAt = 100 * MINUTE)
+        DownloadedGround.restored(records, world, listOf(0 to 0), copiedAt = 100 * MINUTE, map = map)
         assertEquals(0, records.givenLand.lastSeen(world, 1, 0))
         assertNotEquals(0, records.givenLand.lastSeen(world, 2, 0))
     }

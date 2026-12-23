@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.backups.Backups.Preview
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.BitSet
 
 /**
@@ -58,7 +59,7 @@ class UndoPlan(
             { x, z -> clear[(x shr 5) to (z shr 5)]?.get((z and 31) * 32 + (x and 31)) == true && VisitedLand.mayTakeOff(records, dimension, x, z) },
             undo = ClearRules.Undo(
                 // Nobody's any more, so a download or live sync fills it again.
-                { x, z -> DownloadedGround.clear(records, dimension, chunks(x, z).filter { (cx, cz) -> VisitedLand.mayTakeOff(records, dimension, cx, cz) }) },
+                { x, z -> DownloadedGround.clear(records, dimension, chunks(x, z).filter { (cx, cz) -> VisitedLand.mayTakeOff(records, dimension, cx, cz) }, preview.target.folder) },
                 ended,
             ),
         )
@@ -75,9 +76,9 @@ class UndoPlan(
             val clear = LinkedHashMap<Pair<Int, Int>, BitSet>()
             var back = 0
             var cleared = 0
-            fun clearSince(region: Pair<Int, Int>, at: Long): Boolean {
+            fun clearSince(region: Pair<Int, Int>, at: Long, map: Path? = preview.target.folder): Boolean {
                 if (records == null || !sure) return false
-                val chunks = VisitedLand.writtenSince(records, dimension, region.first, region.second, Clock.minutesOf(at))
+                val chunks = VisitedLand.writtenSince(records, dimension, region.first, region.second, map, Clock.minutesOf(at))
                 if (!chunks.isEmpty) clear[region] = chunks
                 return true
             }
@@ -92,7 +93,7 @@ class UndoPlan(
                 // It had no file, so its file goes. Unless you were there since: then only what was written goes.
                 val yours = sure && records != null && VisitedLand.hasYourOwn(records, dimension, region.first, region.second)
                 val at = preview.origin?.created
-                if (!yours || at == null || !clearSince(region, at)) files += entry
+                if (!yours || at == null || !clearSince(region, at, map = null)) files += entry
             }
             var lost = 0
             var noRoom = 0
@@ -102,8 +103,10 @@ class UndoPlan(
                     redo || note.why == NotCopied.Why.TAKEN_OFF || note.at == null -> lost++
                     !clearSince(region, note.at) -> lost++
                     note.why == NotCopied.Why.NO_ROOM -> noRoom++
-                    // Else nothing was written there after all.
                     region in clear -> cleared++
+                    // Written before this mod noted which map it went into, so it can't be told what may go.
+                    !VisitedLand.writtenSince(checkNotNull(records), dimension, region.first, region.second, map = null, Clock.minutesOf(note.at)).isEmpty -> lost++
+                    // Else nothing was written there after all.
                 }
             }
             val size = files.sumOf { entry -> preview.target.folder.resolve(entry.removeSuffix(ABSENT)).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }

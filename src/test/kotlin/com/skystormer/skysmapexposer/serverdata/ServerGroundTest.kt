@@ -77,14 +77,14 @@ class ServerGroundTest {
         withRecords(folder) { records ->
             records.downloadedGround.record(dim, 3, 4, 10)
             records.worldMapSyncIndex.put(dim, 3, 4, 77, 0)
-            ServerGround.note(records, dim, 3, 4, 5000, biomesKnown = true)
+            ServerGround.note(records, dim, 3, 4, 5000, biomesKnown = true, map = null)
             assertTrue(ServerGround.isServers(records, dim, 3, 4))
             assertEquals(0, records.downloadedGround.lastSeen(dim, 3, 4), "not BlueMap's any more")
             assertEquals(0, records.worldMapSyncIndex.get(dim, 3, 4))
-            ServerGround.note(records, dim, 5, 5, 5000, biomesKnown = true)
-            ServerGround.note(records, dim, 6, 6, 5000, biomesKnown = true)
+            ServerGround.note(records, dim, 5, 5, 5000, biomesKnown = true, map = null)
+            ServerGround.note(records, dim, 6, 6, 5000, biomesKnown = true, map = null)
             records.sawReal(dim, 5, 5, 200, arrived = true)
-            DownloadedGround.clear(records, dim, listOf(6 to 6))
+            DownloadedGround.clear(records, dim, listOf(6 to 6), folder)
             records.save()
         }
         withRecords(folder) { records ->
@@ -111,15 +111,15 @@ class ServerGroundTest {
     @Test
     fun `land the map drew itself from what Bobby shows counts as the servers, until the server sends it`(@TempDir folder: Path) = withRecords(folder) { records ->
         records.worldMapSyncIndex.markExternal(dim, 1, 1)
-        ServerGround.noteOffered(records, dim, 1, 1)
+        ServerGround.noteOffered(records, dim, 1, 1, map = null)
         assertEquals(Held(Origin.SERVER, 1), ServerGround.held(records, dim, 1, 1), "as old as can be, so it is sent")
         assertTrue(ServerGround.mayReplace(records, dim, 1, 1, 5000))
         assertTrue(records.mapServed.lastSeen(dim, 1, 1) < 0, "its biomes are not sure yet")
-        ServerGround.note(records, dim, 1, 1, 5000, biomesKnown = true)
-        ServerGround.noteOffered(records, dim, 1, 1)
+        ServerGround.note(records, dim, 1, 1, 5000, biomesKnown = true, map = null)
+        ServerGround.noteOffered(records, dim, 1, 1, map = null)
         assertEquals(5000, records.mapServed.lastSeen(dim, 1, 1), "nothing better is lost")
         records.downloadedGround.record(dim, 2, 2, 10)
-        ServerGround.noteOffered(records, dim, 2, 2)
+        ServerGround.noteOffered(records, dim, 2, 2, map = null)
         assertFalse(ServerGround.isServers(records, dim, 2, 2), "BlueMap's is replaced anyway")
     }
 
@@ -134,15 +134,15 @@ class ServerGroundTest {
         // Even if BlueMap wrote the chunk in this same minute.
         for (x in 0..2) records.guessedBiomes.record(dim, x, 0, if (x == 0) now else now - 50)
         assertTrue((0..2).all(::isGuess))
-        ServerGround.note(records, dim, 0, 0, 5000, biomesKnown = true)
-        ServerGround.note(records, dim, 1, 0, 5000, biomesKnown = true, now = now - 40)
-        ServerGround.note(records, dim, 2, 0, 5000, biomesKnown = false)
+        ServerGround.note(records, dim, 0, 0, 5000, biomesKnown = true, map = null)
+        ServerGround.note(records, dim, 1, 0, 5000, biomesKnown = true, map = null, now = now - 40)
+        ServerGround.note(records, dim, 2, 0, 5000, biomesKnown = false, map = null)
         assertFalse(isGuess(0))
         assertFalse(isGuess(1))
         assertTrue(isGuess(2), "a biome this game does not know")
 
         // Put back from a copy made 20 minutes ago: chunk 0 was written since, chunk 1 before.
-        DownloadedGround.restored(records, dim, listOf(0 to 0), (now - 20) * 60_000L)
+        DownloadedGround.restored(records, dim, listOf(0 to 0), (now - 20) * 60_000L, folder)
         assertTrue(isGuess(0), "the old guess is on the map again")
         assertFalse(isGuess(1))
         assertFalse(ServerGround.isServers(records, dim, 0, 0))

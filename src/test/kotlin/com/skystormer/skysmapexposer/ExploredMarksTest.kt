@@ -86,14 +86,14 @@ class ExploredMarksTest {
     fun `land a friend explored counts like yours, the rest of it does not`() {
         val records = ServerRecords(folder)
         records.downloadedGround.record(world, 32, 0, 50)
-        DownloadedGround.noteFriends(records, world, 1, 0, listOf(32 to 0, 33 to 0), bits(1))
-        val land = VisitedLand.of(records, world, 1, 0)
+        DownloadedGround.noteFriends(records, world, 1, 0, listOf(32 to 0, 33 to 0), bits(1), folder)
+        val land = VisitedLand.of(records, world, 1, 0, folder)
         assertEquals(bits(1), land.yours)
         assertFalse(land.notKnown[0])
         assertEquals(0, records.downloadedGround.lastSeen(world, 32, 0))
         // You go there: it is yours, and no friend's any more.
         records.sawReal(world, 32, 0, 60, arrived = true)
-        assertTrue(VisitedLand.of(records, world, 1, 0).yours[0])
+        assertTrue(VisitedLand.of(records, world, 1, 0, folder).yours[0])
         assertEquals(0, records.givenLand.lastSeen(world, 32, 0))
         records.close()
     }

@@ -7,6 +7,8 @@ import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.seenByYou
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -62,6 +64,16 @@ class ServerRecords(val folder: Path) {
      */
     val givenLand = VisitLog(folder, io, "given-land")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
+
+    /**
+     * For each map: the minute land that is not yours was last written into each of its chunks. The other records are for
+     * the whole server. But Xaero's World Map and JourneyMap are different maps, and a server can have several worlds with a
+     * map each. Land downloaded into one of them says nothing about what another has there. By [mapKey].
+     */
+    private val written = ConcurrentHashMap<String, VisitLog>()
+
+    /** The one of [written] for the map whose region files are in [map]. */
+    fun writtenIn(map: Path): VisitLog = mapKey(map).let { key -> written.computeIfAbsent(key) { VisitLog(folder, io, "land-in-$it") } }
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
     val dhFlat = FlatRecord(folder, io, "dh-flat")
@@ -110,7 +122,7 @@ class ServerRecords(val folder: Path) {
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, voxySyncIndex, worldMapSyncIndex)
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, voxySyncIndex, worldMapSyncIndex) + written.values
 
     /**
      * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
@@ -162,7 +174,7 @@ class ServerRecords(val folder: Path) {
      */
     fun saveLate() {
         if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
-        listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, worldMapSyncIndex).forEach { it.takeAll().forEach { write -> write() } }
+        (listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, worldMapSyncIndex) + written.values).forEach { it.takeAll().forEach { write -> write() } }
     }
 
     /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */
@@ -203,6 +215,10 @@ class ServerRecords(val folder: Path) {
 
         /** In [givenLand]: there was land on your map already that nothing says whose it is, so it counts as yours. */
         const val LAND_BEFORE = 1
+
+        /** A short name for the map with its region files in [map]. */
+        internal fun mapKey(map: Path): String =
+            MessageDigest.getInstance("SHA-256").digest(map.toAbsolutePath().normalize().toString().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
         /** How long leaving or starting again waits for the last saves. */
         private const val SAVE_WAIT_S = 2L

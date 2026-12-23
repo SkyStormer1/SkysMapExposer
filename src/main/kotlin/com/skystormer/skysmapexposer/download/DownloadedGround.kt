@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import java.nio.file.Path
 import java.util.BitSet
 import kotlin.math.abs
 
@@ -23,39 +24,51 @@ import kotlin.math.abs
  */
 object DownloadedGround {
 
-    /** Notes that [chunks] (x, z) of [dimension] are now BlueMap's. Any thread. */
-    fun note(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+    /** Notes that [chunks] (x, z) of [dimension] are now BlueMap's on the map with its region files in [map]. Any thread. */
+    fun note(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>, map: Path?) {
         val now = Clock.nowMinutes()
+        val written = map?.let(session.records::writtenIn)
         for ((chunkX, chunkZ) in chunks) {
             session.downloadedGround.record(dimension, chunkX, chunkZ, now)
             session.records.givenLand.forget(dimension, chunkX, chunkZ)
             ServerGround.forget(session.records, dimension, chunkX, chunkZ)
+            written?.note(dimension, chunkX, chunkZ, now)
         }
     }
 
     /**
-     * [chunks] of [dimension] came from a friend's map file. Those in [explored] (`z * 32 + x` in region [rx], [rz]) your
+     * [chunks] of [dimension] on the map in [map] came from a friend's map file. Those in [explored] (`z * 32 + x` in region [rx], [rz]) your
      * friend had been to, which counts like land you were in ([ServerRecords.givenLand]). Any thread.
      */
-    fun noteFriends(records: ServerRecords, dimension: String, rx: Int, rz: Int, chunks: Collection<Pair<Int, Int>>, explored: BitSet) {
-        clear(records, dimension, chunks)
+    fun noteFriends(records: ServerRecords, dimension: String, rx: Int, rz: Int, chunks: Collection<Pair<Int, Int>>, explored: BitSet, map: Path) {
+        clear(records, dimension, chunks, map)
         val now = Clock.nowMinutes()
-        for ((x, z) in chunks) records.givenLand.note(dimension, x, z, if (explored[(z - rz * 32) * 32 + x - rx * 32]) now else -now)
+        val written = records.writtenIn(map)
+        for ((x, z) in chunks) {
+            records.givenLand.note(dimension, x, z, if (explored[(z - rz * 32) * 32 + x - rx * 32]) now else -now)
+            written.note(dimension, x, z, now)
+        }
     }
 
     /** Notes that a download filled part of [chunks], where the map had nothing. What is there is not land you were in. Any thread. */
-    fun notePart(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+    fun notePart(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>, map: Path) {
         val now = Clock.nowMinutes()
-        for ((x, z) in chunks) if (records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, -now)
+        val written = records.writtenIn(map)
+        for ((x, z) in chunks) {
+            if (records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, -now)
+            written.note(dimension, x, z, now)
+        }
     }
 
-    /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there, or they were cleared. Any thread. */
-    fun clear(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+    /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there, or they were cleared. [map] has its region files. Any thread. */
+    fun clear(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>, map: Path) {
+        val written = records.writtenIn(map)
         for ((chunkX, chunkZ) in chunks) {
             records.downloadedGround.forget(dimension, chunkX, chunkZ)
             records.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
             ServerGround.forget(records, dimension, chunkX, chunkZ)
             records.givenLand.forget(dimension, chunkX, chunkZ)
+            written.forget(dimension, chunkX, chunkZ)
         }
     }
 
@@ -63,14 +76,17 @@ object DownloadedGround {
         session.downloadedGround.lastSeen(dimension, chunkX, chunkZ) != 0
 
     /**
-     * [regions] of [dimension] were put back from a copy made at [copiedAt] (milliseconds; null: not
+     * [regions] of [dimension], on the map with its region files in [map], were put back from a copy made at [copiedAt] (milliseconds; null: not
      * known): what was written since is gone from them, so what is there may be yours again. Any thread.
      */
-    fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) =
+    fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?, map: Path) {
+        val written = records.writtenIn(map)
         restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
             if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
             if (abs(records.givenLand.lastSeen(dimension, x, z)) >= since) records.givenLand.forget(dimension, x, z)
+            if (written.lastSeen(dimension, x, z) >= since) written.forget(dimension, x, z)
         }
+    }
 
     internal fun restored(
         ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?,
