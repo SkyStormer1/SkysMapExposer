@@ -6,13 +6,14 @@ One section per version, newest first, written from the commits when the version
 
 - Fixed persistent false low-memory pauses and pause deadlocks: `FramePacer.heapSnapshot()` measures the fullest tenured/old-gen pool on generational GCs (G1GC, Generational ZGC, Parallel, Serial) instead of total heap including routine Eden churn, falls back to runtime heap otherwise, and `MemoryGuard` triggers a single cooldown-gated off-thread reclaim pass when stuck in `LOW` while the terrain fill or live sync is waiting.
 - Reduced background RAM retention across caches and finished jobs:
-  - `TerrainFill.SharedTiles` enforces a byte cap (64 MB) and drops entries after their last consumer finishes; `KEPT_TILES` lowered from 48 to 16 and `MAX_DECODED_LOWRES` from 16 to 8; `TerrainFill.Job` releases heavy runtime references (`Session`, `ClientLevel` targets, `RegistryAccess`, `TextureBlocks`, `VanillaBlockColors`) once finished.
-  - `VoxyLiveSync` caps decoded 3D tile cache bytes (32 MB), lowers surface/3D/shared/guess cache caps, skips decoding shared lowres tiles while memory is low, sheds caches on `CLOSE` and after 15 s idle, tracks `waitingForMemory`, and waits/clears inside per-tile ingest loops when memory is low.
+  - `TerrainFill.SharedTiles` enforces a byte cap (64 MB), drops entries after their last consumer finishes and never drops a tile still downloading, which would fetch it twice; `KEPT_TILES` lowered from 48 to 16 and `MAX_DECODED_LOWRES` from 16 to 8; `TerrainFill.Job` releases heavy runtime references (`Session`, `ClientLevel` targets, `RegistryAccess`, `TextureBlocks`, `VanillaBlockColors`) once finished.
+  - `VoxyLiveSync` caps decoded 3D tile cache bytes (32 MB), halves the guess cache, skips decoding shared lowres tiles while memory is low, sheds caches after 15 s idle, tracks `waitingForMemory`, and waits/clears inside per-tile ingest loops when memory is low.
   - `LowresSource` halves its tile cache capacity to one working region plus `REACH` (`KEEP = 6`).
   - `OverlayBiomes` pauses and releases its held `LowresSource` under low memory and marks `tilesChanged` on `clearAll()`.
   - `XaeroLiveSync` drops `RegionPicture` references as soon as a region finishes writing and waits only on compact outcome metadata while Xaero saves; patch queues lowered from 8 to 4 on both Xaero and JourneyMap.
   - `RegionJob` clears `Found.sent` PNG caches and `registries` when finishing or refusing, and `BlueMapDownload` clears its `palette`.
   - `MapExposerClient` runs `session.tiles.trim(...)` every tick so idle/over-budget tiles and retired textures are freed even when Xaero's World Map is closed without Xaero's Minimap.
+- When Minecraft runs low on memory during a far terrain fill, chat says so once, when the fill ends, instead of again and again while it runs. Live sync says it at most once each time you play. The bar at the top still shows when they are paused.
 
 ## 1.12.3
 
