@@ -256,7 +256,10 @@ object BlueMapDownload {
             is TerrainFormat.SharedRegion -> {
                 // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
                 if (job.layer == MapLayers.SURFACE && session != null) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
-                ServerRecords.current?.let { DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks) }
+                ServerRecords.current?.let {
+                    if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored)
+                    else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks)
+                }
             }
             else -> job.regionDone(pixels.regionX, pixels.regionZ)
         }

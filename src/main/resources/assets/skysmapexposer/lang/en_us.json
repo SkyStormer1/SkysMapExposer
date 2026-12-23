@@ -716,7 +716,7 @@
   "skysmapexposer.menu.your_map": "%s of your map",
   "skysmapexposer.menu.all_this_dimensions_map": "All of this dimension's map (drag with the right button held to pick an area instead)",
   "skysmapexposer.menu.save_terrain_file": "Save terrain to a file",
-  "skysmapexposer.menu.save_terrain_tip": "%s, every block, saved in the \"shared maps\" folder of your game folder. Send the file to anyone; they drop it onto their game window to add it. Asks first if it is big.",
+  "skysmapexposer.menu.save_terrain_tip": "%s, every block, saved in the \"shared maps\" folder of your game folder. Send the file to anyone; they drop it onto their game window to add it. It says which chunks you explored and which were downloaded, but not when. Asks first if it is big.",
   "skysmapexposer.menu.save_terrain_file_item": "Save terrain file",
   "skysmapexposer.menu.not_saved": "Not saved",
   "skysmapexposer.menu.save_this_much": "Save this much?",

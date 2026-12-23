@@ -62,7 +62,7 @@ class VisitedLand(
 
         /**
          * The chunks of a region written since [minute] that an undo may take off your map: a record says they came from a
-         * download, the server or a friend, and nobody was there. Never one you visited, and never one nothing is known of.
+         * download, the server or a friend, and you were not there. Never one you visited, nor one nothing is known of.
          */
         fun writtenSince(records: ServerRecords, dimension: String, rx: Int, rz: Int, minute: Int): BitSet {
             val found = BitSet(CHUNKS)
@@ -74,9 +74,13 @@ class VisitedLand(
             return found
         }
 
-        /** Whether chunk ([x], [z]) is land nobody was in, so taking it off loses nothing that can't be downloaded again. */
+        /** Whether an undo may take chunk ([x], [z]) off your map: you were never there, and it is not land from before this mod. */
         fun mayTakeOff(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean =
-            records.visits.lastSeen(dimension, x, z) == 0 && records.givenLand.lastSeen(dimension, x, z) <= 0
+            records.visits.lastSeen(dimension, x, z) == 0 && records.givenLand.lastSeen(dimension, x, z) != ServerRecords.LAND_BEFORE
+
+        /** Whether region ([rx], [rz]) has a chunk an undo must leave alone ([mayTakeOff]). */
+        fun hasYourOwn(records: ServerRecords, dimension: String, rx: Int, rz: Int): Boolean =
+            (0 until CHUNKS).any { !mayTakeOff(records, dimension, rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
 
         private fun writtenAt(records: ServerRecords, dimension: String, x: Int, z: Int): Int = maxOf(
             records.downloadedGround.lastSeen(dimension, x, z),

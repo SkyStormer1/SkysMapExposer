@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import java.util.BitSet
 import kotlin.math.abs
 
 /**
@@ -30,6 +31,16 @@ object DownloadedGround {
             session.records.givenLand.forget(dimension, chunkX, chunkZ)
             ServerGround.forget(session.records, dimension, chunkX, chunkZ)
         }
+    }
+
+    /**
+     * [chunks] of [dimension] came from a friend's map file. Those in [explored] (`z * 32 + x` in region [rx], [rz]) your
+     * friend had been to, which counts like land you were in ([ServerRecords.givenLand]). Any thread.
+     */
+    fun noteFriends(records: ServerRecords, dimension: String, rx: Int, rz: Int, chunks: Collection<Pair<Int, Int>>, explored: BitSet) {
+        clear(records, dimension, chunks)
+        val now = Clock.nowMinutes()
+        for ((x, z) in chunks) records.givenLand.note(dimension, x, z, if (explored[(z - rz * 32) * 32 + x - rx * 32]) now else -now)
     }
 
     /** Notes that a download filled part of [chunks], where the map had nothing. What is there is not land you were in. Any thread. */

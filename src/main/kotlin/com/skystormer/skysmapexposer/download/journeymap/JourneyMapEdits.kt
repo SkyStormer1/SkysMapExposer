@@ -588,7 +588,7 @@ internal object JourneyMapEdits {
                     }
                         .also {
                             session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
-                            job.records?.let { DownloadedGround.clear(it, file.dimensionId, written) }
+                            job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored) }
                         }
                 })
             ) {

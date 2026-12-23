@@ -230,9 +230,11 @@ class BackupRulesTest {
         records.downloadedGround.record(world, 4, 0, 101)
         records.visits.record(world, 4, 0, 102)
         records.givenLand.note(world, 5, 0, 101)
+        records.givenLand.note(world, 6, 0, ServerRecords.LAND_BEFORE)
+        records.mapServedAt.note(world, 6, 0, 101)
         assertTrue(Backups.hasCopies(batch))
         val plan = UndoPlan.of(preview(batch), records, sure = true, redo = false)
-        assertEquals(mapOf((0 to 0) to bits(1, 2, 3)), plan.clear)
+        assertEquals(mapOf((0 to 0) to bits(1, 2, 3, 5)), plan.clear)
         assertEquals(listOf(0, 1, 0), listOf(plan.back, plan.cleared, plan.lost))
         assertTrue(plan.files.isEmpty())
 

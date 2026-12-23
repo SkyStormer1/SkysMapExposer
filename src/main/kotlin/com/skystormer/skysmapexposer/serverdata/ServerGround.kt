@@ -99,7 +99,7 @@ object ServerGround {
         val known = known(records, dimension, x, z)
         if (known.blueMaps || known.served != 0L) return
         // Your map had land there that nothing says whose it is. It still counts as yours, or it could be lost without a copy.
-        if (known.mapped && known.guessed == 0 && records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, now)
+        if (known.mapped && known.guessed == 0 && records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, ServerRecords.LAND_BEFORE)
         records.mapServed.note(dimension, x, z, -1)
         records.mapServedAt.note(dimension, x, z, now)
         records.worldMapSyncIndex.remove(dimension, x, z)

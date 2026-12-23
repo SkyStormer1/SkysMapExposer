@@ -521,7 +521,9 @@ Xaero's Minimap and JourneyMap both read and offer to add.
 - **Save terrain file**: drag over some chunks with the right mouse button, then choose it; after a
   plain right-click it saves all of this dimension's map instead. Every block of your map there,
   exactly as Xaero keeps it, is saved to a `.smemap` file in the `shared maps` folder of your game
-  folder; a link in chat opens the folder. Send the file however you like. Whoever gets it drops it
+  folder; a link in chat opens the folder. For each chunk the file says whether you were there or it
+  was downloaded, so your friend's backups know what can't be downloaded again. It has no dates or
+  times, so nobody learns when you were where. Send the file however you like. Whoever gets it drops it
   onto their game window, then chooses **[Add to unexplored only]** or **[Add all]**. Each of their
   regions is backed up first, the same as a download. In the Nether it saves and adds the cave layer
   the world map is showing, not the roof.
@@ -583,8 +585,9 @@ before** in the settings, and the other dimensions' cover your map the same way.
   game's own world border. For a border neither shows, type
   `/mapexposer clear border <radius> [<centerX> <centerZ>]`.
 
-Each says in chat what it would take off and waits for you to click **[Clear]**. Every region is
-backed up just before it is changed, and an **[Undo]** button at the end puts it all back. Zoomed
+Each says in chat what it would take off and waits for you to click **[Clear]**. Every region
+with land you were in is backed up just before it is changed, and an **[Undo]** button at the end puts
+those back. Land that was only downloaded you can download again. Zoomed
 out, a cleared region may look blank until you zoom in on it once.
 
 ## Copying coordinates

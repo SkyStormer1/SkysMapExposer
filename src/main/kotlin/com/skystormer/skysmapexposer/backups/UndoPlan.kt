@@ -90,7 +90,7 @@ class UndoPlan(
                 cleared++
                 val region = Backups.regionOf(entry.removeSuffix(ABSENT)) ?: continue
                 // It had no file, so its file goes. Unless you were there since: then only what was written goes.
-                val yours = sure && records != null && !VisitedLand.of(records, dimension, region.first, region.second).yours.isEmpty
+                val yours = sure && records != null && VisitedLand.hasYourOwn(records, dimension, region.first, region.second)
                 val at = preview.origin?.created
                 if (!yours || at == null || !clearSince(region, at)) files += entry
             }

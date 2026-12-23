@@ -57,8 +57,8 @@ class ServerRecords(val folder: Path) {
     /**
      * The land on your map that neither you nor a download put there: the minute it came. From a friend's map file it is
      * positive where they had been there themselves, which counts like land you were in ([com.skystormer.skysmapexposer.backups.VisitedLand]),
-     * and negative where not. Negative too where Bobby showed your map land from BlueMap, and positive where your map had
-     * land of its own before Bobby showed it the server's.
+     * and negative where not. Negative too where Bobby showed your map land from BlueMap, and [LAND_BEFORE] where your
+     * map had land of its own before Bobby showed it the server's.
      */
     val givenLand = VisitLog(folder, io, "given-land")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
@@ -204,6 +204,9 @@ class ServerRecords(val folder: Path) {
         /** Those of the server you are on, whether or not it has a BlueMap; null in single player without one and outside a world. */
         @Volatile var current: ServerRecords? = null
             internal set
+
+        /** In [givenLand]: there was land on your map already that nothing says whose it is, so it counts as yours. */
+        const val LAND_BEFORE = 1
 
         /** How long leaving or starting again waits for the last saves. */
         private const val SAVE_WAIT_S = 2L
