@@ -423,7 +423,7 @@ internal object JourneyMapEdits {
     fun clearTarget(asked: String?): Pair<ClearRules.Target?, String?> {
         val dimension = asked ?: JourneyMapAdapter.shownDimension() ?: return null to Ui.text("skysmapexposer.common.not_in_world")
         val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        return ClearRules.Target(dimension, MapLayers.SURFACE, folder) { JourneyMapFiles.age(dimension, folder) } to null
+        return ClearRules.Target(dimension, MapLayers.SURFACE, { JourneyMapFiles.regions(dimension, folder) }) { JourneyMapFiles.age(dimension, folder) } to null
     }
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */

@@ -6,7 +6,6 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.brigadier.arguments.IntegerArgumentType
@@ -16,7 +15,6 @@ import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.network.chat.Component
-import java.nio.file.Path
 
 /**
  * What each clear takes off your map, the same on both maps: which regions to look at and which
@@ -63,9 +61,9 @@ object ClearRules {
 
     /**
      * The map a clear works on, as the map gives it ([MapAdapter.clearTarget]): the dimension and
-     * layer it shows, the folder of its region files, and the dates of its chunks ([age]).
+     * layer it shows, its [regions], those not saved to a file yet too, and the dates of its chunks ([age]).
      */
-    class Target(val dimensionId: String, val layer: Int, val folder: Path, val age: () -> MapAge?)
+    class Target(val dimensionId: String, val layer: Int, val regions: () -> List<Pair<Int, Int>>, val age: () -> MapAge?)
 
     private class Plan(val target: Target, val rule: Rule, val regions: List<Pair<Int, Int>>)
 
@@ -76,7 +74,7 @@ object ClearRules {
         val name = Ui.dimensionName(target.dimensionId) ?: target.dimensionId
         val (rule, why) = of(kind, box, target.dimensionId, name, target.age)
         rule ?: return null to why
-        val all = Backups.regionsIn(target.folder)
+        val all = target.regions()
         val regions = all.filter { (x, z) -> rule.mayHold(x, z) }
         Log.info("Clear of {} in the {}: {} of {} regions may hold any", kind.word, name, regions.size, all.size)
         return Plan(target, rule, regions) to null

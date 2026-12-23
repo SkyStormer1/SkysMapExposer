@@ -146,6 +146,13 @@ object Backups {
         emptyList()
     }
 
+    /** [regionsIn] and, of those the map holds in memory ([held]), the ones with no file yet that have anything ([hasAny]). */
+    fun regionsAnd(folder: Path, held: Collection<Pair<Int, Int>>, hasAny: (Pair<Int, Int>) -> Boolean): List<Pair<Int, Int>> {
+        val saved = regionsIn(folder)
+        val known = saved.toHashSet()
+        return saved + held.filter { it !in known && hasAny(it) }
+    }
+
     /**
      * Whether batch folder [batch] has anything to put back: a region's copy, or the note that a
      * region had no file ([ABSENT]), which putting back removes. A download into new ground copies

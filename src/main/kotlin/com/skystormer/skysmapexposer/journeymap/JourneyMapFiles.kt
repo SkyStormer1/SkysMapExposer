@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.RegionAges
@@ -68,6 +69,22 @@ internal object JourneyMapFiles {
 
     /** Whether JourneyMap holds region ([regionX], [regionZ]) of the dimension folder [dimensionFolder] in memory. Client thread. */
     fun held(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean = heldSet(dimensionFolder, regionX, regionZ) != null
+
+    /**
+     * Every region of [dimension]'s day map, whose folder is [folder]: those with a file, and new land JourneyMap holds
+     * but has not saved yet, which has no file for its first minute. Client thread.
+     */
+    fun regions(dimension: String, folder: Path): List<Pair<Int, Int>> {
+        val held = try {
+            RegionImageCache.INSTANCE.regionImageSets.mapNotNull { set -> set.regionCoord?.takeIf { it.dimDir == folder.parent }?.let { it.regionX to it.regionZ } }
+        } catch (e: LinkageError) {
+            Log.warn("This JourneyMap keeps its map differently; land it has not saved yet is not looked for: {}", e.toString())
+            emptyList()
+        }
+        return Backups.regionsAnd(folder, held) { (x, z) ->
+            heldDay(folder.parent, dimension, x, z)?.let(::pixelsOf)?.any { it ushr 24 != 0 } == true
+        }
+    }
 
     private fun heldSet(dimensionFolder: Path, regionX: Int, regionZ: Int) =
         RegionImageCache.INSTANCE.regionImageSets.firstOrNull { set ->
