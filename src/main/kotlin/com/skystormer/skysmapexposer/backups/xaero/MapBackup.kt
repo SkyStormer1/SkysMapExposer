@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import xaero.map.WorldMapSession
 import xaero.map.region.MapRegion
+import xaero.map.file.RegionDetection
 import xaero.map.world.MapDimension
 import java.nio.file.Files
 import java.nio.file.Path
@@ -253,7 +254,7 @@ object MapBackup {
             // Xaero maps what is within your render distance, so only regions that reaches count.
             val reach = (minecraft.options.renderDistance().get() + 1) * 16
             for ((x, z) in restored.regions) {
-                dimension?.let { reread(it, x, z, preview.target.layer) }
+                dimension?.let { reread(it, x, z, preview.target.layer, preview.target.folder.resolve(regionFile(x, z))) }
                 if (here && player != null && reaches(player.blockX, player.blockZ, x, z, reach)) nearYou++
             }
             Ui.text("skysmapexposer.edit.zoom_in_over_them", if (nearYou > 0) Ui.plural("skysmapexposer.edit.them_are_right_around", nearYou) else "")
@@ -294,10 +295,13 @@ object MapBackup {
      * it is on screen. The region stays where Xaero keeps it (taking it out leaves a hole Xaero does
      * not fill until the game restarts); instead its picture is marked as made under other
      * settings, which is Xaero's own cue to reload a region, as after a resource pack change.
+     *
+     * A region looked at while it had no file (a download undone) Xaero has let go of by itself, and
+     * it only looks for files as you join: it is told that this one has its [file] again.
      */
-    private fun reread(dimension: MapDimension, x: Int, z: Int, layer: Int) {
+    private fun reread(dimension: MapDimension, x: Int, z: Int, layer: Int, file: Path) {
         try {
-            val region = dimension.layeredMapRegions.getLeaf(layer, x, z) ?: return
+            val region = dimension.layeredMapRegions.getLeaf(layer, x, z) ?: return found(dimension, x, z, layer, file)
             synchronized(region) {
                 region.setHasHadTerrain()
                 region.cacheHashCode = region.cacheHashCode + 1
@@ -305,6 +309,17 @@ object MapBackup {
         } catch (e: Throwable) {
             Log.error("Could not have Xaero read region ${x}_$z again after putting it back", e)
         }
+    }
+
+    /** Notes [file] with Xaero as it does each file it finds on joining, for a region it holds nothing of. */
+    private fun found(dimension: MapDimension, x: Int, z: Int, layer: Int, file: Path) {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
+        val regions = dimension.layeredMapRegions.getLayer(layer)
+        // Another dimension's files Xaero looks for when you go there.
+        if (dimension !== processor.mapWorld?.currentDimension || !Files.isRegularFile(file) || regions.regionDetectionExists(x, z)) return
+        regions.addRegionDetection(
+            RegionDetection(processor.currentWorldId, processor.currentDimId, processor.currentMWId, x, z, file.toFile(), processor.globalVersion, true),
+        )
     }
 
     /** Starts a new batch: the next write to any region copies it again, into a new folder. */
