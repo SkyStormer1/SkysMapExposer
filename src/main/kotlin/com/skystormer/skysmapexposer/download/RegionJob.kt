@@ -65,15 +65,46 @@ open class RegionJob<T>(
         val title: String, val nothing: String, val clears: Boolean = false,
         /** For the part of an undo that takes land off: it is no change of its own, and says nothing itself. */
         val undo: ClearRules.Undo? = null,
+        /** What it says when it asks something first ([ask]). */
+        val words: Words = Words.CLEAR,
     ) {
         companion object {
-            fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"))
+            fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"), Words.DOWNLOAD)
             /** A terrain file [from] shared. */
-            fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from))
-            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo)
-            private fun writing(title: String, source: String) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source))
+            fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), Words.ADD)
+            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo, words = if (rule.undo == null) Words.CLEAR else Words.PUT_BACK)
+            private fun writing(title: String, source: String, words: Words) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source), words = words)
         }
     }
+
+    /** A job's question in chat: the button to go on and its tip, what is said then, the tip of the one to stop, and what is said then. */
+    enum class Words(private val goKey: String, private val goTipKey: String, private val goingKey: String, private val stopTipKey: String, private val stoppedKey: String) {
+        DOWNLOAD(
+            "skysmapexposer.download.go_button", "skysmapexposer.download.go_tip", "skysmapexposer.download.going_ahead",
+            "skysmapexposer.download.cancel_tip", "skysmapexposer.download.not_downloading",
+        ),
+        ADD(
+            "skysmapexposer.download.add_button", "skysmapexposer.download.add_tip", "skysmapexposer.download.adding_now",
+            "skysmapexposer.download.cancel_tip", "skysmapexposer.download.not_adding",
+        ),
+        CLEAR(
+            "skysmapexposer.edit.clear", "skysmapexposer.edit.takes_off_your_map", "skysmapexposer.download.clearing_now",
+            "skysmapexposer.download.nothing_cleared_tip", "skysmapexposer.download.not_clearing",
+        ),
+        PUT_BACK(
+            "skysmapexposer.backup.restore_button", "skysmapexposer.download.put_back_tip", "skysmapexposer.download.putting_back_now",
+            "skysmapexposer.download.nothing_put_back_tip", "skysmapexposer.download.not_putting_back",
+        );
+
+        val go: String get() = Ui.text(goKey)
+        val goTip: String get() = Ui.text(goTipKey)
+        val going: String get() = Ui.text(goingKey)
+        val stopTip: String get() = Ui.text(stopTipKey)
+        val stopped: String get() = Ui.text(stoppedKey)
+    }
+
+    /** What it says around its question. */
+    val words: Words get() = kind.words
 
     /** "Download from BlueMap", "Adding X's map", "Clearing …". */
     val title: String get() = kind.title
@@ -400,9 +431,9 @@ open class RegionJob<T>(
         goAhead = false
         questionId = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
         message.append("\n")
-            .append(ChatButton.of(Ui.text("skysmapexposer.download.go_button"), "/mapexposer download go $questionId", Ui.text("skysmapexposer.download.go_tip")))
+            .append(ChatButton.of(words.go, "/mapexposer download go $questionId", words.goTip))
             .append("  ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", Ui.text("skysmapexposer.download.cancel_tip")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", words.stopTip))
         Ui.tell(message)
         question = Ui.text("skysmapexposer.download.waiting_for_answer", title)
         asking = this

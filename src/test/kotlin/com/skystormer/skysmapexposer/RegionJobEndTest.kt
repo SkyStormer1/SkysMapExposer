@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -58,6 +59,16 @@ class RegionJobEndTest {
         val history = UndoHistory.fromJson(Files.readString(root.resolve("history.json")))
         assertEquals("second", history.toUndo(".png")?.batch)
         assertEquals("xaero", history.toUndo(".zip")?.batch)
+    }
+
+    @Test
+    fun `each kind of job asks in its own words`() {
+        assertEquals(RegionJob.Words.DOWNLOAD, RegionJob.Kind.download().words)
+        assertEquals(RegionJob.Words.ADD, RegionJob.Kind.adding("Sky").words)
+        fun rule(undo: ClearRules.Undo?) = ClearRules.Rule("the map", { _, _ -> true }, { _, _ -> true }, undo = undo)
+        assertEquals(RegionJob.Words.CLEAR, RegionJob.Kind.clearing(rule(null)).words)
+        assertEquals(RegionJob.Words.PUT_BACK, RegionJob.Kind.clearing(rule(ClearRules.Undo({ _, _ -> }) {})).words)
+        assertEquals(listOf("[Clear]", "Clearing", "Not clearing: your map stays as it is"), RegionJob.Words.CLEAR.let { listOf(it.go, it.going, it.stopped) })
     }
 
     @Test

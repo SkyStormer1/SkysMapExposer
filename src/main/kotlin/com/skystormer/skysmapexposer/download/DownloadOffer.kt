@@ -90,24 +90,24 @@ object DownloadOffer {
                                 .then(ClientCommands.literal("all").executes { start(it, false, SharedTerrain.areaOf(it)) }))))))
         }
         return download.then(ClientCommands.literal("in").then(inDimension))
-            // The answer to a download's question in chat ([RegionJob.checkBeforeWriting]).
+            // The answer to a job's question in chat ([RegionJob.checkBeforeWriting]).
             // Each with the question's number, so an old button in chat answers nothing else.
             .then(ClientCommands.literal("go").then(ClientCommands.argument("question", IntegerArgumentType.integer()).executes {
                 val asking = asked(it)
                 if (asking != null) asking.goAhead = true
-                Ui.reply(it, if (asking != null) Ui.text("skysmapexposer.download.going_ahead") else Ui.text("skysmapexposer.download.nothing_asked"))
+                Ui.reply(it, asking?.words?.going ?: Ui.text("skysmapexposer.download.nothing_asked"))
             }))
             .then(ClientCommands.literal("no").then(ClientCommands.argument("question", IntegerArgumentType.integer()).executes {
                 val asking = asked(it)
                 asking?.decline()
-                Ui.reply(it, if (asking != null) Ui.text("skysmapexposer.download.not_downloading") else Ui.text("skysmapexposer.download.nothing_asked"))
+                Ui.reply(it, asking?.words?.stopped ?: Ui.text("skysmapexposer.download.nothing_asked"))
             }))
             .then(ClientCommands.literal("cancel").executes {
                 Ui.reply(it, if (RegionJob.cancelRunning()) Ui.text("skysmapexposer.common.stopping_after_region") else Ui.text("skysmapexposer.chat.nothing_being_written_into"))
             })
     }
 
-    /** The download waiting for an answer to the question named by the command's `question`; null if none is. */
+    /** The job waiting for an answer to the question named by the command's `question`; null if none is. */
     private fun asked(context: CommandContext<FabricClientCommandSource>): RegionJob<*>? =
         RegionJob.asking?.takeIf { it.questionId == IntegerArgumentType.getInteger(context, "question") }
 
