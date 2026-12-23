@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.download.xaero
 
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.Ui
@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  *    tiles its coarsest level shows anything in.
  * 2. Region by region, nearest to you first: BlueMap's tiles are read into a picture of the region
  *    off the client thread. On the client thread, that region's file is copied aside
- *    ([MapBackup.keep]) — and if the copy fails, the region is not touched — then Xaero loads the
+ *    ([XaeroBackups.keep]) — and if the copy fails, the region is not touched — then Xaero loads the
  *    region, [XaeroWriter] writes the picture a few tile chunks per tick, and Xaero saves it before
  *    the next is written over. Each region is backed up just before it is replaced, rather than
  *    the whole map up front.
@@ -131,7 +131,7 @@ object BlueMapDownload {
         val coloured: Boolean get() = mapId != null
         val guide: BiomeGuide? by lazy { if (Config.guessBiomes) BiomeGuide.forDimension(dimensionId) else null }
         /** Season dates: a chunk mapped before the season began is written over like one never mapped. */
-        val age: MapAge? = MapBackup.age(dimensionId, folder)
+        val age: MapAge? = XaeroBackups.age(dimensionId, folder)
         /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
         val probes = ConcurrentLinkedQueue<Probe>()
         val probing = ArrayList<Probe>()
@@ -161,7 +161,7 @@ object BlueMapDownload {
         val layer = into ?: return note!!
         val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(shown.base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
         // Each download backs up into a folder of its own, so it can be put back in one go.
-        MapBackup.forget()
+        XaeroBackups.forget()
         job = started.also { RegionJob.last = it }
         find(started)
         Log.info(
@@ -195,7 +195,7 @@ object BlueMapDownload {
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             kind = kind, capacity = Int.MAX_VALUE, layer = layer,
         )
-        MapBackup.forget()
+        XaeroBackups.forget()
         job = started.also { RegionJob.last = it }
         started.findOff("SkysMapExposer map copies") {
             started.checkCopies(regions.map { (rx, rz, _) -> rx to rz }, started.folder)?.let { why -> return@findOff started.refuse(why) }
@@ -406,14 +406,14 @@ object BlueMapDownload {
     private fun backUp(job: Job, active: Active): Boolean {
         if (active.backedUp) return true
         val pending = active.pending
-        return when (val kept = MapBackup.keep(job.origin, job.label, pending.regionX, pending.regionZ, job.records, job.sure, job.clears, job::copied)) {
-            MapBackup.Kept.Yes -> true.also { active.backedUp = true }
-            MapBackup.Kept.Noted -> true.also {
+        return when (val kept = XaeroBackups.keep(job.origin, job.label, pending.regionX, pending.regionZ, job.records, job.sure, job.clears, job::copied)) {
+            XaeroBackups.Kept.Yes -> true.also { active.backedUp = true }
+            XaeroBackups.Kept.Noted -> true.also {
                 active.backedUp = true
                 active.noted = true
             }
-            MapBackup.Kept.Wait, is MapBackup.Kept.Without -> false
-            is MapBackup.Kept.No -> false.also {
+            XaeroBackups.Kept.Wait, is XaeroBackups.Kept.Without -> false
+            is XaeroBackups.Kept.No -> false.also {
                 skip(job, pending, SkippedRegions.notBackedUp(kept.why))
                 Log.warn("Download: skipped region {}_{} because it could not be backed up first", pending.regionX, pending.regionZ)
             }

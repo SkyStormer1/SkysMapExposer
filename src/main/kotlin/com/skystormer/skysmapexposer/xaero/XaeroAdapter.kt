@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes
 import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
 import com.skystormer.skysmapexposer.download.xaero.MapClear
@@ -149,14 +149,14 @@ object XaeroAdapter : MapAdapter {
 
     override val regionExtension get() = ".zip"
 
-    override fun backupTarget(): Backups.Target? = MapBackup.shownTarget()
+    override fun backupTarget(): Backups.Target? = XaeroBackups.backupTarget()
 
     /** The surface's region folder of [dimensionId] while the map shows it, a cave layer of it too (the surface folder holds the cave layers' folders). */
     override fun mappedFolder(dimensionId: String): java.nio.file.Path? = XaeroWriter.shown(dimensionId).first?.base
 
-    override fun backUpWholeMap(): String = MapBackup.snapshot()
+    override fun backUpWholeMap(): String = XaeroBackups.backUpWholeMap()
 
-    override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = MapBackup.restore(preview, done)
+    override fun restore(preview: Backups.Preview, done: (Backups.Restored?, String?) -> Unit): String? = XaeroBackups.restore(preview, done)
 
     override fun init() {
         addToMapScreen()
@@ -238,7 +238,7 @@ object XaeroAdapter : MapAdapter {
     // Xaero's config is up by now; this is a one-off nudge to one of its own options.
     override fun join() {
         XaeroWaypointScope.matchToMapDimension()
-        MapBackup.join()
+        XaeroBackups.join()
     }
 
     override fun leave() {
@@ -248,7 +248,7 @@ object XaeroAdapter : MapAdapter {
         TerrainFiles.forget()
         XaeroDimension.forget()
         XaeroMenuLayout.forget()
-        MapBackup.leave()
+        XaeroBackups.leave()
         XaeroBiomes.forget()
         OverlayBiomes.forget()
     }
@@ -259,7 +259,7 @@ object XaeroAdapter : MapAdapter {
         XaeroMenuLayout.tick(client)
         BlueMapDownload.tick()
         XaeroLiveSync.tick()
-        MapBackup.tick()
+        XaeroBackups.tick()
         TerrainFiles.tick()
         XaeroGapFinder.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)

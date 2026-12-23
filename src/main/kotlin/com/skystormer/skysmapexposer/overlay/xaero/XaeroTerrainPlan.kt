@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.overlay.xaero
 
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.biomes.xaero.MapViewport
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.overlay.CoverDates
@@ -498,7 +498,7 @@ object XaeroTerrainPlan {
 
     /** One region for the debug log: what Xaero holds of it, and whether its file opens. */
     private fun describeRegion(folder: Path, rx: Int, rz: Int, region: xaero.map.region.MapRegion?, state: Int?): String {
-        val path = folder.resolve(MapBackup.regionFile(rx, rz))
+        val path = folder.resolve(XaeroBackups.regionFile(rx, rz))
         val file = try {
             java.util.zip.ZipFile(path.toFile()).use { zip ->
                 "file ${java.nio.file.Files.size(path)} bytes, zip entries ${zip.entries().toList().joinToString { "${it.name} (${it.size})" }}"

@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.sharing.xaero
 
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
@@ -130,7 +130,7 @@ object TerrainFormat {
         /** Chunks left out for being from before the season began. */
         var oldChunks = 0
             private set
-        private val age = MapBackup.age(dimensionId, folder)
+        private val age = XaeroBackups.age(dimensionId, folder)
         /** Batches (regions) gone through so far. */
         var batch = 0
             private set
@@ -227,7 +227,7 @@ object TerrainFormat {
                 shown ?: return null to why
                 val layer = shown.layer
                 val folder = shown.folder
-                val mapped = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE) + XaeroWriter.inMemory(shown.processor, layer)
+                val mapped = SharedTerrain.regionFiles(folder, XaeroBackups.REGION_FILE) + XaeroWriter.inMemory(shown.processor, layer)
                 val regions = SharedTerrain.regionsIn(wanted, mapped)
                 if (regions.isEmpty() && wanted == null) return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
                 val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")

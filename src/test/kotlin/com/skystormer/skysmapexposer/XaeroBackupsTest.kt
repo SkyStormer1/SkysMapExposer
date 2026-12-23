@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -13,13 +13,13 @@ import org.junit.jupiter.api.Test
  * also the thing standing between a folder of copies and writing anywhere else on the disk. It is
  * worth being sure about, and it needs no game.
  */
-class MapBackupTest {
+class XaeroBackupsTest {
 
     @Test
     fun `a region is named the way Xaero names it`() {
-        assertEquals("0_0.zip", MapBackup.regionFile(0, 0))
-        assertEquals("2_-1.zip", MapBackup.regionFile(2, -1))
-        assertEquals("-12_-34.zip", MapBackup.regionFile(-12, -34))
+        assertEquals("0_0.zip", XaeroBackups.regionFile(0, 0))
+        assertEquals("2_-1.zip", XaeroBackups.regionFile(2, -1))
+        assertEquals("-12_-34.zip", XaeroBackups.regionFile(-12, -34))
     }
 
     @Test
@@ -44,7 +44,7 @@ class MapBackupTest {
     fun `every region survives the round trip`() {
         for (x in intArrayOf(-4096, -1, 0, 1, 4096)) {
             for (z in intArrayOf(-4096, -1, 0, 1, 4096)) {
-                assertEquals(x to z, Backups.regionOf(MapBackup.regionFile(x, z)), "round trip of ${x}_$z")
+                assertEquals(x to z, Backups.regionOf(XaeroBackups.regionFile(x, z)), "round trip of ${x}_$z")
             }
         }
     }

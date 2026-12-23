@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
-import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,12 +28,12 @@ class JourneyMapUndoTest {
         Files.setLastModifiedTime(copy.resolve("0,0.png"), FileTime.fromMillis(5_000_000))
         JourneyMapFiles.write(before.resolve("0,0.png"), picture(0 to yours, 1 to download))
         Backups.putBackFile(copy, map, "0,0.png")
-        assertTrue(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertTrue(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
 
         JourneyMapFiles.write(map.resolve("0,0.png"), picture(0 to yours, 1 to download))
-        assertFalse(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertFalse(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
         assertArrayEquals(picture(0 to yours), JourneyMapFiles.read(map.resolve("0,0.png")))
-        assertTrue(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertTrue(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
     }
 
     @Test
@@ -42,7 +42,7 @@ class JourneyMapUndoTest {
         JourneyMapFiles.write(copy.resolve("0,0.png"), picture(0 to yours))
         JourneyMapFiles.write(before.resolve("0,0.png"), picture(0 to yours, 1 to download, 2 to download))
         JourneyMapFiles.write(map.resolve("0,0.png"), picture(0 to yours, 1 to download, 2 to explored, 3 to explored))
-        assertFalse(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertFalse(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
         assertArrayEquals(picture(0 to yours, 2 to explored, 3 to explored), JourneyMapFiles.read(map.resolve("0,0.png")))
     }
 
@@ -52,7 +52,7 @@ class JourneyMapUndoTest {
         Files.writeString(copy.resolve("0,0.png" + Backups.ABSENT), "")
         JourneyMapFiles.write(before.resolve("0,0.png"), picture(1 to download))
         JourneyMapFiles.write(map.resolve("0,0.png"), picture(1 to download))
-        assertFalse(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png" + Backups.ABSENT))
+        assertFalse(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png" + Backups.ABSENT))
         assertFalse(Files.exists(map.resolve("0,0.png")))
     }
 

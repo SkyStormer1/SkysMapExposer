@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.download.xaero
 
 import com.skystormer.skysmapexposer.backups.Backups
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
@@ -138,7 +138,7 @@ object XaeroWriter {
                 if (hasFullSource(region)) return region
             }
             if (region.canRequestReload_unsynced()) {
-                if (Files.exists(folder.resolve(MapBackup.regionFile(x, z)))) region.setHasHadTerrain()
+                if (Files.exists(folder.resolve(XaeroBackups.regionFile(x, z)))) region.setHasHadTerrain()
                 // Marked as being written, a region loads its full data rather than just the
                 // picture Xaero cached of it.
                 if (!region.isBeingWritten) markedByUs.add(region)
@@ -340,7 +340,7 @@ object XaeroWriter {
      * its file is looked at besides ([Backups.wasSaved]). Client thread.
      */
     class Save(val region: MapRegion, folder: Path) {
-        private val file = folder.resolve(MapBackup.regionFile(region.regionX, region.regionZ))
+        private val file = folder.resolve(XaeroBackups.regionFile(region.regionX, region.regionZ))
         private val before = Backups.dateOf(file)
         private val hadLand = holdsLand(region)
         val asked = System.currentTimeMillis()

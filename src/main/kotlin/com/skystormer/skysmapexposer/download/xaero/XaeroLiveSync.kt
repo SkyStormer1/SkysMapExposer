@@ -5,7 +5,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.LiveCopies
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -200,7 +200,7 @@ internal object XaeroLiveSync {
                 if (tileChunks.isEmpty()) return
                 val folder = XaeroWriter.layerFolder(base, MapLayers.SURFACE)
                 next.map = folder
-                active = Active(next, folder, tileChunks, MapBackup.age(next.dimension, folder))
+                active = Active(next, folder, tileChunks, XaeroBackups.age(next.dimension, folder))
             }
         }
 
@@ -227,18 +227,18 @@ internal object XaeroLiveSync {
         // Your map of this region is copied before anything is written over it.
         if (current.toWrite && !current.backedUp) {
             val origin = Backups.Origin(current.patch.dimension, MapLayers.SURFACE, current.folder, Backups.server())
-            val kept = MapBackup.keepLive(
+            val kept = XaeroBackups.keepLive(
                 origin, current.patch.regionX, current.patch.regionZ, LiveCopies.of(owner), current.patch.records,
                 Backups.isSure(current.patch.dimension, MapLayers.SURFACE), current.patch.touched(withEmpty = current.age != null), current.land,
             )
             when (kept) {
-                MapBackup.Kept.Yes, MapBackup.Kept.Noted -> current.backedUp = true
-                is MapBackup.Kept.Without -> {
+                XaeroBackups.Kept.Yes, XaeroBackups.Kept.Noted -> current.backedUp = true
+                is XaeroBackups.Kept.Without -> {
                     current.patch.leaveOut(kept.chunks)
                     current.backedUp = true
                 }
-                MapBackup.Kept.Wait -> return
-                is MapBackup.Kept.No -> {
+                XaeroBackups.Kept.Wait -> return
+                is XaeroBackups.Kept.No -> {
                     Log.warn("Worldmap live sync: left region {}_{} as it was, since it could not be copied first: {}", current.patch.regionX, current.patch.regionZ, kept.why)
                     stop(putBack = true, failed = true)
                     return
