@@ -35,11 +35,13 @@ object ServerGround {
         val synced = records.worldMapSyncIndex
         val visited = visited(x, z)
         val season = Session.current?.takeIf { it.records === records }?.let { CoverDates.coverBefore(it, dimension) } ?: 0
+        val guessed = records.guessedBiomes.lastSeen(dimension, x, z)
         return Known(
-            blueMaps = records.downloadedGround.lastSeen(dimension, x, z) != 0 || synced.get(dimension, x, z) > 0,
+            blueMaps = records.downloadedGround.lastSeen(dimension, x, z) != 0 || synced.get(dimension, x, z) > 0 ||
+                (visited == 0 && guessed != 0 && MapSkip.drewBlueMaps(dimension, x, z)),
             visited = if (visited < season) 0 else visited,
             atTheEdge = visited != 0 && (-1..1).any { dz -> (-1..1).any { dx -> visited(x + dx, z + dz) == 0 } },
-            guessed = records.guessedBiomes.lastSeen(dimension, x, z),
+            guessed = guessed,
             mapped = synced.isExternal(dimension, x, z),
             served = abs(records.mapServed.lastSeen(dimension, x, z).toLong()),
         )
@@ -85,6 +87,18 @@ object ServerGround {
         records.worldMapSyncIndex.remove(dimension, x, z)
         // From this same minute, but it was there first ([isGuess]).
         if (records.guessedBiomes.lastSeen(dimension, x, z) >= now) records.guessedBiomes.note(dimension, x, z, now - 1)
+    }
+
+    /**
+     * The map was offered a chunk of the server's that Bobby shows, and draws it by itself, or not. Without a note its land
+     * would count as nobody's from then on. So it counts as the server's, but as old as can be, and with biomes that are
+     * not sure: the server is still asked for it, and what comes is written over it.
+     */
+    fun noteOffered(records: ServerRecords, dimension: String, x: Int, z: Int, now: Int = Clock.nowMinutes()) {
+        if (known(records, dimension, x, z).let { it.blueMaps || it.served != 0L }) return
+        records.mapServed.note(dimension, x, z, -1)
+        records.mapServedAt.note(dimension, x, z, now)
+        records.worldMapSyncIndex.remove(dimension, x, z)
     }
 
     /** Something else is there now. */

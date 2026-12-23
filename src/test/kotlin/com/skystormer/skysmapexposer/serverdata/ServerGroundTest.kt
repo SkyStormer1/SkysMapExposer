@@ -105,6 +105,21 @@ class ServerGroundTest {
         assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE, plan(isServers = false))
     }
 
+    @Test
+    fun `land the map drew itself from what Bobby shows counts as the servers, until the server sends it`(@TempDir folder: Path) = withRecords(folder) { records ->
+        records.worldMapSyncIndex.markExternal(dim, 1, 1)
+        ServerGround.noteOffered(records, dim, 1, 1)
+        assertEquals(Held(Origin.SERVER, 1), ServerGround.held(records, dim, 1, 1), "as old as can be, so it is sent")
+        assertTrue(ServerGround.mayReplace(records, dim, 1, 1, 5000))
+        assertTrue(records.mapServed.lastSeen(dim, 1, 1) < 0, "its biomes are not sure yet")
+        ServerGround.note(records, dim, 1, 1, 5000, biomesKnown = true)
+        ServerGround.noteOffered(records, dim, 1, 1)
+        assertEquals(5000, records.mapServed.lastSeen(dim, 1, 1), "nothing better is lost")
+        records.downloadedGround.record(dim, 2, 2, 10)
+        ServerGround.noteOffered(records, dim, 2, 2)
+        assertFalse(ServerGround.isServers(records, dim, 2, 2), "BlueMap's is replaced anyway")
+    }
+
     // --- Guessed biomes ---
 
     @Test

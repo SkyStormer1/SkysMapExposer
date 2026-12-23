@@ -187,6 +187,7 @@ object ServerData {
         noMaps = false
         heardServer = false
         forMap = false
+        MapSkip.left()
         address = null
         greeted = false
         greetAgain = false
