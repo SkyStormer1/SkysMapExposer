@@ -200,6 +200,14 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
         }
     }
 
+    /** Every tile kept is let go of, those from the map on screen too. */
+    fun letGo() {
+        synchronized(tileCache) { tileCache.clear() }
+        synchronized(hiresCache) { hiresCache.clear() }
+        job.shared.freeMemory()
+        lowresSource.clear()
+    }
+
     private companion object {
         const val SURFACE_HTTP_GAP_MS = 350L
         const val HIRES_HTTP_GAP_MS = 120L

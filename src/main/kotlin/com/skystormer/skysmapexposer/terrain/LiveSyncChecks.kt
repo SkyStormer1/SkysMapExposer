@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
+import net.minecraft.world.level.ChunkPos
+import com.skystormer.skysmapexposer.terrain.LiveSyncHires.syncHiresTile
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.ChangedCell
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedHires
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
@@ -36,6 +38,21 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
     private val rebuilder = tools.rebuilder
     private val emptySection = tools.emptySection
     private val minSectionY = tools.minSectionY
+
+    /** [syncSurfaceTile] for flat tile ([tx], [tz]). */
+    fun syncSurface(tx: Int, tz: Int, forceNetwork: Boolean, checkContentHash: Boolean, changedAfter: (ChunkPos) -> Long = { 0L }): Looked = syncSurfaceTile(
+        job, tx, tz, tileSize, forceNetwork, checkContentHash,
+        minSectionY, surfaceBuilder, tiles.lowresSource, emptySection, guide, worldMapGuesses, tiles::fetchSurfaceTile, changedAfter,
+    )
+
+    /** [syncHiresTile] for 3D tile ([hx], [hz]); nothing to do where there is no 3D ground to make. */
+    fun syncHires(
+        hx: Int, hz: Int, forceNetwork: Boolean, checkContentHash: Boolean,
+        fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires> = tiles::fetchHiresTile, beforeFetch: () -> Unit = {}, changedAfter: (ChunkPos) -> Long = { 0L },
+    ): Looked {
+        if (hiresLayout == null || hiresTextures == null || rebuilder == null || emptySection == null) return Looked(true)
+        return syncHiresTile(job, hiresLayout, hiresTextures, hx, hz, forceNetwork, checkContentHash, minSectionY, rebuilder, emptySection, fetchTile, beforeFetch, changedAfter)
+    }
 
     // Tried once each between checks, so a flat tile that cannot be read never holds up the 3D ones.
     val flatTried = HashSet<Pair<Int, Int>>()
@@ -162,10 +179,7 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
             } else if (blueMaps) flatLeft += tx to tz
         }
         if (fromFlat.isEmpty()) return
-        val looked = syncSurfaceTile(
-            job, tx, tz, tileSize, forceNetwork = false, checkContentHash = true,
-            minSectionY, surfaceBuilder, tiles.lowresSource, emptySection, guide, worldMapGuesses, tiles::fetchSurfaceTile,
-        ) { changedAfterOver(it, tx, tz, tileSize, fromFlat) }
+        val looked = syncSurface(tx, tz, forceNetwork = false, checkContentHash = true) { changedAfterOver(it, tx, tz, tileSize, fromFlat) }
         if (looked.againAt > 0L) flatHeld[tx to tz] = looked.againAt
         if (looked.failed) flatChecked.changed(tx to tz)
         if (!looked.done || job.stopped) return
