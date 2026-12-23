@@ -23,6 +23,7 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.UnreadableRegion
@@ -32,6 +33,7 @@ import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
+import com.skystormer.skysmapexposer.terrain.NaturalLook
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
@@ -56,7 +58,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * isn't over until it has, as Xaero's waits for its regions to load and save, so a second edit can
  * never start under it.
  *
- * Only the day map: the night, topo and cave maps are JourneyMap's own to make as you explore.
+ * Only the day map: its night, topo and biome maps of what was added are drawn, and wiped again,
+ * from its chunk cache ([JourneyMapOtherMaps]); its cave maps are its own to make as you explore.
  */
 internal object JourneyMapEdits {
 
@@ -71,7 +74,7 @@ internal object JourneyMapEdits {
         val regionZ: Int,
         val cache: ((IntArray) -> Unit)? = null,
         val prepare: (() -> Unit)? = null,
-        /** Told on the game thread once the region is as [apply] made it. */
+        /** Told once the region is as [apply] made it: on the game thread, or, if you left meanwhile, the writer's ([forget]). */
         val wrote: (() -> Unit)? = null,
         val apply: (IntArray, Path) -> ChunkCount,
     )
@@ -91,10 +94,19 @@ internal object JourneyMapEdits {
         RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
         /** Its batch of copies, named by its [label] as its [Undo] is. */
         lateinit var backups: Path
+        /** The session it began in, a friend's map or a clear too, whose records its edits note things in. */
+        var records: Session? = null
         /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
         var crashed = false
-        /** Downloaded and shared columns into JourneyMap's chunk cache, for saving terrain files; none for a clear. */
+        /** Downloaded and shared columns into JourneyMap's chunk cache, or, for a clear, back out of it. */
         var cache: JourneyMapCacheWrites.Batch? = null
+        /** Everything is written but what [cache] still has: the job is not over, nor can it be undone, until that is ([finish]). */
+        var closing = false
+        /** Set once [cache] is done, off the game thread. */
+        @Volatile var cacheOver = false
+        /** What [cache] had left when last looked at, and since when ([closed]). */
+        var cacheLeft = 0
+        var cacheSince = 0L
         /** Edits for regions JourneyMap held when their turn came, by region, and since when. */
         val waiting = LinkedHashMap<Pair<Int, Int>, Pair<Edit, Long>>()
         var retriedAt = 0L
@@ -141,7 +153,9 @@ internal object JourneyMapEdits {
         // the client thread, as the day folder is.
         val cacheFolder = if (job.cache != null) JourneyMapFiles.chunkCacheFolder(dimension) else null
         val quality = Config.downloadQuality
-        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality) }
+        val look = Config.detailedLook
+        val lights = JourneyMapLights.folder(session.folder, dimension)
+        job.findOff("SkysMapExposer JourneyMap download") { findDownload(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, look, lights) }
         Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
             blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.download.downloading_with_note", "")
@@ -155,14 +169,16 @@ internal object JourneyMapEdits {
      */
     private fun findDownload(
         job: Job, mapId: String, blocks: BlockArea?, unexploredOnly: Boolean, biomes: Path?, registries: net.minecraft.core.RegistryAccess, age: MapAge?,
-        cacheFolder: Path?, quality: Config.DownloadQuality,
+        cacheFolder: Path?, quality: Config.DownloadQuality, look: Config.DetailedLook, lights: Path,
     ) {
         val session = Session.current
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
         job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
-        val detailed = job.detailed(blueMap, mapId, quality)
+        val detailed = job.detailed(blueMap, mapId, quality)?.also { it.natural = look == Config.DetailedLook.NATURAL }
+        // In the Explored look JourneyMap paints the day map from the blocks itself.
+        val painter = if (look == Config.DetailedLook.EXPLORED) JourneyMapPainter.of(job.dimensionId) else null
         // The biomes, guessed by the same guide as for Xaero's map, and kept for JourneyMap ([JourneyMapImportedBiomes]).
         val guide = if (Config.guessBiomes && biomes != null) BiomeGuide.forDimension(job.dimensionId) else null
         // The block for each colour, as JourneyMap would draw it, by the same guesser as for Xaero's map.
@@ -176,22 +192,25 @@ internal object JourneyMapEdits {
             val old = oldChunks(job, age, rx, rz)
             gaps(job.folder, rx, rz, blocks, old).also { if (old != null && !it.isEmpty) olds[rx to rz] = old }
         }
-        job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed) { region, detail ->
+        job.forEachBlueMapRegion(found, blocks, guide, gapsOf, detailed, keepAround = painter != null) { region, detail ->
             val rx = region.regionX
             val rz = region.regionZ
+            val columns = if (job.cache == null && painter == null) null else try {
+                downloadColumns(region, detail, guesser)
+            } catch (e: Exception) {
+                Log.warn("Could not work out the blocks of region {}, {} for JourneyMap: {}", rx, rz, e.toString())
+                null
+            }
+            val painted = if (columns == null) null else painter?.paint(columns) { cx, cz -> region.around?.let { flatChunk(it, cx, cz, guesser, columns) } }?.also { landOnly(it, columns) }
             val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { i ->
-                detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
+                // Nothing painted: water, or a block JourneyMap has no colour for (black).
+                painted?.get(i)?.takeIf { isPainted(it) && region.colour[i] != 0 }
+                    ?: detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
             }
             val guess = region.guess
             if (guess != null && biomes != null) {
                 runCatching { JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz -> picture[pz * JourneyMapFiles.REGION + px] ushr 24 != 0 } }
                     .onFailure { Log.warn("Could not keep the biomes of region {}, {}: {}", rx, rz, it.toString()) }
-            }
-            val columns = if (job.cache == null) null else try {
-                downloadColumns(region, detail, guesser)
-            } catch (e: Exception) {
-                Log.warn("Could not work out the blocks of region {}, {} for JourneyMap's chunk cache: {}", rx, rz, e.toString())
-                null
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
@@ -200,13 +219,25 @@ internal object JourneyMapEdits {
             fun wholeAt(chunk: Int) {
                 if (region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) == 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
             }
-            val noteWhole: () -> Unit = { session?.let { DownloadedGround.note(it, job.dimensionId, whole) } }
+            // The chunks written, whose lamps the night map draws in the Natural look ([JourneyMapLights]).
+            val lit = HashMap<Int, Boolean>()
+            val light = if (detail?.natural == null) null
+            else ByteArray(picture.size) { i -> if (detail.hasColumn(i)) detail.columns.light[i] else region.light[i] }
+            val noteWhole: () -> Unit = {
+                session?.let { DownloadedGround.note(it, job.dimensionId, whole) }
+                JourneyMapLights.note(lights, rx, rz, lit, light, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(job.dimensionId, x, z) }
+            }
             queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
                 whole.clear()
-                if (!unexploredOnly) for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
+                lit.clear()
+                if (!unexploredOnly) {
+                    for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
+                    chunksOf(picture).forEach { lit[it] = false }
+                }
                 // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
                 val guessed = ArrayList<Pair<Int, Int>>()
                 merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh ->
+                    lit[chunk] = true
                     if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh && unexploredOnly) wholeAt(chunk)
                 }
@@ -214,6 +245,46 @@ internal object JourneyMapEdits {
             })
         }
     }
+
+    /** The chunks of [patch] as JourneyMap paints them, for live sync; null where it cannot. Off the client thread. */
+    fun paintLive(patch: WorldMapLivePatch, registries: net.minecraft.core.RegistryAccess): IntArray? {
+        val painter = JourneyMapPainter.of(patch.dimension) ?: return null
+        val guesser = BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour)
+        val columns = downloadColumns(patch.picture, null, guesser)
+        // The picture has a strip of the chunks beside them too. JourneyMap takes the rest of such a chunk
+        // for a hole, and draws a line along it: they come from the ground around, with only the holes
+        // BlueMap has, or not at all ([WorldMapLivePatch.ground]).
+        for (i in columns.chunks.indices) if (!patch.replace.get(i) && !patch.fillEmpty.get(i)) columns.chunks[i] = null
+        val around = NaturalLook.Around(patch.regionX, patch.regionZ).also { patch.ground.values.forEach(it::fill) }
+        return painter.paint(columns) { cx, cz ->
+            if (besideAny(columns, cx, cz)) flatChunk(around, cx, cz, guesser, columns, patch.picture.guess) else null
+        }?.also { landOnly(it, columns) }
+    }
+
+    /** Whether chunk ([chunkX], [chunkZ]) of the world touches one that [region] has. */
+    internal fun besideAny(region: SharedTerrain.Region, chunkX: Int, chunkZ: Int): Boolean {
+        val x = chunkX - region.regionX * CHUNKS
+        val z = chunkZ - region.regionZ * CHUNKS
+        for (nz in maxOf(0, z - 1)..minOf(CHUNKS - 1, z + 1)) for (nx in maxOf(0, x - 1)..minOf(CHUNKS - 1, x + 1)) {
+            if (region.chunks[nz * CHUNKS + nx] != null) return true
+        }
+        return false
+    }
+
+    /** Takes the water out of a [painted] region: JourneyMap draws it one flat blue, where BlueMap's flat tiles and 3D ones show depth. */
+    internal fun landOnly(painted: IntArray, columns: SharedTerrain.Region) {
+        for (i in painted.indices) if (isWater(columns, i)) painted[i] = 0
+    }
+
+    /** Whether pixel [i] of the region of [columns] is water, seen from above. */
+    private fun isWater(columns: SharedTerrain.Region, i: Int): Boolean {
+        val px = i % JourneyMapFiles.REGION
+        val pz = i / JourneyMapFiles.REGION
+        return columns.chunks[(pz shr 4) * CHUNKS + (px shr 4)]?.overlays?.get((px and 15) * 16 + (pz and 15)) != null
+    }
+
+    /** Whether JourneyMap painted [colour]: not see-through, nor black, a block it has no colour for. */
+    fun isPainted(colour: Int): Boolean = colour ushr 24 == 255 && colour and 0xFFFFFF != 0
 
     /**
      * The chunks of region ([rx], [rz]) a fill of only unexplored chunks writes into (index `z * 32 + x`):
@@ -258,33 +329,125 @@ internal object JourneyMapEdits {
     /**
      * BlueMap's [picture] of a region as columns for JourneyMap's chunk cache: each block BlueMap has
      * as the block [guesser] takes its colour for, at its height, over water as deep as it looks,
-     * with the guessed biome, as a download writes Xaero's map.
+     * with the guessed biome, as a download writes Xaero's map; only of [chunks] (`z * 32 + x`) if given.
      */
-    private fun downloadColumns(
-        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, guesser: BlockGuesser,
+    fun downloadColumns(
+        picture: BlueMapPicture.RegionPicture, detail: DetailedBlueMap.Region?, guesser: BlockGuesser, chunks: java.util.BitSet? = null,
     ): SharedTerrain.Region {
         val region = SharedTerrain.Region(picture.regionX, picture.regionZ)
         val pixel = BlockGuesser.Pixel()
-        val water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()
+        val votes = arrayOfNulls<BiomeVotes>(CHUNKS * CHUNKS)
         for (pz in 0 until BlueMapPicture.REGION) for (px in 0 until BlueMapPicture.REGION) {
             if (picture.colour[pz * BlueMapPicture.REGION + px] == 0) continue
+            val index = (pz shr 4) * 32 + (px shr 4)
+            if (chunks != null && !chunks.get(index)) continue
             // The guessed biome: JourneyMap's day pictures keep none of their own.
             guesser.decide(picture, detail, px, pz, null, pixel)
-            val index = (pz shr 4) * 32 + (px shr 4)
+            // JourneyMap looks through a carpet, a lantern or glass to what is under it: the block BlueMap's flat colour looks like.
+            support(pixel, picture.colour[pz * BlueMapPicture.REGION + px], guesser)
             val chunk = region.chunks[index] ?: SharedTerrain.SharedChunk().also { region.chunks[index] = it }
             val c = (px and 15) * 16 + (pz and 15)
-            chunk.state[c] = pixel.state
-            chunk.biome[c] = pixel.biome
-            chunk.light[c] = pixel.light
-            chunk.top[c] = pixel.height.toShort()
-            chunk.height[c] = pixel.ground.toShort()
-            if (pixel.water) {
-                chunk.overlays[c] = listOf(SharedTerrain.SharedOverlay(water, pixel.light, false, pixel.waterOpacity))
-            } else {
-                chunk.glowing[c] = pixel.glowing
+            put(chunk, c, pixel)
+            if (detail != null) (votes[index] ?: BiomeVotes().also { votes[index] = it }).add(c, pixel)
+        }
+        for (index in votes.indices) votes[index]?.settle(region.chunks[index]!!)
+        return region
+    }
+
+    /**
+     * A chunk's biome guesses against the tints of its 3D model: a block with no tint of its own
+     * (planks, stone) keeps the guess, so where the tinted ones around it proved that guess wrong it
+     * takes theirs. JourneyMap mixes neighbouring biomes' colours, and would show the wrong one.
+     */
+    internal class BiomeVotes {
+        /** A guess, or none, over land or water: an ocean must not settle the land beside it. */
+        private data class Guess(val biome: net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>?, val water: Boolean)
+
+        private val guesses = arrayOfNulls<Guess>(256)
+        private val found = HashMap<Guess, HashMap<net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>, Int>>()
+
+        fun add(column: Int, pixel: BlockGuesser.Pixel) {
+            val guess = Guess(pixel.guess, pixel.water)
+            if (pixel.tinted) found.getOrPut(guess) { HashMap() }.merge(pixel.biome, 1, Int::plus) else guesses[column] = guess
+        }
+
+        fun settle(chunk: SharedTerrain.SharedChunk) {
+            for (c in guesses.indices) {
+                val guess = guesses[c] ?: continue
+                found[guess]?.maxByOrNull { it.value }?.let { chunk.biome[c] = it.key }
             }
         }
-        return region
+    }
+
+    /** Gives a block that can be seen through ([pixel]) one under it, of BlueMap's [colour] there. */
+    private fun support(pixel: BlockGuesser.Pixel, colour: Int, guesser: BlockGuesser) {
+        if (pixel.bed == null && !pixel.state.isSolidRender) pixel.bed =
+            // Under water that colour is the water's.
+            if (pixel.water) net.minecraft.world.level.block.Blocks.GRAVEL.defaultBlockState()
+            else guesser.pick(colour, pixel.biome)
+    }
+
+    /**
+     * Chunk ([chunkX], [chunkZ]) by BlueMap's flat ground [around] a region alone, for the slopes at the
+     * edge of [region]; its biomes are [guess]'s inside the region, else the nearest ones there, which
+     * JourneyMap blends across the edge. Null where there is none.
+     */
+    internal fun flatChunk(
+        around: NaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region,
+        guess: com.skystormer.skysmapexposer.biomes.BiomeGuide.Guess? = null,
+    ): SharedTerrain.SharedChunk? {
+        val inside = Math.floorDiv(chunkX, CHUNKS) == region.regionX && Math.floorDiv(chunkZ, CHUNKS) == region.regionZ
+        val chunk = SharedTerrain.SharedChunk()
+        val pixel = BlockGuesser.Pixel()
+        var any = false
+        for (x in 0 until 16) for (z in 0 until 16) {
+            val colour = around.colourAt(chunkX * 16 + x, chunkZ * 16 + z)
+            if (colour == 0) continue
+            any = true
+            val height = around.heightAt(chunkX * 16 + x, chunkZ * 16 + z)
+            val biome = if (inside) guess?.at(x + (chunkX and 31) * 16, z + (chunkZ and 31) * 16)?.let(guesser::biomeKey) else null
+            guesser.decide(colour, height, biome, pixel)
+            pixel.height = height
+            pixel.light = 0
+            pixel.bed = null
+            pixel.bedBelow = 1
+            support(pixel, colour, guesser)
+            put(chunk, x * 16 + z, pixel)
+            if (biome == null) nearestBiome(region, chunkX * 16 + x, chunkZ * 16 + z)?.let { chunk.biome[x * 16 + z] = it }
+        }
+        return chunk.takeIf { any }
+    }
+
+    /** The biome of [region]'s column nearest to block ([x], [z]) of the world, or null where it has none there. */
+    internal fun nearestBiome(region: SharedTerrain.Region, x: Int, z: Int): net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>? {
+        val px = (x - region.regionX * JourneyMapFiles.REGION).coerceIn(0, JourneyMapFiles.REGION - 1)
+        val pz = (z - region.regionZ * JourneyMapFiles.REGION).coerceIn(0, JourneyMapFiles.REGION - 1)
+        region.chunks[(pz shr 4) * CHUNKS + (px shr 4)]?.let { return it.biome[(px and 15) * 16 + (pz and 15)] }
+        // Outside a partial area: the edge of a chunk next to it.
+        for ((dx, dz) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1, -1 to -1, 1 to -1, -1 to 1, 1 to 1)) {
+            val cx = (px shr 4) + dx
+            val cz = (pz shr 4) + dz
+            if (cx !in 0 until CHUNKS || cz !in 0 until CHUNKS) continue
+            val chunk = region.chunks[cz * CHUNKS + cx] ?: continue
+            return chunk.biome[px.coerceIn(cx * 16, cx * 16 + 15).and(15) * 16 + pz.coerceIn(cz * 16, cz * 16 + 15).and(15)]
+        }
+        return null
+    }
+
+    /** Column [c] of [chunk] as [pixel] has it. */
+    private fun put(chunk: SharedTerrain.SharedChunk, c: Int, pixel: BlockGuesser.Pixel) {
+        chunk.state[c] = pixel.state
+        chunk.bed[c] = pixel.bed
+        chunk.bedBelow[c] = pixel.bedBelow.toShort()
+        chunk.biome[c] = pixel.biome
+        chunk.light[c] = pixel.light
+        chunk.top[c] = pixel.height.toShort()
+        chunk.height[c] = pixel.ground.toShort()
+        if (pixel.water) {
+            chunk.overlays[c] = listOf(SharedTerrain.SharedOverlay(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(), pixel.light, false, pixel.waterOpacity))
+        } else {
+            chunk.glowing[c] = pixel.glowing
+        }
     }
 
     /**
@@ -322,12 +485,14 @@ internal object JourneyMapEdits {
         job ?: return cannot!!
         val biomes = JourneyMapImportedBiomes.folder(file.dimensionId)
         val age = if (unexploredOnly) JourneyMapFiles.dayFolder(file.dimensionId)?.let { JourneyMapFiles.age(file.dimensionId, it) } else null
-        job.findOff("SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age) }
+        // Where the night map looks for lamps, with a BlueMap here or not.
+        val server = serverFolder()
+        job.findOff("SkysMapExposer JourneyMap shared map") { findShared(job, file, unexploredOnly, biomes, age, server) }
         Log.info("Adding {} ({} regions of the {}) to JourneyMap's map{}", file.path.fileName, file.entries.size, file.dimensionId, if (unexploredOnly) " (unexplored only)" else "")
         return Ui.text("skysmapexposer.download.adding_players_map", file.from)
     }
 
-    private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?) {
+    private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?, server: Path?) {
         val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
         job.total = entries.size
@@ -351,13 +516,29 @@ internal object JourneyMapEdits {
                 continue
             }
             val old = oldChunks(job, age, rx, rz)
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture)) { pixels, _ ->
-                    // The chunks written: their biomes are the file's real ones now, not a download's guesses.
+            // A friend's map is not in the Natural look: the lamps of a download there go ([JourneyMapLights]).
+            val unlit = HashMap<Int, Boolean>()
+            val dropLights: () -> Unit = {
+                server?.let {
+                    JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
+                }
+            }
+            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = dropLights) { pixels, _ ->
+                    unlit.clear()
+                    if (!unexploredOnly) chunksOf(picture).forEach { unlit[it] = false }
+                    // The chunks written, and those your map had nothing of (or only from before the
+                    // season), whose biomes are now the file's, unconfirmed until you load them.
                     val written = ArrayList<Pair<Int, Int>>()
-                    merge(pixels, picture, unexploredOnly, old) { chunk, _ -> written += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS }
+                    val unconfirmed = ArrayList<Pair<Int, Int>>()
+                    merge(pixels, picture, unexploredOnly, old) { chunk, fresh ->
+                        unlit[chunk] = true
+                        val at = rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
+                        written += at
+                        if (fresh) unconfirmed += at
+                    }
                         .also {
                             session?.let {
-                                DownloadedGuesses.clear(it, file.dimensionId, written)
+                                DownloadedGuesses.note(it, file.dimensionId, unconfirmed)
                                 DownloadedGround.clear(it, file.dimensionId, written)
                             }
                         }
@@ -412,6 +593,9 @@ internal object JourneyMapEdits {
         return ChunkCount(new = changed.cardinality() - updated.cardinality(), updated = updated.cardinality())
     }
 
+    /** The chunks [picture] has anything in. */
+    private fun chunksOf(picture: IntArray): Set<Int> = HashSet<Int>().also { for (i in picture.indices) if (picture[i] ushr 24 != 0) it += chunkOf(i) }
+
     /** The chunk (index `z * 32 + x`) of pixel [i] of a region's picture. */
     private fun chunkOf(i: Int) = (i / JourneyMapFiles.REGION shr 4) * CHUNKS + (i % JourneyMapFiles.REGION shr 4)
 
@@ -426,7 +610,7 @@ internal object JourneyMapEdits {
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
     fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? {
-        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId)
+        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId, keepInCache = true)
         job ?: return cannot
         job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return null
@@ -445,7 +629,9 @@ internal object JourneyMapEdits {
                     if (rule.clears(rx * CHUNKS + chunkX, rz * CHUNKS + chunkZ)) clears.set(chunkZ * CHUNKS + chunkX)
                 }
             }
-            val handed = queue(job, Edit(rx, rz, prepare = prepare) { pixels, _ ->
+            // What downloads and shared files filled in of them on JourneyMap's other maps goes too ([JourneyMapOtherMaps]).
+            val takeOut: ((IntArray) -> Unit)? = job.cache?.let { cache -> { _ -> cache.clear(rx, rz, clears) } }
+            val handed = queue(job, Edit(rx, rz, takeOut, prepare = prepare) { pixels, _ ->
                 var cleared = 0
                 for (chunkZ in 0 until CHUNKS) for (chunkX in 0 until CHUNKS) {
                     if (!clears.get(chunkZ * CHUNKS + chunkX)) continue
@@ -477,6 +663,7 @@ internal object JourneyMapEdits {
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
         val started = Job(kind, session, dimension, folder)
+        started.records = Session.current
         started.backups = try {
             Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server()))
         } catch (e: java.io.IOException) {
@@ -485,7 +672,9 @@ internal object JourneyMapEdits {
             Log.warn("{}: could not make the folder for its copies: {}", started.title, e.toString())
             return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
         } ?: return null to Ui.text("skysmapexposer.common.no_copies_folder")
-        if (keepInCache && JourneyMapCacheWrites.working) started.cache = JourneyMapCacheWrites.Batch(dimension, JourneyMapCacheWrites.ledgerIn(started.backups))
+        if (keepInCache && JourneyMapCacheWrites.working) {
+            started.cache = JourneyMapCacheWrites.placeOf(dimension)?.let { JourneyMapCacheWrites.Batch(it, started.backups) }
+        }
         job = started.also { RegionJob.last = it }
         return started to null
     }
@@ -502,11 +691,22 @@ internal object JourneyMapEdits {
         val running = job ?: return
         running.cancel()
         job = null
-        // Writes already handed over finish; what they changed shows when you come back.
-        running.writer.shutdown()
+        // Writes already handed over finish; what they changed shows when you come back. They hand
+        // the chunk cache their columns: only after them is it closed, what it has written, and its thread ended.
+        if (!running.closing) {
+            running.writer.execute {
+                // What the game thread did not get to: the lamps and records of what is in the files now. A
+                // region JourneyMap held is not: it was never handed what changed.
+                while (true) {
+                    val done = running.written.poll() ?: break
+                    if (done.before == null && done.failed == null) Log.guarded("Could not note a region written while leaving") { done.edit.wrote?.invoke() }
+                }
+                Log.guarded("Could not save what was written while leaving") { running.records?.saveLate() }
+                running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
+            }
+            running.writer.shutdown()
+        }
         RegionJob.last = null
-        // What was handed to the chunk cache is written, then its files let go of, and its thread ends.
-        running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
         if (running.waiting.isNotEmpty()) Log.info("{} region(s) of JourneyMap's map were still open in JourneyMap and were not changed", running.waiting.size)
     }
 
@@ -517,6 +717,10 @@ internal object JourneyMapEdits {
      */
     fun tick() {
         val running = job ?: return
+        if (running.closing) {
+            if (closed(running)) end(running)
+            return
+        }
         if (running.crashed) return drain(running)
         TickGuard.run(running.title, { why ->
             running.crashed = true
@@ -722,6 +926,10 @@ internal object JourneyMapEdits {
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
 
+    /** Where the lamps [job] changes in region ([rx], [rz]) are kept for an undo ([JourneyMapLights.note]): beside its copy of the region, or nowhere if it has none. */
+    private fun keptIn(job: Job, rx: Int, rz: Int): Path? =
+        job.backups.takeIf { Backups.hasFirstCopy(it, JourneyMapFiles.regionFile(job.folder, rx, rz).fileName.toString()) }
+
     private fun keepInCache(edit: Edit, pixels: IntArray) {
         try {
             edit.cache?.invoke(pixels)
@@ -730,18 +938,54 @@ internal object JourneyMapEdits {
         }
     }
 
-    /** The end, once nothing is left to write: the job's end line ([RegionJob.end]), unless it ended before writing. */
+    /**
+     * Nothing is left to write into the map: the job ends ([end]) once the chunk cache has what it was
+     * handed too, whether or not that went well. Undone before then, what was still on its way there
+     * would go in after the undo.
+     */
     private fun finish(job: Job) {
-        this.job = null
         job.writer.shutdown()
         // A copy with no regions in it would only be in the way of the next restore: gone once the cache is done with it.
         val dropIfEmpty = { if (!Backups.hasCopies(job.backups)) runCatching { job.backups.toFile().deleteRecursively() } }
         val cache = job.cache
-        if (cache == null) dropIfEmpty()
-        else cache.close { chunks ->
-            if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks)
+        if (cache == null) {
             dropIfEmpty()
+            return end(job)
         }
+        job.closing = true
+        job.cacheSince = System.currentTimeMillis()
+        job.waitingFor = Ui.text("skysmapexposer.edit.filling_other_maps", job.title)
+        cache.close { chunks ->
+            try {
+                if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache, for saving terrain files", job.title, chunks)
+                dropIfEmpty()
+            } finally {
+                job.cacheOver = true
+            }
+        }
+    }
+
+    /** Whether the chunk cache is done with [job]; or it has got no further in [CACHE_STUCK_MS], for the map never to stay busy for good. */
+    private fun closed(job: Job): Boolean {
+        if (job.cacheOver) return true
+        val left = job.cache?.pending ?: 0
+        val now = System.currentTimeMillis()
+        if (left != job.cacheLeft) {
+            job.cacheLeft = left
+            job.cacheSince = now
+        }
+        if (now - job.cacheSince < CACHE_STUCK_MS) return false
+        Log.warn("{}: JourneyMap's chunk cache is taking too long; not waited for any more", job.title)
+        // An undo from here on must have the last word.
+        job.cache?.abandon()
+        Ui.notice(Ui.text("skysmapexposer.edit.other_maps_not_filled", job.title))
+        return true
+    }
+
+    /** The job's end line ([RegionJob.end]), unless it ended before writing. */
+    private fun end(job: Job) {
+        this.job = null
+        job.waitingFor = null
         job.end()
     }
 
@@ -760,4 +1004,6 @@ internal object JourneyMapEdits {
     private val KEPT_OPEN get() = Ui.text("skysmapexposer.edit.kept_open")
     private val WRITTEN_KEPT_OPEN get() = Ui.text("skysmapexposer.edit.written_kept_open")
     private const val MAX_CACHE_BEHIND = 3
+    /** One region into the chunk cache takes seconds at the most, or as long as JourneyMap is waited for there. */
+    private const val CACHE_STUCK_MS = 120_000L
 }

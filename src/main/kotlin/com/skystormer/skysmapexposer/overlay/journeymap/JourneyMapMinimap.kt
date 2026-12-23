@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.overlay.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapGuessMap
 import com.mojang.blaze3d.systems.RenderSystem
 import com.skystormer.skysmapexposer.HookErrors
 import com.skystormer.skysmapexposer.Log
@@ -20,12 +21,13 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.render.TextureSetup
 import net.minecraft.client.renderer.state.gui.BlitRenderState
 import net.minecraft.core.BlockPos
+import net.minecraft.util.ARGB
 import org.joml.Matrix3x2f
 import org.joml.Matrix3x2fStack
 
 /**
- * This mod's pictures on JourneyMap's maps: BlueMap's terrain ([JourneyMapTerrain]) and the biome
- * tint ([JourneyMapBiomes]), as Xaero's maps show both; and what the minimap shows ([area]).
+ * This mod's pictures on JourneyMap's maps: BlueMap's terrain ([JourneyMapTerrain]), the guesses on
+ * its biome map ([JourneyMapGuessMap]) and the biome tint ([JourneyMapBiomes]), as Xaero's maps show both; and what the minimap shows ([area]).
  *
  * JourneyMap draws a map's tiles, then its grid, then its outlines into a picture of its own, which
  * on the minimap it then cuts to shape and turns; picture overlays it draws afterwards straight onto
@@ -44,6 +46,14 @@ internal object JourneyMapMinimap {
      * so not again before their outlines. One each: a flag shared by both could skip the wrong one.
      */
     private val drawnUnderGrid: MutableSet<Renderer> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+
+    /** How see-through each map draws its own tiles over its dark ground, 0 to 1 (the minimap's is a setting of its own). */
+    private val tileAlpha = java.util.EnumMap<Context.UI, Float>(Context.UI::class.java)
+
+    @JvmStatic
+    fun setTileAlpha(renderer: Renderer, alpha: Float) {
+        renderer.context?.let { tileAlpha[it] = alpha }
+    }
 
     /** One of [ui]'s pictures came, went or changed: JourneyMap draws that map's picture again. */
     fun changed(ui: Context.UI) {
@@ -97,12 +107,15 @@ internal object JourneyMapMinimap {
             renderers[ui] = renderer
             if (ui == Context.UI.Minimap) measure(renderer)
             val dimension = JourneyMapDimension.of(renderer.uiState) ?: return
-            // Terrain first, the tint over it; each list as kept, not joined into a new one every frame.
+            // Terrain first, or guesses on its biome map, and the tint over it; each list as kept, not joined into a new one every frame.
             val terrain = JourneyMapTerrain.pictures(ui, dimension)
             val tint = JourneyMapBiomes.pictures(ui, dimension)
-            if (terrain.isEmpty() && tint.isEmpty()) return
+            val guesses = if (renderer.uiState.mapType == Context.MapType.Biome) JourneyMapGuessMap.pictures(ui, dimension) else emptyList()
+            if (terrain.isEmpty() && guesses.isEmpty() && tint.isEmpty()) return
             val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true)
-            for (pictures in arrayOf(terrain, tint)) for (picture in pictures) {
+            // Guesses stand in for its tiles: as see-through, so a biome has one color, guessed or drawn.
+            val asTiles = ARGB.white(tileAlpha[ui] ?: 1f)
+            for (pictures in arrayOf(terrain, guesses, tint)) for (picture in pictures) {
                 val view = ModTexture.viewOf(picture.texture)
                 val northWest = renderer.getBlockPixelInGridExact(BlockPos(picture.westX, 0, picture.northZ))
                 val southEast = renderer.getBlockPixelInGridExact(BlockPos(picture.westX + picture.reach, 0, picture.northZ + picture.reach))
@@ -110,7 +123,7 @@ internal object JourneyMapMinimap {
                     VersionCompat.GUI_TEXTURED, TextureSetup.singleTexture(view, sampler), Matrix3x2f(pose),
                     Math.round(northWest.x + xOffset).toInt(), Math.round(northWest.y + yOffset).toInt(),
                     Math.round(southEast.x + xOffset).toInt(), Math.round(southEast.y + yOffset).toInt(),
-                    0f, 1f, 0f, 1f, -1, null,
+                    0f, 1f, 0f, 1f, if (pictures === guesses) asTiles else -1, null,
                 ))
             }
         }

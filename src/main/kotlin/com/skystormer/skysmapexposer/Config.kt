@@ -126,8 +126,23 @@ object Config {
     var downloadQuality by setting(DownloadQuality.STANDARD,
         { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
 
+    /** How a download looks on JourneyMap, which keeps finished pictures; Xaero's map draws its own. */
+    var detailedLook by setting(DetailedLook.EXPLORED,
+        { element -> DetailedLook.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+
+    enum class DetailedLook(private val key: String) {
+        EXPLORED("skysmapexposer.settings.detailed_look_explored"),
+        NATURAL("skysmapexposer.settings.detailed_look_natural"),
+        ORIGINAL("skysmapexposer.settings.detailed_look_original"),
+        ;
+
+        val label: String get() = Ui.text(key)
+    }
+
     enum class DownloadQuality(private val key: String) {
         STANDARD("skysmapexposer.settings.download_quality_standard"),
+        /** The 3D tiles for water alone; land is Standard's. */
+        WATER("skysmapexposer.settings.download_quality_water"),
         DETAILED("skysmapexposer.settings.download_quality_detailed"),
         ;
 
@@ -212,6 +227,23 @@ object Config {
     var barScale by float(1f, 0.5f, 4f)
     var barExtra by int(0, 0, 1000)
     var barUnder by string("")
+
+    /** Whether the marker filter ([com.skystormer.skysmapexposer.pins.MarkerFilter]) goes for the minimap too, or only for the full-screen map. */
+    var filterMinimap by bool(true)
+
+    /** The Find markers panel, kept as the bar is; it starts folded, under the bar and whatever is docked there ([FIND_UNPLACED]). */
+    var findOpen by bool(false)
+    var findLeft by int(52)
+    var findTop by int(13)
+    var findLeftShare by double(-1.0, max = 1.0)
+    var findTopShare by double(-1.0, max = 1.0)
+    var findRows by int(6, 1, 40)
+    var findScale by float(1f, 0.5f, 4f)
+    var findExtra by int(0, 0, 1000)
+    var findUnder by string(FIND_UNPLACED)
+
+    /** [findUnder] until the panel has first been shown and found its place. */
+    const val FIND_UNPLACED = "?"
 
     /** The biggest the map panels may be made, before the letters look too blocky. */
     var panelMaxScale by float(2f, 1f, 4f)

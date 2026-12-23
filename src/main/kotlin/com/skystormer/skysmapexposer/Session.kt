@@ -347,6 +347,17 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     }
 
     /**
+     * Saves what a download or a friend's map being written as you left noted once the session was over
+     * ([close]), on this thread, not the client's: its own takes nothing more. Before that, leaving saves it.
+     */
+    fun saveLate() {
+        if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
+        guessedBiomes.save(Runnable::run)
+        downloadedGround.save(Runnable::run)
+        worldMapSyncIndex.save(Runnable::run)
+    }
+
+    /**
      * Each step on its own, so one that fails never leaves the rest undone; the threads and the
      * connection always shut last. The start-up tidy is dropped if it has not started; other cache work
      * still queued (a tile cache clear above all) is let finish, unwaited for. Leaving (not [restarting]),

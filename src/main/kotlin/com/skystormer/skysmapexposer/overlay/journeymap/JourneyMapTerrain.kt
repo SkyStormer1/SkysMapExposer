@@ -29,7 +29,6 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.common.Context
 import journeymap.client.model.map.MapType
-import journeymap.client.model.region.RegionImageCache
 import journeymap.client.model.region.RegionImageSet
 import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Made
@@ -51,7 +50,7 @@ import java.util.concurrent.Executors
  * (the day map, or that cave slice's), as Xaero's map dates by the layer it shows.
  *
  * "Showing nothing" is read from the region pictures JourneyMap holds in memory, the very ones it
- * draws ([RegionImageCache]): a region it has not loaded yet is a gap on its map, and BlueMap fills
+ * draws ([JourneyMapFiles.heldRegions]): a region it has not loaded yet is a gap on its map, and BlueMap fills
  * it until JourneyMap has loaded it, as Xaero's map never shows a gap while it loads. Nothing is
  * asked of JourneyMap's one task thread, which it needs for loading its own map.
  *
@@ -228,7 +227,7 @@ internal object JourneyMapTerrain {
         // What JourneyMap holds of this map just now, by region: what it is drawing.
         val folder = Folder(dimension, state.mapType, if (state.mapType == Context.MapType.Underground) state.chunkY else null)
         val dimensionFolder = JourneyMapFiles.dimensionFolder(dimension) ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_folder_not"))
-        val holding = heldRegions(dimensionFolder)
+        val holding = JourneyMapFiles.heldRegions(dimensionFolder)
 
         // Around you JourneyMap is mapping as you go.
         val player = Minecraft.getInstance().player
@@ -455,24 +454,6 @@ internal object JourneyMapTerrain {
         }
         return Seen(minutes, pass.now).also { seen[region] = it }
     }
-
-    /** JourneyMap's region pictures it holds just now of the dimension whose folder is [dimensionFolder], by region key. */
-    private fun heldRegions(dimensionFolder: Path): Map<Long, RegionImageSet> {
-        return try {
-            val found = HashMap<Long, RegionImageSet>()
-            for (set in RegionImageCache.INSTANCE.regionImageSets) {
-                val coord = set.regionCoord ?: continue
-                if (coord.dimDir == dimensionFolder) found[packXZ(coord.regionX, coord.regionZ)] = set
-            }
-            found
-        } catch (e: LinkageError) {
-            if (!warnedMemory) Log.warn("This JourneyMap keeps its map differently; BlueMap's terrain shows wherever BlueMap has something: {}", e.toString())
-            warnedMemory = true
-            emptyMap()
-        }
-    }
-
-    private var warnedMemory = false
 
     /** JourneyMap's own name for [folder]'s map, to find its pictures by; null if this JourneyMap has none. */
     private fun mapTypeOf(folder: Folder): MapType? = try {

@@ -59,7 +59,7 @@ internal object JourneyMapOtherWorld {
         null
     }
 
-    private val hooked by lazy {
+    val hooked by lazy {
         MapExposerClient.injected("journeymap.common.chunk.JMChunkSnapshot", "otherWorldSections") &&
             MapExposerClient.injected("journeymap.client.model.chunk.ChunkRenderContext", "otherWorldNeighbour")
     }

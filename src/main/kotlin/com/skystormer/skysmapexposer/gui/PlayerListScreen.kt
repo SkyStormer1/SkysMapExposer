@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.MapCamera
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
 import net.minecraft.client.gui.GuiGraphicsExtractor
@@ -49,7 +50,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     /** The rows on show, kept current by [refreshRows] so a row's buttons act on where its player is now. */
     private var onShow: List<Row> = emptyList()
     /** The text part of each row on show, in order, to write new text into without rebuilding them. */
-    private val rowTexts = ArrayList<PlayerRowWidget>()
+    private val rowTexts = ArrayList<ListRowWidget>()
     private var ticks = 0
 
     private lateinit var pageLabel: StringWidget
@@ -68,7 +69,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     override fun init() {
         wanted = players().takeIf { it.isNotEmpty() }?.let { all ->
             val cells = all.map { text(it) }
-            PlayerRowWidget.widthFor(all.maxOf { font.width(it.player.label) }, cells.maxOf { font.width(it.coordinates) }, cells.maxOf { font.width(it.end) }) +
+            ListRowWidget.widthFor(all.maxOf { font.width(it.player.label) }, cells.maxOf { font.width(it.coordinates) }, cells.maxOf { font.width(it.end) }) +
                 GAP + (BUTTON + GAP) * 4
         } ?: 0
         var y = TOP
@@ -212,9 +213,9 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
             val player = entry.player
             val locked = LockedPlayers.isLocked(player.uuid)
             val rowText = texts.getValue(entry)
-            val text = PlayerRowWidget(
+            val text = ListRowWidget(
                 left, y, textWidth - GAP, ROW,
-                player.uuid, player.label, rowText,
+                { graphics, x, top, size -> PinDrawing.face(graphics, player.uuid, x, top, size) }, player.label, rowText,
                 if (locked) LOCKED else NAME,
                 columns,
                 twoLines = wanted > listWidth,
@@ -276,7 +277,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
      * The column widths, as wide as the widest thing going in them, measured over every player the
      * list holds rather than just this page, so paging does not shuffle them sideways.
      */
-    private fun columns(texts: Map<Row, PlayerRowWidget.Cells>): IntArray = PlayerRowWidget.columns(
+    private fun columns(texts: Map<Row, ListRowWidget.Cells>): IntArray = ListRowWidget.columns(
         texts.keys.maxOf { font.width(it.player.label) },
         texts.values.maxOf { font.width(it.coordinates) },
         texts.values.maxOf { font.width(it.end) },
@@ -284,7 +285,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     )
 
     /** A row's tooltip: who, where, in which dimension, and whether you are locked on to them. */
-    private fun rowTip(entry: Row, cells: PlayerRowWidget.Cells) = SafeTooltip.of(
+    private fun rowTip(entry: Row, cells: ListRowWidget.Cells) = SafeTooltip.of(
         Ui.text("skysmapexposer.screen.player_tip", entry.player.label, cells.coordinates, Ui.dimensionName(entry.dimension) ?: entry.dimension) +
             if (LockedPlayers.isLocked(entry.player.uuid)) Ui.text("skysmapexposer.screen.locked_on_their_head") else Ui.text("skysmapexposer.screen.not_locked_on")
     )
@@ -316,13 +317,13 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
      * here: it is the green name and the Unlock button, because a word of varying length in front of
      * the coordinates would push them out of line, which is the whole thing the columns are for.
      */
-    private fun text(entry: Row): PlayerRowWidget.Cells {
+    private fun text(entry: Row): ListRowWidget.Cells {
         val player = entry.player
         // The block they are in, as the map's hover text and a waypoint saved from them say.
         val coordinates = "${player.blockX}, ${player.blockY}, ${player.blockZ}"
         val distance = distanceTo(entry)?.let { it.toInt().toString() + Ui.text("skysmapexposer.screen.metres_away") }.orEmpty()
         val dimension = if (allDimensions) Ui.dimensionName(entry.dimension) ?: entry.dimension else ""
-        return PlayerRowWidget.Cells(coordinates, distance, dimension)
+        return ListRowWidget.Cells(coordinates, distance, dimension)
     }
 
     /**
@@ -379,7 +380,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
     companion object {
         private const val MIN_WIDTH = 420
         private const val BUTTON = 44
-        // ARGB: these are drawn onto the screen by PlayerRowWidget, not put in a Component.
+        // ARGB: these are drawn onto the screen by ListRowWidget, not put in a Component.
         private const val NAME = 0xFFFFFFFF.toInt()
         private const val LOCKED = 0xFF55FF55.toInt()
         private const val PANEL = 0xC0101010.toInt()

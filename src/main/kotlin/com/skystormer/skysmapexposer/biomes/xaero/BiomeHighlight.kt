@@ -278,21 +278,17 @@ object BiomeHighlight {
      * the minimap alone keeps it up to date too.
      */
     private fun changed() {
-        pickedColours = BiomePicks.all.values.toHashSet()
         squaresVersion = BiomePicks.version
     }
 
-    private var pickedColours: Set<Int> = emptySet()
-
     /**
-     * [rects] without those of biomes no longer picked, told by colour. Past eight picks two biomes
-     * can share one, and then the one taken away shows until its square is traced again.
+     * [rects] without those of biomes no longer picked, told by number ([BiomePicks.numberOf]), as biomes may share a colour.
      */
     private fun stillPicked(rects: IntArray): IntArray {
-        if ((4 until rects.size step 5).all { rects[it] in pickedColours }) return rects
+        if ((4 until rects.size step 5).all { BiomePicks.colourOfNumber(rects[it]) != null }) return rects
         val out = ArrayList<Int>(rects.size)
         for (i in rects.indices step 5) {
-            if (rects[i + 4] in pickedColours) for (j in 0 until 5) out.add(rects[i + j])
+            if (BiomePicks.colourOfNumber(rects[i + 4]) != null) for (j in 0 until 5) out.add(rects[i + j])
         }
         return out.toIntArray()
     }
@@ -391,7 +387,7 @@ object BiomeHighlight {
     }
 
     /**
-     * [texture]'s picked biomes as rectangles `x0, z0, x1, z1, colour` within its square, in the
+     * [texture]'s picked biomes as rectangles `x0, z0, x1, z1, number` ([BiomePicks.numberOf]) within its square, in the
      * texture's own pixels, remembered.
      */
     private fun rectsOf(
@@ -439,20 +435,20 @@ object BiomeHighlight {
             val next = HashMap<Int, Int>()
             var col = 0
             while (col < cells) {
-                val colour = biomeAt(col * step, row * step)?.let(BiomePicks::colourOf)
-                if (colour == null) {
+                val number = biomeAt(col * step, row * step)?.let(BiomePicks::numberOf)
+                if (number == null) {
                     col++
                     continue
                 }
                 val start = col++
-                while (col < cells && biomeAt(col * step, row * step)?.let(BiomePicks::colourOf) == colour) col++
+                while (col < cells && biomeAt(col * step, row * step)?.let(BiomePicks::numberOf) == number) col++
                 val above = open[start]
-                if (above != null && out[above + 2] == col * step && out[above + 4] == colour) {
+                if (above != null && out[above + 2] == col * step && out[above + 4] == number) {
                     out[above + 3] = (row + 1) * step
                     next[start] = above
                 } else {
                     next[start] = out.size
-                    out.addAll(listOf(start * step, row * step, col * step, (row + 1) * step, colour))
+                    out.addAll(listOf(start * step, row * step, col * step, (row + 1) * step, number))
                 }
             }
             open = next
@@ -464,7 +460,7 @@ object BiomeHighlight {
     private fun drawRects(buffer: VertexConsumer, matrix: Matrix4f, rects: IntArray, pixel: Int, left: Int, top: Int) {
         var i = 0
         while (i < rects.size) {
-            val colour = rects[i + 4]
+            val colour = BiomePicks.colourOfNumber(rects[i + 4]) ?: 0
             val a = (colour ushr 24) / 255f
             val r = ((colour shr 16) and 0xFF) / 255f
             val g = ((colour shr 8) and 0xFF) / 255f

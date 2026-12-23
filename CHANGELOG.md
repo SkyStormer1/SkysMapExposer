@@ -6,6 +6,22 @@ One section per version, newest first, written from the commits when the version
 
 - **Bobby live sync** and **Distant Horizons live sync** (Terrain tab, Live sync, both off at first): the far terrain this mod filled in there is rebuilt when BlueMap redraws it, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled.
 - For Distant Horizons this works for ground filled from this version on. For older ground it can't be told whether it came from BlueMap or from you, so it is left alone.
+- Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water looks as before. Live sync into JourneyMap does the same. **Look on JourneyMap** (Experimental tab) can keep BlueMap's own shading instead (**Original**), or for Detailed add cast shadows and warm lamplight at night (**Natural**).
+- JourneyMap's **Topo** and **Biome** maps follow downloads, live sync, clears and undos of the day map. Topo no longer shows downloaded forests as the bottom of the world, and both end where BlueMap's land does.
+- JourneyMap's **Biome** map shows the biomes guessed from BlueMap's colours where it has nothing. They are never saved into JourneyMap's files, and give way to the real ones as you explore.
+- Biomes from a friend's map file are marked "(guessed)" until you go there, on both maps, on servers with a BlueMap.
+- Highlighted biomes have the colours of JourneyMap's Biome map, any you changed in JourneyMap included.
+- New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them.
+- **Detailed** and **Detailed water** downloads show seagrass and kelp on the sea floor of Xaero's map. **Detailed** downloads use the 3D tiles' own grass, leaf and water colours to correct a wrongly guessed biome, which left yellow or pale patches in forests, on both maps.
+- **Find markers**, a panel under the bar on Xaero's and JourneyMap's full-screen maps: search BlueMap's markers and your waypoints by any part of a name, and show only some types (shops, banners, other markers, waypoints, temporary ones, deaths), colors, waypoint sets, those near you, or those you have not saved yet. The rest are left off the map, and off the minimap unless you turn that off. **List** shows what matches with **Go to**, **Save** and **Copy**.
+- The right-click menu of a marker has **Show only** for its color and for its type.
+- The bar's **Set** button is now called **Settings**.
+- Light blue and light gray banners keep their color when saved as waypoints on servers whose icons are named without an underscore.
+- **Voxy live sync** updates ground you explored too when it changes on BlueMap, also on servers whose BlueMap gives no dates (its own web server never does), and finds what changed while you were offline soon after you join. It waits ten minutes after your last visit, as BlueMap can be behind. What BlueMap can't show from above, such as a change under a roof made while you were offline, is not found.
+- Over ground you explored, only blocks BlueMap shows differently are changed in Voxy: caves, spawners, chests and all else out of sight stay as you saw them.
+- Voxy live sync no longer downloads all its 3D tiles again every 15 minutes, only those where the flat map changed.
+- With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
+- With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
 
 ## 1.12.3
 
@@ -100,7 +116,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
 - **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
 - `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it. Preparing the map waits while it runs and carries on afterwards; each has its own Stop.
-- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
+- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
 - On joining a server that isn't set up, one line in chat (once a game): **[Find it]** looks for the server's BlueMap, **[Set up]** opens the settings, **[Not this server]** stops the line. Find it tries the links the server sends for the pause menu, ports next to the game port, `map.` and `bluemap.` web addresses and `/map/` paths, then ports 8100 and 8123, and never an address on your own computer or home network unless the server is there too. **[Connect]** saves what it found, maps and all.
 - **Find it** also tries the ports beside the game port on the address the game is connected to, when the server's name only sends the game on (an SRV record) rather than leading there itself. Joined by IP address, it looks for `map.` and `bluemap.` beside the name the server's owner gave that address, when there is one that leads back to the same address and looks like a game server's name (`mc.`, `play.` ...); a hosting company's name for its machines is never used, so its site is never asked.
 - `/mapexposer setup` opens the settings after chat finishes closing.

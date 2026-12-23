@@ -71,14 +71,17 @@ class VisitLog(
     @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size
 
-    /** Writes every dimension that has changed, off the client thread. What cannot be written now is still to be. */
+    /**
+     * Writes every dimension that has changed, [by] a thread that is not the client's. What cannot be
+     * written now is still to be.
+     */
     @Synchronized
-    fun save() {
+    fun save(by: Executor = io) {
         for (dimension in changed.toList()) {
             val copy = Long2IntOpenHashMap(visitsIn(dimension))
             val path = fileFor(dimension)
             try {
-                io.execute { write(path, copy) }
+                by.execute { write(path, copy) }
             } catch (_: RejectedExecutionException) {
                 return // the session has ended
             }

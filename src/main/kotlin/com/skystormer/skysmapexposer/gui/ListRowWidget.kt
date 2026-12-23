@@ -1,21 +1,19 @@
 package com.skystormer.skysmapexposer.gui
 
-import com.skystormer.skysmapexposer.pins.PinDrawing
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.network.chat.Component
-import java.util.UUID
 
 /**
- * One player's line in [PlayerListScreen]: their head, then their name, their coordinates and how
- * far away they are.
+ * One line of a list, the player list's ([PlayerListScreen]) or the marker list's ([MarkerListScreen]):
+ * a picture, then the name, the coordinates and how far away it is.
  *
  * The name and coordinate columns start at the same offset in every row, so that reading down the
- * list for one player's coordinates works — a plain run of text would shift them along by however
- * long the name above happened to be. The widths come from [columns], measured from the players
+ * list for the coordinates works — a plain run of text would shift them along by however
+ * long the name above happened to be. The widths come from [columns], measured from what is
  * actually listed rather than from the longest name and coordinates Minecraft allows, so the
  * columns are only as wide as they need to be. The distance sits against the right-hand end, the
  * way a number column in a table does, instead of leaving a ragged gap before the buttons.
@@ -23,12 +21,13 @@ import java.util.UUID
  * A widget of its own rather than a `StringWidget`, because a string cannot draw a head and cannot
  * hold columns.
  */
-class PlayerRowWidget(
+class ListRowWidget(
     x: Int,
     y: Int,
     width: Int,
     height: Int,
-    private val uuid: UUID,
+    /** Draws the row's picture at x, y and a size: a player's head, a marker's icon. */
+    private val picture: (GuiGraphicsExtractor, Int, Int, Int) -> Unit,
     private val name: String,
     /** What the row says; changed in place as the player moves, so the row (and its tooltip) stays. */
     var cells: Cells,
@@ -55,7 +54,7 @@ class PlayerRowWidget(
     override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
     //?}
         val font = Minecraft.getInstance().font
-        PinDrawing.face(graphics, uuid, this.x, this.y + (height - HEAD) / 2, HEAD)
+        picture(graphics, this.x, this.y + (height - HEAD) / 2, HEAD)
         if (twoLines) return drawTwoLines(graphics, font)
         val textY = this.y + (height - font.lineHeight) / 2 + 1
 

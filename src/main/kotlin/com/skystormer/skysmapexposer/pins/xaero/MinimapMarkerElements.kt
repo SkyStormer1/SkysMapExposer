@@ -49,7 +49,7 @@ object MinimapMarkerElements {
             // current one rather than the one you are standing in: that is what MinimapOverlay
             // draws under these pins, so following anything else would put them out of step.
             val showPlayers = playersShown()
-            val all = MarkerElements.pinsForWorldMap(showPlayers)
+            val all = MarkerElements.pinsForWorldMap(showPlayers, Config.filterMinimap)
             val now = System.currentTimeMillis()
             // Which are in range changes as you move, so they are looked at again each second, and at
             // once when the pins change; not every frame.

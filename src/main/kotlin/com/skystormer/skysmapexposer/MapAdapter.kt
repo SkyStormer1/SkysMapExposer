@@ -1,14 +1,17 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.gui.MarkerListScreen
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.MapShapes
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -18,6 +21,8 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.resources.ResourceKey
+import net.minecraft.world.level.biome.Biome
 
 /**
  * What the rest of the mod asks of the map mod that is installed ([MapMods.adapter]). Everything
@@ -54,6 +59,9 @@ interface MapAdapter {
     /** The dimension the full-screen map is showing, which need not be the one you are in. */
     fun shownDimension(): String?
 
+    /** This map's own colours for [biome], one the game knows; null for a map with none of its own, which gets the game's ([BiomeColours]). */
+    fun biomeColours(biome: ResourceKey<Biome>): BiomeColours? = null
+
     /** The layer the full-screen map shows: [MapLayers.SURFACE] or a cave layer, as Xaero numbers them; null if not known. */
     fun shownLayer(): Int?
 
@@ -69,11 +77,11 @@ interface MapAdapter {
     fun fullMapOpen(screen: Screen?): Boolean = false
 
     /**
-     * Whether [screen] counts as being on the full-screen map: the map itself, or the player list,
-     * which closes it for a moment. Leaving it puts the map back on your dimension and drops the Go
+     * Whether [screen] counts as being on the full-screen map: the map itself, or the player or
+     * marker list, which closes it for a moment. Leaving it puts the map back on your dimension and drops the Go
      * to outline ([MapPins.tick]).
      */
-    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen
+    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen || screen is MarkerListScreen
 
     /** Switches the full-screen map of [dimension] from caves to the surface, for good; what to tell you. */
     fun showSurface(dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_switch_surface")
@@ -96,6 +104,13 @@ interface MapAdapter {
 
     /** Your waypoints of [dimension] (the one you are in when null), to share; null with none to read. */
     fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = null
+
+    /**
+     * Every waypoint of yours in [dimension], temporary and death ones too, for the marker filter and
+     * its list ([MarkerFilter]). A map that lists them also leaves out of its drawing those the
+     * filter does not let in ([MarkerFilter.hidesWaypoint]).
+     */
+    fun waypointsIn(dimension: String): List<MarkerFilter.Item> = emptyList()
 
     /**
      * What adding waypoints did: the line to tell you ([said]) and how many went in ([added]; 0 when
@@ -150,6 +165,9 @@ interface MapAdapter {
 
     /** Whether live BlueMap surface sync can write into this map ([enqueueLiveSync]). */
     val canLiveSync: Boolean get() = false
+
+    /** Whether [enqueueLiveSync]'s patches are to have the ground around their chunks ([WorldMapLivePatch.ground]). */
+    val liveSyncWantsGround: Boolean get() = false
 
     /** Whether this map's live sync patch queue is full and the worker should wait. */
     fun liveSyncQueueFull(): Boolean = false

@@ -88,6 +88,8 @@ import java.nio.file.Path
  * - `guessat <x> <z>` logs the overlay's guess at the biome of that block, as the line under the mouse names it
  * - `overlaycounts <map> <tileX> <tileZ>` logs the Xaero overlay's kept and blank tile frames since last asked, and that finest tile's state
  * - `button left|right down|up` and `moveto <x> <y>`: real mouse input through Minecraft's own handler; `wheel <clicks>` the wheel (negative: down)
+ * - `hover <across> <down> <text>` puts the mouse that share (0 to 1) across and down the widget reading <text>, or the panel of that id (`skysmapexposer:find`), and says if it leaves the screen
+ * - `type <text>` types into the text box that has the focus
  * - `rightdown|rightdrag|rightup [<x> <y>]` the right mouse button on the open screen
  * - `join <world>` opens that singleplayer world, first making it (creative, peaceful) if needed
  * - `server <address>` joins that server
@@ -411,9 +413,10 @@ object AutoTest {
                 "mapdownload" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
                     Log.info("AutoTest: map download: {}", MapMods.adapter?.download(false, ShareFormat.Area(a shr 4, b shr 4, c shr 4, d shr 4)))
                 }
+                // `mapwait`, or `mapwait now` to go on the moment it is over.
                 "mapwait" -> RegionJob.busyStatus()?.let {
                     queue.addFirst(step)
-                    waitUntil = now + 1_000L
+                    waitUntil = now + if (rest == "now") 20L else 1_000L
                 } ?: Log.info("AutoTest: map job done")
                 "downloadwait" -> if (RegionJob.running != null) {
                     queue.addFirst(step)
@@ -428,13 +431,71 @@ object AutoTest {
                 }
                 // `pickbiome minecraft:plains`: the biome picked for the highlight, as the map bar would.
                 "pickbiome" -> BiomeGrids.keyOf(rest)?.let { if (!BiomePicks.isPicked(it)) BiomePicks.toggle(it) }
-                // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it.
+                // `jmcache <name> x1 z1 x2 z2`: JourneyMap's chunk cache over those regions, as counts of each kind of chunk
+                // and a number for what is in this mod's (blocks, heights, biomes), and what is drawn of its topo and biome maps.
+                "jmcache" -> {
+                    val (name, x1, z1, x2, z2) = rest.split(' ')
+                    val level = client.level ?: return
+                    val dimension = MapExposerClient.dimensionOf(level)
+                    val folder = com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.dimensionFolder(dimension) ?: return
+                    val kinds = java.util.TreeMap<String, Int>()
+                    var hash = 0L
+                    val pixels = java.util.TreeMap<String, Int>()
+                    // Explored chunks: with no picture on a map, or still down as drawn by this mod.
+                    val real = java.util.TreeMap<String, Int>()
+                    val blank = ArrayList<String>()
+                    val server = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.serverFolder() ?: return
+                    for (rz in z1.toInt()..z2.toInt()) for (rx in x1.toInt()..x2.toInt()) {
+                        val file = com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache.file(folder.resolve("chunk_cache"), rx, rz)
+                        val maps = com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
+                        val record = maps.drawnFile(maps.drawnFolder(server, dimension), rx, rz)
+                        val drawn = if (java.nio.file.Files.exists(record)) java.nio.file.Files.readAllBytes(record) else null
+                        val pictures = listOf("topo", "biome").associateWith { map ->
+                            com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.regionFile(folder.resolve(map), rx, rz)
+                                .takeIf(java.nio.file.Files::exists)?.let(com.skystormer.skysmapexposer.journeymap.JourneyMapFiles::read)
+                        }
+                        com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache.readRegion(file, level.registryAccess(), withBlocks = true).forEachIndexed { i, chunk ->
+                            val kind = com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.kindOf(chunk)
+                            kinds.merge(kind.name, 1, Int::plus)
+                            if (kind.name == "REAL") {
+                                if (drawn != null && drawn[i].toInt() != 0) real.merge("noted", 1, Int::plus)
+                                for ((map, picture) in pictures) {
+                                    val at = (i shr 5) * 16 * 512 + (i and 31) * 16
+                                    if (picture == null || (0 until 256).all { picture[at + (it shr 4) * 512 + (it and 15)] ushr 24 == 0 }) {
+                                        real.merge("no " + map, 1, Int::plus)
+                                        if (map == "topo") blank += "${rx * 32 + (i and 31)},${rz * 32 + (i shr 5)}"
+                                    }
+                                }
+                            }
+                            if (chunk == null || kind.name != "ADDED") return@forEachIndexed
+                            for (c in 0 until 256) {
+                                val top = chunk.surface!![c]
+                                hash = hash * 31 + top
+                                for (y in maxOf(chunk.minBuild, top - 12) until top) hash = hash * 31 + net.minecraft.world.level.block.Block.getId(chunk.blockAt(c and 15, y, c shr 4))
+                                hash = hash * 31 + (chunk.biomeAt(c and 15, c shr 4, null)?.identifier()?.hashCode() ?: 0)
+                            }
+                            hash = hash * 31 + i
+                        }
+                        for (map in listOf("day", "topo", "biome")) {
+                            val picture = com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.regionFile(folder.resolve(map), rx, rz)
+                            if (java.nio.file.Files.exists(picture)) com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.read(picture)?.let { read -> pixels.merge(map, read.count { it ushr 24 != 0 }, Int::plus) }
+                        }
+                    }
+                    Log.info("AutoTest: cache {}: {} explored {} added {}; drawn {}; job running: {}", name, kinds, real, java.lang.Long.toHexString(hash), pixels, com.skystormer.skysmapexposer.download.RegionJob.running != null)
+                    Log.info("AutoTest: explored without topo: {}", blank)
+                }
+                // `restorecopy n`: the nth oldest copy of the map put back by its name, as `/mapexposer restore` does.
+                "restorecopy" -> com.skystormer.skysmapexposer.backups.Backups.names().reversed().getOrNull(rest.trim().toInt())?.let {
+                    Log.info("AutoTest: restore {}", it)
+                    player.connection.sendCommand("mapexposer restore \"$it\" confirm")
+                }
+                // `guessat x z`: the overlay's guess at a block, as the line under the mouse names it, and whether the biome your map has there is one.
                 "guessat" -> {
                     val (x, z) = rest.split(' ').map { it.toInt() }
                     val dimension = client.level?.let(MapExposerClient::dimensionOf) ?: return
                     val session = Session.current ?: return
                     val guess = session.server.mapFor(dimension)?.let { OverlayBiomes.biomeAt(OverlayBiomes.folder(session, it), x, z) }
-                    Log.info("AutoTest: guess at {} {}: {}", x, z, guess?.identifier())
+                    Log.info("AutoTest: guess at {} {}: {}; the map's own a guess: {}", x, z, guess?.identifier(), com.skystormer.skysmapexposer.biomes.DownloadedGuesses.isGuess(dimension, x, z))
                 }
                 "goto" -> {
                     val parts = rest.split(' ')
@@ -457,19 +518,45 @@ object AutoTest {
                     val window = client.window.handle()
                     if (verb == "moveto") {
                         val (x, y) = rest.split(' ').map { it.toDouble() }
-                        //? if >=26.4 {
-                        /*val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 5 }.apply { isAccessible = true }
-                        move.invoke(handler, window, x, y, 0.0, 0.0)
-                        *///?} else {
-                        val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount == 3 }.apply { isAccessible = true }
-                        move.invoke(handler, window, x, y)
-                        //?}
+                        // 26.3 with SDL and later also want how far it moved.
+                        val move = handler.javaClass.declaredMethods.first { it.name == "onMove" && it.parameterCount in setOf(3, 5) }.apply { isAccessible = true }
+                        if (move.parameterCount == 5) move.invoke(handler, window, x, y, 0.0, 0.0) else move.invoke(handler, window, x, y)
                     } else {
                         val (which, how) = rest.split(' ')
                         val press = handler.javaClass.declaredMethods.first { it.name == "onButton" && it.parameterCount == 3 }.apply { isAccessible = true }
                         press.invoke(handler, window, net.minecraft.client.input.MouseButtonInfo(if (which == "right") com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT else com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0), if (how == "down") 1 else 0)
                     }
                     Log.info("AutoTest: {} {}", verb, rest)
+                }
+                // `hover <across> <down> <text>`: the mouse put that share (0 to 1) across and down the
+                // widget reading <text>, wherever the GUI scale puts it; says if the widget leaves the screen.
+                "hover" -> {
+                    val (across, down, text) = rest.split(' ', limit = 3)
+                    val screen = client.gui.screen() ?: return
+                    val widget = screen.children().filterIsInstance<net.minecraft.client.gui.components.AbstractWidget>()
+                        .firstOrNull { it.widgetVisible && it.message.string.startsWith(text) }
+                    // On JourneyMap the panels are not the screen's own widgets: their shared records say where they are.
+                    val panel = (net.fabricmc.loader.api.FabricLoader.getInstance().objectShare.get("skysmaps:panels") as? Map<*, *>)?.values
+                        ?.firstOrNull { (it as? Map<*, *>)?.get("id") == text } as? Map<*, *>
+                    val (x, y, w, h) = when {
+                        widget != null -> listOf(widget.x, widget.y, widget.width, widget.height)
+                        panel != null -> listOf("x", "y", "w", "h").map { (panel[it] as Number).toInt() }
+                        else -> return Log.warn("AutoTest: nothing reads '{}'", text)
+                    }
+                    val inside = x >= 0 && y >= 0 && x + w <= screen.width && y + h <= screen.height
+                    Log.info("AutoTest: {} at {} {} {}x{} on {}x{}: {}", text, x, y, w, h, screen.width, screen.height, if (inside) "inside" else "OUTSIDE")
+                    val scale = client.window.guiScale.toDouble()
+                    queue.addFirst("moveto ${(x + w * across.toDouble()) * scale} ${(y + h * down.toDouble()) * scale}")
+                }
+                // `type <text>`: through Minecraft's own handler as a keyboard would send it, so
+                // the hooks on the screen hear it too.
+                "type" -> {
+                    val handler = client.keyboardHandler
+                    val typed = handler.javaClass.declaredMethods.first { m -> m.parameterTypes.any { it == net.minecraft.client.input.CharacterEvent::class.java } }.apply { isAccessible = true }
+                    for (letter in rest) {
+                        val event = net.minecraft.client.input.CharacterEvent(letter.code)
+                        if (typed.parameterCount == 1) typed.invoke(handler, event) else typed.invoke(handler, client.window.handle(), event)
+                    }
                 }
                 // `wheel <clicks>`: the mouse wheel where the mouse is, through Minecraft's own handler; negative scrolls down.
                 "wheel" -> {

@@ -1721,6 +1721,7 @@ object VoxyLiveSync {
                 val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
                 val replace = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
                 val hashes = IntArray(WorldMapLivePatch.CHUNKS_PER_REGION)
+                val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
                 for ((pos, mode, hash24) in items) {
                     val minX = pos.minBlockX - 1
                     val maxX = pos.maxBlockX
@@ -1735,6 +1736,7 @@ object VoxyLiveSync {
                     if (picture.countInChunk(idx and 31, idx shr 5) != 256) continue
                     if (mode == WorldMapSyncPolicy.WriteMode.REPLACE) replace.set(idx) else fillEmpty.set(idx)
                     hashes[idx] = hash24
+                    if (MapMods.adapter?.liveSyncWantsGround == true) WorldMapLivePatch.keepGround(ground, pos.x(), pos.z(), tileSize) { x, z -> snapshot(x, z)?.tile }
                 }
                 if (replace.isEmpty && fillEmpty.isEmpty) continue
                 if (guide != null) {
@@ -1745,7 +1747,7 @@ object VoxyLiveSync {
                     }
                 }
                 if (MapMods.adapter?.enqueueLiveSync(
-                    WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes),
+                    WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes, ground),
                 ) == true) anyApplied = true
             }
         }

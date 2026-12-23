@@ -33,8 +33,8 @@ A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server'
   left over from a previous season. While BlueMap's detailed pictures download, a blurry one
   from BlueMap's coarser tiles stands in, with a small spinner, so nothing waits on a blank map.
 - **Finds biomes.** Search for a biome in the bar on the world map and click it: every place your
-  map recorded it is tinted in its own colour, on the minimap too if you like, and in the overworld
-  places you have never been are tinted by a guess from BlueMap's colours. Pick several to see them
+  map recorded it is tinted in the colour JourneyMap's biome map gives it, on the minimap too if you
+  like, and in the overworld places you have never been are tinted by a guess from BlueMap's colours. Pick several to see them
   side by side.
 - **Shows the world border and zones.** BlueMap's outlines are drawn on both maps in their own
   colours, and update when the server changes them.
@@ -140,6 +140,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Terrain / Markers / Borders** | Switch each part on or off, for every server. |
 | **Replace after (days)** | How old your own map must be before BlueMap's newer picture replaces it. |
 | **Minimap tint** | The biomes picked in the bar are tinted on the minimap as well as the world map. |
+| **Marker filter on the minimap** | **Find markers** hides what does not match on the minimap too, not only on the full map. |
 | **Other dimension XZ** | Under the coordinates of the block under the mouse, the same block in the other dimension; see [Looking at another dimension](#looking-at-another-dimension). |
 | **Other dimension arrow** | Your arrow on the Nether's world map while you are in the Overworld, and the other way round, where you are in that dimension's terms. Never on the End's map. |
 | **Waypoints follow map** | The world map shows the waypoints of the dimension it is showing, not the one you are in; see [Looking at another dimension](#looking-at-another-dimension). Xaero's only. |
@@ -171,7 +172,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Overworld / Nether / End terrain** | Switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
 | **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **New season: Cover until now** fills in the current time. Leave blank for never. |
 | **Remove server** | Forgets the server when you save. |
-| **Guess biomes** | Guesses the biome of places you have never been from BlueMap's colours: downloads use it so grass, leaves and water come out the right shade, and the biome finder and the line under the mouse use it where BlueMap's terrain shows. Overworld only. |
+| **Guess biomes** | Guesses the biome of places you have never been from BlueMap's colours: downloads use it so grass, leaves and water come out the right shade, and the biome finder and the line under the mouse use it where BlueMap's terrain shows. JourneyMap's Biome map shows the guesses where it has nothing. Overworld only. |
 | **Download into your map: Download…** | Downloads BlueMap into your own map; see [Downloading into your own map](#downloading-into-your-own-map). While a download runs, this button stops it. |
 
 **Tiles**: how BlueMap's pictures are fetched and kept.
@@ -225,14 +226,15 @@ A small see-through panel on the world map holds the mod's switches and the biom
 
 - **Terrain / Markers / Borders / Players** switch each part on or off, as the settings do.
   **Minimap** (only with Xaero's Minimap) chooses whether picked biomes are tinted there too.
-  **List** opens the player list, and **Set** the settings.
+  **List** opens the player list, and **Settings** the settings.
 - **Refresh** downloads the BlueMap tiles in view again at the current zoom, including the coarse
   tiles when zoomed out. It can be used once every 30 seconds. To refresh the whole BlueMap overlay
   across the server's linked dimensions, use `/mapexposer refresh all`. It runs in the background at
   the map preparation rate, with progress at the top of the world map. `/mapexposer refresh cancel`
   stops it.
 - **The biome finder** lists the biomes of the dimension the map is showing. Type to search and
-  click a biome to tint it; click again to stop, or **Clear** to stop them all. The tint shows
+  click a biome to tint it; click again to stop, or **Clear** to stop them all. Each has the colour
+  JourneyMap's biome map gives it, so some share one (forest and flower forest do). The tint shows
   wherever Xaero recorded that biome. In the overworld, where you have never been and BlueMap's
   terrain shows, it shows the biome guessed from BlueMap's colours, as a download guesses it, and the
   line under the mouse names it "(guessed)". Guesses are made in the background: first where you
@@ -247,6 +249,28 @@ A small see-through panel on the world map holds the mod's switches and the biom
 
 Nothing is ever pushed off screen, and everything is remembered. `panelMaxScale` in
 `config/skysmapexposer.json` sets how big the corner may make it (2 by default).
+
+## Finding markers and waypoints
+
+**Find markers** is a panel docked under the bar, on Xaero's and JourneyMap's maps alike. Click its
+title to open it. It shows only what you ask for and leaves the rest off the map:
+
+- **Search** finds any part of a name, a waypoint set or a coordinate, in upper or lower case, and
+  several words in any order.
+- **Shops**, **Banners**, **Other** (BlueMap's other markers), **Waypoints**, **Temp** and **Deaths**
+  pick types. Below them are the colors, of banners and of waypoints.
+- **Any distance** steps through how far from you. **Not saved** shows markers you have no waypoint
+  at. **Sets** lists your waypoint sets (JourneyMap calls them groups) to pick from.
+- **Minimap** decides whether the minimap is filtered too. Waypoint beams in the world are not.
+
+Picks in the same row add up (red or pink); different rows narrow it down (red *and* a banner). The
+title turns yellow and counts what matches while a filter is on, and **Clear** takes it off. It is
+not kept after you leave the world. Click a line to show it on the map.
+
+**List** opens the same thing as a screen, with **Go to**, **Save** (as a waypoint) and **Copy**,
+for this dimension or all of them, sorted by distance, name, color or type. **Each one** /
+**Grouped** shows markers with the same name one by one or as one line; many bases put the same
+banner at each corner.
 
 ## Markers on the minimap
 
@@ -366,8 +390,17 @@ map and in the action bar.
 **Standard** uses BlueMap's flat pictures. **Detailed** also reads its 3D tiles for surface colours,
 lighting, and details such as water depth where the map format can show them. The 3D tiles use more
 bandwidth and take longer to read, especially for a whole map. Where they are unavailable or can't
-be read, the download uses Standard and says so when it finishes. The quality only changes what is
+be read, the download uses Standard and says so when it finishes. **Detailed water** reads the 3D tiles
+for water alone (its depth and the sea floor, and on Xaero's map seagrass and kelp) and leaves land to Standard. The quality only changes what is
 written into your map: BlueMap's terrain shown under unexplored areas always uses its flat pictures.
+
+**Look on JourneyMap**, under it, is for downloads into JourneyMap, which keeps finished pictures.
+**Explored** (the default) has JourneyMap paint the downloaded land itself, day and night, so it looks like
+ground you explored, at every quality. Water, which JourneyMap draws one flat blue, keeps the colours of the
+download quality: BlueMap's own with Standard, the 3D tiles' with **Detailed water** and **Detailed**.
+**Natural** and **Original** keep BlueMap's own shading for land too; for a Detailed download, **Natural** adds
+the shadows of trees, cliffs and roofs, the shape of the sea floor, and warm lamplight on the night map.
+Download an area again to change its look. Xaero's map draws its own shading, so this does not change it.
 
 **What gets written.** With Standard, BlueMap supplies a finished picture. Xaero stores a block, a height and
 a biome for every spot and draws the picture itself. So each spot gets the block Xaero draws
@@ -592,7 +625,13 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   click, or `/mapexposer biome <name>` / `/mapexposer biome clear`; on the full-screen map and, by
   the bar's Minimap switch, the minimap. Biomes are read from JourneyMap's own chunk cache, so they
   show where JourneyMap has mapped, in whichever dimension the map shows; in the overworld, where it
-  has not, from a guess from BlueMap's colours, kept apart from JourneyMap's files.
+  has not, from a guess from BlueMap's colours, kept apart from JourneyMap's files. They are tinted
+  in JourneyMap's own biome colours, any you changed in it included.
+- **Its Biome and Topo maps:** land from a download, a shared terrain file or live sync is drawn on
+  them too, by JourneyMap itself, and goes with a clear and comes back with an undo. Topo needs real
+  heights, so it shows nothing for a guess. Where the Biome map has nothing at all, it shows the
+  biomes guessed from BlueMap's colours, as a layer that is never saved into JourneyMap's files. All
+  of it gives way to the real thing when the server sends you the chunk.
 - **Shared terrain files:** drop a `.smemap` file onto the game and it goes into JourneyMap's day
   map, coloured with JourneyMap's own block colours and shading so it looks like the rest of your
   map, with the same backups and undo. Save one from JourneyMap with "Save terrain file" on
@@ -600,7 +639,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   <z2>` or `/mapexposer terrain save all`,
   asking first and checking for room as on Xaero's: it is read from
   JourneyMap's chunk cache, so it holds the chunks JourneyMap has cached, and either map can add it.
-  A file of a cave layer only goes into Xaero's.
+  A file of a cave layer only goes into Xaero's. On a server with a BlueMap, the biomes a file
+  brings are marked "(guessed)" until you go there, on either map.
 
 ## Commands
 

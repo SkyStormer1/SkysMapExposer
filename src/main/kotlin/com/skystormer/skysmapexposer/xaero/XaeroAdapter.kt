@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
 import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
+import com.skystormer.skysmapexposer.waypoints.xaero.WaypointFilter
 import com.skystormer.skysmapexposer.waypoints.xaero.WaypointScope
 import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -28,13 +29,14 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.gui.MapBar
+import com.skystormer.skysmapexposer.gui.MapPanels
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
@@ -73,14 +75,14 @@ object XaeroAdapter : MapAdapter {
 
     private fun minimapHookInstalled(): Boolean = MapExposerClient.injected("xaero.common.mods.SupportXaeroWorldmap", "drawBackfill")
 
-    /** This mod's bar ([MapBar]) on Xaero's world map. */
+    /** This mod's panels ([MapPanels]) on Xaero's world map. */
     private fun addToMapScreen() {
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             if (!fullMapOpen(screen)) return@register
             try {
-                MapBar.addTo(screen)
+                MapPanels.addTo(screen)
             } catch (e: Throwable) {
-                Log.error("Could not add the bar to Xaero's world map", e)
+                Log.error("Could not add the panels to Xaero's world map", e)
             }
         }
     }
@@ -192,6 +194,8 @@ object XaeroAdapter : MapAdapter {
 
     private val MINIMAP_HOOKS = listOf(
         OptionalHook("xaero.hud.minimap.player.tracker.PlayerTrackerMinimapElementRenderer", "hideTrackerInOtherDimension", "only half of the tracked-player hook applied; they are still hidden, less cheaply"),
+        OptionalHook("xaero.map.mods.gui.WaypointReader", "filterWaypoints", "the marker filter will not hide waypoints on the world map"),
+        OptionalHook("xaero.hud.minimap.waypoint.render.WaypointMapRenderReader", "filterWaypoints", "the marker filter will not hide waypoints on the minimap"),
     )
 
     private val HOOKS = listOf(
@@ -322,6 +326,8 @@ object XaeroAdapter : MapAdapter {
 
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? =
         if (!Waypoints.available()) null else WaypointShare.mine(dimension)
+
+    override fun waypointsIn(dimension: String): List<MarkerFilter.Item> = if (Waypoints.available()) WaypointFilter.of(dimension) else emptyList()
 
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
         WaypointShare.add(dimension, from, waypoints)

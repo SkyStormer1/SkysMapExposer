@@ -87,7 +87,7 @@ internal object JourneyMapTerrainSave {
     }
 
     /** [chunk]'s 256 columns as Xaero records them; null if JourneyMap cached no heights for it. */
-    private fun columns(chunk: JourneyMapChunkCache.Chunk): SharedTerrain.SharedChunk? {
+    fun columns(chunk: JourneyMapChunkCache.Chunk): SharedTerrain.SharedChunk? {
         val surface = chunk.surface ?: return null
         val out = SharedTerrain.SharedChunk()
         for (x in 0 until 16) for (z in 0 until 16) {

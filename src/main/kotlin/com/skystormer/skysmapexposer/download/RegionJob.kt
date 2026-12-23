@@ -23,6 +23,7 @@ import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
+import com.skystormer.skysmapexposer.terrain.NaturalLook
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.nio.file.Path
@@ -240,9 +241,14 @@ open class RegionJob<T>(
      * download; null otherwise. Set up the same way on every map; stops with the job. Finding thread.
      */
     internal fun detailed(blueMap: BlueMap, mapId: String, quality: Config.DownloadQuality): DetailedBlueMap? {
-        if (quality != Config.DownloadQuality.DETAILED) return null
+        if (quality == Config.DownloadQuality.STANDARD) return null
         val picker = registries?.let { BiomePicker.build(it, dimensionId) }
-        return DetailedBlueMap(blueMap, mapId, { cancelled }, picker)
+        return DetailedBlueMap(blueMap, mapId, { cancelled }, picker).also {
+            if (quality == Config.DownloadQuality.WATER) it.onlyWater = { colour, height ->
+                val lab = BlockPalette.toLab(colour and 0xFFFFFF)
+                BlockPalette.isWater(lab.l, lab.a, lab.b, height, hasSea = dimensionId == Config.OVERWORLD)
+            }
+        }
     }
 
     /**
@@ -300,14 +306,19 @@ open class RegionJob<T>(
      */
     fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality): String? {
         // Detailed quality writes more a region than standard: measured apart.
-        val kind = if (quality == Config.DownloadQuality.DETAILED) "$mapKind-detailed" else mapKind
+        val kind = when (quality) {
+            Config.DownloadQuality.STANDARD -> mapKind
+            Config.DownloadQuality.WATER -> "$mapKind-water"
+            Config.DownloadQuality.DETAILED -> "$mapKind-detailed"
+        }
         writesTo = folders.firstOrNull()
         if (found.regions.isEmpty()) return Ui.text("skysmapexposer.download.bluemap_has_nothing_there")
         val (free, total) = DownloadCheck.room(writesTo)
         val copied = HashMap<Long, Long>()
-        val sizes = DownloadCheck.sizesIn(folders, copied)
+        val typical = DownloadCheck.typical(kind, perRegion)
+        val sizes = DownloadCheck.sizesIn(folders, copied, ofCache = typical)
         measuring = Measuring(kind, folders, found.regions, sizes)
-        val estimate = DownloadCheck.estimate(found.regions, sizes, DownloadCheck.typical(kind, perRegion), free, total, copied)
+        val estimate = DownloadCheck.estimate(found.regions, sizes, typical, free, total, copied)
         // A whole map: bounded by a world border, BlueMap's drawn one or the game's (if not the vanilla 30 million).
         val border = if (area != null) null else onClient { MapBorder.border(null, dimensionId, name).first }
         val noBorder = area == null && border?.bounded != true
@@ -473,7 +484,7 @@ open class RegionJob<T>(
      */
     internal fun forEachBlueMapRegion(
         found: Found, area: BlockArea?, guide: BiomeGuide?, gapsOf: ((Int, Int) -> java.util.BitSet?)?,
-        detailed: DetailedBlueMap?, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
+        detailed: DetailedBlueMap?, keepAround: Boolean = false, each: (BlueMapPicture.RegionPicture, DetailedBlueMap.Region?) -> Boolean,
     ) {
         onBlueMap = found
         total = found.regions.size
@@ -522,6 +533,18 @@ open class RegionJob<T>(
                     .onFailure { e -> Log.warn("Could not guess the biomes of region {}, {}: {}", rx, rz, e.toString()) }.getOrNull()
             }
             val detail = detailed?.region(picture, gaps)
+            val natural = detail != null && detailed.natural
+            if (natural || keepAround) {
+                val around = NaturalLook.Around(rx, rz)
+                for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) {
+                    if (cancelled) break
+                    source.tile(tx, tz)?.tile?.let(around::fill)
+                }
+                if (keepAround) picture.around = around
+                if (!cancelled && natural) detail.natural = NaturalLook.day(picture, detail.columns, around).also { day ->
+                    if (detail.onlyWater) for (i in day.indices) if (!detail.hasColumn(i)) day[i] = picture.shaded(i % BlueMapPicture.REGION, i / BlueMapPicture.REGION)
+                }
+            }
             if (cancelled || !each(picture, detail)) break
         }
         if (!cancelled) downloadQualityNote = detailed?.note().orEmpty()

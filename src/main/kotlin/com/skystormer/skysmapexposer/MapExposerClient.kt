@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import com.skystormer.skysmapexposer.pins.PlayerPings
@@ -126,6 +127,8 @@ object MapExposerClient : ClientModInitializer {
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
+                // A proxy can send you on to another server without a leave. A change of dimension never comes here.
+                MarkerFilter.forget()
                 PlayerBeacon.reset()
             }
         }
@@ -137,6 +140,7 @@ object MapExposerClient : ClientModInitializer {
             client.execute {
                 SetupPrompt.left()
                 leaving("the BlueMap session") { Session.end() }
+                leaving("the marker filter") { MarkerFilter.forget() }
                 leaving("live sync") { VoxyLiveSync.forget() }
                 leaving("terrain fill") { TerrainFill.forget() }
                 leaving("progress bossbar") { ProgressBossBar.forget() }
@@ -204,6 +208,7 @@ object MapExposerClient : ClientModInitializer {
             }
         }
         MapMods.adapter?.tick(client, Session.current)
+        BiomePicks.tick()
         MapPins.tick(client.gui.screen())
         RegionJob.tick()
         TerrainSave.tick()
