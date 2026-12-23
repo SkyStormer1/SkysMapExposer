@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
 import com.skystormer.skysmapexposer.terrain.CopySync
 import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.HiresTile
 import com.skystormer.skysmapexposer.terrain.LiveCopy
@@ -276,6 +277,22 @@ class CopySyncTest {
         assertTrue(visits.seenSince(world, 0, 0, planned), "it may not have been saved yet when planned")
         visits.record(world, 0, 0, 3, planned + 5 * 60_000L)
         assertTrue(visits.seenSince(world, 0, 0, planned))
+    }
+
+    @Test
+    fun `the game never waits for a slow mod during a fill, and where you came meanwhile is left alone`(@TempDir folder: Path) {
+        val visits = VisitLog(folder, direct)
+        var given = 0
+        fun give(askFirst: () -> Unit) = FillTarget.giveUnlessSeen(visits, askFirst, { visits.lastSeen(world, 0, 0) != 0 }) { given++ }
+        assertTrue(give {})
+        assertEquals(1, given)
+        assertFalse(give {
+            // While the mod reads its database, the game notes that you came.
+            val game = Thread { visits.record(world, 0, 0, 1) }.apply { start() }
+            game.join(5_000)
+            assertFalse(game.isAlive, "the game had to wait")
+        })
+        assertEquals(1, given)
     }
 
     @Test

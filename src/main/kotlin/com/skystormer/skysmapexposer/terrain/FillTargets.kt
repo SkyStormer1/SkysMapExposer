@@ -71,7 +71,13 @@ interface FillTarget {
      */
     fun prepare(chunk: BuiltChunk): Any? = null
 
-    /** Hands one chunk over, with what [prepare] made of it. Called off the client thread, one chunk at a time. */
+    /** Asks the mod what [accept] has to know first and may take a while to find out. Called right before it, but not while the game may wait. */
+    fun askFirst(chunk: BuiltChunk, prepared: Any?) {}
+
+    /**
+     * Hands one chunk over, with what [prepare] made of it. Called off the client thread, one chunk at a time. The game may
+     * wait for it ([giveUnlessSeen]), so what is slow goes in [askFirst].
+     */
     fun accept(chunk: BuiltChunk, prepared: Any?)
 
     /** Whether the mod is still working through what it was given, so the fill should wait. */
@@ -84,6 +90,18 @@ interface FillTarget {
     fun finished() {}
 
     companion object {
+        /**
+         * Has [give] hand a chunk over, unless [leaveAlone] says you have been there. [visits] is locked for both: the real
+         * chunk is noted there as it comes, so it always reaches the mod after ours, never before. The client thread notes
+         * that and may wait here, so what is slow goes in [askFirst].
+         */
+        internal inline fun giveUnlessSeen(visits: Any, askFirst: () -> Unit, leaveAlone: () -> Boolean, give: () -> Unit): Boolean {
+            askFirst()
+            return synchronized(visits) {
+                if (leaveAlone()) false else true.also { give() }
+            }
+        }
+
         /** Whether [mod] is here to be filled or kept in sync. Never Voxy on 26.4: it has no 26.4 build yet, and nothing may touch another version's. */
         fun isInstalled(mod: String): Boolean {
             //? if >=26.4 {
@@ -477,7 +495,10 @@ class DhTarget private constructor(
     override fun unfit(): String? = whyNotKept()
 
     /** A chunk in DH's form, with the hash DH will have for it, or null when it does not say. */
-    private class Prepared(val chunk: LevelChunk, val hash: Int?)
+    private class Prepared(val chunk: LevelChunk, val hash: Int?) {
+        /** The hash DH had there before, if ours is to be noted ([askFirst]). */
+        var before: Int? = null
+    }
 
     /**
      * DH's own cache of what it has, for this fill. DH answers no question about its terrain without
@@ -578,9 +599,18 @@ class DhTarget private constructor(
         return Prepared(copy, orNull { hashOf(copy) })
     }
 
+    /** DH may read its database for the hash, and the first look at our own record reads a file. */
+    override fun askFirst(chunk: BuiltChunk, prepared: Any?) {
+        prepared as Prepared
+        if (prepared.hash == null || !isNoted(chunk.pos)) return
+        prepared.before = orNull { hashNow(chunk.pos) }
+        session?.dhGround?.knows(dimension, chunk.pos.x(), chunk.pos.z())
+    }
+
+    /** DH only puts the chunk in line here, which is quick. */
     override fun accept(chunk: BuiltChunk, prepared: Any?) {
         prepared as Prepared
-        val before = if (prepared.hash == null || !isNoted(chunk.pos)) null else orNull { hashNow(chunk.pos) }
+        val before = prepared.before?.takeIf { isNoted(chunk.pos) }
         val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(prepared.chunk, level))
         if (!result.success) throw IllegalStateException(result.message)
         if (prepared.hash != null && before != null) session?.dhGround?.gave(dimension, chunk.pos.x(), chunk.pos.z(), prepared.hash, before)
@@ -654,10 +684,10 @@ class DhTarget private constructor(
         val prepared = prepare(chunk) as Prepared
         if (prepared.hash == null) return LiveCopy.Written.NOT_OURS
         if (hash == prepared.hash) return LiveCopy.Written.SAME
-        synchronized(session.visits) {
-            if (session.visits.seenJustNow(dimension, x, z) || !canWrite()) return LiveCopy.Written.NOT_OURS
-            accept(chunk, prepared)
-        }
+        val given = FillTarget.giveUnlessSeen(
+            session.visits, { askFirst(chunk, prepared) }, { session.visits.seenJustNow(dimension, x, z) || !canWrite() },
+        ) { accept(chunk, prepared) }
+        if (!given) return LiveCopy.Written.NOT_OURS
         // On record only once DH has its hash: the next look finds it the SAME then.
         return LiveCopy.Written.GIVEN
     }

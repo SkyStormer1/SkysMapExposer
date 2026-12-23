@@ -218,7 +218,7 @@ internal data class SurfaceDiscovery(
 )
 
 /**
- * Experimental: fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap, around
+ * Fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap, around
  * where you stand (or the whole BlueMap map when [radius] is `0`).
  *
  * Three sources ([Config.TerrainFillSource]): BlueMap's 3D tiles ([ChunkRebuilder]), its flat pictures
@@ -1595,11 +1595,11 @@ object TerrainFill {
                         if (form is Throwable) throw form
                         // Pieces are planned well ahead: where you went since, the mod has the real chunk by now, or is saving it.
                         val visits = job.session.visits
-                        synchronized(visits) {
-                            val (x, z) = chunk.pos.x() to chunk.pos.z()
-                            if (visits.seenSince(job.dimension, x, z, plan.at) || isLoadedNow(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z)) false
-                            else true.also { target.accept(chunk, form) }
-                        }
+                        val (x, z) = chunk.pos.x() to chunk.pos.z()
+                        FillTarget.giveUnlessSeen(
+                            visits, { target.askFirst(chunk, form) },
+                            { visits.seenSince(job.dimension, x, z, plan.at) || isLoadedNow(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
+                        ) { target.accept(chunk, form) }
                     } == true
                     if (ok) synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
                 }
