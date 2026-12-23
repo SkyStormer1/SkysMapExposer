@@ -8,7 +8,6 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.blaze3d.platform.NativeImage
 import journeymap.client.cartography.render.SurfaceRenderer
-import journeymap.client.log.StatTimer
 import journeymap.client.model.block.BlockFlag
 import journeymap.client.model.block.BlockMD
 import journeymap.client.model.chunk.ChunkMD
@@ -37,14 +36,6 @@ internal class JourneyMapPainter private constructor(
 ) {
     /** What one thread draws with, never shared. */
     private class Hand(val snapshots: JourneyMapCacheWrites.Snapshots, val renderer: SurfaceRenderer)
-
-    /** With timers of its own: JourneyMap's are one for all, and warn in its log when two renderers run at once. */
-    private class TimedRenderer : SurfaceRenderer() {
-        init {
-            renderSurfaceTimer = StatTimer.getDisposable("SkysMapExposer.renderSurface")
-            renderSurfacePrepassTimer = StatTimer.getDisposable("SkysMapExposer.renderSurface-prepass")
-        }
-    }
 
     /** The blocks [meet] has seen to. */
     private val met = HashSet<BlockState>()

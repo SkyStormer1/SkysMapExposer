@@ -691,6 +691,7 @@ internal object JourneyMapEdits {
         val running = job ?: return
         running.cancel()
         job = null
+        val noted = running.whenLeft()
         // Writes already handed over finish; what they changed shows when you come back. They hand
         // the chunk cache their columns: only after them is it closed, what it has written, and its thread ended.
         if (!running.closing) {
@@ -703,9 +704,10 @@ internal object JourneyMapEdits {
                 }
                 Log.guarded("Could not save what was written while leaving") { running.records?.saveLate() }
                 running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
+                Log.guarded("Could not note the download you left for undo", noted)
             }
             running.writer.shutdown()
-        }
+        } else Log.guarded("Could not note the download you left for undo", noted)
         RegionJob.last = null
         if (running.waiting.isNotEmpty()) Log.info("{} region(s) of JourneyMap's map were still open in JourneyMap and were not changed", running.waiting.size)
     }
