@@ -225,7 +225,7 @@ object TerrainFormat {
                 shown ?: return null to why
                 val layer = shown.layer
                 val folder = shown.folder
-                val mapped = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE) + inMemory(shown.processor, layer)
+                val mapped = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE) + XaeroWriter.inMemory(shown.processor, layer)
                 val regions = SharedTerrain.regionsIn(wanted, mapped)
                 if (regions.isEmpty() && wanted == null) return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
                 val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
@@ -237,13 +237,6 @@ object TerrainFormat {
                 }
                 if (parts.isEmpty()) return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
                 return RegionReader(from, shown.dimensionId, folder, layer, area, parts) to null
-            }
-
-            /** The regions of [layer] Xaero holds in memory, whether it has saved them yet or not. Client thread. */
-            private fun inMemory(processor: MapProcessor, layer: Int): Set<Pair<Int, Int>> {
-                val held = processor.mapWorld?.currentDimension?.layeredMapRegions?.unsyncedSet ?: return emptySet()
-                // Xaero adds to and takes from it under its own lock.
-                return synchronized(held) { held.filter { it is MapRegion && it.caveLayer == layer }.mapTo(HashSet()) { it.regionX to it.regionZ } }
             }
         }
     }

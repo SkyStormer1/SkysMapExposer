@@ -108,7 +108,8 @@ object MapBackup {
         val region = dimension.layeredMapRegions.getLeaf(origin.layer, x, z) ?: return true
         val id = "${origin.folder}|${regionFile(x, z)}"
         val now = System.currentTimeMillis()
-        val asked = saveAsked[id]
+        // One given up on part way (its job gone) says nothing of what was explored since.
+        val asked = saveAsked[id]?.takeIf { now - it <= SAVE_FIRST_WAIT * 3 }
         if (asked == null) {
             if (!XaeroWriter.mayBeUnsaved(region)) return true
             saveAsked[id] = now
@@ -194,7 +195,9 @@ object MapBackup {
         Backups.backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         return try {
             val origin = Origin(shown.dimensionId, shown.layer, shown.folder, Backups.server())
-            val saving = afterSaving(origin, Backups.regionsIn(shown.folder), { Ui.tell(Ui.text("skysmapexposer.backup.could_not_copy_map")) }) { saved ->
+            // Those Xaero has not saved once yet too: new land has no file for its first minute.
+            val regions = (Backups.regionsIn(shown.folder) + XaeroWriter.inMemory(shown.processor, shown.layer)).distinct()
+            val saving = afterSaving(origin, regions, { Ui.tell(Ui.text("skysmapexposer.backup.could_not_copy_map")) }) { saved ->
                 Ui.tell(Backups.copyWholeMap(saved, Backups.regionsIn(saved.folder).map { (x, z) -> regionFile(x, z) }))
             }
             if (saving == 0) "" else Ui.plural("skysmapexposer.edit.having_xaero_save_region", saving)

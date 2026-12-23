@@ -717,7 +717,7 @@ internal object JourneyMapCacheWrites {
             for ((region, chunks) in byRegion(own.values)) {
                 // Been there and gone again since they were looked at: yours stay.
                 val kinds = kindsInFile(region.first, region.second)
-                for (chunk in chunks) if (kinds[indexOf(chunk)] != Kind.REAL) write(store, chunk)
+                for (chunk in chunks) if (kinds[indexOf(chunk)].free) write(store, chunk)
             }
             store.flush()
         }
@@ -753,7 +753,7 @@ internal object JourneyMapCacheWrites {
             givenTo = null
             byRegion(dropped).forEach { (region, chunks) ->
                 val kinds = kinds(region.first, region.second)
-                for (chunk in chunks) if (kinds[indexOf(chunk)] != Kind.REAL) putIfFree(chunk)
+                for (chunk in chunks) if (kinds[indexOf(chunk)].free) putIfFree(chunk)
             }
         }
 
