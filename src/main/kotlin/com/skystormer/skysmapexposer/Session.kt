@@ -15,6 +15,7 @@ import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
 import com.skystormer.skysmapexposer.terrain.seenByYou
 import com.skystormer.skysmapexposer.tiles.MapPrep
@@ -337,11 +338,23 @@ class Session private constructor(server: Config.Server, private val records: Se
      * for a moment. Only saves run on [io], so the wait is as long as they take. With [handOver] the
      * records go on in the session that takes this one's place, and so does a fill under way.
      */
+    /** What Voxy still had in its queue is lost as you leave: those chunks are looked at again next time ([VoxyInLine]). */
+    private fun doubtInLine() {
+        val lost = VoxyInLine.game.leave().filter { voxySyncIndex.doubt(it.dimension, it.chunkX, it.chunkZ, it.record) }
+        for (chunk in lost) {
+            val x = chunk.chunkX * 16
+            val z = chunk.chunkZ * 16
+            flatRecord.lookAgain(chunk.dimension, x..x + 15, z..z + 15, System.currentTimeMillis())
+        }
+        if (lost.isNotEmpty()) Log.info("{} chunks given to Voxy may not have been taken in: looked at again next time", lost.size)
+    }
+
     private fun close(restarting: Boolean, handOver: Boolean) {
         try {
             // First, so that what they were still writing is on the records before they are saved.
             if (!handOver) Log.guarded("Could not stop the terrain fill") { TerrainFill.forget() }
             Log.guarded("Could not stop live sync") { VoxyLiveSync.forget(this) }
+            if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { doubtInLine() }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
             Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }

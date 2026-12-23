@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.FillTransferTracker
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
+import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
@@ -42,6 +43,48 @@ class VoxySyncTest {
         override fun isShutdown() = false
         override fun isTerminated() = false
         override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
+    @Test
+    fun `a chunk still in the queue on leaving is in doubt, one taken in is not`() {
+        val line = VoxyInLine()
+        fun give(x: Int, sections: Int) {
+            repeat(sections) { line.gaveSection() }
+            line.gave("d", x, 0, 100 + x)
+        }
+        give(1, 5)
+        give(2, 5)
+        give(3, 5)
+        line.look { 15 }
+        line.look { 6 }
+        assertEquals(listOf(2, 3), line.leave().map { it.chunkX })
+        assertEquals(emptyList<Int>(), line.leave().map { it.chunkX })
+        give(4, 5)
+        // Voxy not running says nothing of what it took in.
+        line.look { Int.MAX_VALUE }
+        give(5, 5)
+        // Three of its own wait behind these: only counts as later, never as sooner.
+        line.look { 8 }
+        assertEquals(listOf(4, 5), line.leave().map { it.chunkX })
+        give(6, 5)
+        line.look { 0 }
+        assertEquals(0, line.leave().size)
+    }
+
+    @Test
+    fun `a record in doubt stays BlueMap ground with another hash, and only if nothing was noted since`() {
+        val index = VoxySyncIndex(java.nio.file.Files.createTempDirectory("doubt"), { it.run() })
+        index.put("d", 1, 2, 0xABCDEF, 7, hires3d = true)
+        val record = index.get("d", 1, 2)
+        assertEquals(VoxySyncIndex.pack(0xABCDEF, 7, true), record)
+        assertTrue(index.doubt("d", 1, 2, record))
+        val now = index.get("d", 1, 2)
+        assertTrue(VoxySyncIndex.isHires3d(now))
+        assertEquals(7, VoxySyncIndex.maxSectionOffsetOf(now))
+        assertFalse(VoxySyncIndex.hashOf(now) == 0xABCDEF)
+        assertFalse(index.doubt("d", 1, 2, record))
+        assertFalse(index.doubt("d", 9, 9, 0))
+        assertEquals(1, index.count("d"))
     }
 
     @Test

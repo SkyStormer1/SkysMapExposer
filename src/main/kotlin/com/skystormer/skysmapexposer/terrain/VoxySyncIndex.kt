@@ -82,6 +82,17 @@ class VoxySyncIndex(
         }
     }
 
+    /**
+     * [record] was noted for a chunk that Voxy may never have taken in: it stays BlueMap's, but as nothing BlueMap has now, so
+     * it is given again. Not if something else was noted since.
+     */
+    @Synchronized
+    fun doubt(dimension: String, chunkX: Int, chunkZ: Int, record: Int): Boolean {
+        if (record <= 0 || get(dimension, chunkX, chunkZ) != record) return false
+        put(dimension, chunkX, chunkZ, hashOf(record) xor 1, maxSectionOffsetOf(record), isHires3d(record))
+        return true
+    }
+
     /** Coordinate the final ingest with real chunk visits and sync ownership changes. */
     internal fun ingestIfCurrent(
         visits: VisitLog,

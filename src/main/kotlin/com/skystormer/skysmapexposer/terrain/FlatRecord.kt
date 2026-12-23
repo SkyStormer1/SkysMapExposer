@@ -40,12 +40,18 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
     /** Squares found to differ and not dealt with yet: their hash is no longer what BlueMap has. */
     private val open = HashSet<Triple<String, Long, Int>>()
 
+    /** How many blocks a side a flat tile of each dimension has, once it was looked for. */
+    private val sizes = HashMap<String, Int>()
+
     /** When live sync last checked each dimension, this session. */
     val checkedAt = ConcurrentHashMap<String, Long>()
 
     /** Whether flat tile ([tileX], [tileZ]), of [size] blocks a side, is on record. */
     @Synchronized
-    fun has(dimension: String, tileX: Int, tileZ: Int, size: Int): Boolean = stored(dimension, tileX, tileZ, cells(size)) != null
+    fun has(dimension: String, tileX: Int, tileZ: Int, size: Int): Boolean {
+        sizes[dimension] = size
+        return stored(dimension, tileX, tileZ, cells(size)) != null
+    }
 
     /** Puts a flat tile on record; the squares [had] says Voxy already has 3D ground in stay [UNKNOWN], as that may be older. */
     @Synchronized
@@ -144,6 +150,12 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
             }
         }
         return tiles
+    }
+
+    /** As [lookAgain], in flat tiles of the size last looked for ([has]); nothing if none was. */
+    @Synchronized
+    fun lookAgain(dimension: String, x: IntRange, z: IntRange, at: Long) {
+        lookAgain(dimension, x, z, sizes[dimension] ?: return, at)
     }
 
     private fun lookedAt(dimension: String, key: Long, at: Long) {

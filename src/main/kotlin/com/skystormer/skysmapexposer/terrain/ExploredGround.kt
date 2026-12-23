@@ -179,9 +179,11 @@ internal fun VoxyTarget.deliver(
             session.keptGround.forget(dimension, cx, cz)
             session.servedGround.forget(dimension, cx, cz)
         }
-        return index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) {
+        val given = index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) {
             accept(chunk, oldMaxSectionY, emptySection, replaceExisting = !fillsEmpty)
         }
+        if (given) VoxyInLine.game.gave(dimension, cx, cz, VoxySyncIndex.pack(hash24, chunk.maxOccupiedSection, hires3d))
+        return given
     }
     // Reading and writing Voxy's ground can wait on the disk, so not under the visit log's lock, which
     // the client thread needs. Written first and recorded after: a visit in between leaves it unrecorded.

@@ -26,6 +26,7 @@ One section per version, newest first, written from the commits when the version
 - Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
 - `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
 - Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
+- Leaving while Voxy is still taking in far terrain no longer leaves holes there for good: what it had not taken in is given again next time.
 - On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
 - A file of this mod's that can't be read (your visits, a friend's biomes) is copied aside, never saved over as if it were empty, and chunks in JourneyMap's cache that can't be read are left alone.

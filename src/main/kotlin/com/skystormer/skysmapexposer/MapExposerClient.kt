@@ -16,7 +16,9 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.VoxyTarget
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
@@ -255,6 +257,8 @@ object MapExposerClient : ClientModInitializer {
         MemoryGuard.tickGame()
         TerrainFill.tick(client)
         VoxyLiveSync.tick(Session.current)
+        // Not once the world is gone: Voxy's queue is then empty because it was thrown away.
+        if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
         ProgressBossBar.tick(client)
         CaveNotice.tick(client)
         val session = Session.current ?: return

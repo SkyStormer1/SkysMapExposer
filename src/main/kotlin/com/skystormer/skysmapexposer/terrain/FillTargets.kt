@@ -362,7 +362,7 @@ class VoxyTarget private constructor(
             if (closed) return false
             val section = chunk.sections[i]
             if (section.hasOnlyAir() && chunk.blockLight[i].isEmpty) continue
-            if (!VoxelIngestService.rawIngest(
+            if (!give(
                     world, section, chunk.pos.x(), chunk.minSectionY + i, chunk.pos.z(),
                     chunk.blockLight[i], chunk.skyLight[i],
                 )
@@ -377,7 +377,7 @@ class VoxyTarget private constructor(
                 if (closed) return false
                 val idx = sy - minSy
                 if (idx in chunk.sections.indices && (!chunk.sections[idx].hasOnlyAir() || !chunk.blockLight[idx].isEmpty)) continue
-                if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) return false
+                if (!give(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) return false
             }
             return true
         }
@@ -385,13 +385,17 @@ class VoxyTarget private constructor(
             val newMaxSy = chunk.minSectionY + maxOf(chunk.maxOccupiedSection, -1)
             for (sy in (newMaxSy + 1)..clearAboveMaxSectionY) {
                 if (closed) return false
-                if (!VoxelIngestService.rawIngest(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
+                if (!give(world, emptySection, chunk.pos.x(), sy, chunk.pos.z(), EMPTY_BLOCK_LIGHT, FULL_SKY_LIGHT)) {
                     return false
                 }
             }
         }
         return true
     }
+
+    /** Puts one section in Voxy's queue; false if it is not taken. */
+    private fun give(world: WorldIdentifier, section: LevelChunkSection, x: Int, y: Int, z: Int, blockLight: DataLayer, skyLight: DataLayer): Boolean =
+        VoxelIngestService.rawIngest(world, section, x, y, z, blockLight, skyLight).also { if (it) VoxyInLine.game.gaveSection() }
 
     /**
      * Writes only what BlueMap shows of [chunk] into what Voxy has there ([mergeSeen]). False if Voxy went
@@ -415,6 +419,9 @@ class VoxyTarget private constructor(
         private const val ALL_FOUR = 0b1111
         private val EMPTY_BLOCK_LIGHT = DataLayer()
         private val FULL_SKY_LIGHT = DataLayer(ByteArray(2048) { 0xFF.toByte() })
+
+        /** As [ingestQueueSize], but never "none" when Voxy is not running. */
+        fun queued(): Int = VoxyCommon.getInstance()?.ingestService?.taskCount ?: Int.MAX_VALUE
 
         fun ingestQueueSize(): Int = VoxyCommon.getInstance()?.ingestService?.taskCount ?: 0
 
