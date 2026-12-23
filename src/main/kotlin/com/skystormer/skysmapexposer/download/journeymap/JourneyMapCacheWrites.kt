@@ -493,11 +493,15 @@ internal object JourneyMapCacheWrites {
         internal val heights: Pair<Int, Int>?,
     )
 
-    /** Where [dimension]'s chunks go in the world you are in; null outside one. */
-    fun placeOf(dimension: String): Place? {
+    /**
+     * Where [dimension]'s chunks go in the world you are in; null outside one. With its [dimensionFolder],
+     * in the world that is of, which on a network may be another than the one you are in.
+     */
+    fun placeOf(dimension: String, dimensionFolder: Path? = null): Place? {
         val level = Minecraft.getInstance().level ?: return null
-        val folder = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain) ?: return null
-        val heights = if (level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
+        val here = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain)
+        val folder = dimensionFolder?.let { plain(JourneyMapFiles.chunkCacheIn(it)) } ?: here ?: return null
+        val heights = if (folder == here && level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
         return Place(dimension, JourneyMapEdits.serverFolder(), folder, level.registryAccess(), heights)
     }
 

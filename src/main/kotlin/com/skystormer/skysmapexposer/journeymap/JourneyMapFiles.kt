@@ -51,11 +51,19 @@ internal object JourneyMapFiles {
      */
     fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
 
+    /** Whether [folder] is the day map folder of [dimension] in the world you are in now, and not in another of the same network. Client thread. */
+    fun isShown(dimension: String, folder: Path): Boolean = sameFolder(dayFolder(dimension), folder)
+
+    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
+
     /** How JourneyMap names its region pictures ([regionFile]), to date them by ([RegionAges]). */
     val REGION_NAMES = RegionAges.Names("*.png", Regex("(-?\\d+),(-?\\d+)\\.png"))
 
     /** JourneyMap's chunk cache of [dimension] in the world you are in: one file per region, `c.x.z.jmc`. */
-    fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("chunk_cache")
+    fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.let(::chunkCacheIn)
+
+    /** The chunk cache of the dimension whose folder is [dimensionFolder], in whichever world that is. */
+    fun chunkCacheIn(dimensionFolder: Path): Path = dimensionFolder.resolve("chunk_cache")
 
     /**
      * JourneyMap's folder for [dimension] in the world you are in: its map types' folders are inside.

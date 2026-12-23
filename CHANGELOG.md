@@ -43,6 +43,7 @@ One section per version, newest first, written from the commits when the version
 - When Xaero can't save a region (a full drive, a file in use), a download or clear no longer says it is done: it names that region as not saved, and live sync tries it again. A copy is never taken of a file that is missing your newest exploring.
 - Leaving the server right after an undo on Xaero's map no longer brings part of the undone download back. If you close the game that quickly, it is put right when you join again. Anything you explored after the undo is left alone.
 - Undoing a big change on Xaero's map is much faster: about two minutes less for 2,000 regions.
+- Undo on JourneyMap's map holds now when JourneyMap saves the undone picture over it, and keeps what you explored meanwhile. If it can't be made to hold, you are told. It also changes only the world the copy came from, also JourneyMap's night, topo and biome maps.
 - If the game crashes during a download, clear, friend's map or restore, undo takes back that one, not the change before it.
 - On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
