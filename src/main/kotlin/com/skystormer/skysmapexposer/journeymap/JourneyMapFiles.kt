@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
+import com.skystormer.skysmapexposer.sharing.ShareFormat
 import journeymap.client.io.FileHandler
 import journeymap.client.model.map.MapType
 import journeymap.client.model.region.ImageHolder
@@ -54,7 +55,7 @@ internal object JourneyMapFiles {
      * Null before it has one, or if this JourneyMap has moved the methods it is asked of
      * ([JourneyMapAdapter.missingInternals] names which).
      */
-    fun dimensionFolder(dimension: String): Path? = try {
+    fun dimensionFolder(dimension: String): Path? = if (!ShareFormat.staysPut(dimension)) null else try {
         FileHandler.getJMWorldDir(Minecraft.getInstance())?.let { FileHandler.getDimPath(it, levelKey(dimension)) }
     } catch (e: LinkageError) {
         null
@@ -125,6 +126,23 @@ internal object JourneyMapFiles {
             false
         }
     }
+
+    /**
+     * Hands [holder] what changed from [before] to [after], but where JourneyMap has drawn since [before] was read:
+     * that is newer, and in no copy. [native] is [after] as [toNative] makes it, if at hand. False if this JourneyMap
+     * does not take it. Client thread.
+     */
+    fun handOver(holder: ImageHolder, before: IntArray, after: IntArray, native: IntArray? = null): Boolean {
+        // Nothing in it yet to lose.
+        val now = pixelsOf(holder) ?: return replaceHeld(holder, after, native)
+        // Nearly always nothing was drawn meanwhile, and the new picture is copied in whole.
+        if (native != null && now.contentEquals(before)) return replaceHeld(holder, after, native)
+        return replaceHeld(holder, mergeSince(now, before, after))
+    }
+
+    /** [now] with each pixel that changed from [before] to [after] put in where [now] is still as [before]. */
+    internal fun mergeSince(now: IntArray, before: IntArray, after: IntArray): IntArray =
+        IntArray(now.size) { i -> if (after[i] != before[i] && now[i] == before[i]) after[i] else now[i] }
 
     /** Writes [pixels] into [backup] as a held region's picture before it is changed, unless it already has one. */
     fun backUpHeld(pixels: IntArray, backup: Path) {

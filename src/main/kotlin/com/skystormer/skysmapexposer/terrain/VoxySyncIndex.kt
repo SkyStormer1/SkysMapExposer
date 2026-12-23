@@ -120,16 +120,16 @@ class VoxySyncIndex(
 
     @Synchronized
     fun save() {
-        for (dimension in changed) {
+        for (dimension in changed.toList()) {
             val copy = Long2IntOpenHashMap(entriesIn(dimension))
             val path = fileFor(dimension)
             try {
                 io.execute { write(path, copy) }
             } catch (_: RejectedExecutionException) {
-                break
+                return // the session has ended: still to be written, if by another thread
             }
+            changed.remove(dimension)
         }
-        changed.clear()
     }
 
     private fun entriesIn(dimension: String): Long2IntOpenHashMap =

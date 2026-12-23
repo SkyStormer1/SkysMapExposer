@@ -175,15 +175,18 @@ object BiomeGrids {
         return Grid(palette, cells)
     }
 
-    /** The grid in [path]: [EMPTY] if there is no file or it does not read. */
+    /** The grid in [path]: [EMPTY] if there is no file, [UNREADABLE] if there is one that does not read. */
     fun read(path: Path): Grid {
         return try {
-            readFramed(path, MAGIC, FORMAT, ::readBody) ?: EMPTY
+            SafeFiles.whenFree { readFramed(path, MAGIC, FORMAT, ::readBody) } ?: if (Files.notExists(path)) EMPTY else UNREADABLE
         } catch (e: Exception) {
             Log.warn("Could not read the biomes in {}: {}", path.fileName, e.toString())
-            EMPTY
+            UNREADABLE
         }
     }
+
+    /** Empty to look at, as [EMPTY], but for a file that has something this could not read: not to be written over without a copy. */
+    val UNREADABLE = Grid(emptyList(), ShortArray(0))
 
     /** When [path] was last written, or 0 if there is no file. */
     fun fileTime(path: Path): Long = try {

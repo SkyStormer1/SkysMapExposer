@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * When you last had each chunk loaded, per dimension, for one server. The same record, under
@@ -71,12 +72,16 @@ class VisitLog(
     /** Writes every dimension that has changed, off the client thread. */
     @Synchronized
     fun save() {
-        for (dimension in changed) {
+        for (dimension in changed.toList()) {
             val copy = Long2IntOpenHashMap(visitsIn(dimension))
             val path = fileFor(dimension)
-            io.execute { write(path, copy) }
+            try {
+                io.execute { write(path, copy) }
+            } catch (_: RejectedExecutionException) {
+                return // the session has ended: nothing more is saved of it
+            }
+            changed.remove(dimension)
         }
-        changed.clear()
     }
 
     private fun visitsIn(dimension: String): Long2IntOpenHashMap =

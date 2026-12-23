@@ -28,6 +28,7 @@ import java.lang.reflect.Constructor
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.BitSet
 import java.util.EnumMap
 import java.util.concurrent.Executors
 
@@ -52,7 +53,8 @@ import java.util.concurrent.Executors
  */
 internal object JourneyMapCacheWrites {
 
-    enum class Kind { ABSENT, REAL, ADDED, WITHDRAWN }
+    /** What is in the cache for a chunk. Only where it is [free] may this mod write: never over JourneyMap's own, nor what could not be read. */
+    enum class Kind(val free: Boolean) { ABSENT(true), REAL(false), ADDED(true), WITHDRAWN(true), UNREADABLE(false) }
 
     /** Where the mark goes in the lowest layer, and its two forms. */
     private val MARK_AT = arrayOf(intArrayOf(0, 0), intArrayOf(15, 15), intArrayOf(0, 15), intArrayOf(15, 0))
@@ -132,7 +134,7 @@ internal object JourneyMapCacheWrites {
                     val lines = StringBuilder()
                     for (index in 0 until 32 * 32) {
                         val chunk = region.chunks[index] ?: continue
-                        if (kinds[index] == Kind.REAL) continue
+                        if (!kinds[index].free) continue
                         val cx = region.regionX * 32 + (index and 31)
                         val cz = region.regionZ * 32 + (index shr 5)
                         val snapshot = target.build(cx, cz, chunk, { keep(index, it) }, ADDED) ?: continue
@@ -271,8 +273,10 @@ internal object JourneyMapCacheWrites {
         /** Each chunk of region ([rx], [rz]) by kind, `z * 32 + x`: from the file, and JourneyMap's memory where it has newer. */
         fun kinds(rx: Int, rz: Int): Array<Kind> {
             // Only the light is needed, for the mark: the blocks are left undecoded.
-            val read = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(folder, rx, rz), registries, withLight = true)
-            val kinds = Array(32 * 32) { kindOf(read[it]) }
+            val unread = BitSet(32 * 32)
+            val read = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(folder, rx, rz), registries, withLight = true, unread = unread)
+            if (!unread.isEmpty && toldUnread.add(folder)) Log.warn("{} chunks of region {}, {} in JourneyMap's chunk cache could not be read, so they are left as they are", unread.cardinality(), rx, rz)
+            val kinds = Array(32 * 32) { if (unread[it]) Kind.UNREADABLE else kindOf(read[it]) }
             if (open) for (i in kinds.indices) {
                 val snapshot = JMChunkCache.INSTANCE.getMemOnly(ChunkPos(rx * 32 + (i and 31), rz * 32 + (i shr 5))) ?: continue
                 kinds[i] = kindOf(snapshot)
@@ -284,7 +288,7 @@ internal object JourneyMapCacheWrites {
         fun stillFree(cx: Int, cz: Int): Boolean {
             if (!open) return true
             val held = JMChunkCache.INSTANCE.getMemOnly(ChunkPos(cx, cz)) ?: return true
-            return kindOf(held) != Kind.REAL
+            return kindOf(held).free
         }
 
         /**
@@ -385,4 +389,7 @@ internal object JourneyMapCacheWrites {
     fun ledgerIn(backups: Path): Path = backups.resolve(LEDGER)
 
     private const val LEDGER = "journeymap-cache.txt"
+
+    /** The folders whose unreadable chunks were logged. */
+    private val toldUnread = java.util.concurrent.ConcurrentHashMap.newKeySet<Path>()
 }

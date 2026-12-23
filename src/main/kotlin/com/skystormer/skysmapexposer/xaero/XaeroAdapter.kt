@@ -334,8 +334,10 @@ object XaeroAdapter : MapAdapter {
 
     override val takesShapes: Boolean get() = true
 
-    // Xaero's world map keeps the dimension it shows while a question screen is open: nothing to carry.
-    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed)
+    // The question before a big save is on the map too: left, the map would go back to your own dimension, and that be saved.
+    override fun onTheMap(screen: Screen?): Boolean = super.onTheMap(screen) || (screen != null && screen === SharedTerrain.asking)
+
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed, dimension)
 
     override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
 

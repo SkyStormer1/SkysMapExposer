@@ -57,8 +57,8 @@ object TerrainFiles {
      * and layer shown when null, to a file, as [TerrainSave] says; read from your map a slice at a
      * time ([frame]).
      */
-    fun save(wanted: ShareFormat.Area?, confirmed: Boolean): SharedTerrain.Answer = TerrainSave.save(confirmed) {
-        val (reader, why) = TerrainFormat.RegionReader.plan(ChatShare.me(), wanted)
+    fun save(wanted: ShareFormat.Area?, confirmed: Boolean, dimension: String? = null): SharedTerrain.Answer = TerrainSave.save(confirmed) {
+        val (reader, why) = TerrainFormat.RegionReader.plan(ChatShare.me(), wanted, dimension)
         reader?.let { TerrainSave.Plan(it.dimensionId, it.layer, it.area, it.batches) { save -> saving = Saving(it, save) } } to why
     }
 

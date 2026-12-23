@@ -71,6 +71,7 @@ class ChatShareTest {
         for (body in listOf(
             "$MARKER* ping at 1 2 in minecraft:overworld",
             "$MARKER* ping at 1 2 3 in Not A Dimension",
+            "$MARKER* ping at 1 2 3 in minecraft:../other",
             "$MARKER* ping at 99999999 2 3 in minecraft:overworld",
         )) assertFalse(client.inbox.chat(Kind.PRIVATE, "Friend", body), body)
         assertTrue(client.pings.isEmpty())

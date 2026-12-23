@@ -18,6 +18,7 @@ import xaero.map.MapProcessor
 import xaero.map.WorldMapSession
 import xaero.map.region.MapBlock
 import xaero.map.region.MapRegion
+import xaero.map.world.MapDimension
 import xaero.map.region.MapTileChunk
 import xaero.map.region.Overlay
 import java.nio.file.Files
@@ -166,12 +167,40 @@ object XaeroWriter {
      */
     fun release(region: MapRegion) {
         synchronized(region) {
-            if (!markedByUs.remove(region)) return
-            val player = Minecraft.getInstance().player
-            if (player != null && abs(region.regionX - (player.blockX shr 9)) <= 1 && abs(region.regionZ - (player.blockZ shr 9)) <= 1) return
+            if (!markedByUs.remove(region) || nearYou(region)) return
             region.setBeingWritten(false)
         }
     }
+
+    /** Whether you are in [region] or one beside it, so Xaero's own writer may be adding to it. */
+    private fun nearYou(region: MapRegion): Boolean {
+        val player = Minecraft.getInstance().player ?: return false
+        return abs(region.regionX - (player.blockX shr 9)) <= 1 && abs(region.regionZ - (player.blockZ shr 9)) <= 1
+    }
+
+    /**
+     * Whether Xaero may hold something of [region] that its file does not have yet. Xaero saves by its
+     * "being written" mark, about once a minute; a chunk's "changed" only says its picture is to be drawn
+     * again, and is gone long before the save. Not where the mark is only this mod's, for reading ([loaded]).
+     */
+    fun mayBeUnsaved(region: MapRegion): Boolean = synchronized(region) {
+        if (region.loadState.toInt() != LOADED) return false
+        if (region.isBeingWritten && (region !in markedByUs || nearYou(region))) return true
+        for (x in 0 until 8) for (z in 0 until 8) if (region.getChunk(x, z)?.wasChanged() == true) return true
+        false
+    }
+
+    /**
+     * The folder of cave [layer] of the map Xaero has of [dimension] just now, or null if it has not chosen one.
+     * A network can have several worlds with the same dimensions, each a map of its own.
+     */
+    fun folderNow(dimension: MapDimension, layer: Int): Path? =
+        dimension.currentMultiworld?.let { dimension.mainFolderPath?.resolve(it) }?.let { layerFolder(it, layer) }
+
+    /** Whether [folder] is that of [layer] of the map Xaero has of [dimension] just now ([folderNow]). */
+    fun isFolderNow(dimension: MapDimension, layer: Int, folder: Path): Boolean = sameFolder(folderNow(dimension, layer), folder)
+
+    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
 
     /**
      * Writes Xaero's 64-block tile chunks [from] until [until] (numbered `x * 8 + z` within the

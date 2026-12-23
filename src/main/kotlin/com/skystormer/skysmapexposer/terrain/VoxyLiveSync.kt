@@ -225,6 +225,11 @@ object VoxyLiveSync {
         return runCatching { level.chunkSource.hasChunk(cx, cz) }.getOrDefault(true)
     }
 
+    /** Stops it if it works for [session], which ends. */
+    fun forget(session: Session) {
+        if (job?.session === session) forget()
+    }
+
     fun forget() {
         val current = job ?: return
         job = null

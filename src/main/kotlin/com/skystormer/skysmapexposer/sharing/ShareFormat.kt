@@ -64,7 +64,13 @@ object ShareFormat {
     /** A dimension's id as a share or a file may name it: `namespace:path`, each part short and plain. */
     val DIMENSION = Regex("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,64}")
 
-    fun validDimension(id: String) = DIMENSION.matches(id)
+    fun validDimension(id: String) = DIMENSION.matches(id) && staysPut(id)
+
+    /**
+     * Whether [id] made into a folder's path, as maps do with a dimension's, stays inside the folder it is put in:
+     * no part of it empty or only dots. Someone else's text could otherwise name another server's folder.
+     */
+    fun staysPut(id: String) = id.split(':', '/', '\\').none { part -> part.all { it == '.' } }
 
     // ---- waypoints ----
 

@@ -258,6 +258,9 @@ object TerrainFill {
     private const val DOWNLOADERS = 3
     private val BUILDERS = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 3)
 
+    /** How long leaving waits for a fill to stop, as for live sync. */
+    private const val NOTED_WAIT_MS = 500L
+
     /** Pieces downloaded and rebuilt ahead of the one the mods are taking: enough to keep every thread busy, few enough to hold little memory. */
     private val AHEAD = BUILDERS + 3
     private const val KEPT_TILES = 48
@@ -328,6 +331,8 @@ object TerrainFill {
         val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
         @Volatile var endedAt = 0L
         @Volatile var thread: Thread? = null
+        /** Once what it wrote is on the session's records, and those are handed over to be saved. */
+        val noted = java.util.concurrent.CountDownLatch(1)
         @Volatile var blueMap: BlueMap? = null
     }
 
@@ -417,6 +422,8 @@ object TerrainFill {
         runCatching { current.blueMap?.close() }
         current.thread?.interrupt()
         job = null
+        // The records are saved and closed next: what it is in the middle of handing over goes on them first.
+        runCatching { current.noted.await(NOTED_WAIT_MS, TimeUnit.MILLISECONDS) }
     }
 
     /**
@@ -844,6 +851,7 @@ object TerrainFill {
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
             runCatching { job.session.voxySyncIndex.save() }
+            job.noted.countDown()
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }

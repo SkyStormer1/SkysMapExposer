@@ -219,8 +219,10 @@ internal object JourneyMapOtherMaps {
         for (i in 0 until CHUNKS) when (kinds[i]) {
             Kind.ADDED -> if (all != 0 && drawn[i].toInt() and all != all) toDraw.add(i)
             Kind.WITHDRAWN -> if (drawn[i].toInt() != 0) toWipe.add(i)
+            // Not known what is there now: what was drawn stays on record.
+            Kind.UNREADABLE -> {}
             // Mapped by JourneyMap since: it drew all its maps of it, over whatever was there.
-            else -> drawn[i] = 0
+            Kind.REAL, Kind.ABSENT -> drawn[i] = 0
         }
         if (toDraw.isNotEmpty() || toWipe.isNotEmpty()) {
             val world = FileHandler.getJMWorldDir(minecraft) ?: return false

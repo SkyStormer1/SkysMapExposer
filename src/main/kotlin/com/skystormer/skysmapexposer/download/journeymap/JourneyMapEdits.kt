@@ -85,6 +85,8 @@ internal object JourneyMapEdits {
     private class Written(
         val edit: Edit, val pixels: IntArray?, val changed: ChunkCount = ChunkCount(), val failed: String? = null,
         val before: IntArray? = null, val native: IntArray? = null,
+        /** The region's file as it was read, before the change, for a region not held then. */
+        val was: IntArray? = null,
     )
 
     private class Job(kind: RegionJob.Kind, session: Session?, dimension: String, val folder: Path) :
@@ -608,6 +610,7 @@ internal object JourneyMapEdits {
                 if (pixels == null) {
                     Written(edit, null, failed = UNREADABLE)
                 } else {
+                    val was = pixels.copyOf()
                     val changed = edit.apply(pixels, file)
                     val notCopied = if (changed.any) backedUp { Backups.copyAsideOnce(file.parent, job.backups, file.fileName.toString()) } else null
                     if (notCopied != null) {
@@ -619,7 +622,7 @@ internal object JourneyMapEdits {
                             JourneyMapFiles.write(file, pixels)
                             keepInCache(edit, pixels)
                         }
-                        Written(edit, pixels.takeIf { changed.any }, changed)
+                        Written(edit, pixels.takeIf { changed.any }, changed, was = was)
                     }
                 }
             } catch (e: Exception) {
@@ -654,11 +657,12 @@ internal object JourneyMapEdits {
         val pixels = done.pixels ?: return edit.wrote?.invoke() ?: Unit
         done.before?.let { before -> return afterHeld(job, edit, before, pixels, done.native, done.changed) }
         // JourneyMap may have opened the region while it was being written, from the file as it was:
-        // handed the new picture, or it would save the old one over the file. If it will not take it,
+        // handed what changed, or it would save the old one over the file; not over what it has drawn
+        // there since ([JourneyMapFiles.handOver]). If it will not take it,
         // the region is named as written but kept open, as it may yet be saved over; its copy stays
         // for an undo. The rest is told of the file either way, so it matches what is on the drive.
         val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
-        if (holder != null && !JourneyMapFiles.replaceHeld(holder, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
+        if (holder != null && !JourneyMapFiles.handOver(holder, done.was ?: pixels, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
         else {
             job.counted(done.changed)
             edit.wrote?.invoke()
@@ -708,16 +712,9 @@ internal object JourneyMapEdits {
      */
     private fun afterHeld(job: Job, edit: Edit, before: IntArray, pixels: IntArray, native: IntArray?, changed: ChunkCount) {
         val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
-        val now = holder?.let(JourneyMapFiles::pixelsOf)
         // Its columns are in the chunk cache already.
-        if (holder == null || now == null) return write(job, Edit(edit.regionX, edit.regionZ, wrote = edit.wrote, apply = edit.apply))
-        // Nearly always nothing was drawn meanwhile, and the new picture is copied in whole; else only what changed, merged here.
-        val replaced = if (native != null && now.contentEquals(before)) {
-            JourneyMapFiles.replaceHeld(holder, pixels, native)
-        } else {
-            for (i in now.indices) if (pixels[i] != before[i] && now[i] == before[i]) now[i] = pixels[i]
-            JourneyMapFiles.replaceHeld(holder, now)
-        }
+        if (holder == null || JourneyMapFiles.pixelsOf(holder) == null) return write(job, Edit(edit.regionX, edit.regionZ, wrote = edit.wrote, apply = edit.apply))
+        val replaced = JourneyMapFiles.handOver(holder, before, pixels, native)
         // JourneyMap would not take it: listed as kept open, never dropped without a word. Its
         // backup stays, and a later download fills it in once JourneyMap lets the region go.
         if (!replaced) return job.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)

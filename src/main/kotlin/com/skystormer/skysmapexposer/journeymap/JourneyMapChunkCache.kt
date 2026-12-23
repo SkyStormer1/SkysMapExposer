@@ -30,6 +30,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.zip.InflaterInputStream
 
 /**
@@ -125,13 +126,18 @@ internal object JourneyMapChunkCache {
     /**
      * Every chunk of the region file [file] (index `z * 32 + x` within it), null where it has none;
      * [withBlocks] to read blocks and light too, [withLight] for light without the blocks. Off the
-     * client thread.
+     * client thread. Chunks it has but this cannot read go in [unread]: null too, but not none.
      */
-    fun readRegion(file: Path, registries: RegistryAccess, withBlocks: Boolean = false, withLight: Boolean = withBlocks): Array<Chunk?> {
+    fun readRegion(
+        file: Path, registries: RegistryAccess, withBlocks: Boolean = false, withLight: Boolean = withBlocks, unread: BitSet? = null,
+    ): Array<Chunk?> {
         val chunks = arrayOfNulls<Chunk>(CHUNKS)
         if (!Files.isRegularFile(file)) return chunks
         val bytes = Files.readAllBytes(file)
-        val (offsets, lengths) = index(ByteBuffer.wrap(bytes), bytes.size.toLong()) ?: return chunks
+        if (bytes.isEmpty()) return chunks
+        val index = index(ByteBuffer.wrap(bytes), bytes.size.toLong())
+        unread?.let { if (index == null) it.set(0, CHUNKS) else it.or(index.bad) }
+        val (offsets, lengths) = index ?: return chunks
         val decoder = Decoder(registries, withBlocks, withLight)
         for (i in 0 until CHUNKS) {
             if (lengths[i] == 0) continue
@@ -140,6 +146,7 @@ internal object JourneyMapChunkCache {
             } catch (e: Exception) {
                 null
             }
+            if (chunks[i] == null) unread?.set(i)
         }
         return chunks
     }
@@ -161,8 +168,14 @@ internal object JourneyMapChunkCache {
         }
     }
 
-    /** Where each chunk is and how long, after checking the header; null for a file this cannot read. */
-    private fun index(buffer: ByteBuffer, fileSize: Long): Pair<IntArray, IntArray>? {
+    /** Where each chunk is and how long (0 for none), and those whose place in the file cannot be right. */
+    private class Index(private val offsets: IntArray, private val lengths: IntArray, val bad: BitSet) {
+        operator fun component1() = offsets
+        operator fun component2() = lengths
+    }
+
+    /** A file's [Index], after checking the header; null for a file this cannot read. */
+    private fun index(buffer: ByteBuffer, fileSize: Long): Index? {
         if (buffer.remaining() < DATA_START) return null
         val magic = ByteArray(4).also(buffer::get)
         val version = buffer.get()
@@ -178,12 +191,16 @@ internal object JourneyMapChunkCache {
         buffer.position(HEADER)
         val offsets = IntArray(CHUNKS) { buffer.int }
         val lengths = IntArray(CHUNKS) { buffer.int }
+        val wrong = BitSet(CHUNKS)
         for (i in 0 until CHUNKS) {
             val bad = lengths[i] < 0 || lengths[i] > MAX_CHUNK ||
                 (lengths[i] > 0 && (offsets[i] < DATA_START || offsets[i].toLong() + lengths[i] > fileSize))
-            if (bad) lengths[i] = 0
+            if (bad) {
+                lengths[i] = 0
+                wrong.set(i)
+            }
         }
-        return offsets to lengths
+        return Index(offsets, lengths, wrong)
     }
 
     private fun inflate(bytes: ByteArray, offset: Int, length: Int): DataInputStream {
