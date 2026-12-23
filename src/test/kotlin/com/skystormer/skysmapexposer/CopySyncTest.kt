@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
 import com.skystormer.skysmapexposer.terrain.CopySync
 import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.HiresTile
 import com.skystormer.skysmapexposer.terrain.LiveCopy
@@ -37,12 +38,14 @@ class CopySyncTest {
         val written = ArrayList<ChunkPos>()
         var answer = LiveCopy.Written.WRITTEN
         var trouble: Throwable? = null
+        var servers: Map<ChunkPos, Long> = emptyMap()
+        override fun servers(positions: List<ChunkPos>) = servers.filterKeys { it in positions }
         override fun ours(positions: List<ChunkPos>): Set<ChunkPos> {
             trouble?.let { throw it }
             return positions.filterTo(HashSet()) { it in mine }
         }
 
-        override fun replace(chunk: BuiltChunk, canWrite: () -> Boolean): LiveCopy.Written {
+        override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
             if (!canWrite()) return LiveCopy.Written.NOT_OURS
             written += chunk.pos
             return answer
@@ -52,8 +55,8 @@ class CopySyncTest {
     private val tile = CopySync.Got(ChunkRebuilder.Tile(HiresTile.read(ByteArray(0)), 0, 0))
     private fun built(chunks: List<ChunkPos>) = chunks.map { BuiltChunk(it, 0, emptyArray(), emptyArray(), emptyArray(), 0, 0) }
 
-    private fun update(sync: CopySync, asked: MutableList<Pair<Int, Int>> = ArrayList(), stopped: Boolean = false, tileAt: (Int, Int) -> CopySync.Got = { _, _ -> tile }) =
-        sync.update(sync.copies, layout, 0, 0, { x, z -> asked += x to z; tileAt(x, z) }, { chunks, _ -> built(chunks) }, { stopped })
+    private fun update(sync: CopySync, asked: MutableList<Pair<Int, Int>> = ArrayList(), stopped: Boolean = false, oldUntil: Long = 0L, tileAt: (Int, Int) -> CopySync.Got = { _, _ -> tile }) =
+        sync.update(sync.copies, layout, 0, 0, { x, z -> asked += x to z; tileAt(x, z) }, { chunks, _ -> built(chunks) }, { stopped }, oldUntil)
 
     @Test
     fun `ground with nothing on record is only recorded, and later squares that changed are found`(@TempDir folder: Path) {
@@ -115,6 +118,43 @@ class CopySyncTest {
         val rejoined = CopySync(world, listOf(Copy(folder, direct, copy.mine))) { false }
         rejoined.compare(0, 0, size, hashes, 20L)
         assertEquals(listOf(1), rejoined.cells.map { it.cell })
+    }
+
+    @Test
+    fun `the server's land is only replaced by something BlueMap drew after it`(@TempDir folder: Path) {
+        val minute = 60_000L
+        val copy = Copy(folder, direct, emptySet())
+        // From minute 100, in square 0; and from minute 200, in square 1.
+        copy.servers = mapOf(ChunkPos(0, 0) to 6_000L, ChunkPos(2, 0) to 12_000L)
+        val sync = CopySync(world, listOf(copy)) { false }
+        sync.compare(0, 0, size, hashes, 150 * minute)
+        val later = intArrayOf(9, 9, 9, 9)
+        assertTrue(sync.compare(0, 0, size, later, 300 * minute))
+        assertEquals(listOf(0), sync.cells.map { it.cell }, "square 1 may have changed before the server's copy")
+        assertEquals(listOf(0), copy.flat.differing(world, 0, 0, later))
+        assertTrue(update(sync, oldUntil = sync.cells.first().oldUntil).settled)
+        assertEquals(listOf(ChunkPos(0, 0)), copy.written)
+        update(sync)
+        assertEquals(1, copy.written.size, "without a time it can't be told")
+    }
+
+    @Test
+    fun `what the server sends now is left to it, and looked at once it stops`(@TempDir folder: Path) {
+        val copy = Copy(folder, direct, setOf(ChunkPos(0, 0), ChunkPos(2, 0)))
+        var sends = true
+        val sync = CopySync(world, listOf(copy), covered = { _, at -> sends && at.x() < 2 }) { false }
+        sync.compare(0, 0, size, hashes, 10L)
+        val later = intArrayOf(9, 9, 3, 4)
+        assertTrue(sync.compare(0, 0, size, later, 20L))
+        assertEquals(listOf(1), sync.cells.map { it.cell })
+        assertEquals(listOf(0, 1), copy.flat.differing(world, 0, 0, later), "still to be done")
+        assertFalse(update(sync).settled)
+        assertTrue(copy.written.isEmpty())
+        sends = false
+        sync.compare(0, 0, size, later, 30L)
+        assertEquals(setOf(0, 1), sync.cells.map { it.cell }.toSet())
+        assertTrue(update(sync).settled)
+        assertEquals(listOf(ChunkPos(0, 0)), copy.written)
     }
 
     @Test
@@ -237,6 +277,22 @@ class CopySyncTest {
         assertTrue(visits.seenSince(world, 0, 0, planned), "it may not have been saved yet when planned")
         visits.record(world, 0, 0, 3, planned + 5 * 60_000L)
         assertTrue(visits.seenSince(world, 0, 0, planned))
+    }
+
+    @Test
+    fun `the game never waits for a slow mod during a fill, and where you came meanwhile is left alone`(@TempDir folder: Path) {
+        val visits = VisitLog(folder, direct)
+        var given = 0
+        fun give(askFirst: () -> Unit) = FillTarget.giveUnlessSeen(visits, askFirst, { visits.lastSeen(world, 0, 0) != 0 }) { given++ }
+        assertTrue(give {})
+        assertEquals(1, given)
+        assertFalse(give {
+            // While the mod reads its database, the game notes that you came.
+            val game = Thread { visits.record(world, 0, 0, 1) }.apply { start() }
+            game.join(5_000)
+            assertFalse(game.isAlive, "the game had to wait")
+        })
+        assertEquals(1, given)
     }
 
     @Test

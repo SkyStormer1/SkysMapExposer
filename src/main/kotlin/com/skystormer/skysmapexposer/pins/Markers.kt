@@ -56,9 +56,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     /**
      * A player on the map: one BlueMap reports in this map's dimension, [map] being the BlueMap map
-     * that did; or a friend Sky's Map Sync shares ([MapSyncPlayers]), with no [map].
+     * that did; or one the server itself sends ([fromServer]); or a friend Sky's Map Sync shares
+     * ([MapSyncPlayers]), with neither.
      */
-    class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val map: String? = null) : Pin(label, x, y, z)
+    class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val map: String? = null, val fromServer: Boolean = false) : Pin(label, x, y, z)
 
     /** A spot a trusted player pinged ([PlayerPings]): their face under a flashing beam. */
     class Ping(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val startedAt: Long) : Pin(label, x, y, z) {

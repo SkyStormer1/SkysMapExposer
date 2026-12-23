@@ -37,6 +37,7 @@ import journeymap.api.v2.common.Context
 import journeymap.client.model.block.BiomeMD
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 import java.util.UUID
@@ -76,6 +77,7 @@ object JourneyMapAdapter : MapAdapter {
 
     /** Hooks that may not apply to another JourneyMap (`require = 0`): where, the hook's name, and what goes without it. */
     override val optionalHooks = listOf(
+        OptionalHook("journeymap.client.task.multi.BaseMapTask", "leaveServerLand", "land from the server that Bobby shows can't be kept off it"),
         OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicStart", "its right-click menu will not follow your layout from Edit menu"),
         OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicEnd", "its right-click menu will not follow your layout from Edit menu"),
         OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "placeInShown", "a waypoint made where you stand from another dimension's map will take your own place, not that dimension's"),
@@ -266,6 +268,9 @@ object JourneyMapAdapter : MapAdapter {
     override val canLiveSync: Boolean get() = api != null
 
     override val liveSyncWantsGround: Boolean get() = com.skystormer.skysmapexposer.Config.detailedLook == com.skystormer.skysmapexposer.Config.DetailedLook.EXPLORED
+
+    /** Not under a ceiling: its day map would be the top of the Nether's roof. */
+    override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync && !level.dimensionType().hasCeiling()
 
     override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
 

@@ -211,17 +211,19 @@ object SafeFiles {
         }
     }
 
-    /** Writes a record file for [readRecord]: [magic], format 1, then what [body] writes; a failure is logged. */
-    fun writeRecord(path: Path, magic: Int, body: (DataOutputStream) -> Unit) {
-        if (!keepUnread(path)) return
+    /** Writes a record file for [readRecord]: [magic], format 1, then what [body] writes; a failure is logged. Whether it worked. */
+    fun writeRecord(path: Path, magic: Int, body: (DataOutputStream) -> Unit): Boolean {
+        if (!keepUnread(path)) return false
         try {
             writeGzip(path) { output ->
                 output.writeInt(magic)
                 output.writeInt(1)
                 body(output)
             }
+            return true
         } catch (e: Exception) {
             Log.error("Could not save $path", e)
+            return false
         }
     }
 

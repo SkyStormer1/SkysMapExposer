@@ -238,6 +238,23 @@ class RestoreTest {
     }
 
     @Test
+    fun `a save that failed is not taken for one that worked`(@TempDir root: Path) {
+        val asked = 10_000_000L
+        val old = file(root, "0_0.zip", "explored", date = 5_000_000L)
+        assertFalse(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true), "the file is as it was")
+        file(root, "0_0.zip", "newer", date = asked + 500)
+        assertTrue(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true))
+        file(root, "0_0.zip", "newer", date = asked - 1_900)
+        assertTrue(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true), "a drive that keeps dates to two seconds")
+        file(root, "0_0.zip", "newer", date = asked - 60_000)
+        assertTrue(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true), "a drive whose clock is a minute behind")
+        // No file: right for a region cleared of everything, wrong for one with land in it.
+        val none = root.resolve("1_0.zip")
+        assertFalse(Backups.wasSaved(none, asked, null, hadLand = true))
+        assertTrue(Backups.wasSaved(none, asked, null, hadLand = false))
+    }
+
+    @Test
     fun `a region saved over while it was put back is seen`(@TempDir root: Path) {
         val world = World(root)
         val batch = batch(world, "copy", null, "0_0.zip" to "explored", "1_0.zip" to null)
@@ -255,6 +272,25 @@ class RestoreTest {
         file(world.overworld, "0_0.zip", "explored", date = 1_000_000L)
         file(world.overworld, "1_0.zip", "download")
         for (entry in entries) assertFalse(Backups.isPutBack(batch, world.overworld, entry), entry)
+    }
+
+    @Test
+    fun `a restore is noted for undo from its first region on, not only at its end`(@TempDir root: Path) {
+        val world = World(root)
+        batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, Int.MAX_VALUE, world.overworld, server), "0_0.zip" to "old", "1_0.zip" to "old")
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val noted = ArrayList<String>()
+        preview.started = { noted += it }
+        var put = 0
+        val restored = Backups.putBack(world.backups, preview, server) { batch, target, entry ->
+            assertEquals(if (put++ == 0) 0 else 1, noted.size)
+            Backups.putBackFile(batch, target, entry)
+        }
+        assertEquals(listOf(restored.before), noted)
+        // One that changed nothing is no change to undo.
+        noted.clear()
+        assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server) { _, _, _ -> throw java.io.IOException("in use") } }
+        assertTrue(noted.isEmpty())
     }
 
     @Test

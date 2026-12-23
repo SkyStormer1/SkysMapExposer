@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.tiles.FramePacer
 
@@ -83,7 +84,7 @@ class MemoryGuard(
         /** Client thread, each tick: measures, and says in chat, seldom, that the fill or live sync ran short of memory ([MemoryNotices]). */
         fun tickGame() {
             game.tick()
-            val worst = notices.tick(game.level, TerrainFill.running, VoxyLiveSync.working) ?: return
+            val worst = notices.tick(game.level, TerrainFill.running, VoxyLiveSync.working || ServerData.working) ?: return
             val key = when (worst) {
                 Level.LOW -> "skysmapexposer.memory.was_low"
                 else -> "skysmapexposer.memory.was_close"

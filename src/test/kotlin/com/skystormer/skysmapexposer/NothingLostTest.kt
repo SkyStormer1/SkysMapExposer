@@ -173,6 +173,33 @@ class NothingLostTest {
         assertEquals(50, VisitLog(folder, direct, "downloaded-ground").lastSeen(world, 8, 9))
     }
 
+    @Test
+    fun `a server without a BlueMap keeps its records where they are found once it has one`(@TempDir folder: Path) {
+        val at = { address: String -> folder.resolve(Config.normalise(address)) }
+        val before = Session.recordsFolder("Play.Example.com:25565", null, at)
+        val set = Config.Server(listOf("play.example.com"), "http://example.com/", emptyMap())
+        assertEquals(before, Session.recordsFolder("Play.Example.com:25565", set, at))
+        assertEquals(null, Session.recordsFolder(null, null, at))
+        assertEquals(null, Session.recordsFolder(MapExposerClient.SINGLE_PLAYER, null, at), "a world of your own needs none")
+
+        val records = ServerRecords(checkNotNull(before))
+        records.downloadedGround.record(world, 1, 2, 5)
+        records.guessedBiomes.record(world, 1, 2, 5)
+        records.dhGround.gave(world, 1, 2, 7, 0, 1_000L)
+        records.sawReal(world, 1, 2, 30, arrived = true)
+        records.servedGround.record(world, 3, 4, 31)
+        assertTrue(records.mayHoldSeen(world, 1, 2, synced = 0))
+        assertFalse(records.mayHoldSeen(world, 3, 4, synced = 0), "only the server ever sent it")
+        assertTrue(records.mayHoldSeen(world, 5, 6, synced = 0), "never heard of, so it may be yours")
+        records.end(restarting = false, handOver = false)
+        assertTrue(records.io.isShutdown)
+        assertEquals(30, VisitLog(before, direct).lastSeen(world, 1, 2))
+        assertEquals(31, VisitLog(before, direct, "voxy-served").lastSeen(world, 3, 4))
+        assertEquals(0, VisitLog(before, direct, "downloaded-ground").lastSeen(world, 1, 2))
+        assertEquals(0, VisitLog(before, direct, "guessed-biomes").lastSeen(world, 1, 2))
+        assertFalse(DhGround(before, direct).isOurs(world, 1, 2, 7, 1_000L))
+    }
+
     // ---- the map's own pictures ----
 
     @Test

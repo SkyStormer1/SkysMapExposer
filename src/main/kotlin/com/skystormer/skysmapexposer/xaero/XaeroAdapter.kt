@@ -47,6 +47,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.multiplayer.ClientLevel
 import xaero.map.WorldMapSession
 
 /**
@@ -197,6 +198,7 @@ object XaeroAdapter : MapAdapter {
     )
 
     private val HOOKS = listOf(
+        OptionalHook("xaero.map.MapWriter", "leaveServerLand", "land from the server that Bobby shows can't be kept off its map"),
         OptionalHook("xaero.map.gui.GuiMap", "drawBiomeHighlight", "picking a biome will show nothing on the map"),
         OptionalHook("xaero.map.gui.GuiMap", "panelsLetGo", "letting go of the mouse over a panel will also reach Xaero's map"),
         OptionalHook("xaero.map.gui.GuiMap", "resetTopLines", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
@@ -234,7 +236,10 @@ object XaeroAdapter : MapAdapter {
     private const val GUI_MAP = "xaero.map.gui.GuiMap"
 
     // Xaero's config is up by now; this is a one-off nudge to one of its own options.
-    override fun join() = XaeroWaypointScope.matchToMapDimension()
+    override fun join() {
+        XaeroWaypointScope.matchToMapDimension()
+        MapBackup.join()
+    }
 
     override fun leave() {
         BlueMapDownload.forget()
@@ -338,6 +343,8 @@ object XaeroAdapter : MapAdapter {
     override val canDownload: Boolean get() = true
 
     override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
+
+    override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync
 
     override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
 

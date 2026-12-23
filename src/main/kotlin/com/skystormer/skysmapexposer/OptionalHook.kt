@@ -29,9 +29,14 @@ object OptionalHooks {
         OptionalHook("dev.vox.lss.compat.VoxyCompat", "keepExplored", "chunks the server sends for Voxy may replace ores and chests you saw by plain stone"),
     )
 
+    /** Into Bobby, where it is installed. */
+    private val BOBBY = listOf(
+        OptionalHook("de.johni0702.minecraft.bobby.ChunkSerializer", "noteServerLand", "where land from the server is kept off maps, no chunk Bobby shows is mapped"),
+    )
+
     /** Once at start: says in the log what each missing hook costs, the map's [hooks] and the game's, and keeps them for [line]. */
     fun check(hooks: List<OptionalHook>) {
-        missing = (hooks + SHARED + if (MapMods.voxyServerSide) SERVER_SIDE else emptyList()).filter { !MapExposerClient.injected(it.type, it.hook) }
+        missing = (hooks + SHARED + (if (MapMods.voxyServerSide) SERVER_SIDE else emptyList()) + if (MapMods.bobby) BOBBY else emptyList()).filter { !MapExposerClient.injected(it.type, it.hook) }
         for (hook in missing) Log.warn("Could not hook {}; {}", hook.type.substringAfterLast('.'), hook.lost)
     }
 

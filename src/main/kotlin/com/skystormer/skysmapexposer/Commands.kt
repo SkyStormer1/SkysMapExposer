@@ -411,25 +411,26 @@ object Commands {
         val r = Config.voxySyncRadius
         val text = when {
             !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.not_installed")
-            !Config.voxyLiveSync -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
+            !Config.farLiveSync || "Voxy" !in Config.farTerrain -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
             else -> VoxyLiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
 
     private fun setVoxySync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
-        Config.voxyLiveSync = on
+        // One switch for every ticked mod, so switching it on for Voxy ticks Voxy too.
+        Config.farLiveSync = on
+        if (on) Config.farTerrain += "Voxy"
         Config.save()
         if (!Config.anyLiveSync) VoxyLiveSync.forget()
-        val r = Config.voxySyncRadius
-        return Ui.reply(
-            context,
-            when {
-                on && !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.enabled_not_installed")
-                on -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_enabled_full") else Ui.text("skysmapexposer.voxy.sync_enabled", r)
-                else -> Ui.text("skysmapexposer.voxy.sync_turned_off")
-            },
-        )
+        return Ui.reply(context, if (on) farSyncOn(FillTarget.chosen(), Config.voxySyncRadius) else Ui.text("skysmapexposer.voxy.sync_turned_off"))
+    }
+
+    /** What `/mapexposer voxy on` answers: the mods that are kept up to date now, and that Voxy is not there if it isn't. */
+    internal fun farSyncOn(mods: List<String>, radius: Int): String {
+        val names = mods.joinToString(Ui.text("skysmapexposer.common.and"))
+        val on = if (radius == 0) Ui.text("skysmapexposer.voxy.sync_enabled_full", names) else Ui.text("skysmapexposer.voxy.sync_enabled", names, radius)
+        return listOfNotNull(Ui.text("skysmapexposer.voxy.not_installed").takeIf { "Voxy" !in mods }, on.takeIf { mods.isNotEmpty() }).joinToString(" ")
     }
 
     private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>, blocks: Int): Int {

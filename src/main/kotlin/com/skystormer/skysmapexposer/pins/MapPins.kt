@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.Identifier
@@ -78,9 +79,9 @@ object MapPins {
         // Pings need no BlueMap, so a server without one still gets them.
         val snapshot = snapshot(dimension)
         val filter = if (filtered && snapshot != null) MarkerFilter.stamp(dimension) else null
-        // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
+        // The server's players, then BlueMap's, then friends from Sky's Map Sync.
         val players = if (!Config.showPlayers || !withPlayers) null
-            else MapSyncPlayers.orBlueMap(session, dimension).takeIf { it.isNotEmpty() }
+            else FarPlayers.players(session, dimension).takeIf { it.isNotEmpty() }
         val pings = PlayerPings.pinsIn(dimension)
         val me = Minecraft.getInstance().player?.uuid
         val key = Kept(dimension, withPlayers, filtered)

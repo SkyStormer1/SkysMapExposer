@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
@@ -89,11 +90,16 @@ object BlueMapDownload {
         var retried = false
         /** Whether its file has been copied aside, which comes before anything is written to it. */
         var backedUp = false
+        /** Not copied, as it had no land you were in. */
+        var noted = false
         /** What has been written into it so far. */
         var changed = ChunkCount()
         /** When the last tile chunk was written for an incremental save waiting on cache preparation. */
         var writtenAt = 0L
     }
+
+    /** A region written whose save Xaero was asked for, and what was [changed] in it: counted once that is saved. */
+    private class Saving(val save: XaeroWriter.Save, val changed: ChunkCount)
 
     private class Job(
         /** Null for a shared map or a clear, which need no BlueMap. */
@@ -116,7 +122,7 @@ object BlueMapDownload {
         /** Everything written, for the log. */
         val tally = XaeroWriter.Tally()
         var active: Active? = null
-        val saving = ArrayList<Pair<MapRegion, Long>>()
+        val saving = ArrayList<Saving>()
         var palette: XaeroPalette? = null
         /**
          * Whether its pixels are coloured from Xaero's textures ([XaeroPalette]): a download's are; a
@@ -180,20 +186,22 @@ object BlueMapDownload {
      * or [MapClear]'s nothing — into [dimensionId]'s cave [layer], which the world map has to be
      * showing. Null once it has started, else why not.
      */
-    fun startLocal(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean, kind: RegionJob.Kind): String? {
+    fun startLocal(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean, kind: RegionJob.Kind, folder: Path? = null): String? {
         RegionJob.busy()?.let { return it }
         val (shown, why) = XaeroWriter.shown(dimensionId)
         shown ?: return why!!
+        if (folder != null && !XaeroWriter.sameFolder(folder, XaeroWriter.layerFolder(shown.base, layer))) return Ui.text("skysmapexposer.backup.other_world")
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             kind = kind, capacity = Int.MAX_VALUE, layer = layer,
         )
-        for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
-        started.total = regions.size
-        started.finding = false
-        started.found = true
         MapBackup.forget()
         job = started.also { RegionJob.last = it }
+        started.findOff("SkysMapExposer map copies") {
+            started.checkCopies(regions.map { (rx, rz, _) -> rx to rz }, started.folder)?.let { why -> return@findOff started.refuse(why) }
+            for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
+            started.total = regions.size
+        }
         Log.info("{} in the {} (cave layer {}): {} regions{}", kind.title, started.name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
         return null
     }
@@ -239,18 +247,21 @@ object BlueMapDownload {
      * they now are ([DownloadedGround]). Client thread.
      */
     private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
-        val session = Session.current ?: return
+        val session = Session.current
         when (pixels) {
-            is XaeroWriter.BlueMapPixels -> {
+            is XaeroWriter.BlueMapPixels -> if (session != null) {
                 DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
-                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks)
+                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks, job.folder)
             }
             is TerrainFormat.SharedRegion -> {
                 // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
-                if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
-                DownloadedGround.clear(session, job.dimensionId, pixels.writtenChunks)
+                if (job.layer == MapLayers.SURFACE && session != null) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
+                ServerRecords.current?.let {
+                    if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
+                    else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks, job.folder)
+                }
             }
-            else -> {}
+            else -> job.regionDone(pixels.regionX, pixels.regionZ)
         }
     }
 
@@ -281,6 +292,9 @@ object BlueMapDownload {
         val unwritten = job.active?.takeIf { it.pixels == null }
         val pendingSave = job.active?.takeIf { it.writtenAt != 0L }?.region
         job.stopOnError(why)
+        // Nothing waits for these any more: Xaero saves them on its own time.
+        job.saving.forEach { job.counted(it.changed) }
+        job.saving.clear()
         end(job)
         if (pendingSave != null) {
             XaeroWriter.finishLive(pendingSave)
@@ -294,12 +308,16 @@ object BlueMapDownload {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
         val now = System.currentTimeMillis()
 
-        job.saving.removeAll { (region, since) ->
-            val saved = XaeroWriter.saved(region)
-            if (!saved && now - since > SAVE_WAIT) {
-                Log.warn("Download: Xaero had not saved region {}_{} after {} s; it will save it later", region.regionX, region.regionZ, SAVE_WAIT / 1000)
-            }
-            saved || now - since > SAVE_WAIT
+        job.saving.removeAll { saving ->
+            val region = saving.save.region
+            val state = saving.save.state()
+            if (state == XaeroWriter.SaveState.SAVED) return@removeAll true.also { job.counted(saving.changed) }
+            val late = now - saving.save.asked > SAVE_WAIT
+            if (state == XaeroWriter.SaveState.WAITING && !late) return@removeAll false
+            if (late) Log.warn("Download: Xaero had not saved region {}_{} after {} s", region.regionX, region.regionZ, SAVE_WAIT / 1000)
+            // Never said to be done: named at the end instead.
+            job.skipped.add(region.regionX, region.regionZ, SkippedRegions.NOT_SAVED)
+            true
         }
 
         // A job cancelled between regions has nothing left to write, so it ends whatever the map shows.
@@ -388,9 +406,13 @@ object BlueMapDownload {
     private fun backUp(job: Job, active: Active): Boolean {
         if (active.backedUp) return true
         val pending = active.pending
-        return when (val kept = MapBackup.keep(job.origin, job.label, pending.regionX, pending.regionZ)) {
+        return when (val kept = MapBackup.keep(job.origin, job.label, pending.regionX, pending.regionZ, job.records, job.sure, job.clears, job::copied)) {
             MapBackup.Kept.Yes -> true.also { active.backedUp = true }
-            MapBackup.Kept.Wait -> false
+            MapBackup.Kept.Noted -> true.also {
+                active.backedUp = true
+                active.noted = true
+            }
+            MapBackup.Kept.Wait, is MapBackup.Kept.Without -> false
             is MapBackup.Kept.No -> false.also {
                 skip(job, pending, SkippedRegions.notBackedUp(kept.why))
                 Log.warn("Download: skipped region {}_{} because it could not be backed up first", pending.regionX, pending.regionZ)
@@ -412,7 +434,7 @@ object BlueMapDownload {
             if (now - active.since > LOAD_WAIT) {
                 if (!active.retried) {
                     // Once more at the end, when Xaero is less busy.
-                    job.later.addLast(Active(pending).also { it.retried = true; it.backedUp = active.backedUp })
+                    job.later.addLast(Active(pending).also { it.retried = true; it.backedUp = active.backedUp; it.noted = active.noted })
                     job.active = null
                     Log.info("Download: Xaero has not loaded region {}_{} yet; trying it again at the end", pending.regionX, pending.regionZ)
                     return
@@ -441,14 +463,13 @@ object BlueMapDownload {
             // Wait for Xaero to upload only the modified tile chunks before saving,
             // so MapSaveLoad does not refresh all 64 tile chunks back to blank.
             if (!XaeroWriter.liveCacheReady(region) && now - active.writtenAt < LIVE_CACHE_WAIT) return
-            XaeroWriter.finishLive(region)
-            job.saving.add(region to now)
-            job.counted(active.changed)
+            save(job, active, region) { XaeroWriter.finishLive(region) }
             job.done.incrementAndGet()
             job.active = null
             return
         }
         val tally = XaeroWriter.Tally()
+        val careful = if (!active.noted) pixels else XaeroWriter.NotOverYours(pixels) { x, z -> job.records?.visits?.lastSeen(job.dimensionId, x, z) != 0 }
         // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
         val deadline = System.nanoTime() + WRITE_BUDGET
         val most = minOf(active.next + TILE_CHUNKS_PER_TICK, TILE_CHUNKS)
@@ -456,7 +477,7 @@ object BlueMapDownload {
         var started = System.nanoTime()
         while (true) {
             val until = next + 1
-            next = XaeroWriter.write(processor, region, pixels, next, until, tally, job.unexploredOnly, job.age)
+            next = XaeroWriter.write(processor, region, careful, next, until, tally, job.unexploredOnly, job.age)
             // Not one more if it would likely run past: the first few, before Java has compiled Xaero's
             // and this mod's code for them, take a few milliseconds each.
             val at = System.nanoTime()
@@ -482,20 +503,28 @@ object BlueMapDownload {
                             active.next = TILE_CHUNKS
                             return
                         }
-                        XaeroWriter.finishLive(region)
+                        save(job, active, region) { XaeroWriter.finishLive(region) }
                     } else {
-                        XaeroWriter.finish(processor, region)
+                        save(job, active, region) { XaeroWriter.finish(processor, region) }
                     }
-                    job.saving.add(region to now)
+                } else if (XaeroWriter.saveFailed(region)) {
+                    // It matches already, but only in Xaero's memory: a job before could not have it saved.
+                    save(job, active, region) { XaeroWriter.finishLive(region) }
                 } else {
                     XaeroWriter.release(region)
                 }
-                job.counted(active.changed)
                 job.done.incrementAndGet()
                 job.active = null
             }
             else -> active.next = next
         }
+    }
+
+    /** Has Xaero save [active]'s region by [ask], and looks after that until it has ([Job.saving]). */
+    private fun save(job: Job, active: Active, region: MapRegion, ask: () -> Unit) {
+        val save = XaeroWriter.Save(region, job.folder)
+        ask()
+        job.saving.add(Saving(save, active.changed))
     }
 
     private fun end(job: Job) {

@@ -51,11 +51,19 @@ internal object JourneyMapFiles {
      */
     fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
 
+    /** Whether [folder] is the day map folder of [dimension] in the world you are in now, and not in another of the same network. Client thread. */
+    fun isShown(dimension: String, folder: Path): Boolean = sameFolder(dayFolder(dimension), folder)
+
+    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
+
     /** How JourneyMap names its region pictures ([regionFile]), to date them by ([RegionAges]). */
     val REGION_NAMES = RegionAges.Names("*.png", Regex("(-?\\d+),(-?\\d+)\\.png"))
 
     /** JourneyMap's chunk cache of [dimension] in the world you are in: one file per region, `c.x.z.jmc`. */
-    fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.resolve("chunk_cache")
+    fun chunkCacheFolder(dimension: String): Path? = dimensionFolder(dimension)?.let(::chunkCacheIn)
+
+    /** The chunk cache of the dimension whose folder is [dimensionFolder], in whichever world that is. */
+    fun chunkCacheIn(dimensionFolder: Path): Path = dimensionFolder.resolve("chunk_cache")
 
     /**
      * JourneyMap's folder for [dimension] in the world you are in: its map types' folders are inside.
@@ -179,6 +187,11 @@ internal object JourneyMapFiles {
     /** [now] with each pixel that changed from [before] to [after] put in where [now] is still as [before]. */
     internal fun mergeSince(now: IntArray, before: IntArray, after: IntArray): IntArray =
         IntArray(now.size) { i -> if (after[i] != before[i] && now[i] == before[i]) after[i] else now[i] }
+
+    /** The chunks picture [pixels] has any land in, numbered `z * 32 + x`. */
+    fun landIn(pixels: IntArray): java.util.BitSet = java.util.BitSet(1024).apply {
+        for (i in pixels.indices) if (pixels[i] ushr 24 != 0) set((i / REGION shr 4) * 32 + (i % REGION shr 4))
+    }
 
     /** Writes [pixels] into [backup] as a held region's picture before it is changed, unless it already has one. */
     fun backUpHeld(pixels: IntArray, backup: Path) {

@@ -1,0 +1,13 @@
+{
+  "minVersion": "0.8",
+  "required": false,
+  "plugin": "com.skystormer.skysmapexposer.plugin.MapMixinPlugin",
+  "package": "com.skystormer.skysmapexposer.mixin.bobby",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "client": [
+    "ChunkSerializerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

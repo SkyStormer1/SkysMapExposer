@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.RecordJournal
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.SavedRecord
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
@@ -27,18 +29,31 @@ import java.util.concurrent.RejectedExecutionException
  */
 class VisitLog(
     private val folder: Path, private val io: Executor, private val prefix: String = "visits", private val startFrom: VisitLog? = null,
-) {
+) : SavedRecord {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
     private val changed = HashSet<String>()
+    private val journal = RecordJournal(::fileFor)
 
     @Synchronized
     fun record(dimension: String, chunkX: Int, chunkZ: Int, minute: Int, nowMs: Long = System.currentTimeMillis()) {
         val key = chunkKey(chunkX, chunkZ)
         val visits = visitsIn(dimension)
-        if (visits.put(key, minute) != minute) changed.add(dimension)
+        if (visits.put(key, minute) != minute) changed(dimension, key, minute)
         recentMillis.getOrPut(dimension) { Long2LongOpenHashMap().also { it.defaultReturnValue(0L) } }.put(key, nowMs)
+    }
+
+    /** Only notes [value] for the chunk, for a record whose numbers are not the minute something happened just now. */
+    @Synchronized
+    fun note(dimension: String, chunkX: Int, chunkZ: Int, value: Int) {
+        val key = chunkKey(chunkX, chunkZ)
+        if (visitsIn(dimension).put(key, value) != value) changed(dimension, key, value)
+    }
+
+    private fun changed(dimension: String, key: Long, value: Int) {
+        changed.add(dimension)
+        journal.changed(dimension, key, value)
     }
 
     /** Exact millisecond timestamp if seen this session, else `lastSeen * 60_000L`, else `0L`. */
@@ -64,7 +79,8 @@ class VisitLog(
     /** Takes the chunk off the record, as if never seen. */
     @Synchronized
     fun forget(dimension: String, chunkX: Int, chunkZ: Int) {
-        if (visitsIn(dimension).remove(chunkKey(chunkX, chunkZ)) != 0) changed.add(dimension)
+        val key = chunkKey(chunkX, chunkZ)
+        if (visitsIn(dimension).remove(key) != 0) changed(dimension, key, 0)
     }
 
     /** The minute the chunk was last loaded, or 0 if this mod has never seen it. */
@@ -75,30 +91,51 @@ class VisitLog(
     @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size
 
+    /** What is new since the last save, to be written down by whoever saves. */
+    @Synchronized
+    override fun takeNew(): List<() -> Unit> = journal.dimensions().map { dimension ->
+        val new = checkNotNull(journal.take(dimension));
+        { if (!journal.add(dimension, new)) synchronized(this) { journal.giveBack(dimension, new) } }
+    }
+
+    @Synchronized
+    override fun takeAll(): List<() -> Unit> = changed.toList().map { dimension ->
+        changed.remove(dimension)
+        val new = journal.take(dimension)
+        val copy = Long2IntOpenHashMap(visitsIn(dimension));
+        {
+            // What is new first. If the game closes before the small file is gone, it still ends with how things are now.
+            val added = new == null || journal.add(dimension, new)
+            if (write(fileFor(dimension), copy)) journal.done(dimension)
+            else synchronized(this) {
+                changed.add(dimension)
+                if (!added) journal.giveBack(dimension, checkNotNull(new))
+            }
+        }
+    }
+
     /**
      * Writes every dimension that has changed, [by] a thread that is not the client's. What cannot be
      * written now is still to be.
      */
-    @Synchronized
     fun save(by: Executor = io) {
-        for (dimension in changed.toList()) {
-            val copy = Long2IntOpenHashMap(visitsIn(dimension))
-            val path = fileFor(dimension)
-            try {
-                by.execute { write(path, copy) }
-            } catch (_: RejectedExecutionException) {
-                return // the session has ended
-            }
-            changed.remove(dimension)
+        if (synchronized(this) { changed.isEmpty() }) return
+        try {
+            by.execute { takeAll().forEach { it() } }
+        } catch (_: RejectedExecutionException) {
+            // The session has ended: still to be written, if by another thread.
         }
     }
 
     private fun visitsIn(dimension: String): Long2IntOpenHashMap =
         byDimension.getOrPut(dimension) {
             val file = fileFor(dimension)
-            if (startFrom == null || Files.exists(file)) read(file)
+            val visits = if (startFrom == null || Files.exists(file)) read(file)
             // Saved even if empty, so it is never started from the other again.
             else startFrom.copyOf(dimension).also { changed.add(dimension) }
+            // The game closed before these were in the whole file.
+            if (journal.read(dimension) { key, value -> if (value == 0) visits.remove(key) else visits.put(key, value) }) changed.add(dimension)
+            visits
         }
 
     @Synchronized

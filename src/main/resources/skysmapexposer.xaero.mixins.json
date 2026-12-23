@@ -8,6 +8,7 @@
     "GuiMapExtrasMixin",
     "GuiMapMixin",
     "MapPixelAccess",
+    "MapWriterMixin",
     "ScreenBaseAccess"
   ],
   "injectors": {

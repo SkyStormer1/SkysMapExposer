@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Experimental, "Sea floor: high res": the bed under the water, from BlueMap's 3D tiles, where the
+ * "Sea floor: High res": the bed under the water, from BlueMap's 3D tiles, where the
  * world map shows BlueMap's picture. BlueMap's flat pictures have one colour and one height per
  * block, the water's surface, so open sea comes out one flat blue; the 3D tiles have the bed.
  *

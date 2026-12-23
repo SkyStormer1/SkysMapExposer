@@ -16,7 +16,7 @@ import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
-import com.skystormer.skysmapexposer.terrain.seenByYou
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -34,14 +34,15 @@ import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
- * tiles, and the threads that fetch and save them.
+ * Everything that belongs to being connected to one server with a BlueMap: its tiles, and the
+ * threads that fetch and save them. Your visits are kept on every server ([ServerRecords.current]),
+ * and this one is given them.
  *
  * Exists only while connected to a server listed in the config; everywhere else [current] is null.
  * Only what comes from BlueMap needs one: its tiles, the overlays, markers, the sea floor and map
  * prep. Pings, chat positions, terrain files, the map menu, backups and clears work without.
  */
-class Session private constructor(server: Config.Server, private val records: ServerRecords) {
+class Session private constructor(server: Config.Server, val records: ServerRecords) {
 
     val folder: Path = records.folder
 
@@ -73,13 +74,14 @@ class Session private constructor(server: Config.Server, private val records: Se
     val dhGround get() = records.dhGround
 
     /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
-    fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long =
-        maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), servedGround.lastSeenMillis(dimension, chunkX, chunkZ))
+    fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {
+        val sent = servedGround.lastSeenMillis(dimension, chunkX, chunkZ)
+        // BlueMap can be that far behind, so only what it draws later is surely newer than the server's copy.
+        return maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), if (sent == 0L) 0L else sent + VoxySyncPolicy.UNDATED_GRACE_MS)
+    }
 
     /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
-    fun mayHoldSeen(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean = seenByYou(
-        synced, visits.lastSeen(dimension, chunkX, chunkZ), keptGround.lastSeen(dimension, chunkX, chunkZ), servedGround.lastSeen(dimension, chunkX, chunkZ),
-    )
+    fun mayHoldSeen(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean = records.mayHoldSeen(dimension, chunkX, chunkZ, synced)
 
     /** See [ServerRecords.saveVoxySync]. */
     fun saveVoxySync() = records.saveVoxySync()
@@ -118,7 +120,7 @@ class Session private constructor(server: Config.Server, private val records: Se
         }
     }
     // Second SSE subscription for the player's own dimension when no worldmap is installed or the
-    // worldmap is displaying a different BlueMap map (`review-1.11.md` P2 #5).
+    // worldmap is displaying a different BlueMap map: else nothing would tell of changes around you.
     private val playerLiveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
         VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
     }, { map, x, z ->
@@ -217,8 +219,8 @@ class Session private constructor(server: Config.Server, private val records: Se
 
     /**
      * Follows the BlueMap map shown on the worldmap and, if live sync needs a different map (or no
-     * worldmap mod is installed), opens a second subscription for the player's current dimension
-     * (`review-1.11.md` P2 #5). Client thread.
+     * worldmap mod is installed), opens a second subscription for the player's current dimension,
+     * so changes around you are heard of whatever the map shows. Client thread.
      */
     fun tickLiveTiles(shownDimension: String?, playerDimension: String? = null) {
         val wantSync = Config.anyLiveSync
@@ -327,21 +329,19 @@ class Session private constructor(server: Config.Server, private val records: Se
         unshowable.save()
     }
 
-    /** See [ServerRecords.saveLate]. */
-    fun saveLate() = records.saveLate()
-
     /**
      * Each step on its own, so one that fails never leaves the rest undone; the threads and the
      * connection always shut last. The start-up tidy is dropped if it has not started; other cache work
      * still queued (a tile cache clear above all) is let finish, unwaited for. The last saves are waited
      * for a moment. Only saves run on [io], so the wait is as long as they take. With [handOver] the
-     * records go on in the session that takes this one's place, and so does a fill under way.
+     * records go on being used, and with [fillGoesOn] so does a fill under way, in the session that takes this one's place.
      */
-    private fun close(restarting: Boolean, handOver: Boolean) {
+    private fun close(restarting: Boolean, handOver: Boolean, fillGoesOn: Boolean) {
         try {
             // First, so that what they were still writing is on the records before they are saved.
-            if (!handOver) Log.guarded("Could not stop the terrain fill") { TerrainFill.forget() }
+            if (!fillGoesOn) Log.guarded("Could not stop the terrain fill") { TerrainFill.forget() }
             Log.guarded("Could not stop live sync") { VoxyLiveSync.forget(this) }
+            if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { records.doubtInLine() }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
             Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }
@@ -389,14 +389,27 @@ class Session private constructor(server: Config.Server, private val records: Se
 
         fun start(address: String?) {
             val server = Config.serverFor(address)
-            val folder = server?.let { folderFor(it.addresses.first()) }
-            val kept = current?.records?.takeIf { it.folder == folder }
-            end(restarting = true, handOver = kept != null)
-            if (server == null || folder == null) return
-            if (Config.normalise(server.addresses.first()) == MapExposerClient.SINGLE_PLAYER) tellOfOldSinglePlayerFolder(folder)
+            val folder = recordsFolder(address, server, ::folderFor)
+            val kept = ServerRecords.current?.takeIf { it.folder == folder }
+            end(restarting = true, handOver = kept != null, fillGoesOn = kept != null && server != null)
+            if (folder == null) return
+            val records = kept ?: ServerRecords(folder)
+            ServerRecords.current = records
+            if (server != null && Config.normalise(server.addresses.first()) == MapExposerClient.SINGLE_PLAYER) tellOfOldSinglePlayerFolder(folder)
             // What a write killed with the game last time left behind ([SafeFiles]), off the client thread.
             background("SkysMapExposer leftovers") { SafeFiles.clearLeftovers(folder) }
-            current = Session(server, kept ?: ServerRecords(folder))
+            if (server != null) current = Session(server, records)
+        }
+
+        /**
+         * Where what is known of the chunks at [address] is kept, or null for nowhere: in the folder of [server], its
+         * settings, once it has a BlueMap set up, and before that in the one those settings would give it. A world on
+         * this computer has none without a BlueMap: nothing is sent or filled there that could need it.
+         */
+        internal fun recordsFolder(address: String?, server: Config.Server?, folderFor: (String) -> Path): Path? = when {
+            server != null -> folderFor(server.addresses.first())
+            address == null || Config.normalise(address) == MapExposerClient.SINGLE_PLAYER -> null
+            else -> folderFor(address)
         }
 
         private val UNSAFE = Regex("[^a-z0-9._-]")
@@ -443,12 +456,17 @@ class Session private constructor(server: Config.Server, private val records: Se
 
         private fun safe(name: String): String = name.replace(UNSAFE, "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
 
-        /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it, on the same server with [handOver]. */
-        fun end(restarting: Boolean = false, handOver: Boolean = false) {
+        /**
+         * Ends the session, and the records where there is none: on leaving the server, or with [restarting] when [start]
+         * replaces it, on the same server with [handOver]. [fillGoesOn] as in [close].
+         */
+        fun end(restarting: Boolean = false, handOver: Boolean = false, fillGoesOn: Boolean = false) {
             val previous = current
+            val records = ServerRecords.current
             current = null
+            if (!handOver) ServerRecords.current = null
             MapPins.forget()
-            previous?.close(restarting, handOver)
+            if (previous != null) previous.close(restarting, handOver, fillGoesOn) else records?.end(restarting, handOver)
         }
     }
 

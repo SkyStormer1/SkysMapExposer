@@ -11,19 +11,22 @@ wait 2
 widgets
 bounds
 screenshot
-press Players & pings
+press Map
 wait 1
 screenshot
-press Servers
+press Players
 wait 1
 screenshot
-press Tiles
+press Downloads
+wait 1
+screenshot
+press Far terrain
+wait 1
+screenshot
+press Storage
 wait 2
 screenshot
 press Chat
-wait 1
-screenshot
-press Experimental
 wait 1
 screenshot
 close

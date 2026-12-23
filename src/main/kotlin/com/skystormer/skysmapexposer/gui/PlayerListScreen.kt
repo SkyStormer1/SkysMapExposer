@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
@@ -147,7 +148,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         val dimensions = if (allDimensions) (session?.server?.maps?.keys.orEmpty() + setOfNotNull(here)) else setOfNotNull(here)
         val found = ArrayList<Row>()
         for (dimension in dimensions) {
-            val players = com.skystormer.skysmapexposer.pins.MapSyncPlayers.orBlueMap(session, dimension)
+            val players = FarPlayers.players(session, dimension)
             for (player in players) {
                 if (player.uuid == me) continue
                 if (words.isNotEmpty() && !player.label.lowercase().contains(words)) continue

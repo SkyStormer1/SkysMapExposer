@@ -23,6 +23,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 
@@ -175,6 +176,9 @@ interface MapAdapter {
 
     /** Whether [enqueueLiveSync]'s patches are to have the ground around their chunks ([WorldMapLivePatch.ground]). */
     val liveSyncWantsGround: Boolean get() = false
+
+    /** Whether land the server sends for the level you are in can go on this map ([com.skystormer.skysmapexposer.serverdata.MapLand]). */
+    fun takesServerLand(level: ClientLevel): Boolean = false
 
     /** Whether this map's live sync patch queue is full and the worker should wait. */
     fun liveSyncQueueFull(): Boolean = false

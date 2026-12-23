@@ -3,18 +3,27 @@ package com.skystormer.skysmapexposer.backups.xaero
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
+import com.skystormer.skysmapexposer.backups.LiveCopies
+import com.skystormer.skysmapexposer.backups.NotCopied
+import com.skystormer.skysmapexposer.backups.PutBackWatch
+import com.skystormer.skysmapexposer.backups.VisitedLand
+import com.skystormer.skysmapexposer.backups.View
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
+import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.levelKey
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
-import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
+import net.minecraft.client.Minecraft
 import xaero.map.WorldMapSession
 import xaero.map.file.RegionDetection
 import xaero.map.world.MapDimension
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 
 /**
  * What of [Backups] is Xaero's own: its `x_z.zip` region files; asking Xaero to save what it holds
@@ -31,6 +40,10 @@ object MapBackup {
     /** What [keep] came to. */
     sealed interface Kept {
         object Yes : Kept
+        /** Not copied, as it has no land you were in, and noted so. */
+        object Noted : Kept
+        /** Live sync's: there is no room for a copy of these chunks, so they must be left alone. */
+        class Without(val chunks: BitSet) : Kept
         /** Xaero is saving the region first, or the copy is still being made; ask again on a later tick. */
         object Wait : Kept
         class No(val why: String) : Kept
@@ -41,40 +54,130 @@ object MapBackup {
      * batch, into this batch's folder for [label] — the dimension, so that two dimensions' regions
      * of the same name never land on each other. [Kept.Yes] means a copy exists afterwards, which
      * is also the case when there is no file yet: a region that does not exist is restored by
-     * deleting whatever gets written, and [restore] does that. With [live], a copy for that
-     * session's live sync, in its own folder ([Backups.LiveCopies]).
+     * deleting whatever gets written, and [restore] does that. A region with no land you were in,
+     * by [records], is only noted ([NotCopied]); [sure] is whether those are about this map
+     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written. [copied] is told the batch's
+     * name once a copy or note is in it, before the region is written to; on the copying thread.
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Session? = null): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, copied: (String) -> Unit): Kept {
         val file = regionFile(x, z)
-        val id = if (live != null) "live|${origin.folder}|$file" else "${origin.folder}|$file"
-        if (id in kept) return Kept.Yes
+        val id = "${origin.folder}|$file"
+        kept[id]?.let { return it }
         // The copy itself is made on a thread of its own (a disk that is slow or busy must not
         // hold up a frame); until it is done the region waits, so nothing is written before it.
         copying[id]?.let { copy ->
             if (!copy.isDone) return Kept.Wait
             copying.remove(id)
             val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
-            if (result === Kept.Yes) kept.add(id)
+            if (result === Kept.Yes || result === Kept.Noted) kept[id] = result
             return result
+        }
+        if (!(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
+            return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
+                NotCopied.write(into, file, if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
+                copied(into.fileName.toString())
+                Kept.Noted
+            }
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         // What you explored since the file was saved would be in no copy, and nothing could give it back.
         if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
-        return try {
-            val into = (if (live != null) Backups.LiveCopies.folder(live, origin) else Backups.batchFolder(label, origin)) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
-            copying[id] = COPIER.submit<Kept> {
-                try {
-                    if (live != null) Backups.LiveCopies.copy(origin.folder, into, file) else Backups.copyAside(origin.folder, into, file)
-                    Kept.Yes
-                } catch (e: Throwable) {
-                    notCopied(x, z, e)
-                }
-            }
-            Kept.Wait
-        } catch (e: Throwable) {
-            notCopied(x, z, e)
+        return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
+            val size = origin.folder.resolve(file).let { if (Files.isRegularFile(it)) Files.size(it) else 0L }
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            copied(into.fileName.toString())
+            Kept.Yes
         }
     }
+
+    /**
+     * The same for live sync and the server's land, which have copies of their own ([LiveCopies]): region ([x], [z]) is
+     * copied if land you were in is among the chunks [touched] and in no copy yet. [land] is where the map has any.
+     */
+    fun keepLive(origin: Origin, x: Int, z: Int, copies: LiveCopies?, records: ServerRecords?, sure: Boolean, touched: BitSet, land: BitSet?): Kept {
+        val file = regionFile(x, z)
+        val id = "live|${origin.folder}|$file"
+        copies ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
+        copying[id]?.let { copy ->
+            if (!copy.isDone) return Kept.Wait
+            copying.remove(id)
+            val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
+            // It needs a copy: Xaero saves what it holds first, as for a job.
+            if (result === Kept.Wait) toCopy.add(id) else return result
+        }
+        fun visited() = VisitedLand.of(records, origin.dimensionId, x, z, origin.folder, sure)
+        if (id !in toCopy) return submit(id, x, z, origin.folder) { if (copies.needed(origin, file, visited(), land, touched)) Kept.Wait else Kept.Yes }
+        val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
+        toCopy.remove(id)
+        if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
+        return submit(id, x, z, origin.folder) {
+            val minute = Clock.nowMinutes()
+            val leave = copies.before(origin, file, visited(), land, touched, minute)
+            if (leave.isEmpty) Kept.Yes else Kept.Without(leave)
+        }
+    }
+
+    /** Has [make] done on the copying thread, given [into]; asked for again once it is ([copying]). */
+    private fun submit(id: String, x: Int, z: Int, into: Path?, make: (Path) -> Kept): Kept {
+        into ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
+        copying[id] = COPIER.submit<Kept> {
+            try {
+                make(into)
+            } catch (e: Throwable) {
+                notCopied(x, z, e)
+            }
+        }
+        return Kept.Wait
+    }
+
+    // ---- whose land a region has ----
+
+    /** A region being looked at: what the records say, and since when Xaero was asked to open it. */
+    private class Looking(val visited: java.util.concurrent.Future<VisitedLand>) {
+        val since = System.currentTimeMillis()
+    }
+
+    /**
+     * Whether region ([x], [z]) may have land you were in, so it needs a copy; null while that is being found out. Where the
+     * records don't know every chunk, Xaero opens the region to see if there is any land in those. If that takes too long
+     * the region is copied, as it is wherever this can't be told.
+     */
+    private fun isWorth(id: String, origin: Origin, x: Int, z: Int, records: ServerRecords?, sure: Boolean): Boolean? {
+        worth[id]?.let { return it }
+        // With no file there is nothing to copy: that is what gets noted then.
+        if (records == null || !sure || Files.notExists(origin.folder.resolve(regionFile(x, z)))) return true
+        val asked = looking.getOrPut(id) { Looking(COPIER.submit(java.util.concurrent.Callable { VisitedLand.of(records, origin.dimensionId, x, z, origin.folder) })) }
+        if (!asked.visited.isDone) return null
+        val answer = try {
+            val visited = asked.visited.get()
+            if (!visited.yours.isEmpty || visited.notKnown.isEmpty) visited.worthCopying(null)
+            else {
+                val land = landNow(origin, x, z)
+                if (land == null && System.currentTimeMillis() - asked.since < LOOK_WAIT) return null
+                visited.worthCopying(land)
+            }
+        } catch (e: Exception) {
+            Log.warn("Could not tell whose land region {}_{} has, so it is copied: {}", x, z, e.toString())
+            true
+        }
+        looking.remove(id)
+        worth[id] = answer
+        return answer
+    }
+
+    /** The chunks Xaero has of region ([x], [z]); null until it has the region open. */
+    private fun landNow(origin: Origin, x: Int, z: Int): BitSet? {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
+        val region = XaeroWriter.loaded(processor, origin.folder, x, z, origin.layer) ?: return null
+        return XaeroWriter.landIn(region).also { XaeroWriter.release(region) }
+    }
+
+    private const val LOOK_WAIT = 20_000L
+    private val looking = HashMap<String, Looking>()
+    private val worth = HashMap<String, Boolean>()
+
+    /** Live sync's regions that need a copy, once Xaero has saved them. */
+    private val toCopy = HashSet<String>()
 
     /** Region ([x], [z]) could not be copied before writing to it: logged, and why for the player. */
     private fun notCopied(x: Int, z: Int, e: Throwable): Kept.No {
@@ -85,26 +188,26 @@ object MapBackup {
     /** Whether Xaero holds any chunk of region ([x], [z]) of [layer] of the map it shows. */
     private fun holdsLand(layer: Int, x: Int, z: Int): Boolean {
         val region = WorldMapSession.getCurrentSession()?.mapProcessor?.mapWorld?.currentDimension?.layeredMapRegions?.getLeaf(layer, x, z) ?: return false
-        return synchronized(region) { XaeroWriter.gaps(region, null, null).cardinality() < 1024 }
+        return XaeroWriter.holdsLand(region)
     }
 
     /** Copies under way, by region; client thread only. */
     private val copying = HashMap<String, java.util.concurrent.Future<Kept>>()
     private val COPIER = java.util.concurrent.Executors.newSingleThreadExecutor(com.skystormer.skysmapexposer.daemonThreads("SkysMapExposer region copies"))
 
-    /** Regions copied in this batch, as [keep] has seen them; cleared with the batch ([forget]). */
-    private val kept = HashSet<String>()
+    /** Regions copied or noted in this batch, as [keep] has seen them; cleared with the batch ([forget]). */
+    private val kept = HashMap<String, Kept>()
 
     // ---- Xaero's unsaved exploring ----
 
-    /** When Xaero was asked to save each region before it is copied. */
-    private val saveAsked = HashMap<String, Long>()
+    /** What Xaero was asked to save before it is copied, by region. */
+    private val saveAsked = HashMap<String, XaeroWriter.Save>()
     private const val SAVE_FIRST_WAIT = 10_000L
 
     /**
      * Whether region ([x], [z]) of [origin] can be copied now: true when Xaero has nothing newer of
      * it in memory than its file, or has just saved it; null when it has been asked to save it and
-     * that is under way; false when it did not save it in time.
+     * that is under way; false when it could not save it, or did not in time.
      */
     private fun fileIsCurrent(origin: Origin, x: Int, z: Int): Boolean? {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return true
@@ -114,15 +217,19 @@ object MapBackup {
         val id = "${origin.folder}|${regionFile(x, z)}"
         val now = System.currentTimeMillis()
         // One given up on part way (its job gone) says nothing of what was explored since.
-        val asked = saveAsked[id]?.takeIf { now - it <= SAVE_FIRST_WAIT * 3 }
+        val asked = saveAsked[id]?.takeIf { now - it.asked <= SAVE_FIRST_WAIT * 3 }
         if (asked == null) {
             if (!XaeroWriter.mayBeUnsaved(region)) return true
-            saveAsked[id] = now
+            saveAsked[id] = XaeroWriter.Save(region, origin.folder)
             XaeroWriter.finish(processor, region)
             return null
         }
-        if (XaeroWriter.saved(region)) return true.also { saveAsked.remove(id) }
-        if (now - asked > SAVE_FIRST_WAIT) {
+        when (asked.state()) {
+            XaeroWriter.SaveState.SAVED -> return true.also { saveAsked.remove(id) }
+            XaeroWriter.SaveState.FAILED -> return false.also { saveAsked.remove(id) }
+            XaeroWriter.SaveState.WAITING -> {}
+        }
+        if (now - asked.asked > SAVE_FIRST_WAIT) {
             saveAsked.remove(id)
             Log.warn("Xaero did not save region {}_{} within {} s, so its file is without the newest exploring", x, z, SAVE_FIRST_WAIT / 1000)
             return false
@@ -159,7 +266,9 @@ object MapBackup {
     fun tick() {
         step()
         hold()
+        putting?.look()
         if (toLetGo.isNotEmpty()) letGo()
+        watching()
     }
 
     /** Runs the waiting copy's [Waiting.then] once Xaero has saved its regions, or given up on them. */
@@ -232,44 +341,151 @@ object MapBackup {
             // Until Xaero is told, it must not save what it holds of them over the files put back.
             holding = target to regions
             hold()
+            val putting = Putting(target, Backups.backupRoot(), System.currentTimeMillis(), viewIn(target.dimensionId)).also { this.putting = it }
             // The files go back off the game thread; Xaero is told on it once they are in.
             try {
-                Backups.putBackInBackground(preview, saved.unsaved, putBackOne = ::putBackOne, after = { reread(preview, it) }, done = { restored, said ->
+                Backups.putBackInBackground(preview, saved.unsaved, putBackOne = { batch, _, entry -> putting.putBackOne(batch, entry) }, after = { restored ->
+                    if (restored.needless.isNotEmpty()) background("SkysMapExposer copies") { putting.root?.let { Backups.slim(it.resolve(restored.before), restored) } }
+                    reread(preview, restored, putting)
+                }, done = { restored, said ->
                     holding = null
+                    if (restored == null) this.putting = null
                     done(restored, said)
                 })?.let {
                     holding = null
+                    this.putting = null
                     done(null, it)
                 }
             } catch (e: Throwable) {
                 holding = null
+                this.putting = null
                 throw e
             }
         }
         return null
     }
 
-    private fun putBackOne(batch: Path, folder: Path, entry: String) {
-        Backups.putBackFile(batch, folder, entry)
-        forgetPicture(folder, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
+    /** One restore into [target], begun at [since], with the backups folder ([root]) it is noted in should you leave ([PutBackWatch]). */
+    private class Putting(val target: Backups.Target, val root: Path?, val since: Long, private val view: View?) {
+        /** Xaero's folders of cached pictures, looked for once: in a big map that takes far longer than putting a region back. */
+        private val caches by lazy { cacheFolders(target.folder) }
+
+        /** Regions with land you have come to since it began: nothing is put back over them once you have left. */
+        val explored = HashSet<Pair<Int, Int>>()
+        private var last = view
+
+        fun putBackOne(batch: Path, entry: String) {
+            Backups.putBackFile(batch, target.folder, entry)
+            forgetPicture(caches, entry.removeSuffix(Backups.ABSENT).removeSuffix(".zip"))
+        }
+
+        /** Each tick while it is under way: notes where you have come to. */
+        fun look() {
+            val now = viewIn(target.dimensionId) ?: return
+            if (now != last) explored += now.regionsBeyond(view)
+            last = now
+        }
+    }
+
+    /** The restore under way, until Xaero has dropped its old picture of all of it. */
+    private var putting: Putting? = null
+
+    /** The land around you, if you are in [dimension]. */
+    private fun viewIn(dimension: String): View? {
+        val minecraft = Minecraft.getInstance()
+        val player = minecraft.player ?: return null
+        if (minecraft.level?.dimension()?.identifier()?.toString() != dimension) return null
+        return View(player.blockX shr 4, player.blockZ shr 4, minecraft.options.effectiveRenderDistance + 1)
     }
 
     /** Client thread: has Xaero read the restored regions again; the note for the player. */
-    private fun reread(preview: Backups.Preview, restored: Backups.Restored): String {
+    private fun reread(preview: Backups.Preview, restored: Backups.Restored, putting: Putting): String {
         return try {
             // Of another world by now (moved on by a network, or left): the files are back, and Xaero reads them once it
             // has that world's map again. Told now, it would take them for this world's, and save this one into them.
-            dimensionShowing(preview.target)?.let { dimension ->
-                val entries = preview.regions.associateBy { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
-                for (region in restored.regions) toLetGo += LetGo(dimension, preview.target.layer, region.first, region.second, preview.batch, preview.target.folder, entries[region] ?: continue)
-                letGoSince = System.currentTimeMillis()
-                letGoLast = letGoSince
-                letGo()
-            }
+            // It may still save it over them as it leaves it, though: looked after until it has ([PutBackWatch]).
+            val byRegion = preview.regions.associateBy { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
+            val entries = restored.regions.mapNotNull(byRegion::get)
+            val dimension = if (left) null else dimensionShowing(preview.target)
+            if (dimension != null) letGo(dimension, putting, preview.batch, entries) else watch(putting, preview.batch, entries)
             Ui.text("skysmapexposer.edit.zoom_in_over_them")
         } catch (e: Throwable) {
             Log.error("Could not have Xaero read the restored regions of '${preview.name}' again", e)
             Ui.text("skysmapexposer.edit.back_after_restart")
+        }
+    }
+
+    /** Has Xaero drop what it holds of [entries] of [batch], put back by [putting], a few a tick. */
+    private fun letGo(dimension: MapDimension, putting: Putting, batch: Path, entries: List<String>) {
+        this.putting = putting
+        for (entry in entries) {
+            val (x, z) = Backups.regionOf(entry.removeSuffix(Backups.ABSENT)) ?: continue
+            toLetGo += LetGo(dimension, x, z, batch, entry, putting)
+        }
+        letGoSince = System.currentTimeMillis()
+        letGoLast = letGoSince
+        letGo()
+    }
+
+    // ---- putting back in a world you left ----
+
+    /** Regions put back in a world you left, or Xaero is not showing: looked after until its last save is over. */
+    private var watch: PutBackWatch? = null
+
+    /** Between leaving a server and joining the next: Xaero's map may still be there, but is on its way out. */
+    private var left = false
+
+    private fun watch(putting: Putting, batch: Path, entries: List<String>) {
+        this.putting = null
+        val root = putting.root ?: return
+        val still = entries.filter { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) !in putting.explored }
+        if (still.isEmpty()) return
+        val watch = PutBackWatch(root, putting.target, batch, still, putting.since, System.currentTimeMillis() + PutBackWatch.LAST_SAVE_MS)
+        this.watch = watch
+        if (!left) Backups.withdrawing = true
+        // Here, not on its thread: closing the game as you leave would not wait for that.
+        Log.guarded("Could not note an undo you left during") { watch.write() }
+        watch.start { putting.putBackOne(batch, it) }
+    }
+
+    /** Joined a server: an undo of this one's that you left during is seen to its end before anything else is written. */
+    fun join() {
+        left = false
+        val root = Backups.backupRoot() ?: return
+        val here = watch?.takeIf { it.root == root && !it.over }
+        if (here != null) {
+            here.cameBack()
+        } else {
+            val unfinished = PutBackWatch.read(root)
+            watch = unfinished ?: return
+            unfinished.cameBack()
+            val putting = Putting(unfinished.target, root, unfinished.since, null)
+            unfinished.start { putting.putBackOne(unfinished.batch, it) }
+        }
+        Backups.withdrawing = true
+    }
+
+    /**
+     * Each tick: once Xaero shows the map of what is looked after again, it is Xaero's to read once more, as after any
+     * undo. Only the regions that were put back since you came: the rest it has read as they should be.
+     */
+    private fun watching() {
+        val watch = watch ?: return
+        val dimension = if (left) null else dimensionShowing(watch.target)
+        if (!watch.over) {
+            if (dimension != null && watch.looked) watch.stop()
+            return
+        }
+        this.watch = null
+        if (left) return
+        Backups.withdrawing = false
+        val again = watch.toReread()
+        if (dimension != null && again.isNotEmpty()) {
+            val putting = Putting(watch.target, watch.root, watch.since, viewIn(watch.target.dimensionId))
+            Backups.withdrawing = true
+            letGo(dimension, putting, watch.batch, again)
+        } else if (watch.gaveUp) {
+            Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay"))
         }
     }
 
@@ -283,7 +499,9 @@ object MapBackup {
     }
 
     /** A region put back that Xaero is still to let go of ([XaeroWriter.letGo]). */
-    private class LetGo(val dimension: MapDimension, val layer: Int, val x: Int, val z: Int, val batch: Path, val folder: Path, val entry: String) {
+    private class LetGo(val dimension: MapDimension, val x: Int, val z: Int, val batch: Path, val entry: String, val putting: Putting) {
+        val layer: Int = putting.target.layer
+        val folder: Path = putting.target.folder
         val file: Path = folder.resolve(regionFile(x, z))
 
         /** How often its file may still be put back once more: one that never comes out as its copy must not keep the map busy for good. */
@@ -327,6 +545,7 @@ object MapBackup {
             Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay"))
             notStayed = 0
         }
+        if (toLetGo.isEmpty()) putting = null
         // Nothing else reads or writes them until then: Xaero would still give what was there before. Said once if it takes long.
         Backups.withdrawing = toLetGo.isNotEmpty()
         if (Backups.withdrawing && letGoSince != 0L && System.currentTimeMillis() - letGoSince > LET_GO_WAIT) {
@@ -352,18 +571,23 @@ object MapBackup {
      * picture, so Xaero would otherwise go on showing the picture (of what was there before the
      * restore) as if it were up to date. Xaero draws it again from the file.
      */
-    private fun forgetPicture(folder: Path, region: String) {
+    internal fun forgetPicture(caches: List<Path>, region: String) {
         try {
-            Files.list(folder).use { entries ->
-                for (cache in entries.toList()) {
-                    if (!Files.isDirectory(cache) || !cache.fileName.toString().startsWith("cache")) continue
-                    Files.deleteIfExists(cache.resolve("$region.xwmc"))
-                    Files.deleteIfExists(cache.resolve("$region.xwmc.outdated"))
-                }
+            for (cache in caches) {
+                Files.deleteIfExists(cache.resolve("$region.xwmc"))
+                Files.deleteIfExists(cache.resolve("$region.xwmc.outdated"))
             }
         } catch (e: Exception) {
             Log.error("Could not take away Xaero's cached picture of region $region", e)
         }
+    }
+
+    /** The folders of cached pictures in map folder [folder]. By name first: asking the drive about every region's file takes long. */
+    internal fun cacheFolders(folder: Path): List<Path> = try {
+        Files.list(folder).use { entries -> entries.toList().filter { it.fileName.toString().startsWith("cache") && Files.isDirectory(it) } }
+    } catch (e: Exception) {
+        Log.error("Could not look for Xaero's cached pictures in $folder", e)
+        emptyList()
     }
 
     /**
@@ -395,7 +619,8 @@ object MapBackup {
     private fun LetGo.readAgain(now: Long): Boolean {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         val region = dimension.layeredMapRegions.getLeaf(layer, x, z)
-        return if (processor == null) true
+        // Xaero's map is on its way out: what is left is looked after once you have left ([leave]).
+        return if (processor == null) false
         // A network moved you to another of its worlds meanwhile: what Xaero holds now is that one's, and not to be let go of.
         else if (!XaeroWriter.isFolderNow(dimension, layer, folder)) putBackAgain(now) && settled(now)
         else if (region == null) putBackAgain(now).also { if (it) found(dimension, x, z, layer, file) }
@@ -419,7 +644,7 @@ object MapBackup {
             notStayed++
             return true
         }
-        putBackOne(batch, folder, entry)
+        putting.putBackOne(batch, entry)
         notBefore = now + TRY_AGAIN_MS
         return false
     }
@@ -440,12 +665,23 @@ object MapBackup {
         Backups.forget()
         kept.clear()
         copying.clear()
+        looking.clear()
+        worth.clear()
+        toCopy.clear()
         saveAsked.clear()
     }
 
-    /** Leaving the server: a copy waiting for Xaero is not taken, nor the restore waiting on it. */
+    /**
+     * Leaving the server: a copy waiting for Xaero is not taken, nor the restore waiting on it. What Xaero has not let
+     * go of yet it saves as you go, over the files put back: those are put back once more after that ([PutBackWatch]).
+     */
     fun leave() {
         forget()
+        left = true
+        if (watch != null || toLetGo.isNotEmpty()) Backups.withdrawing = false
+        toLetGo.firstOrNull()?.let { first -> watch(first.putting, first.batch, toLetGo.map { it.entry }) }
+        // One still putting its files back goes on, and is looked after once they are in ([reread]).
+        putting = null
         if (waiting != null) Backups.copying = false
         waiting = null
         holding = null

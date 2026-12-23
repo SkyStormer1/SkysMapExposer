@@ -7,6 +7,8 @@ import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.NotCopied
+import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.download.BlockArea
@@ -22,6 +24,7 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
@@ -33,6 +36,7 @@ import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.terrain.NaturalLook
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
@@ -95,8 +99,6 @@ internal object JourneyMapEdits {
         RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
         /** Its batch of copies, named by its [label] as its [Undo] is. */
         lateinit var backups: Path
-        /** The session it began in, a friend's map or a clear too, whose records its edits note things in. */
-        var records: Session? = null
         /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
         var crashed = false
         /** Downloaded and shared columns into JourneyMap's chunk cache, or, for a clear, back out of it. */
@@ -215,34 +217,39 @@ internal object JourneyMapEdits {
             }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
-            // The chunks that are BlueMap's all over once this is written ([DownloadedGround]).
+            // The chunks with nothing but BlueMap's land once this is written ([DownloadedGround]). Also those at the edge of the
+            // download, of which it has only a part, where your map had nothing.
             val whole = ArrayList<Pair<Int, Int>>()
             fun wholeAt(chunk: Int) {
                 if (region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) == 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
             }
+            // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
+            val guessed = ArrayList<Pair<Int, Int>>()
             // The chunks written, whose lamps the night map draws in the Natural look ([JourneyMapLights]).
             val lit = HashMap<Int, Boolean>()
             val light = if (detail?.natural == null) null
             else ByteArray(picture.size) { i -> if (detail.hasColumn(i)) detail.columns.light[i] else region.light[i] }
             val noteWhole: () -> Unit = {
-                session?.let { DownloadedGround.note(it, job.dimensionId, whole) }
+                session?.let {
+                    DownloadedGuesses.note(it, job.dimensionId, guessed)
+                    DownloadedGround.note(it, job.dimensionId, whole, job.folder)
+                }
                 JourneyMapLights.note(lights, rx, rz, lit, light, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(job.dimensionId, x, z) }
             }
             queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
                 whole.clear()
+                guessed.clear()
                 lit.clear()
                 if (!unexploredOnly) {
                     for (chunk in 0 until CHUNKS * CHUNKS) wholeAt(chunk)
                     chunksOf(picture).forEach { lit[it] = false }
                 }
-                // The chunks your map had nothing of (or only from before the season), whose biome is now the download's guess.
-                val guessed = ArrayList<Pair<Int, Int>>()
                 merge(pixels, picture, unexploredOnly, old, taken) { chunk, fresh ->
                     lit[chunk] = true
+                    if (fresh && old?.get(chunk) != true && region.countInChunk(chunk % CHUNKS, chunk / CHUNKS) != 256) whole += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh) guessed += rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                     if (fresh && unexploredOnly) wholeAt(chunk)
                 }
-                    .also { session?.let { DownloadedGuesses.note(it, job.dimensionId, guessed) } }
             })
         }
     }
@@ -260,6 +267,44 @@ internal object JourneyMapEdits {
         return painter.paint(columns) { cx, cz ->
             if (besideAny(columns, cx, cz)) flatChunk(around, cx, cz, guesser, columns, patch.picture.guess) else null
         }?.also { landOnly(it, columns) }
+    }
+
+    /** The land in [patch] as JourneyMap paints it, for its live writer; null where it cannot. Off the client thread. */
+    fun paintLand(patch: LandPatch): IntArray? = JourneyMapPainter.of(patch.dimension)?.paint(patch.land) { cx, cz ->
+        // JourneyMap takes a chunk it does not have for a hole, and draws a line along it.
+        if (!besideAny(patch.land, cx, cz)) null else patch.beside(cx, cz) ?: carriedOn(patch.land, cx, cz)
+    }
+
+    /** A chunk beside those of [region], as if their edges just carried on: flat to the shading, so no line is drawn there. */
+    internal fun carriedOn(region: SharedTerrain.Region, chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk {
+        val out = SharedTerrain.SharedChunk()
+        val x0 = (chunkX - region.regionX * CHUNKS) * 16
+        val z0 = (chunkZ - region.regionZ * CHUNKS) * 16
+        for (x in 0 until 16) for (z in 0 until 16) {
+            var nearest = Int.MAX_VALUE
+            for (nx in maxOf(0, (x0 shr 4) - 1)..minOf(CHUNKS - 1, (x0 shr 4) + 1)) for (nz in maxOf(0, (z0 shr 4) - 1)..minOf(CHUNKS - 1, (z0 shr 4) + 1)) {
+                val from = region.chunks[nz * CHUNKS + nx] ?: continue
+                val px = (x0 + x).coerceIn(nx * 16, nx * 16 + 15)
+                val pz = (z0 + z).coerceIn(nz * 16, nz * 16 + 15)
+                val away = kotlin.math.abs(x0 + x - px) + kotlin.math.abs(z0 + z - pz)
+                if (away >= nearest) continue
+                nearest = away
+                copyColumn(from, (px and 15) * 16 + (pz and 15), out, x * 16 + z)
+            }
+        }
+        return out
+    }
+
+    private fun copyColumn(from: SharedTerrain.SharedChunk, i: Int, to: SharedTerrain.SharedChunk, o: Int) {
+        to.state[o] = from.state[i]
+        to.height[o] = from.height[i]
+        to.top[o] = from.top[i]
+        to.biome[o] = from.biome[i]
+        to.light[o] = from.light[i]
+        to.glowing[o] = from.glowing[i]
+        to.overlays[o] = from.overlays[i]
+        to.bed[o] = from.bed[i]
+        to.bedBelow[o] = from.bedBelow[i]
     }
 
     /** Whether chunk ([chunkX], [chunkZ]) of the world touches one that [region] has. */
@@ -496,6 +541,7 @@ internal object JourneyMapEdits {
     private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?, server: Path?) {
         val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
+        job.checkCopies(entries.keys, job.folder)?.let { why -> return job.refuse(why) }
         job.total = entries.size
         job.finding = false
         for ((rx, rz) in job.nearestFirst(entries.keys)) {
@@ -519,30 +565,29 @@ internal object JourneyMapEdits {
             val old = oldChunks(job, age, rx, rz)
             // A friend's map is not in the Natural look: the lamps of a download there go ([JourneyMapLights]).
             val unlit = HashMap<Int, Boolean>()
-            val dropLights: () -> Unit = {
+            // The chunks written, and those your map had nothing of (or only from before the
+            // season), whose biomes are now the file's, unconfirmed until you load them.
+            val written = ArrayList<Pair<Int, Int>>()
+            val unconfirmed = ArrayList<Pair<Int, Int>>()
+            // Noted once the region is written, so one that could not be copied first is not taken for the friend's.
+            val noteWritten: () -> Unit = {
+                session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
+                job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored, job.folder) }
                 server?.let {
                     JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
                 }
             }
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = dropLights) { pixels, _ ->
+            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = noteWritten) { pixels, _ ->
                     unlit.clear()
                     if (!unexploredOnly) chunksOf(picture).forEach { unlit[it] = false }
-                    // The chunks written, and those your map had nothing of (or only from before the
-                    // season), whose biomes are now the file's, unconfirmed until you load them.
-                    val written = ArrayList<Pair<Int, Int>>()
-                    val unconfirmed = ArrayList<Pair<Int, Int>>()
+                    written.clear()
+                    unconfirmed.clear()
                     merge(pixels, picture, unexploredOnly, old) { chunk, fresh ->
                         unlit[chunk] = true
                         val at = rx * CHUNKS + chunk % CHUNKS to rz * CHUNKS + chunk / CHUNKS
                         written += at
                         if (fresh) unconfirmed += at
                     }
-                        .also {
-                            session?.let {
-                                DownloadedGuesses.note(it, file.dimensionId, unconfirmed)
-                                DownloadedGround.clear(it, file.dimensionId, written)
-                            }
-                        }
                 })
             ) {
                 break
@@ -611,6 +656,9 @@ internal object JourneyMapEdits {
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
     fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? {
+        if (target.folder != null && JourneyMapFiles.dayFolder(target.dimensionId)?.toAbsolutePath()?.normalize() != target.folder.toAbsolutePath().normalize()) {
+            return Ui.text("skysmapexposer.backup.other_world")
+        }
         val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId, keepInCache = true)
         job ?: return cannot
         job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
@@ -618,6 +666,7 @@ internal object JourneyMapEdits {
     }
 
     private fun findClear(job: Job, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>) {
+        job.checkCopies(regions, job.folder)?.let { why -> return job.refuse(why) }
         job.total = regions.size
         job.finding = false
         for ((rx, rz) in job.nearestFirst(regions)) {
@@ -632,7 +681,7 @@ internal object JourneyMapEdits {
             }
             // What downloads and shared files filled in of them on JourneyMap's other maps goes too ([JourneyMapOtherMaps]).
             val takeOut: ((IntArray) -> Unit)? = job.cache?.let { cache -> { _ -> cache.clear(rx, rz, clears) } }
-            val handed = queue(job, Edit(rx, rz, takeOut, prepare = prepare) { pixels, _ ->
+            val handed = queue(job, Edit(rx, rz, takeOut, prepare = prepare, wrote = { job.regionDone(rx, rz) }) { pixels, _ ->
                 var cleared = 0
                 for (chunkZ in 0 until CHUNKS) for (chunkX in 0 until CHUNKS) {
                     if (!clears.get(chunkZ * CHUNKS + chunkX)) continue
@@ -664,7 +713,6 @@ internal object JourneyMapEdits {
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
         val started = Job(kind, session, dimension, folder)
-        started.records = Session.current
         started.backups = try {
             Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server()))
         } catch (e: java.io.IOException) {
@@ -812,8 +860,9 @@ internal object JourneyMapEdits {
                     Written(edit, null, failed = UNREADABLE)
                 } else {
                     val was = pixels.copyOf()
+                    val visited = visitedIn(job, edit)
                     val changed = edit.apply(pixels, file)
-                    val notCopied = if (changed.any) backedUp { Backups.copyAsideOnce(file.parent, job.backups, file.fileName.toString()) } else null
+                    val notCopied = if (changed.any) backedUp(job) { seeTo(job, file, was, visited) { Backups.copyAside(file.parent, job.backups, file.fileName.toString()) } } else null
                     if (notCopied != null) {
                         Written(edit, null, failed = notCopied)
                     } else {
@@ -835,9 +884,32 @@ internal object JourneyMapEdits {
         }
     }
 
+    /** On the writer thread, before [edit] is applied, which changes the records: whose land its region has. */
+    private fun visitedIn(job: Job, edit: Edit) = VisitedLand.of(job.records, job.dimensionId, edit.regionX, edit.regionZ, job.folder, job.sure)
+
+    /**
+     * On the writer thread: region [file], whose picture was [was], copied by [copy]; or only noted, if it has no land you
+     * were in ([visited]), or you said to go on without room for its copy ([NotCopied]). Once for each job.
+     */
+    private fun seeTo(job: Job, file: Path, was: IntArray, visited: VisitedLand, copy: () -> Unit) {
+        val region = file.fileName.toString()
+        if (Backups.isSeenTo(job.backups, region)) return
+        val size = if (Files.exists(file)) Files.size(file) else 0L
+        // One with no file is noted as such by [copy].
+        val nothing = Files.notExists(file) && was.none { it ushr 24 != 0 }
+        when {
+            nothing -> copy()
+            !visited.worthCopying(JourneyMapFiles.landIn(was)) ->
+                NotCopied.write(job.backups, region, if (job.clears) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
+            Backups.withoutRoom(size) -> NotCopied.write(job.backups, region, NotCopied.Why.NO_ROOM)
+            else -> copy()
+        }
+    }
+
     /** On the writer thread: [copy] made; null once it is, else why the region is skipped, as on Xaero's map. */
-    private fun backedUp(copy: () -> Unit): String? = try {
+    private fun backedUp(job: Job, copy: () -> Unit): String? = try {
         copy()
+        job.copied(job.backups.fileName.toString())
         null
     } catch (e: Exception) {
         Log.warn("Could not back up a region of JourneyMap's map: {}", e.toString())
@@ -888,8 +960,9 @@ internal object JourneyMapEdits {
             val file = JourneyMapFiles.regionFile(job.folder, edit.regionX, edit.regionZ)
             val result = try {
                 val pixels = before.copyOf()
+                val visited = visitedIn(job, edit)
                 val changed = edit.apply(pixels, file)
-                val notCopied = if (changed.any) backedUp { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } else null
+                val notCopied = if (changed.any) backedUp(job) { seeTo(job, file, before, visited) { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } } else null
                 if (notCopied != null) {
                     Written(edit, null, failed = notCopied)
                 } else {

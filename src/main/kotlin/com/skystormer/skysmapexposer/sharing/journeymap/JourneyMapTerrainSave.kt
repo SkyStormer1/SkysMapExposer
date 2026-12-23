@@ -6,6 +6,8 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.backups.VisitedLand
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.isWaterBlock
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.sharing.ChatShare
@@ -44,16 +46,17 @@ internal object JourneyMapTerrainSave {
         val regions = SharedTerrain.regionsIn(wanted, SharedTerrain.regionFiles(folder, JourneyMapChunkCache.FILE_NAME))
         val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
         val me = ChatShare.me()
+        val records = ServerRecords.current
         // The season dates ([MapAge], the same rule as Xaero's map), taken here; the chunks are checked against them as they are read.
         val age = JourneyMapFiles.dayFolder(dimension)?.let { JourneyMapFiles.age(dimension, it) }
         return TerrainSave.Plan(dimension, MapLayers.SURFACE, area, regions.size) { save ->
-            background("SkysMapExposer JourneyMap terrain file") { write(save, me, dimension, area, regions, folder, registries, age) }
+            background("SkysMapExposer JourneyMap terrain file") { write(save, me, dimension, area, regions, folder, registries, age, records) }
         } to null
     }
 
     private fun write(
         save: TerrainSave, me: String, dimension: String, area: ShareFormat.Area, regions: List<Pair<Int, Int>>, cacheFolder: Path,
-        registries: RegistryAccess, age: MapAge?,
+        registries: RegistryAccess, age: MapAge?, records: ServerRecords?,
     ) {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
         var oldLeftOut = 0
@@ -74,7 +77,7 @@ internal object JourneyMapTerrainSave {
                             oldLeftOut++
                             continue
                         }
-                        writer.chunk(cx, cz, columns(chunk) ?: continue)
+                        writer.chunk(cx, cz, columns(chunk) ?: continue, VisitedLand.exploredForFile(records, dimension, cx, cz))
                     }
                 }
                 if (writer.chunks == 0) continue

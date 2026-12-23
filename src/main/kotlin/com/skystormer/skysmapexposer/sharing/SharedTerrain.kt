@@ -49,6 +49,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.BitSet
 import java.util.concurrent.ThreadLocalRandom
 
 /**
@@ -60,6 +61,10 @@ import java.util.concurrent.ThreadLocalRandom
  * The file: [MAGIC], [VERSION], who saved it, the dimension, Xaero's cave layer it was read from
  * (version 2 on; version 1 files are the surface), the area and when; then one entry per region —
  * its position, chunk count and byte length, then the batch itself ([ShareFormat], checksummed).
+ * A batch ends with a mark for each chunk, whether whoever saved it was there or had it from BlueMap, the server or another
+ * friend ([MARKS]). It says nothing about when. Versions from before the marks stop reading at the last chunk and never
+ * see them, so [VERSION] is still the same.
+ *
  * Someone else's file is checked before anything of it is offered ([read]).
  */
 object SharedTerrain {
@@ -126,6 +131,9 @@ object SharedTerrain {
     /** A region of shared terrain: its chunks, index `z * 32 + x` within it, null where the file has none. */
     class Region(val regionX: Int, val regionZ: Int) {
         val chunks = arrayOfNulls<SharedChunk>(32 * 32)
+
+        /** The chunks the sender said they were in themselves. None in a file from an older version, which does not say. */
+        val explored = BitSet(32 * 32)
     }
 
     // ---- writing ----
@@ -346,8 +354,11 @@ object SharedTerrain {
         private val biomes = LinkedHashMap<ResourceKey<Biome>, Int>()
         private val body = ByteArrayOutputStream()
         private val data = DataOutputStream(body)
+        private val explored = BitSet()
 
-        fun chunk(cx: Int, cz: Int, chunk: SharedChunk) {
+        /** Adds chunk ([cx], [cz]); [explored]: you were there yourself. */
+        fun chunk(cx: Int, cz: Int, chunk: SharedChunk, explored: Boolean) {
+            this.explored.set(chunks, explored)
             data.writeInt(cx)
             data.writeInt(cz)
             for (i in 0 until 256) {
@@ -374,6 +385,10 @@ object SharedTerrain {
             varint(out, biomes.size)
             for (biome in biomes.keys) out.writeUTF(biome.identifier().toString())
             body.writeTo(out)
+            out.writeByte(MARKS)
+            val marks = explored.toByteArray().copyOf(markBytes(chunks))
+            varint(out, marks.size)
+            out.write(marks)
         }
 
         private fun stateIndex(state: BlockState?): Int = states.getOrPut(state ?: Blocks.AIR.defaultBlockState()) { states.size }
@@ -383,6 +398,24 @@ object SharedTerrain {
     }
 
     private const val GLOWING = 16
+
+    /** Before the marks at the end of a batch: their length, then a bit for each chunk in the order they are in the batch. */
+    private const val MARKS = 1
+
+    private fun markBytes(chunks: Int) = (chunks + 7) / 8
+
+    /**
+     * The marks after the last of [count] chunks. None if there are none, or they are not as long as they have to be: the
+     * land is still good, and then counts as not explored.
+     */
+    private fun readMarks(input: DataInputStream, count: Int): BitSet = try {
+        val length = markBytes(count)
+        if (input.read() != MARKS || varint(input) != length) BitSet()
+        else BitSet.valueOf(ByteArray(length).also(input::readFully))
+    } catch (e: Exception) {
+        Log.warn("Could not read which chunks of a map file were explored: {}", e.toString())
+        BitSet()
+    }
 
     private fun lightOf(bits: Int): Byte = (bits and 15).toByte()
 
@@ -578,6 +611,7 @@ object SharedTerrain {
         val biomeCount = varint(input)
         if (biomeCount > 65536) error("$biomeCount biomes")
         val biomes = List(biomeCount) { ResourceKey.create(Registries.BIOME, Identifier.parse(input.readUTF())) }
+        val read = ArrayList<Pair<Int, Int>>(count)
         repeat(count) {
             val cx = input.readInt()
             val cz = input.readInt()
@@ -603,7 +637,10 @@ object SharedTerrain {
             }
             val region = into.getOrPut((cx shr 5) to (cz shr 5)) { Region(cx shr 5, cz shr 5) }
             region.chunks[(cz and 31) * 32 + (cx and 31)] = chunk
+            read += cx to cz
         }
+        val marks = readMarks(input, count)
+        read.forEachIndexed { i, (cx, cz) -> into.getValue((cx shr 5) to (cz shr 5)).explored.set((cz and 31) * 32 + (cx and 31), marks[i]) }
     }
 
     /** Entry [index] of a list read from the file, or "the file is damaged" if there is no such entry. */

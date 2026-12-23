@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.Ui
@@ -180,11 +181,14 @@ internal object JourneyMapCacheWrites {
          * into the cache wherever it has no chunk of its own.
          */
         fun add(region: SharedTerrain.Region, keep: (chunkIndex: Int, column: Int) -> Boolean) =
-            hand(region.regionX, region.regionZ) { written += putIn(it, region, backups, keep) }
+            hand(region.regionX, region.regionZ) { written += putIn(it, region, besideCopy(region.regionX, region.regionZ), keep) }
 
         /** Takes back what is in the cache of [chunks] (`z * 32 + x`) of region ([regionX], [regionZ]), cleared off the map: only this mod's. */
         fun clear(regionX: Int, regionZ: Int, chunks: BitSet) =
-            hand(regionX, regionZ) { takeOut(it, regionX, regionZ, chunks, backups) }
+            hand(regionX, regionZ) { takeOut(it, regionX, regionZ, chunks, besideCopy(regionX, regionZ)) }
+
+        /** Where to keep what was in the cache: only beside a copy of the region. Land nobody was in is not kept here either. */
+        private fun besideCopy(x: Int, z: Int): Path? = backups.takeIf { Backups.hasFirstCopy(it, "$x,$z.png") }
 
         private fun hand(regionX: Int, regionZ: Int, write: (Target) -> Unit) {
             if (abandoned) return
@@ -283,6 +287,34 @@ internal object JourneyMapCacheWrites {
         (about.clone() as BitSet).apply { toKeep.stream().forEach { if (!kept(it)) clear(it) } }
 
     /**
+     * Those of [chunks] where JourneyMap's cache names no other biomes than [region] has. Where it has a chunk it mapped
+     * itself, that one is what it names. Off the client thread.
+     */
+    fun sameBiomes(place: Place, region: SharedTerrain.Region, chunks: BitSet): BitSet {
+        if (!working) return BitSet()
+        return try {
+            val target = Target.of(place) ?: return BitSet()
+            files.withLock {
+                val kinds = target.kinds(region.regionX, region.regionZ)
+                val own = BitSet(CHUNKS).apply { chunks.stream().forEach { if (kinds[it] == Kind.REAL) set(it) } }
+                val held = target.read(region.regionX, region.regionZ, own)
+                BitSet(CHUNKS).apply { chunks.stream().forEach { if (kinds[it].free || (own.get(it) && sameBiomes(held[it], region.chunks[it]))) set(it) } }
+            }
+        } catch (e: Throwable) {
+            Log.warn("Could not compare the biomes in JourneyMap's chunk cache: {}", e.toString())
+            BitSet()
+        }
+    }
+
+    /** Looked at once every 4 blocks, as biomes are kept. */
+    private fun sameBiomes(held: JourneyMapChunkCache.Chunk?, now: SharedTerrain.SharedChunk?): Boolean =
+        held != null && now != null && (0 until 16).all { cell ->
+            val x = (cell shr 2) * 4 + 2
+            val z = (cell and 3) * 4 + 2
+            held.biomeAt(x, z, null) == now.biome[x * 16 + z]
+        }
+
+    /**
      * The columns of [region] that [keep] allows, into [target] wherever it has no chunk of its own,
      * over what this mod has there already, and noted in [backups] for an undo ([note]). How many
      * chunks were written.
@@ -322,13 +354,13 @@ internal object JourneyMapCacheWrites {
      * becomes an empty marked one, once what it held is noted in [backups]. One explored since is
      * left alone. Their lamps go too ([JourneyMapLights]), kept in [backups] as well. How many were taken back.
      */
-    private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, backups: Path): Int {
+    private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, backups: Path?): Int {
         // Of every chunk that leaves the day map, one explored since too: its lamps shine into those beside it.
         target.place.server?.let { JourneyMapLights.drop(it, target.place.dimension, rx, rz, chunks, backups) }
         val kinds = target.kinds(rx, rz)
         val ours = ours(chunks, kinds)
         if (ours.isEmpty) return 0
-        val may = note(target, backups, rx, rz, ours, kinds, target.read(rx, rz, ours))
+        val may = if (backups != null) note(target, backups, rx, rz, ours, kinds, target.read(rx, rz, ours)) else ours
         var taken = 0
         may.stream().forEach { index -> if (target.build(rx, rz, index, null, null, { false }, WITHDRAWN)?.let(target::putIfFree) == true) taken++ }
         target.flush()
@@ -465,11 +497,15 @@ internal object JourneyMapCacheWrites {
         internal val heights: Pair<Int, Int>?,
     )
 
-    /** Where [dimension]'s chunks go in the world you are in; null outside one. */
-    fun placeOf(dimension: String): Place? {
+    /**
+     * Where [dimension]'s chunks go in the world you are in; null outside one. With its [dimensionFolder],
+     * in the world that is of, which on a network may be another than the one you are in.
+     */
+    fun placeOf(dimension: String, dimensionFolder: Path? = null): Place? {
         val level = Minecraft.getInstance().level ?: return null
-        val folder = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain) ?: return null
-        val heights = if (level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
+        val here = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain)
+        val folder = dimensionFolder?.let { plain(JourneyMapFiles.chunkCacheIn(it)) } ?: here ?: return null
+        val heights = if (folder == here && level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
         return Place(dimension, JourneyMapEdits.serverFolder(), folder, level.registryAccess(), heights)
     }
 

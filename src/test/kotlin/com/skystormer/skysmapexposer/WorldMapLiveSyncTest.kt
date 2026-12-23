@@ -1,9 +1,11 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import net.minecraft.client.multiplayer.ClientLevel
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -21,6 +24,34 @@ import java.nio.file.Path
 import java.util.BitSet
 
 class WorldMapLiveSyncTest {
+
+    @Test
+    fun `a patch that could not be written is tried again later, under anything newer`() {
+        fun patch(hash: Int, vararg chunks: Int) = WorldMapLivePatch(
+            null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0),
+            BitSet(), BitSet().apply { chunks.forEach(::set) }, IntArray(1024) { hash },
+        )
+        val queue = WorldMapPatchQueue()
+        queue.enqueue(patch(1, 0, 1))
+        val first = queue.poll()!!
+        queue.enqueue(patch(2, 1, 2))
+        // Something else had the map for a moment. That does not count against it.
+        first.putBack(failed = false)
+        assertEquals(1, queue.size())
+        val again = queue.poll()!!
+        assertEquals(listOf(1, 2, 2), again.hashes.take(3), "the newer copy of a chunk goes over the older one")
+        assertEquals(3, again.replace.cardinality())
+
+        val start = System.currentTimeMillis()
+        again.putBack(failed = true)
+        assertNull(queue.poll(start), "not at once")
+        var tries = 1
+        while (true) {
+            queue.poll(start + 3_600_000L)?.putBack(failed = true) ?: break
+            tries++
+        }
+        assertEquals(LivePatch.MAX_TRIES, tries, "a region that never works is given up")
+    }
 
     @Test
     fun `incomplete live patches preserve mapped terrain and only complete chunks become synced`() {
@@ -44,6 +75,33 @@ class WorldMapLiveSyncTest {
         for (z in 0 until 16) for (x in 16 until 32) assertEquals(picture.shaded(x, z), pixels[z * JourneyMapFiles.REGION + x])
         assertTrue(result.changed)
         assertEquals(original, pixels[2 * 16]) // The rest of the region was never requested.
+    }
+
+    @Test
+    fun `land written as you left is still noted, but not where you were meanwhile`() {
+        val noted = ArrayList<Pair<Int, Int>>()
+        val biomes = ArrayList<Pair<Int, Int>>()
+        val patch = object : LivePatch(Config.OVERWORLD, 1, 0, BitSet(), BitSet()) {
+            override val records = null
+            override val isCurrent = false
+            override val switchedOn = true
+            override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) = 256
+            override fun flatColour(px: Int, pz: Int) = 0
+            override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int) = false
+            override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) {
+                noted += chunks
+                biomes += newBiomes
+            }
+            override fun recordOutcome(synced: BitSet, external: BitSet) {
+                assertEquals(BitSet().apply { set(0); set(33) }, synced)
+                assertEquals(BitSet().apply { set(2) }, external)
+            }
+            override fun putBack(failed: Boolean) = Unit
+        }
+        val written = BitSet().apply { set(0); set(1); set(33) }
+        JourneyMapLiveSync.noteLate(patch, written, BitSet().apply { set(2) }, BitSet().apply { set(1); set(33) }) { x, z -> x == 33 && z == 0 }
+        assertEquals(listOf(32 to 0, 33 to 1), noted)
+        assertEquals(listOf(33 to 1), biomes)
     }
 
     @Test
@@ -168,9 +226,9 @@ class WorldMapLiveSyncTest {
         val map = Files.createDirectories(folder.resolve("map"))
         val copies = folder.resolve("copies")
         Files.writeString(map.resolve("0_0.zip"), "before")
-        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         Files.writeString(map.resolve("0_0.zip"), "after")
-        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
     }
 

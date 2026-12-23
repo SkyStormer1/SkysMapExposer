@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.packXZ
 //? if <26.4 {
 import net.minecraft.client.Minecraft
+import net.minecraft.client.multiplayer.ClientLevel
 //?}
 import net.minecraft.world.level.biome.BiomeManager
 
@@ -24,8 +25,11 @@ object BiomeZoom {
     /*// 26.4 dropped the zoom: a block's biome is its 4-block cell's, and the server no longer sends a seed for it.
     fun seed(): Long? = null
     *///?} else {
-    fun seed(): Long? = try {
-        Minecraft.getInstance().level?.biomeManager?.let { seedField?.getLong(it) }
+    fun seed(): Long? = Minecraft.getInstance().level?.let(::seedOf)
+
+    /** The same for [level]. */
+    fun seedOf(level: ClientLevel): Long? = try {
+        seedField?.getLong(level.biomeManager)
     } catch (e: Exception) {
         null
     }
