@@ -101,7 +101,7 @@ class ConfigFileTest {
           "updateCheck": false,
           "seaFloorHires": true,
           "headMotion": "AHEAD",
-          "shareMyPosition": true,
+          "shareMyPosition": false,
           "terrainFillSource": "SURFACE",
           "farLiveSync": true,
           "worldMapLiveSync": true,

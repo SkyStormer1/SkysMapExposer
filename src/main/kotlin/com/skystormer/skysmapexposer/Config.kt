@@ -335,10 +335,10 @@ object Config {
     }
 
     /**
-     * Whether a server that sends its players may show you to others that way. Off at first: some servers only show
-     * players who say yes, and nobody should be shown there just for having this mod.
+     * Whether a server that sends its players may show you to others that way. On at first, as BlueMap shows
+     * players too. This also shows you on servers that only show players who say yes, so the tooltip says so.
      */
-    var shareMyPosition by bool(false)
+    var shareMyPosition by bool(true)
 
     /** Whether picked biomes are tinted on Xaero's minimap too, when it is installed. */
     var minimapBiomes by bool(true)

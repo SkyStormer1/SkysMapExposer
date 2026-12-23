@@ -170,7 +170,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Players** | Shows BlueMap's players, for every server. |
 | **Minimap players** | Which players the minimap shows: none, only the ones out of your render distance (so Xaero's radar handles the rest and nobody is drawn twice), or all of them. |
 | **Far players' heads** (experimental) | How the heads of players far away move: **Exact path**, a couple of seconds behind, **Up to date**, where they most likely are now, or **None**, jumping from one position to the next. |
-| **Let others see me through this** | Whether a server with Voxy Server Side may send your position to other players. Off as the mod comes. |
+| **Let others see me through this** | Whether a server with Voxy Server Side may show other players where you are. On as the mod comes; turn it off to ask the server not to. |
 | **Map heads / Minimap heads** | How big players' heads are drawn, each on its own. **Map heads** also sizes the head over a player you've locked on to, which stays the same size on screen at any GUI scale. |
 | **Player list: Open…** | Opens the player list. |
 | **Pings** | Shows the spots players you trust ping; see [Pinging a spot](#pinging-a-spot). |
