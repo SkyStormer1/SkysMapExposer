@@ -270,6 +270,17 @@ object BackupCommands {
 
     // ---- undo and redo ----
 
+    /** You joined a server: says so once if you left it before an undo you confirmed had begun, or part way through its first half. Client thread. */
+    fun joined() {
+        // It goes on without you once the files are being put back.
+        if (Backups.restoring) return
+        val root = backupRoot() ?: return
+        val left = UnfinishedUndo.read(root)?.takeIf { it.map == MapMods.adapter?.regionExtension } ?: return
+        UnfinishedUndo.forget(root)
+        val said = Ui.text(if (left.redo) "skysmapexposer.backup.not_redone" else "skysmapexposer.backup.not_undone", left.what)
+        withButton(left.redo, Ui.text("skysmapexposer.backup.tries_again")) { Ui.notice(withIt(said, it)) }
+    }
+
     private const val HISTORY = "history.json"
 
     private fun history(root: Path): UndoHistory = try {
@@ -395,8 +406,13 @@ object BackupCommands {
         // Nothing else can change the history meanwhile: no job or other restore starts while this runs. Once it is
         // over, [history] is saved over what is noted while it is not.
         val begun = beginning(root, adapter.regionExtension, step.what, redo)
-        preview.started = begun
+        UnfinishedUndo(adapter.regionExtension, step.what, redo).write(root)
+        preview.started = {
+            begun(it)
+            UnfinishedUndo.forget(root)
+        }
         carryOut(adapter, plan) { restored, note ->
+            UnfinishedUndo.forget(root)
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
                 return@carryOut

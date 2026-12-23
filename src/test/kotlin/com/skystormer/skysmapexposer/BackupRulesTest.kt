@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.backups.NotCopied
 import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.backups.UndoPlan
+import com.skystormer.skysmapexposer.backups.UnfinishedUndo
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.serverdata.BobbyPutBack
@@ -468,6 +469,18 @@ class BackupRulesTest {
         assertTrue(UndoPlan.of(redo, records, sure = true, redo = true).any)
         Backups.putBack(root, redo, "here")
         assertEquals("the download", Files.readString(map.resolve("-1,-1.png")))
+    }
+
+    @Test
+    fun `an undo you left before it was done is known the next time, once`() {
+        assertNull(UnfinishedUndo.read(root))
+        UnfinishedUndo(".zip", "download from BlueMap at 10:00", redo = false).write(root)
+        val left = UnfinishedUndo.read(root)!!
+        assertEquals(listOf(".zip", "download from BlueMap at 10:00", false), listOf(left.map, left.what, left.redo))
+        UnfinishedUndo.forget(root)
+        assertNull(UnfinishedUndo.read(root))
+        Files.writeString(root.resolve("undo-begun.json"), "??")
+        assertNull(UnfinishedUndo.read(root))
     }
 
     // --- Live sync and the server's land ---
