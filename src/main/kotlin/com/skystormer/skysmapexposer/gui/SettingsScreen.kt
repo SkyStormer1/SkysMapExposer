@@ -199,6 +199,7 @@ object SettingsScreen {
                     Component.literal(it.label)
                 },
             )
+            tab.addEntry(toggle("skysmapexposer.settings.share_position", "skysmapexposer.settings.share_position_tip", "shareMyPosition"))
             tab.addEntry(percent("skysmapexposer.settings.map_heads", "skysmapexposer.settings.size_other_players_heads", "playerHeadScale", SCALE_MIN, SCALE_MAX, players))
             tab.addEntry(percent("skysmapexposer.settings.minimap_heads", "skysmapexposer.settings.minimap_head_size_tip", "minimapHeadScale", SCALE_MIN, SCALE_MAX, players))
             tab.addEntry(
@@ -620,8 +621,8 @@ object SettingsScreen {
                 },
             )
             tab.addEntry(
-                selector("skysmapexposer.settings.far_heads", "skysmapexposer.settings.far_heads_tip", "headsAhead", arrayOf(false, true)) {
-                    Component.translatable(if (it) "skysmapexposer.settings.far_heads_ahead" else "skysmapexposer.settings.far_heads_exact")
+                selector("skysmapexposer.settings.far_heads", "skysmapexposer.settings.far_heads_tip", "headMotion", Config.HeadMotion.entries.toTypedArray()) {
+                    Component.literal(it.label)
                 },
             )
             tab.addEntry(

@@ -316,12 +316,29 @@ object Config {
      */
     var seaFloorHires by bool(false)
 
+    /** How far players' heads move on the maps between the positions that come in. */
+    var headMotion by setting(HeadMotion.EXACT, { HeadMotion.valueOf(it.asString) }, { JsonPrimitive(it.name) })
+
+    enum class HeadMotion(private val key: String) {
+        /** Along the path they really took, a couple of seconds behind. */
+        EXACT("skysmapexposer.settings.far_heads_exact"),
+
+        /** Where they most likely are now, which can run on a little past a stop or a turn. */
+        AHEAD("skysmapexposer.settings.far_heads_ahead"),
+
+        /** Each position exactly as it comes in. */
+        NONE("skysmapexposer.settings.far_heads_none"),
+        ;
+
+        /** Looked up each time it is shown, as the enum is made before the game's language is loaded. */
+        val label: String get() = Ui.text(key)
+    }
+
     /**
-     * Experimental: far players' heads drawn where they most likely are now, running on a little
-     * past a stop or a turn, rather than along their exact path a couple of seconds behind
-     * ([com.skystormer.skysmapexposer.pins.HeadTrack.exact]).
+     * Whether a server that sends its players may show you to others that way. Off at first: some servers only show
+     * players who say yes, and nobody should be shown there just for having this mod.
      */
-    var headsAhead by bool(false)
+    var shareMyPosition by bool(false)
 
     /** Whether picked biomes are tinted on Xaero's minimap too, when it is installed. */
     var minimapBiomes by bool(true)
@@ -505,6 +522,8 @@ object Config {
             for (setting in settings) read(setting.key, setting::load)
             // Before it had its own setting, the minimap used the world map's.
             if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf("minimapHeadScale")::load)
+            // It used to be a switch between two ways.
+            if (!json.has("headMotion")) read("headsAhead") { if (it.asBoolean) headMotion = HeadMotion.AHEAD }
             read("trusted") { readPlayers(it, trusted) }
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }

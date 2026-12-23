@@ -100,7 +100,8 @@ class ConfigFileTest {
           "progressBossBar": false,
           "updateCheck": false,
           "seaFloorHires": true,
-          "headsAhead": true,
+          "headMotion": "AHEAD",
+          "shareMyPosition": true,
           "terrainFillSource": "SURFACE",
           "farLiveSync": true,
           "worldMapLiveSync": true,
@@ -161,6 +162,20 @@ class ConfigFileTest {
         carriedOver(file, """{"fillOff":"nonsense"}""")
         assertEquals(all, Config.farTerrain.toSet())
         assertEquals(true, Config.takeLoadProblem() != null)
+    }
+
+    @Test
+    fun `the old switch for far heads becomes one of three ways`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        fun motion(json: String): Config.HeadMotion {
+            Config.headMotion = Config.HeadMotion.EXACT
+            carriedOver(file, json)
+            return Config.headMotion
+        }
+        assertEquals(Config.HeadMotion.AHEAD, motion("{\"headsAhead\":true}"))
+        assertEquals(Config.HeadMotion.EXACT, motion("{\"headsAhead\":false}"))
+        assertEquals(Config.HeadMotion.NONE, motion("{\"headsAhead\":true,\"headMotion\":\"NONE\"}"))
+        assertEquals(Config.HeadMotion.EXACT, motion("{}"))
     }
 
     @Test

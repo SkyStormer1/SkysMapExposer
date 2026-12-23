@@ -378,7 +378,7 @@ class ServerDataTest {
 
     @Test
     fun `we say what we can do in one number`() {
-        assertEquals(1 or 8, Protocol.CAPABILITIES)
+        assertEquals(1 or 4 or 8, Protocol.CAPABILITIES)
     }
 
     // --- What to ask for ---

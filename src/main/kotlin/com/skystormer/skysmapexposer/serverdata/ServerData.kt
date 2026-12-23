@@ -112,17 +112,22 @@ object ServerData {
             register(Protocol.GameVersion.TYPE, Protocol.GameVersion.CODEC)
             register(Protocol.Hello.TYPE, Protocol.Hello.CODEC)
             register(Protocol.Ask.TYPE, Protocol.Ask.CODEC)
+            register(Protocol.FarPrefs.TYPE, Protocol.FarPrefs.CODEC)
         }
         PayloadTypeRegistry.clientboundPlay().run {
             register(Protocol.Welcome.TYPE, Protocol.Welcome.CODEC)
             register(Protocol.Chunk.TYPE, Protocol.Chunk.CODEC)
             register(Protocol.Answers.TYPE, Protocol.Answers.CODEC)
             register(Protocol.Changed.TYPE, Protocol.Changed.CODEC)
+            register(Protocol.FarRoster.TYPE, Protocol.FarRoster.CODEC)
+            register(Protocol.FarUpdates.TYPE, Protocol.FarUpdates.CODEC)
         }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.Welcome.TYPE) { it, _ -> welcomed(it) }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.Chunk.TYPE) { it, _ -> land?.receive(it) }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.Answers.TYPE) { it, _ -> land?.answered(it.chunks) }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.Changed.TYPE) { it, _ -> land?.changed(it.chunks) }
+        ClientPlayNetworking.registerGlobalReceiver(Protocol.FarRoster.TYPE) { it, _ -> FarPlayers.roster(it.body) }
+        ClientPlayNetworking.registerGlobalReceiver(Protocol.FarUpdates.TYPE) { it, _ -> FarPlayers.updates(it.body) }
     }
 
     private fun welcomed(answer: Protocol.Welcome) {
@@ -176,6 +181,7 @@ object ServerData {
         if (ClientPlayNetworking.canSend(Protocol.GameVersion.TYPE)) {
             ClientPlayNetworking.send(Protocol.GameVersion(SharedConstants.getCurrentVersion().dataVersion().version()))
         }
+        FarPlayers.greeted()
         ClientPlayNetworking.send(Protocol.Hello(Protocol.VERSION, Protocol.CAPABILITIES))
         greeted = true
         return true
@@ -188,6 +194,7 @@ object ServerData {
         heardServer = false
         forMap = false
         MapSkip.left()
+        FarPlayers.left()
         address = null
         greeted = false
         greetAgain = false
@@ -234,6 +241,12 @@ object ServerData {
         val land = landOf(level) ?: return
         ticks++
         listenForMaps()
+        FarPlayers.tick(
+            level,
+            wanted = Config.serverData && Config.showPlayers && onMaps,
+            canTell = way == Way.OWN && welcome?.version == Protocol.VERSION,
+            other = way == Way.OTHER_MOD,
+        )
         if (ticks % SECOND == 0) {
             // Some servers only say after you joined which messages they know.
             val now = System.currentTimeMillis()

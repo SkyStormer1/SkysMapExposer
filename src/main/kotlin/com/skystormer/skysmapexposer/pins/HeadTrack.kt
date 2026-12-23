@@ -26,11 +26,14 @@ import kotlin.math.sqrt
  *
  * Times are [System.nanoTime] values. Not thread safe; client thread only.
  */
-internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, private val lag: Lag, exact: Boolean = true) {
+internal class HeadTrack(x: Double, y: Double, z: Double, at: Long, lag: Lag, exact: Boolean = true) {
 
     /** Exact path (true) or up to date (false); see the class. Changed at any time ([setExact]), the head eases over. */
     var exact = exact
         private set
+
+    /** How late the reports are, for where they come from now: a player can go from the server's to BlueMap's and back. */
+    var lag = lag
 
     /** Until when a change of mode's slower ease holds: later changes within it ease as slowly, after it as usual. */
     private var modeEaseUntil = Long.MIN_VALUE

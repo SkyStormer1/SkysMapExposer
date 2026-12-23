@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.serverdata.lss.FarPlayerWire
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
@@ -18,8 +19,11 @@ object Protocol {
     /** "If the server asks that its land stays off map mods, I do that." */
     private const val OBEYS_NO_MAPS = 8
 
-    /** Everything we tell the server we can do. Far players need their own bit here. */
-    const val CAPABILITIES = CAN_TAKE_LAND or OBEYS_NO_MAPS
+    /** "I can take players' positions." None come until [FarPrefs] asks for them. */
+    private const val CAN_TAKE_PLAYERS = 4
+
+    /** Everything we tell the server we can do. */
+    const val CAPABILITIES = CAN_TAKE_LAND or CAN_TAKE_PLAYERS or OBEYS_NO_MAPS
 
     /** The server asks that its land stays off map mods. */
     const val FLAG_NO_MAPS = 1
@@ -180,6 +184,42 @@ object Protocol {
             )
         }
     }
+
+    /** Whether we want players' positions, and whether you share yours. Like the next two, read and written by [FarPlayerWire]. */
+    class FarPrefs(val body: ByteArray) : CustomPacketPayload {
+        override fun type() = TYPE
+
+        companion object {
+            val TYPE = type<FarPrefs>("far_player_prefs")
+            val CODEC = bytes({ it.body }, ::FarPrefs)
+        }
+    }
+
+    /** Which players the server sends. */
+    class FarRoster(val body: ByteArray) : CustomPacketPayload {
+        override fun type() = TYPE
+
+        companion object {
+            val TYPE = type<FarRoster>("far_player_roster")
+            val CODEC = bytes({ it.body }, ::FarRoster)
+        }
+    }
+
+    /** Where those of them are that moved. */
+    class FarUpdates(val body: ByteArray) : CustomPacketPayload {
+        override fun type() = TYPE
+
+        companion object {
+            val TYPE = type<FarUpdates>("far_player_updates")
+            val CODEC = bytes({ it.body }, ::FarUpdates)
+        }
+    }
+
+    /** Takes all the bytes as they are. Reading them here would disconnect you if something is wrong with them. */
+    private fun <T : Any> bytes(body: (T) -> ByteArray, make: (ByteArray) -> T): StreamCodec<FriendlyByteBuf, T> = StreamCodec.of(
+        { buf, it -> buf.writeBytes(body(it)) },
+        { buf -> make(ByteArray(buf.readableBytes()).also { buf.readBytes(it) }) },
+    )
 
     private fun counted(count: Int, max: Int): Int {
         require(count in 0..max) { "$count entries, at most $max expected" }
