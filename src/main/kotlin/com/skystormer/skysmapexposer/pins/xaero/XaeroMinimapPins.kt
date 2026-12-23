@@ -35,7 +35,7 @@ import xaero.lib.client.graphics.XaeroBufferProvider
  *
  * Only touched when Xaero's Minimap is installed.
  */
-object MinimapMarkerElements {
+object XaeroMinimapPins {
 
     class Context {
         var pins: List<Markers.Pin> = emptyList()
@@ -46,10 +46,10 @@ object MinimapMarkerElements {
     class Provider : MinimapElementRenderProvider<Markers.Pin, Context>() {
         override fun begin(location: MinimapElementRenderLocation, context: Context) {
             // The same dimension Xaero's own minimap terrain uses, which is the world map's
-            // current one rather than the one you are standing in: that is what MinimapOverlay
+            // current one rather than the one you are standing in: that is what XaeroMinimap
             // draws under these pins, so following anything else would put them out of step.
             val showPlayers = playersShown()
-            val all = MarkerElements.pinsForWorldMap(showPlayers, Config.filterMinimap)
+            val all = XaeroPins.pinsForWorldMap(showPlayers, Config.filterMinimap)
             val now = System.currentTimeMillis()
             // Which are in range changes as you move, so they are looked at again each second, and at
             // once when the pins change; not every frame.
@@ -79,9 +79,9 @@ object MinimapMarkerElements {
 
     class Reader : MinimapElementReader<Markers.Pin, Context>() {
         override fun isHidden(pin: Markers.Pin, context: Context): Boolean = false
-        override fun getRenderX(pin: Markers.Pin, context: Context, partialTicks: Float): Double = MarkerElements.at(pin, partialTicks, 0)
-        override fun getRenderY(pin: Markers.Pin, context: Context, partialTicks: Float): Double = MarkerElements.at(pin, partialTicks, 1)
-        override fun getRenderZ(pin: Markers.Pin, context: Context, partialTicks: Float): Double = MarkerElements.at(pin, partialTicks, 2)
+        override fun getRenderX(pin: Markers.Pin, context: Context, partialTicks: Float): Double = XaeroPins.at(pin, partialTicks, 0)
+        override fun getRenderY(pin: Markers.Pin, context: Context, partialTicks: Float): Double = XaeroPins.at(pin, partialTicks, 1)
+        override fun getRenderZ(pin: Markers.Pin, context: Context, partialTicks: Float): Double = XaeroPins.at(pin, partialTicks, 2)
         override fun getInteractionBoxLeft(pin: Markers.Pin, context: Context, partialTicks: Float): Int = -halfOf(pin)
         override fun getInteractionBoxRight(pin: Markers.Pin, context: Context, partialTicks: Float): Int = halfOf(pin)
         override fun getInteractionBoxTop(pin: Markers.Pin, context: Context, partialTicks: Float): Int = -halfOf(pin)
@@ -129,13 +129,13 @@ object MinimapMarkerElements {
             val size = sizeOf(pin)
             pose.scale(scale * size, scale * size, 1f)
             if (pin is Markers.Ping) PinDrawing.beam(pin, HALF, BEAM_HEIGHT) { x1, y1, x2, y2, colour -> graphics.fill(x1, y1, x2, y2, colour) }
-            val icon = MarkerElements.iconFor(pin)
+            val icon = XaeroPins.iconFor(pin)
             val renderer = context.iconRenderer
             if (icon != null && renderer != null) {
                 PinDrawing.quad(renderer.begin(icon.view), pose.last().pose(), icon, 12f)
             } else {
                 graphics.fill(-HALF + 2, -HALF + 2, HALF - 2, HALF - 2, 0xFF000000.toInt())
-                graphics.fill(-HALF + 3, -HALF + 3, HALF - 3, HALF - 3, MarkerElements.dotColour(pin))
+                graphics.fill(-HALF + 3, -HALF + 3, HALF - 3, HALF - 3, XaeroPins.dotColour(pin))
             }
             pose.popPose()
             return true
@@ -153,7 +153,7 @@ object MinimapMarkerElements {
             MinimapElementRenderLocation.WORLD_MAP, MinimapElementRenderLocation.WORLD_MAP_MENU -> false
             else -> return false
         }
-        return MapPins.drawsPlayer(MarkerElements.worldMapDimension(), minimap, uuid)
+        return MapPins.drawsPlayer(XaeroPins.worldMapDimension(), minimap, uuid)
     }
 
     /** Whether [pin] belongs on the minimap: a nearby marker, a mirrored player, or a ping. */
@@ -218,7 +218,7 @@ object MinimapMarkerElements {
         return true
     }
 
-    private const val HALF = MarkerElements.HALF
+    private const val HALF = XaeroPins.HALF
 
     /** How far a ping's beam rises above its head, before a pin's size is applied. */
     private const val BEAM_HEIGHT = 40

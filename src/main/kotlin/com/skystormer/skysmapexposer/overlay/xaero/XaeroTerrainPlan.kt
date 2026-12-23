@@ -52,7 +52,7 @@ import kotlin.math.floor
  * with the areas to keep made transparent. Instead each tile gets a [Mask]: the chunks that
  * qualify, merged along each row into rectangles, and only those are drawn.
  */
-object Backfill {
+object XaeroTerrainPlan {
 
     /**
      * Tile frames, over all plans: drawn from their last picture while a changed one's texture was

@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.biomes.xaero
 
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
@@ -45,7 +45,7 @@ import java.nio.file.Path
  * the square, the choice of biomes changes or new guesses arrive. An error switches that map's
  * drawing off until you rejoin and is told once ([HookErrors]), as on JourneyMap. Client thread only.
  */
-object BiomeHighlight {
+object XaeroBiomes {
 
     /**
      * A square's rectangles, and the texture they were traced from. The texture is held weakly:
@@ -61,7 +61,7 @@ object BiomeHighlight {
      * it has no file for or has not loaded (zoomed far out it never does, and BlueMap's picture is
      * drawn there instead), and over the pixels it has none for in the rest.
      */
-    private class Guesses(val folder: Path, val target: Backfill.Target) {
+    private class Guesses(val folder: Path, val target: XaeroTerrainPlan.Target) {
         private val regionsKnown = target.session.regionAges.isKnown(target.regionFolder)
         private var lastRegion = Long.MIN_VALUE
         private var last: BiomeGrids.Grid? = null
@@ -89,7 +89,7 @@ object BiomeHighlight {
 
     /** The guesses for Xaero's map as it is now, or null where there are none to use (not the surface, not the overworld, no BlueMap). */
     private fun guessesFor(processor: MapProcessor): Guesses? {
-        val target = Backfill.target(processor)?.takeIf { OverlayBiomes.guesses(it.dimensionId) } ?: return null
+        val target = XaeroTerrainPlan.target(processor)?.takeIf { OverlayBiomes.guesses(it.dimensionId) } ?: return null
         return Guesses(OverlayBiomes.folder(target.session, target.mapId), target)
     }
 
@@ -146,7 +146,7 @@ object BiomeHighlight {
         var gaps = false
         if (processor.getLeafMapRegion(layer, regionX, regionZ, false)?.isLoaded == true) {
             search@ for (cz in 0 until 32) for (cx in 0 until 32) {
-                if (Backfill.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true) {
+                if (XaeroTerrainPlan.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true) {
                     gaps = true
                     break@search
                 }
@@ -320,7 +320,7 @@ object BiomeHighlight {
 
     /**
      * Xaero's minimap, into its overlay buffer, which it draws over its terrain; the minimap draws
-     * from the finest level. Called only from the minimap's own mixin ([com.skystormer.skysmapexposer.overlay.xaero.MinimapOverlay]),
+     * from the finest level. Called only from the minimap's own mixin ([com.skystormer.skysmapexposer.overlay.xaero.XaeroMinimap]),
      * whose error handling covers this, so none of this needs the minimap installed.
      */
     fun drawMinimap(

@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
@@ -125,7 +125,7 @@ internal object JourneyMapOtherMaps {
             val here = JourneyMapDimension.of(state) ?: continue
             if (here != level.dimension().identifier().toString() && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
             val drawnFolder = drawnFolder(server, here)
-            val screen = Squares(JourneyMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
+            val screen = Squares(JourneyMapMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
             val now = System.currentTimeMillis()
             fun needed(x: Int, z: Int) = packXZ(x, z).let { it !in inFlight && progress.isNeeded(here, it, wanted, now) }
             // The regions on screen first, nearest first; once they are done, every other region of

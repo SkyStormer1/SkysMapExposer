@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.mixin.minimap;
 
-import com.skystormer.skysmapexposer.xaero.MapView;
+import com.skystormer.skysmapexposer.xaero.XaeroDimension;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -56,7 +56,7 @@ public abstract class MinimapElementWrapperMixin {
      */
     public boolean shouldRenderHovered(boolean pre) {
         if (skysmapexposer$leaveAlone()) return true;
-        return !MapView.hideWrappedMinimapElements();
+        return !XaeroDimension.hideWrappedMinimapElements();
     }
 
     @Inject(method = "shouldRender", at = @At("RETURN"), cancellable = true, require = 0)
@@ -68,6 +68,6 @@ public abstract class MinimapElementWrapperMixin {
         // Waypoints are Xaero's own to place: its "only display current map waypoints" option
         // already swaps them with the dimension, so hiding them here would undo that.
         if (skysmapexposer$leaveAlone()) return;
-        if (MapView.hideWrappedMinimapElements()) cir.setReturnValue(false);
+        if (XaeroDimension.hideWrappedMinimapElements()) cir.setReturnValue(false);
     }
 }

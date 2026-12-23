@@ -8,7 +8,7 @@ import xaero.map.gui.MapTileSelection;
 
 /**
  * Opens a right-click menu on Xaero's world map at a spot, as a right-click does: for a group of
- * the menu laid out by XaeroMenus, opened in the menu's place. Xaero clears its chunk selection
+ * the menu laid out by XaeroMenuLayout, opened in the menu's place. Xaero clears its chunk selection
  * whenever a menu closes, so it is given back first: the chunk line, Download and an area's Save
  * terrain file depend on it.
  */

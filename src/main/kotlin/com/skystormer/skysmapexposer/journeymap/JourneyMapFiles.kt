@@ -10,7 +10,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import journeymap.api.v2.common.Context
 import journeymap.client.io.FileHandler
@@ -236,7 +236,7 @@ internal object JourneyMapFiles {
             // make it do: the last region of a clear stayed as it was until the map moved. The copy is let
             // go of at the end of a frame, so a moment later.
             CompletableFuture.delayedExecutor(REDRAW_MS, TimeUnit.MILLISECONDS, Minecraft.getInstance()).execute {
-                Context.UI.entries.forEach(JourneyMapMinimap::changed)
+                Context.UI.entries.forEach(JourneyMapPictures::changed)
             }
         } catch (e: Throwable) {
             if (!warnedWritten) Log.warn("Could not tell JourneyMap about a region written into its map; it shows once you rejoin: {}", e.toString())

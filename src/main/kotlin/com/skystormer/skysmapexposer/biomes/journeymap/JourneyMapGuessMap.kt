@@ -11,11 +11,11 @@ import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.overlay.RegionAges
-import com.skystormer.skysmapexposer.overlay.journeymap.RegionPicture
-import com.skystormer.skysmapexposer.overlay.journeymap.SquarePictures
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapRegionPicture
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapSquarePictures
 import com.skystormer.skysmapexposer.packXZ
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
@@ -33,7 +33,7 @@ import java.util.concurrent.Executors
  * The overlay's guessed biomes ([OverlayBiomes]) on JourneyMap's biome map, on the full screen and
  * the minimap, in the colours it paints them ([BiomeColours]): only where its own biome map has
  * nothing, so whatever you explored, downloaded or added shows as it is, and a guess goes once the
- * land under it is drawn. Pictures over the map ([SquarePictures]), under the biome tint; nothing is
+ * land under it is drawn. Pictures over the map ([JourneyMapSquarePictures]), under the biome tint; nothing is
  * written into JourneyMap's files. Off with the guesses themselves ([com.skystormer.skysmapexposer.Config.guessBiomes]).
  *
  * What its biome map has is read from the pictures it holds in memory, and from their files for
@@ -41,7 +41,7 @@ import java.util.concurrent.Executors
  */
 internal object JourneyMapGuessMap {
 
-    private val pictures = SquarePictures("guesses", "guessed biomes", 1)
+    private val pictures = JourneyMapSquarePictures("guesses", "guessed biomes", 1)
 
     private data class Region(val dimension: String, val x: Int, val z: Int)
 
@@ -69,7 +69,7 @@ internal object JourneyMapGuessMap {
     private var ticks = 0
 
     /** How far through its squares each map's look has got, of those it had when it began at [since]. */
-    private class Look(val squares: List<SquarePictures.Square>, val since: Long) {
+    private class Look(val squares: List<JourneyMapSquarePictures.Square>, val since: Long) {
         var next = 0
     }
 
@@ -117,7 +117,7 @@ internal object JourneyMapGuessMap {
         val dimension = JourneyMapDimension.of(state) ?: return
         val session = Session.current
         val guesses = session?.server?.mapFor(dimension)?.let { OverlayBiomes.folder(session, it) } ?: return pictures.clear(ui)
-        val bounds = JourneyMapMenus.areaOf(ui, state) ?: return
+        val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
         val folder = JourneyMapFiles.dimensionFolder(dimension) ?: return
         val wanted = pictures.squares(dimension, null, bounds)
         pictures.retire(ui, wanted)
@@ -153,7 +153,7 @@ internal object JourneyMapGuessMap {
      * it was. False if the tick's time ran out first: zoomed out, a square is of many regions, and it is
      * gone on with next tick.
      */
-    private fun decide(square: SquarePictures.Square, ui: Context.UI, map: BiomeMap): Boolean {
+    private fun decide(square: JourneyMapSquarePictures.Square, ui: Context.UI, map: BiomeMap): Boolean {
         if (pictures.isBuilding(square, ui)) return true
         square.forEachRegion { x, z ->
             val region = Region(square.dimension, x, z)
@@ -280,8 +280,8 @@ internal object JourneyMapGuessMap {
         return blocks
     }
 
-    /** [ui]'s guesses on [dimension]'s biome map, for [com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap] to draw. */
-    fun pictures(ui: Context.UI, dimension: String): List<RegionPicture> = pictures.on(ui, dimension)
+    /** [ui]'s guesses on [dimension]'s biome map, for [com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures] to draw. */
+    fun pictures(ui: Context.UI, dimension: String): List<JourneyMapRegionPicture> = pictures.on(ui, dimension)
 
     /** Leaving a world. */
     fun forget() {

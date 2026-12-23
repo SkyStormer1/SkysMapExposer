@@ -141,7 +141,7 @@ internal object JourneyMapSelection {
     }
 
     /**
-     * Draws the box over the finished map (from [JourneyMapMenus]' render): while dragging, and the
+     * Draws the box over the finished map (from [JourneyMapMapMenus]' render): while dragging, and the
      * picked area after, in the dimension it was picked in. Drawn here rather than as one of
      * JourneyMap's polygon overlays, which its map pictures (BlueMap's terrain among them) cover
      * whatever their order. Placed by the map's live centre and zoom, as the terrain is.
@@ -152,7 +152,7 @@ internal object JourneyMapSelection {
         val state = map.uiState ?: return
         if (pickedIn != null && JourneyMapDimension.of(state) != pickedIn) return
         val window = Minecraft.getInstance().window
-        val perBlock = JourneyMapMenus.pixelsPerBlock(state) / window.guiScale
+        val perBlock = JourneyMapMapMenus.pixelsPerBlock(state) / window.guiScale
         if (perBlock <= 0) return
         val centreX = map.getCenterBlockX(false)
         val centreZ = map.getCenterBlockZ(false)

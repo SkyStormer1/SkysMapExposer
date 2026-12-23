@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * draw, the same for both maps: once [sliceNanos] have gone by since it was made the rest wait,
  * though at least one of each goes in so a slow game still fills in. Never more than [maxUploads]
  * and [maxMasks] at once, since an upload's cost on the graphics card comes later than the call
- * that starts it. Xaero's map uses it each frame ([com.skystormer.skysmapexposer.overlay.xaero.Backfill]),
+ * that starts it. Xaero's map uses it each frame ([com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan]),
  * JourneyMap's pictures each tick ([PictureUploads]).
  */
 class FrameBudget(

@@ -8,11 +8,11 @@ import net.minecraft.resources.Identifier
 /**
  * A picture over a square of the world on one of JourneyMap's maps (BlueMap's terrain, the biome
  * tint): registered as a texture of ours by name, as marker icons are, and drawn into the map's own
- * picture with its tiles, under its grid and outlines ([JourneyMapMinimap.draw]), on the full-screen
+ * picture with its tiles, under its grid and outlines ([JourneyMapPictures.draw]), on the full-screen
  * map as on the minimap. JourneyMap's picture overlays are drawn after its grid, over it, so the grid
  * vanished wherever one was. Client thread only.
  */
-internal class RegionPicture private constructor(
+internal class JourneyMapRegionPicture private constructor(
     val texture: Identifier,
     /** The picture itself, registered as [texture]. */
     private val gpu: ModTexture,
@@ -41,14 +41,14 @@ internal class RegionPicture private constructor(
     fun hide() {
         if (!shown) return
         shown = false
-        JourneyMapMinimap.changed(ui)
+        JourneyMapPictures.changed(ui)
     }
 
     /** Puts a picture kept by [hide], or made hidden, back on the map. */
     fun unhide() {
         if (shown) return
         shown = true
-        JourneyMapMinimap.changed(ui)
+        JourneyMapPictures.changed(ui)
     }
 
     /** Frees its texture. */
@@ -63,11 +63,11 @@ internal class RegionPicture private constructor(
          * Puts [image] (square, a pixel [scale] blocks across) up with its north-west corner at
          * ([westX], [northZ]) on [ui]'s map; made but kept off the map unless [visible].
          */
-        fun show(kind: String, westX: Int, northZ: Int, scale: Int, image: NativeImage, ui: Context.UI, visible: Boolean = true): RegionPicture {
+        fun show(kind: String, westX: Int, northZ: Int, scale: Int, image: NativeImage, ui: Context.UI, visible: Boolean = true): JourneyMapRegionPicture {
             val texture = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_$kind/${next++}")
             val side = image.width
             val gpu = ModTexture("skysmapexposer $kind $westX,$northZ", image).register(texture)
-            val picture = RegionPicture(texture, gpu, side, scale, westX, northZ, ui)
+            val picture = JourneyMapRegionPicture(texture, gpu, side, scale, westX, northZ, ui)
             if (visible) picture.unhide()
             return picture
         }

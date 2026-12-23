@@ -1,17 +1,17 @@
 package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
-import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
+import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes
 import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
 import com.skystormer.skysmapexposer.download.xaero.MapClear
 import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
-import com.skystormer.skysmapexposer.overlay.xaero.Backfill
-import com.skystormer.skysmapexposer.overlay.xaero.GapFinder
-import com.skystormer.skysmapexposer.overlay.xaero.Overlay
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
-import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroGapFinder
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrain
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
+import com.skystormer.skysmapexposer.pins.xaero.XaeroMinimapPins
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
 import com.skystormer.skysmapexposer.waypoints.WaypointStore
 import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypoints
@@ -100,7 +100,7 @@ object XaeroAdapter : MapAdapter {
     private fun addPins() {
         if (!worldMapPinsAdded) {
             worldMapPinsAdded = try {
-                MarkerElements.register()
+                XaeroPins.register()
             } catch (e: Throwable) {
                 Log.error("Could not add BlueMap markers to Xaero's world map", e)
                 true
@@ -111,7 +111,7 @@ object XaeroAdapter : MapAdapter {
                 true
             } else {
                 try {
-                    MinimapMarkerElements.register()
+                    XaeroMinimapPins.register()
                 } catch (e: Throwable) {
                     Log.error("Could not add BlueMap markers to Xaero's minimap", e)
                     true
@@ -136,7 +136,7 @@ object XaeroAdapter : MapAdapter {
         // Only from the layer the overlay draws over, and kept for that layer alone: one cave layer's
         // gaps are not another's, nor the surface's.
         val layer = XaeroWriter.blueMapLayer(dimension, session.server.mapFor(dimension), mapProcessor.currentCaveLayer) ?: return
-        Backfill.learnGapsAround(
+        XaeroTerrainPlan.learnGapsAround(
             mapProcessor, session.xaeroGapsIn(dimension, layer),
             player.chunkPosition().x(), player.chunkPosition().z(),
             client.options.effectiveRenderDistance + 2,
@@ -239,24 +239,24 @@ object XaeroAdapter : MapAdapter {
     override fun leave() {
         BlueMapDownload.forget()
         XaeroLiveSync.forget()
-        GapFinder.forget()
+        XaeroGapFinder.forget()
         TerrainFiles.forget()
-        MapView.forget()
-        XaeroMenus.forget()
+        XaeroDimension.forget()
+        XaeroMenuLayout.forget()
         MapBackup.leave()
-        BiomeHighlight.forget()
+        XaeroBiomes.forget()
         OverlayBiomes.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
         addPins()
-        MapView.tick(client)
-        XaeroMenus.tick(client)
+        XaeroDimension.tick(client)
+        XaeroMenuLayout.tick(client)
         BlueMapDownload.tick()
         XaeroLiveSync.tick()
         MapBackup.tick()
         TerrainFiles.tick()
-        GapFinder.tick()
+        XaeroGapFinder.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
@@ -267,7 +267,7 @@ object XaeroAdapter : MapAdapter {
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
             .then(ClientCommands.literal("debug").then(ClientCommands.literal("regions").executes {
-                Overlay.debugRegions = true
+                XaeroTerrain.debugRegions = true
                 Ui.reply(it, Ui.text("skysmapexposer.map.open_world_map_where"))
             }))
     }
@@ -285,15 +285,15 @@ object XaeroAdapter : MapAdapter {
         if (unshowable > 0) say(Ui.plural("skysmapexposer.map.unshowable_regions", unshowable))
     }
 
-    override fun shownDimension(): String? = MarkerElements.worldMapDimension()
+    override fun shownDimension(): String? = XaeroPins.worldMapDimension()
 
     override val tintsMinimap: Boolean get() = MapMods.xaeroMinimap
 
     override fun shownLayer(): Int? = WorldMapSession.getCurrentSession()?.mapProcessor?.currentCaveLayer
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = MapView.goTo(dimension, x, z, from)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = XaeroDimension.goTo(dimension, x, z, from)
 
-    override val goToUnderWay: Boolean get() = MapView.moving
+    override val goToUnderWay: Boolean get() = XaeroDimension.moving
 
     /**
      * By the class's name, not by `MapCamera`: that is only there while this mod's mixin applied, and
@@ -320,7 +320,7 @@ object XaeroAdapter : MapAdapter {
         return Ui.text("skysmapexposer.map.cave_mode_off_on", name)
     }
 
-    override fun summary(): String = Overlay.lastSummary
+    override fun summary(): String = XaeroTerrain.lastSummary
 
     override val waypoints: WaypointStore? get() = if (MapMods.xaeroMinimap) XaeroWaypoints else null
 

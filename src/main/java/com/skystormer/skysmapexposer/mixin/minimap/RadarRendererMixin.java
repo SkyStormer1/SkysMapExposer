@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.mixin.minimap;
 
-import com.skystormer.skysmapexposer.xaero.MapView;
-import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements;
+import com.skystormer.skysmapexposer.xaero.XaeroDimension;
+import com.skystormer.skysmapexposer.pins.xaero.XaeroMinimapPins;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -63,7 +63,7 @@ public abstract class RadarRendererMixin {
     ) {
         if (skysmapexposer$onAnotherDimensionsMap(info.location)
                 || (entity instanceof Player && entity != Minecraft.getInstance().player
-                    && MinimapMarkerElements.drawsPlayerOn(info.location, entity.getUUID()))) {
+                    && XaeroMinimapPins.drawsPlayerOn(info.location, entity.getUUID()))) {
             cir.setReturnValue(false);
         }
     }
@@ -73,6 +73,6 @@ public abstract class RadarRendererMixin {
                 && location != MinimapElementRenderLocation.WORLD_MAP_MENU) {
             return false;
         }
-        return MapView.hideRadar();
+        return XaeroDimension.hideRadar();
     }
 }

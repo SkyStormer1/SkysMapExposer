@@ -4,14 +4,14 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.skystormer.skysmapexposer.Log;
 import com.skystormer.skysmapexposer.xaero.XaeroAdapter;
-import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight;
+import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes;
 import com.skystormer.skysmapexposer.HookErrors;
 import com.skystormer.skysmapexposer.MapCamera;
 import com.skystormer.skysmapexposer.MapExtras;
-import com.skystormer.skysmapexposer.xaero.MapMenus;
-import com.skystormer.skysmapexposer.xaero.MapView;
+import com.skystormer.skysmapexposer.xaero.XaeroMapMenus;
+import com.skystormer.skysmapexposer.xaero.XaeroDimension;
 import com.skystormer.skysmapexposer.OtherDimensionCoords;
-import com.skystormer.skysmapexposer.overlay.xaero.Overlay;
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrain;
 import com.skystormer.skysmapexposer.gui.MapPanels;
 import com.skystormer.skysmapexposer.gui.PanelClicks;
 import net.minecraft.client.Minecraft;
@@ -30,7 +30,7 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import com.skystormer.skysmapexposer.xaero.XaeroMenus;
+import com.skystormer.skysmapexposer.xaero.XaeroMenuLayout;
 import xaero.map.MapProcessor;
 import xaero.map.graphics.MapRenderHelper;
 import xaero.map.graphics.renderer.multitexture.MultiTextureRenderTypeRendererProvider;
@@ -48,20 +48,20 @@ import java.util.ArrayList;
  * arrow). The anchor is the second flush of Xaero's terrain renderers: the first draws textures
  * with baked light, the second those without, and nothing else touches the terrain after that.
  * Xaero's map pipeline replaces colour rather than blending it, so whatever is drawn here wins over
- * the terrain beneath it — which is why {@link Overlay} only ever draws the exact areas it means
+ * the terrain beneath it — which is why {@link XaeroTerrain} only ever draws the exact areas it means
  * to.
  *
- * <p>Biome highlight: {@link BiomeHighlight} adds see-through rectangles to Xaero's colour-overlay
+ * <p>Biome highlight: {@link XaeroBiomes} adds see-through rectangles to Xaero's colour-overlay
  * buffer straight after the <em>first</em> terrain flush. That buffer is drawn later, over all
  * terrain, in the order things were added to it, so the tint lands under the world border (added at
  * the second flush) and under any other mod's shapes added there.
  *
  * <p>Right-click menu: this mod's lines ("Copy coordinates", "Players…", "Download" and the rest) on
- * the menu Xaero shows when you right-click the map itself, laid out with everyone's by XaeroMenus,
+ * the menu Xaero shows when you right-click the map itself, laid out with everyone's by XaeroMenuLayout,
  * which also needs to know where a menu opens. {@code rightClickDim} is Xaero's own reading of which
  * dimension that click landed in, so the copied coordinates can say where they are.
  *
- * <p>Player arrow: left off while the map shows a dimension you are not in ({@link MapView}).
+ * <p>Player arrow: left off while the map shows a dimension you are not in ({@link XaeroDimension}).
  *
  * <p>Other dimension: under Xaero's readout of the block under the mouse, the same block's
  * coordinates in the other dimension ({@link OtherDimensionCoords}).
@@ -199,7 +199,7 @@ public abstract class GuiMapMixin implements MapCamera {
             @Local(name = "flooredCameraZ") int flooredCameraZ,
             @Local(name = "rendererProvider") MultiTextureRenderTypeRendererProvider rendererProvider
     ) {
-        Overlay.draw(mapProcessor, matrix, flooredCameraX, flooredCameraZ,
+        XaeroTerrain.draw(mapProcessor, matrix, flooredCameraX, flooredCameraZ,
                 cameraX, cameraZ, rendererProvider);
     }
 
@@ -223,7 +223,7 @@ public abstract class GuiMapMixin implements MapCamera {
             @Local(name = "flooredCameraX") int flooredCameraX,
             @Local(name = "flooredCameraZ") int flooredCameraZ
     ) {
-        BiomeHighlight.draw(mapProcessor, matrix, flooredCameraX, flooredCameraZ,
+        XaeroBiomes.draw(mapProcessor, matrix, flooredCameraX, flooredCameraZ,
                 cameraX, cameraZ);
     }
 
@@ -281,7 +281,7 @@ public abstract class GuiMapMixin implements MapCamera {
             require = 0
     )
     private boolean skysmapexposer$hideArrowInOtherDimension(boolean original) {
-        return original && !MapView.hideArrow();
+        return original && !XaeroDimension.hideArrow();
     }
 
     /** Where the last of Xaero's lines at the top of the map went this frame, or -1 for none. */
@@ -330,7 +330,7 @@ public abstract class GuiMapMixin implements MapCamera {
 
     /**
      * Xaero's own biome line, marked "(guessed)" where its biome is one a download of BlueMap wrote
-     * into the map ({@link BiomeHighlight#ownLine}). Its text is Xaero's; only the mark is added.
+     * into the map ({@link XaeroBiomes#ownLine}). Its text is Xaero's; only the mark is added.
      */
     @ModifyArg(
             method = "extractRenderState",
@@ -342,7 +342,7 @@ public abstract class GuiMapMixin implements MapCamera {
         MapExtras extras = skysmapexposer$extras();
         if (extras == null || text == null) return text;
         try {
-            return BiomeHighlight.ownLine(text, extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
+            return XaeroBiomes.ownLine(text, extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
         } catch (Throwable e) {
             return text;
         }
@@ -375,7 +375,7 @@ public abstract class GuiMapMixin implements MapCamera {
         // own line would be, marked as a guess.
         if (extras != null && skysmapexposer$topLineY >= 0 && !skysmapexposer$biomeNamed) {
             try {
-                String guess = BiomeHighlight.hoverLine(extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
+                String guess = XaeroBiomes.hoverLine(extras.skysmapexposerMouseBlockX(), extras.skysmapexposerMouseBlockZ());
                 if (guess != null) {
                     Screen screen = (Screen) (Object) this;
                     skysmapexposer$topLineY += 10;
@@ -425,15 +425,15 @@ public abstract class GuiMapMixin implements MapCamera {
         graphics.nextStratum();
     }
 
-    /** Where a right-click menu opens, so a group of it can open in its place (XaeroMenus). */
+    /** Where a right-click menu opens, so a group of it can open in its place (XaeroMenuLayout). */
     @Inject(method = "handleRightClick", at = @At("HEAD"), require = 0)
     private void skysmapexposer$menuOpened(IRightClickableElement element, int x, int y, CallbackInfo ci) {
-        XaeroMenus.opened(element, x, y);
+        XaeroMenuLayout.opened(element, x, y);
     }
 
     @Inject(method = "getRightClickOptions", at = @At("RETURN"), require = 0)
     private void skysmapexposer$addMenuOptions(CallbackInfoReturnable<ArrayList<RightClickOption>> cir) {
-        MapMenus.addMapOptions(cir.getReturnValue(), (IRightClickableElement) this,
+        XaeroMapMenus.addMapOptions(cir.getReturnValue(), (IRightClickableElement) this,
                 rightClickX, rightClickZ, rightClickY, rightClickDim, mapTileSelection);
     }
 }

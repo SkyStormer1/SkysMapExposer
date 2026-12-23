@@ -6,11 +6,11 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
-import com.skystormer.skysmapexposer.overlay.journeymap.RegionPicture
-import com.skystormer.skysmapexposer.overlay.journeymap.SquarePictures
-import com.skystormer.skysmapexposer.overlay.journeymap.SquarePictures.Square
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapRegionPicture
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapSquarePictures
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapSquarePictures.Square
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -40,7 +40,7 @@ import java.util.concurrent.Executors
 
 /**
  * Tints JourneyMap's full-screen map and minimap wherever one of the picked biomes ([BiomePicks])
- * is, as Xaero's maps are tinted ([com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight]); the minimap
+ * is, as Xaero's maps are tinted ([com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes]); the minimap
  * by the same switch ([Config.minimapBiomes]).
  *
  * Xaero keeps the biome of every pixel of its map; JourneyMap does not, but it keeps the chunks it
@@ -57,7 +57,7 @@ import java.util.concurrent.Executors
  * rule ([BiomeZoom]), at the surface height kept with the grid, and the borders come out as on
  * Xaero's map rather than in 4-block steps.
  *
- * The tint is see-through pictures ([SquarePictures]) over BlueMap's terrain and under the grid,
+ * The tint is see-through pictures ([JourneyMapSquarePictures]) over BlueMap's terrain and under the grid,
  * outlines and pins, so the whole screen is tinted at any zoom, as on Xaero's map. Regions are read a few at a time, nearest first, and each grid is
  * kept in a small file of this mod's ([saved]), so a region is read from JourneyMap's cache only
  * once for each time JourneyMap writes it.
@@ -209,7 +209,7 @@ internal object JourneyMapBiomes {
     private val onScreen = HashMap<Context.UI, Set<Area>>()
 
     /** The tint's pictures, each of grids of its stamp with the picks of its version ([BiomePicks.version]). */
-    private val pictures = SquarePictures("biomes", "biome tint", BUILDERS)
+    private val pictures = JourneyMapSquarePictures("biomes", "biome tint", BUILDERS)
 
     /** Squares whose regions were read again since their picture was made, so it is made again. Client thread. */
     private val staleSquares = HashSet<Pair<Square, Context.UI>>()
@@ -267,7 +267,7 @@ internal object JourneyMapBiomes {
         val session = Session.current ?: return
         val mapId = session.server.mapFor(dimension) ?: return
         if (!OverlayBiomes.guesses(dimension)) return
-        val bounds = JourneyMapMenus.areaOf(ui, state) ?: return
+        val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
         val nearest = Squares(bounds, REGION).nearestFirst()
         // At any zoom: guesses made before are read from disk, so they show zoomed out too. Only
         // regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
@@ -315,7 +315,7 @@ internal object JourneyMapBiomes {
             return
         }
         val layer = layerOf(state)
-        val bounds = JourneyMapMenus.areaOf(ui, state) ?: return
+        val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
         val onScreen = Squares(bounds, REGION)
         // Regions on screen, nearest first: every one is read, however far out.
         val nearest = onScreen.nearestFirst()
@@ -738,8 +738,8 @@ internal object JourneyMapBiomes {
         fileCursor.remove(ui)
     }
 
-    /** [ui]'s tint of [dimension], for [JourneyMapMinimap] to draw. */
-    fun pictures(ui: Context.UI, dimension: String): List<RegionPicture> = pictures.on(ui, dimension)
+    /** [ui]'s tint of [dimension], for [JourneyMapPictures] to draw. */
+    fun pictures(ui: Context.UI, dimension: String): List<JourneyMapRegionPicture> = pictures.on(ui, dimension)
 
     /** Leaving a world: JourneyMap drops our overlays ([JourneyMapAdapter.leave]); this frees the pictures and grids. */
     fun forget() {

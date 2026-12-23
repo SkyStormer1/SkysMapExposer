@@ -3,7 +3,7 @@ package com.skystormer.skysmapexposer.mixin.journeymap;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap;
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures;
 import journeymap.client.model.region.RegionCoord;
 import journeymap.client.render.map.GridLines;
 import journeymap.client.render.map.MapRenderer;
@@ -21,7 +21,7 @@ import java.awt.geom.Rectangle2D;
 /**
  * This mod's pictures on JourneyMap's maps (BlueMap's terrain, the biome tint), drawn into the map's
  * own picture just before its grid, so the grid shows over them as over JourneyMap's own tiles
- * ({@link JourneyMapMinimap#draw}); the grid lines are moved by the same offset as the outlines.
+ * ({@link JourneyMapPictures#draw}); the grid lines are moved by the same offset as the outlines.
  * Optional (require = 0): without it they are drawn before the outlines instead
  * ({@link OutlinePassMixin}), over the grid.
  */
@@ -31,7 +31,7 @@ public abstract class GridPassMixin {
     /** How see-through the map is about to draw its tiles, for what stands in for them. */
     @Inject(method = "lambda$render$0", at = @At("HEAD"))
     private void skysmapexposer$tileAlpha(CallbackInfo ci, @Local(argsOnly = true) float alpha) {
-        JourneyMapMinimap.setTileAlpha((Renderer) (Object) this, alpha);
+        JourneyMapPictures.setTileAlpha((Renderer) (Object) this, alpha);
     }
 
     @WrapOperation(
@@ -43,7 +43,7 @@ public abstract class GridPassMixin {
         Rectangle2D.Double bounds, double centreX, double centreY, double xOffset, double yOffset, int zoom, float alpha,
         boolean flag, Operation<Void> original
     ) {
-        JourneyMapMinimap.draw(graphics, pose, xOffset, yOffset, (Renderer) (Object) this, true);
+        JourneyMapPictures.draw(graphics, pose, xOffset, yOffset, (Renderer) (Object) this, true);
         original.call(lines, graphics, pose, centre, origin, bounds, centreX, centreY, xOffset, yOffset, zoom, alpha, flag);
     }
 }

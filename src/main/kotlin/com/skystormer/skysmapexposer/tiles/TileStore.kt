@@ -149,7 +149,7 @@ class TileStore(
         @Volatile
         var liveAt: Long = 0
 
-        /** The drawing plan for this tile; rebuilt by [Backfill] from time to time. */
+        /** The drawing plan for this tile; rebuilt by [XaeroTerrainPlan] from time to time. */
         var mask: Mask? = null
 
         /** The plan last drawn with a texture, drawn on until a changed picture's texture is up. */

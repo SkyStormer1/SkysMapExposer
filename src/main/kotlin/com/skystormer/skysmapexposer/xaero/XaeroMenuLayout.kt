@@ -21,7 +21,7 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  *
  * Xaero always closes its menu once a row is picked, so the new one opens on the next tick ([tick]).
  */
-object XaeroMenus {
+object XaeroMenuLayout {
 
     private class Row(val option: RightClickOption) : MenuLayout.Labelled {
         override val menuLabel: String get() = option.displayName.string.trim()
@@ -93,7 +93,7 @@ object XaeroMenus {
                     name == TITLE -> header += "title" to Row(option)
                     name.startsWith("C: (") -> header += "chunk" to Row(option)
                     // Xaero's line does nothing when clicked: here it copies them.
-                    name.startsWith("X: ") -> header += "coords" to Row(MapMenus.option(option.displayName.string, 0, target) { copy() })
+                    name.startsWith("X: ") -> header += "coords" to Row(XaeroMapMenus.option(option.displayName.string, 0, target) { copy() })
                     // How far the clicked block is from you.
                     DISTANCE.matches(label) -> header += "distance" to Row(option)
                     else -> items += (KEYS[name] ?: MenuLayout.otherId("xaero", name.ifBlank { label })) to Row(option)
@@ -104,8 +104,8 @@ object XaeroMenus {
             val page = ArrayList<RightClickOption>()
             arranged.header.forEach { page += it.option }
             arranged.menu.forEach { page += row(it, target, inMore = false) }
-            if (arranged.more.isNotEmpty()) page += MapMenus.option(Ui.text("skysmapexposer.xaero.more_arrow"), 0, target) { pending = Page.More }
-            page += MapMenus.option(Ui.text("skysmapexposer.menu.edit_menu_item"), 0, target) { parent -> Ui.open(MenuEditScreen(parent, MenuLayout.XAERO)) }
+            if (arranged.more.isNotEmpty()) page += XaeroMapMenus.option(Ui.text("skysmapexposer.xaero.more_arrow"), 0, target) { pending = Page.More }
+            page += XaeroMapMenus.option(Ui.text("skysmapexposer.menu.edit_menu_item"), 0, target) { parent -> Ui.open(MenuEditScreen(parent, MenuLayout.XAERO)) }
             replace(options, page)
         } catch (e: Throwable) {
             Log.warn("Could not lay out Xaero's right-click menu: {}", e.toString())
@@ -114,7 +114,7 @@ object XaeroMenus {
 
     private fun row(node: MenuLayout.Node<Row>, target: IRightClickableElement, inMore: Boolean): RightClickOption = when (node) {
         is MenuLayout.Node.Item -> node.value.option
-        is MenuLayout.Node.Group -> MapMenus.option("${node.name}  ›", 0, target) { pending = Page.Group(node, inMore) }
+        is MenuLayout.Node.Group -> XaeroMapMenus.option("${node.name}  ›", 0, target) { pending = Page.Group(node, inMore) }
     }
 
     /** Xaero hovers and clicks a row by its place in the list, never by the index each row carries, so nothing is renumbered. */
@@ -178,7 +178,7 @@ object XaeroMenus {
             page += object : RightClickOption(name, 0, this) {
                 override fun onAction(screen: Screen) {}
             }
-            page += MapMenus.option(Ui.text("skysmapexposer.xaero.back"), 0, this) { pending = back }
+            page += XaeroMapMenus.option(Ui.text("skysmapexposer.xaero.back"), 0, this) { pending = back }
             page += rows(this)
             return page
         }

@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
@@ -35,7 +35,7 @@ import net.minecraft.network.chat.Component
  * It keeps only the full-screen map last seen open and a Go to waiting for it (given up after
  * [MapAdapter.GIVE_UP_TICKS], as on Xaero's), let go of on leaving a world ([forget]).
  */
-internal object JourneyMapMenus {
+internal object JourneyMapMapMenus {
 
     /** The full-screen map, while it is open: JourneyMap hands it over with each event. */
     private var fullscreen: IFullscreen? = null
@@ -272,11 +272,11 @@ internal object JourneyMapMenus {
 
     /**
      * The blocks [ui]'s map shows now, as left, top, right, bottom: the full-screen map's live
-     * view ([shownArea]), or the minimap's as it last drew ([JourneyMapMinimap.area]). Null until
+     * view ([shownArea]), or the minimap's as it last drew ([JourneyMapPictures.area]). Null until
      * it has been seen.
      */
     fun areaOf(ui: Context.UI, state: UIState): DoubleArray? =
-        if (ui == Context.UI.Fullscreen) shownArea(state) else JourneyMapMinimap.area
+        if (ui == Context.UI.Fullscreen) shownArea(state) else JourneyMapPictures.area
 
     /**
      * Window pixels a block on the full-screen map, at the zoom it shows now. JourneyMap's [UIState]

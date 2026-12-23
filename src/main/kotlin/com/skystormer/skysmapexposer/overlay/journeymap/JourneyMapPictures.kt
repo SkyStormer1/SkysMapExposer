@@ -36,7 +36,7 @@ import org.joml.Matrix3x2fStack
  * outlines, placed as JourneyMap places its outlines. JourneyMap only draws that picture again when
  * something in it changes, so it is told whenever one of these does ([changed]).
  */
-internal object JourneyMapMinimap {
+internal object JourneyMapPictures {
 
     /** Each map's renderer, once it has drawn. */
     private val renderers = java.util.EnumMap<Context.UI, Renderer>(Context.UI::class.java)

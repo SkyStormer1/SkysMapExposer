@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.xaero
 
-import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypoints
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Log
@@ -28,7 +28,7 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  *
  * Called from `GuiMapMixin`; a failure here costs the options, not the menu.
  */
-object MapMenus {
+object XaeroMapMenus {
 
     /**
      * The map itself, right-clicked at block ([x], [z]) of [dimension] — Xaero's own reading of
@@ -50,25 +50,25 @@ object MapMenus {
             val level = Minecraft.getInstance().level
             @Suppress("NAME_SHADOWING")
             val y = y?.takeIf { level == null || it in level.minY..level.maxY }
-            val where = dimension?.identifier()?.toString() ?: MarkerElements.worldMapDimension()
+            val where = dimension?.identifier()?.toString() ?: XaeroPins.worldMapDimension()
             // A plain right-click selects only the chunk under the mouse: that is no pick.
             val picked = selection?.let { ShareFormat.Area(it.left, it.top, it.right, it.bottom) }?.takeIf { it.width > 1 || it.height > 1 }
-            val entries = MapMenu.forMap(MapMenu.Click(x, y, z, where, picked, BiomeHighlight.biomeAt(x, z)))
+            val entries = MapMenu.forMap(MapMenu.Click(x, y, z, where, picked, XaeroBiomes.biomeAt(x, z)))
             // Each by the id the menu layout knows it by ([MenuLayout]), whatever its label says just now.
             val ours = entries.map { it.id }.zip(rows(entries, target))
             // On the end for now: the menu is put in your layout as Xaero opens it, once every mod has added its rows.
-            XaeroMenus.prepare(ours, selection) { Ui.copy(x, y, z, where) }
+            XaeroMenuLayout.prepare(ours, selection) { Ui.copy(x, y, z, where) }
             options.addAll(ours.map { it.second })
         }
     }
 
     /**
      * [entries] as rows of Xaero's menu for [target]: one that can't do anything just now greyed
-     * out, saying why when hovered ([MenuTooltips]).
+     * out, saying why when hovered ([XaeroMenuTooltips]).
      */
     fun rows(entries: List<MapMenu.Entry>, target: IRightClickableElement): List<RightClickOption> =
         entries.map { entry ->
-            MenuTooltips.Option(entry.label, target, entry.tooltip, entry.action).also { it.setActive(entry.why == null) }
+            XaeroMenuTooltips.Option(entry.label, target, entry.tooltip, entry.action).also { it.setActive(entry.why == null) }
         }
 
     /**

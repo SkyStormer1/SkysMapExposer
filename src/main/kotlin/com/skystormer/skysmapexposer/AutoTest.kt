@@ -695,10 +695,10 @@ object AutoTest {
                     val (map, x, z) = rest.trim().split(' ').let { Triple(it[0], it[1].toInt(), it[2].toInt()) }
                     val tile = Session.current?.let { session -> session.layout(map)?.let { session.tiles.get(TileStore.Key(map, 1, x, z), 1, it.tileSize) } }
                     Log.info("AutoTest: overlay counts: kept {} blank {}; tile {} state {} contentVersion {} liveAt {} revalidatedAt {}",
-                        com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames, com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames,
+                        com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan.keptFrames, com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan.blankFrames,
                         "$x,$z", tile?.state, tile?.contentVersion, tile?.liveAt, tile?.revalidatedAt)
-                    com.skystormer.skysmapexposer.overlay.xaero.Backfill.keptFrames = 0
-                    com.skystormer.skysmapexposer.overlay.xaero.Backfill.blankFrames = 0
+                    com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan.keptFrames = 0
+                    com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan.blankFrames = 0
                 }
                 "headlog" -> {
                     headLogging = rest != "off"

@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
  * never more than [MAX_SHOWN]. Made on [threads] of their own; what goes in them, and when one is
  * made again, is the layer's to say. [what] they are of, for the log. Client thread only.
  */
-internal class SquarePictures(private val kind: String, private val what: String, threads: Int) {
+internal class JourneyMapSquarePictures(private val kind: String, private val what: String, threads: Int) {
 
     /** [group] by [group] regions of a dimension from region (`x * group`, `z * group`): one picture's worth, [side] pixels across. */
     data class Square(val dimension: String, val x: Int, val z: Int, val layer: Int?, val group: Int, val side: Int) {
@@ -33,7 +33,7 @@ internal class SquarePictures(private val kind: String, private val what: String
      * A square on one of the maps, from biomes of [stamp] in the colours of [version], made at
      * [madeAt]; no [picture] where there is nothing to show, or nothing could be read.
      */
-    class Up(val stamp: Long, val version: Int, val picture: RegionPicture?, val madeAt: Long = System.currentTimeMillis())
+    class Up(val stamp: Long, val version: Int, val picture: JourneyMapRegionPicture?, val madeAt: Long = System.currentTimeMillis())
 
     private val shown = HashMap<Pair<Square, Context.UI>, Up>()
 
@@ -108,7 +108,7 @@ internal class SquarePictures(private val kind: String, private val what: String
                     return@add
                 }
                 remove(key)
-                shown[key] = Up(stamp, version, image?.let { RegionPicture.show(kind, square.x * square.span, square.z * square.span, square.span / square.side, it, ui) })
+                shown[key] = Up(stamp, version, image?.let { JourneyMapRegionPicture.show(kind, square.x * square.span, square.z * square.span, square.span / square.side, it, ui) })
             }
         }
     }
@@ -128,8 +128,8 @@ internal class SquarePictures(private val kind: String, private val what: String
         shown.keys.filter { it.second == ui }.forEach(::remove)
     }
 
-    /** [ui]'s pictures of [dimension], for [JourneyMapMinimap] to draw. */
-    fun on(ui: Context.UI, dimension: String): List<RegionPicture> =
+    /** [ui]'s pictures of [dimension], for [JourneyMapPictures] to draw. */
+    fun on(ui: Context.UI, dimension: String): List<JourneyMapRegionPicture> =
         shown.mapNotNull { (key, up) -> up.picture.takeIf { key.second == ui && key.first.dimension == dimension } }
 
     /** How many regions [ui]'s pictures are over. */

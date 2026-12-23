@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
@@ -61,7 +61,7 @@ object JourneyMapAdapter : MapAdapter {
     /** When you joined, until this mod's leftover temporary waypoints have been tidied away; 0 once they have. */
     private var tidyAfter = 0L
 
-    override fun init() = JourneyMapMenus.register()
+    override fun init() = JourneyMapMapMenus.register()
 
     /**
      * The hooks into JourneyMap with lines of their own and the internals it calls ([missingInternals]),
@@ -166,14 +166,14 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapOtherMaps.forget()
         JourneyMapImportedBiomes.forget()
         OverlayBiomes.forget()
-        JourneyMapMinimap.forget()
-        JourneyMapMenus.forget()
+        JourneyMapPictures.forget()
+        JourneyMapMapMenus.forget()
         JourneyMapChunkCache.forget()
     }
 
     override fun tick(client: Minecraft, session: Session?) {
         // First, and even without the plugin: a Go to opens JourneyMap's map itself, and must still be given up in time.
-        JourneyMapMenus.tick(client)
+        JourneyMapMapMenus.tick(client)
         val api = api ?: return
         val level = client.level ?: return
         if (tidyAfter != 0L && System.currentTimeMillis() >= tidyAfter) {
@@ -232,9 +232,9 @@ object JourneyMapAdapter : MapAdapter {
     /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
     fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = JourneyMapMenus.goTo(dimension, x, z, from)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = JourneyMapMapMenus.goTo(dimension, x, z, from)
 
-    override val goToUnderWay: Boolean get() = JourneyMapMenus.goingTo
+    override val goToUnderWay: Boolean get() = JourneyMapMapMenus.goingTo
 
     override fun fullMapOpen(screen: Screen?): Boolean = screen is journeymap.client.ui.fullscreen.Fullscreen
 

@@ -13,7 +13,7 @@ import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.overlay.MapAge
-import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
@@ -308,7 +308,7 @@ internal object XaeroLiveSync {
             val cx = baseCx + (idx and 31)
             val cz = baseCz + (idx shr 5)
             // Ground from before your "Cover map before" date is written over as if it were empty.
-            if (Backfill.xaeroHasNothing(processor, cx, cz) != false || current.age?.isOld(cx, cz) == true) return false
+            if (XaeroTerrainPlan.xaeroHasNothing(processor, cx, cz) != false || current.age?.isOld(cx, cz) == true) return false
             idx = patch.fillEmpty.nextSetBit(idx + 1)
         }
         return true

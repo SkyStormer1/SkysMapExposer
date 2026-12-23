@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.overlay.xaero
 
 import com.skystormer.skysmapexposer.biomes.xaero.MapViewport
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Config
@@ -23,11 +23,11 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The world map screen: BlueMap's terrain where [Backfill] says so, then BlueMap's outlines (world
- * border, zones) on top of all terrain. Markers are drawn separately, by [MarkerElements], through
+ * The world map screen: BlueMap's terrain where [XaeroTerrainPlan] says so, then BlueMap's outlines (world
+ * border, zones) on top of all terrain. Markers are drawn separately, by [XaeroPins], through
  * Xaero's own element system so that they can be hovered and right-clicked.
  */
-object Overlay {
+object XaeroTerrain {
 
     /** Set by `/mapexposer debug regions`: the next frame writes what Xaero has of each region in view to the log. */
     @Volatile
@@ -63,7 +63,7 @@ object Overlay {
             Outlines.drawFor(mapProcessor, XaeroLib.INSTANCE.client.bufferProvider.getBuffer(CustomRenderTypes.MAP_COLOR_OVERLAY),
                 matrix, flooredCameraX, flooredCameraZ, blocksPerUnit, minX, maxX, minZ, maxZ)
 
-            val target = Backfill.target(mapProcessor, ::standDown) ?: return
+            val target = XaeroTerrainPlan.target(mapProcessor, ::standDown) ?: return
             val now = System.currentTimeMillis()
             if (debugRegions || now - regionsWatchedAt >= 1000L) {
                 regionsWatchedAt = now
@@ -73,12 +73,12 @@ object Overlay {
                 // for is one it cannot show. Only what is really on screen: the area drawn above
                 // reaches past the edges, and Xaero leaves regions out there unloaded.
                 val seen = MapViewport.onScreen(matrix, cameraX, cameraZ)
-                Backfill.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
-                GapFinder.look(target, seen.minX, seen.maxX, seen.minZ, seen.maxZ)
+                XaeroTerrainPlan.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
+                XaeroGapFinder.look(target, seen.minX, seen.maxX, seen.minZ, seen.maxZ)
                 if (debug) Ui.tell(Component.translatable("skysmapexposer.xaero.wrote_regions_to_log"))
             }
-            val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
-            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true,
+            val factor = XaeroTerrainPlan.factorFor(target.layout.tileSize, blocksPerUnit)
+            val plan = XaeroTerrainPlan.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true,
                 onScreen = { MapViewport.onScreen(matrix, cameraX, cameraZ) })
                 ?: return standDown(Ui.text("skysmapexposer.xaero.zoomed_out_too_far"))
 

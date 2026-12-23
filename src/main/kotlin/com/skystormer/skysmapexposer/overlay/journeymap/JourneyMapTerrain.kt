@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.overlay.CoverDates
 import com.skystormer.skysmapexposer.overlay.RegionAges
@@ -31,9 +31,9 @@ import journeymap.api.v2.common.Context
 import journeymap.client.model.map.MapType
 import journeymap.client.model.region.RegionImageSet
 import net.minecraft.client.Minecraft
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Made
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Sources
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Job
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan.Made
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan.Sources
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan.Job
 import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.Executors
@@ -92,7 +92,7 @@ internal object JourneyMapTerrain {
 
     /** A square on screen: its picture if it has one, and when and from what it was last decided. */
     private class State {
-        var picture: RegionPicture? = null
+        var picture: JourneyMapRegionPicture? = null
         var made: Made? = null
         var fingerprint = 0L
         var scale = 0
@@ -116,7 +116,7 @@ internal object JourneyMapTerrain {
      * The pictures up on each map, by dimension: kept as they go up and come down ([unhide], [hide],
      * [remove]), so drawing them every frame ([pictures]) never looks through every square.
      */
-    private val shown = java.util.EnumMap<Context.UI, HashMap<String, LinkedHashSet<RegionPicture>>>(Context.UI::class.java)
+    private val shown = java.util.EnumMap<Context.UI, HashMap<String, LinkedHashSet<JourneyMapRegionPicture>>>(Context.UI::class.java)
 
     /** Pictures are worked out and built here rather than on the session's workers, so they never wait behind tile downloads. */
     private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4), daemonThreads("SkysMapExposer JourneyMap terrain", Thread.NORM_PRIORITY - 1))
@@ -182,14 +182,14 @@ internal object JourneyMapTerrain {
         val layout = target.layout
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
-        val area = JourneyMapMenus.areaOf(ui, state)
+        val area = JourneyMapMapMenus.areaOf(ui, state)
             ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.not_said_what_on_screen") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
         val (minX, minZ, maxX, maxZ) = area
 
         // The tile's own size for this zoom, as on Xaero's map ([TilePixels.factorsFor]); coarser
         // only while the pictures on screen would not fit the budget.
         val factors = TilePixels.factorsFor(layout.tileSize)
-        val pixelsPerBlock = if (fullscreen) JourneyMapMenus.pixelsPerBlock(state) else state.blockSize
+        val pixelsPerBlock = if (fullscreen) JourneyMapMapMenus.pixelsPerBlock(state) else state.blockSize
         val blocksPerPixel = if (pixelsPerBlock > 0) 1 / pixelsPerBlock else 1.0
         var step = factors.indexOfLast { it <= blocksPerPixel.coerceAtLeast(1.0) }.coerceAtLeast(0)
         fun bytesAt(scale: Int): Long {
@@ -493,19 +493,19 @@ internal object JourneyMapTerrain {
     }
 
     /** Puts [square]'s [picture] on the map, and among those [pictures] draws. */
-    private fun unhide(square: Square, picture: RegionPicture) {
+    private fun unhide(square: Square, picture: JourneyMapRegionPicture) {
         picture.unhide()
         shown.getOrPut(square.ui) { HashMap() }.getOrPut(square.dimension) { LinkedHashSet() }.add(picture)
     }
 
     /** Takes [square]'s [picture] off the map, keeping its texture. */
-    private fun hide(square: Square, picture: RegionPicture) {
+    private fun hide(square: Square, picture: JourneyMapRegionPicture) {
         picture.hide()
         shown[square.ui]?.get(square.dimension)?.remove(picture)
     }
 
     /** Takes [square]'s [picture] off the map and frees it. */
-    private fun remove(square: Square, picture: RegionPicture) {
+    private fun remove(square: Square, picture: JourneyMapRegionPicture) {
         picture.remove()
         shown[square.ui]?.get(square.dimension)?.remove(picture)
     }
@@ -584,13 +584,13 @@ internal object JourneyMapTerrain {
         // Anything thrown, out of memory for the picture included, still finishes the job: one left
         // in [building] would keep the square "filling in" and stop building ahead until you zoom.
         try {
-            val wanted = TerrainPicture.wanted(job)
+            val wanted = JourneyMapTerrainPlan.wanted(job)
             val made = Made(wanted, job.scale, job.sources.versions)
             if (wanted.isEmpty || job.old?.matches(made) == true) {
                 Minecraft.getInstance().execute { settle(job, made, keep = !wanted.isEmpty) }
                 return
             }
-            val image = TerrainPicture.paint(job, wanted, session.tiles)
+            val image = JourneyMapTerrainPlan.paint(job, wanted, session.tiles)
             PictureUploads.add { show(job, image, made) }
         } catch (e: Throwable) {
             Minecraft.getInstance().execute { finish(job) }
@@ -626,7 +626,7 @@ internal object JourneyMapTerrain {
             return
         }
         val square = job.square
-        val picture = RegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = false)
+        val picture = JourneyMapRegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = false)
         if (!held.hidden) unhide(square, picture)
         held.picture?.let { remove(square, it) }
         held.picture = picture
@@ -645,8 +645,8 @@ internal object JourneyMapTerrain {
             Ui.text("skysmapexposer.jm.on_the_minimap", mini) + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
     }
 
-    /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapMinimap] to draw every frame: kept, not gathered. */
-    fun pictures(ui: Context.UI, dimension: String): Collection<RegionPicture> = shown[ui]?.get(dimension) ?: emptySet()
+    /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapPictures] to draw every frame: kept, not gathered. */
+    fun pictures(ui: Context.UI, dimension: String): Collection<JourneyMapRegionPicture> = shown[ui]?.get(dimension) ?: emptySet()
 
     /**
      * Regions a picture covers along each side at [scale] blocks a pixel: about half as many as

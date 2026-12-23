@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.levelKey
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
@@ -112,7 +112,7 @@ object XaeroWaypoints : WaypointStore {
      */
     fun shareable(original: Any?): Pair<String, ShareFormat.SharedWaypoint>? {
         val waypoint = original as? Waypoint ?: return null
-        val dimension = listOfNotNull(MarkerElements.worldMapDimension(), Config.OVERWORLD, Config.NETHER, Config.END).distinct().firstOrNull { dimension ->
+        val dimension = listOfNotNull(XaeroPins.worldMapDimension(), Config.OVERWORLD, Config.NETHER, Config.END).distinct().firstOrNull { dimension ->
             worldFor(levelKey(dimension))?.iterableWaypointSets?.any { set -> set.waypoints.any { it === waypoint } } == true
         } ?: return null
         return dimension to sharedOf(waypoint)

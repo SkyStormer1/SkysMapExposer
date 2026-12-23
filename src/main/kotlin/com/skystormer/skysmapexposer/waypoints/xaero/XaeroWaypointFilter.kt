@@ -3,7 +3,7 @@ package com.skystormer.skysmapexposer.waypoints.xaero
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.MarkerFilter.Kind
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import xaero.common.minimap.waypoints.Waypoint
 import xaero.hud.minimap.BuiltInHudModules
 import xaero.hud.minimap.waypoint.WaypointPurpose
@@ -61,7 +61,7 @@ object XaeroWaypointFilter {
             // Those of the dimension the map shows, and the minimap's own, which the map shows instead
             // with Xaero's "only display current map waypoints" off.
             val current = BuiltInHudModules.MINIMAP.currentSession?.worldManager?.currentWorld?.dimId?.identifier()?.toString()
-            for (dimension in listOfNotNull(MarkerElements.worldMapDimension(), current).distinct()) {
+            for (dimension in listOfNotNull(XaeroPins.worldMapDimension(), current).distinct()) {
                 val world = XaeroWaypoints.worldFor(levelKey(dimension)) ?: continue
                 for (set in world.iterableWaypointSets) for (one in set.waypoints) {
                     read[one] = itemOf(one, XaeroWaypoints.setName(set.name), dimension)

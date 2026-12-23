@@ -15,7 +15,7 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  * Tooltips for this mod's lines of Xaero's right-click menu, which has none of its own. Called by
  * `DropDownWidgetMixin` after any of Xaero's dropdowns draws.
  */
-object MenuTooltips {
+object XaeroMenuTooltips {
 
     /**
      * A right-click option that explains itself when hovered, with lines [tooltip] (none: no

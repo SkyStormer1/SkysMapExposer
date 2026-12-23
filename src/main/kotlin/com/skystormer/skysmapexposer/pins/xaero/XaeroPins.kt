@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.pins.xaero
 
-import com.skystormer.skysmapexposer.xaero.MapMenus
+import com.skystormer.skysmapexposer.xaero.XaeroMapMenus
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.MapPins
@@ -29,9 +29,9 @@ import xaero.map.gui.dropdown.rightclick.RightClickOption
  * BlueMap's markers and players as pins on Xaero's world map, through Xaero's own element system —
  * the one its waypoints and tracked players use — so they can be hovered for their name and
  * right-clicked like anything else on the map. They are drawn only on the world map (and, from
- * [MinimapMarkerElements], on the minimap), never in the world.
+ * [XaeroMinimapPins], on the minimap), never in the world.
  */
-object MarkerElements {
+object XaeroPins {
 
     /** What the world map's pins need between [ElementRenderer.preRender] and `postRender`. */
     class Context(
@@ -133,7 +133,7 @@ object MarkerElements {
             })
             // Pins are read from the BlueMap of the dimension the map is showing, so that is the
             // dimension their coordinates are in.
-            options.addAll(MapMenus.rows(MapMenu.forPin(pin, worldMapDimension()), target))
+            options.addAll(XaeroMapMenus.rows(MapMenu.forPin(pin, worldMapDimension()), target))
             return options
         }
     }
