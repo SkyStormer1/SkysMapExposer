@@ -426,9 +426,11 @@ open class RegionJob<T>(
 
     /**
      * You left with it under way: what to do once nothing more is written of it, so `undo` finds what
-     * it had changed when you come back, though there is no chat to say so in.
+     * it had changed when you come back, though there is no chat to say so in. Nothing for one that had ended:
+     * it was noted then ([announce]), and may be undone since.
      */
     fun whenLeft(): () -> Unit {
+        if (endedAt != 0L) return {}
         val name = Backups.batchName(label)
         return { undoable(backupRoot, name)?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it, root = backupRoot) } }
     }
