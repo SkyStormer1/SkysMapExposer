@@ -8,7 +8,6 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.Backups.Origin
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.LocalDateTime
 import java.util.Base64
 import java.util.BitSet
 
@@ -24,18 +23,34 @@ import java.util.BitSet
  */
 class LiveCopies(private val root: Path, private val limit: () -> Long? = { BackupLimit.bytes }, private val full: () -> Unit = {}) {
 
-    /** What the copy of a region has: the chunks that counted as yours ([counted]), as they were in [minute]. */
-    class Covers(val minute: Int, val counted: BitSet) {
-        /** Whether [chunk] is in the copy as it is now. One visited since, or in that same minute, may not be. */
-        fun has(chunk: Int, land: VisitedLand): Boolean = counted[chunk] && land.minute(chunk) < minute
+    /** What the copy of a region has: the chunks that counted as yours ([counted]), last visited in [visits], as they were in [minute]. */
+    class Covers(val minute: Int, val counted: BitSet, private val visits: IntArray) {
+        constructor(minute: Int, counted: BitSet, land: VisitedLand) : this(minute, counted, IntArray(VisitedLand.CHUNKS, land::minute))
 
-        fun text(): String = "$minute ${Base64.getEncoder().encodeToString(counted.toByteArray())}"
+        /**
+         * Whether [chunk] is in the copy as it is now. One visited since, or in that same minute, may not be. Not told by
+         * which came later: the clock of your computer may have been put back.
+         */
+        fun has(chunk: Int, land: VisitedLand): Boolean = counted[chunk] && land.minute(chunk).let { it == visits[chunk] && it != minute }
+
+        fun text(): String {
+            // A region was mostly visited in a few minutes, so written as runs: how many chunks, and the minute.
+            val runs = StringBuilder()
+            var start = 0
+            for (i in 1..visits.size) if (i == visits.size || visits[i] != visits[start]) {
+                runs.append(if (start == 0) "" else ",").append(i - start).append(':').append(visits[start])
+                start = i
+            }
+            return "$minute ${Base64.getEncoder().encodeToString(counted.toByteArray())} $runs"
+        }
 
         companion object {
             /** Null for a note that can't be read, so the region is copied again. */
             fun read(file: Path): Covers? = try {
-                val (minute, bits) = Files.readString(file).trimEnd('\n').split(" ")
-                Covers(minute.toInt(), BitSet.valueOf(Base64.getDecoder().decode(bits)))
+                val (minute, bits, runs) = Files.readString(file).trimEnd('\n').split(" ")
+                val visits = runs.split(",").flatMap { run -> run.split(":").let { (count, at) -> List(count.toInt()) { at.toInt() } } }.toIntArray()
+                check(visits.size == VisitedLand.CHUNKS)
+                Covers(minute.toInt(), BitSet.valueOf(Base64.getDecoder().decode(bits)), visits)
             } catch (e: Exception) {
                 null
             }
@@ -86,7 +101,7 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
             ready(into, origin)
             copy(into)
             // After the copy: without its note a copy only means one more is made.
-            val covers = Covers(minute, visited.counted(land))
+            val covers = Covers(minute, visited.counted(land), visited)
             SafeFiles.writeString(into.resolve(region + NOTE), covers.text())
             copies[file] = Copy(into, covers)
             BackupLimit.look()
@@ -118,7 +133,7 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
     private fun batchFor(origin: Origin, region: String): Path {
         val folder = plain(origin.folder)
         batches[folder]?.takeIf { !Backups.hasFirstCopy(it, region) }?.let { return it }
-        val name = "${LocalDateTime.now().format(Backups.STAMP)}$NAME${SafeFiles.name(Backups.label(origin.dimensionId, origin.layer))}"
+        val name = "${Backups.stamp(root)}$NAME${SafeFiles.name(Backups.label(origin.dimensionId, origin.layer))}"
         var into = root.resolve(name)
         var n = 2
         while (Files.exists(into)) into = root.resolve("$name-${n++}")
@@ -127,6 +142,15 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
         holds.add(into)
         batches[folder] = into
         return into
+    }
+
+    /**
+     * [regions] (file names) of map folder [folder] are put back as they were, so land that is there now may be in no copy
+     * any more, though you were not there since. They are copied again before anything writes over it.
+     */
+    @Synchronized
+    private fun forget(folder: Path, regions: Collection<String>) {
+        for (region in regions) copies.remove(plain(folder.resolve(region)))
     }
 
     private val holds = ArrayList<Path>()
@@ -201,6 +225,20 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
             current?.close()
             current = null
             of = null
+        }
+
+        /**
+         * An undo, redo or restore is about to put [regions] (file names) of map folder [folder] back: the copies in [root]
+         * no longer count as having what is there ([LiveCopies.forget]), now or the next time you play. The copies stay.
+         */
+        fun putBack(root: Path, folder: Path, regions: Collection<String>, live: LiveCopies? = synchronized(this) { current }) {
+            val here = folder.toAbsolutePath().normalize()
+            for (name in Backups.names(root)) {
+                val batch = root.resolve(name)
+                if (NAME !in name || Origin.read(batch)?.folder?.toAbsolutePath()?.normalize() != here) continue
+                for (region in regions) Files.deleteIfExists(batch.resolve(region + NOTE))
+            }
+            live?.forget(folder, regions)
         }
 
         /** Copies [region] of folder [from] into [into] unless it is there already; throws [Backups.NoRoom] rather than fill the drive. */

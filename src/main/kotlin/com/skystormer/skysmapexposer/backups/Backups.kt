@@ -249,10 +249,21 @@ object Backups {
     /** The name of this batch's copies for [label], to put them back with; null if none were made. */
     fun batchName(label: String): String? = launch?.let { "$it-${SafeFiles.name(label)}" }
 
+    /**
+     * How the name of a new batch in [root] begins: the time, but always later than the newest one there. The oldest batch
+     * is told by its name, and the time goes back an hour every autumn, or when you set your clock.
+     */
+    fun stamp(root: Path, now: LocalDateTime = LocalDateTime.now()): String {
+        val newest = names(root).firstNotNullOfOrNull { name -> runCatching { LocalDateTime.parse(name.take(STAMP_LENGTH), STAMP) }.getOrNull() }
+        return (if (newest != null && !newest.isBefore(now.withNano(0))) newest.plusSeconds(1) else now).format(STAMP)
+    }
+
+    private const val STAMP_LENGTH = 19
+
     /** This batch's folder for [label] of [origin], made with its [INFO] the first time; null with no server folder. */
     fun batchFolder(label: String, origin: Origin): Path? {
         val root = backupRoot() ?: return null
-        if (launch == null) launch = LocalDateTime.now().format(STAMP)
+        if (launch == null) launch = stamp(root)
         val folder = root.resolve(batchName(label)!!)
         if (label !in origins) {
             BackupLimit.hold(folder)
@@ -283,8 +294,9 @@ object Backups {
      */
     fun copyWholeMap(origin: Origin, regions: List<String>, pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> }): String {
         val shown = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
-        val name = LocalDateTime.now().format(STAMP) + "-full-" + SafeFiles.name(label(shown, origin.layer))
-        val into = backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.common.no_copies_folder")
+        val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
+        val name = stamp(root) + "-full-" + SafeFiles.name(label(shown, origin.layer))
+        val into = root.resolve(name)
         copying = true
         BackupLimit.hold(into)
         background("SkysMapExposer map copy") {
@@ -586,9 +598,10 @@ object Backups {
             while (rest.startsWith(BEFORE_RESTORE)) rest = rest.removePrefix(BEFORE_RESTORE)
             rest.ifEmpty { "map" }
         }
-        var before = "${now.format(STAMP)}-$BEFORE_RESTORE$label"
+        val stamp = stamp(root, now)
+        var before = "$stamp-$BEFORE_RESTORE$label"
         var n = 2
-        while (Files.exists(root.resolve(before))) before = "${now.format(STAMP)}-$BEFORE_RESTORE$label-${n++}"
+        while (Files.exists(root.resolve(before))) before = "$stamp-$BEFORE_RESTORE$label-${n++}"
         val aside = root.resolve(before)
         BackupLimit.hold(aside)
         try {
@@ -622,6 +635,12 @@ object Backups {
         } catch (e: Throwable) {
             runCatching { SafeFiles.deleteTree(aside) }.onFailure { Log.error("Could not take away the unfinished copy $aside", it) }
             throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
+        }
+        try {
+            LiveCopies.putBack(aside.parent, target.folder, files)
+        } catch (e: IOException) {
+            runCatching { SafeFiles.deleteTree(aside) }
+            throw e
         }
         val restored = ArrayList<Pair<Int, Int>>()
         for (entry in preview.regions) {

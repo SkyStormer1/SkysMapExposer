@@ -447,6 +447,58 @@ class BackupRulesTest {
     }
 
     @Test
+    fun `after an undo the land that is back is copied again before live sync writes over it`() {
+        Files.writeString(map.resolve("0_0.zip"), "yours")
+        records.visits.record(world, 1, 0, 100)
+        // A download goes over it, with a copy of its own.
+        val job = undoBatch(105 * MINUTE)
+        Files.copy(map.resolve("0_0.zip"), job.resolve("0_0.zip"))
+        Files.writeString(map.resolve("0_0.zip"), "downloaded")
+        val live = live()
+        live.before(bits(1), 110)
+        val made = copies()
+        live.before(bits(1), 111)
+        assertEquals(made, copies())
+        Backups.putBack(root, preview(job), "here")
+        LiveCopies.putBack(root, map, listOf("0_0.zip"), live)
+        val undone = copies()
+        live.before(bits(1), 120)
+        assertEquals(undone + 1, copies())
+
+        // The same if you only join again after the undo.
+        Backups.putBack(root, preview(job), "here")
+        val again = copies()
+        live().before(bits(1), 130)
+        assertEquals(again + 1, copies())
+        val newest = root.resolve(Backups.names(root).first())
+        assertEquals("yours", Files.readString(newest.resolve("0_0.zip")))
+    }
+
+    @Test
+    fun `a visit after the clock was put back still counts as newer than the copy`() {
+        Files.writeString(map.resolve("0_0.zip"), "yours")
+        records.visits.record(world, 1, 0, 100)
+        live().before(bits(1), 110)
+        records.visits.record(world, 1, 0, 50)
+        live().before(bits(1), 51)
+        assertEquals(2, copies())
+        // And one made before the clock catches up is not made over and over.
+        live().before(bits(1), 52)
+        assertEquals(2, copies())
+    }
+
+    @Test
+    fun `the newest batch has the last name, whatever the clock says`() {
+        val summer = java.time.LocalDateTime.of(2026, 10, 25, 2, 59, 30)
+        assertEquals("2026-10-25_02-59-30", Backups.stamp(root, summer))
+        batch("2026-10-25_02-59-30-Overworld", 1)
+        Files.createDirectories(root.resolve("my own copy"))
+        assertEquals("2026-10-25_02-59-31", Backups.stamp(root, summer.minusMinutes(50)))
+        assertEquals("2026-10-25_02-59-31", Backups.stamp(root, summer))
+        assertEquals("2026-10-25_03-05-30", Backups.stamp(root, summer.plusMinutes(6)))
+    }
+
+    @Test
     fun `a region with no land of yours is not copied`() {
         Files.writeString(map.resolve("0_0.zip"), "BlueMap's")
         allDownloaded()
