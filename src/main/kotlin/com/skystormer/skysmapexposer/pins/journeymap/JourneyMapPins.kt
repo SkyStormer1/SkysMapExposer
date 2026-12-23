@@ -15,6 +15,7 @@ import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
+import journeymap.api.v2.client.display.DisplayType
 import journeymap.api.v2.client.display.IOverlayListener
 import journeymap.api.v2.client.display.MarkerOverlay
 import journeymap.api.v2.client.display.Overlay
@@ -155,6 +156,14 @@ internal object JourneyMapPins {
     /** The exact position to draw [overlay] at, if it is a player's head; else null (its block). Render thread. */
     @JvmStatic
     fun exactPoint(overlay: Any?): DoubleArray? = heads[overlay]
+
+    /**
+     * Takes everything this mod has drawn off JourneyMap. Kind by kind: JourneyMap's removal of all
+     * that is a mod's takes the waypoints it saved for you too, out of JourneyMap's file as well.
+     */
+    fun removeDrawn(api: IClientAPI) {
+        for (kind in listOf(DisplayType.Marker, DisplayType.Polygon, DisplayType.Image)) api.removeAll(JourneyMapAdapter.MOD_ID, kind)
+    }
 
     /** Leaving a world: JourneyMap is told to drop ours ([JourneyMapAdapter.leave]); this lets go of them. */
     fun forget() {
