@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.backups.View
-import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
@@ -35,8 +34,7 @@ internal object XaeroRegionReturn {
         // The files go back off the game thread; Xaero is told on it once they are in.
         try {
             Backups.putBackInBackground(preview, unsaved, putBackOne = { batch, _, entry -> putting.putBackOne(batch, entry) }, after = { restored ->
-                if (restored.needless.isNotEmpty()) background("SkysMapExposer copies") { putting.root?.let { Backups.slim(it.resolve(restored.before), restored) } }
-                afterRestore(preview, restored, putting)
+                    afterRestore(preview, restored, putting)
             }, done = { restored, said ->
                 holding = null
                 if (restored == null) this.putting = null

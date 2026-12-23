@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
  * keep their file dates, which the mod dates your map by.
  *
  * Only a region with land you were in is copied ([VisitedLand]). One without is noted ([NotCopied]), and undoing clears
- * what was written there, to be downloaded again. The oldest batches go once the folder is over its limit ([BackupLimit]).
+ * what was written there, to be downloaded again. An undo itself copies all it changes, so a redo brings all of it back. The oldest batches go once the folder is over its limit ([BackupLimit]).
  *
  * Each batch has an [INFO] saying exactly where its copies came from ([Origin]), so they go back
  * there whatever the map shows. Restoring is asked for in two steps ([BackupCommands]: a preview, then
@@ -497,25 +497,32 @@ object Backups {
      * put them all back.
      */
     class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size) {
-        /** The copies of before with no land in them that you were in, by region file. They are not needed ([slim]). */
-        internal var needless: List<String> = emptyList()
-
         /** The chunks (x, z) whose guessed biomes are off the map again. */
         internal var guessesGone: List<Pair<Int, Int>> = emptyList()
     }
 
     /**
-     * Once a restore is over: the copies it made of land nobody was in become notes ([NotCopied]), as for any other change.
-     * Not before, as a map may still need them to see that what was put back stays. Not on the client thread.
+     * Moves the copies an undo made of the regions it cleared chunks in ([from]) in with those of the regions it put back
+     * ([into]), so one redo puts all of it back. Of [regions] (file names), those with no copy are noted ([NotCopied]). Not
+     * on the client thread.
      */
-    fun slim(batch: Path, restored: Restored) {
-        for (region in restored.needless) try {
-            NotCopied.write(batch, region, NotCopied.Why.NOT_VISITED)
-            Files.deleteIfExists(batch.resolve(region))
-        } catch (e: Exception) {
-            Log.warn("Could not delete a copy that is not needed, {}: {}", region, e.toString())
+    fun takeIn(from: Path?, into: Path, regions: Collection<String>) {
+        if (from != null && Files.isDirectory(from)) {
+            for (file in Files.walk(from).use { files -> files.toList().filter { Files.isRegularFile(it) } }) {
+                val name = from.relativize(file).toString()
+                val to = into.resolve(name)
+                if (name == INFO) continue
+                if (Files.notExists(to)) {
+                    Files.createDirectories(to.parent)
+                    Files.move(file, to)
+                } else if (name.endsWith(".txt")) {
+                    // A list both have, with other regions in each.
+                    Files.write(to, Files.readAllBytes(file), java.nio.file.StandardOpenOption.APPEND)
+                }
+            }
+            SafeFiles.deleteTree(from, skipFailures = true)
         }
-        BackupLimit.look()
+        for (region in regions) if (!isSeenTo(into, region)) NotCopied.write(into, region, NotCopied.Why.NOT_VISITED)
     }
 
     /** Whether a restore, undo or redo is putting files back off the game thread; nothing else writes into a map meanwhile. */
@@ -540,21 +547,16 @@ object Backups {
         unsaved: Set<String> = emptySet(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
-        /** Which chunks a copy just made has land in, by file; null where that can't be told. */
-        landIn: (Path) -> java.util.BitSet? = { null },
         after: (Restored) -> String?,
         done: (Restored?, String?) -> Unit,
     ): String? {
         RegionJob.busy()?.let { return it }
         val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         val server = server()
-        val records = ServerRecords.current
-        val sure = isSure(preview.target.dimensionId, preview.target.layer)
-        val worth = { copy: Path, x: Int, z: Int -> VisitedLand.of(records, preview.target.dimensionId, x, z, preview.target.folder, sure).let { it.worthCopying(null) && it.worthCopying(landIn(copy)) } }
         BackupLimit.hold(preview.batch)
         restoring = true
         background("SkysMapExposer map restore") {
-            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, worthKeeping = worth, putBackOne = putBackOne) }
+            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne) }
             BackupLimit.letGo(preview.batch)
             BackupLimit.look()
             Minecraft.getInstance().execute {
@@ -593,7 +595,6 @@ object Backups {
         root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
         unsaved: Set<String> = emptySet(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
-        worthKeeping: (copy: Path, x: Int, z: Int) -> Boolean = { _, _, _ -> true },
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
     ): Restored {
         val label = preview.name.removeRange(0, minOf(preview.name.length, 20)).removePrefix("full-").let {
@@ -608,7 +609,7 @@ object Backups {
         val aside = root.resolve(before)
         BackupLimit.hold(aside)
         try {
-            return putBack(preview, aside, server, now, unsaved, current, worthKeeping, putBackOne)
+            return putBack(preview, aside, server, now, unsaved, current, putBackOne)
         } finally {
             BackupLimit.letGo(aside)
         }
@@ -616,25 +617,19 @@ object Backups {
 
     private fun putBack(
         preview: Preview, aside: Path, server: String, now: LocalDateTime, unsaved: Set<String>,
-        current: (Path, Path, String) -> Unit, worthKeeping: (Path, Int, Int) -> Boolean, putBackOne: (Path, Path, String) -> Unit,
+        current: (Path, Path, String) -> Unit, putBackOne: (Path, Path, String) -> Unit,
     ): Restored {
         val target = preview.target
         val before = aside.fileName.toString()
         val files = preview.regions.map { it.removeSuffix(ABSENT) }
-        val needless = ArrayList<String>()
         roomFor(aside, target.folder, files)?.let { throw NoRoom(it) }
         try {
             // Its note first, as a whole-map copy's: a copy cut short still says where it goes.
             Files.createDirectories(aside)
             Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), unsaved)
                 .write(aside)
-            for (region in files) {
-                current(target.folder, aside, region)
-                val copy = aside.resolve(region)
-                val (x, z) = regionOf(region) ?: continue
-                // Asked now: the records are about what is put back once that is in.
-                if (Files.exists(copy) && !worthKeeping(copy, x, z)) needless += region
-            }
+            // All of them, land nobody was in too: the undo itself may be what you want to take back.
+            for (region in files) current(target.folder, aside, region)
         } catch (e: Throwable) {
             runCatching { SafeFiles.deleteTree(aside) }.onFailure { Log.error("Could not take away the unfinished copy $aside", it) }
             throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
@@ -656,12 +651,12 @@ object Backups {
                     runCatching { SafeFiles.deleteTree(aside) }
                     throw e
                 }
-                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size).also { it.needless = needless }
+                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size)
             }
             regionOf(entry.removeSuffix(ABSENT))?.let(restored::add)
             if (restored.size == 1) preview.started?.invoke(before)
         }
-        return Restored(restored, before).also { it.needless = needless }
+        return Restored(restored, before)
     }
 
     /** When [file] was last written, or null if there is none. */

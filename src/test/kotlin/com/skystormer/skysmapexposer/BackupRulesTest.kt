@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.backups.NotCopied
 import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.backups.UndoPlan
+import com.skystormer.skysmapexposer.backups.UnfinishedUndo
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.serverdata.BobbyPutBack
@@ -439,21 +440,47 @@ class BackupRulesTest {
     }
 
     @Test
-    fun `a restore keeps no copy of land nobody was in, once it is done`() {
-        val batch = undoBatch(1)
-        for (region in listOf("0_0.zip", "1_0.zip")) {
-            Files.writeString(batch.resolve(region), "before")
-            Files.writeString(map.resolve(region), "after")
-        }
-        val restored = Backups.putBack(root, preview(batch), "here", worthKeeping = { _, x, _ -> x == 1 })
+    fun `a redo brings back downloaded land, what the undo cleared included`() {
+        val batch = undoBatch(100 * MINUTE)
+        Files.writeString(batch.resolve("-1,-1.png" + Backups.ABSENT), "")
+        NotCopied.write(batch, "0,0.png", NotCopied.Why.NOT_VISITED, 100 * MINUTE)
+        for (region in listOf("-1,-1.png", "0,0.png")) Files.writeString(map.resolve(region), "the download")
+        records.downloadedGround.record(world, 0, 0, 101)
+        records.writtenIn(map).note(world, 0, 0, 101)
+        val plan = UndoPlan.of(preview(batch), records, sure = true, redo = false)
+        assertEquals(setOf(0 to 0), plan.clear.keys)
+        assertEquals(24, plan.copySize)
+
+        // The part that clears copies what it takes off, and the rest is put back after it.
+        val cleared = Files.createDirectories(root.resolve("2026-01-05_11-00-00-Overworld"))
+        Backups.Origin(world, SURFACE, map, "here", 1).write(cleared)
+        Backups.copyAside(map, cleared, "0,0.png")
+        Files.writeString(cleared.resolve("list.txt"), "b")
+        val restored = Backups.putBack(root, preview(batch).only(plan.files), "here")
         val before = root.resolve(restored.before)
-        assertEquals("after", Files.readString(before.resolve("0_0.zip")), "still there while the map may need it")
-        // The game closes between the note and letting go of the copy: the copy counts.
-        NotCopied.write(before, "0_0.zip", NotCopied.Why.NOT_VISITED)
-        assertEquals(2 to 0, preview(before).let { it.regions.size to it.notCopied.size })
-        Backups.slim(before, restored)
-        assertEquals(listOf("1_0.zip"), preview(before).regions)
-        assertEquals(listOf("0_0.zip"), preview(before).notCopied.map { it.region })
+        Files.writeString(before.resolve("list.txt"), "a")
+        Backups.takeIn(cleared, before, listOf("0,0.png", "5,5.png"))
+
+        val redo = preview(before)
+        assertEquals(setOf("-1,-1.png", "0,0.png"), redo.regions.toSet())
+        assertEquals(listOf("5,5.png"), redo.notCopied.map { it.region }, "there was no room for it")
+        assertEquals("ab", Files.readString(before.resolve("list.txt")))
+        assertFalse(Files.exists(cleared))
+        assertTrue(UndoPlan.of(redo, records, sure = true, redo = true).any)
+        Backups.putBack(root, redo, "here")
+        assertEquals("the download", Files.readString(map.resolve("-1,-1.png")))
+    }
+
+    @Test
+    fun `an undo you left before it was done is known the next time, once`() {
+        assertNull(UnfinishedUndo.read(root))
+        UnfinishedUndo(".zip", "download from BlueMap at 10:00", redo = false).write(root)
+        val left = UnfinishedUndo.read(root)!!
+        assertEquals(listOf(".zip", "download from BlueMap at 10:00", false), listOf(left.map, left.what, left.redo))
+        UnfinishedUndo.forget(root)
+        assertNull(UnfinishedUndo.read(root))
+        Files.writeString(root.resolve("undo-begun.json"), "??")
+        assertNull(UnfinishedUndo.read(root))
     }
 
     // --- Live sync and the server's land ---

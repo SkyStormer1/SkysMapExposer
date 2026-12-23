@@ -65,15 +65,46 @@ open class RegionJob<T>(
         val title: String, val nothing: String, val clears: Boolean = false,
         /** For the part of an undo that takes land off: it is no change of its own, and says nothing itself. */
         val undo: ClearRules.Undo? = null,
+        /** What it says when it asks something first ([ask]). */
+        val words: Words = Words.CLEAR,
     ) {
         companion object {
-            fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"))
+            fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"), Words.DOWNLOAD)
             /** A terrain file [from] shared. */
-            fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from))
-            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo)
-            private fun writing(title: String, source: String) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source))
+            fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), Words.ADD)
+            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo, words = if (rule.undo == null) Words.CLEAR else Words.PUT_BACK)
+            private fun writing(title: String, source: String, words: Words) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source), words = words)
         }
     }
+
+    /** A job's question in chat: the button to go on and its tip, what is said then, the tip of the one to stop, and what is said then. */
+    enum class Words(private val goKey: String, private val goTipKey: String, private val goingKey: String, private val stopTipKey: String, private val stoppedKey: String) {
+        DOWNLOAD(
+            "skysmapexposer.download.go_button", "skysmapexposer.download.go_tip", "skysmapexposer.download.going_ahead",
+            "skysmapexposer.download.cancel_tip", "skysmapexposer.download.not_downloading",
+        ),
+        ADD(
+            "skysmapexposer.download.add_button", "skysmapexposer.download.add_tip", "skysmapexposer.download.adding_now",
+            "skysmapexposer.download.cancel_tip", "skysmapexposer.download.not_adding",
+        ),
+        CLEAR(
+            "skysmapexposer.edit.clear", "skysmapexposer.edit.takes_off_your_map", "skysmapexposer.download.clearing_now",
+            "skysmapexposer.download.nothing_cleared_tip", "skysmapexposer.download.not_clearing",
+        ),
+        PUT_BACK(
+            "skysmapexposer.backup.restore_button", "skysmapexposer.download.put_back_tip", "skysmapexposer.download.putting_back_now",
+            "skysmapexposer.download.nothing_put_back_tip", "skysmapexposer.download.not_putting_back",
+        );
+
+        val go: String get() = Ui.text(goKey)
+        val goTip: String get() = Ui.text(goTipKey)
+        val going: String get() = Ui.text(goingKey)
+        val stopTip: String get() = Ui.text(stopTipKey)
+        val stopped: String get() = Ui.text(stoppedKey)
+    }
+
+    /** What it says around its question. */
+    val words: Words get() = kind.words
 
     /** "Download from BlueMap", "Adding X's map", "Clearing …". */
     val title: String get() = kind.title
@@ -98,6 +129,9 @@ open class RegionJob<T>(
 
     /** Whether it takes land off the map rather than writes it. */
     val clears: Boolean get() = kind.clears
+
+    /** Whether it is part of an undo, which copies whatever it takes off, for a redo. */
+    val isUndo: Boolean get() = kind.undo != null
 
     /** Region ([x], [z]) is as the job makes it, for [ClearRules.Undo]. Client thread. */
     fun regionDone(x: Int, z: Int) {
@@ -375,9 +409,13 @@ open class RegionJob<T>(
      * your map's region files. Null to go on, else why it stops. Finding thread.
      */
     fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path): String? {
+        if (isUndo) {
+            // What it said before you confirmed it: past the limit it goes on without copies.
+            Backups.partOnly = true
+            return null
+        }
         val limit = BackupLimit.bytes ?: return null
         val room = (Backups.backupRoot() ?: return null).let { BackupLimit.room(it, limit) } ?: return null
-        if (kind.undo != null) return null
         val between = if (extension == ".zip") "_" else ","
         val size = Backups.estimate(folder, regions.map { (x, z) -> "$x$between$z$extension" }, records, dimensionId, sure)
         if (size <= room) return null
@@ -393,9 +431,9 @@ open class RegionJob<T>(
         goAhead = false
         questionId = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
         message.append("\n")
-            .append(ChatButton.of(Ui.text("skysmapexposer.download.go_button"), "/mapexposer download go $questionId", Ui.text("skysmapexposer.download.go_tip")))
+            .append(ChatButton.of(words.go, "/mapexposer download go $questionId", words.goTip))
             .append("  ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", Ui.text("skysmapexposer.download.cancel_tip")))
+            .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", words.stopTip))
         Ui.tell(message)
         question = Ui.text("skysmapexposer.download.waiting_for_answer", title)
         asking = this
@@ -469,7 +507,7 @@ open class RegionJob<T>(
 
     /**
      * One line in chat, where it stays to be read after a map screen closes, with what was skipped
-     * and, when anything was copied aside before being changed ([undoable]), [Undo]. Nothing more
+     * and, when anything was copied aside before being changed ([undoable]) and can be put back, [Undo]. Nothing more
      * for a job turned down at its question.
      */
     private fun announce(line: String) {
@@ -480,8 +518,9 @@ open class RegionJob<T>(
         }
         if (declined) return
         val batch = undoable(Backups.backupRoot(), Backups.batchName(label))
-        batch?.let(::copied)
-        Ui.tell(chatLine(line, batch?.let { BackupCommands.undoButton() }))
+        if (batch == null) return Ui.tell(chatLine(line, null))
+        copied(batch)
+        BackupCommands.withButton(redo = false, Ui.text("skysmapexposer.backup.takes_this_back_mapexposer")) { Ui.tell(chatLine(line, it)) }
     }
 
     /** Where its copies go: asked for now, as the server is gone once you leave it. */

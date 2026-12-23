@@ -30,6 +30,7 @@ internal object JourneyMapRegionReturn {
         var quiet = 0
         for (round in 1..rounds) {
             wrong = 0
+            var toSave = false
             // Not to be told while the game hangs or is closing: nothing is right then, and it is looked at again.
             val held = runCatching { onClient { JourneyMapFiles.heldRegions(target.folder.parent).keys } }.getOrNull()
             if (held == null) wrong = entries.size
@@ -38,6 +39,7 @@ internal object JourneyMapRegionReturn {
                 val (rx, rz) = Backups.regionOf(region) ?: continue
                 try {
                     val again = if (packXZ(rx, rz) in held) rightInMemory(preview, before, entry, rx, rz) else null
+                    if (again == false) toSave = true
                     // Not held after all, or not its day picture: the file is all there is.
                     if (again ?: rightOnDisk(preview.batch, before, target.folder, entry)) continue
                     wrong++
@@ -51,6 +53,8 @@ internal object JourneyMapRegionReturn {
                     Log.warn("Could not put region {} back into JourneyMap's map yet: {}", region, e.toString())
                 }
             }
+            // The old picture may be in its file by now.
+            if (toSave) Minecraft.getInstance().execute { Log.guarded("Could not have JourneyMap save what was put back") { JourneyMapFiles.saveHeld() } }
             quiet = if (wrong == 0) quiet + 1 else 0
             if (quiet >= QUIET_ROUNDS) break
             if (round < rounds) Thread.sleep(LOOK_EVERY_MS)

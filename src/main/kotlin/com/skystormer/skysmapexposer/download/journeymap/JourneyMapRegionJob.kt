@@ -379,7 +379,7 @@ internal object JourneyMapRegionJob {
 
     /**
      * On the writer thread: region [file], whose picture was [was], copied by [copy]; or only noted, if it has no land you
-     * were in ([visited]), or you said to go on without room for its copy ([NotCopied]). Once for each job.
+     * were in ([visited]) and this is no undo, or you said to go on without room for its copy ([NotCopied]). Once for each job.
      */
     private fun seeTo(job: Job, file: Path, was: IntArray, visited: VisitedLand, copy: () -> Unit) {
         val region = file.fileName.toString()
@@ -389,7 +389,7 @@ internal object JourneyMapRegionJob {
         val nothing = Files.notExists(file) && was.none { it ushr 24 != 0 }
         when {
             nothing -> copy()
-            !visited.worthCopying(JourneyMapFiles.landIn(was)) ->
+            !job.isUndo && !visited.worthCopying(JourneyMapFiles.landIn(was)) ->
                 NotCopied.write(job.backups, region, if (job.clears) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
             Backups.withoutRoom(size) -> NotCopied.write(job.backups, region, NotCopied.Why.NO_ROOM)
             else -> copy()
@@ -547,6 +547,8 @@ internal object JourneyMapRegionJob {
     private fun end(job: Job) {
         this.job = null
         job.waitingFor = null
+        // What it took off regions JourneyMap holds is only in memory so far.
+        if (job.isUndo) JourneyMapFiles.saveHeld()
         job.end()
     }
 

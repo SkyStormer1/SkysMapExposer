@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.biomes.BiomePicks
@@ -138,6 +139,7 @@ object MapExposerClient : ClientModInitializer {
                 ServerData.joined()
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
+                BackupCommands.joined()
                 BackupLimit.look()
                 CaveNotice.forget()
                 // A proxy can send you on to another server without a leave. A change of dimension never comes here.
