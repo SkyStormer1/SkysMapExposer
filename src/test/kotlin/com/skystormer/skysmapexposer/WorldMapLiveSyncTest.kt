@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import net.minecraft.client.multiplayer.ClientLevel
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -74,6 +75,33 @@ class WorldMapLiveSyncTest {
         for (z in 0 until 16) for (x in 16 until 32) assertEquals(picture.shaded(x, z), pixels[z * JourneyMapFiles.REGION + x])
         assertTrue(result.changed)
         assertEquals(original, pixels[2 * 16]) // The rest of the region was never requested.
+    }
+
+    @Test
+    fun `land written as you left is still noted, but not where you were meanwhile`() {
+        val noted = ArrayList<Pair<Int, Int>>()
+        val biomes = ArrayList<Pair<Int, Int>>()
+        val patch = object : LivePatch(Config.OVERWORLD, 1, 0, BitSet(), BitSet()) {
+            override val records = null
+            override val isCurrent = false
+            override val switchedOn = true
+            override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) = 256
+            override fun flatColour(px: Int, pz: Int) = 0
+            override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int) = false
+            override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) {
+                noted += chunks
+                biomes += newBiomes
+            }
+            override fun recordOutcome(synced: BitSet, external: BitSet) {
+                assertEquals(BitSet().apply { set(0); set(33) }, synced)
+                assertEquals(BitSet().apply { set(2) }, external)
+            }
+            override fun putBack(failed: Boolean) = Unit
+        }
+        val written = BitSet().apply { set(0); set(1); set(33) }
+        JourneyMapLiveSync.noteLate(patch, written, BitSet().apply { set(2) }, BitSet().apply { set(1); set(33) }) { x, z -> x == 33 && z == 0 }
+        assertEquals(listOf(32 to 0, 33 to 1), noted)
+        assertEquals(listOf(33 to 1), biomes)
     }
 
     @Test

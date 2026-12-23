@@ -56,6 +56,8 @@ internal object JourneyMapLiveSync {
         val fresh: BitSet = BitSet(),
         /** Nothing was written, and it is worth trying again. */
         val failed: Boolean = false,
+        /** When it was looked at which chunks may be written. */
+        val since: Long = 0L,
     )
 
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
@@ -78,12 +80,39 @@ internal object JourneyMapLiveSync {
         return true
     }
 
+    /** Drops what is not written yet. What is written is still noted, or it would be taken for yours from then on. */
     fun forget() {
+        // The server's land goes on after a change of settings, so it goes back in line. BlueMap's is looked for anew.
+        (generateSequence { painted.poll() } + listOfNotNull(afterCopy)).forEach { if (it.isCurrent) it.putBack(failed = false) }
         queue.clear()
-        written.clear()
-        painted.clear()
         afterCopy = null
         copied = null
+        // Those of the server you are still on are noted at the next tick.
+        val left = written.filter { !it.patch.isCurrent && written.remove(it) }
+        if (left.isNotEmpty()) writer.execute { left.forEach(::noteLate) }
+    }
+
+    /** Notes what was written for a server you have left. On [writer], and never waits for the next server's ticks. */
+    private fun noteLate(done: Written) {
+        if (done.failed) return
+        Log.guarded("Could not note a region written while leaving") {
+            val visits = done.patch.records?.visits
+            noteLate(done.patch, done.synced, done.external, done.fresh) { x, z -> (visits?.lastSeenMillis(done.patch.dimension, x, z) ?: 0L) >= done.since }
+            done.patch.records?.saveLate()
+        }
+    }
+
+    /** Puts the [synced] chunks on record, but not those you have [seen] since they were looked at: they count as yours. */
+    internal fun noteLate(patch: LivePatch, synced: BitSet, external: BitSet, fresh: BitSet, seen: (Int, Int) -> Boolean) {
+        for (index in 0 until LivePatch.CHUNKS_PER_REGION) {
+            if (!synced.get(index) && !external.get(index)) continue
+            if (!seen(patch.regionX * 32 + (index and 31), patch.regionZ * 32 + (index shr 5))) continue
+            synced.clear(index)
+            external.clear(index)
+        }
+        if (patch is MapLand.Patch) patch.oldBiomes = withGuess(patch, synced)
+        noteChunks(patch, synced, fresh)
+        patch.recordOutcome(synced, external)
     }
 
     fun tick() {
@@ -99,7 +128,8 @@ internal object JourneyMapLiveSync {
 
         val patch = afterCopy ?: painted.poll() ?: return paintNext()
         afterCopy = null
-        if (!patch.isCurrent || !patch.switchedOn) return
+        if (!patch.isCurrent) return
+        if (!patch.switchedOn) return patch.putBack(failed = false)
 
         val level = Minecraft.getInstance().level ?: return patch.putBack(failed = false)
         val folder = JourneyMapFiles.dayFolder(patch.dimension) ?: return patch.putBack(failed = true)
@@ -110,6 +140,7 @@ internal object JourneyMapLiveSync {
         patch.map = folder
 
         // You may have come there since this was planned, so it is looked at once more right before writing.
+        val since = System.currentTimeMillis()
         val skipChunks = computeFreshOrLoaded(patch, level)
         val oldChunks = computeOldChunks(patch, folder)
         val rx = patch.regionX
@@ -167,13 +198,15 @@ internal object JourneyMapLiveSync {
                     }
                     if (merged.changed) JourneyMapFiles.write(file, pixels)
                     if (biomes != null) keepBiomes(patch, biomes, merged.synced)
-                    Written(patch, folder, pixels.takeIf { merged.changed }, merged.synced, merged.external, before.takeIf { merged.changed }, merged.fresh)
+                    Written(patch, folder, pixels.takeIf { merged.changed }, merged.synced, merged.external, before.takeIf { merged.changed }, merged.fresh, since = since)
                 }
             } catch (e: Exception) {
                 Log.warn("Worldmap live sync: could not update JourneyMap region {}, {}: {}", rx, rz, e.toString())
                 Written(patch, folder, null, BitSet(), BitSet(), failed = true)
             }
             written.add(result)
+            // You left meanwhile, so there may be no tick to note it for a long time.
+            if (!patch.isCurrent && written.remove(result)) noteLate(result)
             writing.decrementAndGet()
         }
     }
@@ -266,7 +299,7 @@ internal object JourneyMapLiveSync {
     }
 
     private fun afterWrite(done: Written) {
-        if (!done.patch.isCurrent) return
+        if (!done.patch.isCurrent) return writer.execute { noteLate(done) }
         if (done.failed) return done.patch.putBack(failed = true)
         val pixels = done.pixels
         if (pixels != null) {
@@ -301,6 +334,10 @@ internal object JourneyMapLiveSync {
     /** Notes the chunks that stayed written ([synced]), and that those of them in [fresh] got their first biome ([LivePatch.wrote]). */
     private fun noteWritten(patch: LivePatch, synced: BitSet, fresh: BitSet) {
         if (patch is MapLand.Patch) checkBiomes(patch, synced)
+        noteChunks(patch, synced, fresh)
+    }
+
+    private fun noteChunks(patch: LivePatch, synced: BitSet, fresh: BitSet) {
         fun chunks(of: BitSet) = of.stream().toArray().map { patch.regionX * 32 + (it and 31) to patch.regionZ * 32 + (it shr 5) }
         patch.wrote(chunks(synced), chunks((fresh.clone() as BitSet).apply { and(synced) }))
     }
@@ -344,16 +381,20 @@ internal object JourneyMapLiveSync {
      * seen to name the server's biomes. Client thread.
      */
     private fun checkBiomes(patch: MapLand.Patch, synced: BitSet) {
-        val doubtful = BitSet()
-        synced.stream().forEach {
-            if (patch.records.guessedBiomes.lastSeen(patch.dimension, patch.regionX * 32 + (it and 31), patch.regionZ * 32 + (it shr 5)) != 0) doubtful.set(it)
-        }
+        val doubtful = withGuess(patch, synced)
         if (doubtful.isEmpty) return
         patch.oldBiomes = doubtful
         val place = JourneyMapCacheWrites.placeOf(patch.dimension) ?: return
         writer.execute {
             val right = JourneyMapCacheWrites.sameBiomes(place, patch.land, doubtful)
             Minecraft.getInstance().execute { if (patch.isCurrent) patch.biomesAreRight(right) }
+        }
+    }
+
+    /** The [synced] chunks where a guessed biome was written before. */
+    private fun withGuess(patch: MapLand.Patch, synced: BitSet): BitSet = BitSet().also { found ->
+        synced.stream().forEach {
+            if (patch.records.guessedBiomes.lastSeen(patch.dimension, patch.regionX * 32 + (it and 31), patch.regionZ * 32 + (it shr 5)) != 0) found.set(it)
         }
     }
 

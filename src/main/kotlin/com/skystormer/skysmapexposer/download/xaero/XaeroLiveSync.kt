@@ -119,10 +119,10 @@ internal object XaeroLiveSync {
         return true
     }
 
+    /** Drops what is not written yet. The server's land goes back in line, and is still noted once saved, as it goes on after a change of settings. */
     fun forget() {
-        releaseUntouched(active)
-        active = null
-        saving.clear()
+        stop(putBack = active?.patch?.isCurrent == true)
+        saving.removeAll { !it.active.patch.isCurrent }
         queue.clear()
         palette = null
         paletteSession = null
@@ -130,7 +130,16 @@ internal object XaeroLiveSync {
     }
 
     fun tick() {
-        TickGuard.run("Worldmap live sync", { forget() }) { tickInner() }
+        TickGuard.run("Worldmap live sync", { afterError() }) { tickInner() }
+    }
+
+    /** Whatever caused it is not tried without end. */
+    private fun afterError() {
+        val asked = saving.map { it.active.patch }
+        saving.clear()
+        (asked + listOfNotNull(active?.patch)).forEach { if (it.isCurrent) it.putBack(failed = true) }
+        releaseUntouched(active.also { active = null })
+        forget()
     }
 
     private fun tickInner() {
@@ -169,7 +178,7 @@ internal object XaeroLiveSync {
             stop(putBack = true, failed = false)
             return
         }
-        active?.patch?.let { if (!it.isCurrent || !it.switchedOn) stop(putBack = false) }
+        active?.patch?.let { if (!it.isCurrent || !it.switchedOn) stop(putBack = it.isCurrent) }
 
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
         val dimension = processor.mapWorld?.currentDimension ?: return
