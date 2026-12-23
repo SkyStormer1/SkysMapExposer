@@ -985,6 +985,7 @@
   "skysmapexposer.skipped.copies_not_writable": "not allowed to write in the copies folder",
   "skysmapexposer.skipped.file_in_way": "a file is in the way of the copies folder",
   "skysmapexposer.skipped.file_went_away": "the map's file went away while it was being copied",
+  "skysmapexposer.skipped.not_saved_yet": "Xaero has not saved it yet, try again in a minute",
   "skysmapexposer.skipped.drive_refused": "the drive refused (is it full?)",
   "skysmapexposer.skipped.stopped_after_error": "%s stopped after an error: %s. What was written before is kept; the log says more.",
   "skysmapexposer.cache.cleared": "Tile cache cleared",
