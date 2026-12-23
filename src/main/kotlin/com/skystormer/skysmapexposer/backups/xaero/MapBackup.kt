@@ -58,6 +58,8 @@ object MapBackup {
             return result
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
+        // New land Xaero has not saved once: the copy would say there was none, and an undo would take it away.
+        if (!current && Files.notExists(origin.folder.resolve(file))) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
         return try {
             val into = (if (live != null) Backups.LiveCopies.folder(live, origin) else Backups.batchFolder(label, origin)) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
             if (!current) { if (live != null) Backups.LiveCopies.noteUnsaved(origin, file) else Backups.noteUnsaved(origin, label, file) }
