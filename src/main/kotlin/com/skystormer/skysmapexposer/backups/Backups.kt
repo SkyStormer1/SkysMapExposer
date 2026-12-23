@@ -194,14 +194,6 @@ object Backups {
         return folder
     }
 
-    /** Notes in [label]'s [INFO] that [region] was copied without the map's newest exploring. */
-    fun noteUnsaved(origin: Origin, label: String, region: String) {
-        val into = batchFolder(label, origin) ?: return
-        val noted = (origins[label] ?: origin).withUnsaved(region)
-        origins[label] = noted
-        runCatching { noted.write(into) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
-    }
-
     // ---- live sync's copies ----
 
     /**
@@ -224,15 +216,6 @@ object Backups {
             val folder = root.resolve(name)
             batches[origin.folder] = folder to origin
             return folder
-        }
-
-        /** Notes that [region] was copied without the map's newest exploring. */
-        @Synchronized
-        fun noteUnsaved(origin: Origin, region: String) {
-            val (folder, noted) = batches[origin.folder] ?: return
-            val now = noted.withUnsaved(region)
-            batches[origin.folder] = folder to now
-            if (Files.exists(folder)) runCatching { now.write(folder) }.onFailure { Log.error("Could not note an unsaved region in $INFO", it) }
         }
 
         /** Makes [folder], one [folder] gave, with its [INFO], before its first copy goes in. Any thread. */

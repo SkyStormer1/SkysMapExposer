@@ -58,11 +58,10 @@ object MapBackup {
             return result
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
-        // New land Xaero has not saved once: the copy would say there was none, and an undo would take it away.
-        if (!current && Files.notExists(origin.folder.resolve(file)) && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
+        // What you explored since the file was saved would be in no copy, and nothing could give it back.
+        if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
         return try {
             val into = (if (live != null) Backups.LiveCopies.folder(live, origin) else Backups.batchFolder(label, origin)) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
-            if (!current) { if (live != null) Backups.LiveCopies.noteUnsaved(origin, file) else Backups.noteUnsaved(origin, label, file) }
             copying[id] = COPIER.submit<Kept> {
                 try {
                     if (live != null) Backups.LiveCopies.copy(origin.folder, into, file) else Backups.copyAside(origin.folder, into, file)
@@ -105,7 +104,7 @@ object MapBackup {
     /**
      * Whether region ([x], [z]) of [origin] can be copied now: true when Xaero has nothing newer of
      * it in memory than its file, or has just saved it; null when it has been asked to save it and
-     * that is under way; false when it did not save it in time, and the copy goes ahead without.
+     * that is under way; false when it did not save it in time.
      */
     private fun fileIsCurrent(origin: Origin, x: Int, z: Int): Boolean? {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return true
@@ -125,7 +124,7 @@ object MapBackup {
         if (XaeroWriter.saved(region)) return true.also { saveAsked.remove(id) }
         if (now - asked > SAVE_FIRST_WAIT) {
             saveAsked.remove(id)
-            Log.warn("Xaero did not save region {}_{} within {} s; copied its file without the newest exploring", x, z, SAVE_FIRST_WAIT / 1000)
+            Log.warn("Xaero did not save region {}_{} within {} s, so its file is without the newest exploring", x, z, SAVE_FIRST_WAIT / 1000)
             return false
         }
         return null
