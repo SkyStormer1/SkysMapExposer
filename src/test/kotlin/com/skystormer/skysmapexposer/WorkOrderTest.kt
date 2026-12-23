@@ -170,4 +170,17 @@ class WorkOrderTest {
         assertEquals(null, syncOnly.tick(Level.FINE, false, true))
         assertEquals(null, syncOnly.tick(Level.LOW, false, true))
     }
+
+    @Test
+    fun `live sync starts again soon, then not so soon`() {
+        val s = 1_000_000_000L
+        val wait = com.skystormer.skysmapexposer.terrain.RestartWait()
+        assertFalse(wait.waiting(0))
+        wait.failed(0)
+        assertTrue(wait.waiting(s)); assertFalse(wait.waiting(2 * s))
+        wait.failed(3 * s)
+        assertTrue(wait.waiting(32 * s)); assertFalse(wait.waiting(33 * s))
+        wait.failed(200 * s)
+        assertFalse(wait.waiting(202 * s))
+    }
 }

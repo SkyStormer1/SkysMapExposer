@@ -70,6 +70,8 @@ object VoxyLiveSync {
         val minY: Int,
         val height: Int,
         val worldMapEnabled: Boolean,
+        /** Voxy is to be synced, whether or not it could be opened ([voxyEnabled]). */
+        val wantVoxy: Boolean,
     ) {
         val voxyEnabled: Boolean get() = target != null
         val blueMap = BlueMap(session.server.url)
@@ -83,6 +85,10 @@ object VoxyLiveSync {
         val hiresRetry = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
         val surfaceRetry = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
         @Volatile var stopped = false
+        /** It stopped on an error: not started again at once ([restarts]). */
+        @Volatile var failed = false
+        /** When Voxy, wanted, last could not be opened ([System.nanoTime]). Client thread. */
+        var voxyTriedAt = System.nanoTime()
         @Volatile var thread: Thread? = null
         @Volatile var totalTiles = 0
         @Volatile var doneTiles = 0
@@ -95,6 +101,8 @@ object VoxyLiveSync {
     }
 
     @Volatile private var job: Job? = null
+    /** Not started again at every tick while BlueMap cannot be read. */
+    private val restarts = RestartWait()
     @Volatile private var playerChunkX = 0
     @Volatile private var playerChunkZ = 0
     @Volatile private var renderDistance = 12
@@ -138,9 +146,10 @@ object VoxyLiveSync {
         val source = Config.terrainFillSource
         val current = job
         if (current != null && current.session === session && current.dimension == dimension &&
-            current.map == map && current.voxyEnabled == wantVoxy &&
+            current.map == map && current.wantVoxy == wantVoxy &&
             (!wantVoxy || current.source == source) &&
-            current.worldMapEnabled == wantWorldMap && !current.stopped
+            current.worldMapEnabled == wantWorldMap &&
+            (!current.stopped || (current.failed && restarts.waiting(System.nanoTime()))) && !voxyCameUp(current, level)
         ) {
             return
         }
@@ -157,10 +166,19 @@ object VoxyLiveSync {
             session, dimension, map, source, target, factory, level.registryAccess(),
             if (effectiveVoxy) level.getBiome(player.blockPosition()) else null,
             if (effectiveVoxy) VanillaBlockColors.build(minecraft) else null,
-            textureBlocks, level.minY, level.height, wantWorldMap,
+            textureBlocks, level.minY, level.height, wantWorldMap, wantVoxy,
         )
         job = started
         started.thread = background("SkysMapExposer live sync") { work(started) }
+    }
+
+    /** Whether Voxy, wanted but not to be opened when [current] started, can be now; tried each [VOXY_RETRY_NS]. */
+    private fun voxyCameUp(current: Job, level: net.minecraft.client.multiplayer.ClientLevel): Boolean {
+        if (!current.wantVoxy || current.voxyEnabled || System.nanoTime() - current.voxyTriedAt < VOXY_RETRY_NS) return false
+        current.voxyTriedAt = System.nanoTime()
+        val target = VoxyTarget.create(level).getOrNull() ?: return false
+        target.close()
+        return true
     }
 
     /** Called when BlueMap reports a live SSE lowres tile update. */
@@ -705,12 +723,20 @@ object VoxyLiveSync {
         } catch (e: Exception) {
             if (!job.stopped) {
                 job.error = e.message ?: e.javaClass.simpleName
+                restarts.failed(System.nanoTime())
+                job.failed = true
                 Log.warn("Live sync stopped: {}", e.toString())
             }
         } catch (e: OutOfMemoryError) {
             // Started again by [tick] once there is room.
             MemoryGuard.game.ranOut()
             Log.warn("Live sync ran out of memory; it starts again when there is room")
+        } catch (e: LinkageError) {
+            // Another version of a map mod than this was made for: every try ends so.
+            job.error = e.toString()
+            restarts.failed(System.nanoTime())
+            job.failed = true
+            Log.warn("Live sync stopped: {}", e.toString())
         } finally {
             // `review-1.11.md` P2 #7: always mark stopped so tick() can recover if the worker dies.
             job.stopped = true
@@ -1270,6 +1296,7 @@ object VoxyLiveSync {
     private const val SURFACE_HTTP_GAP_MS = 350L
     private const val HIRES_HTTP_GAP_MS = 120L
     private const val SAVE_EVERY_MS = 60_000L
+    private const val VOXY_RETRY_NS = 30_000_000_000L
     private const val REORDER_CHUNKS = 8
     private const val MAX_INGEST_QUEUE = 400
     private const val MAX_HIRES_BYTES = 32 * 1024 * 1024
