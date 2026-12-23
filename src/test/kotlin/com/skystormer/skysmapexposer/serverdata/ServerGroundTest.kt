@@ -155,6 +155,27 @@ class ServerGroundTest {
         assertFalse(mayGo(20))
     }
 
+    @Test
+    fun `only the edge of what is loaded is filled in, once you stand still, and not again once the map has it`() {
+        val loaded = { x: Int, z: Int -> x in -8..8 && z in -8..8 }
+        val ring = MapEdge.of(0, 0, 9, loaded)
+        assertEquals(17 * 17 - 13 * 13, ring.size)
+        assertTrue(Protocol.pack(-8, 8) in ring && Protocol.pack(7, 0) in ring)
+        assertFalse(Protocol.pack(6, 6) in ring || Protocol.pack(9, 0) in ring)
+
+        val edge = MapEdge()
+        assertEquals(emptyList<Long>(), edge.next(ring, 0, 1000), "you may be moving")
+        val first = edge.next(ring, 2000, 10)
+        assertEquals(10, first.size)
+        assertEquals(ring.size - 10, edge.next(ring, 4000, 1000).size)
+        edge.done(first[0])
+        assertEquals(ring.size - 1, edge.next(ring, 100_000, 1000).size, "the rest was not written, so once more")
+        // You went away and came back.
+        edge.next(emptySet(), 101_000, 1000)
+        edge.next(ring, 102_000, 1000)
+        assertEquals(ring.size, edge.next(ring, 103_000, 1000).size)
+    }
+
     // --- Guessed biomes ---
 
     @Test
