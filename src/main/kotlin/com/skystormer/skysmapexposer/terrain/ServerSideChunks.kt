@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.ServerRecords
 import dev.vox.lss.api.VoxelColumnData
 import dev.vox.lss.api.VoxelColumnData.SectionData
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap
@@ -29,9 +29,9 @@ object ServerSideChunks {
     @JvmStatic
     fun beforeVoxy(level: ClientLevel, dimension: String, chunkX: Int, chunkZ: Int, column: VoxelColumnData): VoxelColumnData {
         val engine = WorldIdentifier.of(level)?.getOrCreateEngine() ?: return column
-        val session = Session.current
-        val synced = session?.voxySyncIndex?.get(dimension, chunkX, chunkZ) ?: 0
-        val explored = session == null || session.mayHoldSeen(dimension, chunkX, chunkZ, synced)
+        val records = ServerRecords.current
+        val synced = records?.voxySyncIndex?.get(dimension, chunkX, chunkZ) ?: 0
+        val explored = records == null || records.mayHoldSeen(dimension, chunkX, chunkZ, synced)
         val mapper = engine.mapper
         engine.acquireRef()
         val ground = try {
@@ -43,7 +43,7 @@ object ServerSideChunks {
         val empty = ground.all(Mapper::isAir)
         val minute = (System.currentTimeMillis() / 60_000L).toInt()
         // Remembered apart: after this the record says "from the server".
-        if (explored && !empty) session?.keptGround?.record(dimension, chunkX, chunkZ, minute)
+        if (explored && !empty) records?.keptGround?.record(dimension, chunkX, chunkZ, minute)
         val sections = if (empty) column.sections() else {
             // Sections of nothing but air are not sent; what Voxy has there would stay.
             val all = withAir(column.sections(), Math.floorDiv(level.minY, 16), level.height / 16) {
@@ -55,8 +55,8 @@ object ServerSideChunks {
             }
         }
         // From now on it is the server's ground, not BlueMap's, as new as a visit.
-        session?.servedGround?.record(dimension, chunkX, chunkZ, minute)
-        session?.voxySyncIndex?.remove(dimension, chunkX, chunkZ)
+        records?.servedGround?.record(dimension, chunkX, chunkZ, minute)
+        records?.voxySyncIndex?.remove(dimension, chunkX, chunkZ)
         return VoxelColumnData(sections, column.columnTimestamp())
     }
 

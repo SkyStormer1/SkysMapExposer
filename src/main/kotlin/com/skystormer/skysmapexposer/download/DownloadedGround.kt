@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.download
 
 import com.skystormer.skysmapexposer.Clock
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
@@ -26,10 +27,10 @@ object DownloadedGround {
     }
 
     /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there. Any thread. */
-    fun clear(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+    fun clear(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>) {
         for ((chunkX, chunkZ) in chunks) {
-            session.downloadedGround.forget(dimension, chunkX, chunkZ)
-            session.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
+            records.downloadedGround.forget(dimension, chunkX, chunkZ)
+            records.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
         }
     }
 
@@ -40,8 +41,8 @@ object DownloadedGround {
      * [regions] of [dimension] were put back from a copy made at [copiedAt] (milliseconds; null: not
      * known): what was written since is gone from them, so what is there may be yours again. Any thread.
      */
-    fun restored(session: Session, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) =
-        restored(session.downloadedGround, session.worldMapSyncIndex, dimension, regions, copiedAt)
+    fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) =
+        restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt)
 
     internal fun restored(ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) {
         val since = copiedAt?.let(Clock::minutesOf) ?: 0

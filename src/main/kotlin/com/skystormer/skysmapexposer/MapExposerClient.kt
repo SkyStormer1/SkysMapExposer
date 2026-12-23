@@ -152,22 +152,16 @@ object MapExposerClient : ClientModInitializer {
         // A chunk arriving from the server is what makes Xaero redraw it, so this is the moment
         // your map of it becomes current.
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
-            val session = Session.current ?: return@register
+            val records = ServerRecords.current ?: return@register
             // Only the server's chunks come here (Bobby's never do, as of Bobby 5.2); kept in case a
             // later Bobby sends its own: one put back from its store is not you being there.
             if (isBobbyChunk(chunk)) return@register
-            val dimension = dimensionOf(level)
-            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
-            // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
-            session.guessedBiomes.forget(dimension, chunk.pos.x(), chunk.pos.z())
-            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+            records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
         }
         ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
-            val session = Session.current ?: return@register
+            val records = ServerRecords.current ?: return@register
             if (isBobbyChunk(chunk)) return@register
-            val dimension = dimensionOf(level)
-            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
-            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+            records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false)
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
@@ -261,12 +255,13 @@ object MapExposerClient : ClientModInitializer {
         if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
         ProgressBossBar.tick(client)
         CaveNotice.tick(client)
-        val session = Session.current ?: return
-        session.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
+        val session = Session.current
+        session?.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
+        val records = ServerRecords.current ?: return
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
-        if (ticks % 400 == 0L) recordLoadedChunks(client, session)
-        if (ticks % 6000 == 0L) session.saveRecords()
+        if (ticks % 400 == 0L) recordLoadedChunks(client, records)
+        if (ticks % 6000 == 0L) if (session != null) session.saveRecords() else records.save()
     }
 
     /**
@@ -294,7 +289,7 @@ object MapExposerClient : ClientModInitializer {
     fun hasServersChunk(level: ClientLevel, chunkX: Int, chunkZ: Int): Boolean =
         isServersChunk(level.chunkSource.getChunk(chunkX, chunkZ, false))
 
-    private fun recordLoadedChunks(client: Minecraft, session: Session) {
+    private fun recordLoadedChunks(client: Minecraft, records: ServerRecords) {
         val level = client.level ?: return
         val player = client.player ?: return
         val dimension = dimensionOf(level)
@@ -306,7 +301,7 @@ object MapExposerClient : ClientModInitializer {
             for (chunkZ in centreZ - radius..centreZ + radius) {
                 // Bobby answers for the chunks it shows past the server's view, and makes the render
                 // distance yours rather than the server's: those are not you being there.
-                if (hasServersChunk(level, chunkX, chunkZ)) session.visits.record(dimension, chunkX, chunkZ, now)
+                if (hasServersChunk(level, chunkX, chunkZ)) records.visits.record(dimension, chunkX, chunkZ, now)
             }
         }
     }

@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -453,7 +454,7 @@ object Backups {
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
-                    Session.current?.let { DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created) }
+                    ServerRecords.current?.let { DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created) }
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->

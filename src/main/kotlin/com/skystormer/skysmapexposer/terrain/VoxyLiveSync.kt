@@ -335,14 +335,6 @@ object VoxyLiveSync {
         }
     }
 
-    /** Called when a real chunk is loaded or unloaded on the client so its BlueMap sync ownership is cleared. */
-    fun onRealChunkLoaded(session: Session, dimension: String, chunkX: Int, chunkZ: Int) {
-        session.voxySyncIndex.remove(dimension, chunkX, chunkZ)
-        session.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
-        session.downloadedGround.forget(dimension, chunkX, chunkZ)
-        session.dhGround.forget(dimension, chunkX, chunkZ)
-    }
-
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
         val level = Minecraft.getInstance().level ?: return true
         if (level.dimension().identifier().toString() != dimension) return true

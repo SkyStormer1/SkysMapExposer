@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
@@ -239,16 +240,16 @@ object BlueMapDownload {
      * they now are ([DownloadedGround]). Client thread.
      */
     private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
-        val session = Session.current ?: return
+        val session = Session.current
         when (pixels) {
-            is XaeroWriter.BlueMapPixels -> {
+            is XaeroWriter.BlueMapPixels -> if (session != null) {
                 DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
                 DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks)
             }
             is TerrainFormat.SharedRegion -> {
                 // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
-                if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
-                DownloadedGround.clear(session, job.dimensionId, pixels.writtenChunks)
+                if (job.layer == MapLayers.SURFACE && session != null) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
+                ServerRecords.current?.let { DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks) }
             }
             else -> {}
         }

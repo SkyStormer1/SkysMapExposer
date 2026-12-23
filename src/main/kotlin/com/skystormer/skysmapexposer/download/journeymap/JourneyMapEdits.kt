@@ -28,6 +28,7 @@ import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.UnreadableRegion
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
@@ -96,8 +97,8 @@ internal object JourneyMapEdits {
         RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
         /** Its batch of copies, named by its [label] as its [Undo] is. */
         lateinit var backups: Path
-        /** The session it began in, a friend's map or a clear too, whose records its edits note things in. */
-        var records: Session? = null
+        /** Those of the server it began on, for a friend's map or a clear too: its edits note things in them. */
+        var records: ServerRecords? = null
         /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
         var crashed = false
         /** Downloaded and shared columns into JourneyMap's chunk cache, or, for a clear, back out of it. */
@@ -539,10 +540,8 @@ internal object JourneyMapEdits {
                         if (fresh) unconfirmed += at
                     }
                         .also {
-                            session?.let {
-                                DownloadedGuesses.note(it, file.dimensionId, unconfirmed)
-                                DownloadedGround.clear(it, file.dimensionId, written)
-                            }
+                            session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
+                            job.records?.let { DownloadedGround.clear(it, file.dimensionId, written) }
                         }
                 })
             ) {
@@ -665,7 +664,7 @@ internal object JourneyMapEdits {
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
         val started = Job(kind, session, dimension, folder)
-        started.records = Session.current
+        started.records = ServerRecords.current
         started.backups = try {
             Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server()))
         } catch (e: java.io.IOException) {

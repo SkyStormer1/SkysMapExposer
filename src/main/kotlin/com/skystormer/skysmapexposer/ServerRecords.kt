@@ -3,7 +3,9 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FlatRecord
+import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.seenByYou
 import java.nio.file.Path
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -13,7 +15,8 @@ import java.util.concurrent.TimeUnit
  * What is known of a server's chunks, by dimension: where you were, and whose ground is where. They belong to
  * the server's [folder], not to a [Session]: one that is started again on the same server (its settings saved,
  * `reload`) takes them over as they are, so nothing noted is lost, and a fill or a download that goes on
- * from before still notes into what is used now.
+ * from before still notes into what is used now. Kept on every multiplayer server, with a BlueMap or without
+ * ([current]), so setting one up later finds them there.
  */
 class ServerRecords(val folder: Path) {
 
@@ -42,6 +45,33 @@ class ServerRecords(val folder: Path) {
 
     /** The chunks this mod gave Distant Horizons. */
     val dhGround = DhGround(folder, io)
+
+    /** The game has the server's own chunk there, just [arrived] or about to go: you are there, and it is nobody else's ground now. */
+    fun sawReal(dimension: String, chunkX: Int, chunkZ: Int, minute: Int, arrived: Boolean) {
+        visits.record(dimension, chunkX, chunkZ, minute)
+        // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
+        if (arrived) guessedBiomes.forget(dimension, chunkX, chunkZ)
+        voxySyncIndex.remove(dimension, chunkX, chunkZ)
+        worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
+        downloadedGround.forget(dimension, chunkX, chunkZ)
+        dhGround.forget(dimension, chunkX, chunkZ)
+    }
+
+    /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
+    fun mayHoldSeen(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean = seenByYou(
+        synced, visits.lastSeen(dimension, chunkX, chunkZ), keptGround.lastSeen(dimension, chunkX, chunkZ), servedGround.lastSeen(dimension, chunkX, chunkZ),
+    )
+
+    /** What Voxy still had in its queue is lost as you leave: those chunks are looked at again next time ([VoxyInLine]). */
+    fun doubtInLine() {
+        val lost = VoxyInLine.game.leave().filter { voxySyncIndex.doubt(it.dimension, it.chunkX, it.chunkZ, it.record) }
+        for (chunk in lost) {
+            val x = chunk.chunkX * 16
+            val z = chunk.chunkZ * 16
+            flatRecord.lookAgain(chunk.dimension, x..x + 15, z..z + 15, System.currentTimeMillis())
+        }
+        if (lost.isNotEmpty()) Log.info("{} chunks given to Voxy may not have been taken in: looked at again next time", lost.size)
+    }
 
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
     fun saveVoxySync() {
@@ -78,6 +108,13 @@ class ServerRecords(val folder: Path) {
         worldMapSyncIndex.save(Runnable::run)
     }
 
+    /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */
+    internal fun end(restarting: Boolean, handOver: Boolean) {
+        if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { doubtInLine() }
+        Log.guarded("Could not save this server's records") { save() }
+        if (handOver) handOver() else close()
+    }
+
     /** For the next session on this server: every save so far is in its file, and live sync checks the map afresh. */
     fun handOver() {
         listOf(flatRecord, bobbyFlat, dhFlat).forEach { it.checkedAt.clear() }
@@ -102,8 +139,12 @@ class ServerRecords(val folder: Path) {
 
     private fun tooSlow() = Log.warn("The last saves of {} did not finish in {} s", folder.fileName, SAVE_WAIT_S)
 
-    private companion object {
+    companion object {
+        /** Those of the server you are on, whether or not it has a BlueMap; null in single player without one and outside a world. */
+        @Volatile var current: ServerRecords? = null
+            internal set
+
         /** How long leaving or starting again waits for the last saves. */
-        const val SAVE_WAIT_S = 2L
+        private const val SAVE_WAIT_S = 2L
     }
 }
