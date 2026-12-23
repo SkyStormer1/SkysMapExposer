@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGrids.Grid
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
+import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.core.BlockPos
@@ -54,8 +55,11 @@ internal object JourneyMapImportedBiomes {
      * only if [overKept]. Saved if anything changed.
      */
     private fun keep(folder: Path, regionX: Int, regionZ: Int, overKept: Boolean, biomeAt: (Int, Int) -> ResourceKey<Biome>?) {
-        val grid = BiomeGrids.merged(read(folder, regionX, regionZ), overKept, biomeAt) ?: return
         val path = file(folder, regionX, regionZ)
+        val known = gridAt(path)
+        val grid = BiomeGrids.merged(known.takeIf { it.palette.isNotEmpty() }, overKept, biomeAt) ?: return
+        // Maybe a friend's real biomes: kept aside first. Throws if it cannot be, and the file stays as it is.
+        if (known === BiomeGrids.UNREADABLE) Log.warn("Kept the biomes that could not be read in {}", SafeFiles.keepAside(path))
         BiomeGrids.write(path, grid)
         cache[path] = grid
     }
@@ -72,12 +76,12 @@ internal object JourneyMapImportedBiomes {
 
     /** Region ([regionX], [regionZ])'s grid, or null where no shared file left any biomes. Any thread; reads the file the first time. */
     fun read(folder: Path, regionX: Int, regionZ: Int): Grid? {
-        val path = file(folder, regionX, regionZ)
-        val grid = cache[path] ?: BiomeGrids.read(path).also {
-            if (cache.size >= MAX_CACHED) cache.clear()
-            cache[path] = it
-        }
-        return grid.takeIf { it.palette.isNotEmpty() }
+        return gridAt(file(folder, regionX, regionZ)).takeIf { it.palette.isNotEmpty() }
+    }
+
+    private fun gridAt(path: Path): Grid = cache[path] ?: BiomeGrids.read(path).also {
+        if (cache.size >= MAX_CACHED) cache.clear()
+        cache[path] = it
     }
 
     /** The biome a shared file in [folder] (a dimension's, [folder]) gave block ([x], [z]), or null. Any thread. */

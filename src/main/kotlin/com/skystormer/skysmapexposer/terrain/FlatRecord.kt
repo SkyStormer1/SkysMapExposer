@@ -173,17 +173,17 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
 
     @Synchronized
     fun save() {
-        for (dimension in changed) {
+        for (dimension in changed.toList()) {
             val known = timesIn(dimension)
             val copy = tilesIn(dimension).long2ObjectEntrySet().map { Triple(it.longKey, it.value.clone(), known.get(it.longKey).clone()) }
             val path = fileFor(dimension)
             try {
                 io.execute { write(path, copy) }
             } catch (_: RejectedExecutionException) {
-                break
+                return // the session has ended: still to be written, if by another thread
             }
+            changed.remove(dimension)
         }
-        changed.clear()
     }
 
     /** The tile's hashes, or null when it is not on record or was recorded for another tile size. */

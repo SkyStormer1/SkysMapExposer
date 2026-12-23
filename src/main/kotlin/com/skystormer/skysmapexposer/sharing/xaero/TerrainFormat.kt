@@ -217,10 +217,11 @@ object TerrainFormat {
             /**
              * A reader of the chunks of [wanted] (inclusive), or of every region Xaero has in the
              * dimension and layer shown when null, or why there cannot be one. Xaero's regions are
-             * its files and those in its memory, which may not be saved yet. Client thread.
+             * its files and those in its memory, which may not be saved yet. With [dimension], only if that is
+             * the one shown: never another than was asked about. Client thread.
              */
-            fun plan(from: String, wanted: Area?): Pair<RegionReader?, String?> {
-                val (shown, why) = XaeroWriter.shown()
+            fun plan(from: String, wanted: Area?, dimension: String? = null): Pair<RegionReader?, String?> {
+                val (shown, why) = XaeroWriter.shown(dimension)
                 shown ?: return null to why
                 val layer = shown.layer
                 val folder = shown.folder

@@ -168,6 +168,7 @@ object SharedTerrain {
         if (!answer.confirm) return TerrainSave.tell(answer.text)
         Ui.open(ConfirmScreen(
             { yes ->
+                asking = null
                 Ui.open(parent)
                 TerrainSave.tell(if (yes) save(true).text else Ui.text("skysmapexposer.menu.not_saved"))
             },
@@ -175,8 +176,12 @@ object SharedTerrain {
             Component.literal(answer.text),
             Component.translatable("skysmapexposer.menu.save_item"),
             CommonComponents.GUI_CANCEL,
-        ))
+        ).also { asking = it })
     }
+
+    /** The question [confirmSave] has open, over the map it asks about. Client thread. */
+    var asking: Screen? = null
+        private set
 
     /**
      * Answers a `terrain save` command with [answer]; a warning comes with a button that runs the

@@ -123,6 +123,7 @@ object MapExposerClient : ClientModInitializer {
         // On the client thread, like leaving, so a quick rejoin never starts before the last leave ends.
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
             client.execute {
+                inWorld = true
                 Session.start(addressOf(client))
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
@@ -136,24 +137,10 @@ object MapExposerClient : ClientModInitializer {
         // so leaving is done on the client thread. And each step on its own, nothing thrown out of
         // here: Fabric only lets go of the connection once every leave handler has returned, so
         // one that throws keeps the whole world you left in memory (the game swallows the error).
-        ClientPlayConnectionEvents.DISCONNECT.register { _, client ->
-            client.execute {
-                SetupPrompt.left()
-                leaving("the BlueMap session") { Session.end() }
-                leaving("the marker filter") { MarkerFilter.forget() }
-                leaving("live sync") { VoxyLiveSync.forget() }
-                leaving("terrain fill") { TerrainFill.forget() }
-                leaving("progress bossbar") { ProgressBossBar.forget() }
-                leaving("chat sharing") { ChatShare.forget() }
-                leaving("shared map files") { SharedTerrain.forget() }
-                leaving("the terrain file being saved") { TerrainSave.forget() }
-                leaving("pings") { PlayerPings.forget() }
-                leaving("the cave mode note") { CaveNotice.forget() }
-                leaving("the map") { MapMods.adapter?.leave() }
-                leaving("unknown biomes") { BiomePicks.forgetUnknown() }
-                leaving("hook errors") { HookErrors.forget() }
-            }
-        }
+        ClientPlayConnectionEvents.DISCONNECT.register { _, client -> client.execute { leaveWorld() } }
+        // The game drops what is still waiting for the client thread as it leaves a world or closes, and that step with
+        // it: closing, all is saved here, and in the menus the tick notices ([noticeLeft]).
+        ClientLifecycleEvents.CLIENT_STOPPING.register { if (inWorld) leaveWorld() }
 
         // A chunk arriving from the server is what makes Xaero redraw it, so this is the moment
         // your map of it becomes current.
@@ -192,8 +179,44 @@ object MapExposerClient : ClientModInitializer {
     /** Told how long each tick's work took, in nanoseconds: set by the test driver while it runs, null otherwise. */
     @Volatile var tickTimer: ((Long) -> Unit)? = null
 
+    /** From joining a world until everything of it was let go of ([leaveWorld]). Client thread. */
+    private var inWorld = false
+    private var ticksGone = 0
+
+    /** Lets go of the world you left, each step on its own. Again does nothing more. Client thread. */
+    private fun leaveWorld() {
+        inWorld = false
+        SetupPrompt.left()
+        leaving("the BlueMap session") { Session.end() }
+        leaving("the marker filter") { MarkerFilter.forget() }
+        leaving("live sync") { VoxyLiveSync.forget() }
+        leaving("terrain fill") { TerrainFill.forget() }
+        leaving("progress bossbar") { ProgressBossBar.forget() }
+        leaving("chat sharing") { ChatShare.forget() }
+        leaving("shared map files") { SharedTerrain.forget() }
+        leaving("the terrain file being saved") { TerrainSave.forget() }
+        leaving("pings") { PlayerPings.forget() }
+        leaving("the cave mode note") { CaveNotice.forget() }
+        leaving("the map") { MapMods.adapter?.leave() }
+        leaving("unknown biomes") { BiomePicks.forgetUnknown() }
+        leaving("hook errors") { HookErrors.forget() }
+    }
+
+    /** Leaves the world ([leaveWorld]) if there has been none for a while and nobody said so. A server moving you on takes a moment too. */
+    private fun noticeLeft(client: Minecraft) {
+        if (!inWorld || client.level != null) {
+            ticksGone = 0
+        } else if (++ticksGone >= GONE_TICKS) {
+            Log.info("The world is gone without a word: letting go of it")
+            leaveWorld()
+        }
+    }
+
+    private const val GONE_TICKS = 200
+
     /** This mod's work each client tick. */
     private fun tick(client: Minecraft) {
+        noticeLeft(client)
         if (!hookChecked) {
             hookChecked = true
             MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }

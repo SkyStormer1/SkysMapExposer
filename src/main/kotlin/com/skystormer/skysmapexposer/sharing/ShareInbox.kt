@@ -135,6 +135,7 @@ class ShareInbox(
             }
             PING -> {
                 val (x, y, z, dimension) = PING_BODY.matchEntire(rest)?.destructured ?: return false
+                if (!ShareFormat.validDimension(dimension)) return false
                 val at = listOf(x, y, z).map { it.toIntOrNull() ?: return false }
                 if (at[0] !in -MAX_COORDINATE..MAX_COORDINATE || at[2] !in -MAX_COORDINATE..MAX_COORDINATE) return false
                 withMod.add(from.lowercase())

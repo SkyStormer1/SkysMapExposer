@@ -48,7 +48,7 @@ class BiomeGridsTest {
         assertSame(BiomeGrids.EMPTY, BiomeGrids.read(dir.resolve("none.biomes")))
         val broken = dir.resolve("broken.biomes")
         java.nio.file.Files.write(broken, byteArrayOf(1, 2, 3))
-        assertSame(BiomeGrids.EMPTY, BiomeGrids.read(broken))
+        assertTrue(BiomeGrids.read(broken).let { it.isEmpty && it === BiomeGrids.UNREADABLE }, "not the same as none")
     }
 
     @Test

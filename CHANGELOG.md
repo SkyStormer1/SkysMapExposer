@@ -22,6 +22,13 @@ One section per version, newest first, written from the commits when the version
 - Voxy live sync no longer downloads all its 3D tiles again every 15 minutes, only those where the flat map changed.
 - With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
 - With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
+- Undo and backups on Xaero's map always have your newest exploring in them. Up to the last minute of it could be missing, and undoing a download over land you had only just explored could take that land away.
+- On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
+- A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
+- A file of this mod's that can't be read (your visits, a friend's biomes) is copied aside, never saved over as if it were empty, and chunks in JourneyMap's cache that can't be read are left alone.
+- Saving this server's settings or `/mapexposer reload` while a fill or a download runs no longer loses the record of whose ground is whose. The last few minutes of it are also saved if the game closes or drops a connection in an unusual way.
+- **Save terrain file** on Xaero's map always saves the dimension you asked about. After the question for a big area it could save the one you were standing in.
+- A map file, ping or shared waypoint that names a dimension in a way that leads to another folder is turned away.
 - Filling **Bobby** no longer writes over land you explored in another Minecraft version. Bobby does not load such chunks until you upgrade them, and the fill took that for nothing saved there. Filling **Distant Horizons** leaves places alone that Distant Horizons fails to read. Neither writes over land you walk through while the fill runs.
 - Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
 - Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30. It no longer starts over at every tick while Voxy is switched off either.

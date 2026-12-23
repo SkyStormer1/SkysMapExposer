@@ -13,7 +13,6 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
 import xaero.map.WorldMapSession
-import xaero.map.region.MapRegion
 import xaero.map.file.RegionDetection
 import xaero.map.world.MapDimension
 import java.nio.file.Files
@@ -105,13 +104,13 @@ object MapBackup {
     private fun fileIsCurrent(origin: Origin, x: Int, z: Int): Boolean? {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return true
         val dimension = processor.mapWorld?.currentDimension ?: return true
-        if (dimension.dimId?.identifier()?.toString() != origin.dimensionId) return true
+        if (dimension.dimId?.identifier()?.toString() != origin.dimensionId || !XaeroWriter.isFolderNow(dimension, origin.layer, origin.folder)) return true
         val region = dimension.layeredMapRegions.getLeaf(origin.layer, x, z) ?: return true
         val id = "${origin.folder}|${regionFile(x, z)}"
         val now = System.currentTimeMillis()
         val asked = saveAsked[id]
         if (asked == null) {
-            if (!unsavedIn(region)) return true
+            if (!XaeroWriter.mayBeUnsaved(region)) return true
             saveAsked[id] = now
             XaeroWriter.finish(processor, region)
             return null
@@ -123,13 +122,6 @@ object MapBackup {
             return false
         }
         return null
-    }
-
-    /** Whether Xaero holds changes to [region] that are not in its file yet. */
-    private fun unsavedIn(region: MapRegion): Boolean = synchronized(region) {
-        if (region.loadState.toInt() != 2) return false
-        for (tx in 0 until 8) for (tz in 0 until 8) if (region.getChunk(tx, tz)?.wasChanged() == true) return true
-        false
     }
 
     // ---- saving first ----
@@ -250,7 +242,9 @@ object MapBackup {
             val minecraft = Minecraft.getInstance()
             val player = minecraft.player
             val here = minecraft.level?.let(MapExposerClient::dimensionOf) == preview.target.dimensionId
-            val dimension = dimensionOf(preview.target.dimensionId)
+            // Of another world by now (moved on by a network, or left): the files are back, and Xaero reads them once it
+            // has that world's map again. Told now, it would take them for this world's, and save this one into them.
+            val dimension = dimensionOf(preview.target.dimensionId)?.takeIf { XaeroWriter.isFolderNow(it, preview.target.layer, preview.target.folder) }
             // Xaero maps what is within your render distance, so only regions that reaches count.
             val reach = (minecraft.options.renderDistance().get() + 1) * 16
             for ((x, z) in restored.regions) {

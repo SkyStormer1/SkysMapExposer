@@ -250,7 +250,9 @@ object OverlayBiomes {
     private fun keptOf(source: Source, path: Path): Kept = kept[path] ?: run {
         val time = BiomeGrids.fileTime(path)
         val from = if (time == 0L) null else readFrom(path)
-        val read = if (time == 0L) MISSING else Kept(BiomeGrids.read(path), time, stale(source, from, time), holesIn(from))
+        val grid = if (time == 0L) null else BiomeGrids.read(path)
+        // One that does not read is guessed again.
+        val read = if (grid == null || grid === BiomeGrids.UNREADABLE) MISSING else Kept(grid, time, stale(source, from, time), holesIn(from))
         if (kept.size >= MAX_KEPT) letGo()
         kept[path] = read
         if (read.grid != null) arrived()

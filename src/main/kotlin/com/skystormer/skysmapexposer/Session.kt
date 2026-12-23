@@ -11,14 +11,11 @@ import com.skystormer.skysmapexposer.overlay.GapStore
 import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.overlay.UnshowableRegions
-import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
-import com.skystormer.skysmapexposer.terrain.DhGround
-import com.skystormer.skysmapexposer.terrain.FlatRecord
+import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.seenByYou
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
@@ -35,7 +32,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
 
 /**
  * Everything that belongs to being connected to one server with a BlueMap: its visit record, its
@@ -45,14 +41,16 @@ import java.util.concurrent.TimeUnit
  * Only what comes from BlueMap needs one: its tiles, the overlays, markers, the sea floor and map
  * prep. Pings, chat positions, terrain files, the map menu, backups and clears work without.
  */
-class Session private constructor(server: Config.Server, val folder: Path) {
+class Session private constructor(server: Config.Server, private val records: ServerRecords) {
+
+    val folder: Path = records.folder
 
     /** This server's settings; replaced as they are when only its season dates change ([settingsChanged]). */
     @Volatile var server: Config.Server = server
         private set
 
     /** Saves only, so leaving waits for nothing else ([close]). */
-    private val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
+    private val io: ExecutorService = records.io
 
     /**
      * Tidying and clearing the tile cache and listing map folders: slow, so leaving does not wait for
@@ -62,20 +60,17 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     private val workers: ExecutorService = Executors.newFixedThreadPool(6, daemonThreads("SkysMapExposer fetch"))
 
     val blueMap = BlueMap(server.url)
-    val visits = VisitLog(folder, io)
-
-    /** When a download last wrote a guessed biome into each chunk ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
-    val guessedBiomes = VisitLog(folder, io, "guessed-biomes")
-
-    /** When BlueMap was last written into each chunk of your map ([com.skystormer.skysmapexposer.download.DownloadedGround]). */
-    val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes)
-    val voxySyncIndex = VoxySyncIndex(folder, io)
-
-    /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
-    val keptGround = VisitLog(folder, io, "voxy-kept")
-
-    /** When the server last sent each chunk for Voxy itself ([com.skystormer.skysmapexposer.terrain.ServerSideChunks]). */
-    val servedGround = VisitLog(folder, io, "voxy-served")
+    val visits get() = records.visits
+    val guessedBiomes get() = records.guessedBiomes
+    val downloadedGround get() = records.downloadedGround
+    val voxySyncIndex get() = records.voxySyncIndex
+    val keptGround get() = records.keptGround
+    val servedGround get() = records.servedGround
+    val worldMapSyncIndex get() = records.worldMapSyncIndex
+    val flatRecord get() = records.flatRecord
+    val bobbyFlat get() = records.bobbyFlat
+    val dhFlat get() = records.dhFlat
+    val dhGround get() = records.dhGround
 
     /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
     fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long =
@@ -86,27 +81,12 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         synced, visits.lastSeen(dimension, chunkX, chunkZ), keptGround.lastSeen(dimension, chunkX, chunkZ), servedGround.lastSeen(dimension, chunkX, chunkZ),
     )
 
-    /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
-    fun saveVoxySync() {
-        keptGround.save()
-        servedGround.save()
-        voxySyncIndex.save()
-    }
+    /** See [ServerRecords.saveVoxySync]. */
+    fun saveVoxySync() = records.saveVoxySync()
 
-    val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
-    val flatRecord = FlatRecord(folder, io)
-    val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
-    val dhFlat = FlatRecord(folder, io, "dh-flat")
+    /** See [ServerRecords.saveCopies]. */
+    fun saveCopies() = records.saveCopies()
 
-    /** The chunks this mod gave Distant Horizons. */
-    val dhGround = DhGround(folder, io)
-
-    /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
-    fun saveCopies() {
-        dhGround.save()
-        bobbyFlat.save()
-        dhFlat.save()
-    }
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
@@ -341,39 +321,26 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
     /** Saves your visits, Xaero's remembered gaps and the regions it cannot show, off the client thread. */
     fun saveRecords() {
-        visits.save()
-        guessedBiomes.save()
-        downloadedGround.save()
-        saveVoxySync()
-        worldMapSyncIndex.save()
-        flatRecord.save()
-        saveCopies()
+        records.save()
         gaps.save()
         gapChecks.save()
         unshowable.save()
     }
 
-    /**
-     * Saves what a download or a friend's map being written as you left noted once the session was over
-     * ([close]), on this thread, not the client's: its own takes nothing more. Before that, leaving saves it.
-     */
-    fun saveLate() {
-        if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
-        guessedBiomes.save(Runnable::run)
-        downloadedGround.save(Runnable::run)
-        worldMapSyncIndex.save(Runnable::run)
-    }
+    /** See [ServerRecords.saveLate]. */
+    fun saveLate() = records.saveLate()
 
     /**
      * Each step on its own, so one that fails never leaves the rest undone; the threads and the
      * connection always shut last. The start-up tidy is dropped if it has not started; other cache work
-     * still queued (a tile cache clear above all) is let finish, unwaited for. Leaving (not [restarting]),
-     * the last saves are waited for a moment: they run on a daemon thread, which the game quitting
-     * would stop part way. Only saves run on [io], so the wait is as long as they take.
+     * still queued (a tile cache clear above all) is let finish, unwaited for. The last saves are waited
+     * for a moment. Only saves run on [io], so the wait is as long as they take. With [handOver] the
+     * records go on in the session that takes this one's place, and so does a fill under way.
      */
-    private fun close(restarting: Boolean) {
+    private fun close(restarting: Boolean, handOver: Boolean) {
         try {
-            // First, so that what it was still writing is on the records before they are saved.
+            // First, so that what they were still writing is on the records before they are saved.
+            if (!handOver) Log.guarded("Could not stop the terrain fill") { TerrainFill.forget() }
             Log.guarded("Could not stop live sync") { VoxyLiveSync.forget(this) }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
@@ -387,14 +354,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             tidy.cancel(false)
             cacheWork.shutdown() // not Now: a clear still queued must empty the disk
             Log.guarded("Could not close the connection to BlueMap") { blueMap.close() }
-            io.shutdown() // not Now: let the last saves finish
-            if (!restarting) {
-                try {
-                    if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) Log.warn("The last saves of {} did not finish in {} s", folder.fileName, SAVE_WAIT_S)
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
-            }
+            if (handOver) records.handOver() else records.close()
         }
     }
 
@@ -404,9 +364,6 @@ class Session private constructor(server: Config.Server, val folder: Path) {
             val free = others.filter { it.first !in server.maps.values }
             return server.maps.filterValues { it == map }.keys.firstNotNullOfOrNull { com.skystormer.skysmapexposer.gui.ServerFields.guessMap(it, free) }
         }
-
-        /** How long leaving waits for the last saves ([close]). */
-        private const val SAVE_WAIT_S = 2L
 
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
@@ -431,14 +388,15 @@ class Session private constructor(server: Config.Server, val folder: Path) {
         }
 
         fun start(address: String?) {
-            end(restarting = true)
             val server = Config.serverFor(address)
-            if (server == null) return
-            val folder = folderFor(server.addresses.first())
+            val folder = server?.let { folderFor(it.addresses.first()) }
+            val kept = current?.records?.takeIf { it.folder == folder }
+            end(restarting = true, handOver = kept != null)
+            if (server == null || folder == null) return
             if (Config.normalise(server.addresses.first()) == MapExposerClient.SINGLE_PLAYER) tellOfOldSinglePlayerFolder(folder)
             // What a write killed with the game last time left behind ([SafeFiles]), off the client thread.
             background("SkysMapExposer leftovers") { SafeFiles.clearLeftovers(folder) }
-            current = Session(server, folder)
+            current = Session(server, kept ?: ServerRecords(folder))
         }
 
         private val UNSAFE = Regex("[^a-z0-9._-]")
@@ -485,12 +443,12 @@ class Session private constructor(server: Config.Server, val folder: Path) {
 
         private fun safe(name: String): String = name.replace(UNSAFE, "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
 
-        /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it. */
-        fun end(restarting: Boolean = false) {
+        /** Ends the session: on leaving the server, or with [restarting] when [start] replaces it, on the same server with [handOver]. */
+        fun end(restarting: Boolean = false, handOver: Boolean = false) {
             val previous = current
             current = null
             MapPins.forget()
-            previous?.close(restarting)
+            previous?.close(restarting, handOver)
         }
     }
 

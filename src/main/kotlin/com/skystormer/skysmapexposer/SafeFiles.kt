@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -155,24 +156,64 @@ object SafeFiles {
 
     /**
      * Reads a small record file of this mod's ([writeRecord]): [magic], a format number, then what
-     * [body] reads. A missing file reads as nothing; a damaged one is logged and read no further,
-     * so the [what] record starts afresh.
+     * [body] reads. A missing file reads as nothing. One that does not read is not nothing: it is logged,
+     * read no further, and kept aside ([keepAside]) before the [what] record that starts afresh is saved over it.
      */
     fun readRecord(path: Path, magic: Int, what: String, body: (DataInputStream) -> Unit) {
         if (Files.notExists(path)) return
         try {
-            DataInputStream(BufferedInputStream(GZIPInputStream(Files.newInputStream(path)))).use { input ->
+            DataInputStream(BufferedInputStream(GZIPInputStream(whenFree { Files.newInputStream(path) }))).use { input ->
                 check(input.readInt() == magic) { Ui.text("skysmapexposer.core.not_file", what) }
                 input.readInt() // format version, 1 so far
                 body(input)
             }
         } catch (e: Exception) {
             Log.error("Could not read $path; starting that dimension's $what record afresh", e)
+            notKept.add(path)
+            keepUnread(path)
+        }
+    }
+
+    /** Files that did not read and have no copy yet: nothing is written over them. */
+    private val notKept: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+
+    /** Copies [path] aside if it did not read, unless a copy just like it is there; false if that cannot be done now. */
+    private fun keepUnread(path: Path): Boolean {
+        if (path !in notKept) return true
+        try {
+            if (!hasCopyAside(path)) Log.warn("Kept what could not be read in {}", keepAside(path))
+            notKept.remove(path)
+            return true
+        } catch (e: Exception) {
+            Log.warn("Could not copy {} aside, so nothing is saved over it yet: {}", path, e.toString())
+            return false
+        }
+    }
+
+    /** Whether [path] as it is now was kept aside before: one that never changes is read again on every join. */
+    private fun hasCopyAside(path: Path): Boolean =
+        Files.newDirectoryStream(path.parent) { it.fileName.toString().startsWith("${path.fileName}.broken-") }.use { copies ->
+            copies.any { Files.size(it) == Files.size(path) && Files.getLastModifiedTime(it) == Files.getLastModifiedTime(path) }
+        }
+
+    /** [open], tried again a few times, a little apart: on Windows a file another program has open for a moment can't be read. */
+    fun <T> whenFree(open: () -> T): T {
+        var tries = 0
+        while (true) {
+            try {
+                return open()
+            } catch (e: java.nio.file.NoSuchFileException) {
+                throw e
+            } catch (e: java.nio.file.FileSystemException) {
+                if (++tries >= MOVE_TRIES) throw e
+                Thread.sleep(MOVE_PAUSE_MS * tries)
+            }
         }
     }
 
     /** Writes a record file for [readRecord]: [magic], format 1, then what [body] writes; a failure is logged. */
     fun writeRecord(path: Path, magic: Int, body: (DataOutputStream) -> Unit) {
+        if (!keepUnread(path)) return
         try {
             writeGzip(path) { output ->
                 output.writeInt(magic)

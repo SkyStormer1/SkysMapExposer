@@ -59,7 +59,8 @@ import kotlin.concurrent.withLock
  */
 internal object JourneyMapCacheWrites {
 
-    enum class Kind { ABSENT, REAL, ADDED, WITHDRAWN }
+    /** What is in the cache for a chunk. Only where it is [free] may this mod write: never over JourneyMap's own, nor what could not be read. */
+    enum class Kind(val free: Boolean) { ABSENT(true), REAL(false), ADDED(true), WITHDRAWN(true), UNREADABLE(false) }
 
     /** Where the mark goes in the lowest layer, and its two forms. */
     private val MARK_AT = arrayOf(intArrayOf(0, 0), intArrayOf(15, 15), intArrayOf(0, 15), intArrayOf(15, 0))
@@ -293,7 +294,7 @@ internal object JourneyMapCacheWrites {
         val about = BitSet(CHUNKS)
         for (index in 0 until CHUNKS) {
             val chunk = region.chunks[index] ?: continue
-            if (kinds[index] != Kind.REAL && (0 until 256).any { chunk.state[it] != null && keep(index, it) }) about.set(index)
+            if (kinds[index].free && (0 until 256).any { chunk.state[it] != null && keep(index, it) }) about.set(index)
         }
         if (about.isEmpty) return 0
         val held = target.read(rx, rz, ours(about, kinds))
@@ -341,7 +342,7 @@ internal object JourneyMapCacheWrites {
         val kept = target.readFrom(from, rx, rz, chunks)
         val kinds = target.kinds(rx, rz)
         val about = BitSet(CHUNKS)
-        for (index in 0 until CHUNKS) if (kept[index] != null && kinds[index] != Kind.REAL) about.set(index)
+        for (index in 0 until CHUNKS) if (kept[index] != null && kinds[index].free) about.set(index)
         if (about.isEmpty) return 0
         val may = note(target, before, rx, rz, about, kinds, target.read(rx, rz, ours(about, kinds)))
         return put(target, rx, rz, may) { index -> target.copy(rx, rz, index, kept[index]!!) }
@@ -492,6 +493,9 @@ internal object JourneyMapCacheWrites {
     /** The folders [NotOpened] was logged for, until JourneyMap has them open. */
     private val toldNotOpened = ConcurrentHashMap.newKeySet<Path>()
 
+    /** The folders whose unreadable chunks were logged. */
+    private val toldUnread = ConcurrentHashMap.newKeySet<Path>()
+
     private val storageField by lazy { JMChunkCache::class.java.getDeclaredField("storage").apply { isAccessible = true } }
     private val folderField by lazy { JMChunkStorage::class.java.getDeclaredField("folderPath").apply { isAccessible = true } }
 
@@ -615,8 +619,10 @@ internal object JourneyMapCacheWrites {
 
         private fun kindsInFile(rx: Int, rz: Int): Array<Kind> {
             // Only the light is needed, for the mark: the blocks are left undecoded.
-            val read = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(folder, rx, rz), registries, withLight = true)
-            return Array(CHUNKS) { kindOf(read[it]) }
+            val unread = BitSet(CHUNKS)
+            val read = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(folder, rx, rz), registries, withLight = true, unread = unread)
+            if (!unread.isEmpty && toldUnread.add(folder)) Log.warn("{} chunks of region {}, {} in JourneyMap's chunk cache could not be read, so they are left as they are", unread.cardinality(), rx, rz)
+            return Array(CHUNKS) { if (unread[it]) Kind.UNREADABLE else kindOf(read[it]) }
         }
 
         /** The chunks [only] of region ([rx], [rz]) as they are in the cache now. */
