@@ -216,7 +216,11 @@ class BlueMap(
     fun othersIfLacking(map: String): List<Pair<String, String>>? {
         if (settingsFile(settingsPath(map)) != null || players(map) != null) return null
         settingsRead.remove(ROOT_SETTINGS)
-        val others = maps().filter { it.first != map }
+        // Unlike in [maps], a name that cannot be read fails: it may be what tells of a renamed map.
+        val others = mapIds().filter { it != map }.map { id ->
+            val name = settingsFile(settingsPath(id))?.get("name")?.takeIf { it.isJsonPrimitive }?.asString
+            id to (name ?: id)
+        }
         val settings = settingsFile(ROOT_SETTINGS) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", ROOT_SETTINGS))
         val usual = parsed(ROOT_SETTINGS) { URI.create(base).resolve("maps/") }
         for (field in listOf("mapDataRoot", "liveDataRoot")) {

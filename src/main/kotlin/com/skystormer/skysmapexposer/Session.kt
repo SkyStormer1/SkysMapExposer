@@ -75,7 +75,7 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     /** Maps set for this server that its BlueMap does not have. */
     val missingMaps = MissingMaps(blueMap::othersIfLacking, { map, others -> insteadOf(this.server, map, others) }, ::work, { map, now ->
         val dimension = this.server.maps.entries.firstOrNull { it.value == map }?.key
-        Ui.tell(Ui.text("skysmapexposer.chat.bluemap_map_renamed", map, Ui.dimensionName(dimension) ?: dimension ?: "?", now))
+        Ui.notice(Ui.text("skysmapexposer.chat.bluemap_map_renamed", map, Ui.dimensionName(dimension) ?: dimension ?: "?", now))
     })
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 

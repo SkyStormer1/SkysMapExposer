@@ -151,6 +151,12 @@ class MissingMapsTest {
                 replies["/maps/End/live/players.json"] = 200 to """{"players":[]}"""
                 assertFalse(blueMap.lacks("End"), "its players are still told of")
                 replies.remove("/maps/End/live/players.json")
+                // The map that took its place is known by its name only: one not read is not "no other".
+                replies["/settings.json"] = 200 to """{"maps":["world","m3"]}"""
+                replies["/maps/m3/settings.json"] = 503 to ""
+                assertThrows(IOException::class.java) { blueMap.lacks("End") }
+                replies["/maps/m3/settings.json"] = 200 to """{"name":"The End"}"""
+                assertEquals(listOf("world" to "world", "m3" to "The End"), blueMap.othersIfLacking("End"))
                 // Its own list was read a moment ago, but it says 404 to everything now: down, not missing.
                 replies.clear()
                 assertThrows(IOException::class.java) { blueMap.lacks("End") }
