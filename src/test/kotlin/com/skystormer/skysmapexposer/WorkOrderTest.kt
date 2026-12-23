@@ -151,4 +151,23 @@ class WorkOrderTest {
         // Next session only the one that would not open is tried again.
         assertEquals(-1 to 0, next(GapChecks(file, Runnable::run)))
     }
+
+    @Test
+    fun `low memory is told of once, as the fill ends, and once for live sync`() {
+        val notices = com.skystormer.skysmapexposer.terrain.MemoryNotices()
+        fun tick(level: Level, fill: Boolean, sync: Boolean = false) = notices.tick(level, fill, sync)
+        // However often it comes and goes, nothing is said until the fill ends: then the worst of it, once.
+        for (level in listOf(Level.FINE, Level.CLOSE, Level.LOW, Level.FINE, Level.LOW, Level.CLOSE)) assertEquals(null, tick(level, fill = true))
+        assertEquals(Level.LOW, tick(Level.FINE, fill = false))
+        assertEquals(null, tick(Level.LOW, fill = false, sync = true))
+        // A fill with room enough says nothing.
+        assertEquals(null, tick(Level.FINE, fill = true))
+        assertEquals(null, tick(Level.FINE, fill = false))
+
+        val syncOnly = com.skystormer.skysmapexposer.terrain.MemoryNotices()
+        assertEquals(null, syncOnly.tick(Level.LOW, false, false))
+        assertEquals(Level.LOW, syncOnly.tick(Level.LOW, false, true))
+        assertEquals(null, syncOnly.tick(Level.FINE, false, true))
+        assertEquals(null, syncOnly.tick(Level.LOW, false, true))
+    }
 }

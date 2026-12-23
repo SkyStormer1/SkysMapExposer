@@ -2,6 +2,10 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## Unreleased
+
+- When Minecraft runs low on memory during a far terrain fill, chat says so once, when the fill ends, instead of again and again while it runs. Live sync says it at most once each time you play. The bar at the top still shows when they are paused.
+
 ## 1.12.3
 
 - Fixed severe frame drops on the **Experimental** settings tab when Voxy or Worldmap live sync had many synced chunks: `VoxySyncIndex.count` is now maintained incrementally in O(1) without locking on the render thread, `VoxyLiveSync` warms sync indexes off the client thread and avoids eager counts while starting, and settings `StatusEntry` rows cache their text across repeated per-frame layout queries.
