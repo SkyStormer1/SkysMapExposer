@@ -2,8 +2,11 @@ package com.skystormer.skysmapexposer.backups.journeymap
 
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
+import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.client.Minecraft
 import java.io.IOException
@@ -11,24 +14,109 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups.SETTLE_ROUNDS
 
 /**
  * Getting a region that was put back into JourneyMap's map to stay there: JourneyMap saves what it holds in memory
- * over the files ([settle]). Xaero's is `XaeroRegionReturn`. Restores start in [JourneyMapBackups.restore].
+ * over the files ([settle]), also as you leave ([PutBackWatch]). Xaero's is `XaeroRegionReturn`. Restores start in
+ * [JourneyMapBackups.restore].
  */
 internal object JourneyMapRegionReturn {
 
+    internal fun noteFor(root: Path, preview: Backups.Preview, before: String, entries: List<String>, since: Long) =
+        PutBackWatch(root, preview.target, preview.batch, entries, since, System.currentTimeMillis() + PutBackWatch.LAST_SAVE_MS, root.resolve(before))
+
+    /** What was put back last, until JourneyMap has it all. */
+    @Volatile internal var settling: PutBackWatch? = null
+
+    /** The one you left during, looked after while the game runs. */
+    private var watch: PutBackWatch? = null
+
+    /** Between leaving a server and joining the next. */
+    internal var left = false
+
+    /** You left the world being put back in: JourneyMap saves what it still held as it goes, so its files are looked after until that is over ([PutBackWatch]). */
+    @Synchronized
+    internal fun lookAfter(watch: PutBackWatch) {
+        settling = null
+        this.watch = watch
+        // Here, not on its thread: closing the game as you leave would not wait for that.
+        Log.guarded("Could not note an undo you left during") { watch.write() }
+        start(watch)
+    }
+
+    /** Only what is still as it was before the undo is put back, so what you explored since stays. */
+    private fun start(watch: PutBackWatch): Thread {
+        val before = checkNotNull(watch.before)
+        return watch.start({ rightOnDisk(watch.batch, before, watch.target.folder, it, change = false) }) { rightOnDisk(watch.batch, before, watch.target.folder, it) }
+    }
+
+    /** Leaving the server. Client thread. */
+    fun leave() {
+        left = true
+        settling?.let { lookAfter(it.asYouLeave()) }
+    }
+
     /**
-     * Sees that [entries] of [preview] stay put back. JourneyMap saves what it holds in memory over the files, some of
+     * Joined a server: an undo of this one's that you left during, or the game closed on, is seen to its end before anything
+     * else is written. Its files are put right first, which is waited for a moment, as JourneyMap opens them right after.
+     */
+    fun join() {
+        left = false
+        val root = Backups.backupRoot() ?: return
+        // Moved here by a network, without leaving.
+        settling?.takeIf { it.root != root }?.let { lookAfter(it.asYouLeave()) }
+        // Still going back, or being seen to: that goes on.
+        if (settling != null || Backups.restoring) return
+        val going = watch?.takeIf { it.root == root && !it.over }
+        val watch = going ?: PutBackWatch.read(root, ".png")?.takeIf { it.before != null } ?: return
+        this.watch = watch
+        watch.cameBack()
+        if (going == null) start(watch)
+        finishing = true
+        Backups.withdrawing = true
+        val until = System.currentTimeMillis() + JOIN_WAIT_MS
+        while (!watch.looked && !watch.over && System.currentTimeMillis() < until) Thread.sleep(10)
+        background("SkysMapExposer JourneyMap undo") {
+            try {
+                while (!watch.looked && !watch.over) Thread.sleep(50)
+                watch.stop()
+                while (!watch.over) Thread.sleep(50)
+                // JourneyMap may have opened these before they were right.
+                val wrong = settle(watch.target, watch.batch, checkNotNull(watch.before), watch.toReread(), SETTLE_ROUNDS) { this.watch === watch && !left }
+                if (watch.gaveUp || wrong > 0) Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
+            } finally {
+                finishing = false
+                Backups.withdrawing = false
+            }
+        }
+    }
+
+    /** What you left during is being finished ([join]): nothing else is written meanwhile. */
+    @Volatile internal var finishing = false
+
+    /** Whether [noted] was seen to its end with you there. Not if you left meanwhile: then it is [lookAfter]'s. */
+    @Synchronized
+    internal fun over(noted: PutBackWatch): Boolean = (settling === noted).also { if (it) settling = null }
+
+    /** Client thread: JourneyMap told that region ([rx], [rz]) of the world it shows is changed. */
+    internal fun tell(dimension: String, folder: Path, rx: Int, rz: Int) {
+        if (!JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(JourneyMapFiles.regionFile(folder, rx, rz)))
+        JourneyMapTerrain.changed(dimension, rx, rz)
+    }
+
+    /**
+     * Sees that [entries] of [batch] stay put back in [target]. JourneyMap saves what it holds in memory over the files, some of
      * it a moment after it dropped it: what it holds is changed there, and a file it saved over put right again, always
      * from the copy and never from the map's own file. Looks up to [rounds] times, until nothing was wrong for
-     * [QUIET_ROUNDS] in a row; how many were still wrong at the last look. Off the client thread.
+     * [QUIET_ROUNDS] in a row, or it is not to go on ([goesOn]); how many were still wrong at the last look. Off the client thread.
      */
-    fun settle(preview: Backups.Preview, before: Path, entries: List<String>, rounds: Int): Int {
-        val target = preview.target
+    internal fun settle(target: Backups.Target, batch: Path, before: Path, entries: List<String>, rounds: Int, goesOn: () -> Boolean): Int {
+        if (entries.isEmpty()) return 0
         var wrong = 0
         var quiet = 0
         for (round in 1..rounds) {
+            if (!goesOn()) return 0
             wrong = 0
             var toSave = false
             // Not to be told while the game hangs or is closing: nothing is right then, and it is looked at again.
@@ -38,10 +126,10 @@ internal object JourneyMapRegionReturn {
                 val region = entry.removeSuffix(Backups.ABSENT)
                 val (rx, rz) = Backups.regionOf(region) ?: continue
                 try {
-                    val again = if (packXZ(rx, rz) in held) rightInMemory(preview, before, entry, rx, rz) else null
+                    val again = if (packXZ(rx, rz) in held) rightInMemory(target, batch, before, entry, rx, rz) else null
                     if (again == false) toSave = true
                     // Not held after all, or not its day picture: the file is all there is.
-                    if (again ?: rightOnDisk(preview.batch, before, target.folder, entry)) continue
+                    if (again ?: rightOnDisk(batch, before, target.folder, entry)) continue
                     wrong++
                     Minecraft.getInstance().execute {
                         Log.guarded("Could not tell JourneyMap of a region put back once more") {
@@ -63,12 +151,12 @@ internal object JourneyMapRegionReturn {
     }
 
     /** Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no day picture of it. */
-    private fun rightInMemory(preview: Backups.Preview, before: Path, entry: String, rx: Int, rz: Int): Boolean? {
-        val folder = preview.target.folder
+    private fun rightInMemory(target: Backups.Target, batch: Path, before: Path, entry: String, rx: Int, rz: Int): Boolean? {
+        val folder = target.folder
         val was = pictureOf(before, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy of before can't be read")
-        val copy = pictureOf(preview.batch, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy can't be read")
+        val copy = pictureOf(batch, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy can't be read")
         return onClient {
-            val holder = JourneyMapFiles.heldDay(folder.parent, preview.target.dimensionId, rx, rz) ?: return@onClient null
+            val holder = JourneyMapFiles.heldDay(folder.parent, target.dimensionId, rx, rz) ?: return@onClient null
             val now = JourneyMapFiles.pixelsOf(holder) ?: return@onClient null
             val right = JourneyMapFiles.mergeSince(now, was, copy)
             if (right.contentEquals(now)) return@onClient true
@@ -78,10 +166,10 @@ internal object JourneyMapRegionReturn {
     }
 
     /**
-     * Whether the file of [entry] in [folder] is as its copy in [batch], put right if not: only what is still as it was
-     * [before] the restore goes back, so what you explored since stays.
+     * Whether the file of [entry] in [folder] is as its copy in [batch], put right if not (and if it may [change] it): only what is still
+     * as it was [before] the restore goes back, so what you explored since stays.
      */
-    internal fun rightOnDisk(batch: Path, before: Path, folder: Path, entry: String): Boolean {
+    internal fun rightOnDisk(batch: Path, before: Path, folder: Path, entry: String, change: Boolean = true): Boolean {
         if (Backups.isPutBack(batch, folder, entry)) return true
         val region = entry.removeSuffix(Backups.ABSENT)
         val file = folder.resolve(region)
@@ -91,12 +179,12 @@ internal object JourneyMapRegionReturn {
         val was = pictureOf(before, region) ?: throw IOException("its copy of before can't be read")
         val copy = pictureOf(batch, region) ?: throw IOException("its copy can't be read")
         if (now.contentEquals(was) && !was.contentEquals(copy)) {
-            Backups.putBackFile(batch, folder, entry)
+            if (change) Backups.putBackFile(batch, folder, entry)
             return false
         }
         val right = JourneyMapFiles.mergeSince(now, was, copy)
         if (right.contentEquals(now)) return true
-        JourneyMapFiles.write(file, right)
+        if (change) JourneyMapFiles.write(file, right)
         return false
     }
 
@@ -111,13 +199,7 @@ internal object JourneyMapRegionReturn {
         return answer.get(10, TimeUnit.SECONDS).getOrThrow()
     }
 
-    /** Client thread: JourneyMap told that region ([rx], [rz]) of the world it shows is changed. */
-    fun tell(dimension: String, folder: Path, rx: Int, rz: Int) {
-        if (!JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(JourneyMapFiles.regionFile(folder, rx, rz)))
-        JourneyMapTerrain.changed(dimension, rx, rz)
-    }
-
-    const val SETTLE_ROUNDS = 8
     private const val QUIET_ROUNDS = 3
     private const val LOOK_EVERY_MS = 700L
+    private const val JOIN_WAIT_MS = 1_000L
 }

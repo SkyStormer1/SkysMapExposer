@@ -20,7 +20,6 @@ internal class LiveSyncTools(job: LiveSyncJob) {
         job.hiresLayout = hiresLayout
     }
 
-
     val guide = if (Config.guessBiomes) BiomeGuide.forDimension(job.dimension) else null
     val worldMapGuesses = lruMap<Long, BiomeGuide.Guess?>(8)
     val surfaceBuilder = if (job.voxyEnabled && job.factory != null && job.vanillaColors != null && job.standingBiome != null) {

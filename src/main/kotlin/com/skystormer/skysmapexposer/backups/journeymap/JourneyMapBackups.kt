@@ -1,5 +1,13 @@
 package com.skystormer.skysmapexposer.backups.journeymap
 
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.finishing
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.left
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.lookAfter
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.noteFor
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.over
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.settle
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.settling
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.tell
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
@@ -9,6 +17,7 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.Ui
@@ -66,7 +75,15 @@ object JourneyMapBackups {
                 JourneyMapFiles.write(into.resolve(region), pixels)
             }
         }
-        return Backups.putBackInBackground(preview, current = current, after = { afterRestore(preview, it) }, done = done)
+        val root = Backups.backupRoot()
+        val since = System.currentTimeMillis()
+        val told = preview.started
+        // Noted from the first region on, as the game may close before JourneyMap has let go of its old pictures.
+        preview.started = { before ->
+            told?.invoke(before)
+            root?.let { noteFor(it, preview, before, preview.regions, since).write() }
+        }
+        return Backups.putBackInBackground(preview, current = current, after = { afterRestore(preview, it, root, since) }, done = done)
     }
 
     /**
@@ -91,14 +108,14 @@ object JourneyMapBackups {
      * folders the copy came from: a network can have several worlds with the same dimensions, and the one you
      * are in now may be another ([JourneyMapFiles.isShown]).
      */
-    private fun afterRestore(preview: Backups.Preview, restored: Backups.Restored): String? {
+    private fun afterRestore(preview: Backups.Preview, restored: Backups.Restored, root: Path?, since: Long): String? {
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
         return try {
             val shown = JourneyMapFiles.isShown(dimension, folder)
             // Those JourneyMap has open and would not take another picture of.
             val stuck = restored.regions.filter { (rx, rz) -> JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz)?.let(JourneyMapFiles::canReplace) == false }.toSet()
-            if (shown) for ((rx, rz) in restored.regions) JourneyMapRegionReturn.tell(dimension, folder, rx, rz)
+            if (shown) for ((rx, rz) in restored.regions) tell(dimension, folder, rx, rz)
             val place = JourneyMapCacheFiles.placeOf(dimension, folder.parent)
             if (restored.regions.isNotEmpty()) {
                 val before = preview.batch.resolveSibling(restored.before)
@@ -107,20 +124,31 @@ object JourneyMapBackups {
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
                 val biomes = JourneyMapImportedBiomes.folder(dimension)
+                val noted = noteFor(root ?: before.parent, preview, restored.before, entries, since)
+                // You left, or a network moved you to another server, while its files were still going back.
+                val gone = left || root != Backups.backupRoot()
+                if (gone) lookAfter(noted)
+                else {
+                    settling = noted
+                    Log.guarded("Could not note an undo") { noted.write() }
+                }
+                val here = { settling === noted }
                 background("SkysMapExposer JourneyMap restore") {
                     try {
-                        JourneyMapRegionReturn.settle(preview, before, entries, rounds = 1)
+                        settle(preview.target, preview.batch, before, entries, rounds = 1, here)
                         // Its chunk cache made to match too: the chunks the edit put in taken back, and those
                         // it took out put back, in the regions that were put back.
                         if (place != null) restoreCache(place, preview, before, restored.regions)
                         Log.guarded("Could not take guessed biomes back out") { biomes?.let { JourneyMapImportedBiomes.remove(it, restored.guessesGone) } }
-                        val wrong = JourneyMapRegionReturn.settle(preview, before, entries, JourneyMapRegionReturn.SETTLE_ROUNDS)
+                        val wrong = settle(preview.target, preview.batch, before, entries, SETTLE_ROUNDS, here)
+                        // Else it is looked after for longer, with its note ([lookAfter]).
+                        if (over(noted)) PutBackWatch.forget(noted.root)
                         if (wrong > 0) {
                             Log.warn("{} regions of JourneyMap's map did not stay as they were put back", wrong)
                             Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
                         }
                     } finally {
-                        Backups.withdrawing = false
+                        Backups.withdrawing = finishing
                     }
                 }
             }
@@ -143,4 +171,6 @@ object JourneyMapBackups {
         val (taken, put) = changed ?: (0 to 0)
         if (taken > 0 || put > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache and put {} back in", taken, put)
     }
+
+    internal const val SETTLE_ROUNDS = 8
 }

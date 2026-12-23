@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapDownload
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainAdd
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapClear
@@ -152,6 +153,7 @@ object JourneyMapAdapter : MapAdapter {
 
     // JourneyMap starts its plugins with itself, so by the time a world opens it has, or never will.
     override fun join() {
+        JourneyMapRegionReturn.join()
         tidyAfter = System.currentTimeMillis() + TIDY_DELAY_MS
         if (api == null && !missingSaid) {
             missingSaid = true
@@ -160,6 +162,7 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun leave() {
+        JourneyMapRegionReturn.leave()
         JourneyMapRegionJob.forget()
         JourneyMapLiveSync.forget()
         api?.let(JourneyMapWaypoints::tidy)

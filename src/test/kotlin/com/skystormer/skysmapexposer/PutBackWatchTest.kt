@@ -60,12 +60,13 @@ class PutBackWatchTest {
 
     @Test
     fun `an undo the game closed on is finished the next time`(@TempDir root: Path) {
-        assertNull(PutBackWatch.read(root))
+        assertNull(PutBackWatch.read(root, ".zip"))
         val map = root.resolve("map")
         file(root.resolve("copy"), "0_0.zip", "explored", 5_000)
         file(map, "0_0.zip", "the download", left + 2_000)
         watch(root, "0_0.zip").write()
-        val watch = PutBackWatch.read(root)!!
+        assertNull(PutBackWatch.read(root, ".png"), "the other map's")
+        val watch = PutBackWatch.read(root, ".zip")!!
         assertEquals("minecraft:overworld", watch.target.dimensionId)
         watch.cameBack(left + 86_400_000)
         watch.pass { Backups.putBackFile(watch.batch, watch.target.folder, it) }

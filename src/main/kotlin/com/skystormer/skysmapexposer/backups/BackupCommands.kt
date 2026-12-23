@@ -103,6 +103,9 @@ object BackupCommands {
         }
     }
 
+    private fun restoreButton(name: String, tip: String): Component =
+        ChatButton.of(Ui.text("skysmapexposer.backup.restore_button"), "/mapexposer restore \"$name\" confirm", tip)
+
     /** This map's newest copy: one of the other map's would only be refused. */
     private fun newest(): String? = MapMods.adapter?.regionExtension?.let(::newestOf)
 
@@ -158,7 +161,7 @@ object BackupCommands {
             plan(preview, redo = false) { plan ->
                 context.source.sendFeedback(
                     Component.literal(Ui.text("skysmapexposer.backup.restore_ask", where, preview.created, plan.describe(redo = false), notes))
-                        .append(ChatButton.of(Ui.text("skysmapexposer.backup.restore_button"), "/mapexposer restore \"$name\" confirm", Ui.text("skysmapexposer.backup.puts_back_now", name)))
+                        .append(restoreButton(name, Ui.text("skysmapexposer.backup.puts_back_now", name)))
                 )
             }
             return 1
@@ -169,10 +172,15 @@ object BackupCommands {
             if (!inHistory) changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), before, root = root)
             inHistory = true
         }
-        preview.started = change
+        preview.started = {
+            change(it)
+            UnfinishedUndo.forget(root)
+        }
         plan(preview, redo = false) { plan ->
+            UnfinishedUndo(adapter.regionExtension, name, redo = false, restore = true).write(root)
             context.source.sendFeedback(Component.literal(Ui.text("skysmapexposer.backup.putting_back", where)))
             carryOut(adapter, plan) { restored, note ->
+                UnfinishedUndo.forget(root)
                 if (restored == null) {
                     context.source.sendError(Component.literal(note!!))
                     return@carryOut
@@ -270,13 +278,18 @@ object BackupCommands {
 
     // ---- undo and redo ----
 
-    /** You joined a server: says so once if you left it before an undo you confirmed had begun, or part way through its first half. Client thread. */
+    /** You joined a server: says so once if you left it before an undo or restore you confirmed had begun, or part way through its first half. Client thread. */
     fun joined() {
         // It goes on without you once the files are being put back.
         if (Backups.restoring) return
         val root = backupRoot() ?: return
         val left = UnfinishedUndo.read(root)?.takeIf { it.map == MapMods.adapter?.regionExtension } ?: return
         UnfinishedUndo.forget(root)
+        if (left.restore) {
+            // Its copy may be gone by now.
+            val button = if (hasCopies(root.resolve(left.what))) restoreButton(left.what, Ui.text("skysmapexposer.backup.tries_again")) else null
+            return Ui.notice(withIt(Ui.text("skysmapexposer.backup.not_restored", left.what), button))
+        }
         val said = Ui.text(if (left.redo) "skysmapexposer.backup.not_redone" else "skysmapexposer.backup.not_undone", left.what)
         withButton(left.redo, Ui.text("skysmapexposer.backup.tries_again")) { Ui.notice(withIt(said, it)) }
     }

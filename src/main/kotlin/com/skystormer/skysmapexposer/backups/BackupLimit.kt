@@ -54,7 +54,7 @@ object BackupLimit {
         val here = plain(root)
         val left = except.mapTo(HashSet(), ::plain)
         val inUse = synchronized(this) { held.keys.filterTo(HashSet()) { it.parent == here } }
-        PutBackWatch.batchIn(root)?.let { inUse.add(here.resolve(it)) }
+        PutBackWatch.batchesIn(root).mapTo(inUse, here::resolve)
         return inUse.filter { it !in left }.sumOf(::sizeOf)
     }
 
@@ -135,7 +135,7 @@ object BackupLimit {
         // Only this mod's own. Something else you keep in the folder must not push them out.
         val total = batches.sumOf { it.size }
         val inUse = synchronized(this) { batches.filterTo(ArrayList()) { plain(root.resolve(it.name)) in held }.mapTo(HashSet()) { it.name } }
-        PutBackWatch.batchIn(root)?.let(inUse::add)
+        inUse.addAll(PutBackWatch.batchesIn(root))
         val plan = plan(batches, total, limit, inUse, Files.exists(root.resolve(AGREED)))
         val sizes = batches.associate { it.name to it.size }
         val deleted = plan.delete.filter { name ->
