@@ -18,6 +18,7 @@ import net.minecraft.SharedConstants
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * The connection to a server that runs Voxy Server Side (LOD Server Support). Your own client does not need that mod: this
@@ -367,10 +368,31 @@ object ServerData {
         diskAskedAt = now
         val folder = client.gameDirectory.toPath()
         Land.WORKERS.execute {
-            val free = runCatching { Files.getFileStore(folder).usableSpace }.getOrNull()
+            val free = freeIn(folder)
             val wasFull = disk.full
             if (disk.check(free)) Ui.notice(Ui.text("skysmapexposer.serverdata.disk_low", SharedTerrain.size(free ?: 0L), Land.ticked().joinToString()))
             if (disk.full != wasFull) Log.info(if (disk.full) "Too little disk space: no more land is asked for" else "There is disk space again: land is asked for again")
+        }
+    }
+
+    private fun freeIn(folder: Path): Long? = runCatching { Files.getFileStore(folder).usableSpace }.getOrNull()
+
+    /** Asks once how much room is left, for [diskStatus]. Another thread does it. */
+    fun askDisk() {
+        val folder = Minecraft.getInstance().gameDirectory.toPath()
+        Land.WORKERS.execute { disk.note(freeIn(folder)) }
+    }
+
+    /** One line for the settings about the room on the disk, from what was found when it was last asked. */
+    fun diskStatus(): String {
+        val free = disk.free ?: return Ui.text("skysmapexposer.settings.disk_not_known")
+        val size = SharedTerrain.size(free)
+        val mods = Land.ticked()
+        return when {
+            disk.full -> Ui.text("skysmapexposer.settings.disk_free", size) + "\n" + Ui.text("skysmapexposer.serverdata.disk_full")
+            disk.low && mods.isNotEmpty() -> Ui.text("skysmapexposer.serverdata.disk_low", size, mods.joinToString())
+            disk.low -> Ui.text("skysmapexposer.settings.disk_getting_full", size)
+            else -> Ui.text("skysmapexposer.settings.disk_free", size)
         }
     }
 
@@ -428,6 +450,18 @@ object ServerData {
 
     /** Why the server's land is not in use, as a text key, or null if it is. */
     internal fun whyNot(): String? = problem(land) ?: if (quiet.isQuiet(System.currentTimeMillis())) "skysmapexposer.serverdata.quiet" else null
+
+    /** Why the server's land is not on your map while it is in use otherwise, as a text key, or null if it is, or it is not known yet. */
+    internal fun whyNotOnMap(): String? = when {
+        !MapMods.any || !heardServer || whyNot() != null -> null
+        noMaps -> "skysmapexposer.source.server_says_no"
+        !Config.serverDataOnMaps(address) -> "skysmapexposer.source.you_said_no"
+        !forMap -> "skysmapexposer.source.map_cannot"
+        else -> null
+    }
+
+    /** Whether the server whose records are in [folder] said last time that its land stays off maps. Reads the disk. */
+    internal fun saidNoMaps(folder: Path): Boolean = Files.exists(folder.resolve(NO_MAPS_FILE))
 
     /** One line for the settings. Everything in it is counted as it happens, so this only reads a few numbers. */
     fun status(): String {

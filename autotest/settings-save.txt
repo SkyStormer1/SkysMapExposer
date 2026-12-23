@@ -33,7 +33,9 @@ wait 1
 settingslog
 settings
 wait 1
-moveto 1017 331
+press Map
+wait 1
+moveto 1017 379
 button left down
 button left up
 wait 1

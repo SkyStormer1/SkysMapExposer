@@ -10,7 +10,7 @@ guiscale 3
 wait 1
 settings
 wait 1
-press Players & pings
+press Players
 mouse 210 650
 wait 1
 screenshot

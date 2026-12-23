@@ -7,12 +7,27 @@ class DiskSpace {
     var full = false
         private set
 
+    /** How many bytes were free when last asked, or null if that is not known. */
+    @Volatile
+    var free: Long? = null
+        private set
+
     private var warned = false
+
+    /** Whether the disk is getting full, though there may still be room to save land. */
+    val low: Boolean get() = free?.let { it < WARN_BELOW } == true
+
+    /** Takes in how many bytes are [free], without a warning. */
+    fun note(free: Long?) {
+        if (free == null) return
+        this.free = free
+        full = free < STOP_BELOW || (full && free < GO_ON_ABOVE)
+    }
 
     /** Takes in how many bytes are [free], null if that can't be told. True if the player should be warned now, which is once a game. */
     fun check(free: Long?): Boolean {
+        note(free)
         if (free == null) return false
-        full = free < STOP_BELOW || (full && free < GO_ON_ABOVE)
         if (warned || free >= WARN_BELOW) return false
         warned = true
         return true

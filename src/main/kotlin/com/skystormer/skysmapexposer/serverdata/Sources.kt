@@ -19,10 +19,16 @@ object Sources {
         BOTH("skysmapexposer.source.both"),
     }
 
-    /** [whyNotServer] is the text for why the server's land is not in use, or null if it is. */
-    class Now(val terrain: From, val map: From, val biomes: From, val players: From, val whyNotServer: String?)
+    /**
+     * [whyNotServer] is the text for why the server's land is not in use, or null if it is. [whyNotMap] is the same for
+     * your map alone, where the server's land is in use otherwise. [onServer] is false when you are in no world at all.
+     */
+    class Now(
+        val terrain: From, val map: From, val biomes: From, val players: From,
+        val whyNotServer: String?, val whyNotMap: String? = null, val onServer: Boolean = true,
+    )
 
-    private val NOTHING = Now(From.NONE, From.NONE, From.NONE, From.NONE, null)
+    private val NOTHING = Now(From.NONE, From.NONE, From.NONE, From.NONE, null, onServer = false)
 
     @Volatile
     var now: Now = NOTHING
@@ -40,6 +46,7 @@ object Sources {
             biomes = from(onMap, blueMap && MapMods.any && Config.guessBiomes),
             players = if (Config.showPlayers) from(FarPlayers.fromServer, session?.server?.markersFor(dimension) != null) else From.NONE,
             whyNotServer = ServerData.whyNot(),
+            whyNotMap = if (onMap) null else ServerData.whyNotOnMap(),
         )
     }
 
