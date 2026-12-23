@@ -376,11 +376,14 @@ open class RegionJob<T>(
      */
     fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path): String? {
         val limit = BackupLimit.bytes ?: return null
+        val room = (Backups.backupRoot() ?: return null).let { BackupLimit.room(it, limit) } ?: return null
         if (kind.undo != null) return null
         val between = if (extension == ".zip") "_" else ","
         val size = Backups.estimate(folder, regions.map { (x, z) -> "$x$between$z$extension" }, records, dimensionId, sure)
-        if (!BackupLimit.isOver(size, limit)) return null
-        return ask(Component.literal(Ui.text("skysmapexposer.backup.copies_ask", title, SharedTerrain.size(size), SharedTerrain.size(limit)))).also {
+        if (size <= room) return null
+        val why = if (size > limit) Ui.text("skysmapexposer.backup.copies_ask", title, SharedTerrain.size(size), SharedTerrain.size(limit))
+        else Ui.text("skysmapexposer.backup.copies_ask_held", title, SharedTerrain.size(size), SharedTerrain.size(limit), SharedTerrain.size(room))
+        return ask(Component.literal(why)).also {
             if (it == null) Backups.partOnly = true
         }
     }

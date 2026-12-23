@@ -47,6 +47,22 @@ object BackupLimit {
     }
 
     /**
+     * The bytes of the batches in [root] that are in use, and so can't make room for others: above all what live sync copied
+     * since you joined. Without those in [except]. Not on the client thread.
+     */
+    fun heldBytes(root: Path, except: Collection<Path> = emptyList()): Long {
+        val here = plain(root)
+        val left = except.mapTo(HashSet(), ::plain)
+        val inUse = synchronized(this) { held.keys.filterTo(HashSet()) { it.parent == here } }
+        PutBackWatch.batchIn(root)?.let { inUse.add(here.resolve(it)) }
+        return inUse.filter { it !in left }.sumOf(::sizeOf)
+    }
+
+    /** How many bytes of new copies fit in [root] without one of them having to go right away, or null if there is no limit. As [heldBytes]. */
+    fun room(root: Path, limit: Long? = bytes, except: Collection<Path> = emptyList()): Long? =
+        limit?.let { (it - heldBytes(root, except)).coerceAtLeast(0L) }
+
+    /**
      * Takes [batch] out of the folder by renaming it, unless it is in use, so nobody ever sees half of one. Where it is
      * now, to be deleted.
      */
@@ -80,7 +96,7 @@ object BackupLimit {
     }
 
     /**
-     * What has to go of [batches], [total] bytes with everything else in the folder, to come under [limit]. Those [inUse]
+     * What has to go of [batches], [total] bytes together, to come under [limit]. Those [inUse]
      * stay. Until you [agreed], old ones stay as well and don't count, so the new ones keep to the limit by themselves.
      */
     internal fun plan(batches: List<Batch>, total: Long, limit: Long?, inUse: Set<String>, agreed: Boolean): Plan {
@@ -116,7 +132,8 @@ object BackupLimit {
             Files.newDirectoryStream(root, "$DELETING*").use { left -> left.forEach { SafeFiles.deleteTree(it, skipFailures = true) } }
         }
         val batches = batches(root)
-        val total = sizeOf(root)
+        // Only this mod's own. Something else you keep in the folder must not push them out.
+        val total = batches.sumOf { it.size }
         val inUse = synchronized(this) { batches.filterTo(ArrayList()) { plain(root.resolve(it.name)) in held }.mapTo(HashSet()) { it.name } }
         PutBackWatch.batchIn(root)?.let(inUse::add)
         val plan = plan(batches, total, limit, inUse, Files.exists(root.resolve(AGREED)))

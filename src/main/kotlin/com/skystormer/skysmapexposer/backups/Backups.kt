@@ -204,6 +204,7 @@ object Backups {
         origins.clear()
         partOnly = false
         copied.set(0)
+        heldAt = 0L
     }
 
     /** The folders of this batch, kept from the limit until the job is over ([finished]). */
@@ -224,10 +225,26 @@ object Backups {
 
     /** Whether there is no room for a copy of [size] bytes, and you said to go on without. If there is, it is counted. */
     fun withoutRoom(size: Long): Boolean {
-        if (partOnly && BackupLimit.isOver(copied.get() + size)) return true
+        if (partOnly && BackupLimit.isOver(copied.get() + size, BackupLimit.bytes?.let { it - heldByOthers() })) return true
         copied.addAndGet(size)
         return false
     }
+
+    /** What other copies in use take. Looked at now and then, as live sync may go on copying. */
+    private fun heldByOthers(): Long {
+        val now = System.currentTimeMillis()
+        if (now - heldAt >= HELD_EVERY_MS) {
+            held = inUseRoot?.let { root -> BackupLimit.heldBytes(root, synchronized(inUse) { ArrayList(inUse) }) } ?: 0L
+            heldAt = now
+        }
+        return held
+    }
+
+    /** The folder this job's batches are in, once there is one. */
+    private val inUseRoot: Path? get() = synchronized(inUse) { inUse.firstOrNull()?.parent }
+    @Volatile private var held = 0L
+    @Volatile private var heldAt = 0L
+    private const val HELD_EVERY_MS = 5_000L
 
     /** The name of this batch's copies for [label], to put them back with; null if none were made. */
     fun batchName(label: String): String? = launch?.let { "$it-${SafeFiles.name(label)}" }
@@ -272,7 +289,7 @@ object Backups {
         BackupLimit.hold(into)
         background("SkysMapExposer map copy") {
             val said = try {
-                val noRoom = roomFor(into, origin.folder, regions) ?: overLimit(sizeOf(origin.folder, regions))
+                val noRoom = roomFor(into, origin.folder, regions) ?: overLimit(sizeOf(origin.folder, regions), into.parent)
                 if (noRoom != null) {
                     noRoom
                 } else {
@@ -317,9 +334,11 @@ object Backups {
         regions.sumOf { region -> folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
 
     /** Why a copy of [size] bytes is not worth making: it is more than the limit, and would be deleted at once. Null if it is. */
-    private fun overLimit(size: Long): String? {
-        val limit = BackupLimit.bytes ?: return null
-        return if (size > limit) Ui.text("skysmapexposer.backup.over_limit", SharedTerrain.size(size), SharedTerrain.size(limit)) else null
+    internal fun overLimit(size: Long, root: Path, limit: Long? = BackupLimit.bytes): String? {
+        val room = BackupLimit.room(root, limit) ?: return null
+        if (size <= room) return null
+        return if (size <= checkNotNull(limit)) Ui.text("skysmapexposer.backup.over_limit_held", SharedTerrain.size(size), SharedTerrain.size(limit), SharedTerrain.size(room))
+        else Ui.text("skysmapexposer.backup.over_limit", SharedTerrain.size(size), SharedTerrain.size(limit))
     }
 
     /**

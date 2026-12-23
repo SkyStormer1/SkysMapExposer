@@ -32,12 +32,14 @@ class UndoPlan(
     val noRoom: Int,
     /** The bytes the copy of what is there now takes. */
     val copySize: Long,
+    /** The bytes there are for it, or null if there is no limit. */
+    val room: Long? = null,
 ) {
     /** Whether it would change anything. */
     val any: Boolean get() = files.isNotEmpty() || clear.isNotEmpty()
 
     /** In plain words what goes back and what does not. Each part ends in a space. */
-    fun describe(redo: Boolean, limit: Long? = BackupLimit.bytes): String = buildString {
+    fun describe(redo: Boolean, limit: Long? = room): String = buildString {
         if (back > 0) append(Ui.plural("skysmapexposer.backup.part_back", back))
         if (cleared > 0) append(Ui.plural("skysmapexposer.backup.part_cleared", cleared))
         if (lost > 0) append(Ui.plural(if (redo) "skysmapexposer.backup.part_not_redone" else "skysmapexposer.backup.part_lost", lost))
@@ -110,7 +112,7 @@ class UndoPlan(
                 }
             }
             val size = files.sumOf { entry -> preview.target.folder.resolve(entry.removeSuffix(ABSENT)).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
-            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size)
+            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)))
         }
     }
 }

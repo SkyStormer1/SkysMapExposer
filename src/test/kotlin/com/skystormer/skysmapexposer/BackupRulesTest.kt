@@ -157,6 +157,57 @@ class BackupRulesTest {
     }
 
     @Test
+    fun `copies in use leave less room for others`() {
+        val live = batch("2026-01-01_10-00-00-live-sync-x", 600)
+        batch("2026-01-02_10-00-00-Overworld", 500)
+        val used = BackupLimit.sizeOf(live)
+        assertEquals(1000L, BackupLimit.room(root, 1000))
+        BackupLimit.hold(live)
+        try {
+            assertEquals(1000L - used, BackupLimit.room(root, 1000))
+            assertEquals(1000L, BackupLimit.room(root, 1000, except = listOf(live)))
+            assertEquals(0L, BackupLimit.room(root, 100))
+            assertNull(BackupLimit.room(root, null))
+            assertNull(Backups.overLimit(100, root, 1000))
+            assertTrue("is left" in Backups.overLimit(600, root, 1000)!!)
+            assertTrue("more than your limit" in Backups.overLimit(1100, root, 1000)!!)
+        } finally {
+            BackupLimit.letGo(live)
+        }
+    }
+
+    @Test
+    fun `other files in the folder do not push your copies out`() {
+        batch("2026-01-01_10-00-00-Overworld", 500)
+        val mine = Files.createDirectories(root.resolve("my own copy"))
+        Files.write(mine.resolve("0_0.zip"), ByteArray(90_000))
+        val done = BackupLimit.tidy(root, 5000)
+        assertEquals(emptyList<String>(), done.deleted)
+        assertTrue(done.size < 5000)
+    }
+
+    @Test
+    fun `an undo says so if its copy does not fit beside those in use`() {
+        val was = Config.backupLimitMb
+        val live = batch("2026-01-01_10-00-00-live-sync-x", 70 shl 20)
+        val undo = undoBatch(100 * MINUTE)
+        Files.write(undo.resolve("0_0.zip"), ByteArray(3))
+        Files.write(map.resolve("0_0.zip"), ByteArray(40 shl 20))
+        BackupLimit.hold(live)
+        BackupLimit.hold(undo)
+        try {
+            Config.backupLimitMb = 100
+            assertTrue("you can't take this back" in UndoPlan.of(preview(undo), records, sure = true, redo = false).describe(redo = false))
+            BackupLimit.letGo(live)
+            assertFalse("you can't take this back" in UndoPlan.of(preview(undo), records, sure = true, redo = false).describe(redo = false))
+        } finally {
+            Config.backupLimitMb = was
+            BackupLimit.letGo(live)
+            BackupLimit.letGo(undo)
+        }
+    }
+
+    @Test
     fun `copies without this versions mark are old, and a yes is remembered`() {
         val old = batch("2026-01-01_10-00-00-Overworld", 5000)
         Files.writeString(old.resolve(Backups.INFO), """{"dimension":"$world","layer":0,"folder":"x","server":"here","created":1}""")
