@@ -40,6 +40,7 @@ One section per version, newest first, written from the commits when the version
 - Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
 - Leaving while Voxy is still taking in far terrain no longer leaves holes there for good: what it had not taken in is given again next time.
 - Where you were is remembered on every server now, also those without a BlueMap, so setting one up later knows which land you explored.
+- If the game crashes during a download, clear, friend's map or restore, undo takes back that one, not the change before it.
 - On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
 - A file of this mod's that can't be read (your visits, a friend's biomes) is copied aside, never saved over as if it were empty, and chunks in JourneyMap's cache that can't be read are left alone.

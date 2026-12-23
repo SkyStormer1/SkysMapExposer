@@ -428,12 +428,23 @@ open class RegionJob<T>(
     private fun announce(line: String) {
         if (declined) return
         val batch = undoable(Backups.backupRoot(), Backups.batchName(label))
-        batch?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it) }
+        batch?.let(::copied)
         Ui.tell(chatLine(line, batch?.let { BackupCommands.undoButton() }))
     }
 
     /** Where its copies go: asked for now, as the server is gone once you leave it. */
     private val backupRoot = Backups.backupRoot()
+
+    /** Whether it is in the undo history already ([copied]). */
+    private val noted = java.util.concurrent.atomic.AtomicBoolean()
+
+    /**
+     * A copy went into its batch [batch], so its region is about to be changed: from the first one on it is the newest
+     * change to undo. Not only once it has ended, or after a crash `undo` would take back the change before it. Any thread.
+     */
+    fun copied(batch: String) {
+        if (noted.compareAndSet(false, true)) BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), batch, root = backupRoot)
+    }
 
     /**
      * You left with it under way: what to do once nothing more is written of it, so `undo` finds what
@@ -443,7 +454,7 @@ open class RegionJob<T>(
     fun whenLeft(): () -> Unit {
         if (endedAt != 0L) return {}
         val name = Backups.batchName(label)
-        return { undoable(backupRoot, name)?.let { BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), it, root = backupRoot) } }
+        return { undoable(backupRoot, name)?.let(::copied) }
     }
 
     /** What the map's status line says of it: its question, what it waits for, how far it has got; its end line for a while after. */

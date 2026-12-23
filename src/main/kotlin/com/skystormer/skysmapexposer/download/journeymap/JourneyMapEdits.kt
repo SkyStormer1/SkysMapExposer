@@ -852,7 +852,7 @@ internal object JourneyMapEdits {
                 } else {
                     val was = pixels.copyOf()
                     val changed = edit.apply(pixels, file)
-                    val notCopied = if (changed.any) backedUp { Backups.copyAsideOnce(file.parent, job.backups, file.fileName.toString()) } else null
+                    val notCopied = if (changed.any) backedUp(job) { Backups.copyAsideOnce(file.parent, job.backups, file.fileName.toString()) } else null
                     if (notCopied != null) {
                         Written(edit, null, failed = notCopied)
                     } else {
@@ -875,8 +875,9 @@ internal object JourneyMapEdits {
     }
 
     /** On the writer thread: [copy] made; null once it is, else why the region is skipped, as on Xaero's map. */
-    private fun backedUp(copy: () -> Unit): String? = try {
+    private fun backedUp(job: Job, copy: () -> Unit): String? = try {
         copy()
+        job.copied(job.backups.fileName.toString())
         null
     } catch (e: Exception) {
         Log.warn("Could not back up a region of JourneyMap's map: {}", e.toString())
@@ -928,7 +929,7 @@ internal object JourneyMapEdits {
             val result = try {
                 val pixels = before.copyOf()
                 val changed = edit.apply(pixels, file)
-                val notCopied = if (changed.any) backedUp { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } else null
+                val notCopied = if (changed.any) backedUp(job) { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } else null
                 if (notCopied != null) {
                     Written(edit, null, failed = notCopied)
                 } else {

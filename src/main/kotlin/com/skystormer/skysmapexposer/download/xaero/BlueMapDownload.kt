@@ -389,7 +389,7 @@ object BlueMapDownload {
     private fun backUp(job: Job, active: Active): Boolean {
         if (active.backedUp) return true
         val pending = active.pending
-        return when (val kept = MapBackup.keep(job.origin, job.label, pending.regionX, pending.regionZ)) {
+        return when (val kept = MapBackup.keep(job.origin, job.label, pending.regionX, pending.regionZ, copied = job::copied)) {
             MapBackup.Kept.Yes -> true.also { active.backedUp = true }
             MapBackup.Kept.Wait -> false
             is MapBackup.Kept.No -> false.also {

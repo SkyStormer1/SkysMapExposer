@@ -258,6 +258,25 @@ class RestoreTest {
     }
 
     @Test
+    fun `a restore is noted for undo from its first region on, not only at its end`(@TempDir root: Path) {
+        val world = World(root)
+        batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, Int.MAX_VALUE, world.overworld, server), "0_0.zip" to "old", "1_0.zip" to "old")
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val noted = ArrayList<String>()
+        preview.started = { noted += it }
+        var put = 0
+        val restored = Backups.putBack(world.backups, preview, server) { batch, target, entry ->
+            assertEquals(if (put++ == 0) 0 else 1, noted.size)
+            Backups.putBackFile(batch, target, entry)
+        }
+        assertEquals(listOf(restored.before), noted)
+        // One that changed nothing is no change to undo.
+        noted.clear()
+        assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server) { _, _, _ -> throw java.io.IOException("in use") } }
+        assertTrue(noted.isEmpty())
+    }
+
+    @Test
     fun `a restore that fails part way says how far it got, and its copy of before can undo that`(@TempDir root: Path) {
         val world = World(root)
         file(world.overworld, "0_0.zip", "a now")

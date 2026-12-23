@@ -140,12 +140,13 @@ object BackupCommands {
             )
             return 1
         }
+        // In the history from its first region on: after a crash, undo would else take back the change before it.
+        preview.started = { before -> changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), before, root = root) }
         val refused = adapter.restore(preview) { restored, note ->
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
             }
-            changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), restored.before)
             if (restored.failed != null) return@restore stoppedPartWay(context, restored, note)
             context.source.sendFeedback(
                 Component.literal(Ui.plural("skysmapexposer.backup.put_back_regions", restored.regions.size, where, name))

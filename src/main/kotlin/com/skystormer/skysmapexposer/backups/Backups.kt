@@ -379,6 +379,9 @@ object Backups {
         /** Region files, and [ABSENT] notes of regions that had no file. */
         val regions: List<String>,
     ) {
+        /** Told the name of the copy of before once the first region is back, so a crash after it finds this change to undo. Any thread. */
+        @Volatile var started: ((String) -> Unit)? = null
+
         val created: String get() = origin?.created?.let { SHOWN.format(LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault())) }
             ?: name.take(16).replace('_', ' ').let { if (it.length == 16) it.substring(0, 13) + ":" + it.substring(14) else name }
     }
@@ -528,6 +531,7 @@ object Backups {
                 return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size)
             }
             regionOf(entry.removeSuffix(ABSENT))?.let(restored::add)
+            if (restored.size == 1) preview.started?.invoke(before)
         }
         return Restored(restored, before)
     }
