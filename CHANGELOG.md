@@ -41,6 +41,8 @@ One section per version, newest first, written from the commits when the version
 - Leaving while Voxy is still taking in far terrain no longer leaves holes there for good: what it had not taken in is given again next time.
 - Where you were is remembered on every server now, also those without a BlueMap, so setting one up later knows which land you explored.
 - When Xaero can't save a region (a full drive, a file in use), a download or clear no longer says it is done: it names that region as not saved, and live sync tries it again. A copy is never taken of a file that is missing your newest exploring.
+- Leaving the server right after an undo on Xaero's map no longer brings part of the undone download back. If you close the game that quickly, it is put right when you join again. Anything you explored after the undo is left alone.
+- Undoing a big change on Xaero's map is much faster: about two minutes less for 2,000 regions.
 - If the game crashes during a download, clear, friend's map or restore, undo takes back that one, not the change before it.
 - On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.

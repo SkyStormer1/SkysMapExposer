@@ -238,7 +238,10 @@ object XaeroAdapter : MapAdapter {
     private const val GUI_MAP = "xaero.map.gui.GuiMap"
 
     // Xaero's config is up by now; this is a one-off nudge to one of its own options.
-    override fun join() = WaypointScope.matchToMapDimension()
+    override fun join() {
+        WaypointScope.matchToMapDimension()
+        MapBackup.join()
+    }
 
     override fun leave() {
         BlueMapDownload.forget()
