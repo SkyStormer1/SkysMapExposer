@@ -2,8 +2,25 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## Unreleased
+## 1.12.4
 
+Fixes only: nothing new, and no settings changed.
+
+- Undo and backups on Xaero's map always have your newest exploring in them. Up to the last minute of it could be missing, and undoing a download over land you had only just explored could take that land away.
+- Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
+- Undo finds a download you left the server during.
+- `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
+- Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
+- On networks with several worlds behind one address, putting a copy back on Xaero's map no longer mixes one world's map into another's.
+- A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
+- JourneyMap: leaving no longer deletes the waypoints you saved from markers, or that were shared with you.
+- JourneyMap on 26.3 and 26.4: blocks read from its cache are no longer taken for air, which left saved terrain files empty.
+- A file of this mod's that can't be read (your visits, a friend's biomes) is copied aside, never saved over as if it were empty, and chunks in JourneyMap's cache that can't be read are left alone.
+- Saving this server's settings or `/mapexposer reload` while a fill or a download runs no longer loses the record of whose ground is whose. The last few minutes of it are also saved if the game closes or drops a connection in an unusual way.
+- **Save terrain file** on Xaero's map always saves the dimension you asked about. After the question for a big area it could save the one you were standing in.
+- A map file, ping or shared waypoint that names a dimension in a way that leads to another folder is turned away.
+- Filling **Bobby** no longer writes over land you explored in another Minecraft version. Bobby does not load such chunks until you upgrade them, and the fill took that for nothing saved there. Filling **Distant Horizons** leaves places alone that Distant Horizons fails to read. Neither writes over land you walk through while the fill runs.
+- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30.
 - When Minecraft runs low on memory during a far terrain fill, chat says so once, when the fill ends, instead of again and again while it runs. Live sync says it at most once each time you play. The bar at the top still shows when they are paused.
 
 ## 1.12.3
