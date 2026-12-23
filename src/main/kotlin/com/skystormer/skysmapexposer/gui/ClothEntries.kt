@@ -137,12 +137,38 @@ object SettingsColumn {
     fun fit(name: Int, entryWidth: Int, least: Int): Int = (entryWidth - name - PAD).coerceIn(minOf(least, FULL), FULL)
 }
 
+/** Caches a status string for [ttlNs] so repeated layout/render queries in the same frame do not re-evaluate [read]. */
+internal class CachedText(
+    private val read: () -> String,
+    private val ttlNs: Long = REFRESH_NS,
+    private val clock: () -> Long = System::nanoTime,
+) {
+    private var value: String? = null
+    private var updatedAtNs = 0L
+
+    fun get(): String {
+        val nowNs = clock()
+        val cached = value
+        if (cached != null && nowNs - updatedAtNs < ttlNs) return cached
+        return read().also {
+            value = it
+            updatedAtNs = nowNs
+        }
+    }
+
+    companion object {
+        const val REFRESH_NS = 50_000_000L
+    }
+}
+
 /**
  * A few lines of how something is going (preparing the map, the tile cache, what Find maps found),
- * read every frame, so they change while the screen is open; or a note that never changes.
+ * refreshed periodically so they change while the screen is open without re-running on every layout
+ * or height query; or a note that never changes.
  */
 class StatusEntry(private val text: () -> String, private val colour: Int = STATUS) : TooltipListEntry<Any>(Component.empty(), null) {
 
+    private val cached = CachedText(text)
     private var shown: String? = null
     private var shownWidth = -1
     private var lines: List<FormattedCharSequence> = emptyList()
@@ -170,7 +196,7 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
         super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta)
     //?}
         val font = Minecraft.getInstance().font
-        val now = text()
+        val now = cached.get()
         if (now != shown || entryWidth != shownWidth) {
             shown = now
             shownWidth = entryWidth
@@ -181,7 +207,7 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
 
     /** No room while it says nothing; a line as soon as it says something, until it is drawn and its lines counted. */
     override fun getItemHeight(): Int {
-        val now = text()
+        val now = cached.get()
         return if (now.isEmpty()) 0 else PAD * 2 + (if (now == shown) maxOf(1, lines.size) else 1) * LINE
     }
 

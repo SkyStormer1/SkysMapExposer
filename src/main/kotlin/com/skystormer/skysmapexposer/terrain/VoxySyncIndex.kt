@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 
@@ -27,7 +28,8 @@ class VoxySyncIndex(
 ) {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
-    private val hires3dCounts = HashMap<String, Int>()
+    private val syncedCounts = ConcurrentHashMap<String, Int>()
+    private val hires3dCounts = ConcurrentHashMap<String, Int>()
     private val changed = HashSet<String>()
 
     @Synchronized
@@ -42,8 +44,11 @@ class VoxySyncIndex(
     fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
         val map = entriesIn(dimension)
         val prev = map.put(chunkKey(chunkX, chunkZ), EXTERNAL)
-        if (prev > 0) changed.add(dimension)
-        if (isHires3d(prev)) hires3dCounts[dimension] = (hires3dCounts[dimension] ?: 1) - 1
+        if (prev > 0) {
+            changed.add(dimension)
+            syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
+        }
+        if (isHires3d(prev)) hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
     }
 
     @Synchronized
@@ -53,6 +58,9 @@ class VoxySyncIndex(
         val prev = map.put(chunkKey(chunkX, chunkZ), packed)
         if (prev != packed) {
             changed.add(dimension)
+            if (prev <= 0) {
+                syncedCounts[dimension] = (syncedCounts[dimension] ?: 0) + 1
+            }
             val prev3d = isHires3d(prev)
             if (prev3d != hires3d) {
                 val delta = if (hires3d) 1 else -1
@@ -66,6 +74,7 @@ class VoxySyncIndex(
         val removed = entriesIn(dimension).remove(chunkKey(chunkX, chunkZ))
         if (removed > 0) {
             changed.add(dimension)
+            syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
             if (isHires3d(removed)) {
                 hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
             }
@@ -97,19 +106,16 @@ class VoxySyncIndex(
         }
     }
 
-    @Synchronized
-    fun count(dimension: String): Int {
-        var total = 0
-        val iter = entriesIn(dimension).long2IntEntrySet().fastIterator()
-        while (iter.hasNext()) if (iter.next().intValue > 0) total++
-        return total
+    /** O(1) count of synced chunks in [dimension] (maintained incrementally; lock-free once loaded). */
+    fun count(dimension: String): Int = syncedCounts[dimension] ?: synchronized(this) {
+        entriesIn(dimension)
+        syncedCounts[dimension] ?: 0
     }
 
-    /** O(1) count of 3D PRBM-synced chunks in [dimension] (maintained incrementally). */
-    @Synchronized
-    fun countHires3d(dimension: String): Int {
+    /** O(1) count of 3D PRBM-synced chunks in [dimension] (maintained incrementally; lock-free once loaded). */
+    fun countHires3d(dimension: String): Int = hires3dCounts[dimension] ?: synchronized(this) {
         entriesIn(dimension)
-        return hires3dCounts[dimension] ?: 0
+        hires3dCounts[dimension] ?: 0
     }
 
     @Synchronized
@@ -129,9 +135,15 @@ class VoxySyncIndex(
     private fun entriesIn(dimension: String): Long2IntOpenHashMap =
         byDimension.getOrPut(dimension) {
             read(fileFor(dimension)).also { map ->
+                var synced = 0
                 var hires = 0
                 val iter = map.long2IntEntrySet().fastIterator()
-                while (iter.hasNext()) if (isHires3d(iter.next().intValue)) hires++
+                while (iter.hasNext()) {
+                    val value = iter.next().intValue
+                    if (value > 0) synced++
+                    if (isHires3d(value)) hires++
+                }
+                syncedCounts[dimension] = synced
                 hires3dCounts[dimension] = hires
             }
         }
@@ -167,6 +179,7 @@ class VoxySyncIndex(
         private class Pending(val firstSeenAt: Long, var lastSeenAt: Long)
 
         private val entries = LinkedHashMap<Pair<Int, Int>, Pending>()
+        @Volatile private var count = 0
 
         @Synchronized
         fun mark(tileX: Int, tileZ: Int, nowMs: Long) {
@@ -174,6 +187,7 @@ class VoxySyncIndex(
             val existing = entries[key]
             if (existing == null) entries[key] = Pending(nowMs, nowMs)
             else existing.lastSeenAt = nowMs
+            count = entries.size
         }
 
         @Synchronized
@@ -183,17 +197,20 @@ class VoxySyncIndex(
                 val (key, pending) = iter.next()
                 if (nowMs - pending.lastSeenAt >= debounceMs || nowMs - pending.firstSeenAt >= maxWaitMs) {
                     iter.remove()
+                    count = entries.size
                     return key
                 }
             }
             return null
         }
 
-        @Synchronized
-        fun size(): Int = entries.size
+        fun size(): Int = count
 
         @Synchronized
-        fun clear() = entries.clear()
+        fun clear() {
+            entries.clear()
+            count = 0
+        }
     }
 
     companion object {
