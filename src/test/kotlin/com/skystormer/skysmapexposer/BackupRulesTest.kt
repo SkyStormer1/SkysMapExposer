@@ -479,6 +479,8 @@ class BackupRulesTest {
         assertEquals(listOf(".zip", "download from BlueMap at 10:00", false), listOf(left.map, left.what, left.redo))
         UnfinishedUndo.forget(root)
         assertNull(UnfinishedUndo.read(root))
+        UnfinishedUndo(".png", "a copy", redo = false, restore = true).write(root)
+        assertTrue(UnfinishedUndo.read(root)!!.restore)
         Files.writeString(root.resolve("undo-begun.json"), "??")
         assertNull(UnfinishedUndo.read(root))
     }

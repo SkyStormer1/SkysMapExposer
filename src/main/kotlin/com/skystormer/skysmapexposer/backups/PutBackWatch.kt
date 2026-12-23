@@ -10,7 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Looks after regions just put back in a world you have left: the map saves what it still held of
+ * Looks after regions just put back in a world you have left, the same for both maps: the map saves what it still held of
  * them as you go, over the files put back. Each that was saved over is put back once more
  * ([pass]), until all have been right for a while. Noted in the backups folder ([write]), so that if
  * the game closes first, it is finished when you join again ([read]).
@@ -25,6 +25,8 @@ internal class PutBackWatch(
     entries: Collection<String>,
     val since: Long,
     @Volatile private var until: Long,
+    /** The copy of what was there before, if the map needs it to tell your land from what was put back (JourneyMap). */
+    val before: Path? = null,
 ) {
     private val entries = ArrayList(entries)
 
@@ -53,6 +55,9 @@ internal class PutBackWatch(
         looked = false
     }
 
+    /** The same, not begun yet, with the map's last save from [now] on. */
+    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before)
+
     /** Stops it after the region it is at; [over] is set then. */
     fun stop() {
         stopped = true
@@ -62,14 +67,14 @@ internal class PutBackWatch(
     @Synchronized
     fun toReread(): List<String> = again.toList()
 
-    /** Puts back each region saved over since, by [putBack]; whether all are right. Not on the client thread. */
+    /** Puts back each region saved over since, by [putBack]; whether all are right, as [isRight] tells. Not on the client thread. */
     @Synchronized
-    fun pass(putBack: (String) -> Unit): Boolean {
+    fun pass(isRight: (String) -> Boolean = { Backups.isPutBack(batch, target.folder, it) }, putBack: (String) -> Unit): Boolean {
         var right = true
         entries.removeAll { entry ->
             if (stopped) return@removeAll false
             try {
-                if (Backups.isPutBack(batch, target.folder, entry)) return@removeAll false
+                if (isRight(entry)) return@removeAll false
                 if (!savedAsYouLeft(entry)) {
                     Log.info("{} was changed after it was put back, so it is left as it is", entry)
                     again.remove(entry)
@@ -95,13 +100,13 @@ internal class PutBackWatch(
         return date in since..until
     }
 
-    /** Runs it on a thread of its own, putting back by [putBack]. */
-    fun start(putBack: (String) -> Unit) = background("SkysMapExposer undo watch") {
+    /** Runs it on a thread of its own, as [pass]. */
+    fun start(isRight: (String) -> Boolean = { Backups.isPutBack(batch, target.folder, it) }, putBack: (String) -> Unit) = background("SkysMapExposer undo watch") {
         try {
             val giveUpAt = System.currentTimeMillis() + LAST_SAVE_MS
             var rightSince = 0L
             while (!stopped) {
-                val right = pass(putBack)
+                val right = pass(isRight, putBack)
                 val now = System.currentTimeMillis()
                 if (!right) rightSince = 0L else if (rightSince == 0L) rightSince = now
                 if (right && now - rightSince >= SETTLED_MS) break
@@ -112,7 +117,7 @@ internal class PutBackWatch(
                 Thread.sleep(LOOK_EVERY_MS)
             }
         } finally {
-            Log.guarded("Could not take away the note of an undo") { Files.deleteIfExists(root.resolve(NOTE)) }
+            forget(root)
             over = true
         }
     }
@@ -124,6 +129,7 @@ internal class PutBackWatch(
         json.addProperty("layer", target.layer)
         json.addProperty("folder", target.folder.toAbsolutePath().toString())
         json.addProperty("batch", batch.fileName.toString())
+        before?.let { json.addProperty("before", it.fileName.toString()) }
         json.addProperty("since", since)
         json.addProperty("until", until)
         json.add("regions", JsonArray().also { entries.forEach(it::add) })
@@ -138,16 +144,20 @@ internal class PutBackWatch(
         private const val SETTLED_MS = 10_000L
         private const val LOOK_EVERY_MS = 1_000L
 
-        /** The batch an undo that was not finished still puts back from, by name. Null if there is none, or its note can't be read. */
-        fun batchIn(root: Path): String? = try {
+        /** Takes the note in [root] away: all is as it was put back. */
+        fun forget(root: Path) = Log.guarded("Could not take away the note of an undo") { Files.deleteIfExists(root.resolve(NOTE)) }
+
+        /** The batches an undo that was not finished still needs, by name. None if there is none, or its note can't be read. */
+        fun batchesIn(root: Path): List<String> = try {
             val file = root.resolve(NOTE)
-            if (Files.notExists(file)) null else JsonParser.parseString(Files.readString(file)).asJsonObject.get("batch").asString
+            if (Files.notExists(file)) emptyList()
+            else JsonParser.parseString(Files.readString(file)).asJsonObject.let { note -> listOf("batch", "before").mapNotNull { note.get(it)?.asString } }
         } catch (e: Exception) {
-            null
+            emptyList()
         }
 
-        /** The one the game closed on, in [root]; null if there is none, or its note can't be read. */
-        fun read(root: Path): PutBackWatch? = try {
+        /** The one the game closed on, in [root], of the map with region files ending [extension]; null if there is none, or its note can't be read. */
+        fun read(root: Path, extension: String): PutBackWatch? = try {
             val file = root.resolve(NOTE)
             if (Files.notExists(file)) null
             else {
@@ -155,9 +165,11 @@ internal class PutBackWatch(
                 val target = Backups.Target(json.get("dimension").asString, json.get("layer").asInt, Path.of(json.get("folder").asString))
                 val regions = json.getAsJsonArray("regions").map { it.asString }.filter { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) != null }
                 val batch = root.resolve(json.get("batch").asString)
+                val before = json.get("before")?.asString?.let(root::resolve)
                 // A name is one of ours or it is nothing, as for a copy asked for by name.
-                if (batch.normalize().parent != root.normalize()) null
-                else PutBackWatch(root, target, batch, regions, json.get("since").asLong, json.get("until").asLong)
+                if (listOfNotNull(batch, before).any { it.normalize().parent != root.normalize() }) null
+                else if (regions.any { !it.removeSuffix(Backups.ABSENT).endsWith(extension) }) null
+                else PutBackWatch(root, target, batch, regions, json.get("since").asLong, json.get("until").asLong, before)
             }
         } catch (e: Exception) {
             Log.warn("Could not read the note of an undo that was not finished: {}", e.toString())
