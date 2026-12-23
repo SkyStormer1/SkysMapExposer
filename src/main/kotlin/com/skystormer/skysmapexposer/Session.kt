@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
+import com.skystormer.skysmapexposer.bluemap.MissingMaps
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.GapChecks
 import com.skystormer.skysmapexposer.overlay.GapStore
@@ -70,6 +71,9 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
+
+    /** Maps set for this server that its BlueMap does not have. */
+    val missingMaps = MissingMaps(blueMap::lacks, ::work)
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 
     init {

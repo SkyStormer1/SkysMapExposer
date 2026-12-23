@@ -2,6 +2,11 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## Unreleased
+
+- Where a dimension is set to a BlueMap map the server does not have (taken off it, or renamed), friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to. Nothing changes while BlueMap is only down or not answering.
+- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 30 seconds.
+
 ## 1.12.3
 
 - Fixed severe frame drops on the **Experimental** settings tab when Voxy or Worldmap live sync had many synced chunks: `VoxySyncIndex.count` is now maintained incrementally in O(1) without locking on the render thread, `VoxyLiveSync` warms sync indexes off the client thread and avoids eager counts while starting, and settings `StatusEntry` rows cache their text across repeated per-frame layout queries.

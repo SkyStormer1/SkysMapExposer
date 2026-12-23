@@ -205,6 +205,19 @@ class BlueMap(
         }
     }
 
+    /**
+     * Whether this BlueMap answers as one and says it has no [map]: no settings and no players for it, while its own
+     * list of maps, asked for afresh, still loads. A wrong address, a proxy's error page or a
+     * restarting BlueMap fails for both, which is an error, not a map missing. Blocking.
+     */
+    @Throws(IOException::class)
+    fun lacks(map: String): Boolean {
+        if (settingsFile(settingsPath(map)) != null || players(map) != null) return false
+        settingsRead.remove(ROOT_SETTINGS)
+        mapIds()
+        return true
+    }
+
     /** Confirms a discovery candidate by requiring at least one usable BlueMap tile layout. */
     internal fun discoverMaps(): List<Pair<String, String>> {
         val ids = mapIds()

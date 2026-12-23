@@ -83,6 +83,8 @@ object VoxyLiveSync {
         val hiresRetry = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
         val surfaceRetry = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
         @Volatile var stopped = false
+        /** When it stopped on an error ([System.nanoTime]), or null: not started again at once ([RESTART_WAIT_NS]). */
+        @Volatile var failedAt: Long? = null
         @Volatile var thread: Thread? = null
         @Volatile var totalTiles = 0
         @Volatile var doneTiles = 0
@@ -130,7 +132,7 @@ object VoxyLiveSync {
 
         val dimension = level.dimension().identifier().toString()
         val map = session.server.mapFor(dimension)
-        if (map == null || (SeaFloor.hasCeiling(dimension) && session.view(map) != MapLayers.View.ROOF)) {
+        if (map == null || session.missingMaps.missing(map) || (SeaFloor.hasCeiling(dimension) && session.view(map) != MapLayers.View.ROOF)) {
             if (job != null) forget()
             return
         }
@@ -140,7 +142,8 @@ object VoxyLiveSync {
         if (current != null && current.session === session && current.dimension == dimension &&
             current.map == map && current.voxyEnabled == wantVoxy &&
             (!wantVoxy || current.source == source) &&
-            current.worldMapEnabled == wantWorldMap && !current.stopped
+            current.worldMapEnabled == wantWorldMap &&
+            (!current.stopped || current.failedAt?.let { System.nanoTime() - it < RESTART_WAIT_NS } == true)
         ) {
             return
         }
@@ -700,6 +703,7 @@ object VoxyLiveSync {
         } catch (e: Exception) {
             if (!job.stopped) {
                 job.error = e.message ?: e.javaClass.simpleName
+                job.failedAt = System.nanoTime()
                 Log.warn("Live sync stopped: {}", e.toString())
             }
         } catch (e: OutOfMemoryError) {
@@ -1265,6 +1269,8 @@ object VoxyLiveSync {
     private const val SURFACE_HTTP_GAP_MS = 350L
     private const val HIRES_HTTP_GAP_MS = 120L
     private const val SAVE_EVERY_MS = 60_000L
+    /** How long after an error it is started again: not at every tick while BlueMap cannot be read. */
+    private const val RESTART_WAIT_NS = 30_000_000_000L
     private const val REORDER_CHUNKS = 8
     private const val MAX_INGEST_QUEUE = 400
     private const val MAX_HIRES_BYTES = 32 * 1024 * 1024
