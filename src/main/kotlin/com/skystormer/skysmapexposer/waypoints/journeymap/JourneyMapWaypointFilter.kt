@@ -7,7 +7,6 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.pins.MarkerFilter
-import com.skystormer.skysmapexposer.pins.MarkerFilter.Kind
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.common.waypoint.Waypoint
@@ -27,15 +26,11 @@ object JourneyMapWaypointFilter {
         return JourneyMapDimension.inScaleOf(key) { api.getAllWaypoints(key).map { itemOf(api, it, dimension) } }
     }
 
-    private fun itemOf(api: IClientAPI, waypoint: Waypoint, dimension: String) = MarkerFilter.Item(
+    private fun itemOf(api: IClientAPI, waypoint: Waypoint, dimension: String) = MarkerFilter.waypoint(
         waypoint.name, waypoint.groupId?.let { api.getWaypointGroup(it)?.name } ?: Ui.text("skysmapexposer.screen.journeymap"),
         waypoint.x, waypoint.y, waypoint.z,
-        when {
-            (waypoint as? ClientWaypointImpl)?.isDeathPoint == true -> Kind.DEATH
-            JourneyMapWaypoints.isTemporary(waypoint) -> Kind.TEMPORARY
-            else -> Kind.WAYPOINT
-        },
-        MarkerFilter.ofWaypoint(WaypointRules.nearest(waypoint.color)), dimension,
+        death = (waypoint as? ClientWaypointImpl)?.isDeathPoint == true, temporary = JourneyMapWaypoints.isTemporary(waypoint),
+        colour = WaypointRules.nearest(waypoint.color), dimension = dimension,
     )
 
     /**

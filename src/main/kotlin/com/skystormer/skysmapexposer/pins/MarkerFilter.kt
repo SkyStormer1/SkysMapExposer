@@ -91,6 +91,14 @@ object MarkerFilter {
     }
 
     /**
+     * A waypoint of [dimension], the same from every map: [set] is the set or group it is in, [colour]
+     * the number of its colour as waypoints are shared ([ofWaypoint]). One that is where you died is
+     * that before it is [temporary].
+     */
+    fun waypoint(name: String, set: String, x: Int, y: Int?, z: Int, death: Boolean, temporary: Boolean, colour: Int, dimension: String) =
+        Item(name, set, x, y, z, if (death) Kind.DEATH else if (temporary) Kind.TEMPORARY else Kind.WAYPOINT, ofWaypoint(colour), dimension)
+
+    /**
      * What is asked for. An empty choice asks for nothing in particular; several choices in one row
      * (two colours) let in either, and every row in use has to agree.
      *

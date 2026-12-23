@@ -293,7 +293,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = XaeroDimension.goTo(dimension, x, z, from)
 
-    override val goToUnderWay: Boolean get() = XaeroDimension.moving
+    override val goToUnderWay: Boolean get() = XaeroDimension.goingTo
 
     /**
      * By the class's name, not by `MapCamera`: that is only there while this mod's mixin applied, and

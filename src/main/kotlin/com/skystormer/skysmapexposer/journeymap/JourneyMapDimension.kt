@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.HeldMove
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.Ui
 import journeymap.client.ui.UIManager
@@ -141,21 +142,18 @@ object JourneyMapDimension {
     /** Leaving a world: back to your own dimension, next time JourneyMap refreshes the map, and nothing waits any more. */
     fun forget() {
         chosen = null
-        pending = null
-        pendingDimension = null
+        move = null
         backTo = null
         backToShown = false
     }
 
     // ---- Go to ----
 
-    /** A Go to waiting for the full-screen map to open, the dimension it is for, and the ticks it has waited. */
-    private var pending: Pair<Int, Int>? = null
-    private var pendingDimension: String? = null
-    private var waited = 0
+    /** A Go to waiting for the full-screen map to open. */
+    private var move: HeldMove? = null
 
     /** Whether a Go to is still waiting for the map to open ([JourneyMapAdapter.goToUnderWay]). */
-    val goingTo: Boolean get() = pending != null
+    val goingTo: Boolean get() = move != null
 
     /**
      * The screen Go to was pressed on when the map was not open (the player list, with the settings
@@ -183,9 +181,7 @@ object JourneyMapDimension {
             moveTo(map, x, z)
             return true
         }
-        pending = x to z
-        pendingDimension = dimension
-        waited = 0
+        move = HeldMove(dimension, x, z)
         // JourneyMap opens its map only with no other screen up, so whatever Go to was pressed on is
         // closed first, and put back when the map closes.
         val current = Minecraft.getInstance().gui.screen()
@@ -228,12 +224,12 @@ object JourneyMapDimension {
             backTo = null
             Ui.open(screen)
         }
-        if (pending != null && ++waited > MapAdapter.GIVE_UP_TICKS) {
+        if (move?.waitedTooLong() == true) {
             Log.warn("JourneyMap's full-screen map did not open in time, so Go to was given up")
             giveUp()
         }
         if (chosen == null) return
-        if (JourneyMapAdapter.onTheMap(client.gui.screen()) || pending != null) return
+        if (JourneyMapAdapter.onTheMap(client.gui.screen()) || move != null) return
         chosen = null
         // Coming back to your own dimension goes to you, as on Xaero's map.
         backToYou = true
@@ -247,18 +243,16 @@ object JourneyMapDimension {
             restore(map)
             Minecraft.getInstance().player?.let { map.centerOn(it.x, it.z) }
         }
-        pending?.let { (x, z) ->
-            pending = null
-            pendingDimension?.let { showIfOther(map, it) }
-            pendingDimension = null
-            moveTo(map, x, z)
+        move?.let {
+            move = null
+            showIfOther(map, it.dimension)
+            moveTo(map, it.x, it.z)
         }
     }
 
     /** A Go to whose map did not open: let go of, and the screen it was pressed on put back if nothing else is up. */
     private fun giveUp() {
-        pending = null
-        pendingDimension = null
+        move = null
         val screen = backTo
         backTo = null
         backToShown = false

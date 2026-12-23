@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.HeldMove
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapCamera
 import net.minecraft.client.Minecraft
@@ -34,23 +35,10 @@ import xaero.map.WorldMapSession
  */
 object XaeroDimension {
 
-    /**
-     * Where to send the camera once the map is showing [dimension]. [toPlayer] means "back onto
-     * you", which is what returning to your own dimension wants.
-     */
-    private class Move(
-        val dimension: String,
-        val x: Int,
-        val z: Int,
-        val toPlayer: Boolean = false,
-        val fromGoTo: Boolean = false,
-    )
-
-    private var move: Move? = null
-    private var waited = 0
+    private var move: HeldMove? = null
 
     /** Whether a move is still waiting for the map ([XaeroAdapter.goToUnderWay]). */
-    val moving: Boolean get() = move != null
+    val goingTo: Boolean get() = move != null
 
     /** What the map was set to before this mod switched it, and whether it owes a switch back. */
     private var restoreTo: ResourceKey<Level>? = null
@@ -72,8 +60,7 @@ object XaeroDimension {
         if (!switchTo(dimension)) return false
         // The map may not be open yet, and will not be showing the new dimension for a frame or
         // two either way, so the move waits for both.
-        move = Move(dimension, x, z, fromGoTo = true)
-        waited = 0
+        move = HeldMove(dimension, x, z)
         if (screen !is MapCamera) openMap()
         return true
     }
@@ -154,8 +141,7 @@ object XaeroDimension {
         // to your own dimension goes to you; going elsewhere goes to the origin. Both ride the same
         // held move, so that they survive that shift.
         val here = minecraft.level?.let(MapExposerClient::dimensionOf)
-        move = Move(viewed, 0, 0, toPlayer = viewed == here)
-        waited = 0
+        move = HeldMove(viewed, 0, 0, toPlayer = viewed == here, fromGoTo = false)
     }
 
     /**
@@ -203,7 +189,7 @@ object XaeroDimension {
 
     private fun finishMove(minecraft: Minecraft) {
         val wanted = move ?: return
-        if (++waited > MapAdapter.GIVE_UP_TICKS) {
+        if (wanted.waitedTooLong()) {
             move = null
             Log.warn("The world map did not switch to {} in time, so it was not moved", wanted.dimension)
             return

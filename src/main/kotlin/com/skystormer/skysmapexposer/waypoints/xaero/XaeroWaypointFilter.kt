@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer.waypoints.xaero
 
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.pins.MarkerFilter
-import com.skystormer.skysmapexposer.pins.MarkerFilter.Kind
 import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import xaero.common.minimap.waypoints.Waypoint
 import xaero.hud.minimap.BuiltInHudModules
@@ -26,14 +25,10 @@ object XaeroWaypointFilter {
         }
     }
 
-    private fun itemOf(waypoint: Waypoint, set: String, dimension: String) = MarkerFilter.Item(
+    private fun itemOf(waypoint: Waypoint, set: String, dimension: String) = MarkerFilter.waypoint(
         waypoint.localizedName, set, waypoint.x, waypoint.y.takeIf { waypoint.isYIncluded }, waypoint.z,
-        when {
-            waypoint.purpose == WaypointPurpose.DEATH || waypoint.purpose == WaypointPurpose.OLD_DEATH -> Kind.DEATH
-            waypoint.isTemporary -> Kind.TEMPORARY
-            else -> Kind.WAYPOINT
-        },
-        MarkerFilter.ofWaypoint(waypoint.waypointColor.ordinal), dimension,
+        death = waypoint.purpose == WaypointPurpose.DEATH || waypoint.purpose == WaypointPurpose.OLD_DEATH, temporary = waypoint.isTemporary,
+        colour = waypoint.waypointColor.ordinal, dimension = dimension,
     )
 
     /** For `WorldMapWaypointsMixin`: whether the world map leaves out [waypoint], one of its own that stands for one of the minimap's. The one you set as your destination stays. */
