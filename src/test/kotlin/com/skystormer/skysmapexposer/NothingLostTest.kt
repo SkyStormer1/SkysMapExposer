@@ -62,6 +62,15 @@ class NothingLostTest {
         assertArrayEquals(damaged, Files.readAllBytes(aside(folder).single()))
         assertEquals(40, VisitLog(folder, direct).lastSeen(world, 3, 4))
         assertEquals(1, aside(folder).size)
+
+        // Taken away by hand meanwhile: nothing left to keep, and saved again.
+        Files.write(file, damaged.copyOf(11))
+        val other = VisitLog(folder, direct)
+        assertEquals(0, other.lastSeen(world, 5, 6))
+        Files.delete(file)
+        other.record(world, 5, 6, 50)
+        other.save()
+        assertEquals(50, VisitLog(folder, direct).lastSeen(world, 5, 6))
     }
 
     @Test

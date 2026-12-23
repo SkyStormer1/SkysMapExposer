@@ -190,6 +190,13 @@ object XaeroWriter {
         false
     }
 
+    /** The regions of [layer] Xaero holds in memory, whether it has saved them yet or not. Client thread. */
+    fun inMemory(processor: MapProcessor, layer: Int): Set<Pair<Int, Int>> {
+        val held = processor.mapWorld?.currentDimension?.layeredMapRegions?.unsyncedSet ?: return emptySet()
+        // Xaero adds to and takes from it under its own lock.
+        return synchronized(held) { held.filter { it is MapRegion && it.caveLayer == layer }.mapTo(HashSet()) { it.regionX to it.regionZ } }
+    }
+
     /**
      * The folder of cave [layer] of the map Xaero has of [dimension] just now, or null if it has not chosen one.
      * A network can have several worlds with the same dimensions, each a map of its own.

@@ -122,6 +122,8 @@ object MapExposerClient : ClientModInitializer {
         // On the client thread, like leaving, so a quick rejoin never starts before the last leave ends.
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
             client.execute {
+                // Left the last one, but the game dropped what was to let go of it.
+                if (left) leaveWorld()
                 inWorld = true
                 Session.start(addressOf(client))
                 SetupPrompt.joined(addressOf(client))
@@ -134,9 +136,12 @@ object MapExposerClient : ClientModInitializer {
         // so leaving is done on the client thread. And each step on its own, nothing thrown out of
         // here: Fabric only lets go of the connection once every leave handler has returned, so
         // one that throws keeps the whole world you left in memory (the game swallows the error).
-        ClientPlayConnectionEvents.DISCONNECT.register { _, client -> client.execute { leaveWorld() } }
+        ClientPlayConnectionEvents.DISCONNECT.register { _, client ->
+            left = true
+            client.execute { if (left) leaveWorld() }
+        }
         // The game drops what is still waiting for the client thread as it leaves a world or closes, and that step with
-        // it: closing, all is saved here, and in the menus the tick notices ([noticeLeft]).
+        // it: closing, all is saved here, and else the next tick or join sees to it ([left], [noticeLeft]).
         ClientLifecycleEvents.CLIENT_STOPPING.register { if (inWorld) leaveWorld() }
 
         // A chunk arriving from the server is what makes Xaero redraw it, so this is the moment
@@ -178,10 +183,14 @@ object MapExposerClient : ClientModInitializer {
 
     /** From joining a world until everything of it was let go of ([leaveWorld]). Client thread. */
     private var inWorld = false
+
+    /** You left, and it is still to be let go of. Said on the network thread. */
+    @Volatile private var left = false
     private var ticksGone = 0
 
     /** Lets go of the world you left, each step on its own. Again does nothing more. Client thread. */
     private fun leaveWorld() {
+        left = false
         inWorld = false
         SetupPrompt.left()
         leaving("the BlueMap session") { Session.end() }
@@ -200,6 +209,7 @@ object MapExposerClient : ClientModInitializer {
 
     /** Leaves the world ([leaveWorld]) if there has been none for a while and nobody said so. A server moving you on takes a moment too. */
     private fun noticeLeft(client: Minecraft) {
+        if (left && client.level == null) return leaveWorld()
         if (!inWorld || client.level != null) {
             ticksGone = 0
         } else if (++ticksGone >= GONE_TICKS) {

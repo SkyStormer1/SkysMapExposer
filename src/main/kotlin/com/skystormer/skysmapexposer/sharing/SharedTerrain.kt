@@ -616,5 +616,6 @@ object SharedTerrain {
     /** Leaving the server: files opened there were for its map. */
     fun forget() {
         opened.clear()
+        asking = null
     }
 }

@@ -179,7 +179,7 @@ object SafeFiles {
 
     /** Copies [path] aside if it did not read, unless a copy just like it is there; false if that cannot be done now. */
     private fun keepUnread(path: Path): Boolean {
-        if (path !in notKept) return true
+        if (path !in notKept || Files.notExists(path)) return true.also { notKept.remove(path) }
         try {
             if (!hasCopyAside(path)) Log.warn("Kept what could not be read in {}", keepAside(path))
             notKept.remove(path)
