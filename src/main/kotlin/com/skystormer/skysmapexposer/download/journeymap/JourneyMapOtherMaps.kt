@@ -102,9 +102,9 @@ internal object JourneyMapOtherMaps {
     private val saving = Any()
 
     private class Renderers {
-        val surface = SurfaceRenderer()
-        val topo: BaseRenderer = TopoRenderer()
-        val biome: BaseRenderer = BiomeRenderer()
+        val surface = timedOr({ TimedRenderer() }, { SurfaceRenderer() })
+        val topo: BaseRenderer = timedOr({ TimedTopoRenderer() }, { TopoRenderer() })
+        val biome: BaseRenderer = timedOr({ TimedBiomeRenderer() }, { BiomeRenderer() })
     }
 
     /** Client thread, each tick: the next regions on screen to draw into the map shown, while a worker is free. */
@@ -135,6 +135,8 @@ internal object JourneyMapOtherMaps {
                 .sortedBy { (x, z) -> screen.distance(x, z) }
             for ((x, z) in waiting) {
                 if (inFlight.size >= WORKERS) return
+                // JourneyMap shades a region's edge by the chunks another worker holds beside it, and those are for one thread at a time.
+                if (RegionProgress.isBeside(inFlight, x, z)) continue
                 val region = packXZ(x, z)
                 inFlight.add(region)
                 val job = Job(here, x, z, wanted, drawnFolder, JourneyMapLights.folder(server, here), level)
@@ -375,7 +377,7 @@ internal object JourneyMapOtherMaps {
                                     replace(i, set, type, it, was)
                                     drawn.drawn(i, bit, stamp(i))
                                     anyDrawn = anyDrawn or bit
-                                }
+                                } else missed = true // JourneyMap could not, and says why in its log.
                             }
                         }
                     } finally {

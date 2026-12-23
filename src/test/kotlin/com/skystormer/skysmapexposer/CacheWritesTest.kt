@@ -252,6 +252,17 @@ class CacheWritesTest {
     // ---- the other maps ----
 
     @Test
+    fun `ice lies on water at sea and on the ground elsewhere, and is left as it is for the day map`() {
+        for (ice in listOf(Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE)) for ((biome, under) in listOf(Biomes.OCEAN to Blocks.WATER, Biomes.DESERT to Blocks.STONE)) {
+            val chunk = columns(0, block = ice.defaultBlockState(), height = 62, biome = biome)
+            val made = read(builder.build(null, chunk, { true })!!)
+            assertEquals(ice, made.blockAt(0, 62, 0).block)
+            assertEquals(under, made.blockAt(0, 61, 0).block, "$ice in $biome")
+            assertTrue(read(builder.build(null, chunk, { true }, forDayMap = true)!!).blockAt(0, 61, 0).isAir)
+        }
+    }
+
+    @Test
     fun `a region that changes as a worker ends with it is always looked at again`() {
         val progress = RegionProgress(maxTries = 4, retryMs = 1000)
         repeat(5_000) {
@@ -319,5 +330,16 @@ class CacheWritesTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `no two regions that touch are drawn at once`() {
+        val busy = listOf(packXZ(-1, 0), packXZ(5, -7))
+        assertTrue(RegionProgress.isBeside(busy, -1, 0))
+        assertTrue(RegionProgress.isBeside(busy, 0, -1), "a corner")
+        assertTrue(RegionProgress.isBeside(busy, 4, -8))
+        assertFalse(RegionProgress.isBeside(busy, 1, 0))
+        assertFalse(RegionProgress.isBeside(busy, 5, -5))
+        assertFalse(RegionProgress.isBeside(emptyList(), 0, 0))
     }
 }

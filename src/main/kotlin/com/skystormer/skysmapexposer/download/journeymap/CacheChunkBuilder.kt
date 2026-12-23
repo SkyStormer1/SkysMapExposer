@@ -89,7 +89,7 @@ internal class CacheChunkBuilder(
                 any = true
                 val ground = added.height[i].toInt()
                 set(x, ground, z, state)
-                val bed = added.bed[i]?.takeIf { forDayMap || tops[i] != GroundUnder.Top.TREE }
+                val bed = if (!forDayMap && isIce(state)) underIce(added.biome[i]) else added.bed[i]?.takeIf { forDayMap || tops[i] != GroundUnder.Top.TREE }
                 if (bed != null) {
                     // A tall plant fills the water down to it: the bed is where JourneyMap's sea floor is.
                     val floor = ground - below(i)
@@ -132,6 +132,13 @@ internal class CacheChunkBuilder(
         }
         return Built(sections, surface, light)
     }
+
+    /** JourneyMap looks through any of these for what is under it, and with nothing there leaves its biome map empty. */
+    private fun isIce(state: BlockState) = state.block.let { it == Blocks.ICE || it == Blocks.PACKED_ICE || it == Blocks.BLUE_ICE || it == Blocks.FROSTED_ICE }
+
+    /** What ice in [biome] lies on: water, which gives it the water's colour on the biome map as where you have been, or the ground. */
+    private fun underIce(biome: ResourceKey<Biome>?): BlockState =
+        (if (biome?.identifier()?.path.orEmpty().let { "ocean" in it || "river" in it }) Blocks.WATER else Blocks.STONE).defaultBlockState()
 
     private fun holder(key: ResourceKey<Biome>): Holder<Biome>? = holders.getOrPut(key) { biomes.get(key).orElse(null) }
 }
