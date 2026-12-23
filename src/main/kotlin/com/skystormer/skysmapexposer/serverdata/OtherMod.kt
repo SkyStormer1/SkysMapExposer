@@ -50,6 +50,13 @@ internal object OtherMod {
 
     fun serverDistance(): Int = LSSApi.getServerLodDistance()
 
+    /** Whether the server has said by now what it allows. */
+    fun hasAnswer(): Boolean = try {
+        serverEnabled()
+    } catch (_: LinkageError) {
+        true
+    }
+
     /** Whether the server wants its land kept off map mods. If that mod does not say any more, we act as if it does. */
     fun noMaps(): Boolean = try {
         !ClientNetGlue.serverAllowsMapIngestion()

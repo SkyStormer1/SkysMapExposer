@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.serverdata.MapSkip
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
@@ -232,6 +233,7 @@ object MapExposerClient : ClientModInitializer {
         if (!hookChecked) {
             hookChecked = true
             MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
+            ServerData.mapsCanSkip = MapSkip.check()
             if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
         }
         client.player?.let { player ->

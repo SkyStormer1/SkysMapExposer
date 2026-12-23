@@ -120,6 +120,9 @@ class SavedChunk(private val factory: PalettedContainerFactory, private val minS
             else -> Held(Origin.SEEN, (saved.getLongOr("age", 0L) / 1000L - 60L).coerceAtLeast(0L))
         }
 
+        /** Whether the server sent the chunk in [saved], or most of it. */
+        fun isServers(saved: CompoundTag): Boolean = TIME in saved || saved.getBooleanOr(OVER_SEEN, false)
+
         /** What is in chests, on signs and so on, for the blocks that are still there. */
         fun blockEntitiesStillThere(saved: CompoundTag, old: Array<Section>, now: Array<Section>, minSection: Int): ListTag {
             val kept = ListTag()

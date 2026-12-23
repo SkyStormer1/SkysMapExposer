@@ -77,6 +77,7 @@ object JourneyMapAdapter : MapAdapter {
 
     /** Hooks that may not apply to another JourneyMap (`require = 0`): where, the hook's name, and what goes without it. */
     override val optionalHooks = listOf(
+        OptionalHook("journeymap.client.task.multi.BaseMapTask", "leaveServerLand", "land from the server that Bobby shows can't be kept off it"),
         OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicStart", "its right-click menu will not follow your layout from Edit menu"),
         OptionalHook("journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu", "basicEnd", "its right-click menu will not follow your layout from Edit menu"),
         OptionalHook("journeymap.client.ui.waypointmanager.waypoint.WaypointEditor", "placeInShown", "a waypoint made where you stand from another dimension's map will take your own place, not that dimension's"),

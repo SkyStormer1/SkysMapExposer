@@ -25,6 +25,8 @@ object MapMods {
     /** Bobby Server Side, which does for Bobby what this mod does now, and uses the same messages. */
     val bobbyServerSide: Boolean by lazy { loaded("bobbyserverside") }
 
+    val bobby: Boolean by lazy { loaded("bobby") }
+
     /** Whether any map this mod draws on is installed; without one it only says which to get. */
     val any: Boolean get() = xaeroWorldMap || journeyMap
 

@@ -39,7 +39,7 @@ object ServerData {
     // Client thread, except where a field is volatile.
     private var welcome: Protocol.Welcome? = null
     private var flags = 0
-    private var address: String? = null
+    @Volatile private var address: String? = null
     private var greetedAt = 0L
     private var greeted = false
     private var greetAgain = false
@@ -55,8 +55,14 @@ object ServerData {
     var noMaps = false
         private set
 
+    /**
+     * Whether it is known by now what the server wants. Bobby shows land from last time as soon as you join, before the
+     * server has said anything, and a map would draw it at once.
+     */
+    @Volatile private var heardServer = false
+
     /** Whether the server's land may go on your maps: neither the server nor your own setting for this server says no. */
-    val onMaps: Boolean get() = !noMaps && Config.serverDataOnMaps(address)
+    val onMaps: Boolean get() = heardServer && !noMaps && Config.serverDataOnMaps(address)
 
     /**
      * Whether your map mods can skip the server's land that Bobby shows. As long as they can't, Bobby gets no land from a
@@ -64,6 +70,7 @@ object ServerData {
      */
     @Volatile
     var mapsCanSkip = false
+    private var saidCannotSkip = false
 
     private val disk = DiskSpace()
     private var diskAskedAt = 0L
@@ -121,15 +128,38 @@ object ServerData {
     private fun welcomed(answer: Protocol.Welcome) {
         // A server whose plugin was reloaded asks to be greeted again this way. We do that at most once a minute.
         greetAgain = answer.version != Protocol.VERSION && (greetAgain || welcome?.version == Protocol.VERSION)
-        if (answer.flags >= 0) flags = answer.flags
-        noMaps = flags and Protocol.FLAG_NO_MAPS != 0
+        if (answer.flags >= 0) {
+            flags = answer.flags
+            serverSays(noMaps = flags and Protocol.FLAG_NO_MAPS != 0)
+        }
+        heardServer = true
         welcome = answer
         Log.info("The server answered: version {}, {}, {} chunks, flags {}", answer.version, if (answer.enabled) "on" else "off", answer.distance, flags)
+    }
+
+    /** Takes in whether the server wants its land kept off maps, and writes it down for next time. Client thread. */
+    private fun serverSays(noMaps: Boolean) {
+        if (this.noMaps == noMaps) return
+        this.noMaps = noMaps
+        val note = ServerRecords.current?.folder?.resolve(NO_MAPS_FILE) ?: return
+        Land.WORKERS.execute {
+            try {
+                if (!noMaps) Files.deleteIfExists(note)
+                else if (!Files.exists(note)) {
+                    Files.createDirectories(note.parent)
+                    Files.writeString(note, "This server asked that the land it sends stays off maps.")
+                }
+            } catch (e: Exception) {
+                Log.warn("Could not write down whether this server allows its land on maps: {}", e.toString())
+            }
+        }
     }
 
     fun joined() {
         left()
         address = MapExposerClient.addressOf(Minecraft.getInstance())
+        // What it said last time counts until it says something else, also if it no longer runs that mod.
+        noMaps = ServerRecords.current?.folder?.resolve(NO_MAPS_FILE)?.let(Files::exists) == true
         greetedAt = System.currentTimeMillis()
         blockedBy?.takeIf { !saidBlocked && FillTarget.installed().isNotEmpty() }?.let {
             saidBlocked = true
@@ -155,6 +185,7 @@ object ServerData {
         welcome = null
         flags = 0
         noMaps = false
+        heardServer = false
         address = null
         greeted = false
         greetAgain = false
@@ -197,8 +228,8 @@ object ServerData {
         val level = client.level ?: return closeLand()
         val land = landOf(level) ?: return
         ticks++
+        listenForMaps()
         if (ticks % SECOND == 0) {
-            if (way == Way.OTHER_MOD) noMaps = OtherMod.noMaps()
             // Some servers only say after you joined which messages they know.
             val now = System.currentTimeMillis()
             if ((!greeted && now - greetedAt < GREET_FOR_MS) || (greetAgain && now - greetedAt > GREET_EVERY_MS)) greet()
@@ -216,6 +247,20 @@ object ServerData {
         }
         tellOnce(land)
         land.ask(distance(sends), ClientPlayNetworking::send)
+    }
+
+    /** Finds out whether the server's land may go on maps, and says so once if a map can't be kept from drawing it. */
+    private fun listenForMaps() {
+        if (way == Way.OTHER_MOD && OtherMod.hasAnswer()) {
+            serverSays(OtherMod.noMaps())
+            heardServer = true
+        }
+        // A server without the mod never answers.
+        if (!heardServer) heardServer = System.currentTimeMillis() - greetedAt > if (greeted) ANSWERS_WITHIN_MS else GREET_FOR_MS
+        val landComes = way == Way.OTHER_MOD || welcome?.enabled == true
+        if (mapsCanSkip || saidCannotSkip || onMaps || !heardServer || !landComes || !MapMods.any || "Bobby" !in Land.ticked()) return
+        saidCannotSkip = true
+        Ui.notice(Ui.text(if (noMaps) "skysmapexposer.serverdata.cannot_skip_bobby_waits" else "skysmapexposer.serverdata.cannot_skip_yours"))
     }
 
     private fun otherDistance(): Int = try {
@@ -320,6 +365,9 @@ object ServerData {
     }
 
     private const val SECOND = 20
+
+    /** In the server's folder while it does not want its land on maps. */
+    private const val NO_MAPS_FILE = "server-land-not-on-maps.txt"
     private const val ANSWERS_WITHIN_MS = 10_000L
     private const val GREET_FOR_MS = 30_000L
     private const val GREET_EVERY_MS = 60_000L

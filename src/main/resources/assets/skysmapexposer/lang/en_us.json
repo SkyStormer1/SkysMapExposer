@@ -1182,6 +1182,8 @@
   "skysmapexposer.worldmap.unavailable": "No supported map mod (Xaero's World Map or JourneyMap) is available for live sync.",
   "skysmapexposer.serverdata.bobby_server_side": "Bobby Server Side is installed. Sky's Map Exposer now does the same for Bobby, Voxy and Distant Horizons, so you can remove that mod. Until then, land from servers is left to it.",
   "skysmapexposer.serverdata.bobby_waits": "Bobby waits: this server does not want its land on maps, and your map would show what Bobby shows.",
+  "skysmapexposer.serverdata.cannot_skip_bobby_waits": "This server does not want its land on maps, but Sky's Map Exposer can't keep it off this version of your map mod. So Bobby gets no land from this server until there is an update.",
+  "skysmapexposer.serverdata.cannot_skip_yours": "Sky's Map Exposer can't keep the server's land off this version of your map mod. Where Bobby shows it, it will be on your map.",
   "skysmapexposer.serverdata.dh_server": "this server sends it its own terrain",
   "skysmapexposer.serverdata.disk_full": "Too little disk space, so no more land is saved. It goes on once more than 1.25 GB is free.",
   "skysmapexposer.serverdata.disk_low": "Your disk is getting full: %s left. Far terrain is being saved to %s, which takes up space. Below 1 GB, no more land is taken from the server.",

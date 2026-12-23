@@ -199,6 +199,7 @@ object XaeroAdapter : MapAdapter {
     )
 
     private val HOOKS = listOf(
+        OptionalHook("xaero.map.MapWriter", "leaveServerLand", "land from the server that Bobby shows can't be kept off its map"),
         OptionalHook("xaero.map.gui.GuiMap", "drawBiomeHighlight", "picking a biome will show nothing on the map"),
         OptionalHook("xaero.map.gui.GuiMap", "panelsLetGo", "letting go of the mouse over a panel will also reach Xaero's map"),
         OptionalHook("xaero.map.gui.GuiMap", "resetTopLines", "the other dimension's coordinates will not sit under Xaero's lines at the top of the map"),
