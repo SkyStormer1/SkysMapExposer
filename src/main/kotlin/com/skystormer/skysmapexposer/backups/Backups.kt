@@ -434,7 +434,7 @@ object Backups {
     var restoring = false
         private set
 
-    /** While a restore still takes its chunks back out of a map's own cache (JourneyMap's chunk cache) off the game thread: as [restoring]. */
+    /** While a restore still takes its chunks back out of a map's own cache (JourneyMap's chunk cache) off the game thread, or Xaero is still to let go of what it holds of them: as [restoring]. */
     @Volatile
     var withdrawing = false
 

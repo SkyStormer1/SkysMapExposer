@@ -190,6 +190,35 @@ object XaeroWriter {
         false
     }
 
+    /** Keeps Xaero from saving [region] of its own accord for the next minute: its file is being put back. */
+    fun holdSave(region: MapRegion) = synchronized(region) { region.lastSaveTime = System.currentTimeMillis() }
+
+    /**
+     * Has Xaero let go of what it holds of [region], as it does itself with one of another world, and read its file again
+     * when it next needs it (at once where you are); with [hasFile] false there is none any more. False while Xaero is
+     * at the region (loading, redrawing or saving it): ask again on a later tick. Client thread.
+     */
+    fun letGo(processor: MapProcessor, region: MapRegion, hasFile: Boolean): Boolean {
+        synchronized(region.writerThreadPauseSync) {
+            if (region.isWritingPaused) return false
+            synchronized(region) {
+                val state = region.loadState.toInt()
+                if (state == LOADED) {
+                    if (!region.isResting || region.isRefreshing || region.isResaving) return false
+                    markedByUs.remove(region)
+                    region.setBeingWritten(false)
+                    region.clearRegion(processor)
+                } else if (state != UNLOADED && state != CLEARED) {
+                    return false
+                }
+                if (hasFile) region.setHasHadTerrain() else region.unsetHasHadTerrain()
+                // Its cached picture is of before as well.
+                region.cacheHashCode = region.cacheHashCode + 1
+                return true
+            }
+        }
+    }
+
     /** The regions of [layer] Xaero holds in memory, whether it has saved them yet or not. Client thread. */
     fun inMemory(processor: MapProcessor, layer: Int): Set<Pair<Int, Int>> {
         val held = processor.mapWorld?.currentDimension?.layeredMapRegions?.unsyncedSet ?: return emptySet()
@@ -507,4 +536,7 @@ object XaeroWriter {
     }
 
     private const val LOADED = 2
+    /** Xaero's other resting states: never loaded yet, and let go of again. */
+    private const val UNLOADED = 0
+    private const val CLEARED = 4
 }

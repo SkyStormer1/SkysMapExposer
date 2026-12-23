@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.overlay.ClearRules
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -225,17 +224,6 @@ class RestoreTest {
         assertFalse("5,0 at" in summary)
         assertTrue(summary.endsWith(" and 7 more"), summary)
         assertEquals(12, skipped.all().size)
-    }
-
-    @Test
-    fun `only regions your render distance reaches count as right around you`() {
-        val reach = 13 * 16 // 12 chunks and one more
-        assertTrue(MapBackup.reaches(5, 5, 0, 0, reach), "the region you stand in")
-        // Found in game: standing at 5, 5, region 1, 1 starts 507 blocks away and was counted.
-        assertFalse(MapBackup.reaches(5, 5, 1, 1, reach))
-        assertTrue(MapBackup.reaches(500, 5, 1, 0, reach), "12 blocks from its edge")
-        assertTrue(MapBackup.reaches(-100, -100, -1, -1, reach))
-        assertFalse(MapBackup.reaches(1000, 1000, -1, -1, reach))
     }
 
     @Test
