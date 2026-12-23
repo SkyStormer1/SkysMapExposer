@@ -59,7 +59,7 @@ object MapBackup {
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         // New land Xaero has not saved once: the copy would say there was none, and an undo would take it away.
-        if (!current && Files.notExists(origin.folder.resolve(file))) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
+        if (!current && Files.notExists(origin.folder.resolve(file)) && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
         return try {
             val into = (if (live != null) Backups.LiveCopies.folder(live, origin) else Backups.batchFolder(label, origin)) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
             if (!current) { if (live != null) Backups.LiveCopies.noteUnsaved(origin, file) else Backups.noteUnsaved(origin, label, file) }
@@ -81,6 +81,12 @@ object MapBackup {
     private fun notCopied(x: Int, z: Int, e: Throwable): Kept.No {
         Log.error("Could not copy region ${x}_$z before writing to it", e)
         return Kept.No(SkippedRegions.whyNotCopied(e))
+    }
+
+    /** Whether Xaero holds any chunk of region ([x], [z]) of [layer] of the map it shows. */
+    private fun holdsLand(layer: Int, x: Int, z: Int): Boolean {
+        val region = WorldMapSession.getCurrentSession()?.mapProcessor?.mapWorld?.currentDimension?.layeredMapRegions?.getLeaf(layer, x, z) ?: return false
+        return synchronized(region) { XaeroWriter.gaps(region, null, null).cardinality() < 1024 }
     }
 
     /** Copies under way, by region; client thread only. */
