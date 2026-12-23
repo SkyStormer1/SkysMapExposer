@@ -303,7 +303,7 @@ object XaeroAdapter : MapAdapter {
     override val goToUnderWay: Boolean get() = XaeroDimension.goingTo
 
     /**
-     * By the class's name, not by `MapCamera`: that is only there while this mod's mixin applied, and
+     * By the class's name, not by `XaeroCamera`: that is only there while this mod's mixin applied, and
      * without it an unsupported Xaero would look like leaving the map and switch the dimension back
      * underneath someone still looking at it.
      */

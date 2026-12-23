@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.download.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.construct
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.Place
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.placeOf

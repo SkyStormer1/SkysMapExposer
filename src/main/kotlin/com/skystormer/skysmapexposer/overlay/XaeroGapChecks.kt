@@ -9,13 +9,13 @@ import java.nio.file.Path
 import java.util.concurrent.Executor
 
 /**
- * Which regions of your map have been looked at for chunks with nothing in them ([GapStore]), each
+ * Which regions of your map have been looked at for chunks with nothing in them ([XaeroGapStore]), each
  * by the minute its file was last written: a file written since is looked at again. Without this a
  * region mapped only in part, and never opened since, shows black zoomed out, as nothing says which
  * of its chunks are empty. Kept on disk, so each region is opened for it once and not every session.
  * Client thread only.
  */
-class GapChecks(private val file: Path?, private val io: Executor) {
+class XaeroGapChecks(private val file: Path?, private val io: Executor) {
 
     private val checked = HashMap<String, Int>()
 

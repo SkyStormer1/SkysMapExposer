@@ -4,7 +4,7 @@ package com.skystormer.skysmapexposer
  * Added to Xaero's world map screen by `GuiMapMixin`, so the player list can move the map's camera
  * to someone, the way Xaero's own waypoint list does.
  */
-interface MapCamera {
+interface XaeroCamera {
     /** Glides the map's camera to block ([x], [z]). */
     fun skysmapexposerCentreOn(x: Int, z: Int)
 
@@ -28,7 +28,7 @@ interface MapCamera {
 }
 
 /**
- * Added to Xaero's world map screen by `GuiMapExtrasMixin`, apart from `GuiMapMixin` and [MapCamera]:
+ * Added to Xaero's world map screen by `GuiMapExtrasMixin`, apart from `GuiMapMixin` and [XaeroCamera]:
  * the few of Xaero's fields only some smaller parts need. A Xaero that renames or retypes one of
  * them loses that mixin alone (this interface is then not on the screen at all), and with it only
  * these parts; `GuiMapMixin` checks for it each time and goes without.
@@ -42,6 +42,6 @@ interface MapExtras {
     /** Stops a glide of the camera Xaero has under way, so a jump or a return to you is not carried on by it. */
     fun skysmapexposerStopGlide()
 
-    /** Tells Xaero the camera is already in the dimension the map shows, so it does not shift it there ([MapCamera.skysmapexposerJumpTo]). */
+    /** Tells Xaero the camera is already in the dimension the map shows, so it does not shift it there ([XaeroCamera.skysmapexposerJumpTo]). */
     fun skysmapexposerKeepCameraPut()
 }

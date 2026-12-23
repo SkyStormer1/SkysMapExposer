@@ -5,7 +5,7 @@ package com.skystormer.skysmapexposer.download.journeymap
  * map, which looks down past both for something to stand on: only the top of each column is known,
  * so without it their ground was the bottom of the world.
  */
-internal object GroundUnder {
+internal object JourneyMapGroundUnder {
 
     /** What the top block of a column is, as far as its ground goes. */
     enum class Top { NONE, GROUND, PLANT, TREE }

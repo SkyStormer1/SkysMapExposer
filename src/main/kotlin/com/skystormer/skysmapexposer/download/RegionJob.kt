@@ -25,7 +25,7 @@ import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
-import com.skystormer.skysmapexposer.terrain.NaturalLook
+import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.nio.file.Path
@@ -615,13 +615,13 @@ open class RegionJob<T>(
             val detail = detailed?.region(picture, gaps)
             val natural = detail != null && detailed.natural
             if (natural || keepAround) {
-                val around = NaturalLook.Around(rx, rz)
+                val around = JourneyMapNaturalLook.Around(rx, rz)
                 for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) {
                     if (cancelled) break
                     source.tile(tx, tz)?.tile?.let(around::fill)
                 }
                 if (keepAround) picture.around = around
-                if (!cancelled && natural) detail.natural = NaturalLook.day(picture, detail.columns, around).also { day ->
+                if (!cancelled && natural) detail.natural = JourneyMapNaturalLook.day(picture, detail.columns, around).also { day ->
                     if (detail.onlyWater) for (i in day.indices) if (!detail.hasColumn(i)) day[i] = picture.shaded(i % BlueMapPicture.REGION, i / BlueMapPicture.REGION)
                 }
             }

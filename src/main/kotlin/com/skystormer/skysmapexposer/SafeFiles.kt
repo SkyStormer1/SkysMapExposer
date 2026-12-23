@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -60,7 +60,7 @@ object SafeFiles {
     private val RECORD_UNSAFE = Regex("[^a-zA-Z0-9._-]")
 
     /**
-     * One dimension's record file in [folder], `<prefix>-<dimension>.bin` ([VisitLog], [GapStore]).
+     * One dimension's record file in [folder], `<prefix>-<dimension>.bin` ([VisitLog], [XaeroGapStore]).
      * Unlike [name] it keeps dots, as the files already saved do.
      */
     fun recordFile(folder: Path, prefix: String, dimension: String): Path =

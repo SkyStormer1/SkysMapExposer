@@ -685,7 +685,6 @@ internal object JourneyMapBiomes {
     /**
      * As many regions on screen as the overlay's guesses are kept fine for. 32 KB each for the
      * biomes, and on the surface 32 KB more for the heights; a region with nothing shares [NOTHING_HERE].
-     */
     private const val MAX_GRIDS = OverlayBiomes.MAX_ON_SCREEN
     /** Regions kept coarse beyond the nearest [MAX_GRIDS] ([coarseGrids]), as many as the overlay's far guesses: 4 KB each. */
     private const val MAX_COARSE = OverlayBiomes.MAX_FAR

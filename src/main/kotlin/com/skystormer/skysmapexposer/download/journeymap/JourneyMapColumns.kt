@@ -7,7 +7,7 @@ import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
-import com.skystormer.skysmapexposer.terrain.NaturalLook
+import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook
 
 /**
  * BlueMap's pictures as columns of blocks, for JourneyMap's chunk cache and for painting ([JourneyMapPainter]).
@@ -82,7 +82,7 @@ internal object JourneyMapColumns {
      * JourneyMap blends across the edge. Null where there is none.
      */
     internal fun flatChunk(
-        around: NaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region,
+        around: JourneyMapNaturalLook.Around, chunkX: Int, chunkZ: Int, guesser: BlockGuesser, region: SharedTerrain.Region,
         guess: com.skystormer.skysmapexposer.biomes.BiomeGuide.Guess? = null,
     ): SharedTerrain.SharedChunk? {
         val inside = Math.floorDiv(chunkX, CHUNKS) == region.regionX && Math.floorDiv(chunkZ, CHUNKS) == region.regionZ

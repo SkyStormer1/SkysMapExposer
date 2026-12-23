@@ -5,8 +5,8 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
 import com.skystormer.skysmapexposer.terrain.HiresSurface
-import com.skystormer.skysmapexposer.terrain.NaturalLook
-import com.skystormer.skysmapexposer.terrain.NaturalLook.Glow
+import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook
+import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook.Glow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -31,8 +31,8 @@ class NaturalLookTest {
     private fun day(rx: Int, columns: HiresSurface.Columns = HiresSurface.Columns(REGION * REGION), colour: (Int, Int) -> Int = { _, _ -> grey }, height: (Int, Int) -> Int): Pair<IntArray, BlueMapPicture.RegionPicture> {
         val tiles = (-1..2).flatMap { x -> (-1..1).map { z -> tile(x, z, colour = colour, height = height) } }
         val flat = BlueMapPicture.region(rx, 0, 500, null, null, null, null) { x, z -> tiles.firstOrNull { it.tileX == x && it.tileZ == z } }
-        val around = NaturalLook.Around(rx, 0).also { tiles.forEach(it::fill) }
-        return NaturalLook.day(flat, columns, around) to flat
+        val around = JourneyMapNaturalLook.Around(rx, 0).also { tiles.forEach(it::fill) }
+        return JourneyMapNaturalLook.day(flat, columns, around) to flat
     }
 
     @Test
@@ -227,7 +227,7 @@ class NaturalLookTest {
         net.minecraft.server.Bootstrap.bootStrap()
         val ice = net.minecraft.world.level.block.Blocks.ICE
         val guesser = com.skystormer.skysmapexposer.download.BlockGuesser(net.minecraft.core.RegistryAccess.EMPTY, Config.OVERWORLD) { if (it.block == ice) 0xA0C0FF else 0x604020 }
-        val around = NaturalLook.Around(0, 0)
+        val around = JourneyMapNaturalLook.Around(0, 0)
         around.fill(BlueMapPicture.Tile(-1, 0, 16, IntArray(256) { 0xFFA0C0FF.toInt() }, ShortArray(256) { 70 }, ByteArray(256)))
         val chunk = com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.flatChunk(around, -1, 0, guesser, com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0))!!
         assertEquals(ice, chunk.state[0]!!.block)

@@ -1,4 +1,4 @@
-package com.skystormer.skysmapexposer.download.journeymap
+package com.skystormer.skysmapexposer.download
 
 import com.skystormer.skysmapexposer.daemonThreads
 import java.util.concurrent.Executors

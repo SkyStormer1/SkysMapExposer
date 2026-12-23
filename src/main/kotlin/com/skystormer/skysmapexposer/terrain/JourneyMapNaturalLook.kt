@@ -14,7 +14,7 @@ import kotlin.math.sqrt
  * and roofs throw, darker hollows, the sea floor's own shape seen through water as deep as it is, and
  * at night the warm light of lamps ([Glow]). Plain arithmetic on arrays; any thread.
  */
-internal object NaturalLook {
+internal object JourneyMapNaturalLook {
 
     /** Blocks of ground around a region that its own shadows and hollows depend on. */
     const val MARGIN = 20

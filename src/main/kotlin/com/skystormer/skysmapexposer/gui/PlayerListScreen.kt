@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
-import com.skystormer.skysmapexposer.MapCamera
+import com.skystormer.skysmapexposer.XaeroCamera
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
@@ -336,7 +336,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         if (MapPins.goTo(entry.dimension, entry.player.blockX, entry.player.blockZ, parent, entry.player.uuid)) {
             // Only step back to a map that was already open. When it was not, Go to has just
             // opened one, and closing this list would put whatever was behind it back on top.
-            if (parent is MapCamera) onClose()
+            if (parent is XaeroCamera) onClose()
         } else {
             Ui.tell(Ui.text("skysmapexposer.screen.could_not_open_world", entry.player.label))
         }

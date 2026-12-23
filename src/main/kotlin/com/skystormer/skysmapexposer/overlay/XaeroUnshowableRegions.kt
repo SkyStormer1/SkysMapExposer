@@ -20,7 +20,7 @@ import java.util.concurrent.Executor
  * can be found and put back from a backup. Kept on disk, as Xaero only answers while zoomed in.
  * Client thread only.
  */
-class UnshowableRegions(private val file: Path?, private val io: Executor) {
+class XaeroUnshowableRegions(private val file: Path?, private val io: Executor) {
 
     /** What Xaero has of a region on screen. */
     enum class Seen {

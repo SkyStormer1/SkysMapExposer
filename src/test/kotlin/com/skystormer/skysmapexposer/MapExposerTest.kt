@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.BlueMap
-import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.tiles.TileStore
@@ -65,13 +65,13 @@ class MapExposerTest {
     @Test
     fun `remembered Xaero gaps survive a save and a reload`(@TempDir folder: Path) {
         val direct = java.util.concurrent.Executor { it.run() }
-        val first = GapStore(folder, direct)
+        val first = XaeroGapStore(folder, direct)
         first.gapsIn("minecraft:overworld").add(chunkKey(-5, 12))
         first.gapsIn("minecraft:overworld").add(chunkKey(40_000, -40_000))
         first.gapsIn("minecraft:the_nether").add(chunkKey(1, 1))
         first.save()
 
-        val second = GapStore(folder, direct)
+        val second = XaeroGapStore(folder, direct)
         assertTrue(second.gapsIn("minecraft:overworld").contains(chunkKey(-5, 12)))
         assertTrue(second.gapsIn("minecraft:overworld").contains(chunkKey(40_000, -40_000)))
         assertTrue(!second.gapsIn("minecraft:overworld").contains(chunkKey(12, -5)))

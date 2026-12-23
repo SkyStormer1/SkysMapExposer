@@ -18,7 +18,7 @@ import kotlin.math.floor
  * Finds the empty chunks of the regions on the world map that Xaero has a file for, so they show
  * BlueMap at every zoom. Zoomed out Xaero opens no region, only a small picture of each, and cannot
  * say which chunks it has nothing for; so while the map is open each region in view not looked at
- * before ([com.skystormer.skysmapexposer.overlay.GapChecks]) is opened once, one at a time and
+ * before ([com.skystormer.skysmapexposer.overlay.XaeroGapChecks]) is opened once, one at a time and
  * nearest to the middle of the view first, its empty chunks noted, and let go again. Only reads your
  * map. Steps aside for anything that writes it or reads it to a file, and while memory is low.
  */

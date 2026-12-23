@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.overlay.GapChecks
-import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.XaeroGapChecks
+import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.terrain.FillProgress
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.MemoryGuard.Level
@@ -117,7 +117,7 @@ class WorkOrderTest {
 
     @Test
     fun `a region filled in part keeps the rest as gaps, until they are filled too`(@TempDir folder: Path) {
-        val store = GapStore(folder, Runnable::run)
+        val store = XaeroGapStore(folder, Runnable::run)
         val empty = BitSet().apply { set(0, 1024); clear(33) }
         store.learnRegion("minecraft:overworld", -1, 2, empty)
         val gaps = store.gapsIn("minecraft:overworld")
@@ -125,7 +125,7 @@ class WorkOrderTest {
         assertFalse(gaps.contains(chunkKey(-31, 65)))
         assertTrue(gaps.contains(chunkKey(-32, 64)))
         store.save()
-        assertEquals(gaps, GapStore(folder, Runnable::run).gapsIn("minecraft:overworld"))
+        assertEquals(gaps, XaeroGapStore(folder, Runnable::run).gapsIn("minecraft:overworld"))
         store.learnRegion("minecraft:overworld", -1, 2, BitSet())
         assertTrue(gaps.isEmpty())
     }
@@ -133,9 +133,9 @@ class WorkOrderTest {
     @Test
     fun `each region in view is looked at for gaps once, nearest first, and again when its file changes`(@TempDir folder: Path) {
         val file = folder.resolve("gap-checks.json")
-        val checks = GapChecks(file, Runnable::run)
+        val checks = XaeroGapChecks(file, Runnable::run)
         val minutes = mutableMapOf((0 to 0) to 5, (-1 to 0) to 5, (3 to 3) to 5)
-        fun next(from: GapChecks) = from.nearest("minecraft:overworld", -4..4, -4..4, 200.0, 200.0) { x, z -> minutes[x to z] ?: 0 }
+        fun next(from: XaeroGapChecks) = from.nearest("minecraft:overworld", -4..4, -4..4, 200.0, 200.0) { x, z -> minutes[x to z] ?: 0 }
         assertEquals(0 to 0, next(checks))
         checks.done("minecraft:overworld", 0, 0, 5)
         assertEquals(-1 to 0, next(checks))
@@ -149,7 +149,7 @@ class WorkOrderTest {
         checks.done("minecraft:overworld", 0, 0, 6)
         checks.save()
         // Next session only the one that would not open is tried again.
-        assertEquals(-1 to 0, next(GapChecks(file, Runnable::run)))
+        assertEquals(-1 to 0, next(XaeroGapChecks(file, Runnable::run)))
     }
 
     @Test

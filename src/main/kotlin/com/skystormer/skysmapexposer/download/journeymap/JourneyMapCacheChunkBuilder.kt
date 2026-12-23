@@ -19,8 +19,8 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory
  * build heights [minBuild] and [maxBuild]: from downloaded or shared columns, from one of its own as
  * it is in the cache already, or from both. [topOf] says what a column's top block is for a topo map.
  */
-internal class CacheChunkBuilder(
-    registries: RegistryAccess, private val minBuild: Int, private val maxBuild: Int, private val topOf: (BlockState?) -> GroundUnder.Top,
+internal class JourneyMapCacheChunkBuilder(
+    registries: RegistryAccess, private val minBuild: Int, private val maxBuild: Int, private val topOf: (BlockState?) -> JourneyMapGroundUnder.Top,
 ) {
     /** A chunk's sections and their block light from the bottom, and the height just above each column (`x + z * 16`; [minBuild] for an empty one). */
     class Built(val sections: Array<LevelChunkSection>, val surface: IntArray, val light: Array<DataLayer?>)
@@ -36,7 +36,7 @@ internal class CacheChunkBuilder(
      *
      * Under each added column's top is what BlueMap has there (its bed), else dirt under a plant. The
      * topo map looks past a treetop for the ground, so under one is dirt at the ground's height
-     * ([GroundUnder]), not a bed; but [forDayMap], which looks no further than just below the leaves, the bed.
+     * ([JourneyMapGroundUnder]), not a bed; but [forDayMap], which looks no further than just below the leaves, the bed.
      */
     fun build(
         base: JourneyMapChunkCache.Chunk?, added: SharedTerrain.SharedChunk?, keep: (Int) -> Boolean, evenIfEmpty: Boolean = false, forDayMap: Boolean = false,
@@ -81,7 +81,7 @@ internal class CacheChunkBuilder(
         if (added != null) {
             val tops = Array(256) { i -> topOf(added.state[i]) }
             fun below(i: Int) = if (added.bed[i] == null) 1 else added.bedBelow[i].toInt().coerceAtLeast(1)
-            val under = GroundUnder.heights(tops, added.height, ::below)
+            val under = JourneyMapGroundUnder.heights(tops, added.height, ::below)
             for (x in 0 until 16) for (z in 0 until 16) {
                 val i = x * 16 + z
                 val state = added.state[i] ?: continue
@@ -89,7 +89,7 @@ internal class CacheChunkBuilder(
                 any = true
                 val ground = added.height[i].toInt()
                 set(x, ground, z, state)
-                val bed = if (!forDayMap && isIce(state)) underIce(added.biome[i]) else added.bed[i]?.takeIf { forDayMap || tops[i] != GroundUnder.Top.TREE }
+                val bed = if (!forDayMap && isIce(state)) underIce(added.biome[i]) else added.bed[i]?.takeIf { forDayMap || tops[i] != JourneyMapGroundUnder.Top.TREE }
                 if (bed != null) {
                     // A tall plant fills the water down to it: the bed is where JourneyMap's sea floor is.
                     val floor = ground - below(i)
@@ -97,8 +97,8 @@ internal class CacheChunkBuilder(
                     set(x, floor, z, bed)
                     // JourneyMap looks through some blocks: with nothing under them it would find the bottom of the world.
                     // The topo map looks past more, planks and all else of wood among it.
-                    if (!bed.isSolidRender || !forDayMap && topOf(bed) != GroundUnder.Top.GROUND) set(x, floor - 1, z, Blocks.STONE.defaultBlockState())
-                } else if (under[i] != GroundUnder.NONE) set(x, under[i], z, Blocks.DIRT.defaultBlockState())
+                    if (!bed.isSolidRender || !forDayMap && topOf(bed) != JourneyMapGroundUnder.Top.GROUND) set(x, floor - 1, z, Blocks.STONE.defaultBlockState())
+                } else if (under[i] != JourneyMapGroundUnder.NONE) set(x, under[i], z, Blocks.DIRT.defaultBlockState())
                 // Over the ground, as deep as the file has it: water from the bottom, and any other
                 // layer (ice, glass, leaves) a block each at the top.
                 val overlays = added.overlays[i].orEmpty()

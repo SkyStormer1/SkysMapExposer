@@ -69,7 +69,7 @@ object BlueMapPicture {
         var guess: BiomeGuide.Guess? = null
 
         /** BlueMap's flat ground over and around the region, where a download asked for it. */
-        internal var around: com.skystormer.skysmapexposer.terrain.NaturalLook.Around? = null
+        internal var around: com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook.Around? = null
 
         /** How many blocks BlueMap has anything for. */
         var count = 0

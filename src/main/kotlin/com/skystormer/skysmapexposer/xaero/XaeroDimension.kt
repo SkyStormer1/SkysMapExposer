@@ -9,7 +9,7 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.HeldMove
 import com.skystormer.skysmapexposer.MapAdapter
-import com.skystormer.skysmapexposer.MapCamera
+import com.skystormer.skysmapexposer.XaeroCamera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.ResourceKey
@@ -61,7 +61,7 @@ object XaeroDimension {
         // The map may not be open yet, and will not be showing the new dimension for a frame or
         // two either way, so the move waits for both.
         move = HeldMove(dimension, x, z)
-        if (screen !is MapCamera) openMap()
+        if (screen !is XaeroCamera) openMap()
         return true
     }
 
@@ -70,14 +70,14 @@ object XaeroDimension {
      * opened at that spot the way Xaero's own map key would open it. Returns whether it worked.
      */
     private fun moveTo(screen: Screen?, x: Int, z: Int): Boolean {
-        if (screen is MapCamera) {
+        if (screen is XaeroCamera) {
             screen.skysmapexposerCentreOn(x, z)
             screen.skysmapexposerZoomIn(MapAdapter.GO_TO_ZOOM)
             return true
         }
         return try {
             val map = newMap() ?: return false.also { Log.warn("Go to: Xaero's world map has no session yet") }
-            val camera = map as Any as? MapCamera
+            val camera = map as Any as? XaeroCamera
             if (camera == null) {
                 Log.warn("Go to: the world map hook is missing, so the map cannot be moved")
                 return false
@@ -135,7 +135,7 @@ object XaeroDimension {
         if (move?.fromGoTo == true) return
         // Only while you are looking at the map. Putting the dimension back when you leave it also
         // counts as a change, and that must not queue a jump for the next time it is opened.
-        if (minecraft.gui.screen() !is MapCamera) return
+        if (minecraft.gui.screen() !is XaeroCamera) return
         // Both directions need handling, and for the same reason: Xaero's shift leaves the camera
         // at a translated position that means nothing in the dimension now being shown. Coming back
         // to your own dimension goes to you; going elsewhere goes to the origin. Both ride the same
@@ -196,7 +196,7 @@ object XaeroDimension {
         }
         val screen = minecraft.gui.screen()
         // Still in the player list, or the map is not up yet: keep waiting.
-        if (screen !is MapCamera) return
+        if (screen !is XaeroCamera) return
         if (XaeroPins.worldMapDimension() != wanted.dimension) return
         // Jumped, not glided: Xaero's glide is a slowing animation, and over the tens of thousands
         // of blocks between two dimensions' coordinates it crawls. Once is enough: the jump also

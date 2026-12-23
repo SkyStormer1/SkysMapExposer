@@ -20,7 +20,7 @@ import java.util.concurrent.Executor
  *
  * Only touched from the client thread.
  */
-class GapStore(private val folder: Path, private val io: Executor) {
+class XaeroGapStore(private val folder: Path, private val io: Executor) {
 
     private val byRecord = HashMap<String, LongOpenHashSet>()
 

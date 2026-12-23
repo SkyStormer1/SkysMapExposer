@@ -193,7 +193,7 @@ internal object JourneyMapCacheFiles {
     internal class Target(val place: Place, private val minBuild: Int, private val maxBuild: Int, private val stopped: () -> Boolean) {
         private val folder = place.folder
         private val registries = place.registries
-        private val builder = CacheChunkBuilder(registries, minBuild, maxBuild, ::topOf)
+        private val builder = JourneyMapCacheChunkBuilder(registries, minBuild, maxBuild, ::topOf)
 
         /** What goes into the files past JourneyMap, which does not have them open ([sendOwn]). */
         private val own = LinkedHashMap<Long, JMChunkSnapshot>()
@@ -274,7 +274,7 @@ internal object JourneyMapCacheFiles {
         fun readFrom(from: Path, rx: Int, rz: Int, only: BitSet? = null): Array<JourneyMapChunkCache.Chunk?> =
             JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(from, rx, rz), registries, withBlocks = true, only = only)
 
-        /** Chunk [index] of region ([rx], [rz]) with the columns of [added] that [keep] allows over [base]'s ([CacheChunkBuilder.build]), marked [mark]. */
+        /** Chunk [index] of region ([rx], [rz]) with the columns of [added] that [keep] allows over [base]'s ([JourneyMapCacheChunkBuilder.build]), marked [mark]. */
         fun build(
             rx: Int, rz: Int, index: Int, base: JourneyMapChunkCache.Chunk?, added: SharedTerrain.SharedChunk?, keep: (Int) -> Boolean, mark: IntArray,
             forDayMap: Boolean = false,
@@ -293,16 +293,16 @@ internal object JourneyMapCacheFiles {
         fun copy(rx: Int, rz: Int, index: Int, chunk: JourneyMapChunkCache.Chunk): JMChunkSnapshot? = build(rx, rz, index, chunk, null, { false }, ADDED)
 
         /** Whether JourneyMap's topo map takes [state] for ground, or looks past it to what is under it. */
-        private fun topOf(state: BlockState?): GroundUnder.Top = if (state == null) GroundUnder.Top.NONE else tops.getOrPut(state) {
+        private fun topOf(state: BlockState?): JourneyMapGroundUnder.Top = if (state == null) JourneyMapGroundUnder.Top.NONE else tops.getOrPut(state) {
             val block = BlockMD.get(state)
             when {
-                !block.isIgnore && !block.hasFlag(BlockFlag.NoTopo) && !block.hasAnyFlag(BlockMD.FlagsPlantAndCrop) -> GroundUnder.Top.GROUND
-                state.`is`(BlockTags.LEAVES) || state.`is`(BlockTags.LOGS) -> GroundUnder.Top.TREE
-                else -> GroundUnder.Top.PLANT
+                !block.isIgnore && !block.hasFlag(BlockFlag.NoTopo) && !block.hasAnyFlag(BlockMD.FlagsPlantAndCrop) -> JourneyMapGroundUnder.Top.GROUND
+                state.`is`(BlockTags.LEAVES) || state.`is`(BlockTags.LOGS) -> JourneyMapGroundUnder.Top.TREE
+                else -> JourneyMapGroundUnder.Top.PLANT
             }
         }
 
-        private val tops = HashMap<BlockState, GroundUnder.Top>()
+        private val tops = HashMap<BlockState, JourneyMapGroundUnder.Top>()
 
         fun write(into: JMChunkStorage, snapshot: JMChunkSnapshot) = into.write(snapshot, registries)
 

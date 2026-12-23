@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.daemonThreads
-import com.skystormer.skysmapexposer.terrain.NaturalLook.Glow
+import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook.Glow
 import java.io.DataInputStream
 import java.nio.file.Files
 import java.nio.file.Path

@@ -2,16 +2,16 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles
 import com.mojang.serialization.Lifecycle
-import com.skystormer.skysmapexposer.download.journeymap.CacheChunkBuilder
-import com.skystormer.skysmapexposer.download.journeymap.DrawnMaps
-import com.skystormer.skysmapexposer.download.journeymap.GroundUnder
-import com.skystormer.skysmapexposer.download.journeymap.InOrder
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheChunkBuilder
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapDrawnMaps
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapGroundUnder
+import com.skystormer.skysmapexposer.download.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.Holder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Kind
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Note
-import com.skystormer.skysmapexposer.download.journeymap.RegionProgress
-import com.skystormer.skysmapexposer.download.journeymap.RegionProgress.Outcome
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionProgress
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionProgress.Outcome
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.SharedConstants
@@ -145,7 +145,7 @@ class CacheWritesTest {
         }
 
     /** As it reads back from JourneyMap's files. */
-    private fun read(built: CacheChunkBuilder.Built): JourneyMapChunkCache.Chunk {
+    private fun read(built: JourneyMapCacheChunkBuilder.Built): JourneyMapChunkCache.Chunk {
         val blocks = Array<JourneyMapChunkCache.SectionBlocks?>(built.sections.size) { s ->
             val palette = LinkedHashMap<BlockState, Int>()
             val indices = ShortArray(4096) { i ->
@@ -286,7 +286,7 @@ class CacheWritesTest {
 
     @Test
     fun `a region that changes as a worker ends with it is always looked at again`() {
-        val progress = RegionProgress(maxTries = 4, retryMs = 1000)
+        val progress = JourneyMapRegionProgress(maxTries = 4, retryMs = 1000)
         repeat(5_000) {
             progress.begin("overworld", 1L)
             val together = CyclicBarrier(2)
@@ -300,7 +300,7 @@ class CacheWritesTest {
 
     @Test
     fun `a region something was missed in is tried again a few times, and done for each map by itself`() {
-        val progress = RegionProgress(maxTries = 2, retryMs = 1000)
+        val progress = JourneyMapRegionProgress(maxTries = 2, retryMs = 1000)
         progress.begin("overworld", 1L)
         progress.ended("overworld", 1L, wanted = 2, Outcome.MISSED, now = 0)
         assertFalse(progress.isNeeded("overworld", 1L, wanted = 2, now = 999))
@@ -315,13 +315,13 @@ class CacheWritesTest {
 
     @Test
     fun `a chunk drawn or wiped as you left is done again, whichever picture was saved`() {
-        val drawn = DrawnMaps.drawn(0, 2)
-        for (left in listOf(DrawnMaps.unsure(0, drawn), DrawnMaps.unsure(drawn, 0))) {
-            assertTrue(DrawnMaps.isDrawn(left, 2), "this mod's, so wiped before it is drawn again")
-            assertEquals(2, DrawnMaps.toDraw(left, 2))
+        val drawn = JourneyMapDrawnMaps.drawn(0, 2)
+        for (left in listOf(JourneyMapDrawnMaps.unsure(0, drawn), JourneyMapDrawnMaps.unsure(drawn, 0))) {
+            assertTrue(JourneyMapDrawnMaps.isDrawn(left, 2), "this mod's, so wiped before it is drawn again")
+            assertEquals(2, JourneyMapDrawnMaps.toDraw(left, 2))
         }
-        assertEquals(drawn, DrawnMaps.unsure(drawn, drawn))
-        assertEquals(0.toByte(), DrawnMaps.unsure(0, 0))
+        assertEquals(drawn, JourneyMapDrawnMaps.unsure(drawn, drawn))
+        assertEquals(0.toByte(), JourneyMapDrawnMaps.unsure(0, 0))
     }
 
     private companion object {
@@ -334,7 +334,7 @@ class CacheWritesTest {
             Bootstrap.bootStrap()
         }
 
-        val builder: CacheChunkBuilder by lazy {
+        val builder: JourneyMapCacheChunkBuilder by lazy {
             val biomes = MappedRegistry(Registries.BIOME, Lifecycle.stable())
             //? if >=26.3 {
             val vanilla = VanillaRegistries.createWorldLookup()
@@ -342,13 +342,13 @@ class CacheWritesTest {
             /*val vanilla = VanillaRegistries.createLookup()
             *///?}
             vanilla.lookupOrThrow(Registries.BIOME).listElements().forEach { biomes.register(it.key(), it.value(), net.minecraft.core.RegistrationInfo.BUILT_IN) }
-            CacheChunkBuilder(RegistryAccess.ImmutableRegistryAccess(listOf(biomes.freeze())).freeze(), MIN, MAX) { state ->
+            JourneyMapCacheChunkBuilder(RegistryAccess.ImmutableRegistryAccess(listOf(biomes.freeze())).freeze(), MIN, MAX) { state ->
                 when (state?.block) {
-                    null -> GroundUnder.Top.NONE
+                    null -> JourneyMapGroundUnder.Top.NONE
                     // Kelp and grass are plants to JourneyMap; what is of wood it keeps off its topo map.
-                    Blocks.KELP, Blocks.TALL_GRASS, Blocks.OAK_SLAB, Blocks.OAK_PLANKS -> GroundUnder.Top.PLANT
-                    Blocks.OAK_LEAVES, Blocks.OAK_LOG -> GroundUnder.Top.TREE
-                    else -> GroundUnder.Top.GROUND
+                    Blocks.KELP, Blocks.TALL_GRASS, Blocks.OAK_SLAB, Blocks.OAK_PLANKS -> JourneyMapGroundUnder.Top.PLANT
+                    Blocks.OAK_LEAVES, Blocks.OAK_LOG -> JourneyMapGroundUnder.Top.TREE
+                    else -> JourneyMapGroundUnder.Top.GROUND
                 }
             }
         }
@@ -357,11 +357,11 @@ class CacheWritesTest {
     @Test
     fun `no two regions that touch are drawn at once`() {
         val busy = listOf(packXZ(-1, 0), packXZ(5, -7))
-        assertTrue(RegionProgress.isBeside(busy, -1, 0))
-        assertTrue(RegionProgress.isBeside(busy, 0, -1), "a corner")
-        assertTrue(RegionProgress.isBeside(busy, 4, -8))
-        assertFalse(RegionProgress.isBeside(busy, 1, 0))
-        assertFalse(RegionProgress.isBeside(busy, 5, -5))
-        assertFalse(RegionProgress.isBeside(emptyList(), 0, 0))
+        assertTrue(JourneyMapRegionProgress.isBeside(busy, -1, 0))
+        assertTrue(JourneyMapRegionProgress.isBeside(busy, 0, -1), "a corner")
+        assertTrue(JourneyMapRegionProgress.isBeside(busy, 4, -8))
+        assertFalse(JourneyMapRegionProgress.isBeside(busy, 1, 0))
+        assertFalse(JourneyMapRegionProgress.isBeside(busy, 5, -5))
+        assertFalse(JourneyMapRegionProgress.isBeside(emptyList(), 0, 0))
     }
 }

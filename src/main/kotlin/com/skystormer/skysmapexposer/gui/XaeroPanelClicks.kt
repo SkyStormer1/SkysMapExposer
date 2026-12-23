@@ -19,7 +19,7 @@ import java.lang.ref.WeakReference
  * A panel is any widget the screen has that is neither Xaero's nor the game's: this mod's bar and
  * its search box, and the panels and dropdowns of Sky's Structure Map and Sky's Map Shapes.
  */
-object PanelClicks {
+object XaeroPanelClicks {
 
     private var held = WeakReference<GuiEventListener>(null)
 

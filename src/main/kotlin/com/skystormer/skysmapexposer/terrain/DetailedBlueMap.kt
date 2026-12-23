@@ -42,7 +42,7 @@ internal class DetailedBlueMap(
         }
     }
 
-    /** Whether to draw the [NaturalLook], which JourneyMap's pictures can show; it needs the ground around each region too. */
+    /** Whether to draw the [JourneyMapNaturalLook], which JourneyMap's pictures can show; it needs the ground around each region too. */
     var natural = false
 
     /** Set for the 3D tiles of water alone: whether a flat colour at a height looks like water. Land stays Standard's. */
@@ -86,7 +86,7 @@ internal class DetailedBlueMap(
         private val blocks: List<BlockState?>,
         private val biomePicker: BiomePicker? = null,
     ) {
-        /** The whole region's picture in the [NaturalLook], or null for [picture]'s. */
+        /** The whole region's picture in the [JourneyMapNaturalLook], or null for [picture]'s. */
         var natural: IntArray? = null
             internal set
 

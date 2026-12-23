@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
  * How far [JourneyMapOtherMaps] is with each region of each dimension: which maps it is done for,
  * which are tried again later, and which changed while a worker was at them. Any thread.
  */
-internal class RegionProgress(private val maxTries: Int, private val retryMs: Long) {
+internal class JourneyMapRegionProgress(private val maxTries: Int, private val retryMs: Long) {
 
     /** How a worker left a region: done, or with something not to be had yet. */
     enum class Outcome { DONE, MISSED }

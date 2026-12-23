@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.MapCamera
+import com.skystormer.skysmapexposer.XaeroCamera
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
@@ -214,7 +214,7 @@ class MarkerListScreen(private val parent: Screen?) : Screen(Component.translata
     private fun goTo(item: MarkerFilter.Item) {
         if (MapPins.goTo(item.dimension, item.x, item.z, parent, null)) {
             // As the player list does: back to a map that was already open.
-            if (parent is MapCamera) onClose()
+            if (parent is XaeroCamera) onClose()
         } else {
             Ui.tell(Ui.text("skysmapexposer.screen.could_not_open_world", item.name))
         }

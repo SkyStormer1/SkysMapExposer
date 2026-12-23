@@ -6,11 +6,11 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
 import com.skystormer.skysmapexposer.bluemap.MissingMaps
 import com.skystormer.skysmapexposer.download.MapLayers
-import com.skystormer.skysmapexposer.overlay.GapChecks
-import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.XaeroGapChecks
+import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.overlay.SeaFloor
-import com.skystormer.skysmapexposer.overlay.UnshowableRegions
+import com.skystormer.skysmapexposer.overlay.XaeroUnshowableRegions
 import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
@@ -132,10 +132,10 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     @Volatile private var lastPlayerLiveMap: String? = null
     val locks = Locks(folder.resolve("locks.json"), io)
 
-    val gaps = GapStore(folder, io)
+    val gaps = XaeroGapStore(folder, io)
 
     /** Which of your map's regions have been looked at for [gaps]. */
-    val gapChecks = GapChecks(folder.resolve("gap-checks.json"), io)
+    val gapChecks = XaeroGapChecks(folder.resolve("gap-checks.json"), io)
 
     /** Runs [task] on this session's workers; dropped once the session has ended. */
     fun work(task: () -> Unit) {
@@ -200,7 +200,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     }
 
     /** Regions Xaero has a file for but cannot show, which BlueMap covers. */
-    val unshowable = UnshowableRegions(folder.resolve("unshowable-regions.json"), io)
+    val unshowable = XaeroUnshowableRegions(folder.resolve("unshowable-regions.json"), io)
 
     /**
      * Chunks Xaero was last seen to have nothing for, per dimension and layer (the surface, or a

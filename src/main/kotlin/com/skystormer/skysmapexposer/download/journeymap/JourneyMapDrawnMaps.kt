@@ -5,9 +5,9 @@ package com.skystormer.skysmapexposer.download.journeymap
  * drew the chunk on, and, four bits up, the same for those whose land was written again since, so
  * what is there is out of date.
  */
-internal object DrawnMaps {
+internal object JourneyMapDrawnMaps {
 
-    /** The bit of JourneyMap's night map, which its lamps are drawn on too ([DrawnRecord]). */
+    /** The bit of JourneyMap's night map, which its lamps are drawn on too ([JourneyMapDrawnRecord]). */
     const val NIGHT = 1
 
     private const val OUTDATED = 4

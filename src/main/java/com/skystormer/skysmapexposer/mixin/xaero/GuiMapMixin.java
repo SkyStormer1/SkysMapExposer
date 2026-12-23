@@ -6,14 +6,14 @@ import com.skystormer.skysmapexposer.Log;
 import com.skystormer.skysmapexposer.xaero.XaeroAdapter;
 import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes;
 import com.skystormer.skysmapexposer.HookErrors;
-import com.skystormer.skysmapexposer.MapCamera;
+import com.skystormer.skysmapexposer.XaeroCamera;
 import com.skystormer.skysmapexposer.MapExtras;
 import com.skystormer.skysmapexposer.xaero.XaeroMapMenus;
 import com.skystormer.skysmapexposer.xaero.XaeroDimension;
 import com.skystormer.skysmapexposer.OtherDimensionCoords;
 import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrain;
 import com.skystormer.skysmapexposer.gui.MapPanels;
-import com.skystormer.skysmapexposer.gui.PanelClicks;
+import com.skystormer.skysmapexposer.gui.XaeroPanelClicks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -69,8 +69,8 @@ import java.util.ArrayList;
  * <p>Layers: the widgets, panels included, are drawn in a layer above everything Xaero drew on the
  * map, and the right-click menu in one above them, so a panel always covers the map's text.
  *
- * <p>Camera: {@link MapCamera}, so the player list can move the open map to someone. Clicks over
- * a panel go to it before Xaero's buttons ({@link PanelClicks}). And the
+ * <p>Camera: {@link XaeroCamera}, so the player list can move the open map to someone. Clicks over
+ * a panel go to it before Xaero's buttons ({@link XaeroPanelClicks}). And the
  * mouse wheel goes to the {@link MapPanels} first when it is over one, as Xaero would otherwise zoom.
  *
  * <p>The locals are taken by name, which Xaero's jar keeps. If a future Xaero renames one, MixinExtras
@@ -84,7 +84,7 @@ import java.util.ArrayList;
  * Xaero as if this mod were not there.
  */
 @Mixin(targets = "xaero.map.gui.GuiMap", remap = false)
-public abstract class GuiMapMixin implements MapCamera {
+public abstract class GuiMapMixin implements XaeroCamera {
 
     // Xaero's own fields. A Xaero that renames or retypes one of these leaves this whole mixin out
     // (the config is not required, so the game still starts; Mixin logs it and /mapexposer says the
@@ -236,11 +236,11 @@ public abstract class GuiMapMixin implements MapCamera {
         }
     }
 
-    /** Panels before Xaero's buttons ({@link PanelClicks}): a click over one is its alone. */
+    /** Panels before Xaero's buttons ({@link XaeroPanelClicks}): a click over one is its alone. */
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$panelsFirst(MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
         try {
-            if (PanelClicks.clicked((Screen) (Object) this, event, doubleClick)) cir.setReturnValue(true);
+            if (XaeroPanelClicks.clicked((Screen) (Object) this, event, doubleClick)) cir.setReturnValue(true);
         } catch (Throwable e) {
             HookErrors.skipped("click hook on Xaero's map", e);
         }
@@ -249,7 +249,7 @@ public abstract class GuiMapMixin implements MapCamera {
     @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$panelsLetGo(MouseButtonEvent event, CallbackInfoReturnable<Boolean> cir) {
         try {
-            if (PanelClicks.released((Screen) (Object) this, event)) cir.setReturnValue(true);
+            if (XaeroPanelClicks.released((Screen) (Object) this, event)) cir.setReturnValue(true);
         } catch (Throwable e) {
             HookErrors.skipped("mouse release hook on Xaero's map", e);
         }

@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.BlueMap
-import com.skystormer.skysmapexposer.overlay.UnshowableRegions
+import com.skystormer.skysmapexposer.overlay.XaeroUnshowableRegions
 import com.skystormer.skysmapexposer.tiles.Eviction
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.TileCache
@@ -663,35 +663,35 @@ class TileCacheTest {
 
     @Test
     fun `a region whose file is there but which Xaero never loads is covered, one still loading is not`(@TempDir folder: Path) {
-        val regions = UnshowableRegions(null, Direct())
+        val regions = XaeroUnshowableRegions(null, Direct())
         var now = 0L
-        repeat(20) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
+        repeat(20) { regions.observe(folder, 1, 2, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertFalse(regions.covers(folder, 1, 2, 500), "covered while it may only be loading")
-        repeat(15) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
+        repeat(15) { regions.observe(folder, 1, 2, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertTrue(regions.covers(folder, 1, 2, 500))
         assertEquals(1, regions.count)
 
         // Never tried: left alone however long it is on screen.
-        repeat(60) { regions.observe(folder, 3, 3, 500, UnshowableRegions.Seen.NOTHING, now); now += 1000 }
+        repeat(60) { regions.observe(folder, 3, 3, 500, XaeroUnshowableRegions.Seen.NOTHING, now); now += 1000 }
         assertFalse(regions.covers(folder, 3, 3, 500))
         // Off screen in between: the wait starts again.
-        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_SHOWN, now)
-        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_SHOWN, now + 60_000)
+        regions.observe(folder, 4, 4, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now)
+        regions.observe(folder, 4, 4, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now + 60_000)
         assertFalse(regions.covers(folder, 4, 4, 500))
     }
 
     @Test
     fun `once the region file changes it is asked about again`(@TempDir folder: Path) {
         val file = folder.resolve("unshowable.json")
-        val regions = UnshowableRegions(file, Direct())
+        val regions = XaeroUnshowableRegions(file, Direct())
         var now = 0L
-        repeat(35) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
+        repeat(35) { regions.observe(folder, 1, 2, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertTrue(regions.covers(folder, 1, 2, 500))
         regions.save()
-        assertTrue(UnshowableRegions(file, Direct()).covers(folder, 1, 2, 500), "not kept on disk")
+        assertTrue(XaeroUnshowableRegions(file, Direct()).covers(folder, 1, 2, 500), "not kept on disk")
 
         assertFalse(regions.covers(folder, 1, 2, 600)) // Xaero saved the region again
-        regions.observe(folder, 1, 2, 600, UnshowableRegions.Seen.SHOWN, now)
+        regions.observe(folder, 1, 2, 600, XaeroUnshowableRegions.Seen.SHOWN, now)
         assertEquals(0, regions.count)
     }
 }

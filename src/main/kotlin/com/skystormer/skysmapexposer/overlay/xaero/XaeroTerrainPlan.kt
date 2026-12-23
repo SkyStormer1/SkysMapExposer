@@ -17,7 +17,7 @@ import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.tiles.TileIndex
 import com.skystormer.skysmapexposer.tiles.TileStore
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.overlay.UnshowableRegions
+import com.skystormer.skysmapexposer.overlay.XaeroUnshowableRegions
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.tiles.TileStore.Mask
 //? if >=26.3 {
@@ -453,7 +453,7 @@ object XaeroTerrainPlan {
         return live
     }
 
-    /** Whether the chunk's region is one Xaero has a file for but cannot show ([UnshowableRegions]). */
+    /** Whether the chunk's region is one Xaero has a file for but cannot show ([XaeroUnshowableRegions]). */
     private fun unshowable(target: Target, chunkX: Int, chunkZ: Int, regionsKnown: Boolean): Boolean {
         if (!regionsKnown || target.session.unshowable.count == 0) return false
         val minute = target.session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5)
@@ -461,7 +461,7 @@ object XaeroTerrainPlan {
     }
 
     /**
-     * Has [UnshowableRegions] look at the regions of the layer in view, close up, where Xaero
+     * Has [XaeroUnshowableRegions] look at the regions of the layer in view, close up, where Xaero
      * always loads what it shows. With [debug], also writes what Xaero has of each to the log.
      */
     fun watchRegions(target: Target, mapProcessor: MapProcessor, minX: Double, maxX: Double, minZ: Double, maxZ: Double, closeUp: Boolean, debug: Boolean) {
@@ -482,9 +482,9 @@ object XaeroTerrainPlan {
                 val state = region?.loadState?.toInt()
                 if (closeUp) {
                     val seen = when {
-                        region == null -> UnshowableRegions.Seen.NOTHING
-                        state == LOADED || showsPicture(region) -> UnshowableRegions.Seen.SHOWN
-                        else -> UnshowableRegions.Seen.NOT_SHOWN
+                        region == null -> XaeroUnshowableRegions.Seen.NOTHING
+                        state == LOADED || showsPicture(region) -> XaeroUnshowableRegions.Seen.SHOWN
+                        else -> XaeroUnshowableRegions.Seen.NOT_SHOWN
                     }
                     session.unshowable.observe(folder, rx, rz, minute, seen, now)
                 }

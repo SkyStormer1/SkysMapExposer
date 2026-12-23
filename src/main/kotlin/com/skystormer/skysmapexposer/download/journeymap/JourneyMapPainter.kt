@@ -6,7 +6,7 @@ import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
-import com.skystormer.skysmapexposer.terrain.NaturalLook
+import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.downloadColumns
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.daemonThreads
@@ -163,7 +163,7 @@ internal class JourneyMapPainter private constructor(
             // for a hole, and draws a line along it: they come from the ground around, with only the holes
             // BlueMap has, or not at all ([WorldMapLivePatch.ground]).
             for (i in columns.chunks.indices) if (!patch.replace.get(i) && !patch.fillEmpty.get(i)) columns.chunks[i] = null
-            val around = NaturalLook.Around(patch.regionX, patch.regionZ).also { patch.ground.values.forEach(it::fill) }
+            val around = JourneyMapNaturalLook.Around(patch.regionX, patch.regionZ).also { patch.ground.values.forEach(it::fill) }
             return painter.paint(columns) { cx, cz ->
                 if (besideAny(columns, cx, cz)) flatChunk(around, cx, cz, guesser, columns, patch.picture.guess) else null
             }?.also { landOnly(it, columns) }
