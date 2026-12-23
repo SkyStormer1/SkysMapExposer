@@ -9,8 +9,10 @@ import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.download.BlockGuesser
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.PatchTurns
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
@@ -63,7 +65,7 @@ internal object JourneyMapLiveSync {
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private val writer: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JM live sync"))
     private val written = ConcurrentLinkedQueue<Written>()
-    private var serversTurn = false
+    private val turns = PatchTurns()
     private val writing = AtomicInteger()
     /** Patches off the queue, painted by JourneyMap where it can ([LivePatch.painted]). */
     private val painted = ConcurrentLinkedQueue<LivePatch>()
@@ -220,7 +222,7 @@ internal object JourneyMapLiveSync {
     private fun keepBiomes(patch: LivePatch, biomes: Path, synced: BitSet) {
         if (synced.isEmpty) return
         try {
-            if (patch is MapLand.Patch) return JourneyMapImportedBiomes.add(biomes, patch.regionX, patch.regionZ, only(patch.land, synced))
+            if (patch is LandPatch) return JourneyMapImportedBiomes.add(biomes, patch.regionX, patch.regionZ, only(patch.land, synced))
             if (patch !is WorldMapLivePatch) return
             val guess = patch.picture.guess?.takeIf { Config.guessBiomes } ?: return
             JourneyMapImportedBiomes.addGuess(biomes, patch.regionX, patch.regionZ, guess) { px, pz ->
@@ -231,16 +233,9 @@ internal object JourneyMapLiveSync {
         }
     }
 
-    /** The next patch to write, from the server and from BlueMap by turns. Null if there is none. */
-    private fun nextPatch(): LivePatch? {
-        serversTurn = !serversTurn
-        val blueMaps = { if (Config.worldMapLiveSync) queue.poll() else null }
-        return if (serversTurn) MapLand.current?.nextPatch() ?: blueMaps() else blueMaps() ?: MapLand.current?.nextPatch()
-    }
-
     /** The next patch of the queue, painted on the writer thread as a download is, so what it changes looks like the ground around it. */
     private fun paintNext() {
-        val patch = nextPatch() ?: return
+        val patch = turns.next { if (Config.worldMapLiveSync) queue.poll() else null } ?: return
         if (!patch.isCurrent) return
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return patch.putBack(failed = false)
         if (patch is WorldMapLivePatch && Config.detailedLook != Config.DetailedLook.EXPLORED) {
@@ -252,9 +247,9 @@ internal object JourneyMapLiveSync {
             try {
                 when (patch) {
                     is WorldMapLivePatch -> patch.painted = JourneyMapEdits.paintLive(patch, registries)
-                    is MapLand.Patch -> {
+                    is LandPatch -> {
                         patch.picture = JourneyMapShared.picture(patch.land)
-                        patch.painted = JourneyMapEdits.paintServerLand(patch)
+                        patch.painted = JourneyMapEdits.paintLand(patch)
                     }
                 }
             } catch (e: Exception) {
@@ -400,7 +395,7 @@ internal object JourneyMapLiveSync {
 
     /** The blocks of the [chunks] of [patch], for JourneyMap's chunk cache. On [writer]. */
     private fun columnsOf(patch: LivePatch, registries: RegistryAccess, chunks: BitSet): SharedTerrain.Region? {
-        if (patch is MapLand.Patch) return only(patch.land, chunks)
+        if (patch is LandPatch) return only(patch.land, chunks)
         if (patch !is WorldMapLivePatch) return null
         val key = registries to patch.dimension
         val guesser = guesser?.takeIf { it.first == key }?.second

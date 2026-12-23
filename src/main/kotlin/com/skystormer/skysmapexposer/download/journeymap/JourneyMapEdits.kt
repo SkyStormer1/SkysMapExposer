@@ -21,11 +21,11 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.sharing.ShareFormat
-import com.skystormer.skysmapexposer.serverdata.MapLand
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
@@ -270,8 +270,8 @@ internal object JourneyMapEdits {
         }?.also { landOnly(it, columns) }
     }
 
-    /** The server's land in [patch] as JourneyMap paints it, for its live writer; null where it cannot. Off the client thread. */
-    fun paintServerLand(patch: MapLand.Patch): IntArray? = JourneyMapPainter.of(patch.dimension)?.paint(patch.land) { cx, cz ->
+    /** The land in [patch] as JourneyMap paints it, for its live writer; null where it cannot. Off the client thread. */
+    fun paintLand(patch: LandPatch): IntArray? = JourneyMapPainter.of(patch.dimension)?.paint(patch.land) { cx, cz ->
         // JourneyMap takes a chunk it does not have for a hole, and draws a line along it.
         if (!besideAny(patch.land, cx, cz)) null else patch.beside(cx, cz) ?: carriedOn(patch.land, cx, cz)
     }

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.serverdata
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.EdgeFill
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -174,6 +175,15 @@ class ServerGroundTest {
         edge.next(emptySet(), 101_000, 1000)
         edge.next(ring, 102_000, 1000)
         assertEquals(ring.size, edge.next(ring, 103_000, 1000).size)
+    }
+
+    @Test
+    fun `the edge is only filled in with a feature on that writes into your map`() {
+        assertTrue(EdgeFill.mayFill(liveSync = true, serverLand = false, mapTakesLand = true, mapsAllowed = true), "a server with only a BlueMap")
+        assertTrue(EdgeFill.mayFill(liveSync = false, serverLand = true, mapTakesLand = true, mapsAllowed = true))
+        assertFalse(EdgeFill.mayFill(liveSync = false, serverLand = false, mapTakesLand = true, mapsAllowed = true), "nothing is on")
+        assertFalse(EdgeFill.mayFill(liveSync = true, serverLand = true, mapTakesLand = false, mapsAllowed = true), "single player, or JourneyMap in the Nether")
+        assertFalse(EdgeFill.mayFill(liveSync = true, serverLand = true, mapTakesLand = true, mapsAllowed = false), "you or the server said no")
     }
 
     // --- Guessed biomes ---

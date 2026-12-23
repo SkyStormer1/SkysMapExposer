@@ -169,6 +169,9 @@ object VoxyLiveSync {
     /** Whether it has tiles left to go through, as against watching for changes. */
     val working: Boolean get() = job?.let { !it.stopped && !(it.caughtUp && it.worldMapCaughtUp) } ?: false
 
+    /** Whether it keeps your map of [dimension] up to date, so it is switched on and BlueMap has that map. */
+    fun keepsMap(dimension: String): Boolean = Config.worldMapLiveSync && job?.let { !it.stopped && it.worldMapEnabled && it.dimension == dimension } ?: false
+
     /** Whether it has work to do in its turns while a fill runs ([WorkTurns]). */
     val wantsTurn: Boolean get() = job?.let { !it.stopped && (!it.worldMapCaughtUp || it.liveQueue.size() > 0) } ?: false
 

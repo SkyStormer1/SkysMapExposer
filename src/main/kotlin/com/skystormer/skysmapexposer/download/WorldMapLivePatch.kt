@@ -5,6 +5,8 @@ import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.serverdata.MapLand
+import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import net.minecraft.client.multiplayer.ClientLevel
@@ -159,6 +161,47 @@ abstract class LivePatch(
         /** How often a patch that can't be written is tried, and how long it waits after each time. */
         const val MAX_TRIES = 5
         const val TRY_AGAIN_MS = 5_000L
+    }
+}
+
+/** A [LivePatch] of real blocks, by chunk ([columns]): the server's land ([MapLand]), or chunks the game has ([EdgeFill]). */
+internal abstract class LandPatch(
+    dimension: String, regionX: Int, regionZ: Int, columns: (Int) -> SharedTerrain.SharedChunk?,
+) : LivePatch(dimension, regionX, regionZ, BitSet(CHUNKS_PER_REGION), BitSet(CHUNKS_PER_REGION)) {
+
+    /** Its chunks as they go onto the map. */
+    val land = SharedTerrain.Region(regionX, regionZ).also { for (index in 0 until CHUNKS_PER_REGION) it.chunks[index] = columns(index) }
+
+    /** Its picture for JourneyMap, where JourneyMap can't paint it itself. */
+    @Volatile var picture: IntArray? = null
+
+    /** What is beside the region and also on its way. */
+    abstract fun beside(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk?
+
+    override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int = if (land.chunks[chunkInRegionZ * 32 + chunkInRegionX] != null) 256 else 0
+
+    override fun flatColour(px: Int, pz: Int): Int = picture?.get(pz * SIDE + px) ?: 0
+
+    private companion object {
+        /** The pixels along one side of a region. */
+        const val SIDE = 512
+    }
+}
+
+/** Whose patch a map's live writer takes next: the ring's ([EdgeFill]), the server's and BlueMap's by turns, so none waits for the others. */
+internal class PatchTurns {
+    private var turn = 0
+
+    /** Null if there is none. [blueMaps] takes BlueMap's next one. Client thread. */
+    fun next(blueMaps: () -> LivePatch?): LivePatch? {
+        turn = (turn + 1) % 3
+        return (0 until 3).firstNotNullOfOrNull {
+            when ((turn + it) % 3) {
+                0 -> EdgeFill.nextPatch()
+                1 -> MapLand.current?.nextPatch()
+                else -> blueMaps()
+            }
+        }
     }
 }
 

@@ -1,19 +1,16 @@
 package com.skystormer.skysmapexposer.serverdata
 
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.ServerRecords
-import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.download.EdgeFill
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
-import net.minecraft.core.SectionPos
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.LightLayer
 import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 /**
  * Your map: Xaero's World Map or JourneyMap, whichever this mod draws on. Chunks are turned into what the map shows of them
@@ -24,11 +21,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
     override val name = NAME
 
     /** What a chunk shows on a map, and the second the server's copy of it is from. */
-    class Seen(
-        val columns: SharedTerrain.SharedChunk, val time: Long, val biomesKnown: Boolean,
-        /** Not sent for far terrain, but the real chunk, at the edge of what the game has loaded ([MapEdge]). Only fills what is empty. */
-        val atEdge: Boolean = false,
-    )
+    class Seen(val columns: SharedTerrain.SharedChunk, val time: Long, val biomesKnown: Boolean)
 
     private val queue = MapQueue<Seen>(MOST_WAITING)
 
@@ -66,44 +59,6 @@ internal class MapLand(private val dimension: String, private val records: Serve
         for (at in leftOut.take(ASK_AGAIN)) if (leftOut.remove(at)) drop(at)
     }
 
-    private val edge = MapEdge()
-    private var ticks = 0
-
-    /** Fills in the ring the map leaves empty around the loaded chunks, from those chunks themselves, a few each tick. */
-    override fun tick() {
-        val waiting = toFill
-        if (waiting.isNotEmpty()) {
-            toFill = waiting.drop(EDGE_PER_TICK)
-            val level = Minecraft.getInstance().level ?: return
-            for (at in waiting.take(EDGE_PER_TICK)) fill(level, Protocol.x(at), Protocol.z(at))
-        }
-        if (++ticks % EDGE_TICKS != 0 || !ServerData.onMaps || ServerData.paused || queue.isFull) return
-        val client = Minecraft.getInstance()
-        val level = client.level?.takeIf { MapExposerClient.dimensionOf(it) == dimension } ?: return
-        val at = client.player?.chunkPosition() ?: return
-        toFill = edge.next(MapEdge.of(at.x(), at.z(), client.options.effectiveRenderDistance + 1) { x, z -> MapExposerClient.hasServersChunk(level, x, z) }, System.currentTimeMillis(), MOST_AT_EDGE)
-    }
-
-    private var toFill: List<Long> = emptyList()
-
-    /** The blocks are copied here, as the game may change them, and looked through on a thread of its own. */
-    private fun fill(level: ClientLevel, x: Int, z: Int) {
-        if (MapExposerClient.dimensionOf(level) != dimension || queue.find(x, z) != null || !isRealNow(level, x, z)) return
-        val chunk = level.chunkSource.getChunk(x, z, false) ?: return
-        val light = level.lightEngine.getLayerListener(LightLayer.BLOCK)
-        val sections = Array(chunk.sections.size) {
-            val y = level.minSectionY + it
-            Section(y, chunk.sections[it].copy(), light.getDataLayerData(SectionPos.of(x, y, z))?.copy(), null)
-        }
-        EDGES.execute {
-            Log.guarded("Could not fill in a chunk at the edge of your map") {
-                val now = System.currentTimeMillis()
-                val columns = SurfaceColumns.of(sections)
-                if (columns != null && current === this) queue.add(x, z, Seen(columns, now / 1000L, biomesKnown = true, atEdge = true), now)
-            }
-        }
-    }
-
     override fun close() {
         if (current === this) current = null
         queue.clear()
@@ -120,10 +75,6 @@ internal class MapLand(private val dimension: String, private val records: Serve
         for (index in 0 until MapQueue.CHUNKS) {
             val seen = batch[index] ?: continue
             val (x, z) = batch.regionX * 32 + (index and 31) to batch.regionZ * 32 + (index shr 5)
-            if (seen.atEdge) {
-                patch.fillEmpty.set(index)
-                continue
-            }
             if (isRealNow(client.level, x, z)) continue
             if (ServerGround.mayReplace(records, dimension, x, z, seen.time)) patch.replace.set(index)
             else if (!records.worldMapSyncIndex.isExternal(dimension, x, z)) patch.fillEmpty.set(index)
@@ -139,14 +90,11 @@ internal class MapLand(private val dimension: String, private val records: Serve
     /** What is on its way for a chunk, for the shading at the edge of the region beside it. Any thread. */
     fun columnsAt(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = queue.find(chunkX, chunkZ)?.columns
 
+    /** [columnsAt], if it is for [dimension]. */
+    fun columnsAt(dimension: String, chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = if (dimension == this.dimension) columnsAt(chunkX, chunkZ) else null
+
     /** One region of the server's land for the map's live writer. */
-    inner class Patch(private val batch: MapQueue.Batch<Seen>) : LivePatch(dimension, batch.regionX, batch.regionZ, BitSet(CHUNKS_PER_REGION), BitSet(CHUNKS_PER_REGION)) {
-
-        /** Its chunks as they go onto the map. */
-        val land = SharedTerrain.Region(regionX, regionZ).also { for (index in 0 until MapQueue.CHUNKS) it.chunks[index] = batch[index]?.columns }
-
-        /** Its picture for JourneyMap, where JourneyMap can't paint it itself. */
-        @Volatile var picture: IntArray? = null
+    inner class Patch(private val batch: MapQueue.Batch<Seen>) : LandPatch(dimension, batch.regionX, batch.regionZ, { batch[it]?.columns }) {
 
         /** Chunks JourneyMap may still name an older biome in ([JourneyMapLiveSync][com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync]). */
         @Volatile var oldBiomes: BitSet? = null
@@ -156,19 +104,12 @@ internal class MapLand(private val dimension: String, private val records: Serve
         override val isCurrent: Boolean get() = ServerRecords.current === records
         override val switchedOn: Boolean get() = current === this@MapLand && ServerData.onMaps
 
-        /** What is beside the region and also on its way. */
-        fun beside(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = columnsAt(chunkX, chunkZ)
-
-        override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int = if (land.chunks[chunkInRegionZ * 32 + chunkInRegionX] != null) 256 else 0
-
-        override fun flatColour(px: Int, pz: Int): Int = picture?.get(pz * SIDE + px) ?: 0
+        override fun beside(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = columnsAt(chunkX, chunkZ) ?: EdgeFill.columnsAt(dimension, chunkX, chunkZ)
 
         /** The game has the real chunk now, or you were there since this was put together. */
         override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean {
-            val index = MapQueue.indexOf(chunkX, chunkZ)
-            // Its land is the real chunk's, and it only goes where the map has nothing.
-            if (batch[index]?.atEdge == true) return false
             if (isRealNow(level, chunkX, chunkZ)) return true
+            val index = MapQueue.indexOf(chunkX, chunkZ)
             return replace.get(index) && !ServerGround.mayReplace(records, dimension, chunkX, chunkZ, batch[index]?.time ?: return true)
         }
 
@@ -176,11 +117,6 @@ internal class MapLand(private val dimension: String, private val records: Serve
             for ((x, z) in chunks) {
                 val index = MapQueue.indexOf(x, z)
                 val seen = batch[index] ?: continue
-                // You are there, so it is yours like any other, and no record has to say more.
-                if (seen.atEdge) {
-                    edge.done(Protocol.pack(x, z))
-                    continue
-                }
                 ServerGround.note(records, dimension, x, z, seen.time, seen.biomesKnown && oldBiomes?.get(index) != true, map)
             }
         }
@@ -199,10 +135,6 @@ internal class MapLand(private val dimension: String, private val records: Serve
             for (index in 0 until MapQueue.CHUNKS) {
                 if (!replace.get(index) && !fillEmpty.get(index)) continue
                 val (x, z) = regionX * 32 + (index and 31) to regionZ * 32 + (index shr 5)
-                if (batch[index]?.atEdge == true) {
-                    if (external.get(index)) edge.done(Protocol.pack(x, z))
-                    continue
-                }
                 when {
                     // Noted in [wrote].
                     synced.get(index) -> Unit
@@ -228,13 +160,5 @@ internal class MapLand(private val dimension: String, private val records: Serve
         private const val MOST_WAITING = 6000
         private const val STUCK_AFTER_MS = 60_000L
         private const val ASK_AGAIN = 256
-
-        private const val EDGE_TICKS = 40
-        private const val EDGE_PER_TICK = 2
-        private const val MOST_AT_EDGE = 60
-        private val EDGES = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer map edge"))
-
-        /** The pixels along one side of a region. */
-        private const val SIDE = 512
     }
 }

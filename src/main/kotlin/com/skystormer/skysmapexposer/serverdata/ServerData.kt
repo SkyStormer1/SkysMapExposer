@@ -66,6 +66,13 @@ object ServerData {
     val onMaps: Boolean get() = heardServer && !noMaps && Config.serverDataOnMaps(address)
 
     /**
+     * Whether chunks the game has may be filled in on your maps ([com.skystormer.skysmapexposer.download.EdgeFill]), also where
+     * no land is taken from the server. Not before the server had its chance to say no, where it can be heard at all.
+     */
+    val mayFillMaps: Boolean get() =
+        (heardServer || way == Way.NONE || Minecraft.getInstance().hasSingleplayerServer()) && !noMaps && !disk.full && Config.serverDataOnMaps(address)
+
+    /**
      * Whether your map mods can skip the server's land that Bobby shows. As long as they can't, Bobby gets no land from a
      * server that said no, because it would end up on your map.
      */

@@ -6,15 +6,16 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.PatchTurns
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.xaero.Backfill
-import com.skystormer.skysmapexposer.serverdata.MapLand
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
@@ -98,7 +99,7 @@ internal object XaeroLiveSync {
 
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private var active: Active? = null
-    private var serversTurn = false
+    private val turns = PatchTurns()
     private class Saving(val save: XaeroWriter.Save, val active: Active) {
         val region: MapRegion get() = save.region
     }
@@ -187,7 +188,7 @@ internal object XaeroLiveSync {
         val base = dimension.mainFolderPath?.resolve(multiworld) ?: return
 
         if (active == null && saving.size < MAX_SAVING) {
-            val next = nextPatch()
+            val next = turns.next { if (Config.worldMapLiveSync) queue.poll() else null }
             if (next != null) {
                 if (!next.isCurrent) return
                 // Another dimension's map is on screen, or this region is still being saved.
@@ -320,16 +321,9 @@ internal object XaeroLiveSync {
         saving.add(Saving(save, current))
     }
 
-    /** The next patch to write, from the server and from BlueMap by turns. Null if there is none. */
-    private fun nextPatch(): LivePatch? {
-        serversTurn = !serversTurn
-        val blueMaps = { if (Config.worldMapLiveSync) queue.poll() else null }
-        return if (serversTurn) MapLand.current?.nextPatch() ?: blueMaps() else blueMaps() ?: MapLand.current?.nextPatch()
-    }
-
     /** What to write for [patch], as Xaero's blocks. Null until the colours it needs have been worked out. */
     private fun pixelsOf(patch: LivePatch, level: ClientLevel, deadline: Long): XaeroWriter.Pixels? {
-        if (patch is MapLand.Patch) return TerrainFormat.SharedRegion(patch.land)
+        if (patch is LandPatch) return TerrainFormat.SharedRegion(patch.land)
         if (patch !is WorldMapLivePatch) return null
         val colours = palette?.takeIf { paletteSession === patch.session && paletteDimension == patch.dimension }
             ?: XaeroPalette(level, patch.dimension).also {

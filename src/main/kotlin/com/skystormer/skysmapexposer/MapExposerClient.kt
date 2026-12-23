@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.EdgeFill
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.pins.MapPins
@@ -203,6 +204,7 @@ object MapExposerClient : ClientModInitializer {
         lastLevel = null
         SetupPrompt.left()
         leaving("the server's land") { ServerData.left() }
+        leaving("the edge of the map") { EdgeFill.forget() }
         leaving("the BlueMap session") { Session.end() }
         leaving("the marker filter") { MarkerFilter.forget() }
         leaving("live sync") { VoxyLiveSync.forget() }
@@ -269,6 +271,7 @@ object MapExposerClient : ClientModInitializer {
         TerrainFill.tick(client)
         VoxyLiveSync.tick(Session.current)
         ServerData.tick(client)
+        EdgeFill.tick(client)
         MapSkip.tick(client.level)
         // Not once the world is gone: Voxy's queue is then empty because it was thrown away.
         if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
