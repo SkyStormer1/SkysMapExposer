@@ -165,6 +165,11 @@ class SurfaceChunkBuilder(
         }
     }
 
+    /** Clears all cached region biome guesses to release memory. */
+    fun clearGuesses() {
+        regionGuesses.clear()
+    }
+
     fun build(chunks: List<ChunkPos>, source: LowresSource): List<BuiltChunk> {
         if (chunks.isEmpty()) return emptyList()
         return chunks.mapNotNull { buildChunk(it, source) }

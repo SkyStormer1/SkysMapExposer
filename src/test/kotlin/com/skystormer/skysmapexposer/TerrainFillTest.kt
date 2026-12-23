@@ -93,4 +93,22 @@ class TerrainFillTest {
         assertTrue(tiles.get(4L) { fetched++; pending } === tiles.get(4L) { fetched++; pending })
         assertEquals(5, fetched)
     }
+
+    @Test
+    fun `SharedTiles evicts oldest completed entries past byte cap and keeps in-flight futures`() {
+        val tiles = SharedTiles<Int>(keep = 16, maxBytes = 100L) { it.toLong() }
+        val inFlight = java.util.concurrent.CompletableFuture<Int>()
+        tiles.get(1L) { java.util.concurrent.CompletableFuture.completedFuture(40) }
+        tiles.get(2L) { inFlight }
+        tiles.get(3L) { java.util.concurrent.CompletableFuture.completedFuture(40) }
+        tiles.get(4L) { java.util.concurrent.CompletableFuture.completedFuture(40) }
+        // 40 + 40 + 40 = 120 > 100, so oldest completed (1L) is evicted while in-flight (2L) stays.
+        assertEquals(null, tiles.peek(1L))
+        assertTrue(tiles.peek(2L) === inFlight)
+        assertEquals(40, tiles.peek(3L)?.join())
+        assertEquals(40, tiles.peek(4L)?.join())
+
+        tiles.remove(3L)
+        assertEquals(null, tiles.peek(3L))
+    }
 }

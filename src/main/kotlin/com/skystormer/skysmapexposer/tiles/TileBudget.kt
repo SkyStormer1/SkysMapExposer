@@ -2,6 +2,8 @@ package com.skystormer.skysmapexposer.tiles
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.FrameBudget
+import java.lang.management.ManagementFactory
+import java.lang.management.MemoryType
 
 /**
  * Which tiles to let go of ([TileStore.trim]). Both maps draw from one store, so closing the world
@@ -98,6 +100,13 @@ class FramePacer(
     /** The texture memory budget, halved while the heap is low. */
     fun budgetBytes(): Long = Config.textureBudgetMb * 1024L * 1024L / (if (heapLow) 2 else 1)
 
+    data class HeapSnapshot(val used: Long, val max: Long) {
+        val usedShare: Double get() = if (max <= 0L) 0.0 else (used.toDouble() / max).coerceIn(0.0, 1.0)
+        val freeShare: Double get() = (1.0 - usedShare).coerceIn(0.0, 1.0)
+    }
+
+    internal class PoolSample(val name: String, val used: Long, val max: Long)
+
     companion object {
         /** Frames taking longer than this to work out (fewer than 40 a second could be drawn) are slow. */
         const val SLOW_NANOS = 25_000_000L
@@ -107,10 +116,51 @@ class FramePacer(
         /** The one the client ticks. */
         val game = FramePacer()
 
-        fun freeHeapShare(): Double {
-            val runtime = Runtime.getRuntime()
-            val used = runtime.totalMemory() - runtime.freeMemory()
-            return (runtime.maxMemory() - used).toDouble() / runtime.maxMemory()
+        private fun isYoungPool(name: String): Boolean {
+            val lower = name.lowercase()
+            return "eden" in lower || "survivor" in lower || "young" in lower || "nursery" in lower
         }
+
+        /**
+         * On generational GCs (G1GC, Generational ZGC, Parallel, Serial), judges the fullest
+         * tenured/old-gen pool so routine Eden churn does not trigger false low-memory pauses.
+         * Falls back to total runtime heap on non-generational GCs or when pools are unavailable.
+         */
+        internal fun tenuredSnapshot(pools: List<PoolSample>, runtimeUsed: Long, runtimeMax: Long): HeapSnapshot {
+            val hasYoung = pools.any { isYoungPool(it.name) }
+            if (hasYoung) {
+                var best: HeapSnapshot? = null
+                var bestShare = -1.0
+                for (pool in pools) {
+                    if (isYoungPool(pool.name) || pool.used < 0L) continue
+                    val effectiveMax = if (pool.max > 0L) pool.max else runtimeMax
+                    if (effectiveMax <= 0L) continue
+                    val share = pool.used.toDouble() / effectiveMax
+                    if (share > bestShare) {
+                        bestShare = share
+                        best = HeapSnapshot(pool.used, effectiveMax)
+                    }
+                }
+                if (best != null) return best
+            }
+            return HeapSnapshot(runtimeUsed.coerceAtLeast(0L), runtimeMax.coerceAtLeast(1L))
+        }
+
+        fun heapSnapshot(): HeapSnapshot {
+            val runtime = Runtime.getRuntime()
+            val runtimeUsed = runtime.totalMemory() - runtime.freeMemory()
+            val runtimeMax = runtime.maxMemory()
+            val pools = runCatching {
+                ManagementFactory.getMemoryPoolMXBeans()
+                    .filter { it.type == MemoryType.HEAP }
+                    .mapNotNull { bean ->
+                        val usage = bean.usage ?: return@mapNotNull null
+                        PoolSample(bean.name.orEmpty(), usage.used, usage.max)
+                    }
+            }.getOrDefault(emptyList())
+            return tenuredSnapshot(pools, runtimeUsed, runtimeMax)
+        }
+
+        fun freeHeapShare(): Double = heapSnapshot().freeShare
     }
 }

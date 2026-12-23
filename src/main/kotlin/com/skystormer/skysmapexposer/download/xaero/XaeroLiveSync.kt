@@ -101,7 +101,18 @@ internal object XaeroLiveSync {
 
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private var active: Active? = null
-    private class Saving(val region: MapRegion, val active: Active, val since: Long)
+    private class Saving(
+        val region: MapRegion,
+        val session: Session?,
+        val dimension: String,
+        val regionX: Int,
+        val regionZ: Int,
+        val hashes: IntArray,
+        val activeSince: Long,
+        val synced: BitSet,
+        val external: BitSet,
+        val since: Long,
+    )
     private val saving = ArrayList<Saving>()
     private var palette: XaeroPalette? = null
     private var paletteSession: Session? = null
@@ -137,22 +148,21 @@ internal object XaeroLiveSync {
         val now = System.currentTimeMillis()
         saving.removeAll { pending ->
             val saved = XaeroWriter.saved(pending.region)
-            if (saved && pending.active.patch.session === Session.current) {
-                val patch = pending.active.patch
-                val visits = patch.session?.visits
-                val synced = pending.active.synced
-                val external = pending.active.external
+            if (saved && pending.session === Session.current) {
+                val visits = pending.session?.visits
+                val synced = pending.synced
+                val external = pending.external
                 val touched = (synced.clone() as BitSet).apply { or(external) }
                 var i = touched.nextSetBit(0)
                 while (i >= 0) {
-                    val seen = visits?.lastSeenMillis(patch.dimension, patch.regionX * 32 + (i and 31), patch.regionZ * 32 + (i shr 5)) ?: 0L
-                    if (seen >= pending.active.since) {
+                    val seen = visits?.lastSeenMillis(pending.dimension, pending.regionX * 32 + (i and 31), pending.regionZ * 32 + (i shr 5)) ?: 0L
+                    if (seen >= pending.activeSince) {
                         synced.clear(i)
                         external.clear(i)
                     }
                     i = touched.nextSetBit(i + 1)
                 }
-                patch.recordOutcome(synced, external)
+                WorldMapLivePatch.recordOutcome(pending.session, pending.dimension, pending.regionX, pending.regionZ, pending.hashes, synced, external)
             }
             if (!saved && now - pending.since > SAVE_WAIT) {
                 Log.warn("Worldmap live sync: Xaero had not saved region {}_{} after {} s; continuing", pending.region.regionX, pending.region.regionZ, SAVE_WAIT / 1000)
@@ -290,7 +300,20 @@ internal object XaeroLiveSync {
                 if (!XaeroWriter.liveCacheReady(region) && now - current.writtenAt < CACHE_PREPARE_WAIT) return
                 XaeroWriter.rememberGaps(session, current.patch.dimension, MapLayers.SURFACE, region)
                 XaeroWriter.finishLive(region)
-                saving.add(Saving(region, current, now))
+                saving.add(
+                    Saving(
+                        region = region,
+                        session = current.patch.session,
+                        dimension = current.patch.dimension,
+                        regionX = current.patch.regionX,
+                        regionZ = current.patch.regionZ,
+                        hashes = current.patch.hashes,
+                        activeSince = current.since,
+                        synced = current.synced,
+                        external = current.external,
+                        since = now,
+                    ),
+                )
             } else {
                 XaeroWriter.release(region)
                 current.patch.recordOutcome(current.synced, current.external)
@@ -323,7 +346,7 @@ internal object XaeroLiveSync {
         }
     }
 
-    private const val MAX_QUEUE = 8
+    private const val MAX_QUEUE = 4
     private const val MAX_SAVING = 2
     private const val TILE_CHUNKS_PER_TICK = 4
     private const val WRITE_BUDGET = 2_000_000L

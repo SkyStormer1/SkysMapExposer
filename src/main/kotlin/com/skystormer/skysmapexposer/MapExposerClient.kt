@@ -220,6 +220,7 @@ object MapExposerClient : ClientModInitializer {
         ProgressBossBar.tick(client)
         CaveNotice.tick(client)
         val session = Session.current ?: return
+        session.tiles.trim(FramePacer.game.budgetBytes())
         session.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
