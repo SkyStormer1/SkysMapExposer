@@ -411,14 +411,16 @@ object Commands {
         val r = Config.voxySyncRadius
         val text = when {
             !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.not_installed")
-            !Config.voxyLiveSync -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
+            !Config.farLiveSync || "Voxy" !in Config.farTerrain -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
             else -> VoxyLiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
 
     private fun setVoxySync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
-        Config.voxyLiveSync = on
+        // One switch for every ticked mod, so switching it on for Voxy ticks Voxy too.
+        Config.farLiveSync = on
+        if (on) Config.farTerrain += "Voxy"
         Config.save()
         if (!Config.anyLiveSync) VoxyLiveSync.forget()
         val r = Config.voxySyncRadius

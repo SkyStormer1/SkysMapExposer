@@ -205,7 +205,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Sea floor** | **Low res** as the mod comes; **High res** draws the sea bed under the water from BlueMap's 3D tiles on the world map close up, shaded like Xaero's water. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill with** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and **Fill distance**, up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
-| **Live sync** | **Voxy live sync** streams BlueMap terrain into Voxy (3D nearby, horizon farther out) and updates changes live via BlueMap SSE. **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. **Bobby live sync** and **Distant Horizons live sync** keep the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Full BlueMap**. |
+| **Live sync** | **Far terrain live sync** keeps the far terrain in the mods you ticked up to date from BlueMap. In Voxy it adds new terrain too (3D nearby, horizon farther out). **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. In Bobby and Distant Horizons, live sync keeps the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Full BlueMap**. |
 
 ![The Experimental tab: Sea floor, and Far terrain from BlueMap waiting for Bobby, Voxy or Distant Horizons to be installed](docs/settings-experimental.png)
 
@@ -676,7 +676,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `surface <dimension>` | Turns the map's cave mode off for that dimension, so BlueMap's terrain shows |
 | `cavenotice on` · `cavenotice off` | Shows or hides the note when cave mode hides BlueMap's terrain |
 | `biome <name>` · `biome clear` | Highlights a biome on the map, or clears the highlight |
-| `voxy [on|off|radius <blocks>|full]` | Shows status, toggles Voxy live sync, or sets its sync radius (or full BlueMap) |
+| `voxy [on|off|radius <blocks>|full]` | Shows status, ticks Voxy and switches far terrain live sync on, or switches it off for every mod, or sets its sync radius (or full BlueMap) |
 | `worldmap [on|off]` | Shows status or toggles continuous live sync into Xaero's World Map or JourneyMap |
 
 ## Limits

@@ -852,7 +852,7 @@ object TerrainFill {
             runCatching { job.session.saveCopies() }
             job.noted.countDown()
             // Live sync looks at it soon, as it can only find changes in ground it has on record.
-            if (Config.bobbyLiveSync || Config.dhLiveSync) job.session.flatRecord.checkedAt.remove(job.dimension)
+            if (Config.farLiveSync) job.session.flatRecord.checkedAt.remove(job.dimension)
             // Stopped too, so the last batch shows ([BobbyTarget.afterBatch]).
             job.progress.active.toList().forEach { runCatching { it.afterBatch(last = true) } }
             job.progress.all.forEach { runCatching { it.finished() } }

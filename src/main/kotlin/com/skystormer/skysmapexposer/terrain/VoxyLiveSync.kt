@@ -170,12 +170,10 @@ object VoxyLiveSync {
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level
         val player = minecraft.player
-        val wantVoxy = Config.voxyLiveSync && FillTarget.isInstalled("voxy") && !TerrainFill.running
+        val farMods = if (Config.farLiveSync && !TerrainFill.running) FillTarget.chosen() else emptyList()
+        val wantVoxy = "Voxy" in farMods
         val wantWorldMap = Config.worldMapLiveSync && MapMods.adapter?.canLiveSync == true
-        val wantCopies = if (TerrainFill.running) emptyList() else buildList {
-            if (Config.bobbyLiveSync && FillTarget.isInstalled("bobby")) add("Bobby")
-            if (Config.dhLiveSync && FillTarget.isInstalled("distanthorizons")) add("Distant Horizons")
-        }
+        val wantCopies = farMods - "Voxy"
         if ((!wantVoxy && !wantWorldMap && wantCopies.isEmpty()) || session == null || level == null || player == null) {
             if (job != null) forget()
             return

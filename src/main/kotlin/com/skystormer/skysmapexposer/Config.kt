@@ -248,8 +248,11 @@ object Config {
     /** The biggest the map panels may be made, before the letters look too blocky. */
     var panelMaxScale by float(2f, 1f, 4f)
 
-    /** Experimental: the mods ("Bobby", "Voxy", "Distant Horizons") the terrain fill is switched off for. */
-    val fillOff: MutableSet<String> = HashSet()
+    /** The mods far terrain can be saved to, by the names [farTerrain] uses. */
+    val FAR_MODS = listOf("Bobby", "Voxy", "Distant Horizons")
+
+    /** Which of [FAR_MODS] far terrain is saved to, whether it comes from the server, a BlueMap fill or live sync. */
+    val farTerrain: MutableSet<String> = LinkedHashSet(FAR_MODS)
 
     /** Which BlueMap source fills far-terrain mods (Bobby, Voxy, Distant Horizons). */
     enum class TerrainFillSource(val key: String) {
@@ -267,19 +270,13 @@ object Config {
         { JsonPrimitive(it.name) },
     )
 
-    /** Client-only Voxy live sync powered by BlueMap (`VoxyLiveSync`). */
-    var voxyLiveSync by bool(false)
+    /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`VoxyLiveSync`, `CopySync`). */
+    var farLiveSync by bool(false)
 
     /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
     var worldMapLiveSync by bool(false)
 
-    /** Whether the ground filled in Bobby is kept up to date from BlueMap (`CopySync`). */
-    var bobbyLiveSync by bool(false)
-
-    /** Whether the ground filled in Distant Horizons is kept up to date from BlueMap (`CopySync`). */
-    var dhLiveSync by bool(false)
-
-    val anyLiveSync: Boolean get() = voxyLiveSync || worldMapLiveSync || bobbyLiveSync || dhLiveSync
+    val anyLiveSync: Boolean get() = farLiveSync || worldMapLiveSync
 
     /**
      * Whether [worldMapLiveSync] also writes BlueMap over ground you explored. Apart from
@@ -496,7 +493,18 @@ object Config {
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }
             read("toldTrust") { readPlayers(it, toldTrust) }
-            read("fillOff") { readNames(it, fillOff) }
+            if (json.has("farTerrain")) {
+                read("farTerrain") { readNames(it, farTerrain) }
+            } else if (json.has("fillOff") || OLD_LIVE_SYNC.keys.any(json::has)) {
+                // Before one list of mods, the fill and live sync had a switch each: a mod is ticked if either was on.
+                val off = HashSet<String>()
+                val synced = HashSet<String>()
+                read("fillOff") { readNames(it, off) }
+                for ((key, mod) in OLD_LIVE_SYNC) read(key) { if (it.asBoolean) synced += mod }
+                farTerrain.clear()
+                farTerrain += FAR_MODS.filter { it !in off || it in synced }
+                if (!json.has("farLiveSync")) farLiveSync = synced.isNotEmpty()
+            }
             read("setupDeclined") { readNames(it, setupDeclined) }
             // The old "tileRefreshSeconds" and "tileHardRefreshHours" are ignored: they asked and
             // downloaded far too often ([tileCheckMinutes] and [fullDownloadHours] took over).
@@ -530,7 +538,7 @@ object Config {
             ?: emptyMap(),
     )
 
-    /** A list of names, as [fillOff] and [setupDeclined] are saved. */
+    /** A list of names, as [farTerrain] and [setupDeclined] are saved. */
     private fun readNames(element: JsonElement, into: MutableSet<String>) {
         val names = element.asJsonArray.map { it.asString }
         into.clear()
@@ -604,7 +612,7 @@ object Config {
         // Left out while empty, so a settings file only grows them once pings have been used.
         if (trustsMe.isNotEmpty()) json.add("trustsMe", playersJson(trustsMe))
         if (toldTrust.isNotEmpty()) json.add("toldTrust", playersJson(toldTrust))
-        json.add("fillOff", JsonArray().also { list -> fillOff.sorted().forEach(list::add) })
+        json.add("farTerrain", JsonArray().also { list -> farTerrain.sorted().forEach(list::add) })
         json.add("setupDeclined", JsonArray().also { list -> setupDeclined.sorted().forEach(list::add) })
         val array = JsonArray()
         for (server in servers) {
@@ -627,6 +635,9 @@ object Config {
         json.add("servers", array)
         return json
     }
+
+    /** What each mod's own live sync switch was called before [farLiveSync]. */
+    private val OLD_LIVE_SYNC = mapOf("voxyLiveSync" to "Voxy", "bobbyLiveSync" to "Bobby", "dhLiveSync" to "Distant Horizons")
 
     const val MIN_SCALE = 0.25f
     const val MAX_SCALE = 3f

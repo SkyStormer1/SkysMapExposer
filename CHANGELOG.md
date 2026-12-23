@@ -4,7 +4,8 @@ One section per version, newest first, written from the commits when the version
 
 ## Unreleased
 
-- **Bobby live sync** and **Distant Horizons live sync** (Terrain tab, Live sync, both off at first): the far terrain this mod filled in there is rebuilt when BlueMap redraws it, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled.
+- **One tick for each far terrain mod.** The switches for Bobby, Voxy and Distant Horizons now go for everything this mod saves there: the BlueMap fill and live sync. Live sync has one switch for all of them, **Far terrain live sync**. Your old choices carry over: a mod is ticked if you had its fill or its live sync on.
+- **Live sync for Bobby and Distant Horizons**: the far terrain this mod filled in there is rebuilt when BlueMap redraws it, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled.
 - For Distant Horizons this works for ground filled from this version on. For older ground it can't be told whether it came from BlueMap or from you, so it is left alone. In Bobby, ground filled by an older version is updated from its next change on: what changed before you first turn this on is not looked for.
 - Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water looks as before. Live sync into JourneyMap does the same. **Look on JourneyMap** (Experimental tab) can keep BlueMap's own shading instead (**Original**), or for Detailed add cast shadows and warm lamplight at night (**Natural**).
 - JourneyMap's **Topo** and **Biome** maps follow downloads, live sync, clears and undos of the day map. Topo no longer shows downloaded forests as the bottom of the world, and both end where BlueMap's land does.

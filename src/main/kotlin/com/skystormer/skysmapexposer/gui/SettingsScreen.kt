@@ -644,9 +644,9 @@ object SettingsScreen {
                 }
             })
             for (mod in installed) {
-                val switch = entries.startBooleanToggle(Component.literal(mod), mod !in Config.fillOff)
+                val switch = entries.startBooleanToggle(Component.literal(mod), mod in Config.farTerrain)
                     .setDefaultValue(true)
-                    .setTooltip(*lines(Ui.text("skysmapexposer.settings.whether_fill_gives_terrain", mod)))
+                    .setTooltip(*lines(Ui.text("skysmapexposer.settings.save_far_terrain_to", mod)))
                     .build()
                 fillSwitches[mod] = switch
                 list += switch
@@ -690,13 +690,11 @@ object SettingsScreen {
             tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.far_terrain"), list).setExpanded(true).build())
 
             val liveList = ArrayList<AbstractConfigListEntry<*>>()
-            val voxySyncEntry = toggle("skysmapexposer.settings.voxy_live_sync", "skysmapexposer.settings.voxy_live_sync_tip", "voxyLiveSync")
+            val farSyncEntry = toggle("skysmapexposer.settings.far_live_sync", "skysmapexposer.settings.far_live_sync_tip", "farLiveSync")
             val worldMapSyncEntry = toggle("skysmapexposer.settings.worldmap_live_sync", "skysmapexposer.settings.worldmap_live_sync_tip", "worldMapLiveSync")
-            liveList += voxySyncEntry
+            liveList += farSyncEntry
             liveList += worldMapSyncEntry
             liveList += toggle("skysmapexposer.settings.live_sync_prefer_bluemap", "skysmapexposer.settings.live_sync_prefer_bluemap_tip", "liveSyncPreferBlueMap", worldMapSyncEntry)
-            liveList += toggle("skysmapexposer.settings.bobby_live_sync", "skysmapexposer.settings.bobby_live_sync_tip", "bobbyLiveSync")
-            liveList += toggle("skysmapexposer.settings.dh_live_sync", "skysmapexposer.settings.dh_live_sync_tip", "dhLiveSync")
             liveList += choice("skysmapexposer.settings.live_sync_radius", "skysmapexposer.settings.live_sync_radius_tip", "voxySyncRadius", Config.VOXY_SYNC_RADII) {
                 if (it == 0) Ui.text("skysmapexposer.settings.full_bluemap") else Ui.text("skysmapexposer.settings.blocks", it)
             }
@@ -708,7 +706,7 @@ object SettingsScreen {
 
         /** The far-terrain mods switched on or off here, put into effect. */
         private fun applyFillSwitches() {
-            fillSwitches.forEach { (mod, switch) -> if (switch.value) Config.fillOff.remove(mod) else Config.fillOff.add(mod) }
+            fillSwitches.forEach { (mod, switch) -> if (switch.value) Config.farTerrain.add(mod) else Config.farTerrain.remove(mod) }
         }
 
         /**

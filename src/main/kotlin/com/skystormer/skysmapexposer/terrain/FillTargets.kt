@@ -86,8 +86,8 @@ interface FillTarget {
             return FabricLoader.getInstance().isModLoaded(mod)
         }
 
-        /** The installed mods switched on in the settings. */
-        fun chosen(): List<String> = installed().filter { it !in Config.fillOff }
+        /** The installed mods ticked in the settings. */
+        fun chosen(): List<String> = installed().filter { it in Config.farTerrain }
 
         /** The installed mods' names, for the settings screen. */
         fun installed(): List<String> = buildList {

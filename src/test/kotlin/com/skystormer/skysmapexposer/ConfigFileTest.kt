@@ -62,7 +62,7 @@ class ConfigFileTest {
           "pingVolume": 40,
           "trusted": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "pingTo": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
-          "fillOff": ["Bobby", "Voxy"],
+          "farTerrain": ["Bobby", "Voxy"],
           "setupDeclined": ["play.example.com"],
           "barScale": 1.5,
           "barExtra": 40,
@@ -99,10 +99,8 @@ class ConfigFileTest {
           "seaFloorHires": true,
           "headsAhead": true,
           "terrainFillSource": "SURFACE",
-          "voxyLiveSync": true,
+          "farLiveSync": true,
           "worldMapLiveSync": true,
-          "bobbyLiveSync": true,
-          "dhLiveSync": true,
           "liveSyncPreferBlueMap": true,
           "voxySyncRadius": 2000,
           "prepareTilesPerSecond": 8,
@@ -137,6 +135,29 @@ class ConfigFileTest {
         Files.writeString(file, """{"minimapPlayers":"OFF"}""")
         Config.load(file)
         assertEquals(Config.MinimapPlayers.OFF, Config.minimapPlayers)
+    }
+
+    private fun carriedOver(file: Path, json: String): Pair<Set<String>, Boolean> {
+        Config.farTerrain.clear()
+        Config.farLiveSync = false
+        Files.writeString(file, json)
+        Config.load(file)
+        return Config.farTerrain.toSet() to Config.farLiveSync
+    }
+
+    @Test
+    fun `the old switches of the fill and live sync become one list of mods`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        val all = Config.FAR_MODS.toSet()
+        assertEquals(all to false, carriedOver(file, """{"fillOff":[],"voxyLiveSync":false}"""))
+        assertEquals(setOf("Distant Horizons") to false, carriedOver(file, """{"fillOff":["Bobby","Voxy"],"worldMapLiveSync":true}"""), "the map has its own switch")
+        assertEquals(setOf("Voxy", "Distant Horizons") to true, carriedOver(file, """{"fillOff":["Bobby","Voxy"],"voxyLiveSync":true,"bobbyLiveSync":false}"""))
+        assertEquals(emptySet<String>() to false, carriedOver(file, """{"fillOff":["Bobby","Voxy","Distant Horizons"]}"""))
+        assertEquals(setOf("Bobby") to false, carriedOver(file, """{"farTerrain":["Bobby"],"fillOff":["Bobby"],"farLiveSync":false,"dhLiveSync":true}"""), "the new one counts")
+        assertEquals(null, Config.takeLoadProblem())
+        carriedOver(file, """{"fillOff":"nonsense"}""")
+        assertEquals(all, Config.farTerrain.toSet())
+        assertEquals(true, Config.takeLoadProblem() != null)
     }
 
     @Test
