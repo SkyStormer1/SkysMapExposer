@@ -277,6 +277,9 @@ object MapBackup {
     /** A region put back that Xaero is still to let go of ([XaeroWriter.letGo]). */
     private class LetGo(val dimension: MapDimension, val layer: Int, val x: Int, val z: Int, val batch: Path, val folder: Path, val entry: String) {
         val file: Path = folder.resolve(regionFile(x, z))
+
+        /** How often its file may still be put back once more: one that never comes out as its copy must not keep the map busy for good. */
+        var triesLeft = 3
     }
 
     private val toLetGo = ArrayDeque<LetGo>()
@@ -344,17 +347,23 @@ object MapBackup {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         val region = dimension.layeredMapRegions.getLeaf(layer, x, z)
         if (processor == null) true
-        else if (region == null) true.also {
-            if (!Backups.isPutBack(batch, folder, entry)) putBackOne(batch, folder, entry)
-            found(dimension, x, z, layer, file)
-        }
+        // A network moved you to another of its worlds meanwhile: what Xaero holds now is that one's, and not to be let go of.
+        else if (!XaeroWriter.isFolderNow(dimension, layer, folder)) putBackAgain() || triesLeft <= 0
+        else if (region == null) (putBackAgain() || triesLeft <= 0).also { if (it) found(dimension, x, z, layer, file) }
         else if (!XaeroWriter.letGo(processor, region, Files.exists(file))) false.also { XaeroWriter.holdSave(region) }
         // Xaero may have been saving it as it was put back, too slow to wait for: put back again now it holds nothing of it.
-        else if (!Backups.isPutBack(batch, folder, entry)) false.also { putBackOne(batch, folder, entry) }
-        else true
+        else putBackAgain() || triesLeft <= 0
     } catch (e: Throwable) {
         Log.error("Could not have Xaero read region ${x}_$z again after putting it back", e)
-        true
+        --triesLeft <= 0
+    }
+
+    /** Whether the region's file is the copy's; put back once more if not, while tries are left. */
+    private fun LetGo.putBackAgain(): Boolean {
+        if (Backups.isPutBack(batch, folder, entry)) return true
+        if (triesLeft-- > 0) putBackOne(batch, folder, entry)
+        else Log.warn("Region {}_{} did not stay as it was put back", x, z)
+        return false
     }
 
     /** Notes [file] with Xaero as it does each file it finds on joining, for a region it holds nothing of. */

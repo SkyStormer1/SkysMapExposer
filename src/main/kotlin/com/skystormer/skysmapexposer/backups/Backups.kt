@@ -538,13 +538,19 @@ object Backups {
         return Restored(restored, before)
     }
 
-    /** Whether [entry] of [batch] is in [target] as [putBackFile] put it there: the same file, by its size and date, or none for an [ABSENT] one. */
+    /**
+     * Whether [entry] of [batch] is in [target] as [putBackFile] put it there: the same file, by its size and date, or none
+     * for an [ABSENT] one. Two drives may keep a date to the second or two only ([DATES_APART_MS]).
+     */
     fun isPutBack(batch: Path, target: Path, entry: String): Boolean {
         val file = target.resolve(entry.removeSuffix(ABSENT))
         if (entry.endsWith(ABSENT)) return Files.notExists(file)
         val copy = batch.resolve(entry)
-        return Files.exists(file) && Files.size(file) == Files.size(copy) && Files.getLastModifiedTime(file) == Files.getLastModifiedTime(copy)
+        return Files.exists(file) && Files.size(file) == Files.size(copy) &&
+            kotlin.math.abs(Files.getLastModifiedTime(file).toMillis() - Files.getLastModifiedTime(copy).toMillis()) <= DATES_APART_MS
     }
+
+    private const val DATES_APART_MS = 2_000L
 
     /**
      * Puts one region back into [target] from [batch]: its copy, or no file for an [ABSENT] one. The

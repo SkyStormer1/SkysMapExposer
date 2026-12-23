@@ -238,6 +238,9 @@ class RestoreTest {
             Backups.putBackFile(batch, world.overworld, entry)
             assertTrue(Backups.isPutBack(batch, world.overworld, entry), entry)
         }
+        val put = world.overworld.resolve("0_0.zip")
+        Files.setLastModifiedTime(put, FileTime.fromMillis(Files.getLastModifiedTime(put).toMillis() / 2_000 * 2_000))
+        assertTrue(Backups.isPutBack(batch, world.overworld, "0_0.zip"), "a drive that keeps dates to two seconds")
         file(world.overworld, "0_0.zip", "explored", date = 1_000_000L)
         file(world.overworld, "1_0.zip", "download")
         for (entry in entries) assertFalse(Backups.isPutBack(batch, world.overworld, entry), entry)
