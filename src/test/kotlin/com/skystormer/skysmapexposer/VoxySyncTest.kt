@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
+import com.skystormer.skysmapexposer.gui.CachedText
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.FillTransferTracker
@@ -668,5 +669,125 @@ class VoxySyncTest {
         assertTrue(VoxySyncIndex.isHires3d(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
         assertEquals(0x222222, VoxySyncIndex.hashOf(reloadedWm.get(Config.OVERWORLD, 2, 3)))
         assertFalse(VoxySyncIndex.isHires3d(reloadedWm.get(Config.OVERWORLD, 2, 3)))
+    }
+
+    @Test
+    fun `VoxySyncIndex count stays exact across transitions, reload, and repeated queries in O(1)`(@TempDir folder: Path) {
+        val index = VoxySyncIndex(folder, Direct())
+        assertEquals(0, index.count(Config.OVERWORLD))
+        assertEquals(0, index.countHires3d(Config.OVERWORLD))
+
+        // Unknown / external removals and marks do not underflow or increment counts.
+        index.remove(Config.OVERWORLD, 0, 0)
+        index.markExternal(Config.OVERWORLD, 0, 0)
+        assertEquals(0, index.count(Config.OVERWORLD))
+        index.markExternal(Config.OVERWORLD, 0, 0)
+        index.remove(Config.OVERWORLD, 0, 0)
+        assertEquals(0, index.count(Config.OVERWORLD))
+
+        // Overwriting EXTERNAL with a synced entry increments count.
+        index.markExternal(Config.OVERWORLD, 1, 0)
+        index.put(Config.OVERWORLD, 1, 0, hash24 = 1, maxSectionOffset = 4, hires3d = false)
+        assertEquals(1, index.count(Config.OVERWORLD))
+        assertEquals(0, index.countHires3d(Config.OVERWORLD))
+
+        // Overwriting same quality, upgrading to 3D, and downgrading keep count unchanged.
+        index.put(Config.OVERWORLD, 1, 0, hash24 = 2, maxSectionOffset = 4, hires3d = false)
+        assertEquals(1, index.count(Config.OVERWORLD))
+        index.put(Config.OVERWORLD, 1, 0, hash24 = 3, maxSectionOffset = 8, hires3d = true)
+        assertEquals(1, index.count(Config.OVERWORLD))
+        assertEquals(1, index.countHires3d(Config.OVERWORLD))
+        index.put(Config.OVERWORLD, 1, 0, hash24 = 4, maxSectionOffset = 5, hires3d = false)
+        assertEquals(1, index.count(Config.OVERWORLD))
+        assertEquals(0, index.countHires3d(Config.OVERWORLD))
+
+        // markExternal and remove on synced entries decrement both counts accurately.
+        index.put(Config.OVERWORLD, 2, 0, hash24 = 5, maxSectionOffset = 9, hires3d = true)
+        index.put(Config.OVERWORLD, 3, 0, hash24 = 6, maxSectionOffset = 9, hires3d = true)
+        assertEquals(3, index.count(Config.OVERWORLD))
+        assertEquals(2, index.countHires3d(Config.OVERWORLD))
+
+        index.markExternal(Config.OVERWORLD, 2, 0)
+        assertEquals(2, index.count(Config.OVERWORLD))
+        assertEquals(1, index.countHires3d(Config.OVERWORLD))
+        index.remove(Config.OVERWORLD, 3, 0)
+        assertEquals(1, index.count(Config.OVERWORLD))
+        assertEquals(0, index.countHires3d(Config.OVERWORLD))
+
+        // Reload initializes both counts from disk.
+        index.put(Config.OVERWORLD, 4, 0, hash24 = 7, maxSectionOffset = 10, hires3d = true)
+        index.save()
+        val reloaded = VoxySyncIndex(folder, Direct())
+        assertEquals(2, reloaded.count(Config.OVERWORLD))
+        assertEquals(1, reloaded.countHires3d(Config.OVERWORLD))
+
+        // Bulk O(1) check: 50,000 entries queried 5,000 times must stay exact and fast.
+        val large = VoxySyncIndex(folder.resolve("large"), Direct())
+        for (i in 0 until 50_000) {
+            large.put(Config.OVERWORLD, i, 0, hash24 = i and 0xFFFFFF, maxSectionOffset = 1, hires3d = false)
+        }
+        val startedNs = System.nanoTime()
+        var sum = 0L
+        repeat(5_000) { sum += large.count(Config.OVERWORLD) }
+        val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+        assertEquals(50_000L * 5_000L, sum)
+        assertTrue(elapsedMs < 1_000L, "Expected O(1) count queries to finish in <1000ms, took ${elapsedMs}ms")
+    }
+
+    @Test
+    fun `DebounceQueue size tracks marks, coalescing, polling, and clear`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        assertEquals(0, queue.size())
+        queue.mark(1, 2, 1_000L)
+        assertEquals(1, queue.size())
+        queue.mark(1, 2, 2_000L)
+        assertEquals(1, queue.size())
+        queue.mark(3, 4, 2_000L)
+        assertEquals(2, queue.size())
+        assertEquals(1 to 2, queue.pollReady(20_000L, debounceMs = 10_000L, maxWaitMs = 30_000L))
+        assertEquals(1, queue.size())
+        assertNull(queue.pollReady(2_500L, debounceMs = 10_000L, maxWaitMs = 30_000L))
+        assertEquals(1, queue.size())
+        queue.clear()
+        assertEquals(0, queue.size())
+
+        // Put back to be tried again: it waits like any other.
+        queue.mark(1, 1, nowMs = 0L)
+        assertEquals(1 to 1, queue.pollReady(nowMs = 60_000L, debounceMs = 1_000L, maxWaitMs = 1_000L))
+        assertEquals(0, queue.size())
+        queue.again(1, 1, saidAt = 0L, atMs = 70_000L)
+        assertEquals(1, queue.size())
+    }
+
+    @Test
+    fun `CachedText caches within TTL including empty strings and handles negative clocks`() {
+        var nowNs = -1_000_000_000L
+        var calls = 0
+        val replies = ArrayDeque(listOf("", "first", "second"))
+        val cached = CachedText(
+            read = {
+                calls++
+                replies.removeFirst()
+            },
+            ttlNs = 50_000_000L,
+            clock = { nowNs },
+        )
+
+        assertEquals("", cached.get())
+        assertEquals(1, calls)
+        nowNs += 49_999_999L
+        assertEquals("", cached.get())
+        assertEquals(1, calls)
+
+        nowNs += 1L
+        assertEquals("first", cached.get())
+        assertEquals(2, calls)
+        nowNs += 10_000_000L
+        assertEquals("first", cached.get())
+        assertEquals(2, calls)
+
+        nowNs += 40_000_000L
+        assertEquals("second", cached.get())
+        assertEquals(3, calls)
     }
 }

@@ -21,6 +21,10 @@ One section per version, newest first, written from the commits when the version
 - With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
 - With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
 
+## 1.12.3
+
+- Fixed severe frame drops on the **Experimental** settings tab when Voxy or Worldmap live sync had many synced chunks: `VoxySyncIndex.count` is now maintained incrementally in O(1) without locking on the render thread, `VoxyLiveSync` warms sync indexes off the client thread and avoids eager counts while starting, and settings `StatusEntry` rows cache their text across repeated per-frame layout queries.
+
 ## 1.12.2
 
 - Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.

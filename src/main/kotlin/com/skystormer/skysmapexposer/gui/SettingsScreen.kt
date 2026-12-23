@@ -611,7 +611,8 @@ object SettingsScreen {
 
         private fun experimentalTab() {
             val tab = category("skysmapexposer.settings.experimental")
-            tab.addEntry(StatusEntry({ Ui.text("skysmapexposer.settings.these_may_get_you") }, StatusEntry.WARNING))
+            val warning = Ui.text("skysmapexposer.settings.these_may_get_you")
+            tab.addEntry(StatusEntry({ warning }, StatusEntry.WARNING))
             tab.addEntry(
                 selector("skysmapexposer.settings.sea_floor", "skysmapexposer.settings.low_res_sea_from", "seaFloorHires", arrayOf(false, true)) {
                     Component.translatable(if (it) "skysmapexposer.settings.high_res" else "skysmapexposer.settings.low_res")
