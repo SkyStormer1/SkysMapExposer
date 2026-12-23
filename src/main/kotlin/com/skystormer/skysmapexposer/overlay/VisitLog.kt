@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.chunkKey
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import java.nio.file.Files
@@ -48,6 +49,10 @@ class VisitLog(
         val minute = visitsIn(dimension).get(key)
         return if (minute > 0) minute.toLong() * 60_000L else 0L
     }
+
+    /** Whether you were there after [atMs], or so shortly before it that other mods may not have had the real chunk saved by then. */
+    fun seenSince(dimension: String, chunkX: Int, chunkZ: Int, atMs: Long): Boolean =
+        lastSeenMillis(dimension, chunkX, chunkZ) > atMs - VoxySyncPolicy.SELF_VOXEL_GRACE_MS
 
     /** Takes the chunk off the record, as if never seen. */
     @Synchronized

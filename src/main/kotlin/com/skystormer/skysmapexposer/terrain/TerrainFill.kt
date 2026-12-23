@@ -1511,7 +1511,16 @@ object TerrainFill {
                     }
                 } else {
                     val form = made[target]
-                    val ok = progress.use(target, nowIn()) { if (form is Throwable) throw form; target.accept(chunk, form) } != null
+                    val ok = progress.use(target, nowIn()) {
+                        if (form is Throwable) throw form
+                        // Pieces are planned well ahead: where you went since, the mod has the real chunk by now, or is saving it.
+                        val visits = job.session.visits
+                        synchronized(visits) {
+                            val (x, z) = chunk.pos.x() to chunk.pos.z()
+                            if (visits.seenSince(job.dimension, x, z, plan.at) || isLoadedNow(job.dimension, x, z)) false
+                            else true.also { target.accept(chunk, form) }
+                        }
+                    } == true
                     if (ok) synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
                 }
             }
@@ -1697,6 +1706,8 @@ object TerrainFill {
     }
 
     private class PiecePlan(
+        /** When it was looked at what each mod has there. */
+        val at: Long = System.currentTimeMillis(),
         val chunks: ArrayList<ChunkPos> = ArrayList(BATCH * BATCH),
         val wanted: HashMap<ChunkPos, MutableList<FillTarget>> = HashMap(),
         val voxyActions: HashMap<ChunkPos, VoxySyncPolicy.ChunkAction> = HashMap(),
