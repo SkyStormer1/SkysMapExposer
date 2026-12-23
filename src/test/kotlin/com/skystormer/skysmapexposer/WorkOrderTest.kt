@@ -195,6 +195,34 @@ class WorkOrderTest {
     }
 
     @Test
+    fun `a reclaim skipped while nothing works does not use up the cooldown`() {
+        var t = 0L
+        var working = false
+        var reclaims = 0
+        val g = MemoryGuard({ 0.95 }, { t }, onStuckLow = {
+            if (working) reclaims++
+            working
+        })
+        repeat(20_000 / 50) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(0, reclaims)
+
+        working = true
+        t += 50
+        g.tick()
+        assertEquals(1, reclaims)
+
+        // Once one has run, the next waits out the cooldown.
+        repeat(60_000 / 50) {
+            t += 50
+            g.tick()
+        }
+        assertEquals(1, reclaims)
+    }
+
+    @Test
     fun `stuck in LOW triggers reclaim once per cooldown and recovers after heap drops`() {
         var t = 0L
         var heap = 0.95
@@ -202,6 +230,7 @@ class WorkOrderTest {
         val g = MemoryGuard({ heap }, { t }, onStuckLow = {
             reclaims++
             heap = 0.5
+            true
         })
         repeat((9_000 / 50)) {
             t += 50

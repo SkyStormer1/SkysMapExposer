@@ -102,6 +102,9 @@ object OverlayBiomes {
     /** Regions on screen found to have nothing under them ([mayGuess]), and when: not asked about again for [RETRY_MS]. */
     private val emptyAt = ConcurrentHashMap<Path, Long>()
     private val running = AtomicBoolean()
+
+    /** Whether anything is being guessed, or waits to be. Any thread. */
+    val working: Boolean get() = running.get()
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer overlay biomes"))
 
     /** Loads a region's tiles at once for the worker ([LowresSource.loadAhead]); BlueMap's own limit on requests still holds. */
@@ -764,8 +767,10 @@ object OverlayBiomes {
         }
         announce()
         if (MemoryGuard.game.low) {
+            // Still wanted: looked at again shortly, waiting here rather than going round without a rest.
             releaseSource()
-            return false
+            Thread.sleep(200)
+            return true
         }
         val now = System.currentTimeMillis()
         val next = job.regions.firstOrNull {

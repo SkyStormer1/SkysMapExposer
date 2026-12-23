@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,8 +20,11 @@ class MemoryGuard(
     /** The share of the memory the game may have that is in use, 0 to 1. */
     private val used: () -> Double = { FramePacer.heapSnapshot().usedShare },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-    /** Called off-cadence when stuck in [Level.LOW] so idle old-gen garbage can be collected. */
-    private val onStuckLow: () -> Unit = {},
+    /**
+     * Called when stuck in [Level.LOW] so idle old-gen garbage can be collected. Whether it did: only
+     * then does [RECLAIM_COOLDOWN_MS] begin, otherwise it is called again the next tick.
+     */
+    private val onStuckLow: () -> Boolean = { false },
 ) {
     enum class Level { FINE, CLOSE, LOW }
 
@@ -57,8 +61,7 @@ class MemoryGuard(
         if (level == Level.LOW) {
             val since = lowSince ?: now.also { lowSince = it }
             if (now - since >= RECLAIM_AFTER_MS && now - lastReclaimAt >= RECLAIM_COOLDOWN_MS) {
-                lastReclaimAt = now
-                onStuckLow()
+                if (onStuckLow()) lastReclaimAt = now
             }
         }
         least = minOf(least, used())
@@ -100,8 +103,9 @@ class MemoryGuard(
 
         private fun working() = TerrainFill.running || VoxyLiveSync.working || VoxyLiveSync.waitingForMemory
 
-        private fun reclaimIfWorking() {
-            if (!working() || !reclaiming.compareAndSet(false, true)) return
+        /** False when nothing is waiting for the memory, or the last one is still going. */
+        private fun reclaimIfWorking(): Boolean {
+            if (!(working() || OverlayBiomes.working) || !reclaiming.compareAndSet(false, true)) return false
             background("SkysMapExposer memory reclaim") {
                 try {
                     System.gc()
@@ -109,6 +113,7 @@ class MemoryGuard(
                     reclaiming.set(false)
                 }
             }
+            return true
         }
 
         /** Client thread, each tick: measures, and says so in chat when memory gets close or low while the fill or live sync works. */
