@@ -93,8 +93,6 @@ object XaeroBiomes {
         return Guesses(OverlayBiomes.folder(target.session, target.mapId), target)
     }
 
-    private var wantedAt = 0L
-
     /**
      * The time this frame has spent tracing ([rectsOf]), which stops at [TRACE_BUDGET_NS] for the
      * next frame to go on with. Only tracing counts: drawing what was traced before takes a while
@@ -108,25 +106,19 @@ object XaeroBiomes {
      * it never mapped; and for the rest of the screen zoomed far out, coarse.
      */
     private fun wantGuesses(processor: MapProcessor, view: MapViewport) {
-        val now = System.currentTimeMillis()
-        if (now - wantedAt < WANT_MILLIS) return
-        wantedAt = now
+        if (!OverlayBiomes.mayLook()) return
         val guesses = guessesFor(processor) ?: return
         val target = guesses.target
         val onScreen = view.squares(REGION)
         if (onScreen.count > MAX_LOOKED_REGIONS) return
-        // The view is centred on the camera, so its middle is where you look.
-        val regions = onScreen.nearestFirst()
-        // At any zoom: guesses made before are read from disk, so they show zoomed out too; beyond
-        // the nearest, coarse, whatever Xaero has there, as zoomed that far out it loads none of it.
-        val near = regions.take(OverlayBiomes.MAX_ON_SCREEN)
-        val far = regions.drop(OverlayBiomes.MAX_ON_SCREEN)
         // Looking for gaps takes a while in a region Xaero has whole: a millisecond's worth a time, the rest in a later round.
         val until = System.nanoTime() + GAPS_BUDGET_NS
         val level = levelOnScreen(processor)
-        // Only where Xaero has nothing: no file at all, or chunks it never mapped.
-        val wanted = near.filter { (rx, rz) -> guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until) }
-        OverlayBiomes.want(target.session, target.dimensionId, target.mapId, wanted, far)
+        // Only where Xaero has nothing: no file at all, or chunks it never mapped. Beyond the nearest, coarse, whatever
+        // Xaero has there, as zoomed that far out it loads none of it.
+        OverlayBiomes.wantOnScreen(target.session, target.dimensionId, target.mapId, onScreen, far = { _, _ -> true }) { rx, rz ->
+            guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until)
+        }
     }
 
     /** [hasGaps]' answers, each asked again after [GAPS_MILLIS]: (when, whether). */
@@ -487,7 +479,6 @@ object XaeroBiomes {
     private const val MAX_SQUARES = 50_000
     private const val MINIMAP = 4
     private const val REGION = BlueMapPicture.REGION
-    private const val WANT_MILLIS = 500L
     private const val TRACE_BUDGET_NS = 2_000_000L
     private val NONE = IntArray(0)
     private const val GAPS_MILLIS = 5_000L

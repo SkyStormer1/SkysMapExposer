@@ -245,8 +245,6 @@ internal object JourneyMapBiomes {
         tickFor(api, Context.UI.Minimap)
     }
 
-    private var wantedAt = 0L
-
     /**
      * Every half second while the full-screen map is open on the surface, or the minimap shows
      * JourneyMap's biome map, asks for the biomes of the regions on screen to be guessed
@@ -255,9 +253,7 @@ internal object JourneyMapBiomes {
      * its biome map ([JourneyMapGuessMap]).
      */
     private fun wantGuesses(api: IClientAPI) {
-        val now = System.currentTimeMillis()
-        if (now - wantedAt < WANT_MS) return
-        wantedAt = now
+        if (!OverlayBiomes.mayLook()) return
         // One map's at a time, as each asking takes the last one's place: the full screen's while it is open.
         val ui = if (api.getUIState(Context.UI.Fullscreen)?.active == true) Context.UI.Fullscreen else Context.UI.Minimap
         val state = api.getUIState(ui) ?: return
@@ -268,18 +264,14 @@ internal object JourneyMapBiomes {
         val mapId = session.server.mapFor(dimension) ?: return
         if (!OverlayBiomes.guesses(dimension)) return
         val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
-        val nearest = Squares(bounds, REGION).nearestFirst()
-        // At any zoom: guesses made before are read from disk, so they show zoomed out too. Only
-        // regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
+        // Only regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
         // or, not read (nothing picked to draw), with no file of JourneyMap's when last swept. On its
         // biome map, also those whose gaps the guesses made before fill, for them to be read; and
         // zoomed far out, the rest of the screen's, only read.
-        val regions = nearest.take(OverlayBiomes.MAX_ON_SCREEN).filter { (x, z) ->
+        OverlayBiomes.wantOnScreen(session, dimension, mapId, Squares(bounds, REGION), far = { x, z -> biomeMap && JourneyMapGuessMap.hasGaps(dimension, x, z) }) { x, z ->
             val grid = grids[Area(dimension, x, z, null)]
             if (grid != null) !grid.complete || biomeMap && grid.guessedAt != 0L && JourneyMapGuessMap.hasGaps(dimension, x, z) else OverlayBiomes.mapHasNoFile(session, mapId, x, z)
         }
-        val far = if (!biomeMap) emptyList() else nearest.drop(OverlayBiomes.MAX_ON_SCREEN).filter { (x, z) -> JourneyMapGuessMap.hasGaps(dimension, x, z) }
-        OverlayBiomes.want(session, dimension, mapId, regions, far)
     }
 
     /** Where the overlay's guesses for [dimension] are kept, if biomes are guessed there; null otherwise. Client thread. */
@@ -805,6 +797,5 @@ internal object JourneyMapBiomes {
 
     /** How often the cache files of the regions on screen are looked at for changes. */
     private const val RECHECK_MS = 5_000L
-    private const val WANT_MS = 500L
     private const val KEEP_CLOSED_MS = 30_000L
 }

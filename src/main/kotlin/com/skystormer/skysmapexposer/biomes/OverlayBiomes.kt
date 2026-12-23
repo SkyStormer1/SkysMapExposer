@@ -302,6 +302,30 @@ object OverlayBiomes {
     private fun needsGuess(known: Kept, path: Path, now: Long): Boolean =
         (known.madeAt == 0L || known.stale) && now - (failedAt[path] ?: 0L) >= RETRY_MS
 
+    private var lookedAt = 0L
+
+    /** Whether to look at what is on screen again, for [wantOnScreen]: every [LOOK_MS]. Client thread. */
+    fun mayLook(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lookedAt < LOOK_MS) return false
+        lookedAt = now
+        return true
+    }
+
+    /**
+     * Asks for guesses ([want]) for what a map has [onScreen], the regions nearest its middle first: for
+     * the nearest [MAX_ON_SCREEN] those the map [hasGaps] in, and of the rest those [far] lets in.
+     *
+     * At any zoom: guesses made before are read from disk, so they show zoomed out too.
+     */
+    internal fun wantOnScreen(
+        session: Session, dimensionId: String, mapId: String, onScreen: Squares, far: (x: Int, z: Int) -> Boolean, hasGaps: (x: Int, z: Int) -> Boolean,
+    ) {
+        val regions = onScreen.nearestFirst()
+        val near = regions.take(MAX_ON_SCREEN).filter { (x, z) -> hasGaps(x, z) }
+        want(session, dimensionId, mapId, near, regions.drop(MAX_ON_SCREEN).filter { (x, z) -> far(x, z) })
+    }
+
     /**
      * Has [regions] ((x, z) pairs, nearest first) of [dimensionId] read, or guessed from
      * [session]'s BlueMap map [mapId] where they are not yet, before anything else and in place of
@@ -994,6 +1018,7 @@ object OverlayBiomes {
     private const val MAX_KEPT = 1280
     /** The most regions on screen read or guessed first, the nearest the middle. */
     const val MAX_ON_SCREEN = 1024
+    private const val LOOK_MS = 500L
     /** The most regions on screen beyond those kept coarse ([far]): 2 KB each. */
     const val MAX_FAR = 8192
     private const val RETRY_MS = 60_000L
