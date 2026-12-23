@@ -3,9 +3,7 @@ package com.skystormer.skysmapexposer.journeymap
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
-import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMenu
 import com.skystormer.skysmapexposer.OtherDimensionCoords
 import com.skystormer.skysmapexposer.Ui
@@ -17,49 +15,27 @@ import journeymap.api.v2.client.fullscreen.IFullscreen
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
 import journeymap.api.v2.common.event.FullscreenEventRegistry
-import journeymap.client.ui.UIManager
 import journeymap.client.ui.fullscreen.Fullscreen
 import journeymap.client.ui.fullscreen.menu.FullScreenPopupMenu
 import net.minecraft.core.BlockPos
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 
 /**
  * This mod's parts of JourneyMap's full-screen map, the same as on Xaero's: the right-click entries
- * (Copy coordinates, Ping here, Players…), Go to from the player list, and the line under the top
+ * (Copy coordinates, Ping here, Players…), and the line under the top
  * of the map with the other dimension's coordinates of the block under the mouse and how preparing
  * the map is going.
  *
- * It keeps only the full-screen map last seen open and a Go to waiting for it (given up after
- * [MapAdapter.GIVE_UP_TICKS], as on Xaero's), let go of on leaving a world ([forget]).
+ * It keeps only the full-screen map last seen open, let go of on leaving a world ([forget]).
+ * Go to and other dimensions are [JourneyMapDimension]'s.
  */
 internal object JourneyMapMapMenus {
 
     /** The full-screen map, while it is open: JourneyMap hands it over with each event. */
-    private var fullscreen: IFullscreen? = null
-
-    /** A Go to waiting for the full-screen map to open, the dimension it is for, and the ticks it has waited. */
-    private var pending: Pair<Int, Int>? = null
-    private var pendingDimension: String? = null
-    private var waited = 0
-
-    /** Whether a Go to is still waiting for the map to open ([JourneyMapAdapter.goToUnderWay]). */
-    val goingTo: Boolean get() = pending != null
-
-    /**
-     * The screen Go to was pressed on when the map was not open (the player list, with the settings
-     * behind it), put back once the map Go to opened is closed; [backToShown] once that map is up.
-     */
-    private var backTo: Screen? = null
-    private var backToShown = false
-
-    /** Switches [map] to [dimension] if it is showing another ([JourneyMapDimension]). */
-    private fun showIfOther(map: IFullscreen, dimension: String) {
-        if (JourneyMapDimension.of(map.uiState) == dimension) return
-        JourneyMapDimension.show(map, levelKey(dimension))
-    }
+    var fullscreen: IFullscreen? = null
+        private set
 
     fun register() {
         FullscreenEventRegistry.FULLSCREEN_POPUP_MENU_EVENT.subscribe(JourneyMapAdapter.MOD_ID) { guard { menu(it) } }
@@ -89,45 +65,8 @@ internal object JourneyMapMapMenus {
 
     fun forget() {
         fullscreen = null
-        pending = null
-        pendingDimension = null
-        backTo = null
-        backToShown = false
         JourneyMapSelection.forget()
         JourneyMapDimension.forget()
-    }
-
-    /**
-     * Client thread, every tick: once you leave the map, it goes back to your own dimension, as
-     * Xaero's does ([JourneyMapAdapter.onTheMap] says what counts as still on it). A Go to whose map
-     * never opened is given up.
-     */
-    fun tick(client: Minecraft) {
-        // The map Go to opened over another screen has closed: back to that screen.
-        if (backTo != null && backToShown && client.gui.screen() == null) {
-            val screen = backTo
-            backTo = null
-            Ui.open(screen)
-        }
-        if (pending != null && ++waited > MapAdapter.GIVE_UP_TICKS) {
-            Log.warn("JourneyMap's full-screen map did not open in time, so Go to was given up")
-            giveUp()
-        }
-        if (JourneyMapDimension.chosen == null) return
-        if (JourneyMapAdapter.onTheMap(client.gui.screen()) || pending != null) return
-        JourneyMapDimension.forget()
-        // Coming back to your own dimension goes to you, as on Xaero's map.
-        JourneyMapDimension.backToYou = true
-    }
-
-    /** A Go to whose map did not open: let go of, and the screen it was pressed on put back if nothing else is up. */
-    private fun giveUp() {
-        pending = null
-        pendingDimension = null
-        val screen = backTo
-        backTo = null
-        backToShown = false
-        if (screen != null && Minecraft.getInstance().gui.screen() == null) Ui.open(screen)
     }
 
     /** Right-click on a waypoint: Share, for that one waypoint, to a player picked next, as from Share waypoints. */
@@ -168,18 +107,7 @@ internal object JourneyMapMapMenus {
         val map = event.fullscreen ?: return
         fullscreen = map
         JourneyMapToolbar.refresh()
-        if (backTo != null) backToShown = true
-        if (JourneyMapDimension.backToYou) {
-            JourneyMapDimension.backToYou = false
-            JourneyMapDimension.restore(map)
-            Minecraft.getInstance().player?.let { map.centerOn(it.x, it.z) }
-        }
-        pending?.let { (x, z) ->
-            pending = null
-            pendingDimension?.let { showIfOther(map, it) }
-            pendingDimension = null
-            moveTo(map, x, z)
-        }
+        JourneyMapDimension.mapShown(map)
         val below = listOfNotNull(blockAtMouse(map)?.let { OtherDimensionCoords.forWorldMap(it.x, it.z) }).filter { it.isNotBlank() }
         // JourneyMap's own label style draws in real pixels at its full-map font scale: the width the
         // line may take is measured at that size, so it is cut where it would really reach.
@@ -309,56 +237,8 @@ internal object JourneyMapMapMenus {
         null
     }
 
-    /**
-     * Moves the full-screen map to ([x], [z]) of [dimension]: back to the open map [from] if that
-     * is it, otherwise opened (JourneyMap's own way of opening it) and moved once it is up.
-     */
-    fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean {
-        val map = fullscreen
-        if (map != null && from != null && from === map.screen) {
-            // Not when it is up already: opened again, it would be laid out anew and its panels' lists go back to the top.
-            if (Minecraft.getInstance().gui.screen() !== from) Ui.open(from)
-            showIfOther(map, dimension)
-            moveTo(map, x, z)
-            return true
-        }
-        pending = x to z
-        pendingDimension = dimension
-        waited = 0
-        // JourneyMap opens its map only with no other screen up, so whatever Go to was pressed on is
-        // closed first, and put back when the map closes.
-        val current = Minecraft.getInstance().gui.screen()
-        if (current != null && current !is Fullscreen) {
-            backTo = current
-            backToShown = false
-            Ui.open(null)
-        }
-        // Anything JourneyMap throws here is caught: it would otherwise reach the screen Go to was pressed on.
-        return try {
-            UIManager.INSTANCE.getOrOpenFullscreenMap()
-            true
-        } catch (e: Throwable) {
-            Log.error("Could not open JourneyMap's full-screen map for Go to", e)
-            giveUp()
-            false
-        }
-    }
-
-    /** Centres [map] on ([x], [z]) and zooms in to [MapAdapter.GO_TO_ZOOM], as Xaero's Go to does; a closer zoom is kept. */
-    private fun moveTo(map: IFullscreen, x: Int, z: Int) {
-        map.centerOn(x.toDouble(), z.toDouble())
-        val state = map.uiState ?: return
-        // JourneyMap doubles its zoom a step, up to its closest.
-        repeat(ZOOM_STEPS) {
-            if (pixelsPerBlock(state) >= MapAdapter.GO_TO_ZOOM) return
-            map.zoomIn()
-        }
-    }
-
     private inline fun guard(block: () -> Unit) = Log.guarded("Something of this mod's on JourneyMap's map failed", block)
 
     /** Under JourneyMap's own line of where you are, at the top of the map. */
     private const val LINES_TOP = 70
-
-    private const val ZOOM_STEPS = 8
 }

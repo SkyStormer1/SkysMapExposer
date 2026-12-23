@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.xaero
 
+import xaero.map.gui.GuiMap
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
@@ -65,15 +67,57 @@ object XaeroDimension {
     fun goTo(dimension: String, x: Int, z: Int, screen: Screen?): Boolean {
         if (dimension == XaeroPins.worldMapDimension()) {
             move = null
-            return XaeroMapMenus.goTo(screen, x, z)
+            return moveTo(screen, x, z)
         }
         if (!switchTo(dimension)) return false
         // The map may not be open yet, and will not be showing the new dimension for a frame or
         // two either way, so the move waits for both.
         move = Move(dimension, x, z, fromGoTo = true)
         waited = 0
-        if (screen !is MapCamera) XaeroMapMenus.openMap()
+        if (screen !is MapCamera) openMap()
         return true
+    }
+
+    /**
+     * Moves Xaero's world map to ([x], [z]): the open map if [screen] is it, otherwise a new one,
+     * opened at that spot the way Xaero's own map key would open it. Returns whether it worked.
+     */
+    private fun moveTo(screen: Screen?, x: Int, z: Int): Boolean {
+        if (screen is MapCamera) {
+            screen.skysmapexposerCentreOn(x, z)
+            screen.skysmapexposerZoomIn(MapAdapter.GO_TO_ZOOM)
+            return true
+        }
+        return try {
+            val map = newMap() ?: return false.also { Log.warn("Go to: Xaero's world map has no session yet") }
+            val camera = map as Any as? MapCamera
+            if (camera == null) {
+                Log.warn("Go to: the world map hook is missing, so the map cannot be moved")
+                return false
+            }
+            camera.skysmapexposerCentreOn(x, z)
+            camera.skysmapexposerZoomIn(MapAdapter.GO_TO_ZOOM)
+            Ui.open(map)
+            true
+        } catch (e: Throwable) {
+            Log.error("Could not open the world map at $x, $z", e)
+            false
+        }
+    }
+
+    /** Opens Xaero's world map, the way its own key does. Returns whether it opened. */
+    private fun openMap(): Boolean = try {
+        newMap()?.also(Ui::open) != null
+    } catch (e: Throwable) {
+        Log.error("Could not open the world map", e)
+        false
+    }
+
+    /** A new world map screen, as Xaero's own key makes one; null before you are in a world with it. */
+    private fun newMap(): GuiMap? {
+        val player = Minecraft.getInstance().player ?: return null
+        val session = WorldMapSession.getCurrentSession() ?: return null
+        return GuiMap(null, null, session.mapProcessor, player)
     }
 
     /** Client thread, every tick: finishes a held move, and puts the dimension back when due. */

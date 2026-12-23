@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapRegionPicture
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.backups.Backups

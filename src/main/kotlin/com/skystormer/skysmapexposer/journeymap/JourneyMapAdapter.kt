@@ -173,7 +173,7 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun tick(client: Minecraft, session: Session?) {
         // First, and even without the plugin: a Go to opens JourneyMap's map itself, and must still be given up in time.
-        JourneyMapMapMenus.tick(client)
+        JourneyMapDimension.tick(client)
         val api = api ?: return
         val level = client.level ?: return
         if (tidyAfter != 0L && System.currentTimeMillis() >= tidyAfter) {
@@ -232,9 +232,9 @@ object JourneyMapAdapter : MapAdapter {
     /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
     fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE
 
-    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = JourneyMapMapMenus.goTo(dimension, x, z, from)
+    override fun goTo(dimension: String, x: Int, z: Int, from: Screen?): Boolean = JourneyMapDimension.goTo(dimension, x, z, from)
 
-    override val goToUnderWay: Boolean get() = JourneyMapMapMenus.goingTo
+    override val goToUnderWay: Boolean get() = JourneyMapDimension.goingTo
 
     override fun fullMapOpen(screen: Screen?): Boolean = screen is journeymap.client.ui.fullscreen.Fullscreen
 
