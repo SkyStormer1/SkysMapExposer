@@ -24,6 +24,9 @@ interface LiveCopy {
     /** Why the mod cannot be kept up to date (any more), or null. Asked now and then: its answer may change while you play. */
     fun unfit(): String? = null
 
+    /** Thrown when the mod has closed its world, as it does while you leave: nothing can be told, and nothing is wrong. */
+    class Closed(message: String) : IllegalStateException(message)
+
     /** Of [positions], the ones that hold what this mod wrote. Throws when that cannot be told now. */
     fun ours(positions: List<ChunkPos>): Set<ChunkPos>
 
@@ -48,6 +51,7 @@ internal class CopySync(
     val copies: List<LiveCopy>,
     /** Whether you are still in the level the [copies] are of. Elsewhere nothing can be told, which is never "nothing of ours". */
     private val here: () -> Boolean = { true },
+    private val warn: (String) -> Unit = { Log.warn("{}", it) },
     private val isLoaded: (ChunkPos) -> Boolean,
 ) {
 
@@ -156,11 +160,15 @@ internal class CopySync(
     } catch (e: InterruptedException) {
         throw e
     } catch (e: Exception) {
-        Log.warn("{} live sync: {}", copy.name, e.toString())
+        trouble(copy, e)
         null
     } catch (e: LinkageError) {
-        Log.warn("{} live sync: {}", copy.name, e.toString())
+        trouble(copy, e)
         null
+    }
+
+    private fun trouble(copy: LiveCopy, e: Throwable) {
+        if (e !is LiveCopy.Closed) warn("${copy.name} live sync: $e")
     }
 
     companion object {

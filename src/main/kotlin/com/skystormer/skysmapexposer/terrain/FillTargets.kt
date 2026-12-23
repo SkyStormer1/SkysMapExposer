@@ -513,7 +513,7 @@ class DhTarget private constructor(
 
     /** DH's hash of the last chunk it took in there, 0 for none. DH writes it down only when it saves that ground, some seconds later. */
     private fun hashNow(pos: ChunkPos): Int =
-        checkNotNull((wrapper as ILevelWrapper).dhLevel) { Ui.text("skysmapexposer.fill.has_no_world_loaded") }.getChunkHash(DhChunkPos(pos.x(), pos.z()))
+        ((wrapper as ILevelWrapper).dhLevel ?: throw LiveCopy.Closed(Ui.text("skysmapexposer.fill.has_no_world_loaded"))).getChunkHash(DhChunkPos(pos.x(), pos.z()))
 
     /** What is not in DH's API may go with any version of it; the fill does without. */
     private fun orNull(ask: () -> Int): Int? = try {

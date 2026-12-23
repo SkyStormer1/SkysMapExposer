@@ -167,6 +167,18 @@ class CopySyncTest {
     private val dropped = given + DhGround.TAKING_IN_MS
 
     @Test
+    fun `a mod that closed its world as you leave is not warned of, one in trouble is`(@TempDir folder: Path) {
+        val copy = Copy(folder, direct, setOf(ChunkPos(0, 0))).also { it.trouble = LiveCopy.Closed("has no world loaded") }
+        val said = ArrayList<String>()
+        val sync = CopySync(world, listOf(copy), warn = { said += it }) { false }
+        assertTrue(update(sync).failed, "looked at again all the same")
+        assertTrue(said.isEmpty(), said.toString())
+        copy.trouble = IllegalStateException("cannot read its files")
+        assertTrue(update(sync).failed)
+        assertEquals(1, said.size, said.toString())
+    }
+
+    @Test
     fun `Distant Horizons ground is ours only while DH has the hash of what it was given`(@TempDir folder: Path) {
         val ground = DhGround(folder, direct)
         assertFalse(ground.isOurs(world, 3, -4, 0, given), "never given")
