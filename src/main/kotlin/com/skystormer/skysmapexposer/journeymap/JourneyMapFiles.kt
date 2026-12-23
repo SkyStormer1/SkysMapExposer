@@ -184,6 +184,18 @@ internal object JourneyMapFiles {
         return replaceHeld(holder, mergeSince(now, before, after))
     }
 
+    /**
+     * Has JourneyMap save what changed of the regions it holds right away, on its own thread, not within its usual minute:
+     * a game that dies before that has the old pictures in its files. Client thread.
+     */
+    fun saveHeld() {
+        try {
+            RegionImageCache.INSTANCE.flushToDiskAsync(true)
+        } catch (e: LinkageError) {
+            Log.warn("This JourneyMap can't be asked to save its map; it does so within a minute: {}", e.toString())
+        }
+    }
+
     /** [now] with each pixel that changed from [before] to [after] put in where [now] is still as [before]. */
     internal fun mergeSince(now: IntArray, before: IntArray, after: IntArray): IntArray =
         IntArray(now.size) { i -> if (after[i] != before[i] && now[i] == before[i]) after[i] else now[i] }

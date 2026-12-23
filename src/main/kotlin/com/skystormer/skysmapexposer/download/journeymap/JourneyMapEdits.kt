@@ -1058,6 +1058,8 @@ internal object JourneyMapEdits {
     private fun end(job: Job) {
         this.job = null
         job.waitingFor = null
+        // What it took off regions JourneyMap holds is only in memory so far.
+        if (job.isUndo) JourneyMapFiles.saveHeld()
         job.end()
     }
 
