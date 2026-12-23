@@ -28,6 +28,8 @@ import java.util.function.Supplier
  */
 internal class BobbyLand(
     private val level: ClientLevel, bobby: BobbyTarget, factory: PalettedContainerFactory, private val workers: Executor,
+    /** Keeps a chunk you visited before the server's land first changes it. False if there is no room for it. */
+    private val keep: (ChunkPos, CompoundTag) -> Boolean,
 ) : LandTarget {
     override val name = bobby.name
     private val manager = bobby.manager
@@ -69,14 +71,22 @@ internal class BobbyLand(
     }
 
     override fun write(chunk: SentChunk, merge: Boolean, mayWrite: () -> Boolean): Boolean {
+        var yours: CompoundTag? = null
         val tag = try {
             // Bobby writes files on its own thread. Without waiting for it now and then, they would pile up there.
             written.get(WAIT_S, TimeUnit.SECONDS)
-            if (merge) merged(chunk) ?: return true else tag(chunk, chunk.sections)
+            if (merge) {
+                val old = storage.read(chunk.pos).get(WAIT_S, TimeUnit.SECONDS).orElse(null)
+                // One the server's land is in already was kept when that happened.
+                yours = old?.takeIf { SavedChunk.held(it).origin == Origin.SEEN }
+                merged(chunk, old) ?: return true
+            } else tag(chunk, chunk.sections)
         } catch (_: TimeoutException) {
             throw TryLater()
         }
         if (closed || !mayWrite()) return true
+        // Without room for a copy your land stays as it is.
+        if (yours != null && !keep(chunk.pos, yours)) return true
         storage.save(chunk.pos, tag)
         if (saved.incrementAndGet() % WRITTEN_EVERY == 0) {
             // Only to wait for. One failed write, maybe not even ours, must not stop everything after it.
@@ -92,8 +102,8 @@ internal class BobbyLand(
     }
 
     /** The server's chunk with your hidden blocks kept, or null if yours can't be read. Then it must stay as it is. */
-    private fun merged(chunk: SentChunk): CompoundTag? {
-        val old = storage.read(chunk.pos).get(WAIT_S, TimeUnit.SECONDS).orElse(null) ?: return tag(chunk, chunk.sections)
+    private fun merged(chunk: SentChunk, old: CompoundTag?): CompoundTag? {
+        old ?: return tag(chunk, chunk.sections)
         val mine = savedChunks.read(old) ?: return null
         val sections = KeepSeen.merge(chunk.sections, mine)
         return tag(chunk, sections, overSeen = true, SavedChunk.blockEntitiesStillThere(old, mine, sections, level.minSectionY))

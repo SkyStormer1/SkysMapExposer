@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.LivePatch
@@ -198,9 +198,9 @@ class WorldMapLiveSyncTest {
         val map = Files.createDirectories(folder.resolve("map"))
         val copies = folder.resolve("copies")
         Files.writeString(map.resolve("0_0.zip"), "before")
-        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         Files.writeString(map.resolve("0_0.zip"), "after")
-        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
     }
 

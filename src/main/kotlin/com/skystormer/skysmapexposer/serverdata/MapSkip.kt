@@ -63,7 +63,11 @@ object MapSkip {
         if (!note.servers && ServerGround.isServers(records, dimension, x, z)) return true
         if (!note.offered) {
             note.offered = true
-            if (note.servers) ServerGround.noteOffered(records, dimension, x, z) else blueMaps.add(dimension to Protocol.pack(x, z))
+            if (note.servers) ServerGround.noteOffered(records, dimension, x, z)
+            else {
+                ServerGround.noteBlueMapOffered(records, dimension, x, z)
+                blueMaps.add(dimension to Protocol.pack(x, z))
+            }
         }
         return false
     }

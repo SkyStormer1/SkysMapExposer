@@ -1,0 +1,94 @@
+package com.skystormer.skysmapexposer.backups
+
+import com.skystormer.skysmapexposer.ServerRecords
+import java.util.BitSet
+import kotlin.math.abs
+
+/**
+ * Which chunks of a region of your map are land you were in, and so worth a copy. The map does not say whose a chunk is,
+ * so it comes from this mod's records. Chunks are numbered `z * 32 + x` in their region.
+ */
+class VisitedLand(
+    /** You were there, or a friend was who gave you the land. */
+    val yours: BitSet,
+    /** Nothing says whose it is. It may be from before this mod was installed, so it counts as yours if there is land. */
+    val notKnown: BitSet,
+    /** The minute each chunk of [yours] was last visited, 0 for the rest. */
+    private val minutes: IntArray = IntArray(CHUNKS),
+) {
+    /** Every chunk that counts as yours, given which chunks the map has [land] in (null: can't be told, so all of them). */
+    fun counted(land: BitSet?): BitSet = (notKnown.clone() as BitSet).apply {
+        if (land != null) and(land)
+        or(yours)
+    }
+
+    /** Whether the region needs a copy before it is changed. */
+    fun worthCopying(land: BitSet?): Boolean = !yours.isEmpty || !counted(land).isEmpty
+
+    fun minute(chunk: Int): Int = minutes[chunk]
+
+    companion object {
+        const val CHUNKS = 1024
+
+        /**
+         * Region ([rx], [rz]) of [dimension], by [records]. Without records nothing is known. [sure] is false where the
+         * records can't be trusted to be about this map: they don't say which cave layer a chunk was written into. Any
+         * thread but the client's, as the first look at a record reads it from disk.
+         */
+        fun of(records: ServerRecords?, dimension: String, rx: Int, rz: Int, sure: Boolean = true): VisitedLand {
+            val yours = BitSet(CHUNKS)
+            val notKnown = BitSet(CHUNKS)
+            val minutes = IntArray(CHUNKS)
+            for (i in 0 until CHUNKS) {
+                val x = rx * 32 + (i and 31)
+                val z = rz * 32 + (i shr 5)
+                val visited = records?.visits?.lastSeen(dimension, x, z) ?: 0
+                val given = records?.givenLand?.lastSeen(dimension, x, z) ?: 0
+                when {
+                    visited != 0 || given > 0 -> {
+                        yours.set(i)
+                        minutes[i] = maxOf(visited, given)
+                    }
+                    records == null || !sure || !isOthers(records, dimension, x, z) -> notKnown.set(i)
+                }
+            }
+            return VisitedLand(yours, notKnown, minutes)
+        }
+
+        /** Whether a record says the land came from BlueMap, the server or a friend who had not been there either. */
+        private fun isOthers(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean =
+            records.givenLand.lastSeen(dimension, x, z) < 0 || records.downloadedGround.lastSeen(dimension, x, z) != 0 ||
+                records.mapServed.lastSeen(dimension, x, z) != 0 || records.worldMapSyncIndex.get(dimension, x, z) > 0
+
+        /**
+         * The chunks of a region written since [minute] that an undo may take off your map: a record says they came from a
+         * download, the server or a friend, and nobody was there. Never one you visited, and never one nothing is known of.
+         */
+        fun writtenSince(records: ServerRecords, dimension: String, rx: Int, rz: Int, minute: Int): BitSet {
+            val found = BitSet(CHUNKS)
+            for (i in 0 until CHUNKS) {
+                val x = rx * 32 + (i and 31)
+                val z = rz * 32 + (i shr 5)
+                if (mayTakeOff(records, dimension, x, z) && writtenAt(records, dimension, x, z) >= minute) found.set(i)
+            }
+            return found
+        }
+
+        /** Whether chunk ([x], [z]) is land nobody was in, so taking it off loses nothing that can't be downloaded again. */
+        fun mayTakeOff(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean =
+            records.visits.lastSeen(dimension, x, z) == 0 && records.givenLand.lastSeen(dimension, x, z) <= 0
+
+        private fun writtenAt(records: ServerRecords, dimension: String, x: Int, z: Int): Int = maxOf(
+            records.downloadedGround.lastSeen(dimension, x, z),
+            records.mapServedAt.lastSeen(dimension, x, z),
+            abs(records.givenLand.lastSeen(dimension, x, z)),
+        )
+
+        /**
+         * Whether chunk ([x], [z]) goes into a map file as land you explored. Not if it came from BlueMap, the server or
+         * another friend. Land from before this mod was installed does: whoever gets it had better keep a copy too much.
+         */
+        fun exploredForFile(records: ServerRecords?, dimension: String, x: Int, z: Int): Boolean =
+            records == null || (records.givenLand.lastSeen(dimension, x, z) == 0 && !isOthers(records, dimension, x, z))
+    }
+}

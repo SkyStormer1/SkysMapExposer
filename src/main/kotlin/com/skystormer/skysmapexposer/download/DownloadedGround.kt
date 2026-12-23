@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import kotlin.math.abs
 
 /**
  * Which chunks of your map came whole from BlueMap: written by a download or by live sync, and not
@@ -26,16 +27,24 @@ object DownloadedGround {
         val now = Clock.nowMinutes()
         for ((chunkX, chunkZ) in chunks) {
             session.downloadedGround.record(dimension, chunkX, chunkZ, now)
+            session.records.givenLand.forget(dimension, chunkX, chunkZ)
             ServerGround.forget(session.records, dimension, chunkX, chunkZ)
         }
     }
 
-    /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there. Any thread. */
+    /** Notes that a download filled part of [chunks], where the map had nothing. What is there is not land you were in. Any thread. */
+    fun notePart(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+        val now = Clock.nowMinutes()
+        for ((x, z) in chunks) if (records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, -now)
+    }
+
+    /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there, or they were cleared. Any thread. */
     fun clear(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>) {
         for ((chunkX, chunkZ) in chunks) {
             records.downloadedGround.forget(dimension, chunkX, chunkZ)
             records.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
             ServerGround.forget(records, dimension, chunkX, chunkZ)
+            records.givenLand.forget(dimension, chunkX, chunkZ)
         }
     }
 
@@ -49,6 +58,7 @@ object DownloadedGround {
     fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) =
         restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
             if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
+            if (abs(records.givenLand.lastSeen(dimension, x, z)) >= since) records.givenLand.forget(dimension, x, z)
         }
 
     internal fun restored(

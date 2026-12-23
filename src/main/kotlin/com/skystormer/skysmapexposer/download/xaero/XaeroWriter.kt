@@ -356,6 +356,9 @@ object XaeroWriter {
         }.also { if (it != SaveState.WAITING) ended = it }
     }
 
+    /** The chunks Xaero holds of [region], numbered `z * 32 + x`. */
+    fun landIn(region: MapRegion): java.util.BitSet = synchronized(region) { gaps(region, null, null).apply { flip(0, 1024) } }
+
     /** Whether Xaero holds any chunk of [region]. */
     fun holdsLand(region: MapRegion): Boolean = synchronized(region) { gaps(region, null, null).cardinality() < 1024 }
 
@@ -530,6 +533,17 @@ object XaeroWriter {
 
         /** Called when chunk ([chunkInRegionX], [chunkInRegionZ]) was written or confirmed matching BlueMap. */
         fun onSyncedChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {}
+    }
+
+    /**
+     * [pixels] for a region that was not copied, as it had no land you were in ([com.skystormer.skysmapexposer.backups.NotCopied]).
+     * If you came there in the meantime, those chunks stay as you see them.
+     */
+    class NotOverYours(private val pixels: Pixels, private val visited: (Int, Int) -> Boolean) : Pixels by pixels {
+        override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int =
+            if (visited(regionX * 32 + chunkInRegionX, regionZ * 32 + chunkInRegionZ)) 0 else pixels.countInChunk(chunkInRegionX, chunkInRegionZ)
+
+        override fun clears(chunkX: Int, chunkZ: Int): Boolean = !visited(chunkX, chunkZ) && pixels.clears(chunkX, chunkZ)
     }
 
     /** A region of BlueMap's picture, as blocks whose colours Xaero would draw closest to it. */

@@ -3,11 +3,17 @@ package com.skystormer.skysmapexposer.backups.xaero
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
+import com.skystormer.skysmapexposer.backups.LiveCopies
+import com.skystormer.skysmapexposer.backups.NotCopied
 import com.skystormer.skysmapexposer.backups.PutBackWatch
+import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.backups.View
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
+import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.levelKey
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.Ui
@@ -17,6 +23,7 @@ import xaero.map.file.RegionDetection
 import xaero.map.world.MapDimension
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 
 /**
  * What of [Backups] is Xaero's own: its `x_z.zip` region files; asking Xaero to save what it holds
@@ -33,6 +40,10 @@ object MapBackup {
     /** What [keep] came to. */
     sealed interface Kept {
         object Yes : Kept
+        /** Not copied, as it has no land you were in, and noted so. */
+        object Noted : Kept
+        /** Live sync's: there is no room for a copy of these chunks, so they must be left alone. */
+        class Without(val chunks: BitSet) : Kept
         /** Xaero is saving the region first, or the copy is still being made; ask again on a later tick. */
         object Wait : Kept
         class No(val why: String) : Kept
@@ -43,42 +54,130 @@ object MapBackup {
      * batch, into this batch's folder for [label] — the dimension, so that two dimensions' regions
      * of the same name never land on each other. [Kept.Yes] means a copy exists afterwards, which
      * is also the case when there is no file yet: a region that does not exist is restored by
-     * deleting whatever gets written, and [restore] does that. With [live], a copy for the
-     * live sync of that owner, in its own folder ([Backups.LiveCopies]). [copied] is told the batch's
-     * name once a copy is in it, before the region is written to; on the copying thread.
+     * deleting whatever gets written, and [restore] does that. A region with no land you were in,
+     * by [records], is only noted ([NotCopied]); [sure] is whether those are about this map
+     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written. [copied] is told the batch's
+     * name once a copy or note is in it, before the region is written to; on the copying thread.
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Any? = null, copied: ((String) -> Unit)? = null): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, copied: (String) -> Unit): Kept {
         val file = regionFile(x, z)
-        val id = if (live != null) "live|${origin.folder}|$file" else "${origin.folder}|$file"
-        if (id in kept) return Kept.Yes
+        val id = "${origin.folder}|$file"
+        kept[id]?.let { return it }
         // The copy itself is made on a thread of its own (a disk that is slow or busy must not
         // hold up a frame); until it is done the region waits, so nothing is written before it.
         copying[id]?.let { copy ->
             if (!copy.isDone) return Kept.Wait
             copying.remove(id)
             val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
-            if (result === Kept.Yes) kept.add(id)
+            if (result === Kept.Yes || result === Kept.Noted) kept[id] = result
             return result
+        }
+        if (!(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
+            return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
+                NotCopied.write(into, file, if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
+                copied(into.fileName.toString())
+                Kept.Noted
+            }
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         // What you explored since the file was saved would be in no copy, and nothing could give it back.
         if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
-        return try {
-            val into = (if (live != null) Backups.LiveCopies.folder(live, origin) else Backups.batchFolder(label, origin)) ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
-            copying[id] = COPIER.submit<Kept> {
-                try {
-                    if (live != null) Backups.LiveCopies.copy(origin.folder, into, file) else Backups.copyAside(origin.folder, into, file)
-                    copied?.invoke(into.fileName.toString())
-                    Kept.Yes
-                } catch (e: Throwable) {
-                    notCopied(x, z, e)
-                }
-            }
-            Kept.Wait
-        } catch (e: Throwable) {
-            notCopied(x, z, e)
+        return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
+            val size = origin.folder.resolve(file).let { if (Files.isRegularFile(it)) Files.size(it) else 0L }
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            copied(into.fileName.toString())
+            Kept.Yes
         }
     }
+
+    /**
+     * The same for live sync and the server's land, which have copies of their own ([LiveCopies]): region ([x], [z]) is
+     * copied if land you were in is among the chunks [touched] and in no copy yet. [land] is where the map has any.
+     */
+    fun keepLive(origin: Origin, x: Int, z: Int, copies: LiveCopies?, records: ServerRecords?, sure: Boolean, touched: BitSet, land: BitSet?): Kept {
+        val file = regionFile(x, z)
+        val id = "live|${origin.folder}|$file"
+        copies ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
+        copying[id]?.let { copy ->
+            if (!copy.isDone) return Kept.Wait
+            copying.remove(id)
+            val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
+            // It needs a copy: Xaero saves what it holds first, as for a job.
+            if (result === Kept.Wait) toCopy.add(id) else return result
+        }
+        fun visited() = VisitedLand.of(records, origin.dimensionId, x, z, sure)
+        if (id !in toCopy) return submit(id, x, z, origin.folder) { if (copies.needed(origin, file, visited(), land, touched)) Kept.Wait else Kept.Yes }
+        val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
+        toCopy.remove(id)
+        if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
+        return submit(id, x, z, origin.folder) {
+            val minute = Clock.nowMinutes()
+            val leave = copies.before(origin, file, visited(), land, touched, minute)
+            if (leave.isEmpty) Kept.Yes else Kept.Without(leave)
+        }
+    }
+
+    /** Has [make] done on the copying thread, given [into]; asked for again once it is ([copying]). */
+    private fun submit(id: String, x: Int, z: Int, into: Path?, make: (Path) -> Kept): Kept {
+        into ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
+        copying[id] = COPIER.submit<Kept> {
+            try {
+                make(into)
+            } catch (e: Throwable) {
+                notCopied(x, z, e)
+            }
+        }
+        return Kept.Wait
+    }
+
+    // ---- whose land a region has ----
+
+    /** A region being looked at: what the records say, and since when Xaero was asked to open it. */
+    private class Looking(val visited: java.util.concurrent.Future<VisitedLand>) {
+        val since = System.currentTimeMillis()
+    }
+
+    /**
+     * Whether region ([x], [z]) may have land you were in, so it needs a copy; null while that is being found out. Where the
+     * records don't know every chunk, Xaero opens the region to see if there is any land in those. If that takes too long
+     * the region is copied, as it is wherever this can't be told.
+     */
+    private fun isWorth(id: String, origin: Origin, x: Int, z: Int, records: ServerRecords?, sure: Boolean): Boolean? {
+        worth[id]?.let { return it }
+        // With no file there is nothing to copy: that is what gets noted then.
+        if (records == null || !sure || Files.notExists(origin.folder.resolve(regionFile(x, z)))) return true
+        val asked = looking.getOrPut(id) { Looking(COPIER.submit(java.util.concurrent.Callable { VisitedLand.of(records, origin.dimensionId, x, z) })) }
+        if (!asked.visited.isDone) return null
+        val answer = try {
+            val visited = asked.visited.get()
+            if (!visited.yours.isEmpty || visited.notKnown.isEmpty) visited.worthCopying(null)
+            else {
+                val land = landNow(origin, x, z)
+                if (land == null && System.currentTimeMillis() - asked.since < LOOK_WAIT) return null
+                visited.worthCopying(land)
+            }
+        } catch (e: Exception) {
+            Log.warn("Could not tell whose land region {}_{} has, so it is copied: {}", x, z, e.toString())
+            true
+        }
+        looking.remove(id)
+        worth[id] = answer
+        return answer
+    }
+
+    /** The chunks Xaero has of region ([x], [z]); null until it has the region open. */
+    private fun landNow(origin: Origin, x: Int, z: Int): BitSet? {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
+        val region = XaeroWriter.loaded(processor, origin.folder, x, z, origin.layer) ?: return null
+        return XaeroWriter.landIn(region).also { XaeroWriter.release(region) }
+    }
+
+    private const val LOOK_WAIT = 20_000L
+    private val looking = HashMap<String, Looking>()
+    private val worth = HashMap<String, Boolean>()
+
+    /** Live sync's regions that need a copy, once Xaero has saved them. */
+    private val toCopy = HashSet<String>()
 
     /** Region ([x], [z]) could not be copied before writing to it: logged, and why for the player. */
     private fun notCopied(x: Int, z: Int, e: Throwable): Kept.No {
@@ -96,8 +195,8 @@ object MapBackup {
     private val copying = HashMap<String, java.util.concurrent.Future<Kept>>()
     private val COPIER = java.util.concurrent.Executors.newSingleThreadExecutor(com.skystormer.skysmapexposer.daemonThreads("SkysMapExposer region copies"))
 
-    /** Regions copied in this batch, as [keep] has seen them; cleared with the batch ([forget]). */
-    private val kept = HashSet<String>()
+    /** Regions copied or noted in this batch, as [keep] has seen them; cleared with the batch ([forget]). */
+    private val kept = HashMap<String, Kept>()
 
     // ---- Xaero's unsaved exploring ----
 
@@ -245,7 +344,10 @@ object MapBackup {
             val putting = Putting(target, Backups.backupRoot(), System.currentTimeMillis(), viewIn(target.dimensionId)).also { this.putting = it }
             // The files go back off the game thread; Xaero is told on it once they are in.
             try {
-                Backups.putBackInBackground(preview, saved.unsaved, putBackOne = { batch, _, entry -> putting.putBackOne(batch, entry) }, after = { reread(preview, it, putting) }, done = { restored, said ->
+                Backups.putBackInBackground(preview, saved.unsaved, putBackOne = { batch, _, entry -> putting.putBackOne(batch, entry) }, after = { restored ->
+                    if (restored.needless.isNotEmpty()) background("SkysMapExposer copies") { putting.root?.let { Backups.slim(it.resolve(restored.before), restored) } }
+                    reread(preview, restored, putting)
+                }, done = { restored, said ->
                     holding = null
                     if (restored == null) this.putting = null
                     done(restored, said)
@@ -563,6 +665,9 @@ object MapBackup {
         Backups.forget()
         kept.clear()
         copying.clear()
+        looking.clear()
+        worth.clear()
+        toCopy.clear()
         saveAsked.clear()
     }
 

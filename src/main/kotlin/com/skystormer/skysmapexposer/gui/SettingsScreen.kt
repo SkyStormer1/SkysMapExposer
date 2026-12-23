@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.gui
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Log
@@ -701,7 +702,9 @@ object SettingsScreen {
                     },
                 ),
             )
-            // The size limit for backups goes here.
+            tab.addEntry(backupLimit())
+            BackupLimit.look()
+            tab.addEntry(StatusEntry({ BackupLimit.status() }))
             tab.addEntry(
                 choice("skysmapexposer.settings.texture_budget", "skysmapexposer.settings.texture_budget_tip", "textureBudgetMb", TEXTURE_CHOICES) {
                     TileCache.megabytes(it * MB)
@@ -742,6 +745,20 @@ object SettingsScreen {
                     choice("skysmapexposer.settings.full_download", "skysmapexposer.settings.full_download_tip", "fullDownloadHours", Config.FULL_DOWNLOAD_CHOICES) { everyLabel(it) },
                 ),
             )
+        }
+
+        /** The limit on the copies of your map, as a slider through [BackupLimit.STEPS]. Saved only if it was moved, as [percent] is. */
+        private fun backupLimit(): IntegerSliderEntry {
+            val steps = BackupLimit.STEPS
+            fun step(mb: Int) = if (mb == 0) steps.lastIndex else steps.indices.minBy { kotlin.math.abs(steps[it] - mb) }
+            val shown = step(edits["backupLimitMb"])
+            val key = "skysmapexposer.settings.backup_limit"
+            return entries.startIntSlider(name(key), shown, 0, steps.lastIndex)
+                .setDefaultValue(step(edits.default("backupLimitMb")))
+                .setTextGetter { Component.literal(if (steps[it] == 0) Ui.text("skysmapexposer.settings.no_limit") else TileCache.megabytes(steps[it] * MB)) }
+                .setTooltip(*entryTip(key, "skysmapexposer.settings.backup_limit_tip"))
+                .setSaveConsumer { if (it != shown) edits["backupLimitMb"] = steps[it] }
+                .build()
         }
 
         private fun prepareLine(): String = MapPrep.status() ?: prepareSaid.ifEmpty {
@@ -817,6 +834,7 @@ object SettingsScreen {
             rows.forEach { it.applyOnMaps() }
             Config.servers = rows.mapNotNull { it.toServer() }
             // A failed save would otherwise be lost at the next restart without a word.
+            BackupLimit.look()
             if (!Config.trySave()) Ui.tell(Ui.text("skysmapexposer.chat.settings_save_failed"))
             // Start again, as if just joined, only if what this server's session is built on changed:
             // that drops every tile, marker and icon in memory. Everything else is read as it is drawn.

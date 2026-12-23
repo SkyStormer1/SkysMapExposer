@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -34,6 +35,9 @@ import java.time.format.DateTimeFormatter
  * it is first written, and the copy checked. One job's copies sit together in one folder, a batch
  * ([batchFolder]), to put back at once; `/mapexposer backup` takes the whole map on screen. Copies
  * keep their file dates, which the mod dates your map by.
+ *
+ * Only a region with land you were in is copied ([VisitedLand]). One without is noted ([NotCopied]), and undoing clears
+ * what was written there, to be downloaded again. The oldest batches go once the folder is over its limit ([BackupLimit]).
  *
  * Each batch has an [INFO] saying exactly where its copies came from ([Origin]), so they go back
  * there whatever the map shows. Restoring is asked for in two steps ([BackupCommands]: a preview, then
@@ -78,11 +82,22 @@ object Backups {
             json.addProperty("folder", folder.toAbsolutePath().toString())
             json.addProperty("server", server)
             json.addProperty("created", created)
+            json.addProperty(LIMITED, true)
             json.add("unsaved", com.google.gson.JsonArray().also { array -> unsaved.sorted().forEach(array::add) })
             SafeFiles.writeString(batch.resolve(INFO), json.toString())
         }
 
         companion object {
+            /** In a batch made since there is a limit on their size. */
+            private const val LIMITED = "limited"
+
+            /** Whether [batch] is from a version with a limit on the copies ([BackupLimit]). Not if it can't be told: then you are asked first. */
+            fun knowsLimit(batch: Path): Boolean = try {
+                JsonParser.parseString(Files.readString(batch.resolve(INFO))).asJsonObject.has(LIMITED)
+            } catch (e: Exception) {
+                false
+            }
+
             /** [batch]'s origin; null for a folder from before 1.9.2, or one whose [INFO] is damaged. */
             fun read(batch: Path): Origin? = try {
                 val file = batch.resolve(INFO)
@@ -101,6 +116,12 @@ object Backups {
             }
         }
     }
+
+    /**
+     * Whether this mod's records can be trusted to be about the map of [dimension] at cave [layer]. They don't say which
+     * layer a chunk was written into, so only for the surface where there is no other to mix it up with. Client thread.
+     */
+    fun isSure(dimension: String, layer: Int): Boolean = layer == MapLayers.SURFACE && !SeaFloor.hasCeiling(dimension)
 
     /** Where to restore a copy that does not say where it came from: the map on screen. */
     class Target(val dimensionId: String, val layer: Int, val folder: Path)
@@ -155,15 +176,18 @@ object Backups {
     }
 
     /**
-     * Whether batch folder [batch] has anything to put back: a region's copy, or the note that a
-     * region had no file ([ABSENT]), which putting back removes. A download into new ground copies
+     * Whether batch folder [batch] has anything to put back: a region's copy, the note that it was not
+     * copied ([NotCopied]), or that it had no file ([ABSENT]), which putting back removes. A download into new ground copies
      * only such notes.
      */
     fun hasCopies(batch: Path): Boolean = try {
-        Files.isDirectory(batch) && Files.list(batch).use { files -> files.anyMatch { regionOf(it.fileName.toString().removeSuffix(ABSENT)) != null } }
+        Files.isDirectory(batch) && Files.list(batch).use { files -> files.anyMatch { regionOf(regionName(it.fileName.toString())) != null } }
     } catch (e: Exception) {
         true
     }
+
+    /** The region file [entry] of a batch is about, whether it is its copy or a note. */
+    fun regionName(entry: String): String = entry.removeSuffix(ABSENT).removeSuffix(NotCopied.SUFFIX)
 
     // ---- this job's batch ----
 
@@ -175,8 +199,34 @@ object Backups {
 
     /** Starts a new batch: the next write to any region copies it again, into a new folder. */
     fun forget() {
+        finished()
         launch = null
         origins.clear()
+        partOnly = false
+        copied.set(0)
+    }
+
+    /** The folders of this batch, kept from the limit until the job is over ([finished]). */
+    private val inUse = java.util.Collections.synchronizedList(ArrayList<Path>())
+
+    /** The job is over: its copies are like any others now. Any thread. */
+    fun finished() {
+        val folders = synchronized(inUse) { ArrayList(inUse).also { inUse.clear() } }
+        folders.forEach(BackupLimit::letGo)
+        if (folders.isNotEmpty()) BackupLimit.look()
+    }
+
+    /** You said to go on though this job's copies are more than the limit: once they reach it, no more are made. */
+    @Volatile var partOnly = false
+
+    /** The bytes of this job's copies so far. */
+    private val copied = java.util.concurrent.atomic.AtomicLong()
+
+    /** Whether there is no room for a copy of [size] bytes, and you said to go on without. If there is, it is counted. */
+    fun withoutRoom(size: Long): Boolean {
+        if (partOnly && BackupLimit.isOver(copied.get() + size)) return true
+        copied.addAndGet(size)
+        return false
     }
 
     /** The name of this batch's copies for [label], to put them back with; null if none were made. */
@@ -188,55 +238,13 @@ object Backups {
         if (launch == null) launch = LocalDateTime.now().format(STAMP)
         val folder = root.resolve(batchName(label)!!)
         if (label !in origins) {
+            BackupLimit.hold(folder)
+            inUse.add(folder)
             Files.createDirectories(folder)
             origin.write(folder)
             origins[label] = origin
         }
         return folder
-    }
-
-    // ---- live sync's copies ----
-
-    /**
-     * Live sync's own copies: each region as it was before live sync first wrote to it since you
-     * joined, in one folder a map. Apart from a job's batch, so undoing a download never takes live
-     * sync's changes with it, nor the other way round.
-     */
-    object LiveCopies {
-        private var of: Any? = null
-        private val batches = HashMap<Path, Pair<Path, Origin>>()
-
-        /** Who the live copies are for: the session, or the server's records where it has no BlueMap. Each starts copies of its own. */
-        fun owner(): Any? = Session.current ?: ServerRecords.current
-
-        /** The folder for copies of [origin]'s regions, made once the first copy is ([ready]); null with no server folder. */
-        @Synchronized
-        fun folder(owner: Any, origin: Origin): Path? {
-            if (of !== owner) batches.clear()
-            of = owner
-            batches[origin.folder]?.let { return it.first }
-            val root = backupRoot() ?: return null
-            val name = "${LocalDateTime.now().format(STAMP)}-live-sync-${SafeFiles.name(label(origin.dimensionId, origin.layer))}"
-            val folder = root.resolve(name)
-            batches[origin.folder] = folder to origin
-            return folder
-        }
-
-        /** Makes [folder], one [folder] gave, with its [INFO], before its first copy goes in. Any thread. */
-        @Synchronized
-        fun ready(folder: Path) {
-            if (Files.exists(folder.resolve(INFO))) return
-            Files.createDirectories(folder)
-            batches.values.firstOrNull { it.first == folder }?.second?.write(folder)
-        }
-
-        /** Copies [region] of folder [from] into [into] unless it is there already; throws [NoRoom] rather than fill the drive. */
-        fun copy(from: Path, into: Path, region: String) {
-            if (hasFirstCopy(into, region)) return
-            roomFor(into, from, listOf(region))?.let { throw NoRoom(it) }
-            ready(into)
-            copyAside(from, into, region)
-        }
     }
 
     /**
@@ -261,9 +269,10 @@ object Backups {
         val name = LocalDateTime.now().format(STAMP) + "-full-" + SafeFiles.name(label(shown, origin.layer))
         val into = backupRoot()?.resolve(name) ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         copying = true
+        BackupLimit.hold(into)
         background("SkysMapExposer map copy") {
             val said = try {
-                val noRoom = roomFor(into, origin.folder, regions)
+                val noRoom = roomFor(into, origin.folder, regions) ?: overLimit(sizeOf(origin.folder, regions))
                 if (noRoom != null) {
                     noRoom
                 } else {
@@ -281,6 +290,8 @@ object Backups {
                 runCatching { SafeFiles.deleteTree(into) }.onFailure { Log.error("Could not take away the unfinished copy $into", it) }
                 Ui.text("skysmapexposer.backup.could_not_copy_map")
             }
+            BackupLimit.letGo(into)
+            BackupLimit.look()
             Minecraft.getInstance().execute { copying = false; Ui.tell(said) }
         }
         return Ui.plural("skysmapexposer.edit.copying_regions", regions.size, shown)
@@ -294,11 +305,31 @@ object Backups {
      * by the rule every write of this mod's keeps ([DownloadCheck.noRoom]) — or null if they can.
      * Their files' sizes are what the copy takes; a region with no file takes nothing.
      */
-    private fun roomFor(into: Path, from: Path, regions: List<String>): String? {
-        val needed = regions.sumOf { region -> from.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+    internal fun roomFor(into: Path, from: Path, regions: List<String>): String? {
+        val needed = sizeOf(from, regions)
         val free = DownloadCheck.room(into).first
         if (!DownloadCheck.noRoom(needed, free)) return null
         return Ui.text("skysmapexposer.backup.no_room", SharedTerrain.size(needed), SharedTerrain.size(free!!))
+    }
+
+    /** The bytes of the files of [regions] in [folder]. */
+    private fun sizeOf(folder: Path, regions: List<String>): Long =
+        regions.sumOf { region -> folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+
+    /** Why a copy of [size] bytes is not worth making: it is more than the limit, and would be deleted at once. Null if it is. */
+    private fun overLimit(size: Long): String? {
+        val limit = BackupLimit.bytes ?: return null
+        return if (size > limit) Ui.text("skysmapexposer.backup.over_limit", SharedTerrain.size(size), SharedTerrain.size(limit)) else null
+    }
+
+    /**
+     * How many bytes the copies of [regions] (file names) of the map in [origin]'s folder may take: the files of those that
+     * may have land you were in, by [records]. More than it comes to where only opening the map can tell. Not on the client thread.
+     */
+    fun estimate(folder: Path, regions: Collection<String>, records: ServerRecords?, dimension: String, sure: Boolean): Long = regions.sumOf { region ->
+        val file = folder.resolve(region)
+        val (x, z) = regionOf(region) ?: return@sumOf 0L
+        if (!Files.isRegularFile(file) || !VisitedLand.of(records, dimension, x, z, sure).worthCopying(null)) 0L else Files.size(file)
     }
 
     /**
@@ -316,6 +347,9 @@ object Backups {
             Files.writeString(into.resolve("$region$ABSENT"), "")
         }
     }
+
+    /** Whether [region] is seen to in [into]: copied, or noted as not copied ([NotCopied]). */
+    fun isSeenTo(into: Path, region: String): Boolean = hasFirstCopy(into, region) || Files.exists(into.resolve(region + NotCopied.SUFFIX))
 
     /** [copyAside], unless [into] already holds [region] or its absent note: the first copy is the region as it was before any of this. */
     fun copyAsideOnce(from: Path, into: Path, region: String) {
@@ -344,7 +378,7 @@ object Backups {
      */
     fun extensionOf(root: Path, name: String): String? = try {
         Files.list(root.resolve(name)).use { files ->
-            files.map { it.fileName.toString().removeSuffix(ABSENT) }.filter { regionOf(it) != null }.findFirst().orElse(null)
+            files.map { regionName(it.fileName.toString()) }.filter { regionOf(it) != null }.findFirst().orElse(null)
         }?.substringAfterLast('.')?.let { ".$it" }
     } catch (e: Exception) {
         null
@@ -378,7 +412,12 @@ object Backups {
         val target: Target,
         /** Region files, and [ABSENT] notes of regions that had no file. */
         val regions: List<String>,
+        /** The regions that were changed without a copy. */
+        val notCopied: List<NotCopied> = emptyList(),
     ) {
+        /** The same with only [some] of its copies to put back, and none to clear. */
+        fun only(some: List<String>) = Preview(name, batch, origin, target, some).also { it.started = started }
+
         /** Told the name of the copy of before once the first region is back, so a crash after it finds this change to undo. Any thread. */
         @Volatile var started: ((String) -> Unit)? = null
 
@@ -406,17 +445,19 @@ object Backups {
             if (!Files.isDirectory(origin.folder)) return null to Ui.text("skysmapexposer.backup.map_folder_that_copy", origin.folder)
             Target(origin.dimensionId, origin.layer, origin.folder)
         }
-        val regions = try {
-            Files.list(batch).use { entries ->
-                entries.toList().map { it.fileName.toString() }.filter { regionOf(it.removeSuffix(ABSENT)) != null }.sorted()
-            }
+        val (regions, notCopied) = try {
+            val names = Files.list(batch).use { entries -> entries.toList().map { it.fileName.toString() } }.sorted()
+            val kept = names.filter { regionOf(it.removeSuffix(ABSENT)) != null }
+            // The game closed between the two ([slim]): there is still a copy.
+            val copied = kept.mapTo(HashSet()) { it.removeSuffix(ABSENT) }
+            kept to NotCopied.readAll(batch, names).filter { it.region !in copied }
         } catch (e: Exception) {
             Log.error("Could not read the copy '$name'", e)
             return null to Ui.text("skysmapexposer.backup.could_not_read_copy", name)
         }
-        if (regions.isEmpty()) return null to Ui.text("skysmapexposer.backup.copy_has_no_regions", name)
+        if (regions.isEmpty() && notCopied.isEmpty()) return null to Ui.text("skysmapexposer.backup.copy_has_no_regions", name)
         if (origin == null) Log.warn("Restoring '{}', which does not say where it came from, into the {}", name, nameOf(target.dimensionId))
-        return Preview(name, batch, origin, target, regions) to null
+        return Preview(name, batch, origin, target, regions, notCopied) to null
     }
 
     /**
@@ -424,7 +465,24 @@ object Backups {
      * why it stopped part way, after those and before the rest of the [of] it had; null when it
      * put them all back.
      */
-    class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size)
+    class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size) {
+        /** The copies of before with no land in them that you were in, by region file, to be let go of ([slim]). */
+        internal var needless: List<String> = emptyList()
+    }
+
+    /**
+     * Once a restore is over: the copies it made of land nobody was in become notes ([NotCopied]), as for any other change.
+     * Not before, as a map may still need them to see that what was put back stays. Not on the client thread.
+     */
+    fun slim(batch: Path, restored: Restored) {
+        for (region in restored.needless) try {
+            NotCopied.write(batch, region, NotCopied.Why.NOT_VISITED)
+            Files.deleteIfExists(batch.resolve(region))
+        } catch (e: Exception) {
+            Log.warn("Could not let go of a copy that is not needed, {}: {}", region, e.toString())
+        }
+        BackupLimit.look()
+    }
 
     /** Whether a restore, undo or redo is putting files back off the game thread; nothing else writes into a map meanwhile. */
     @Volatile
@@ -448,15 +506,23 @@ object Backups {
         unsaved: Set<String> = emptySet(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
+        /** Which chunks a copy just made has land in, by file; null where that can't be told. */
+        landIn: (Path) -> java.util.BitSet? = { null },
         after: (Restored) -> String?,
         done: (Restored?, String?) -> Unit,
     ): String? {
         RegionJob.busy()?.let { return it }
         val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         val server = server()
+        val records = ServerRecords.current
+        val sure = isSure(preview.target.dimensionId, preview.target.layer)
+        val worth = { copy: Path, x: Int, z: Int -> VisitedLand.of(records, preview.target.dimensionId, x, z, sure).let { it.worthCopying(null) && it.worthCopying(landIn(copy)) } }
+        BackupLimit.hold(preview.batch)
         restoring = true
         background("SkysMapExposer map restore") {
-            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne) }
+            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, worthKeeping = worth, putBackOne = putBackOne) }
+            BackupLimit.letGo(preview.batch)
+            BackupLimit.look()
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
@@ -493,9 +559,9 @@ object Backups {
         root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
         unsaved: Set<String> = emptySet(),
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
+        worthKeeping: (copy: Path, x: Int, z: Int) -> Boolean = { _, _, _ -> true },
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
     ): Restored {
-        val target = preview.target
         val label = preview.name.removeRange(0, minOf(preview.name.length, 20)).removePrefix("full-").let {
             var rest = it
             while (rest.startsWith(BEFORE_RESTORE)) rest = rest.removePrefix(BEFORE_RESTORE)
@@ -505,14 +571,35 @@ object Backups {
         var n = 2
         while (Files.exists(root.resolve(before))) before = "${now.format(STAMP)}-$BEFORE_RESTORE$label-${n++}"
         val aside = root.resolve(before)
+        BackupLimit.hold(aside)
+        try {
+            return putBack(preview, aside, server, now, unsaved, current, worthKeeping, putBackOne)
+        } finally {
+            BackupLimit.letGo(aside)
+        }
+    }
+
+    private fun putBack(
+        preview: Preview, aside: Path, server: String, now: LocalDateTime, unsaved: Set<String>,
+        current: (Path, Path, String) -> Unit, worthKeeping: (Path, Int, Int) -> Boolean, putBackOne: (Path, Path, String) -> Unit,
+    ): Restored {
+        val target = preview.target
+        val before = aside.fileName.toString()
         val files = preview.regions.map { it.removeSuffix(ABSENT) }
+        val needless = ArrayList<String>()
         roomFor(aside, target.folder, files)?.let { throw NoRoom(it) }
         try {
             // Its note first, as a whole-map copy's: a copy cut short still says where it goes.
             Files.createDirectories(aside)
             Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), unsaved)
                 .write(aside)
-            for (region in files) current(target.folder, aside, region)
+            for (region in files) {
+                current(target.folder, aside, region)
+                val copy = aside.resolve(region)
+                val (x, z) = regionOf(region) ?: continue
+                // Asked now: the records are about what is put back once that is in.
+                if (Files.exists(copy) && !worthKeeping(copy, x, z)) needless += region
+            }
         } catch (e: Throwable) {
             runCatching { SafeFiles.deleteTree(aside) }.onFailure { Log.error("Could not take away the unfinished copy $aside", it) }
             throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
@@ -528,12 +615,12 @@ object Backups {
                     runCatching { SafeFiles.deleteTree(aside) }
                     throw e
                 }
-                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size)
+                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size).also { it.needless = needless }
             }
             regionOf(entry.removeSuffix(ABSENT))?.let(restored::add)
             if (restored.size == 1) preview.started?.invoke(before)
         }
-        return Restored(restored, before)
+        return Restored(restored, before).also { it.needless = needless }
     }
 
     /** When [file] was last written, or null if there is none. */

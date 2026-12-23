@@ -34,7 +34,7 @@ object MapClear {
     fun start(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
         BlueMapDownload.startLocal(
             regions.map { (x, z) -> Triple(x, z) { Clearing(x, z, rule.clears) as XaeroWriter.Pixels? } },
-            target.dimensionId, target.layer, false, RegionJob.Kind.clearing(rule),
+            target.dimensionId, target.layer, false, RegionJob.Kind.clearing(rule), target.folder,
         )
 
     /** Nothing to write, and chunks to take off. */

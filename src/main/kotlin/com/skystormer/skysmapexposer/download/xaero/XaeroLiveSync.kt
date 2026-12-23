@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
 import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -37,6 +38,9 @@ internal object XaeroLiveSync {
     ) {
         /** Whether there is something to write, so the region is copied first; until its map is looked at, not known. */
         var toWrite = false
+
+        /** Where your map had land in it then. */
+        var land: BitSet? = null
         var backedUp = false
         var region: MapRegion? = null
         var tileChunkPos = 0
@@ -160,7 +164,7 @@ internal object XaeroLiveSync {
         }
 
         val minecraft = Minecraft.getInstance()
-        val owner = Backups.LiveCopies.owner()
+        val owner = LiveCopies.owner()
         if (RegionJob.running != null || Backups.busyReason() != null || minecraft.hasSingleplayerServer() || owner == null) {
             stop(putBack = true, failed = false)
             return
@@ -212,9 +216,16 @@ internal object XaeroLiveSync {
         // Your map of this region is copied before anything is written over it.
         if (current.toWrite && !current.backedUp) {
             val origin = Backups.Origin(current.patch.dimension, MapLayers.SURFACE, current.folder, Backups.server())
-            val label = Backups.label(current.patch.dimension, MapLayers.SURFACE)
-            when (val kept = MapBackup.keep(origin, label, current.patch.regionX, current.patch.regionZ, live = owner)) {
-                MapBackup.Kept.Yes -> current.backedUp = true
+            val kept = MapBackup.keepLive(
+                origin, current.patch.regionX, current.patch.regionZ, LiveCopies.of(owner), current.patch.records,
+                Backups.isSure(current.patch.dimension, MapLayers.SURFACE), current.patch.touched(withEmpty = current.age != null), current.land,
+            )
+            when (kept) {
+                MapBackup.Kept.Yes, MapBackup.Kept.Noted -> current.backedUp = true
+                is MapBackup.Kept.Without -> {
+                    current.patch.leaveOut(kept.chunks)
+                    current.backedUp = true
+                }
                 MapBackup.Kept.Wait -> return
                 is MapBackup.Kept.No -> {
                     Log.warn("Worldmap live sync: left region {}_{} as it was, since it could not be copied first: {}", current.patch.regionX, current.patch.regionZ, kept.why)
@@ -238,6 +249,7 @@ internal object XaeroLiveSync {
         if (!current.toWrite) {
             // Loaded to see whether anything is to be written: a region with nothing to fill is never copied.
             Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, MapLayers.SURFACE, region) }
+            current.land = XaeroWriter.landIn(region)
             XaeroWriter.release(region)
             if (current.patch.replace.isEmpty && allFillEmptyAlreadyMapped(processor, current)) {
                 current.external.or(current.patch.fillEmpty)

@@ -92,6 +92,7 @@ class ConfigFileTest {
           "markerRefreshSeconds": 60,
           "textureBudgetMb": 512,
           "tileCacheMb": 4096,
+          "backupLimitMb": 5120,
           "prepareMap": false,
           "caveNotice": false,
           "chatPositions": false,

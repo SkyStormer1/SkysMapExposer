@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupLimit
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -135,6 +137,7 @@ object MapExposerClient : ClientModInitializer {
                 ServerData.joined()
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
+                BackupLimit.look()
                 CaveNotice.forget()
                 // A proxy can send you on to another server without a leave. A change of dimension never comes here.
                 MarkerFilter.forget()
@@ -210,6 +213,7 @@ object MapExposerClient : ClientModInitializer {
         leaving("pings") { PlayerPings.forget() }
         leaving("the cave mode note") { CaveNotice.forget() }
         leaving("the map") { MapMods.adapter?.leave() }
+        leaving("live sync's copies") { LiveCopies.forget() }
         leaving("unknown biomes") { BiomePicks.forgetUnknown() }
         leaving("hook errors") { HookErrors.forget() }
     }
@@ -248,6 +252,7 @@ object MapExposerClient : ClientModInitializer {
         BiomePicks.tick()
         MapPins.tick(client.gui.screen())
         RegionJob.tick()
+        BackupLimit.tick()
         TerrainSave.tick()
         ChatShare.tick()
         ChatCoords.tick()

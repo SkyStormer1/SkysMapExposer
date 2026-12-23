@@ -422,8 +422,11 @@ plain placeholder). It looks like BlueMap, but the blocks are stand-ins: hoverin
 may name a block that is not really there. Where BlueMap has nothing, nothing is written, and
 anything of yours that already looks like BlueMap is left exactly as it was.
 
-**Backups.** Each region of your map is copied just before a download first changes it, into
-`skysmapexposer/<server>/backups/` in your game folder, one folder per download. Each folder
+**Backups.** Each region of your map (512 × 512 blocks) with land you were in is copied just before a
+download first changes it, into `skysmapexposer/<server>/backups/` in your game folder, one folder
+per download. A region with only downloaded land, or land from the server, is not copied: undoing
+clears what was added there, and you can download it again. Land you were in is never cleared. Land
+that nothing is known of may be from before you had this mod, so it counts as yours. Each folder
 remembers which dimension, layer and map folder it came from, and goes back there whatever the
 world map is showing. Downloads, clears and map files end with an **[Undo]** button. To undo:
 
@@ -435,7 +438,18 @@ world map is showing. Downloads, clears and map files end with an **[Undo]** but
   `restore ` lists their names. Your map of those regions is copied aside first, so the end
   message offers **[Undo]**;
 - `/mapexposer backup` copies the layer of the dimension the map is showing at any time, to go
-  back to later. Xaero is asked to save what it has explored first.
+  back to later, all of it. Xaero is asked to save what it has explored first.
+
+**Size limit for backups** (settings, Storage) is 1 GB for each server at first. Once a download is
+done, the oldest copies go until the rest fits, a whole folder at a time, and that can be the newest
+undo too. Copies from before there was a limit only go once you said so in chat. If a download's own copies may be
+more than the limit, you are asked before it starts, as it can't be fully undone then. Live sync and
+land from the server also copy land you explored before they change it. Once those copies reach the
+limit, they leave land you explored alone until you join again.
+
+Before land from the server first changes a chunk you visited in **Bobby**, that chunk is kept too,
+in one folder for each dimension and day. `/mapexposer backups` lists it and `/mapexposer restore
+<name>` puts it back. **Voxy** and **Distant Horizons** have no backups.
 
 Copies made before 1.9.2 don't say where they came from: they are only put back by name, into the
 map on screen. Restored regions keep their file dates and are read again as soon as you zoom in on
@@ -674,6 +688,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `download go <n>` · `download no <n>` | Answers a download's question in chat (its buttons type these) |
 | `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
 | `backup` · `backups` | Copies the map on screen, or lists the copies |
+| `backups limit yes` · `backups limit none` | Answers the question about old copies: delete the oldest until the rest fits, or turn the size limit off |
 | `undo` · `redo` · `restore [<name>]` | Takes back the last change, puts it back, or puts back a named copy |
 | `season` · `season set <time>` · `season remove` | Lists, sets or takes away the start of a season |
 | `stale <days>` | After how many days your own map counts as out of date, so BlueMap's newer picture shows over it |

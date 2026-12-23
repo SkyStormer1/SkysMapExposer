@@ -395,6 +395,9 @@ object Config {
     /** Disk space one server's tile cache may use, in MB; past it, the tiles changed longest ago go when you join (0: no limit). */
     var tileCacheMb by int(2048, 0)
 
+    /** How many MB of copies of your map are kept for each server; 0 for no limit ([com.skystormer.skysmapexposer.backups.BackupLimit]). */
+    var backupLimitMb by int(1024, 0)
+
     /** Whether every tile BlueMap has is downloaded and made ready in the background after joining ([MapPrep]), and how many a second at most. */
     var prepareMap by bool(true)
     var prepareTilesPerSecond by int(4, 1, 50)

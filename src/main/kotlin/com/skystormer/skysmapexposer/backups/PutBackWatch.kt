@@ -138,6 +138,14 @@ internal class PutBackWatch(
         private const val SETTLED_MS = 10_000L
         private const val LOOK_EVERY_MS = 1_000L
 
+        /** The batch an undo that was not finished still puts back from, by name. Null if there is none, or its note can't be read. */
+        fun batchIn(root: Path): String? = try {
+            val file = root.resolve(NOTE)
+            if (Files.notExists(file)) null else JsonParser.parseString(Files.readString(file)).asJsonObject.get("batch").asString
+        } catch (e: Exception) {
+            null
+        }
+
         /** The one the game closed on, in [root]; null if there is none, or its note can't be read. */
         fun read(root: Path): PutBackWatch? = try {
             val file = root.resolve(NOTE)

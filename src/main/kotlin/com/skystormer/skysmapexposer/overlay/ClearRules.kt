@@ -35,7 +35,12 @@ object ClearRules {
         val nothing: String = Ui.text("skysmapexposer.chat.nothing_clear_you_have", what),
         /** For a border, which shape is used and how big it is, so the preview shows what it goes by. */
         val shape: String? = null,
+        /** Set where this is part of an undo. */
+        val undo: Undo? = null,
     )
+
+    /** For an undo: [done] is told each region (x, z) once its chunks are off, and [ended] why it stopped too early, or null. Client thread. */
+    class Undo(val done: (Int, Int) -> Unit, val ended: (String?) -> Unit)
 
     /**
      * The rule for clearing [kind] off the map of [dimensionId] ([name]), whose season dates come
@@ -63,7 +68,11 @@ object ClearRules {
      * The map a clear works on, as the map gives it ([MapAdapter.clearTarget]): the dimension and
      * layer it shows, its [regions], those not saved to a file yet too, and the dates of its chunks ([age]).
      */
-    class Target(val dimensionId: String, val layer: Int, val regions: () -> List<Pair<Int, Int>>, val age: () -> MapAge?)
+    class Target(val dimensionId: String, val layer: Int, val regions: () -> List<Pair<Int, Int>>,
+        /** The map folder it has to be, null for whichever is shown: a network can have several worlds with the same dimensions. */
+        val folder: java.nio.file.Path? = null,
+        val age: () -> MapAge?,
+    )
 
     private class Plan(val target: Target, val rule: Rule, val regions: List<Pair<Int, Int>>)
 

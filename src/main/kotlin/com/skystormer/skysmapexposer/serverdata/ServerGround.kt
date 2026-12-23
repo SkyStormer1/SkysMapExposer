@@ -84,6 +84,7 @@ object ServerGround {
         records.mapServed.note(dimension, x, z, time.toInt().coerceAtLeast(1) * if (biomesKnown) 1 else -1)
         records.mapServedAt.note(dimension, x, z, now)
         records.downloadedGround.forget(dimension, x, z)
+        records.givenLand.forget(dimension, x, z)
         records.worldMapSyncIndex.remove(dimension, x, z)
         // From this same minute, but it was there first ([isGuess]).
         if (records.guessedBiomes.lastSeen(dimension, x, z) >= now) records.guessedBiomes.note(dimension, x, z, now - 1)
@@ -95,10 +96,23 @@ object ServerGround {
      * not sure: the server is still asked for it, and what comes is written over it.
      */
     fun noteOffered(records: ServerRecords, dimension: String, x: Int, z: Int, now: Int = Clock.nowMinutes()) {
-        if (known(records, dimension, x, z).let { it.blueMaps || it.served != 0L }) return
+        val known = known(records, dimension, x, z)
+        if (known.blueMaps || known.served != 0L) return
+        // Your map had land there that nothing says whose it is. It still counts as yours, or it could be lost without a copy.
+        if (known.mapped && known.guessed == 0 && records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, now)
         records.mapServed.note(dimension, x, z, -1)
         records.mapServedAt.note(dimension, x, z, now)
         records.worldMapSyncIndex.remove(dimension, x, z)
+    }
+
+    /**
+     * The same for a chunk of BlueMap's that Bobby shows. Only where nothing is known of the land your map has there, or
+     * it could be yours.
+     */
+    fun noteBlueMapOffered(records: ServerRecords, dimension: String, x: Int, z: Int, now: Int = Clock.nowMinutes()) {
+        val known = known(records, dimension, x, z)
+        if (known.blueMaps || known.served != 0L || known.mapped || records.visits.lastSeen(dimension, x, z) != 0) return
+        if (records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, -now)
     }
 
     /** Something else is there now. */

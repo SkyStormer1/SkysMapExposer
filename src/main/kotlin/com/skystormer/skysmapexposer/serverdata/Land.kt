@@ -4,6 +4,9 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.BobbyCopies
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.BobbyTarget
@@ -14,6 +17,7 @@ import com.skystormer.skysmapexposer.terrain.VoxyTarget
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.registries.Registries
+import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +38,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal class Land(val level: ClientLevel, val records: ServerRecords) {
 
     private val dimension = MapExposerClient.dimensionOf(level)
+    private val server = Backups.server()
     private val factory = PalettedContainerFactory.create(level.registryAccess())
     private val reader = ChunkReader(
         factory, level.registryAccess().lookupOrThrow(Registries.BIOME), level.minSectionY, level.sectionsCount, level.dimensionType().hasSkyLight(),
@@ -164,12 +169,18 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     private fun create(mod: String): Result<LandTarget> = when (mod) {
-        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS) }
+        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS, ::keepBobbys) }
         MapLand.NAME -> Result.success(MapLand(dimension, records))
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.
         else -> if (DhTarget.serverSendsTerrain()) Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.dh_server")))
         else DhTarget.create(level).map { DhLand(level, dimension, records, it, factory) }
+    }
+
+    /** Keeps a chunk you visited as Bobby has it ([BobbyCopies]), counted with the copies of your map. A working thread. */
+    private fun keepBobbys(pos: ChunkPos, saved: CompoundTag): Boolean {
+        val live = LiveCopies.of(LiveCopies.owner() ?: return false) ?: return false
+        return BobbyCopies(records.folder.resolve("backups"), dimension, server, live::take).keep(pos.x(), pos.z(), saved)
     }
 
     /** Looks up again what the mods have everywhere, for example because BlueMap may have written there in the meantime. Client thread. */

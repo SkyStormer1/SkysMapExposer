@@ -3,6 +3,9 @@ package com.skystormer.skysmapexposer.download.journeymap
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.LiveCopies
+import com.skystormer.skysmapexposer.backups.VisitedLand
+import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.download.BlockGuesser
@@ -64,7 +67,8 @@ internal object JourneyMapLiveSync {
     private val painted = ConcurrentLinkedQueue<LivePatch>()
     /** A patch for a region JourneyMap holds, waiting for that region's copy to be made. */
     private var afterCopy: LivePatch? = null
-    private class Copied(val into: Path, val failed: Exception?)
+    /** What came of the copy [patch] waited for: the chunks to leave alone after all, or why it could not be made. */
+    private class Copied(val patch: LivePatch, val leave: BitSet, val failed: Exception?)
     @Volatile private var copied: Copied? = null
 
     fun queueFull(): Boolean = queue.isFull() || writing.get() >= MAX_WRITING
@@ -87,7 +91,7 @@ internal object JourneyMapLiveSync {
             val done = written.poll() ?: break
             afterWrite(done)
         }
-        val owner = Backups.LiveCopies.owner() ?: return
+        val owner = LiveCopies.owner() ?: return
         if (RegionJob.running != null || Backups.busyReason() != null) {
             return
         }
@@ -100,8 +104,9 @@ internal object JourneyMapLiveSync {
         val level = Minecraft.getInstance().level ?: return patch.putBack(failed = false)
         val folder = JourneyMapFiles.dayFolder(patch.dimension) ?: return patch.putBack(failed = true)
         val biomes = JourneyMapImportedBiomes.folder(patch.dimension)
-        val copies = Backups.LiveCopies.folder(owner, Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server()))
-            ?: return notCopied(patch, "no folder for copies")
+        val origin = Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server())
+        val sure = Backups.isSure(patch.dimension, MapLayers.SURFACE)
+        val copies = LiveCopies.of(owner) ?: return notCopied(patch, "no folder for copies")
 
         // Re-validate loaded state and recent visit grace immediately before writing (`review-1.11.md` P1 #1).
         val skipChunks = computeFreshOrLoaded(patch, level)
@@ -114,9 +119,15 @@ internal object JourneyMapLiveSync {
                 val pixels = JourneyMapFiles.pixelsOf(holder)
                 if (pixels != null) {
                     val before = pixels.copyOf()
-                    val result = mergePatch(pixels, patch, oldChunks, skipChunks)
+                    var result = mergePatch(pixels, patch, oldChunks, skipChunks)
                     if (result.changed) {
-                        if (!copyHeld(patch, before, copies.resolve(JourneyMapFiles.regionFile(folder, rx, rz).fileName))) return
+                        val leave = copyHeld(patch, before, copies, origin, sure, result.synced) ?: return
+                        if (!leave.isEmpty) {
+                            before.copyInto(pixels)
+                            result = mergePatch(pixels, patch, oldChunks, both(skipChunks, leave))
+                        }
+                    }
+                    if (result.changed) {
                         if (!JourneyMapFiles.replaceHeld(holder, pixels)) return patch.putBack(failed = true)
                         JourneyMapTerrain.changed(patch.dimension, rx, rz)
                     }
@@ -125,7 +136,7 @@ internal object JourneyMapLiveSync {
                         writer.execute { keepBiomes(patch, biomes, synced) }
                     }
                     noteWritten(patch, result.synced, result.fresh)
-                    keepInCache(patch, folder, result.synced, level)
+                    keepInCache(patch, folder, result.synced, level, copies)
                     patch.recordOutcome(result.synced, result.external)
                     return
                 }
@@ -144,11 +155,16 @@ internal object JourneyMapLiveSync {
                     Written(patch, folder, null, BitSet(), BitSet(), failed = true)
                 } else {
                     val before = pixels.copyOf()
-                    val merged = mergePatch(pixels, patch, oldChunks, skipChunks)
+                    var merged = mergePatch(pixels, patch, oldChunks, skipChunks)
                     if (merged.changed) {
-                        Backups.LiveCopies.copy(file.parent, copies, file.fileName.toString())
-                        JourneyMapFiles.write(file, pixels)
+                        val minute = Clock.nowMinutes()
+                        val leave = copies.before(origin, file.fileName.toString(), visitedIn(patch, sure), JourneyMapFiles.landIn(before), merged.synced, minute)
+                        if (!leave.isEmpty) {
+                            before.copyInto(pixels)
+                            merged = mergePatch(pixels, patch, oldChunks, both(skipChunks, leave))
+                        }
                     }
+                    if (merged.changed) JourneyMapFiles.write(file, pixels)
                     if (biomes != null) keepBiomes(patch, biomes, merged.synced)
                     Written(patch, folder, pixels.takeIf { merged.changed }, merged.synced, merged.external, before.takeIf { merged.changed }, merged.fresh)
                 }
@@ -160,6 +176,10 @@ internal object JourneyMapLiveSync {
             writing.decrementAndGet()
         }
     }
+
+    private fun visitedIn(patch: LivePatch, sure: Boolean) = VisitedLand.of(patch.records, patch.dimension, patch.regionX, patch.regionZ, sure)
+
+    private fun both(a: BitSet?, b: BitSet): BitSet = (b.clone() as BitSet).apply { a?.let(::or) }
 
     /** The biomes of the [synced] chunks, which JourneyMap's pictures have no room for. On [writer]. */
     private fun keepBiomes(patch: LivePatch, biomes: Path, synced: BitSet) {
@@ -211,31 +231,31 @@ internal object JourneyMapLiveSync {
     }
 
     /**
-     * Whether the held region of [patch] has its copy at [into]. If not, it is made from [before]
-     * on the writer thread, a picture being too slow to write in a frame, and [patch] goes first
-     * once it is done. A copy that failed leaves the region as it was.
+     * Sees that the held region of [patch] is copied first, if land you were in is among the [touched] chunks. The chunks
+     * to leave alone after all; null while the copy is made from [before] on the writer thread, a picture being too slow
+     * to write in a frame. [patch] goes first once it is done. A copy that failed leaves the region as it was.
      */
-    private fun copyHeld(patch: LivePatch, before: IntArray, into: Path): Boolean {
-        if (Backups.hasFirstCopy(into.parent, into.fileName.toString())) return true
-        copied?.takeIf { it.into == into }?.failed?.let {
+    private fun copyHeld(patch: LivePatch, before: IntArray, copies: LiveCopies, origin: Backups.Origin, sure: Boolean, touched: BitSet): BitSet? {
+        copied?.takeIf { it.patch === patch }?.let {
             copied = null
-            notCopied(patch, it.toString())
-            return false
+            if (it.failed == null) return it.leave
+            notCopied(patch, it.failed.toString())
+            return null
         }
         afterCopy = patch
         writing.incrementAndGet()
         writer.execute {
-            val failed = try {
-                Backups.LiveCopies.ready(into.parent)
-                JourneyMapFiles.backUpHeld(before, into)
-                null
+            copied = try {
+                val file = JourneyMapFiles.regionFile(origin.folder, patch.regionX, patch.regionZ)
+                val name = file.fileName.toString()
+                val minute = Clock.nowMinutes()
+                Copied(patch, copies.before(origin, name, visitedIn(patch, sure), JourneyMapFiles.landIn(before), touched, minute) { JourneyMapFiles.backUpHeld(before, it.resolve(name)) }, null)
             } catch (e: Exception) {
-                e
+                Copied(patch, BitSet(), e)
             }
-            copied = Copied(into, failed)
             writing.decrementAndGet()
         }
-        return false
+        return null
     }
 
     private fun notCopied(patch: LivePatch, why: String) {
@@ -272,7 +292,7 @@ internal object JourneyMapLiveSync {
             JourneyMapTerrain.changed(done.patch.dimension, rx, rz)
         }
         noteWritten(done.patch, done.synced, done.fresh)
-        Minecraft.getInstance().level?.let { keepInCache(done.patch, done.folder, done.synced, it) }
+        Minecraft.getInstance().level?.let { keepInCache(done.patch, done.folder, done.synced, it, LiveCopies.owner()?.let(LiveCopies::of)) }
         done.patch.recordOutcome(done.synced, done.external)
     }
 
@@ -292,21 +312,20 @@ internal object JourneyMapLiveSync {
      * saved terrain file has them; and any lamps there off its night map ([JourneyMapLights]).
      * Written on [writer]; no other patch is taken until it is done.
      */
-    private fun keepInCache(patch: LivePatch, folder: Path, synced: BitSet, level: ClientLevel) {
+    private fun keepInCache(patch: LivePatch, folder: Path, synced: BitSet, level: ClientLevel, live: LiveCopies?) {
         if (synced.isEmpty) return
         val chunks = synced.clone() as BitSet
-        val copies = Backups.LiveCopies.owner()?.let { Backups.LiveCopies.folder(it, Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server())) }
-            // Listed for an undo only beside a copy of the region, as an undo puts back only those.
-            ?.takeIf { Backups.hasFirstCopy(it, JourneyMapFiles.regionFile(folder, patch.regionX, patch.regionZ).fileName.toString()) }
-        // Not in the Natural look, whatever was there before: the lamps of what stood there go.
-        patch.records?.let { JourneyMapLights.drop(it.folder, patch.dimension, patch.regionX, patch.regionZ, chunks, copies) }
-        if (!JourneyMapCacheWrites.working) return
         // Where it goes, as it is now: you may have left the world by the time it is written.
-        val place = JourneyMapCacheWrites.placeOf(patch.dimension) ?: return
+        val place = if (JourneyMapCacheWrites.working) JourneyMapCacheWrites.placeOf(patch.dimension) else null
         val registries = level.registryAccess()
         writing.incrementAndGet()
         writer.execute {
             try {
+                // Listed for an undo only beside a copy of the region, as an undo puts back only those.
+                val copies = live?.batchOf(folder, JourneyMapFiles.regionFile(folder, patch.regionX, patch.regionZ).fileName.toString())
+                // Not in the Natural look, whatever was there before: the lamps of what stood there go.
+                patch.records?.let { JourneyMapLights.drop(it.folder, patch.dimension, patch.regionX, patch.regionZ, chunks, copies) }
+                place ?: return@execute
                 val columns = columnsOf(patch, registries, chunks) ?: return@execute
                 JourneyMapCacheWrites.add(place, columns, copies) { _, _ -> true }
             } catch (e: Exception) {

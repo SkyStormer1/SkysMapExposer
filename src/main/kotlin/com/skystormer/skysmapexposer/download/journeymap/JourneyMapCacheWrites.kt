@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.Ui
@@ -180,11 +181,14 @@ internal object JourneyMapCacheWrites {
          * into the cache wherever it has no chunk of its own.
          */
         fun add(region: SharedTerrain.Region, keep: (chunkIndex: Int, column: Int) -> Boolean) =
-            hand(region.regionX, region.regionZ) { written += putIn(it, region, backups, keep) }
+            hand(region.regionX, region.regionZ) { written += putIn(it, region, besideCopy(region.regionX, region.regionZ), keep) }
 
         /** Takes back what is in the cache of [chunks] (`z * 32 + x`) of region ([regionX], [regionZ]), cleared off the map: only this mod's. */
         fun clear(regionX: Int, regionZ: Int, chunks: BitSet) =
-            hand(regionX, regionZ) { takeOut(it, regionX, regionZ, chunks, backups) }
+            hand(regionX, regionZ) { takeOut(it, regionX, regionZ, chunks, besideCopy(regionX, regionZ)) }
+
+        /** Where to keep what was in the cache: only beside a copy of the region. Land nobody was in is not kept here either. */
+        private fun besideCopy(x: Int, z: Int): Path? = backups.takeIf { Backups.hasFirstCopy(it, "$x,$z.png") }
 
         private fun hand(regionX: Int, regionZ: Int, write: (Target) -> Unit) {
             if (abandoned) return
@@ -350,13 +354,13 @@ internal object JourneyMapCacheWrites {
      * becomes an empty marked one, once what it held is noted in [backups]. One explored since is
      * left alone. Their lamps go too ([JourneyMapLights]), kept in [backups] as well. How many were taken back.
      */
-    private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, backups: Path): Int {
+    private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, backups: Path?): Int {
         // Of every chunk that leaves the day map, one explored since too: its lamps shine into those beside it.
         target.place.server?.let { JourneyMapLights.drop(it, target.place.dimension, rx, rz, chunks, backups) }
         val kinds = target.kinds(rx, rz)
         val ours = ours(chunks, kinds)
         if (ours.isEmpty) return 0
-        val may = note(target, backups, rx, rz, ours, kinds, target.read(rx, rz, ours))
+        val may = if (backups != null) note(target, backups, rx, rz, ours, kinds, target.read(rx, rz, ours)) else ours
         var taken = 0
         may.stream().forEach { index -> if (target.build(rx, rz, index, null, null, { false }, WITHDRAWN)?.let(target::putIfFree) == true) taken++ }
         target.flush()

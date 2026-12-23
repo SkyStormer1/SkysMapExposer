@@ -57,6 +57,12 @@ class UndoHistory(private val steps: MutableList<Step> = ArrayList()) {
         steps.remove(step)
     }
 
+    /**
+     * Leaves out every step that can't be undone or redone any more, as the copy it needs next is not [there]. The steps
+     * before it stay. Whether any went.
+     */
+    fun dropGone(there: (String) -> Boolean): Boolean = steps.removeAll { !there((if (it.undone) it.redo else it.batch) ?: return@removeAll true) }
+
     fun toJson(): String {
         val array = JsonArray()
         for (step in steps) array.add(JsonObject().apply {

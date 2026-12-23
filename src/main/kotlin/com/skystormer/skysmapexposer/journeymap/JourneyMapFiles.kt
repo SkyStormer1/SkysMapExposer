@@ -188,6 +188,11 @@ internal object JourneyMapFiles {
     internal fun mergeSince(now: IntArray, before: IntArray, after: IntArray): IntArray =
         IntArray(now.size) { i -> if (after[i] != before[i] && now[i] == before[i]) after[i] else now[i] }
 
+    /** The chunks picture [pixels] has any land in, numbered `z * 32 + x`. */
+    fun landIn(pixels: IntArray): java.util.BitSet = java.util.BitSet(1024).apply {
+        for (i in pixels.indices) if (pixels[i] ushr 24 != 0) set((i / REGION shr 4) * 32 + (i % REGION shr 4))
+    }
+
     /** Writes [pixels] into [backup] as a held region's picture before it is changed, unless it already has one. */
     fun backUpHeld(pixels: IntArray, backup: Path) {
         if (com.skystormer.skysmapexposer.backups.Backups.hasFirstCopy(backup.parent, backup.fileName.toString())) return

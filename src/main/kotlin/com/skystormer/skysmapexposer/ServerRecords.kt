@@ -53,6 +53,14 @@ class ServerRecords(val folder: Path) {
      */
     val mapServed = VisitLog(folder, io, "map-served-time")
     val mapServedAt = VisitLog(folder, io, "map-served")
+
+    /**
+     * The land on your map that neither you nor a download put there: the minute it came. From a friend's map file it is
+     * positive where they had been there themselves, which counts like land you were in ([com.skystormer.skysmapexposer.backups.VisitedLand]),
+     * and negative where not. Negative too where Bobby showed your map land from BlueMap, and positive where your map had
+     * land of its own before Bobby showed it the server's.
+     */
+    val givenLand = VisitLog(folder, io, "given-land")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
@@ -72,6 +80,7 @@ class ServerRecords(val folder: Path) {
         voxySyncIndex.remove(dimension, chunkX, chunkZ)
         worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
         downloadedGround.forget(dimension, chunkX, chunkZ)
+        givenLand.forget(dimension, chunkX, chunkZ)
         dhGround.forget(dimension, chunkX, chunkZ)
         // These can be big, and the first look at one reads it from disk. The game must not wait for that.
         later {
@@ -138,6 +147,7 @@ class ServerRecords(val folder: Path) {
         visits.save()
         guessedBiomes.save()
         downloadedGround.save()
+        givenLand.save()
         saveVoxySync()
         saveMapServed()
         saveMapSync()
@@ -153,6 +163,7 @@ class ServerRecords(val folder: Path) {
         if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
         guessedBiomes.save(Runnable::run)
         downloadedGround.save(Runnable::run)
+        givenLand.save(Runnable::run)
         mapServed.save(Runnable::run)
         mapServedAt.save(Runnable::run)
         worldMapSyncIndex.save(Runnable::run)

@@ -117,6 +117,15 @@ abstract class LivePatch(
     /** It could not be written now. It goes back in line, unless it [failed] too often. */
     abstract fun putBack(failed: Boolean)
 
+    /** The chunks it may write over land in. [withEmpty]: also those it only fills, as land from an old season counts as none. */
+    fun touched(withEmpty: Boolean): BitSet = (replace.clone() as BitSet).apply { if (withEmpty) or(fillEmpty) }
+
+    /** Leaves [chunks] as they are on your map. Client thread. */
+    fun leaveOut(chunks: BitSet) {
+        replace.andNot(chunks)
+        fillEmpty.andNot(chunks)
+    }
+
     /** Sorted Xaero 64-block tile chunk indices (`0..63`, `tileChunkX * 8 + tileChunkZ`) touched by this patch. */
     fun targetTileChunks(): IntArray {
         var mask = 0L

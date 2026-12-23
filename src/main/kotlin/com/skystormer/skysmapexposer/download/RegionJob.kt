@@ -1,11 +1,13 @@
 package com.skystormer.skysmapexposer.download
 
 import com.skystormer.skysmapexposer.backups.BackupCommands
+import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ProgressBossBar
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
@@ -59,12 +61,16 @@ open class RegionJob<T>(
      * What kind of job it is, the same on every map: its [title], for the messages and the log; what
      * it says at the end when it changed [nothing]; whether it [clears] chunks rather than writes them.
      */
-    class Kind private constructor(val title: String, val nothing: String, val clears: Boolean = false) {
+    class Kind private constructor(
+        val title: String, val nothing: String, val clears: Boolean = false,
+        /** For the part of an undo that takes land off: it is no change of its own, and says nothing itself. */
+        val undo: ClearRules.Undo? = null,
+    ) {
         companion object {
             fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"))
             /** A terrain file [from] shared. */
             fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from))
-            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true)
+            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo)
             private fun writing(title: String, source: String) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source))
         }
     }
@@ -82,6 +88,20 @@ open class RegionJob<T>(
         val player = Minecraft.getInstance().player
         centreX = player?.blockX ?: 0
         centreZ = player?.blockZ ?: 0
+    }
+
+    /** The records of the server it began on. */
+    val records: ServerRecords? = ServerRecords.current
+
+    /** Whether [records] can be trusted to be about the map written into ([Backups.isSure]). */
+    val sure: Boolean = Backups.isSure(dimensionId, layer)
+
+    /** Whether it takes land off the map rather than writes it. */
+    val clears: Boolean get() = kind.clears
+
+    /** Region ([x], [z]) is as the job makes it, for [ClearRules.Undo]. Client thread. */
+    fun regionDone(x: Int, z: Int) {
+        kind.undo?.done?.invoke(x, z)
     }
 
     val name: String = Ui.dimensionName(dimensionId) ?: dimensionId
@@ -126,7 +146,8 @@ open class RegionJob<T>(
     /** Set by `/mapexposer download go`: you said to go ahead. */
     @Volatile var goAhead = false
     /** Names this job's question in its chat buttons, so an old button answers nothing but the question it came with. */
-    val questionId: Int = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
+    @Volatile var questionId = 0
+        private set
     /** The folder written into, whose drive is watched as it writes ([forEachBlueMapRegion]); set by [checkBeforeWriting]. */
     @Volatile private var writesTo: Path? = null
     /** What [checkBeforeWriting] saw, for measuring what was written at the end ([measureWrites]). */
@@ -333,7 +354,7 @@ open class RegionJob<T>(
             free?.let(SharedTerrain::size) ?: "unknown", if (area != null) "an area" else border?.from ?: "none", found.limited, verdict,
         )
         when (verdict) {
-            DownloadCheck.Verdict.GO -> return null
+            DownloadCheck.Verdict.GO -> return checkCopies(found.regions, folders.first())
             DownloadCheck.Verdict.NO_ROOM -> return Ui.text("skysmapexposer.download.no_room", sizeText)
             DownloadCheck.Verdict.ASK -> {}
         }
@@ -345,6 +366,29 @@ open class RegionJob<T>(
         }
         val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
         for (line in why) message.append("\n" + line)
+        return ask(message) ?: checkCopies(found.regions, folders.first())
+    }
+
+    /**
+     * Before anything of [regions] is changed: whether the copies of land you were in there may be more than the limit on
+     * their size, so that the job can't be fully undone. Then it asks in chat, as [checkBeforeWriting] does. [folder] has
+     * your map's region files. Null to go on, else why it stops. Finding thread.
+     */
+    fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path): String? {
+        val limit = BackupLimit.bytes ?: return null
+        if (kind.undo != null) return null
+        val between = if (extension == ".zip") "_" else ","
+        val size = Backups.estimate(folder, regions.map { (x, z) -> "$x$between$z$extension" }, records, dimensionId, sure)
+        if (!BackupLimit.isOver(size, limit)) return null
+        return ask(Component.literal(Ui.text("skysmapexposer.backup.copies_ask", title, SharedTerrain.size(size), SharedTerrain.size(limit)))).also {
+            if (it == null) Backups.partOnly = true
+        }
+    }
+
+    /** Asks [message] in chat, with a button to go on and one to stop. Null to go on, else why it stops. Finding thread. */
+    private fun ask(message: net.minecraft.network.chat.MutableComponent): String? {
+        goAhead = false
+        questionId = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
         message.append("\n")
             .append(ChatButton.of(Ui.text("skysmapexposer.download.go_button"), "/mapexposer download go $questionId", Ui.text("skysmapexposer.download.go_tip")))
             .append("  ")
@@ -426,6 +470,11 @@ open class RegionJob<T>(
      * for a job turned down at its question.
      */
     private fun announce(line: String) {
+        Backups.finished()
+        kind.undo?.let { undo ->
+            val why = if (cancelled || failed) line else if (skipped.size > 0) skipped.summary() else null
+            return Minecraft.getInstance().execute { undo.ended(why) }
+        }
         if (declined) return
         val batch = undoable(Backups.backupRoot(), Backups.batchName(label))
         batch?.let(::copied)
@@ -443,7 +492,7 @@ open class RegionJob<T>(
      * change to undo. Not only once it has ended, or after a crash `undo` would take back the change before it. Any thread.
      */
     fun copied(batch: String) {
-        if (noted.compareAndSet(false, true)) BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), batch, root = backupRoot)
+        if (kind.undo == null && noted.compareAndSet(false, true)) BackupCommands.changed(extension, title.replaceFirstChar(Char::lowercase), batch, root = backupRoot)
     }
 
     /**
@@ -454,7 +503,10 @@ open class RegionJob<T>(
     fun whenLeft(): () -> Unit {
         if (endedAt != 0L) return {}
         val name = Backups.batchName(label)
-        return { undoable(backupRoot, name)?.let(::copied) }
+        return {
+            undoable(backupRoot, name)?.let(::copied)
+            Backups.finished()
+        }
     }
 
     /** What the map's status line says of it: its question, what it waits for, how far it has got; its end line for a while after. */
