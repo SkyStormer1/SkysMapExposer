@@ -94,7 +94,7 @@ You need:
   With both installed, Xaero's is used.
 - Recommended with Xaero's: **Xaero's Minimap** (for the minimap and for saving waypoints)
 - Recommended: **Mod Menu** (to open the settings from the Mods list)
-- Voxy has no version for 26.4 yet, so filling Voxy and **Voxy live sync** work on 26.2 and 26.3 only
+- Voxy has no version for 26.4 yet, so nothing is saved to Voxy there; it works on 26.2 and 26.3
 
 Then **[download the latest `.jar`](https://github.com/SkyStormer1/SkysMapExposer/releases/latest)**
 and put it in your `mods` folder with the others.
@@ -143,7 +143,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Overworld / Nether / End map** | Which BlueMap map to use for each dimension (BlueMap names them `world`, `nether` and `end` unless the server changed them). |
 | **Overworld / Nether / End terrain** | Switches that dimension's *terrain*. Borders, markers and players still show with terrain off. |
 | **Cover map before** | Your overworld map from before this date and time (`yyyy-MM-dd HH:mm`) is covered by BlueMap however recent it is. Useful when a new season starts on a new world. **New season: Cover until now** fills in the current time. Leave blank for never. |
-| **Use server data on my maps** | Whether the land this server sends goes on your maps. Switch it off if the server's rules don't allow it. If the server itself says no, that always counts, and a line below says so. |
+| **Use server data on my maps** | Whether the land this server sends goes on your maps. Switch it off if the server's rules don't allow it. If the server itself says no, that always counts, and a line below says so. This is only about land: players the server sends are still shown. |
 | **Remove server** | Forgets the server when you save. |
 
 **Map**: what the maps show.
@@ -151,7 +151,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | Setting | What it does |
 |:--|:--|
 | **Terrain / Markers / Borders** | Switch each part on or off, for every server. |
-| **Replace after (days)** | How old your own map must be before BlueMap's newer picture replaces it. |
+| **Out of date after (days)** | How old your own map must be before BlueMap's newer picture replaces it. |
+| **Prefer BlueMap terrain** | Draws BlueMap's terrain over your map wherever it has any, even where you explored recently. Your map itself is not changed. |
 | **Minimap tint** | The biomes picked in the bar are tinted on the minimap as well as the world map. |
 | **Marker filter on the minimap** | **Find markers** hides what does not match on the minimap too, not only on the full map. |
 | **Other dimension XZ** | Under the coordinates of the block under the mouse, the same block in the other dimension; see [Looking at another dimension](#looking-at-another-dimension). |
@@ -167,7 +168,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 
 | Setting | What it does |
 |:--|:--|
-| **Players** | Shows BlueMap's players, for every server. |
+| **Players** | Shows other players, for every server: from the server itself where it sends them (Voxy Server Side), and from BlueMap. |
 | **Minimap players** | Which players the minimap shows: none, only the ones out of your render distance (so Xaero's radar handles the rest and nobody is drawn twice), or all of them. |
 | **Far players' heads** (experimental) | How the heads of players far away move: **Exact path**, a couple of seconds behind, **Up to date**, where they most likely are now, or **None**, jumping from one position to the next. |
 | **Let others see me through this** | Whether a server with Voxy Server Side may show other players where you are. On as the mod comes; turn it off to ask the server not to. |
@@ -193,8 +194,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Save far terrain to** | A tick each for Bobby, Voxy and Distant Horizons, in any mix. It goes for land from the server, live sync and the fill. Unticking one writes nothing new there and deletes nothing. |
 | **In use right now** | Where far terrain, your map, biomes and players come from at the moment, and why if it is not the server. |
-| **Land from the server** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked. You don't need that mod yourself. **Distance** sets how far to ask, up to the server's own limit. |
-| **Live sync** | **Far terrain live sync** keeps the far terrain in the mods you ticked up to date from BlueMap. In Voxy it adds new terrain too (3D nearby, horizon farther out). **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. In Bobby and Distant Horizons, live sync keeps the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Full BlueMap**. |
+| **Land from the server** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked, and to your own map. On as the mod comes, and after updating. You don't need that mod yourself. **Distance** sets how many chunks around you to ask for; all the way right is as far as the server sends, and a line below says how far that is. To keep the land off your map, use **Use server data on my maps** on the Servers tab. |
+| **Live sync** | **Far terrain live sync** keeps the far terrain in all the mods you ticked up to date from BlueMap. In Voxy it adds new terrain too (3D nearby, horizon farther out). **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. In Bobby and Distant Horizons, live sync keeps the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Full BlueMap**. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill with** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and **Fill distance**, up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
 
 **Storage**: the disk space and video memory the mod uses, and preparing the map. At the top is how much room your disk has left.
@@ -203,6 +204,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Tile cache limit** | How much disk space each server's tile cache may use (2 GB as the mod comes, or no limit). Past it, the tiles changed longest ago go when you join. |
 | **Tile cache: Clear** | Deletes this server's BlueMap tiles kept on disk; they download again as needed. The tab also shows how much the cache takes, here and for all servers, and the video memory tiles hold. Your own map is not touched. |
+| **Size limit for backups** | How much room the copies of your map may take for each server (1 GB as the mod comes). The oldest go first; see [Downloading into your own map](#downloading-into-your-own-map). |
 | **Video memory for tiles** | How much video memory BlueMap's tiles may hold (256 MB as the mod comes). Past it, tiles are drawn coarser rather than dropped. |
 | **Prepare map** | After you join, downloads every tile BlueMap has, a few a second, and makes it ready to draw, so the map is ready before you open it. On as the mod comes. It starts from the middle of the map and works outwards, the dimension you are in first; tiles you are looking at always come first, and it pauses while the game is busy. How far it has got shows at the top of the world map. |
 | **Preparing speed** | The most tiles preparing downloads a second (4 as the mod comes). |
@@ -219,6 +221,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Progress above the hotbar** | How downloads and clears are going, while the map is closed. |
 | **Progress bar at the top** | A bar at the top of the screen while a download, a far terrain fill or preparing the map runs. |
 | **Ask to set up servers** | Joining a server that is not set up yet says so in chat, with a **Set up** button. **Ask again** asks once more on the servers you turned down. |
+| **Tell me about updates** | Says so in chat when a newer version is out, once each time the game starts. |
 
 **Save & Quit** saves once everything checks out: a server without a BlueMap address or a mistyped
 season date turns red, and nothing is saved until it is fixed. **Cancel** leaves without saving,
