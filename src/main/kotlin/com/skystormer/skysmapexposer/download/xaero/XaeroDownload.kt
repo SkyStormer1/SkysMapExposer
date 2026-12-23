@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.xaero
 
+import com.skystormer.skysmapexposer.download.DownloadStart
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.Ui
@@ -38,8 +39,8 @@ internal object XaeroDownload {
         val (shown, why) = XaeroWriter.shown(dimension)
         shown ?: return why!!
         val dimensionId = shown.dimensionId
-        val mapId = session.server.markersFor(dimensionId)
-            ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimensionId))
+        val (map, noMap) = DownloadStart.mapOf(session, dimensionId)
+        val mapId = map ?: return noMap!!
         // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
         val (into, note) = MapLayers.downloadLayer(shown.layer, SeaFloor.hasCeiling(dimensionId)) { XaeroWriter.viewOf(mapId) }
         val layer = into ?: return note!!
@@ -48,12 +49,7 @@ internal object XaeroDownload {
         XaeroBackups.forget()
         job = started.also { RegionJob.last = it }
         find(started)
-        Log.info(
-            "Download from BlueMap map '{}' into the {} started: {}{}", mapId, started.name,
-            area?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has",
-            if (unexploredOnly) " (unexplored chunks only)" else "",
-        )
-        return Ui.text("skysmapexposer.download.downloading_with_note", note?.let { " ($it)" } ?: "")
+        return DownloadStart.begun(mapId, "the ${started.name}", area, unexploredOnly, note)
     }
 
     // ---- the download thread ----

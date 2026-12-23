@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.download.DownloadStart
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.CHUNKS
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.keptIn
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.chunksOf
@@ -52,8 +53,8 @@ internal object JourneyMapDownload {
     fun start(unexploredOnly: Boolean, area: ShareFormat.Area?, into: String?): String {
         val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
         val dimension = into ?: JourneyMapAdapter.shownDimension() ?: return Ui.text("skysmapexposer.common.not_in_world")
-        val mapId = session.server.markersFor(dimension)
-            ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimension))
+        val (map, noMap) = DownloadStart.mapOf(session, dimension)
+        val mapId = map ?: return noMap!!
         // The day map is the surface; in the Nether only a map of the roof belongs in it. Decided as on
         // Xaero's map, still checking included; only the inside is said JourneyMap's way.
         // Which BlueMap's map shows is only asked with a ceiling, as on Xaero's map.
@@ -74,9 +75,7 @@ internal object JourneyMapDownload {
         val look = Config.detailedLook
         val lights = JourneyMapLights.folder(session.folder, dimension)
         job.findOff("SkysMapExposer JourneyMap download") { find(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, look, lights) }
-        Log.info("Download from BlueMap map '{}' into JourneyMap's {} started: {}{}", mapId, dimension,
-            blocks?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has", if (unexploredOnly) " (unexplored only)" else "")
-        return Ui.text("skysmapexposer.download.downloading_with_note", "")
+        return DownloadStart.begun(mapId, "JourneyMap's $dimension", blocks, unexploredOnly)
     }
 
     /**
@@ -174,25 +173,15 @@ internal object JourneyMapDownload {
      * those with a pixel your map lacks inside [blocks] (all of it when null), and [old] ones.
      */
     private fun gaps(folder: Path, rx: Int, rz: Int, blocks: BlockArea?, old: java.util.BitSet?): java.util.BitSet {
-        val gaps = java.util.BitSet(1024)
-        old?.let(gaps::or)
         val pixels = JourneyMapFiles.read(JourneyMapFiles.regionFile(folder, rx, rz))
-        val originX = rx * JourneyMapFiles.REGION
-        val originZ = rz * JourneyMapFiles.REGION
-        for (pz in 0 until JourneyMapFiles.REGION) for (px in 0 until JourneyMapFiles.REGION) {
-            if (blocks != null && !blocks.contains(originX + px, originZ + pz)) continue
-            if (pixels == null || pixels[pz * JourneyMapFiles.REGION + px] ushr 24 == 0) gaps.set((pz shr 4) * 32 + (px shr 4))
+        return DownloadStart.gapsIn(rx, rz, blocks, isOld = { i, _, _ -> old?.get(i) == true }) { i -> pixels == null || hasEmpty(pixels, i) }
+    }
+
+    /** Whether any pixel of chunk [i] (`z * 32 + x`) of a region's picture [pixels] is see-through. */
+    private fun hasEmpty(pixels: IntArray, i: Int): Boolean {
+        for (pz in (i shr 5) * 16 until (i shr 5) * 16 + 16) for (px in (i and 31) * 16 until (i and 31) * 16 + 16) {
+            if (pixels[pz * JourneyMapFiles.REGION + px] ushr 24 == 0) return true
         }
-        if (blocks != null) {
-            // Old chunks outside the area are not written either.
-            var i = gaps.nextSetBit(0)
-            while (i >= 0) {
-                val cx = rx * 32 + (i and 31)
-                val cz = rz * 32 + (i shr 5)
-                if (cx * 16 + 15 < blocks.minX || cx * 16 > blocks.maxX || cz * 16 + 15 < blocks.minZ || cz * 16 > blocks.maxZ) gaps.clear(i)
-                i = gaps.nextSetBit(i + 1)
-            }
-        }
-        return gaps
+        return false
     }
 }
