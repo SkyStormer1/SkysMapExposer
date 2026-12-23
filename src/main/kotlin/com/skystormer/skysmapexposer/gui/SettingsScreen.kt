@@ -553,9 +553,8 @@ object SettingsScreen {
 
             val serverList = ArrayList<AbstractConfigListEntry<*>>()
             serverList += toggle("skysmapexposer.settings.server_data", "skysmapexposer.settings.server_data_tip", "serverData")
-            serverList += choice("skysmapexposer.settings.server_data_distance", "skysmapexposer.settings.server_data_distance_tip", "serverDataDistance", Config.SERVER_DISTANCES) {
-                if (it == 0) Ui.text("skysmapexposer.settings.server_data_furthest") else Ui.plural("skysmapexposer.settings.chunks", it)
-            }
+            serverList += serverDistance()
+            serverList += StatusEntry({ ServerData.limitStatus() })
             serverList += StatusEntry({ ServerData.status() })
             tab.addEntry(entries.startSubCategory(name("skysmapexposer.settings.server_data_group"), serverList).setExpanded(true).build())
 
@@ -621,6 +620,19 @@ object SettingsScreen {
             )
             list += StatusEntry({ TerrainFill.status() ?: fillSaid })
             tab.addEntry(entries.startSubCategory(name("skysmapexposer.settings.far_terrain"), list).setExpanded(TerrainFill.running).build())
+        }
+
+        /** How far to ask the server for land, in chunks. The far end is all it sends. Saved only if it was moved, as [percent] is. */
+        private fun serverDistance(): IntegerSliderEntry {
+            val steps = choices(Config.SERVER_DISTANCES, edits["serverDataDistance"])
+            val shown = steps.indexOf(edits["serverDataDistance"])
+            val key = "skysmapexposer.settings.server_data_distance"
+            return entries.startIntSlider(name(key), shown, 0, steps.lastIndex)
+                .setDefaultValue(steps.indexOf(edits.default("serverDataDistance")))
+                .setTextGetter { Component.literal(if (steps[it] == 0) Ui.text("skysmapexposer.settings.server_data_furthest") else Ui.plural("skysmapexposer.settings.chunks", steps[it])) }
+                .setTooltip(*entryTip(key, "skysmapexposer.settings.server_data_distance_tip"))
+                .setSaveConsumer { if (it != shown) edits["serverDataDistance"] = steps[it] }
+                .build()
         }
 
         /** The far terrain mods ticked here, put into effect. One that is not installed keeps what it had. */

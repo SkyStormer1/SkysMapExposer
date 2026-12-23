@@ -16,10 +16,11 @@ internal object SourceLines {
         )
         val why = now.whyNotServer
         val whyMap = now.whyNotMap
-        when {
-            why != null -> lines += Ui.text("skysmapexposer.source.why", Ui.text(why))
-            whyMap != null -> lines += Ui.text("skysmapexposer.source.why_map", Ui.text(whyMap))
-            now.players == From.BLUEMAP -> lines += Ui.text("skysmapexposer.source.why_players")
+        if (why != null) {
+            lines += Ui.text("skysmapexposer.source.why", Ui.text(why))
+        } else {
+            if (whyMap != null) lines += Ui.text("skysmapexposer.source.why_map", Ui.text(whyMap))
+            if (now.noPlayers && now.players == From.BLUEMAP) lines += Ui.text("skysmapexposer.source.why_players")
         }
         return lines.joinToString("\n")
     }

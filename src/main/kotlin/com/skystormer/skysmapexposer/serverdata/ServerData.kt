@@ -89,6 +89,13 @@ object ServerData {
     var range: ServerRange? = null
         private set
 
+    /** How many chunks around you the server sends, or 0 if it sends none or that is not known. Looked up each tick, for the settings. */
+    @Volatile
+    private var serverLimit = 0
+
+    /** One line for the settings about how far the server sends, or nothing. */
+    fun limitStatus(): String = serverLimit.takeIf { it > 0 }?.let { Ui.plural("skysmapexposer.settings.server_data_limit", it) }.orEmpty()
+
     /** Whether [mod] gets this chunk from the server, and not from BlueMap. Any thread, and quick. */
     fun covers(mod: String, dimension: String, chunkX: Int, chunkZ: Int): Boolean = range?.covers(mod, dimension, chunkX, chunkZ) == true
 
@@ -224,6 +231,7 @@ object ServerData {
 
     private fun closeLand() {
         wasStopped = false
+        serverLimit = 0
         range = null
         quiet.heard()
         land?.close()
@@ -277,7 +285,8 @@ object ServerData {
         listenForMaps()
         FarPlayers.tick(
             level,
-            wanted = Config.serverData && Config.showPlayers && onMaps,
+            // Not [onMaps]: that is about land. The server chose to send its players.
+            wanted = Config.serverData && Config.showPlayers,
             canTell = way == Way.OWN && welcome?.version == Protocol.VERSION,
             other = way == Way.OTHER_MOD,
         )
@@ -290,6 +299,7 @@ object ServerData {
         forMap = onMaps && MapMods.adapter?.takesServerLand(level) == true
         land.tick(if (Config.serverData) mods() else emptyList())
         val sends = if (way == Way.OTHER_MOD) otherDistance() else welcome?.distance ?: 0
+        serverLimit = sends
         land.forgetFar(distance(sends), sends.takeIf { it > 0 } ?: Int.MAX_VALUE)
         val before = range
         range = rangeNow(client, land, sends)
@@ -367,13 +377,21 @@ object ServerData {
         if (now - diskAskedAt < DISK_EVERY_MS || !(land.ready || TerrainFill.running || VoxyLiveSync.working)) return
         diskAskedAt = now
         val folder = client.gameDirectory.toPath()
+        val into = savedTo()
         Land.WORKERS.execute {
             val free = freeIn(folder)
             val wasFull = disk.full
-            if (disk.check(free)) Ui.notice(Ui.text("skysmapexposer.serverdata.disk_low", SharedTerrain.size(free ?: 0L), Land.ticked().joinToString()))
+            if (disk.check(free)) Ui.notice(diskWarning(SharedTerrain.size(free ?: 0L), into))
             if (disk.full != wasFull) Log.info(if (disk.full) "Too little disk space: no more land is asked for" else "There is disk space again: land is asked for again")
         }
     }
+
+    /** The mods land is saved to now, with your map by its own name. */
+    private fun savedTo(): List<String> = Land.ticked() + listOfNotNull(MapMods.mapName.takeIf { forMap })
+
+    /** That only [size] is left, and what takes up more, if anything does. */
+    internal fun diskWarning(size: String, into: List<String>): String =
+        if (into.isEmpty()) Ui.text("skysmapexposer.settings.disk_getting_full", size) else Ui.text("skysmapexposer.serverdata.disk_low", size, into.joinToString())
 
     private fun freeIn(folder: Path): Long? = runCatching { Files.getFileStore(folder).usableSpace }.getOrNull()
 
@@ -387,11 +405,9 @@ object ServerData {
     fun diskStatus(): String {
         val free = disk.free ?: return Ui.text("skysmapexposer.settings.disk_not_known")
         val size = SharedTerrain.size(free)
-        val mods = Land.ticked()
         return when {
             disk.full -> Ui.text("skysmapexposer.settings.disk_free", size) + "\n" + Ui.text("skysmapexposer.serverdata.disk_full")
-            disk.low && mods.isNotEmpty() -> Ui.text("skysmapexposer.serverdata.disk_low", size, mods.joinToString())
-            disk.low -> Ui.text("skysmapexposer.settings.disk_getting_full", size)
+            disk.low -> diskWarning(size, savedTo())
             else -> Ui.text("skysmapexposer.settings.disk_free", size)
         }
     }
@@ -439,7 +455,8 @@ object ServerData {
             !welcome.enabled -> when {
                 flags and Protocol.FLAG_OFF_PERMISSION != 0 -> "skysmapexposer.serverdata.no_permission"
                 flags and Protocol.FLAG_OFF_WORLD != 0 -> "skysmapexposer.serverdata.not_this_world"
-                else -> "skysmapexposer.serverdata.server_off"
+                flags and Protocol.FLAG_OFF_SERVER != 0 -> "skysmapexposer.serverdata.server_off"
+                else -> "skysmapexposer.serverdata.server_no"
             }
             welcome.distance <= 0 -> "skysmapexposer.serverdata.not_this_world"
             disk.full -> "skysmapexposer.serverdata.disk_full"

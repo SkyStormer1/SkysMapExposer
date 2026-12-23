@@ -311,7 +311,7 @@ object Config {
     val setupDeclined: MutableSet<String> = HashSet()
 
     /**
-     * Experimental: the world map's sea floor from BlueMap's 3D tiles close up ([SeaFloor]), rather
+     * The world map's sea floor from BlueMap's 3D tiles close up ([SeaFloor]), rather
      * than from its flat pictures alone, which have none. Downloads far more.
      */
     var seaFloorHires by bool(false)
@@ -687,7 +687,9 @@ object Config {
 
     /** The furthest a server is asked for land, in chunks. */
     const val MAX_SERVER_DISTANCE = 512
-    val SERVER_DISTANCES = listOf(32, 64, 128, 256, MAX_SERVER_DISTANCE, 0)
+
+    /** The places on the slider for [serverDataDistance]. */
+    val SERVER_DISTANCES = (8..MAX_SERVER_DISTANCE step 8) + 0
 
     const val MIN_VOXY_SYNC_RADIUS = 250
     const val MAX_VOXY_SYNC_RADIUS = 10_000

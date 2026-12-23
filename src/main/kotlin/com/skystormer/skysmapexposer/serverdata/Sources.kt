@@ -21,11 +21,12 @@ object Sources {
 
     /**
      * [whyNotServer] is the text for why the server's land is not in use, or null if it is. [whyNotMap] is the same for
-     * your map alone, where the server's land is in use otherwise. [onServer] is false when you are in no world at all.
+     * your map alone, where the server's land is in use otherwise. [noPlayers]: the server was asked for players, and sends none. [onServer] is false when you are in no world at all.
      */
     class Now(
         val terrain: From, val map: From, val biomes: From, val players: From,
         val whyNotServer: String?, val whyNotMap: String? = null, val onServer: Boolean = true,
+        val noPlayers: Boolean = false,
     )
 
     private val NOTHING = Now(From.NONE, From.NONE, From.NONE, From.NONE, null, onServer = false)
@@ -47,6 +48,7 @@ object Sources {
             players = if (Config.showPlayers) from(FarPlayers.fromServer, session?.server?.markersFor(dimension) != null) else From.NONE,
             whyNotServer = ServerData.whyNot(),
             whyNotMap = if (onMap) null else ServerData.whyNotOnMap(),
+            noPlayers = FarPlayers.silent(),
         )
     }
 

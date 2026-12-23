@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.skystormer.skysmapexposer.Commands
 import com.skystormer.skysmapexposer.serverdata.DiskSpace
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.serverdata.Sources
 import com.skystormer.skysmapexposer.serverdata.Sources.From
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,8 +24,12 @@ class SourceLinesTest {
         assertEquals(5, lines(off).size, "one reason is enough")
         val noMap = Sources.Now(From.SERVER, From.BLUEMAP, From.BLUEMAP, From.BLUEMAP, null, "skysmapexposer.source.server_says_no")
         assertEquals("Why is the server not used for your map? It does not want its land on maps.", lines(noMap).last())
-        val noPlayers = Sources.Now(From.SERVER, From.SERVER, From.SERVER, From.BLUEMAP, null)
+        val noPlayers = Sources.Now(From.SERVER, From.SERVER, From.SERVER, From.BLUEMAP, null, noPlayers = true)
         assertEquals("The server doesn't send players, so they come from BlueMap.", lines(noPlayers).last())
+        val both = Sources.Now(From.SERVER, From.BLUEMAP, From.BLUEMAP, From.BLUEMAP, null, "skysmapexposer.source.server_says_no", noPlayers = true)
+        assertEquals(6, lines(both).size, "the map and the players each have their own reason")
+        val asked = Sources.Now(From.SERVER, From.SERVER, From.SERVER, From.BLUEMAP, null)
+        assertEquals(4, lines(asked).size, "it may still answer")
         assertEquals(listOf("Not on a server."), lines(Sources.now))
     }
 
@@ -39,6 +45,19 @@ class SourceLinesTest {
             clock += 10_000_000L
         }
         assertEquals(200, built)
+    }
+
+    @Test
+    fun `the disk warning names what is saved to, and nothing where nothing is`() {
+        assertTrue("saved to Xaero's World Map, which" in ServerData.diskWarning("2 GB", listOf("Xaero's World Map")))
+        assertEquals("Your disk is getting full: 2 GB left.", ServerData.diskWarning("2 GB", emptyList()))
+    }
+
+    @Test
+    fun `switching live sync on for Voxy says which mods it is on for`() {
+        assertEquals("Far terrain live sync is now on for Bobby and Voxy (radius: 500 blocks).", Commands.farSyncOn(listOf("Bobby", "Voxy"), 500))
+        assertEquals("Voxy is not installed. Far terrain live sync is now on for Bobby (radius: Full BlueMap).", Commands.farSyncOn(listOf("Bobby"), 0))
+        assertEquals("Voxy is not installed.", Commands.farSyncOn(emptyList(), 0))
     }
 
     @Test

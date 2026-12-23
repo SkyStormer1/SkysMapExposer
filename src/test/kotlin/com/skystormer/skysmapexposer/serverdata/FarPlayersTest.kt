@@ -10,6 +10,7 @@ import io.netty.buffer.Unpooled
 import net.minecraft.network.FriendlyByteBuf
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -134,7 +135,7 @@ class FarPlayersTest {
     }
 
     @Test
-    fun `someone no longer sent is let go after a moment, and not twice`() {
+    fun `someone no longer sent goes away after a moment, and not twice`() {
         val tracker = two()
         tracker.roster(roster(1, false, removed = listOf(0)), 1000)
         assertEquals(2, tracker.players(1000 + FarPlayerTracker.KEEP_MS - 1).size)
@@ -202,6 +203,40 @@ class FarPlayersTest {
         assertEquals(2.0, second[1].x)
         tracker.copyFrom(null, emptyList(), 20)
         assertTrue(tracker.players(5000).isEmpty())
+    }
+
+    @Test
+    fun `the server is the source of players only once it says something about them here`() {
+        val nether = "minecraft:the_nether"
+        val wait = FarPlayers.ANSWERS_WITHIN_MS
+        // The messages themselves are timed by the clock, so this goes by it too.
+        val start = System.nanoTime() / 1_000_000L
+        try {
+            FarPlayers.look(overworld, wanted = true, start)
+            assertFalse(FarPlayers.fromServer, "asked is not answered")
+            assertFalse(FarPlayers.silent(start + wait - 1), "it may still answer")
+            assertTrue(FarPlayers.silent(start + wait))
+            FarPlayers.roster(byteArrayOf(-1, -1))
+            assertFalse(FarPlayers.fromServer, "a message that can't be read is no answer")
+
+            FarPlayers.roster(roster(1, true))
+            assertTrue(FarPlayers.fromServer, "nobody else is there, and the server says so")
+            assertFalse(FarPlayers.silent(start + 10 * wait))
+
+            FarPlayers.look(nether, wanted = true, start + 20 * wait)
+            assertFalse(FarPlayers.fromServer, "that was about the overworld")
+            assertFalse(FarPlayers.silent(start + 20 * wait))
+            assertTrue(FarPlayers.silent(start + 21 * wait))
+            FarPlayers.updates(updates(1, overworld))
+            assertFalse(FarPlayers.fromServer, "still on its way from before")
+            FarPlayers.updates(updates(1, nether))
+            assertTrue(FarPlayers.fromServer)
+
+            FarPlayers.look(nether, wanted = false, start + 22 * wait)
+            assertFalse(FarPlayers.fromServer || FarPlayers.silent(start + 30 * wait), "switched off")
+        } finally {
+            FarPlayers.left()
+        }
     }
 
     // --- Together with BlueMap ---

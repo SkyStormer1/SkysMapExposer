@@ -21,15 +21,16 @@ internal object OtherPlayers {
     }
 
     /** Every tick, so it only looks further if that mod has heard something since. */
-    fun read(into: FarPlayerTracker, now: Long) {
+    fun read(into: FarPlayerTracker, now: Long, here: String?) {
         if (off) return
         try {
             val from = source ?: theirs().also { source = it }
             val heard = from.get<Long>("updatesApplied") + from.get<Long>("rostersApplied")
             if (heard == stamp) return
             stamp = heard
+            val dimension = from.find("dimension") as String?
             into.copyFrom(
-                from.find("dimension") as String?,
+                dimension,
                 from.get<Map<*, Any>>("snapshot").values.map {
                     val at = it.get<Any>("latest")
                     FarPlayerTracker.Other(
@@ -39,6 +40,7 @@ internal object OtherPlayers {
                     )
                 },
                 now,
+                heardIn = if (heard > 0L) dimension ?: here else null,
             )
         } catch (e: ReflectiveOperationException) {
             giveUp(into, e)

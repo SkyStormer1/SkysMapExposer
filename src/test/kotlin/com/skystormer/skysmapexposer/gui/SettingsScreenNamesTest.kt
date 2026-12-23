@@ -55,7 +55,7 @@ class SettingsScreenNamesTest {
             "pings", "pingSound", "pingVolume", "pingFlashes", "pingDoublePressNear",
         ),
         "downloadsTab" to listOf("downloadQuality", "detailedLook", "guessBiomes"),
-        "farTerrainTab" to listOf("serverData", "serverDataDistance", "farLiveSync", "worldMapLiveSync", "liveSyncPreferBlueMap", "voxySyncRadius", "terrainFillSource"),
+        "farTerrainTab" to listOf("serverData", "farLiveSync", "worldMapLiveSync", "liveSyncPreferBlueMap", "voxySyncRadius", "terrainFillSource"),
         "storageTab" to listOf("tileCacheMb", "textureBudgetMb", "prepareMap", "prepareTilesPerSecond", "tileCheckMinutes", "fullDownloadHours"),
         "chatTab" to listOf("chatPositions", "caveNotice", "progressLines", "progressBossBar", "updateCheck", "setupPrompt"),
     )
@@ -73,13 +73,13 @@ class SettingsScreenNamesTest {
     @Test
     fun `the buttons, status lines and other entries are all still there`() {
         val once = listOf(
-            "server_address", "bluemap_address", "map_of", "terrain_of", "cover_map_before", "new_season", "maps_on_bluemap", "server_data_on_maps", "remove_server",
+            "server_address", "bluemap_address", "map_of", "terrain_of", "cover_map_before", "new_season", "maps_on_bluemap", "server_data_on_maps", "remove_server", "server_data_distance",
             "right_click_menu", "player_list", "download_into_map", "save_far_terrain_to", "around_you", "rebuild_around_you",
             "tile_cache", "prepare_whole_map", "turned_down", "marker_sizes", "map_bar",
         )
         for (key in once) assertEquals(1, code.split("\"skysmapexposer.settings.$key\"").size - 1, key)
         val status = listOf(
-            "serversNote", "downloadNote", "declinedNote", "cacheLine", "prepareLine()", "warning", "ServerData.status()", "ServerData.diskStatus()",
+            "serversNote", "downloadNote", "declinedNote", "cacheLine", "prepareLine()", "warning", "ServerData.status()", "ServerData.diskStatus()", "ServerData.limitStatus()",
             "SourceLines.text(Sources.now)", "VoxyLiveSync.status()", "VoxyLiveSync.worldMapStatus()", "VoxyLiveSync.copiesStatus()", "TerrainFill.status()",
         )
         for (line in status) assertEquals(1, code.split("StatusEntry({ $line").size - 1, line)

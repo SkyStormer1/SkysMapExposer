@@ -34,18 +34,24 @@ internal class FarPlayerTracker {
     var dimension: String? = null
         private set
 
+    /** The dimension the server last said something about players in, also if it was only that nobody is there. */
+    var heardIn: String? = null
+        private set
+
     private var list: List<Markers.Player> = emptyList()
     private var changed = false
-    /** When the first of the players that left is let go. */
+    /** When the first of the players that left is taken off the list. */
     private var nextExpiry = Long.MAX_VALUE
 
-    fun onRoster(roster: FarPlayerWire.Roster, now: Long) {
+    /** [here] is the dimension you are in, as this message does not say. */
+    fun onRoster(roster: FarPlayerWire.Roster, now: Long, here: String? = null) {
         if (roster.full) {
             byIndex.clear()
             indexOf.clear()
             entries.values.forEach { leave(it, now) }
             epoch = roster.epoch
         } else if (roster.epoch != epoch) return
+        heardIn = here
         for (added in roster.added) {
             indexOf.put(added.uuid, added.index)?.takeIf { it != added.index }?.let(byIndex::remove)
             val before = byIndex.put(added.index, Bound(added.uuid, added.name.take(MAX_NAME)))
@@ -64,6 +70,7 @@ internal class FarPlayerTracker {
     fun onUpdates(updates: FarPlayerWire.Updates, now: Long) {
         if (updates.epoch != epoch) return
         moveTo(updates.dimension)
+        heardIn = updates.dimension
         for (update in updates.entries) {
             val who = byIndex[update.rosterIndex] ?: continue
             put(who.uuid, who.name, update.x, update.y, update.z, 0L)
@@ -73,9 +80,10 @@ internal class FarPlayerTracker {
     /** One player as the other mod has them. [stamp] changes with every position. */
     class Other(val uuid: UUID, val name: String, val x: Double, val y: Double, val z: Double, val stamp: Long)
 
-    /** Takes over everything the other mod's own tracker has. */
-    fun copyFrom(dimension: String?, players: List<Other>, now: Long) {
+    /** Takes over everything the other mod's own tracker has. [heardIn]: where the server last told it something, or null if it never did. */
+    fun copyFrom(dimension: String?, players: List<Other>, now: Long, heardIn: String? = dimension) {
         if (dimension != null) moveTo(dimension)
+        this.heardIn = heardIn
         val listed = players.mapTo(HashSet()) { it.uuid }
         for ((uuid, entry) in entries) if (uuid !in listed) leave(entry, now)
         for (it in players) {
@@ -118,6 +126,7 @@ internal class FarPlayerTracker {
         forgetPlayers()
         epoch = -1
         dimension = null
+        heardIn = null
     }
 
     /**

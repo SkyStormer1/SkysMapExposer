@@ -27,8 +27,14 @@ object FarPlayers {
 
     private val merged = HashMap<String, Merged>()
 
-    /** Whether the server's players are in use now: it sends some, or can. */
-    val fromServer: Boolean get() = inUse && (tracker.dimension != null || told?.enabled == true)
+    /** Since when an answer is waited for, in this dimension. */
+    private var waitingSince = 0L
+
+    /** Whether the server's players are in use now: it told us of players, or that there are none, in this dimension. */
+    val fromServer: Boolean get() = inUse && here != null && tracker.heardIn == here
+
+    /** Whether the server had time enough to send players here, and did not. */
+    fun silent(now: Long = millis()): Boolean = inUse && !fromServer && now - waitingSince >= ANSWERS_WITHIN_MS
 
     /** Everyone to show in [dimension]. The same list until someone moves, comes or goes. */
     fun players(session: Session?, dimension: String): List<Markers.Player> {
@@ -53,7 +59,7 @@ object FarPlayers {
         return if (sameDimension) server + rest else rest
     }
 
-    internal fun roster(body: ByteArray) = read { tracker.onRoster(FarPlayerWire.decodeRoster(body), millis()) }
+    internal fun roster(body: ByteArray) = read { tracker.onRoster(FarPlayerWire.decodeRoster(body), millis(), here) }
 
     internal fun updates(body: ByteArray) = read { tracker.onUpdates(FarPlayerWire.decodeUpdates(body), millis()) }
 
@@ -72,18 +78,9 @@ object FarPlayers {
      * [other]: the other mod does the talking, and has the players.
      */
     internal fun tick(level: ClientLevel, wanted: Boolean, canTell: Boolean, other: Boolean) {
-        if (wanted != inUse) {
-            inUse = wanted
-            // Switched on again, the server sends everyone again. From the other mod they are simply read again.
-            tracker.clear()
-            OtherPlayers.again()
-            merged.clear()
-        }
-        here = MapExposerClient.dimensionOf(level)
-        val at = tracker.dimension
-        if (at != null && at != here) tracker.forgetPlayers()
+        look(MapExposerClient.dimensionOf(level), wanted, millis())
         if (other) {
-            if (wanted) OtherPlayers.read(tracker, millis())
+            if (wanted) OtherPlayers.read(tracker, millis(), here)
             return
         }
         if (!canTell) return
@@ -91,6 +88,22 @@ object FarPlayers {
         if (prefs == told || !ClientPlayNetworking.canSend(Protocol.FarPrefs.TYPE)) return
         told = prefs
         ClientPlayNetworking.send(Protocol.FarPrefs(FarPlayerWire.encodePrefs(prefs)))
+    }
+
+    /** Takes in where you are, and whether the server's players are [wanted]. */
+    internal fun look(dimension: String, wanted: Boolean, now: Long) {
+        if (wanted != inUse) {
+            inUse = wanted
+            waitingSince = now
+            // Switched on again, the server sends everyone again. From the other mod they are simply read again.
+            tracker.clear()
+            OtherPlayers.again()
+            merged.clear()
+        }
+        if (dimension != here) waitingSince = now
+        here = dimension
+        val at = tracker.dimension
+        if (at != null && at != here) tracker.forgetPlayers()
     }
 
     /**
@@ -104,6 +117,7 @@ object FarPlayers {
     /** The server is greeted again, so it has forgotten what we told it. */
     internal fun greeted() {
         told = null
+        waitingSince = millis()
     }
 
     fun left() {
@@ -115,6 +129,9 @@ object FarPlayers {
         told = null
         saidBad = false
     }
+
+    /** As long as the server has to answer anything else. */
+    internal const val ANSWERS_WITHIN_MS = 10_000L
 
     private fun millis() = System.nanoTime() / 1_000_000L
 }
