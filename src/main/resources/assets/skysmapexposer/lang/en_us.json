@@ -875,6 +875,7 @@
   "skysmapexposer.edit.without_xaeros_newest_exploring": "; %s without Xaero's newest exploring, which it did not save in time",
   "skysmapexposer.edit.zoom_in_over_them": "Zoom in over them to have Xaero read them again",
   "skysmapexposer.edit.back_after_restart": "They are back in the files; Xaero shows them after a restart",
+  "skysmapexposer.edit.did_not_stay": "Part of the map did not stay as it was put back: another program may have the files open. Restore that copy again",
   "skysmapexposer.edit.clear_up_regions_are.one": "Clear %2$s? %3$sUp to %1$s region is looked at; it is copied aside first, so /mapexposer undo can put it back.  ",
   "skysmapexposer.edit.clear_up_regions_are.other": "Clear %2$s? %3$sUp to %1$s regions are looked at; each is copied aside first, so /mapexposer undo can put it back.  ",
   "skysmapexposer.edit.takes_off_your_map": "Takes it off your map now.",
