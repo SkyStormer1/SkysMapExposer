@@ -120,7 +120,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         }
     }
     // Second SSE subscription for the player's own dimension when no worldmap is installed or the
-    // worldmap is displaying a different BlueMap map (`review-1.11.md` P2 #5).
+    // worldmap is displaying a different BlueMap map: else nothing would tell of changes around you.
     private val playerLiveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
         VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
     }, { map, x, z ->
@@ -219,8 +219,8 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
     /**
      * Follows the BlueMap map shown on the worldmap and, if live sync needs a different map (or no
-     * worldmap mod is installed), opens a second subscription for the player's current dimension
-     * (`review-1.11.md` P2 #5). Client thread.
+     * worldmap mod is installed), opens a second subscription for the player's current dimension,
+     * so changes around you are heard of whatever the map shows. Client thread.
      */
     fun tickLiveTiles(shownDimension: String?, playerDimension: String? = null) {
         val wantSync = Config.anyLiveSync

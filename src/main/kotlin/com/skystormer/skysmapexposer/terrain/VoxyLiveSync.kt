@@ -43,13 +43,10 @@ import kotlin.math.abs
 /**
  * Client-only Voxy & Worldmap live sync powered by BlueMap, and the loop Bobby's and Distant Horizons' share ([CopySync]):
  *  - Zero-double-decode bridge via [TileStore.lowresArrived] (`onDecodedLowresTile`).
- *  - Includes all `review-1.11.md` fixes: P1 #1 (re-validate right before accept), P1 #2 (dual-cache
- *    invalidation & rendered set update before LowresSource access), P1 #3 (index update only after
- *    confirmed Voxy accept), P1 #4 (complete overlapping hires coverage before replace), P2 #6 (O(1)
- *    hires3d count & surface fallback when 3D budget is full), P2 #7 (per-tile error backoff without
- *    killing the worker + `stopped = true` in `finally`), P2 #8 (`revalidate = true` for SSE fetches),
- *    P2 #9 (deterministic combined 3D tile hash), P2 #10 (catch-up after missed SSE + periodic
- *    revalidation), and P2 #11 (shared `TerrainFill.discoverSurfaceTiles` fallback).
+ *  - Looks once more right before it writes, so land you just walked into stays as it is.
+ *  - Notes a chunk as written only once Voxy took all of it, and replaces one only with all its 3D tiles in hand.
+ *  - One bad tile is tried again later and never stops the rest.
+ *  - Goes over everything again now and then, for changes BlueMap told of while it was not heard.
  */
 object VoxyLiveSync {
 
@@ -319,7 +316,7 @@ object VoxyLiveSync {
         job.heardUntil = heard?.second ?: 0L
     }
 
-    /** Called when SSE may have dropped events or reconnected (`review-1.11.md` P2 #10). */
+    /** Called when SSE may have dropped events or reconnected, so changes were missed. */
     fun onLiveEventsMissed(map: String) {
         val current = job ?: return
         if (!current.stopped && current.map == map) {
@@ -497,7 +494,7 @@ object VoxyLiveSync {
             } else null
             val minSectionY = Math.floorDiv(job.minY, 16)
 
-            // `review-1.11.md` P2 #11: unified discovery helper shared with TerrainFill.
+            // Found the same way as the fill finds them, so both agree on which tiles there are.
             val rendered = TerrainFill.discoverSurfaceTiles(
                 job.blueMap, job.map, layout, playerChunkX * 16 + 8, playerChunkZ * 16 + 8, syncRadius,
             ) { job.stopped }.tiles.toMutableSet()
@@ -548,7 +545,7 @@ object VoxyLiveSync {
                 if (wait > 0) Thread.sleep(wait)
                 if (job.stopped) return FetchResult.Empty
                 val result: FetchResult<DecodedSurface> = try {
-                    // `review-1.11.md` P2 #8: always send `Cache-Control: no-cache` on live SSE revalidation.
+                    // BlueMap just said it changed, so an old copy kept on the way here must not do.
                     val askedAt = System.currentTimeMillis()
                     val reply = job.blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ifModifiedSince, revalidate = forceNetwork || checkContentOnSpiral || looking)
                     lastSurfaceFetchAt = System.currentTimeMillis()
@@ -573,7 +570,7 @@ object VoxyLiveSync {
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (e: Exception) {
-                    // `review-1.11.md` P2 #7: never let a single bad tile kill the live sync worker.
+                    // One bad tile must not stop live sync.
                     recordTileFailure("surface tile ($tx, $tz)", e)
                     FetchResult.Failed
                 } catch (e: OutOfMemoryError) {
@@ -916,7 +913,7 @@ object VoxyLiveSync {
                     job.session.records.saveMapSync()
                     job.session.dhGround.save()
                 }
-                // `review-1.11.md` P2 #10: catch-up after missed SSE events or periodic revalidation.
+                // Everything is looked at again after live updates were missed, and now and then anyway.
                 if (FlatRecord.checkDue(now - lastRevalidatedAt, job.revalidateRequested, job.caughtUp, checkedOnce, job.session.hearsChangesOf(job.map))) {
                     checkedOnce = true
                     checksBegun = true
@@ -1003,7 +1000,7 @@ object VoxyLiveSync {
                 if (!worldMapQueueFull) {
                     val live = job.liveQueue.pollReady(now, DEBOUNCE_MS, MAX_DEBOUNCE_MS)
                     if (live != null) {
-                        // `review-1.11.md` P1 #2: expose tile in `rendered` & invalidate both caches BEFORE LowresSource reads it.
+                        // Before LowresSource reads it, or it would still get the old tile from one of the two caches.
                         rendered.add(live)
                         synchronized(tileCache) { tileCache.remove(live) }
                         lowresSource.invalidate(live.first, live.second)
@@ -1228,7 +1225,7 @@ object VoxyLiveSync {
             job.failed = true
             Log.warn("Live sync stopped: {}", e.toString())
         } finally {
-            // `review-1.11.md` P2 #7: always mark stopped so tick() can recover if the worker dies.
+            // However it ended, so tick() sees it and can start a new one.
             job.stopped = true
             leaveWaitingOpen(job)
             job.session.saveVoxySync()
@@ -1408,10 +1405,10 @@ object VoxyLiveSync {
                 for (tx in layout.tileX(item.pos.minBlockX)..layout.tileX(item.pos.maxBlockX)) {
                     for (tz in layout.tileZ(item.pos.minBlockZ)..layout.tileZ(item.pos.maxBlockZ)) overlapping += tx to tz
                 }
-                // `review-1.11.md` P1 #4: never replace an existing chunk if any overlapping hires tile failed.
+                // With one of its 3D tiles missing, a chunk that is there would get a hole.
                 val present = overlapping.mapNotNull { loaded[it] }
                 if (present.isEmpty() || (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && present.size != overlapping.size)) continue
-                // `review-1.11.md` P2 #9: deterministic combined hash across all overlapping hires tiles.
+                // Always the same hash for the same tiles, whichever of them came first.
                 val sortedHashes = overlapping.sortedWith(compareBy({ it.first }, { it.second })).mapNotNull { loaded[it]?.hash24 }.toIntArray()
                 val combinedHash = VoxySyncIndex.combineHashes24(sortedHashes)
                 val maxModMs = present.maxOf { it.modifiedAtMs }
@@ -1440,14 +1437,14 @@ object VoxyLiveSync {
             val built = rebuilder.build(toBuild, allTiles, textures)
             for (chunk in built) {
                 if (job.stopped) return looked(false)
-                // `review-1.11.md` P1 #1: re-validate loaded state, visit grace, and index right before accept.
+                // You may have come there since this was planned, so it is looked at once more right before writing.
                 if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) {
                     settled = false
                     continue
                 }
                 val plannedSeen = seenMap[chunk.pos] ?: 0L
                 val action = actions[chunk.pos] ?: continue
-                // `review-1.11.md` P1 #3: record index only after Voxy confirms all sections were accepted.
+                // Noted only once Voxy took every section, or a chunk it refused would never be tried again.
                 if (target.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
                         hashes.getValue(chunk.pos), true, oldMax[chunk.pos], emptySection,
                         canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) && !ServerData.covers("Voxy", job.dimension, chunk.pos.x(), chunk.pos.z()) },
@@ -1548,7 +1545,7 @@ object VoxyLiveSync {
         }
         if (candidates.isEmpty()) return Looked(!skipped)
 
-        // `review-1.11.md` P2 #6: once 3D budget is full in HYBRID mode, allow surface fallback inside the core.
+        // With no room left for more 3D ground, land near you is filled from the flat map rather than left empty.
         val over3dCap = job.source == Config.TerrainFillSource.HYBRID &&
             index.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
         val voxyTarget = job.target
@@ -1676,7 +1673,7 @@ object VoxyLiveSync {
             is FetchResult.Empty -> return Looked(!skipped, againAt = againAt)
             is FetchResult.Failed -> return Looked(false, failed = true, againAt = againAt)
         }
-        // Keep LowresSource consistent with the freshly fetched tile (`review-1.11.md` P1 #2).
+        // Keep LowresSource consistent with the freshly fetched tile, or it goes on giving the old one.
         source.invalidate(tx, tz)
         builder?.invalidateTile(tx, tz)
 
@@ -1746,14 +1743,14 @@ object VoxyLiveSync {
                 val built = builder.build(toBuild, source)
                 for (chunk in built) {
                     if (job.stopped) return Looked(false)
-                    // `review-1.11.md` P1 #1: re-validate loaded state, visit grace, and index right before accept.
+                    // You may have come there since this was planned, so it is looked at once more right before writing.
                     if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) {
                         if (!isInDimension(job.dimension)) settled = false
                         continue
                     }
                     val plannedSeen = seenMap[chunk.pos] ?: 0L
                     val action = actions[chunk.pos] ?: continue
-                    // `review-1.11.md` P1 #3: update index only when Voxy accepted every section.
+                    // Noted only once Voxy took every section, or a chunk it refused would never be tried again.
                     if (voxyTarget.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
                             hashes.getValue(chunk.pos), false, oldMax[chunk.pos], emptySection,
                             canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) && !ServerData.covers("Voxy", job.dimension, chunk.pos.x(), chunk.pos.z()) },

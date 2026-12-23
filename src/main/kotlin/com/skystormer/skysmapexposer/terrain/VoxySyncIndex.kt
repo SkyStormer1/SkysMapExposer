@@ -439,7 +439,7 @@ object VoxySyncPolicy {
     /**
      * Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known.
      * Never fabricates a `nowMs` timestamp for player-visited chunks (`visitSeenMs > 0L`) when the
-     * server omits `Last-Modified` (`review-1.11.md` P2 #8): those need [isNewer]'s proof.
+     * server omits `Last-Modified`, as that would write old land over yours: those need [isNewer]'s proof.
      */
     fun shouldApplyTile(
         action: ChunkAction,

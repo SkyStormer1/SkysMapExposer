@@ -89,7 +89,7 @@ One section per version, newest first, written from the commits when the version
 
 ## 1.12.1
 
-Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11–1.12 features as hybrids, and resolved all 11 findings from `review-1.11.md`.
+Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11–1.12 features as hybrids, and fixed all 11 bugs a review of the code found.
 
 **Merged from upstream (`clean-ups` / 1.11.0)**
 - New Cloth Config settings screen (`cloth-config` is now required) with six tabs, collapsible groups, search, per-setting Reset, validation, and unsaved-changes confirmation.
@@ -105,7 +105,7 @@ Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11�
 - **Networking & timestamps**: `Accept-Encoding: gzip` on `fetchHires`/`textureColours`, `Cache-Control: no-cache` revalidation support, `Last-Modified` server clock-offset tracking (`serverClockOffsetMs`), and `VisitLog.lastSeenMillis`.
 - **CI workflow**: Hybrid `.github/workflows/build.yml` keeping upstream SHA-pinned actions and `--prerelease` draft release detection while adding `workflow_dispatch` and flat `dist/*.jar` artifact staging.
 
-**Bug fixes from `review-1.11.md`**
+**Bug fixes from a review of the code**
 - P1 #1: `XaeroLiveSync` and `JourneyMapLiveSync` re-validate freshly explored/loaded chunks right before writing (`freshOrLoaded` / `skipChunks`).
 - P1 #2–#4: Fixed `VoxyLiveSync` SSE/index lifecycle, `VoxyTarget.accept(...)` checking every `VoxelIngestService.rawIngest` boolean including clearing sections, and clean `close()`/shutdown coordination.
 - P2 #5: Dedicated `playerLiveTiles` SSE subscription tracks player surroundings independently of the world map camera.

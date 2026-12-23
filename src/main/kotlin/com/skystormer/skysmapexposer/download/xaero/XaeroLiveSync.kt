@@ -62,7 +62,7 @@ internal object XaeroLiveSync {
         override val regionX: Int get() = patch.regionX
         override val regionZ: Int get() = patch.regionZ
 
-        /** Looks again immediately before writing (`review-1.11.md` P1 #1). */
+        /** Asked right before writing, as you may have come there since this was planned. */
         private fun leaveAlone(chunkInRegionX: Int, chunkInRegionZ: Int): Boolean =
             patch.leaveAlone(level, patch.regionX * 32 + chunkInRegionX, patch.regionZ * 32 + chunkInRegionZ)
 

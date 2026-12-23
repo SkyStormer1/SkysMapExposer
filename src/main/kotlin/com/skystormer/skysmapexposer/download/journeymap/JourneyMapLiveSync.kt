@@ -109,7 +109,7 @@ internal object JourneyMapLiveSync {
         val copies = LiveCopies.of(owner) ?: return notCopied(patch, "no folder for copies")
         patch.map = folder
 
-        // Re-validate loaded state and recent visit grace immediately before writing (`review-1.11.md` P1 #1).
+        // You may have come there since this was planned, so it is looked at once more right before writing.
         val skipChunks = computeFreshOrLoaded(patch, level)
         val oldChunks = computeOldChunks(patch, folder)
         val rx = patch.regionX

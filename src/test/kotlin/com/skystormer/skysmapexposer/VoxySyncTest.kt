@@ -117,7 +117,7 @@ class VoxySyncTest {
         assertEquals(1, index.countHires3d(Config.OVERWORLD))
         assertTrue(index.isExternal(Config.OVERWORLD, 4, -5))
 
-        // P2 #6: quality upgrades, downgrades, and markExternal keep incremental hires3dCount exact.
+        // Quality upgrades, downgrades, and markExternal keep incremental hires3dCount exact.
         index.put(Config.OVERWORLD, 3, -5, hash24 = 0x123457, maxSectionOffset = 10, hires3d = true)
         assertEquals(2, index.countHires3d(Config.OVERWORLD))
         index.put(Config.OVERWORLD, 3, -4, hash24 = 0x654322, maxSectionOffset = 8, hires3d = false)
@@ -149,7 +149,7 @@ class VoxySyncTest {
 
     @Test
     fun `combineHashes24 is deterministic and order-independent`() {
-        // P2 #9: hash of multiple contributing tiles must not depend on traversal order.
+        // The hash of multiple contributing tiles must not depend on traversal order.
         val h1 = VoxySyncIndex.combineHashes24(intArrayOf(0x112233, 0x445566, 0x778899))
         val h2 = VoxySyncIndex.combineHashes24(intArrayOf(0x778899, 0x112233, 0x445566))
         val h3 = VoxySyncIndex.combineHashes24(intArrayOf(0x445566, 0x778899, 0x112233))
@@ -386,7 +386,7 @@ class VoxySyncTest {
         assertFalse(
             VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 30_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
         )
-        // P2 #8: missing Last-Modified must NOT fabricate nowMs to overwrite player-visited chunks, even for live SSE.
+        // A missing Last-Modified must NOT fabricate nowMs to overwrite player-visited chunks, even for live SSE.
         assertFalse(
             VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = 0L, tileHash24 = 0x1, isLiveSse = true, nowMs = now),
         )
