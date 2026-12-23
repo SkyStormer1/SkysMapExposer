@@ -95,7 +95,9 @@ internal object XaeroLiveSync {
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private var active: Active? = null
     private var serversTurn = false
-    private class Saving(val region: MapRegion, val active: Active, val since: Long)
+    private class Saving(val save: XaeroWriter.Save, val active: Active) {
+        val region: MapRegion get() = save.region
+    }
     private val saving = ArrayList<Saving>()
     private var palette: XaeroPalette? = null
     private var paletteSession: Session? = null
@@ -130,7 +132,8 @@ internal object XaeroLiveSync {
     private fun tickInner() {
         val now = System.currentTimeMillis()
         saving.removeAll { pending ->
-            val saved = XaeroWriter.saved(pending.region)
+            val state = pending.save.state()
+            val saved = state == XaeroWriter.SaveState.SAVED
             if (saved && pending.active.patch.isCurrent) {
                 val patch = pending.active.patch
                 val visits = patch.records?.visits
@@ -148,10 +151,12 @@ internal object XaeroLiveSync {
                 }
                 patch.recordOutcome(synced, external)
             }
-            if (!saved && now - pending.since > SAVE_WAIT) {
-                Log.warn("Worldmap live sync: Xaero had not saved region {}_{} after {} s; continuing", pending.region.regionX, pending.region.regionZ, SAVE_WAIT / 1000)
-            }
-            saved || now - pending.since > SAVE_WAIT
+            val late = !saved && now - pending.save.asked > SAVE_WAIT
+            if (late) Log.warn("Worldmap live sync: Xaero had not saved region {}_{} after {} s; continuing", pending.region.regionX, pending.region.regionZ, SAVE_WAIT / 1000)
+            // Not in the file: tried again later, never noted as up to date.
+            val failed = late || state == XaeroWriter.SaveState.FAILED
+            if (failed && pending.active.patch.isCurrent) pending.active.patch.putBack(failed = true)
+            saved || failed
         }
 
         val minecraft = Minecraft.getInstance()
@@ -274,14 +279,23 @@ internal object XaeroLiveSync {
                 // before triggering save, so MapSaveLoad never calls requestRefresh on all 64 chunks.
                 if (!XaeroWriter.liveCacheReady(region) && now - current.writtenAt < CACHE_PREPARE_WAIT) return
                 Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, MapLayers.SURFACE, region) }
-                XaeroWriter.finishLive(region)
-                saving.add(Saving(region, current, now))
+                save(current, region)
+            } else if (XaeroWriter.saveFailed(region)) {
+                // Written the time before, but Xaero could not save it.
+                save(current, region)
             } else {
                 XaeroWriter.release(region)
                 current.patch.recordOutcome(current.synced, current.external)
             }
             active = null
         }
+    }
+
+    /** Has Xaero save [region], written for [current], and looks after that until it has ([saving]). */
+    private fun save(current: Active, region: MapRegion) {
+        val save = XaeroWriter.Save(region, current.folder)
+        XaeroWriter.finishLive(region)
+        saving.add(Saving(save, current))
     }
 
     /** The next patch to write, from the server and from BlueMap by turns. Null if there is none. */

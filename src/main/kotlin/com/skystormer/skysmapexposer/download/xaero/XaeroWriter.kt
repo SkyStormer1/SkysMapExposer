@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.download.xaero
 
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.download.BlockGuesser
@@ -303,7 +304,7 @@ object XaeroWriter {
     /**
      * After the last [write]: has Xaero redraw the region from its new pixels and save it straight
      * away rather than in a minute's time. This is Xaero's own "resave" path, the one its full map
-     * reload uses; [saved] reports when the save has happened.
+     * reload uses; [Save] tells when the save has happened.
      */
     fun finish(processor: MapProcessor, region: MapRegion) {
         synchronized(region) {
@@ -330,8 +331,47 @@ object XaeroWriter {
     /** Whether Xaero's render loop has uploaded and prepared the cache for all modified tile chunks. */
     fun liveCacheReady(region: MapRegion): Boolean = synchronized(region) { region.isAllCachePrepared }
 
-    /** Whether Xaero has saved [region] since [finish]. */
-    fun saved(region: MapRegion): Boolean = !region.isResaving
+    /** How a [Save] stands. */
+    enum class SaveState { WAITING, SAVED, FAILED }
+
+    /**
+     * A save of [region], whose file is in [folder], about to be asked of Xaero ([finish], [finishLive]): made just
+     * before asking. Xaero takes its "to be saved" mark off when it could not save too (a full drive, a file in use), so
+     * its file is looked at besides ([Backups.wasSaved]). Client thread.
+     */
+    class Save(val region: MapRegion, folder: Path) {
+        private val file = folder.resolve(MapBackup.regionFile(region.regionX, region.regionZ))
+        private val before = Backups.dateOf(file)
+        private val hadLand = holdsLand(region)
+        val asked = System.currentTimeMillis()
+        private var ended: SaveState? = null
+
+        fun state(): SaveState = ended ?: when {
+            region.isResaving -> SaveState.WAITING
+            Backups.wasSaved(file, asked, before, hadLand) -> SaveState.SAVED.also { unsaved.remove(region) }
+            else -> SaveState.FAILED.also {
+                Log.warn("Xaero could not save region {}_{}; it tries again within a minute or so", region.regionX, region.regionZ)
+                markUnsaved(region)
+            }
+        }.also { if (it != SaveState.WAITING) ended = it }
+    }
+
+    /** Whether Xaero holds any chunk of [region]. */
+    fun holdsLand(region: MapRegion): Boolean = synchronized(region) { gaps(region, null, null).cardinality() < 1024 }
+
+    /** Regions Xaero failed to save, and has not been seen to save since. */
+    private val unsaved: MutableSet<MapRegion> = Collections.newSetFromMap(WeakHashMap())
+
+    /** Whether Xaero failed to save [region] when it was last asked to ([Save]). */
+    fun saveFailed(region: MapRegion): Boolean = region in unsaved
+
+    /** What Xaero could not save it takes for saved: marked as before, so it tries again of its own accord and [mayBeUnsaved] knows. */
+    private fun markUnsaved(region: MapRegion) = synchronized(region) {
+        unsaved.add(region)
+        if (region.loadState.toInt() != LOADED) return@synchronized
+        markedByUs.remove(region)
+        region.setBeingWritten(true)
+    }
 
     /**
      * Notes which chunks of [region] are still empty, now that it is open in full: written into only in

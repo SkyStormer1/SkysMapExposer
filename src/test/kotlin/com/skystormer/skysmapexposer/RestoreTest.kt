@@ -238,6 +238,23 @@ class RestoreTest {
     }
 
     @Test
+    fun `a save that failed is not taken for one that worked`(@TempDir root: Path) {
+        val asked = 10_000_000L
+        val old = file(root, "0_0.zip", "explored", date = 5_000_000L)
+        assertFalse(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true), "the file is as it was")
+        file(root, "0_0.zip", "newer", date = asked + 500)
+        assertTrue(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true))
+        file(root, "0_0.zip", "newer", date = asked - 1_900)
+        assertTrue(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true), "a drive that keeps dates to two seconds")
+        file(root, "0_0.zip", "newer", date = asked - 60_000)
+        assertTrue(Backups.wasSaved(old, asked, 5_000_000L, hadLand = true), "a drive whose clock is a minute behind")
+        // No file: right for a region cleared of everything, wrong for one with land in it.
+        val none = root.resolve("1_0.zip")
+        assertFalse(Backups.wasSaved(none, asked, null, hadLand = true))
+        assertTrue(Backups.wasSaved(none, asked, null, hadLand = false))
+    }
+
+    @Test
     fun `a region saved over while it was put back is seen`(@TempDir root: Path) {
         val world = World(root)
         val batch = batch(world, "copy", null, "0_0.zip" to "explored", "1_0.zip" to null)

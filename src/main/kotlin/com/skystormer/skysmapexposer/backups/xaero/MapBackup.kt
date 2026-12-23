@@ -86,7 +86,7 @@ object MapBackup {
     /** Whether Xaero holds any chunk of region ([x], [z]) of [layer] of the map it shows. */
     private fun holdsLand(layer: Int, x: Int, z: Int): Boolean {
         val region = WorldMapSession.getCurrentSession()?.mapProcessor?.mapWorld?.currentDimension?.layeredMapRegions?.getLeaf(layer, x, z) ?: return false
-        return synchronized(region) { XaeroWriter.gaps(region, null, null).cardinality() < 1024 }
+        return XaeroWriter.holdsLand(region)
     }
 
     /** Copies under way, by region; client thread only. */
@@ -98,14 +98,14 @@ object MapBackup {
 
     // ---- Xaero's unsaved exploring ----
 
-    /** When Xaero was asked to save each region before it is copied. */
-    private val saveAsked = HashMap<String, Long>()
+    /** What Xaero was asked to save before it is copied, by region. */
+    private val saveAsked = HashMap<String, XaeroWriter.Save>()
     private const val SAVE_FIRST_WAIT = 10_000L
 
     /**
      * Whether region ([x], [z]) of [origin] can be copied now: true when Xaero has nothing newer of
      * it in memory than its file, or has just saved it; null when it has been asked to save it and
-     * that is under way; false when it did not save it in time.
+     * that is under way; false when it could not save it, or did not in time.
      */
     private fun fileIsCurrent(origin: Origin, x: Int, z: Int): Boolean? {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return true
@@ -115,15 +115,19 @@ object MapBackup {
         val id = "${origin.folder}|${regionFile(x, z)}"
         val now = System.currentTimeMillis()
         // One given up on part way (its job gone) says nothing of what was explored since.
-        val asked = saveAsked[id]?.takeIf { now - it <= SAVE_FIRST_WAIT * 3 }
+        val asked = saveAsked[id]?.takeIf { now - it.asked <= SAVE_FIRST_WAIT * 3 }
         if (asked == null) {
             if (!XaeroWriter.mayBeUnsaved(region)) return true
-            saveAsked[id] = now
+            saveAsked[id] = XaeroWriter.Save(region, origin.folder)
             XaeroWriter.finish(processor, region)
             return null
         }
-        if (XaeroWriter.saved(region)) return true.also { saveAsked.remove(id) }
-        if (now - asked > SAVE_FIRST_WAIT) {
+        when (asked.state()) {
+            XaeroWriter.SaveState.SAVED -> return true.also { saveAsked.remove(id) }
+            XaeroWriter.SaveState.FAILED -> return false.also { saveAsked.remove(id) }
+            XaeroWriter.SaveState.WAITING -> {}
+        }
+        if (now - asked.asked > SAVE_FIRST_WAIT) {
             saveAsked.remove(id)
             Log.warn("Xaero did not save region {}_{} within {} s, so its file is without the newest exploring", x, z, SAVE_FIRST_WAIT / 1000)
             return false
