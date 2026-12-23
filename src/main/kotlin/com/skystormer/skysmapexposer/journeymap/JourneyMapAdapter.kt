@@ -159,7 +159,7 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapEdits.forget()
         JourneyMapLiveSync.forget()
         api?.let(JourneyMapWaypoints::forget)
-        api?.removeAll(MOD_ID)
+        api?.let(JourneyMapPins::removeDrawn)
         JourneyMapPins.forget()
         JourneyMapTerrain.forget()
         JourneyMapBiomes.forget()
