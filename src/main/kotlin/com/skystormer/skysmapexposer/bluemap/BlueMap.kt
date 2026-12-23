@@ -205,6 +205,32 @@ class BlueMap(
         }
     }
 
+    /**
+     * Null if this BlueMap has [map]; if it answers as a BlueMap and says it has none (no settings and
+     * no players for it, while its own list of maps, asked for afresh, still loads), the others it
+     * lists, as id to display name. A wrong address, a proxy's error page or a restarting BlueMap fails
+     * for both, which is an error, not a map missing; so is one that keeps its maps elsewhere, where
+     * they were not looked for. Blocking.
+     */
+    @Throws(IOException::class)
+    fun othersIfLacking(map: String): List<Pair<String, String>>? {
+        if (settingsFile(settingsPath(map)) != null || players(map) != null) return null
+        settingsRead.remove(ROOT_SETTINGS)
+        // Unlike in [maps], a name that cannot be read fails: it may be what tells of a renamed map.
+        val others = mapIds().filter { it != map }.map { id ->
+            val name = settingsFile(settingsPath(id))?.get("name")?.takeIf { it.isJsonPrimitive }?.asString
+            id to (name ?: id)
+        }
+        val settings = settingsFile(ROOT_SETTINGS) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", ROOT_SETTINGS))
+        val usual = parsed(ROOT_SETTINGS) { URI.create(base).resolve("maps/") }
+        for (field in listOf("mapDataRoot", "liveDataRoot")) {
+            val set = settings.get(field)?.takeIf { !it.isJsonNull } ?: continue
+            val root = parsed(ROOT_SETTINGS) { URI.create(base).resolve(set.asString.trimEnd('/') + "/").normalize() }
+            if (root != usual) throw IOException("BlueMap keeps its maps elsewhere ($field)")
+        }
+        return others
+    }
+
     /** Confirms a discovery candidate by requiring at least one usable BlueMap tile layout. */
     internal fun discoverMaps(): List<Pair<String, String>> {
         val ids = mapIds()

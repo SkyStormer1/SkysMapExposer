@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
+import com.skystormer.skysmapexposer.bluemap.MissingMaps
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.GapChecks
 import com.skystormer.skysmapexposer.overlay.GapStore
@@ -109,6 +110,12 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
     val markers = Markers(blueMap, workers)
+
+    /** Maps set for this server that its BlueMap does not have. */
+    val missingMaps = MissingMaps(blueMap::othersIfLacking, { map, others -> insteadOf(this.server, map, others) }, ::work, { map, now ->
+        val dimension = this.server.maps.entries.firstOrNull { it.value == map }?.key
+        Ui.notice(Ui.text("skysmapexposer.chat.bluemap_map_renamed", map, Ui.dimensionName(dimension) ?: dimension ?: "?", now))
+    })
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 
     init {
@@ -392,6 +399,12 @@ class Session private constructor(server: Config.Server, val folder: Path) {
     }
 
     companion object {
+        /** Of a BlueMap's [others], set for no dimension of [server], the one that looks like the dimension's that [map] is set for. */
+        internal fun insteadOf(server: Config.Server, map: String, others: List<Pair<String, String>>): String? {
+            val free = others.filter { it.first !in server.maps.values }
+            return server.maps.filterValues { it == map }.keys.firstNotNullOfOrNull { com.skystormer.skysmapexposer.gui.ServerFields.guessMap(it, free) }
+        }
+
         /** How long leaving waits for the last saves ([close]). */
         private const val SAVE_WAIT_S = 2L
 

@@ -11,6 +11,7 @@
   "skysmapexposer.chat.bluemap_found_unconfirmed": "Unter %s hat eine BlueMap geantwortet, aber sie führt dich nicht unter ihren Spielern, also gehört sie vielleicht zu einem anderen Server (bei geteiltem Hosting zu einem Nachbarn), es sei denn, BlueMap versteckt dich (`/bluemap toggle` oder ein Vanish-Plugin). Prüfe sie zuerst im Browser. Trotzdem mit diesem Server verknüpfen?  ",
   "skysmapexposer.chat.link_bluemap": "[Verbinden]",
   "skysmapexposer.chat.link_bluemap_tip": "Speichert diese BlueMap und verknüpft die verfügbaren Dimensionen.",
+  "skysmapexposer.chat.bluemap_map_renamed": "BlueMap auf diesem Server hat die für %2$s eingestellte Karte '%1$s' nicht mehr. '%3$s' sieht jetzt danach aus: Wähle sie in den Einstellungen von Map Exposer.",
   "skysmapexposer.chat.bluemap_linked": "BlueMap unter %1$s verbunden (%2$s von 3 Dimensionen verknüpft).",
   "skysmapexposer.chat.setup_expired": "Dieses Angebot zur BlueMap-Einrichtung ist abgelaufen.",
   "skysmapexposer.chat.setup_save_failed": "Deine Auswahl zur BlueMap-Einrichtung konnte nicht gespeichert werden.",

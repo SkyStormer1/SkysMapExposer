@@ -22,6 +22,8 @@ One section per version, newest first, written from the commits when the version
 - Voxy live sync no longer downloads all its 3D tiles again every 15 minutes, only those where the flat map changed.
 - With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
 - With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
+- Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
+- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30. It no longer starts over at every tick while Voxy is switched off either.
 
 ## 1.12.3
 
