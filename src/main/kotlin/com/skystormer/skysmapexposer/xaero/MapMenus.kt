@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapCamera
 import com.skystormer.skysmapexposer.MapMenu
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.gui.ShareScreen
 import com.skystormer.skysmapexposer.mixin.menu.RightClickOptionAccess
@@ -120,7 +121,7 @@ object MapMenus {
     fun replaceWaypointShare(options: ArrayList<RightClickOption>, waypoint: xaero.map.mods.gui.Waypoint, target: IRightClickableElement) {
         guard {
             val at = options.indexOfFirst { (it as? RightClickOptionAccess)?.`skysmapexposer$name`() == "gui.xaero_right_click_waypoint_share" }
-            if (at < 0 || !XaeroWaypoints.available()) return@guard
+            if (at < 0 || !MapMods.xaeroMinimap) return@guard
             val (dimension, shared) = XaeroWaypoints.shareable(waypoint.original) ?: return@guard
             options[at] = option(Ui.text("skysmapexposer.menu.share"), at, target) { parent ->
                 Ui.open(ShareScreen.forWaypoint(parent, dimension, shared))

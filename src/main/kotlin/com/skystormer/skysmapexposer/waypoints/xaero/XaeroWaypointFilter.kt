@@ -14,7 +14,7 @@ import java.util.IdentityHashMap
  * Xaero's maps where the filter does not let them in. Only that they are drawn changes; the
  * waypoints, their beams in the world and Xaero's own lists stay as they are.
  *
- * Only touched with Xaero's Minimap installed ([XaeroWaypoints.available]).
+ * Only touched with Xaero's Minimap installed ([MapMods.xaeroMinimap]).
  */
 object XaeroWaypointFilter {
 

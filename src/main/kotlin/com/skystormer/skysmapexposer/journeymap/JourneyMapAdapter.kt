@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainSave
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypointFilter
+import com.skystormer.skysmapexposer.waypoints.WaypointStore
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypoints
 import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -25,12 +26,10 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.pins.MarkerFilter
-import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
-import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
@@ -158,7 +157,7 @@ object JourneyMapAdapter : MapAdapter {
     override fun leave() {
         JourneyMapEdits.forget()
         JourneyMapLiveSync.forget()
-        api?.let(JourneyMapWaypoints::forget)
+        api?.let(JourneyMapWaypoints::tidy)
         api?.let(JourneyMapPins::removeDrawn)
         JourneyMapPins.forget()
         JourneyMapTerrain.forget()
@@ -276,23 +275,11 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapEdits.download(unexploredOnly, area, dimension)
 
-    override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? = api?.let { JourneyMapWaypoints.mine(it, dimension) }
+    override val waypoints: WaypointStore? get() = api?.let(::JourneyMapWaypoints)
 
     override fun waypointsIn(dimension: String): List<MarkerFilter.Item> = api?.let { JourneyMapWaypointFilter.of(it, dimension) }.orEmpty()
 
-    override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
-        api?.let { JourneyMapWaypoints.addShared(it, dimension, from, waypoints) } ?: MapAdapter.WaypointsAdded(Ui.text("skysmapexposer.map.plugin_not_started"))
-
-    override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
-        api?.let { JourneyMapWaypoints.temporaryAt(it, dimension, name, x, y, z) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
-
     override fun waypointsUnavailable(): String? = if (api != null) null else Ui.text("skysmapexposer.map.plugin_not_started")
-
-    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String =
-        api?.let { JourneyMapWaypoints.save(it, pin, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
-
-    override fun setCounterpart(x: Int, z: Int, dimension: String): String =
-        api?.let { JourneyMapWaypoints.counterpart(it, x, z, dimension) } ?: Ui.text("skysmapexposer.map.plugin_not_started")
 
     override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer =
         (dimension ?: shownDimension())?.let { JourneyMapTerrainSave.save(it, area, confirmed) } ?: SharedTerrain.Answer(Ui.text("skysmapexposer.common.not_in_world"))

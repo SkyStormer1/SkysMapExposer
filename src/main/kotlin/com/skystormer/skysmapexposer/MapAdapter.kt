@@ -16,6 +16,8 @@ import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.waypoints.ShareableWaypoint
+import com.skystormer.skysmapexposer.waypoints.WaypointStore
+import com.skystormer.skysmapexposer.waypoints.Waypoints
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
@@ -102,8 +104,14 @@ interface MapAdapter {
     /** Whether this map's minimap shows the picked biomes too, so the map bar offers the switch for it. */
     val tintsMinimap: Boolean get() = false
 
+    /** This map's own waypoints, for all that is done with them below ([Waypoints]); null when there are none to use ([waypointsUnavailable]). */
+    val waypoints: WaypointStore? get() = null
+
+    /** Why waypoints can't be saved, set or shared on this map, or null when they can. */
+    fun waypointsUnavailable(): String? = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+
     /** Your waypoints of [dimension] (the one you are in when null), to share; null with none to read. */
-    fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = null
+    fun myWaypoints(dimension: String? = null): Pair<String, List<ShareableWaypoint>>? = waypoints?.mine(dimension)
 
     /**
      * Every waypoint of yours in [dimension], temporary and death ones too, for the marker filter and
@@ -126,20 +134,19 @@ interface MapAdapter {
      * as waypoint keeps. What to tell you.
      */
     fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String =
-        Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+        waypoints?.let { Waypoints.setTemporary(it, dimension, name, x, y, z) } ?: waypointsUnavailable().orEmpty()
 
     /** Adds waypoints [from] someone else to [dimension]. */
     fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): WaypointsAdded =
-        WaypointsAdded(Ui.text("skysmapexposer.chat.map_cant_take_waypoints"))
-
-    /** Why waypoints can't be saved, set or shared on this map, or null when they can. */
-    fun waypointsUnavailable(): String? = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+        this.waypoints?.let { Waypoints.addShared(it, dimension, from, waypoints) } ?: WaypointsAdded(waypointsUnavailable().orEmpty())
 
     /** Saves [pin] as a waypoint of [dimension], the one its coordinates are in, wherever you are. What to tell you. */
-    fun saveWaypoint(pin: Markers.Pin, dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+    fun saveWaypoint(pin: Markers.Pin, dimension: String): String =
+        waypoints?.let { Waypoints.save(it, pin, dimension) } ?: waypointsUnavailable().orEmpty()
 
     /** A temporary waypoint at block ([x], [z]) of [dimension]'s counterpart in the other dimension ([WaypointRules.counterpart]). What to tell you. */
-    fun setCounterpart(x: Int, z: Int, dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_take_waypoints")
+    fun setCounterpart(x: Int, z: Int, dimension: String): String =
+        waypoints?.let { Waypoints.setCounterpart(it, x, z, dimension) } ?: waypointsUnavailable().orEmpty()
 
     /** Whether Sky's Map Shapes draws on this map, so a pin's menu offers to add a shape there ([MapShapes]). */
     val takesShapes: Boolean get() = false
