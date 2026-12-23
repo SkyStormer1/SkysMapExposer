@@ -33,3 +33,8 @@ logs/
 
 # Natives the tests unpack for Voxy
 .lwjgl/
+
+# Notes never go in the repo: only these two at the top level
+/*.md
+!/README.md
+!/CHANGELOG.md
