@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import dev.vox.lss.api.LSSApi
 import dev.vox.lss.api.VoxelColumnConsumer
 import dev.vox.lss.api.VoxelColumnData
+import dev.vox.lss.config.LSSClientConfig
 import dev.vox.lss.networking.client.ClientNetGlue
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.resources.ResourceKey
@@ -48,7 +49,23 @@ internal object OtherMod {
 
     fun serverEnabled(): Boolean = LSSApi.isServerEnabled()
 
-    fun serverDistance(): Int = LSSApi.getServerLodDistance()
+    /** How far that mod asks for land: as far as the server sends it, or less if you set less there. */
+    fun serverDistance(): Int {
+        val sends = LSSApi.getServerLodDistance()
+        val mine = try {
+            LSSClientConfig.CONFIG.lodDistanceChunks()
+        } catch (_: LinkageError) {
+            0
+        }
+        return if (mine > 0) minOf(sends, mine) else sends
+    }
+
+    /** Whether the server sends that mod land. */
+    fun hasLand(): Boolean = try {
+        serverEnabled()
+    } catch (_: LinkageError) {
+        false
+    }
 
     /** Whether the server has said by now what it allows. */
     fun hasAnswer(): Boolean = try {

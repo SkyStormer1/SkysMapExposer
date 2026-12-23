@@ -16,6 +16,7 @@ import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -73,8 +74,11 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     val dhGround get() = records.dhGround
 
     /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
-    fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long =
-        maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), servedGround.lastSeenMillis(dimension, chunkX, chunkZ))
+    fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {
+        val sent = servedGround.lastSeenMillis(dimension, chunkX, chunkZ)
+        // BlueMap can be that far behind, so only what it draws later is surely newer than the server's copy.
+        return maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), if (sent == 0L) 0L else sent + VoxySyncPolicy.UNDATED_GRACE_MS)
+    }
 
     /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
     fun mayHoldSeen(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean = records.mayHoldSeen(dimension, chunkX, chunkZ, synced)

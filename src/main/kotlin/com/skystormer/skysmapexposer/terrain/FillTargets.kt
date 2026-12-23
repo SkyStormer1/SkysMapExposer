@@ -6,6 +6,8 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
+import com.skystormer.skysmapexposer.serverdata.Origin
+import com.skystormer.skysmapexposer.serverdata.Rules
 import com.skystormer.skysmapexposer.serverdata.SavedChunk
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
@@ -182,11 +184,20 @@ class BobbyTarget private constructor(
         return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).map(::isOurs).orElse(false) }.mapTo(HashSet()) { it.first }
     }
 
-    override fun replace(chunk: BuiltChunk, canWrite: () -> Boolean): LiveCopy.Written {
+    override fun servers(positions: List<ChunkPos>): Map<ChunkPos, Long> {
+        val visits = checkNotNull(session).visits
+        val asked = positions.filterNot { visits.seenJustNow(dimension, it.x(), it.z()) }.map { it to storage.read(it) }
+        return asked.mapNotNull { (pos, tag) -> serversFrom(tag.get(30, TimeUnit.SECONDS).orElse(null))?.let { pos to it } }.toMap()
+    }
+
+    /** The second the server's copy in [saved] is from, or null if there is something else. */
+    private fun serversFrom(saved: CompoundTag?): Long? = SavedChunk.held(saved).takeIf { it.origin == Origin.SERVER }?.time
+
+    override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
         val visits = checkNotNull(session).visits
         val seen = visits.lastSeenMillis(dimension, chunk.pos.x(), chunk.pos.z())
         val saved = storage.read(chunk.pos).get(30, TimeUnit.SECONDS).orElse(null)
-        if (saved == null || !isOurs(saved)) return LiveCopy.Written.NOT_OURS
+        if (saved == null || (!isOurs(saved) && !Rules.blueMapIsNewer(serversFrom(saved) ?: 0L, oldUntil))) return LiveCopy.Written.NOT_OURS
         val tag = tag(chunk)
         if (saved == tag) return LiveCopy.Written.SAME
         // A real chunk is noted in the visits, under this lock, when it comes and when it goes; Bobby saves it after that.
@@ -585,12 +596,25 @@ class DhTarget private constructor(
         }
     }
 
-    override fun replace(chunk: BuiltChunk, canWrite: () -> Boolean): LiveCopy.Written {
+    /** Read from this mod's own records, as DH does not write down where its land is from. */
+    override fun servers(positions: List<ChunkPos>): Map<ChunkPos, Long> {
+        whyNotKept()?.let { throw IllegalStateException(it) }
+        return positions.mapNotNull { pos -> serversFrom(pos)?.let { pos to it } }.toMap()
+    }
+
+    /** The second the server's copy is from, or null if there is something else, or you were ever there. */
+    private fun serversFrom(pos: ChunkPos): Long? {
+        val records = checkNotNull(session).records
+        if (records.visits.lastSeen(dimension, pos.x(), pos.z()) != 0) return null
+        return records.dhServed.lastSeen(dimension, pos.x(), pos.z()).takeIf { it != 0 }?.let { kotlin.math.abs(it.toLong()) }
+    }
+
+    override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
         val session = checkNotNull(session)
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         if (whyNotKept() != null) return LiveCopy.Written.LATER
         val hash = hashNow(chunk.pos)
-        if (!session.dhGround.isOurs(dimension, x, z, hash)) return LiveCopy.Written.NOT_OURS
+        if (!session.dhGround.isOurs(dimension, x, z, hash) && !Rules.blueMapIsNewer(serversFrom(chunk.pos) ?: 0L, oldUntil)) return LiveCopy.Written.NOT_OURS
         // DH drops a chunk while it has another for the same place in line, whoever gave it: the fill, live sync or the game.
         if (session.dhGround.isTakingIn(dimension, x, z, hash) || isInLine(chunk.pos)) return LiveCopy.Written.LATER
         val prepared = prepare(chunk) as Prepared

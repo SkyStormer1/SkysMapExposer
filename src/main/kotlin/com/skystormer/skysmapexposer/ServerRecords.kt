@@ -58,6 +58,9 @@ class ServerRecords(val folder: Path) {
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
     val dhFlat = FlatRecord(folder, io, "dh-flat")
 
+    /** The same for your map, but only where it has land from the server. */
+    val mapFlat = FlatRecord(folder, io, "map-flat")
+
     /** The chunks this mod gave Distant Horizons. */
     val dhGround = DhGround(folder, io)
 
@@ -120,6 +123,12 @@ class ServerRecords(val folder: Path) {
         }
     }
 
+    /** What live sync knows of your map. */
+    fun saveMapSync() {
+        worldMapSyncIndex.save()
+        mapFlat.save()
+    }
+
     private fun saveMapServed() {
         saveBig(mapServed)
         saveBig(mapServedAt)
@@ -131,7 +140,7 @@ class ServerRecords(val folder: Path) {
         downloadedGround.save()
         saveVoxySync()
         saveMapServed()
-        worldMapSyncIndex.save()
+        saveMapSync()
         flatRecord.save()
         saveCopies()
     }
@@ -158,7 +167,7 @@ class ServerRecords(val folder: Path) {
 
     /** For the next session on this server: every save so far is in its file, and live sync checks the map afresh. */
     fun handOver() {
-        listOf(flatRecord, bobbyFlat, dhFlat).forEach { it.checkedAt.clear() }
+        listOf(flatRecord, bobbyFlat, dhFlat, mapFlat).forEach { it.checkedAt.clear() }
         try {
             io.submit {}.get(SAVE_WAIT_S, TimeUnit.SECONDS)
         } catch (e: java.util.concurrent.TimeoutException) {

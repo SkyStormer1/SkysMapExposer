@@ -96,12 +96,15 @@ class ServerGroundTest {
     }
 
     @Test
-    fun `BlueMap live sync leaves the servers land alone`() {
-        fun plan(isServers: Boolean) = WorldMapSyncPolicy.planChunk(
-            isLoadedNow = false, syncedPacked = 5, isExternal = false, isBlueMaps = true, visitSeenMs = 0, coverBeforeMs = 0,
-            preferBlueMap = true, isLiveSse = true, checkContentHash = true, isServers = isServers,
+    fun `BlueMap live sync only takes the servers land for something newer, and never over land you explored`() {
+        fun plan(isServers: Boolean, live: Boolean = true, seen: Long = 0, prefer: Boolean = false) = WorldMapSyncPolicy.planChunk(
+            isLoadedNow = false, syncedPacked = 5, isExternal = false, isBlueMaps = true, visitSeenMs = seen, coverBeforeMs = 0,
+            preferBlueMap = prefer, isLiveSse = live, checkContentHash = false, isServers = isServers,
         )
-        assertEquals(WorldMapSyncPolicy.ChunkAction.SKIP, plan(isServers = true))
+        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_NEWER, plan(isServers = true))
+        assertEquals(WorldMapSyncPolicy.ChunkAction.SKIP, plan(isServers = true, live = false), "nothing says it changed")
+        assertEquals(WorldMapSyncPolicy.ChunkAction.SKIP, plan(isServers = true, seen = 1000))
+        assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE_IF_NEWER, plan(isServers = true, seen = 1000, prefer = true))
         assertEquals(WorldMapSyncPolicy.ChunkAction.REPLACE, plan(isServers = false))
     }
 

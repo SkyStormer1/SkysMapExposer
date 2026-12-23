@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.serverdata.Rules
 import net.minecraft.world.level.ChunkPos
 
 /** Far terrain this mod filled in that live sync keeps up to date: Bobby's or Distant Horizons'. Called on live sync's thread but where noted. */
@@ -31,10 +32,17 @@ interface LiveCopy {
     fun ours(positions: List<ChunkPos>): Set<ChunkPos>
 
     /**
-     * Writes [chunk] over what this mod wrote there. Looked at once more just before: ground that is not ours any
+     * Of [positions], the ones that hold only what the server sent, each with the second its copy is from. Land you
+     * explored is never among them, also where the server sent a newer copy of it.
+     */
+    fun servers(positions: List<ChunkPos>): Map<ChunkPos, Long> = emptyMap()
+
+    /**
+     * Writes [chunk] over what this mod wrote there, or over the server's copy if BlueMap's is newer: it still drew the
+     * old picture at [oldUntil] ([Rules.blueMapIsNewer]). Looked at once more just before: ground that is not ours any
      * more stays, and so does all of it when [canWrite] says no. LATER when the mod is still taking in the last one.
      */
-    fun replace(chunk: BuiltChunk, canWrite: () -> Boolean): Written
+    fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): Written
 
     /** Client thread, every tick: shows a few of the chunks written. */
     fun tick() {}
@@ -44,7 +52,8 @@ interface LiveCopy {
 
 /**
  * Live sync for [copies]. Unlike with Voxy, nothing new is filled and only ground this mod wrote is
- * replaced, so it needs no dates: what BlueMap has now is always at least as new.
+ * replaced, so it needs no dates: what BlueMap has now is always at least as new. Land the server sent is
+ * only replaced by something newer, and not at all where the server still sends it ([covered]).
  */
 internal class CopySync(
     private val dimension: String,
@@ -52,11 +61,13 @@ internal class CopySync(
     /** Whether you are still in the level the [copies] are of. Elsewhere nothing can be told, which is never "nothing of ours". */
     private val here: () -> Boolean = { true },
     private val warn: (String) -> Unit = { Log.warn("{}", it) },
+    /** Whether a mod gets the chunk from the server now. */
+    private val covered: (LiveCopy, ChunkPos) -> Boolean = { _, _ -> false },
     private val isLoaded: (ChunkPos) -> Boolean,
 ) {
 
     /** A square of a flat tile that is not as [LiveCopy.flat] has it, with ground of ours in it. */
-    class Cell(val copy: LiveCopy, val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long)
+    class Cell(val copy: LiveCopy, val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long, val oldUntil: Long)
 
     /** A 3D tile, or none where BlueMap has none or it [failed] to download. */
     class Got(val tile: ChunkRebuilder.Tile?, val failed: Boolean = false)
@@ -80,26 +91,34 @@ internal class CopySync(
         for (copy in copies) {
             if (!here()) return false
             if (!copy.flat.has(dimension, tx, tz, size)) copy.flat.start(dimension, tx, tz, hashes, at) { false }
-            val differing = copy.flat.differing(dimension, tx, tz, hashes)
+            val differing = copy.flat.compare(dimension, tx, tz, hashes, at)
             if (differing.isEmpty()) continue
-            val chunks = differing.associateWith { chunksIn(tx, tz, size, it) }
-            val ours = oursOf(copy, chunks.values.flatten().distinct())
-            if (ours == null) {
+            val chunks = differing.keys.associateWith { chunksIn(tx, tz, size, it) }
+            val free = chunks.values.flatten().distinct().filterNot { covered(copy, it) }
+            val ours = oursOf(copy, free)
+            val servers = ours?.let { if (differing.values.any { at -> at > 0L }) serversOf(copy, free - it) else emptyMap() }
+            if (ours == null || servers == null) {
                 all = false
                 continue
             }
             for ((cell, under) in chunks) {
-                if (under.none { it in ours }) copy.flat.set(dimension, tx, tz, hashes.size, cell, hashes[cell], at)
-                else {
+                val oldUntil = differing.getValue(cell)
+                if (under.none { it in ours || Rules.blueMapIsNewer(servers[it] ?: 0L, oldUntil) }) {
+                    // Where the server's land goes now, the change is looked at once the server no longer sends it.
+                    if (under.none { covered(copy, it) }) copy.flat.set(dimension, tx, tz, hashes.size, cell, hashes[cell], at)
+                } else {
                     cells.removeIf { it.copy === copy && it.tx == tx && it.tz == tz && it.cell == cell }
-                    cells += Cell(copy, tx, tz, cell, hashes.size, hashes[cell], at)
+                    cells += Cell(copy, tx, tz, cell, hashes.size, hashes[cell], at, oldUntil)
                 }
             }
         }
         return all
     }
 
-    /** Rebuilds what is ours in [among] under 3D tile ([hx], [hz]). Nothing is downloaded when there is none. */
+    /**
+     * Rebuilds what is ours in [among] under 3D tile ([hx], [hz]), and the server's if BlueMap still drew something else
+     * at [oldUntil] and that was after the server's copy. Nothing is downloaded when there is none.
+     */
     fun update(
         among: List<LiveCopy>,
         layout: BlueMap.HiresLayout,
@@ -108,18 +127,25 @@ internal class CopySync(
         tileAt: (Int, Int) -> Got,
         build: (List<ChunkPos>, List<ChunkRebuilder.Tile>) -> List<BuiltChunk>,
         stopped: () -> Boolean,
+        oldUntil: Long = 0L,
     ): Looked {
         val x = layout.blockX(hx)
         val z = layout.blockZ(hz)
         if (!here()) return Looked(false)
         val under = chunksOver(x..x + layout.tileSize - 1, z..z + layout.tileSize - 1).filterNot(isLoaded)
         var failed = false
+        // What the server sends now is left to it, but not forgotten.
+        val open = among.any { copy -> under.any { covered(copy, it) } }
         val ours = among.mapNotNull { copy ->
-            val chunks = oursOf(copy, under)
+            val free = under.filterNot { covered(copy, it) }
+            val chunks = oursOf(copy, free)?.let { ours ->
+                if (oldUntil <= 0L) ours
+                else serversOf(copy, free - ours)?.let { servers -> ours + servers.filter { Rules.blueMapIsNewer(it.value, oldUntil) }.keys }
+            }
             if (chunks == null) failed = true
             if (chunks.isNullOrEmpty()) null else copy to chunks
         }
-        if (ours.isEmpty()) return Looked(!failed, failed)
+        if (ours.isEmpty()) return Looked(!failed && !open, failed)
 
         val got = HashMap<Pair<Int, Int>, Got>()
         val whole = ours.flatMapTo(LinkedHashSet()) { it.second }.filter { pos ->
@@ -127,13 +153,13 @@ internal class CopySync(
             if (over.any { it.failed }) failed = true
             over.all { it.tile != null }
         }
-        if (whole.isEmpty() || stopped()) return Looked(!failed && !stopped(), failed)
+        if (whole.isEmpty() || stopped()) return Looked(!failed && !open && !stopped(), failed)
 
         var later = false
         for (chunk in build(whole, got.values.mapNotNull { it.tile })) for ((copy, chunks) in ours) {
             if (stopped()) return Looked(false)
             if (chunk.pos !in chunks) continue
-            when (attempt(copy) { copy.replace(chunk) { !stopped() && !isLoaded(chunk.pos) } }) {
+            when (attempt(copy) { copy.replace(chunk, oldUntil) { !stopped() && !isLoaded(chunk.pos) && !covered(copy, chunk.pos) } }) {
                 LiveCopy.Written.WRITTEN -> written++
                 LiveCopy.Written.GIVEN -> {
                     written++
@@ -144,7 +170,7 @@ internal class CopySync(
                 null -> failed = true
             }
         }
-        return Looked(!failed && !later && here(), failed, later)
+        return Looked(!failed && !later && !open && here(), failed, later)
     }
 
     /** Null when that cannot be told: also while you change dimension or leave, when every chunk counts as loaded. */
@@ -152,6 +178,13 @@ internal class CopySync(
         val far = positions.filterNot(isLoaded)
         val ours = if (far.isEmpty()) emptySet() else attempt(copy) { copy.ours(far) }
         return ours.takeIf { here() }
+    }
+
+    /** The server's among [positions], and from when. Null when that cannot be told. */
+    private fun serversOf(copy: LiveCopy, positions: Collection<ChunkPos>): Map<ChunkPos, Long>? {
+        val far = positions.filterNot(isLoaded)
+        val servers = if (far.isEmpty()) emptyMap() else attempt(copy) { copy.servers(far) }
+        return servers.takeIf { here() }
     }
 
     /** One mod's trouble never stops the others, nor live sync. */

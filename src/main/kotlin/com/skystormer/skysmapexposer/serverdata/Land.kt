@@ -43,6 +43,15 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     private val wanted = Wanted()
 
     @Volatile private var targets: List<LandTarget> = emptyList()
+        set(value) {
+            field = value
+            into = value.mapTo(HashSet()) { it.name }
+        }
+
+    /** The names of the mods that are given land now. */
+    @Volatile
+    var into: Set<String> = emptySet()
+        private set
 
     /** The ticked mods that can't be given land right now, and why, by name. */
     @Volatile
@@ -163,7 +172,8 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         else DhTarget.create(level).map { DhLand(level, dimension, records, it, factory) }
     }
 
-    private fun lookAgain() {
+    /** Looks up again what the mods have everywhere, for example because BlueMap may have written there in the meantime. Client thread. */
+    fun lookAgain() {
         generation++
         keep { wanted.lookAgain() }
     }

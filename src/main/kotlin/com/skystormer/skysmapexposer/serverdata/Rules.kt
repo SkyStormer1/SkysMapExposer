@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+
 /** Where the land a mod has at a chunk came from, the least worth keeping first. */
 enum class Origin {
     NOTHING,
@@ -63,6 +65,15 @@ object Rules {
      */
     fun askWith(held: List<Held>): Long? =
         held.filter { it.origin != Origin.UNKNOWN }.minOfOrNull { if (it.origin <= Origin.BLUEMAP) 0L else it.time }
+
+    /**
+     * Whether BlueMap may write over the server's copy of a chunk, which is from [serverSecond]. BlueMap still drew the old
+     * picture at [oldUntil] (ms), and a new one after that, so that picture has to be from after the server's copy. BlueMap
+     * draws what the server has saved, which can be some minutes behind, so it counts only from ten minutes later on. Not
+     * if one of the two is not known: 0, or 1 for a copy that may not have been taken in.
+     */
+    fun blueMapIsNewer(serverSecond: Long, oldUntil: Long): Boolean =
+        serverSecond > 1L && oldUntil >= serverSecond * 1000L + VoxySyncPolicy.UNDATED_GRACE_MS
 
     /**
      * What Voxy or Distant Horizons has at a chunk. Neither writes down where its land came from, so this mod's own

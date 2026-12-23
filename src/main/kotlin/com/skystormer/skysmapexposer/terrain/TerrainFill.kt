@@ -314,6 +314,8 @@ object TerrainFill {
         @Volatile var finished = false
         @Volatile var failed = false
         @Volatile var finding = true
+        /** Some land was left out, because the server sends it itself. */
+        @Volatile var leftToServer = false
         @Volatile var progressValue = 0f
         @Volatile var totalTiles = 0
         val doneTiles = AtomicInteger()
@@ -1573,7 +1575,7 @@ object TerrainFill {
             val plannedSeenMs = plan.voxySeenMs[chunk.pos] ?: 0L
             val made = prepared?.get(chunk.pos) ?: prepare(chunk, targets.filter { it !is VoxyTarget })
             for (target in targets) {
-                if (target !in progress.active) continue
+                if (target !in progress.active || serverSends(job, target, chunk.pos.x(), chunk.pos.z())) continue
                 if (target is VoxyTarget) {
                     val action = plan.voxyActions[chunk.pos] ?: continue
                     val plannedPacked = plan.voxySynced[chunk.pos] ?: 0
@@ -1630,7 +1632,7 @@ object TerrainFill {
                         val cx = sx * 2 + dx
                         val cz = sz * 2 + dz
                         if (r > 0 && (abs(cx - c.x()) > r || abs(cz - c.z()) > r)) continue
-                        if (isLoadedNow(job.dimension, cx, cz)) continue
+                        if (isLoadedNow(job.dimension, cx, cz) || serverSends(job, voxyOnly, cx, cz)) continue
                         val pos = ChunkPos(cx, cz)
                         val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
                         val synced = index.get(job.dimension, cx, cz)
@@ -1671,7 +1673,7 @@ object TerrainFill {
         val others = HashMap<FillTarget, Set<ChunkPos>>()
         for (target in progress.active.toList()) {
             if (target is VoxyTarget) continue
-            others[target] = progress.use(target, nowIn()) { target.wanted(inPiece) } ?: continue
+            others[target] = progress.use(target, nowIn()) { target.wanted(inPiece.filterNot { serverSends(job, target, it.x(), it.z()) }) } ?: continue
         }
         for (pos in inPiece) {
             val x = pos.x()
@@ -1679,6 +1681,7 @@ object TerrainFill {
             val wanting = ArrayList<FillTarget>(progress.active.size)
             for (target in progress.active.toList()) {
                 if (target is VoxyTarget) {
+                    if (serverSends(job, target, x, z)) continue
                     val emptyInVoxy = progress.use(target, nowIn()) { target.wants(pos) } ?: continue
                     val synced = index.get(job.dimension, x, z)
                     val seenMs = job.session.seenInVoxyMillis(job.dimension, x, z)
@@ -1716,6 +1719,10 @@ object TerrainFill {
         }
         return plan
     }
+
+    /** Whether [target] gets the chunk from the server, so it needs nothing from BlueMap. */
+    private fun serverSends(job: Job, target: FillTarget, x: Int, z: Int): Boolean =
+        ServerData.covers(target.name, job.dimension, x, z).also { if (it) job.leftToServer = true }
 
     private fun ifModifiedSinceForTile(overlapping: List<ChunkPos>, plan: PiecePlan, clockOffsetMs: Long?): String? {
         if (overlapping.isEmpty()) return null
@@ -1868,6 +1875,7 @@ object TerrainFill {
             Ui.text(if (job.cancelled) "skysmapexposer.fill.stopped" else "skysmapexposer.fill.done", summary(job)) +
                 (if (empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
         }
+        if (job.leftToServer) job.message += " " + Ui.text("skysmapexposer.fill.left_to_server")
         Log.info("Terrain fill ({}): {} chunks built in {} s; {}; {} of {} BlueMap tiles found for map '{}'", job.source, built, (System.nanoTime() - job.startedAt) / 1_000_000_000L, summary(job), found, asked, job.map)
     }
 

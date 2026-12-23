@@ -81,6 +81,16 @@ object ServerData {
     /** Whether chunks from the other mod are wanted. */
     internal val takesFromOther: Boolean get() = Config.serverData && mods().isNotEmpty()
 
+    private val quiet = Quiet()
+
+    /** Where the server's land goes into your mods now, so BlueMap leaves that out. Null if it sends none here. */
+    @Volatile
+    var range: ServerRange? = null
+        private set
+
+    /** Whether [mod] gets this chunk from the server, and not from BlueMap. Any thread, and quick. */
+    fun covers(mod: String, dimension: String, chunkX: Int, chunkZ: Int): Boolean = range?.covers(mod, dimension, chunkX, chunkZ) == true
+
     /** Whether land is being saved right now. */
     val working: Boolean get() = (land?.inWork ?: 0) > 0
 
@@ -123,8 +133,14 @@ object ServerData {
             register(Protocol.FarUpdates.TYPE, Protocol.FarUpdates.CODEC)
         }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.Welcome.TYPE) { it, _ -> welcomed(it) }
-        ClientPlayNetworking.registerGlobalReceiver(Protocol.Chunk.TYPE) { it, _ -> land?.receive(it) }
-        ClientPlayNetworking.registerGlobalReceiver(Protocol.Answers.TYPE) { it, _ -> land?.answered(it.chunks) }
+        ClientPlayNetworking.registerGlobalReceiver(Protocol.Chunk.TYPE) { it, _ ->
+            quiet.heard()
+            land?.receive(it)
+        }
+        ClientPlayNetworking.registerGlobalReceiver(Protocol.Answers.TYPE) { it, _ ->
+            quiet.heard()
+            land?.answered(it.chunks)
+        }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.Changed.TYPE) { it, _ -> land?.changed(it.chunks) }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.FarRoster.TYPE) { it, _ -> FarPlayers.roster(it.body) }
         ClientPlayNetworking.registerGlobalReceiver(Protocol.FarUpdates.TYPE) { it, _ -> FarPlayers.updates(it.body) }
@@ -195,13 +211,20 @@ object ServerData {
         forMap = false
         MapSkip.left()
         FarPlayers.left()
+        Sources.forget()
         address = null
         greeted = false
         greetAgain = false
         closeLand()
     }
 
+    /** The server sent land here and then stopped. BlueMap may have been over it when it starts again. */
+    private var wasStopped = false
+
     private fun closeLand() {
+        wasStopped = false
+        range = null
+        quiet.heard()
         land?.close()
         land = null
     }
@@ -236,6 +259,16 @@ object ServerData {
     private val bobbyWaits: Boolean get() = noMaps && MapMods.any && !mapsCanSkip
 
     fun tick(client: Minecraft) {
+        tickLand(client)
+        if (++sinceLooked >= SECOND) {
+            sinceLooked = 0
+            Sources.look(client.level?.let(MapExposerClient::dimensionOf))
+        }
+    }
+
+    private var sinceLooked = 0
+
+    private fun tickLand(client: Minecraft) {
         // Also if nobody said that you left. The level would stay in memory otherwise.
         val level = client.level ?: return closeLand()
         val land = landOf(level) ?: return
@@ -257,15 +290,40 @@ object ServerData {
         land.tick(if (Config.serverData) mods() else emptyList())
         val sends = if (way == Way.OTHER_MOD) otherDistance() else welcome?.distance ?: 0
         land.forgetFar(distance(sends), sends.takeIf { it > 0 } ?: Int.MAX_VALUE)
+        val before = range
+        range = rangeNow(client, land, sends)
+        if (before != null && range == null) wasStopped = true
+        if (range != null && wasStopped) {
+            wasStopped = false
+            land.lookAgain()
+        }
         if (!TerrainFill.running) forgetSent()
         if (way != Way.OWN) return
         val stopped = problem(land) != null || MemoryGuard.game.low
         if (stopped || client.player?.isDeadOrDying != false) {
             if (stopped && welcome?.enabled == true) land.withdraw()?.let(ClientPlayNetworking::send)
+            quiet.heard()
             return
         }
         tellOnce(land)
-        land.ask(distance(sends), ClientPlayNetworking::send)
+        land.ask(distance(sends)) {
+            quiet.asked(System.currentTimeMillis())
+            ClientPlayNetworking.send(it)
+        }
+    }
+
+    private fun rangeNow(client: Minecraft, land: Land, sends: Int): ServerRange? {
+        val at = client.player?.chunkPosition() ?: return null
+        val comes = Config.serverData && when (way) {
+            Way.OWN -> welcome?.enabled == true && !quiet.isQuiet(System.currentTimeMillis())
+            Way.OTHER_MOD -> OtherMod.hasLand()
+            Way.NONE -> false
+        }
+        if (!comes) return null
+        // The other mod gives Voxy its land itself, and asks as far as it is set to.
+        val other = way == Way.OTHER_MOD
+        val mods = if (other && FillTarget.isInstalled("voxy")) land.into + "Voxy" else land.into
+        return ServerRange.of(range, MapExposerClient.dimensionOf(land.level), at.x(), at.z(), if (other) sends else distance(sends), mods)
     }
 
     /** Finds out whether the server's land may go on maps, and says so once if a map can't be kept from drawing it. */
@@ -368,10 +426,13 @@ object ServerData {
         }
     }
 
+    /** Why the server's land is not in use, as a text key, or null if it is. */
+    internal fun whyNot(): String? = problem(land) ?: if (quiet.isQuiet(System.currentTimeMillis())) "skysmapexposer.serverdata.quiet" else null
+
     /** One line for the settings. Everything in it is counted as it happens, so this only reads a few numbers. */
     fun status(): String {
         val land = land
-        val problem = problem(land)
+        val problem = whyNot()
         val line = when {
             problem != null -> Ui.text(problem)
             MemoryGuard.game.low -> Ui.text("skysmapexposer.serverdata.memory_low")

@@ -5,7 +5,6 @@ import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
-import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import net.minecraft.client.multiplayer.ClientLevel
@@ -21,6 +20,9 @@ object WorldMapSyncPolicy {
         SKIP,
         FILL_EMPTY,
         REPLACE,
+
+        /** The server's land: only if BlueMap has drawn it anew since ([com.skystormer.skysmapexposer.serverdata.Rules.blueMapIsNewer]). */
+        REPLACE_IF_NEWER,
     }
 
     enum class WriteMode {
@@ -49,8 +51,10 @@ object WorldMapSyncPolicy {
         isServers: Boolean = false,
     ): ChunkAction = when {
         isLoadedNow -> ChunkAction.SKIP
-        // The server's own land is better than anything BlueMap has.
-        isServers -> ChunkAction.SKIP
+        // The server's own land is better than anything BlueMap has, unless BlueMap's is newer. Where you were, the server's copy is over yours.
+        isServers ->
+            if ((isLiveSse || checkContentHash) && (visitSeenMs == 0L || visitSeenMs < coverBeforeMs || preferBlueMap)) ChunkAction.REPLACE_IF_NEWER
+            else ChunkAction.SKIP
         syncedPacked > 0 -> if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
         visitSeenMs in 1 until coverBeforeMs -> ChunkAction.REPLACE
         visitSeenMs > 0L && nowMs - visitSeenMs <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS -> ChunkAction.SKIP
@@ -64,6 +68,7 @@ object WorldMapSyncPolicy {
     fun resolveWrite(action: ChunkAction, syncedPacked: Int, tileHash24: Int): WriteMode? = when (action) {
         ChunkAction.SKIP -> null
         ChunkAction.FILL_EMPTY -> WriteMode.FILL_EMPTY
+        ChunkAction.REPLACE_IF_NEWER -> WriteMode.REPLACE
         ChunkAction.REPLACE ->
             if (syncedPacked > 0 && VoxySyncIndex.hashOf(syncedPacked) == tileHash24) null else WriteMode.REPLACE
     }
@@ -159,6 +164,8 @@ class WorldMapLivePatch(
      * shades their edges by. Empty for a map that does not ask for it ([com.skystormer.skysmapexposer.MapAdapter.liveSyncWantsGround]).
      */
     val ground: MutableMap<Pair<Int, Int>, BlueMapPicture.Tile> = HashMap(),
+    /** The server's chunks BlueMap has something newer for, by index, with the record of the server's copy that is older. */
+    val overServer: MutableMap<Int, Int> = HashMap(),
 ) : LivePatch(dimension, regionX, regionZ, fillEmpty, replace) {
     override val records: ServerRecords? get() = session?.records
     override val isCurrent: Boolean get() = session === Session.current
@@ -177,7 +184,8 @@ class WorldMapLivePatch(
     override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean {
         if (level != null && level.dimension().identifier().toString() != dimension) return false
         if (level?.chunkSource?.hasChunk(chunkX, chunkZ) == true) return true
-        if (records?.let { ServerGround.isServers(it, dimension, chunkX, chunkZ) } == true) return true
+        val served = records?.mapServed?.lastSeen(dimension, chunkX, chunkZ) ?: 0
+        if (served != 0 && overServer[(chunkZ and 31) * 32 + (chunkX and 31)] != served) return true
         val seen = session?.visits?.lastSeenMillis(dimension, chunkX, chunkZ) ?: 0L
         return seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
     }
@@ -225,6 +233,7 @@ class WorldMapLivePatch(
             if (!isReplace && !isFill) continue
             picture.copyChunkFrom(other.picture, i and 31, i shr 5)
             hashes[i] = other.hashes[i]
+            other.overServer[i]?.let { overServer[i] = it } ?: overServer.remove(i)
             if (isReplace) {
                 replace.set(i)
                 fillEmpty.clear(i)
