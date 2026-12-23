@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter
 import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.DownloadedGround
@@ -274,7 +275,7 @@ class WorldMapLiveSyncTest {
         columns.chunks[32 + 2] = chunk // Pixels 32 to 47 across, 16 to 31 down.
         chunk.overlays[3 * 16 + 5] = emptyList() // Water at 35, 21; the layer itself needs the game.
         val painted = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { 0xFF2255AA.toInt() }
-        com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.landOnly(painted, columns)
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter.landOnly(painted, columns)
         assertEquals(listOf(21 * JourneyMapFiles.REGION + 35), painted.indices.filter { painted[it] == 0 })
     }
 
@@ -293,7 +294,7 @@ class WorldMapLiveSyncTest {
         val region = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(-1, 0)
         region.chunks[5 * 32] = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk() // Chunk -32, 5.
         val beside = (0..12).flatMap { z -> (-35..-28).map { x -> x to z } }
-            .filter { (x, z) -> com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.besideAny(region, x, z) }
+            .filter { (x, z) -> com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter.besideAny(region, x, z) }
         assertEquals((4..6).flatMap { z -> (-33..-31).map { x -> x to z } }, beside)
     }
 

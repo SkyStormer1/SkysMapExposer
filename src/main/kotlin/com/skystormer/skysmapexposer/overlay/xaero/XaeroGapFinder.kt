@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
-import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import xaero.map.MapProcessor
 import xaero.map.WorldMapSession
@@ -57,7 +57,7 @@ internal object XaeroGapFinder {
         if (processor == null || session == null) return forget()
         val current = opening
         // Whoever else uses a region now also lets go of it: this must not, under their hands.
-        if (RegionJob.running != null || Backups.busyReason() != null || TerrainFiles.readingMap ||
+        if (RegionJob.running != null || Backups.busyReason() != null || XaeroTerrainSave.readingMap ||
             current != null && XaeroLiveSync.isAt(current.x, current.z)
         ) {
             opening = null

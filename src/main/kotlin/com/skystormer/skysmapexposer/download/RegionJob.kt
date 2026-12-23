@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What every job that changes a map region by region has in common, a download, clear or shared
- * terrain file into Xaero's map (`xaero.BlueMapDownload`) or JourneyMap's (`journeymap.JourneyMapEdits`):
+ * terrain file into Xaero's map (`xaero.XaeroRegionJob`) or JourneyMap's (`journeymap.JourneyMapRegionJob`):
  *  - regions are found on a thread of their own ([findOff]), from BlueMap ([findOnBlueMap]) or a
  *    file, and put in order nearest to you first ([nearestFirst]);
  *  - they are handed over a few at a time ([hand]) to be written on the client thread, in whatever

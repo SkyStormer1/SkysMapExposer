@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
@@ -506,7 +507,7 @@ internal object JourneyMapCacheWrites {
         val here = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain)
         val folder = dimensionFolder?.let { plain(JourneyMapFiles.chunkCacheIn(it)) } ?: here ?: return null
         val heights = if (folder == here && level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
-        return Place(dimension, JourneyMapEdits.serverFolder(), folder, level.registryAccess(), heights)
+        return Place(dimension, Session.folderHere(), folder, level.registryAccess(), heights)
     }
 
     /** Whose a cache folder is just now: JourneyMap's, about to be, or nobody's, so this mod's to write itself. */

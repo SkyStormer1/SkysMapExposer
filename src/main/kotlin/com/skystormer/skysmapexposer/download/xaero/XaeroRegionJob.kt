@@ -1,8 +1,7 @@
 package com.skystormer.skysmapexposer.download.xaero
 
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
-import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
-import com.skystormer.skysmapexposer.download.DownloadCheck
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
@@ -11,9 +10,8 @@ import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainFormat
 import com.skystormer.skysmapexposer.overlay.MapAge
-import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -51,7 +49,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * The map screen and the settings show how far it has got ([RegionJob.status]); `/mapexposer
  * download cancel` or the settings' button stops it after the region it is on.
  *
- * A terrain file someone sent you ([TerrainFiles]) is written the same way, region by region with
+ * A terrain file someone sent you ([XaeroTerrainSave]) is written the same way, region by region with
  * a backup of each first ([startShared]); only where the pixels come from differs.
  *
  * Filling only unexplored chunks, each region is looked at on the client thread before BlueMap's
@@ -63,26 +61,26 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * it ends and what it says) is [RegionJob]'s; what is here is how Xaero's regions are backed up,
  * loaded, written and saved.
  */
-object BlueMapDownload {
+object XaeroRegionJob {
 
     /**
      * One region to write, and how to make its pixels, from the job's palette when it has one
      * ([Job.coloured]); null while they are still being made elsewhere (a shared map's, read off the
      * client thread).
      */
-    private class Pending(val regionX: Int, val regionZ: Int, val pixels: (XaeroPalette?) -> XaeroWriter.Pixels?)
+    internal class Pending(val regionX: Int, val regionZ: Int, val pixels: (XaeroPalette?) -> XaeroWriter.Pixels?)
 
     /**
      * A region about to have BlueMap's tiles fetched for it, which the client thread looks at first:
      * [answer] is its gaps ([XaeroWriter.gaps]), empty when your map has it all, or null when it
      * could not be looked at, and everything is fetched.
      */
-    private class Probe(val regionX: Int, val regionZ: Int) {
+    internal class Probe(val regionX: Int, val regionZ: Int) {
         val answer = CompletableFuture<BitSet?>()
         var since = 0L
     }
 
-    private class Active(val pending: Pending) {
+    internal class Active(val pending: Pending) {
         var pixels: XaeroWriter.Pixels? = null
         var region: MapRegion? = null
         var next = 0
@@ -99,9 +97,9 @@ object BlueMapDownload {
     }
 
     /** A region written whose save Xaero was asked for, and what was [changed] in it: counted once that is saved. */
-    private class Saving(val save: XaeroWriter.Save, val changed: ChunkCount)
+    internal class Saving(val save: XaeroWriter.Save, val changed: ChunkCount)
 
-    private class Job(
+    internal class Job(
         /** Null for a shared map or a clear, which need no BlueMap. */
         session: Session?,
         dimensionId: String,
@@ -140,50 +138,11 @@ object BlueMapDownload {
     }
 
     @Volatile
-    private var job: Job? = null
-
-    /**
-     * Starts a download of [area], or of everything BlueMap has when [area] is null, into the
-     * dimension the world map is showing, which has to be [dimension] when given; with
-     * [unexploredOnly], only into chunks you have never mapped. Returns what to tell the player.
-     */
-    fun start(area: BlockArea?, unexploredOnly: Boolean, dimension: String?): String {
-        RegionJob.busy()?.let { return it }
-        if (Minecraft.getInstance().hasSingleplayerServer()) return SINGLE_PLAYER
-        val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
-        val (shown, why) = XaeroWriter.shown(dimension)
-        shown ?: return why!!
-        val dimensionId = shown.dimensionId
-        val mapId = session.server.markersFor(dimensionId)
-            ?: return Ui.text("skysmapexposer.download.no_bluemap_map_set", Ui.dimensionName(dimensionId))
-        // In the Nether, a map of the roof into Xaero's roof layer and one of the inside into its cave layer, never the other way.
-        val (into, note) = MapLayers.downloadLayer(shown.layer, SeaFloor.hasCeiling(dimensionId)) { XaeroWriter.viewOf(mapId) }
-        val layer = into ?: return note!!
-        val started = Job(session, dimensionId, mapId, XaeroWriter.layerFolder(shown.base, layer), area, unexploredOnly, layer = layer, quality = Config.downloadQuality)
-        // Each download backs up into a folder of its own, so it can be put back in one go.
-        XaeroBackups.forget()
-        job = started.also { RegionJob.last = it }
-        find(started)
-        Log.info(
-            "Download from BlueMap map '{}' into the {} started: {}{}", mapId, started.name,
-            area?.let { "blocks ${it.minX}, ${it.minZ} to ${it.maxX}, ${it.maxZ}" } ?: "everything BlueMap has",
-            if (unexploredOnly) " (unexplored chunks only)" else "",
-        )
-        return Ui.text("skysmapexposer.download.downloading_with_note", note?.let { " ($it)" } ?: "")
-    }
-
-    /**
-     * Writes [regions] — a map [from] shared, each region's position and how to read it when its
-     * turn comes — into [dimensionId], which the world map has to be showing; with
-     * [unexploredOnly], only into chunks you have never mapped. Returns what to tell the player.
-     */
-    fun startShared(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, from: String, unexploredOnly: Boolean): String =
-        if (Minecraft.getInstance().hasSingleplayerServer()) SINGLE_PLAYER
-        else startLocal(regions, dimensionId, layer, unexploredOnly, RegionJob.Kind.adding(from)) ?: Ui.text("skysmapexposer.download.adding_players_map", from)
+    internal var job: Job? = null
 
     /**
      * Writes [regions], whose pixels come from this computer rather than BlueMap — a shared map,
-     * or [MapClear]'s nothing — into [dimensionId]'s cave [layer], which the world map has to be
+     * or [XaeroClear]'s nothing — into [dimensionId]'s cave [layer], which the world map has to be
      * showing. Null once it has started, else why not.
      */
     fun startLocal(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean, kind: RegionJob.Kind, folder: Path? = null): String? {
@@ -216,31 +175,6 @@ object BlueMapDownload {
         RegionJob.last = null
     }
 
-    // ---- the download thread ----
-
-    private fun find(job: Job) = job.findOff("SkysMapExposer download") {
-        val blueMap = job.blueMap!!
-        val map = job.mapId!!
-        val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
-        val detailed = job.detailed(blueMap, map, job.quality)
-        job.total = found.regions.size
-        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why -> return@findOff job.refuse(why) }
-        Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
-        // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
-        val asked = ArrayDeque<Probe>()
-        var nextAsked = 0
-        val gapsOf = if (!job.unexploredOnly) null else { _: Int, _: Int ->
-            while (nextAsked < found.regions.size && asked.size < PROBE_AHEAD) {
-                val (x, z) = found.regions[nextAsked++]
-                asked.addLast(Probe(x, z).also(job.probes::add))
-            }
-            answer(job, asked.removeFirst())
-        }
-        job.forEachBlueMapRegion(found, job.area, job.guide, gapsOf, detailed) { picture, detail ->
-            job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette!!, detail) })
-        }
-    }
-
     /**
      * Notes the chunks of a region just written that now have a download's guessed biomes, or a
      * shared map file's, unconfirmed until you load them ([DownloadedGuesses]), and whose ground
@@ -253,7 +187,7 @@ object BlueMapDownload {
                 DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
                 DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks, job.folder)
             }
-            is TerrainFormat.SharedRegion -> {
+            is XaeroTerrainFormat.SharedRegion -> {
                 // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
                 if (job.layer == MapLayers.SURFACE && session != null) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
                 ServerRecords.current?.let {
@@ -264,9 +198,6 @@ object BlueMapDownload {
             else -> job.regionDone(pixels.regionX, pixels.regionZ)
         }
     }
-
-    /** What the client thread found of [probe]'s region; null if cancelled first. Download thread. */
-    private fun answer(job: Job, probe: Probe): BitSet? = job.await(probe.answer)
 
     // ---- the client thread ----
 
@@ -550,9 +481,9 @@ object BlueMapDownload {
      * of 1,024 downloaded chunks saved as 4 after a second download into it). The overlay still
      * draws BlueMap's terrain there; JourneyMap keeps downloads in single player too.
      */
-    private val SINGLE_PLAYER get() = Ui.text("skysmapexposer.download.downloads_shared_maps_go")
+    internal val SINGLE_PLAYER get() = Ui.text("skysmapexposer.download.downloads_shared_maps_go")
     /** Regions looked at ahead of the one whose tiles are being fetched, and at once on the client thread. */
-    private const val PROBE_AHEAD = 4
+    internal const val PROBE_AHEAD = 4
     private const val PROBES_AT_ONCE = 2
     private const val PROBE_WAIT = 30_000L
     private const val TILE_CHUNKS_PER_TICK = 8

@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
@@ -171,7 +170,7 @@ internal object JourneyMapBiomes {
      */
     private fun foldersStamp(dimensions: Collection<String>): List<Any?> {
         val session = Session.current
-        return listOf(session, JourneyMapEdits.serverFolder(), Config.guessBiomes) + dimensions.sorted().map { session?.server?.mapFor(it) }
+        return listOf(session, Session.folderHere(), Config.guessBiomes) + dimensions.sorted().map { session?.server?.mapFor(it) }
     }
 
     /**
@@ -617,7 +616,7 @@ internal object JourneyMapBiomes {
         if (imported.isEmpty) grid else BiomeGrids.merged(grid.biomes, overKept = false) { x, z -> imported.atBlock(x, z) }?.let { Grid(it, grid.heights, grid.fileTime) } ?: grid
 
     /** Where [area]'s grid is kept between games, in this mod's folder for the server; null outside one. Client thread. */
-    private fun saved(area: Area): Path? = JourneyMapEdits.serverFolder()?.resolve("journeymap-biome-grids")?.resolve(SafeFiles.name(area.dimension))
+    private fun saved(area: Area): Path? = Session.folderHere()?.resolve("journeymap-biome-grids")?.resolve(SafeFiles.name(area.dimension))
         ?.resolve(area.layer?.let { "cave$it" } ?: "surface")?.resolve("${area.x},${area.z}.grid")
 
     /**

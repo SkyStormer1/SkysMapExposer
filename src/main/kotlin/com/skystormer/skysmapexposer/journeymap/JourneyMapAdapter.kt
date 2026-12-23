@@ -1,10 +1,13 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapDownload
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainAdd
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapClear
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomes
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapGuessMap
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
@@ -157,7 +160,7 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun leave() {
-        JourneyMapEdits.forget()
+        JourneyMapRegionJob.forget()
         JourneyMapLiveSync.forget()
         api?.let(JourneyMapWaypoints::tidy)
         api?.let(JourneyMapPins::removeDrawn)
@@ -182,7 +185,7 @@ object JourneyMapAdapter : MapAdapter {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
-        JourneyMapEdits.tick()
+        JourneyMapRegionJob.tick()
         JourneyMapLiveSync.tick()
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
         JourneyMapTerrain.tick(api, session)
@@ -214,10 +217,10 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun restore(preview: com.skystormer.skysmapexposer.backups.Backups.Preview, done: (com.skystormer.skysmapexposer.backups.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
-    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = JourneyMapEdits.clearTarget(dimension)
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = JourneyMapClear.target(dimension)
 
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
-        JourneyMapEdits.startClear(target, rule, regions)
+        JourneyMapClear.start(target, rule, regions)
 
     override fun status(say: (String) -> Unit) {
         say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
@@ -261,7 +264,7 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String =
-        JourneyMapEdits.addShared(file, unexploredOnly)
+        JourneyMapTerrainAdd.add(file, unexploredOnly)
 
     override val canDownload: Boolean get() = true
 
@@ -278,7 +281,7 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun forgetLiveSync() = JourneyMapLiveSync.forget()
 
-    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapEdits.download(unexploredOnly, area, dimension)
+    override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String = JourneyMapDownload.start(unexploredOnly, area, dimension)
 
     override val waypoints: WaypointStore? get() = api?.let(::JourneyMapWaypoints)
 

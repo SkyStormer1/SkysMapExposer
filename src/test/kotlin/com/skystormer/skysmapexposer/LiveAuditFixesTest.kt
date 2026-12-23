@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.overlay.SeaFloor
 import com.skystormer.skysmapexposer.tiles.MapRefresh
 import com.skystormer.skysmapexposer.tiles.TileStore
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -224,7 +224,7 @@ class LiveAuditFixesTest {
     }
 
     @Test
-    fun `JourneyMapEdits merge records taken bit even when BlueMap pixel already matches`() {
+    fun `JourneyMapRegionJob merge records taken bit even when BlueMap pixel already matches`() {
         val pixels = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
         val picture = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
         val colour = 0xFF112233.toInt()
@@ -235,7 +235,7 @@ class LiveAuditFixesTest {
 
         val old = BitSet(32 * 32).apply { set(0) } // chunk (0, 0) was taken; chunk (1, 0) at pixel 16 is player-explored
         val taken = BitSet(pixels.size)
-        val changed = JourneyMapEdits.merge(pixels, picture, unexploredOnly = true, old = old, taken = taken)
+        val changed = JourneyMapRegionJob.merge(pixels, picture, unexploredOnly = true, old = old, taken = taken)
         assertFalse(changed.any)
         assertTrue(taken.get(0), "previously BlueMap-owned matching pixel should retain ownership")
         assertFalse(taken.get(16), "player-explored matching pixel should not be claimed")

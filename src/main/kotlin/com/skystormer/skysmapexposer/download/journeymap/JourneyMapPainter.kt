@@ -1,5 +1,13 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.CHUNKS
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.flatChunk
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
+import com.skystormer.skysmapexposer.download.BlockGuesser
+import com.skystormer.skysmapexposer.download.LandPatch
+import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.terrain.NaturalLook
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.downloadColumns
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -145,6 +153,85 @@ internal class JourneyMapPainter private constructor(
     }
 
     companion object {
+
+        /** The chunks of [patch] as JourneyMap paints them, for live sync; null where it cannot. Off the client thread. */
+        fun paintLive(patch: WorldMapLivePatch, registries: net.minecraft.core.RegistryAccess): IntArray? {
+            val painter = JourneyMapPainter.of(patch.dimension) ?: return null
+            val guesser = BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour)
+            val columns = downloadColumns(patch.picture, null, guesser)
+            // The picture has a strip of the chunks beside them too. JourneyMap takes the rest of such a chunk
+            // for a hole, and draws a line along it: they come from the ground around, with only the holes
+            // BlueMap has, or not at all ([WorldMapLivePatch.ground]).
+            for (i in columns.chunks.indices) if (!patch.replace.get(i) && !patch.fillEmpty.get(i)) columns.chunks[i] = null
+            val around = NaturalLook.Around(patch.regionX, patch.regionZ).also { patch.ground.values.forEach(it::fill) }
+            return painter.paint(columns) { cx, cz ->
+                if (besideAny(columns, cx, cz)) flatChunk(around, cx, cz, guesser, columns, patch.picture.guess) else null
+            }?.also { landOnly(it, columns) }
+        }
+
+        /** The land in [patch] as JourneyMap paints it, for its live writer; null where it cannot. Off the client thread. */
+        fun paintLand(patch: LandPatch): IntArray? = JourneyMapPainter.of(patch.dimension)?.paint(patch.land) { cx, cz ->
+            // JourneyMap takes a chunk it does not have for a hole, and draws a line along it.
+            if (!besideAny(patch.land, cx, cz)) null else patch.beside(cx, cz) ?: carriedOn(patch.land, cx, cz)
+        }
+
+        /** A chunk beside those of [region], as if their edges just carried on: flat to the shading, so no line is drawn there. */
+        internal fun carriedOn(region: SharedTerrain.Region, chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk {
+            val out = SharedTerrain.SharedChunk()
+            val x0 = (chunkX - region.regionX * CHUNKS) * 16
+            val z0 = (chunkZ - region.regionZ * CHUNKS) * 16
+            for (x in 0 until 16) for (z in 0 until 16) {
+                var nearest = Int.MAX_VALUE
+                for (nx in maxOf(0, (x0 shr 4) - 1)..minOf(CHUNKS - 1, (x0 shr 4) + 1)) for (nz in maxOf(0, (z0 shr 4) - 1)..minOf(CHUNKS - 1, (z0 shr 4) + 1)) {
+                    val from = region.chunks[nz * CHUNKS + nx] ?: continue
+                    val px = (x0 + x).coerceIn(nx * 16, nx * 16 + 15)
+                    val pz = (z0 + z).coerceIn(nz * 16, nz * 16 + 15)
+                    val away = kotlin.math.abs(x0 + x - px) + kotlin.math.abs(z0 + z - pz)
+                    if (away >= nearest) continue
+                    nearest = away
+                    copyColumn(from, (px and 15) * 16 + (pz and 15), out, x * 16 + z)
+                }
+            }
+            return out
+        }
+
+        private fun copyColumn(from: SharedTerrain.SharedChunk, i: Int, to: SharedTerrain.SharedChunk, o: Int) {
+            to.state[o] = from.state[i]
+            to.height[o] = from.height[i]
+            to.top[o] = from.top[i]
+            to.biome[o] = from.biome[i]
+            to.light[o] = from.light[i]
+            to.glowing[o] = from.glowing[i]
+            to.overlays[o] = from.overlays[i]
+            to.bed[o] = from.bed[i]
+            to.bedBelow[o] = from.bedBelow[i]
+        }
+
+        /** Whether chunk ([chunkX], [chunkZ]) of the world touches one that [region] has. */
+        internal fun besideAny(region: SharedTerrain.Region, chunkX: Int, chunkZ: Int): Boolean {
+            val x = chunkX - region.regionX * CHUNKS
+            val z = chunkZ - region.regionZ * CHUNKS
+            for (nz in maxOf(0, z - 1)..minOf(CHUNKS - 1, z + 1)) for (nx in maxOf(0, x - 1)..minOf(CHUNKS - 1, x + 1)) {
+                if (region.chunks[nz * CHUNKS + nx] != null) return true
+            }
+            return false
+        }
+
+        /** Takes the water out of a [painted] region: JourneyMap draws it one flat blue, where BlueMap's flat tiles and 3D ones show depth. */
+        internal fun landOnly(painted: IntArray, columns: SharedTerrain.Region) {
+            for (i in painted.indices) if (isWater(columns, i)) painted[i] = 0
+        }
+
+        /** Whether pixel [i] of the region of [columns] is water, seen from above. */
+        private fun isWater(columns: SharedTerrain.Region, i: Int): Boolean {
+            val px = i % JourneyMapFiles.REGION
+            val pz = i / JourneyMapFiles.REGION
+            return columns.chunks[(pz shr 4) * CHUNKS + (px shr 4)]?.overlays?.get((px and 15) * 16 + (pz and 15)) != null
+        }
+
+        /** Whether JourneyMap painted [colour]: not see-through, nor black, a block it has no colour for. */
+        fun isPainted(colour: Int): Boolean = colour ushr 24 == 255 && colour and 0xFFFFFF != 0
+
         /** How many threads paint, the caller's among them: half the processor's at most, the game needing the rest. */
         private val HANDS = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
 

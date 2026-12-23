@@ -246,10 +246,10 @@ internal object JourneyMapLiveSync {
         writer.execute {
             try {
                 when (patch) {
-                    is WorldMapLivePatch -> patch.painted = JourneyMapEdits.paintLive(patch, registries)
+                    is WorldMapLivePatch -> patch.painted = JourneyMapPainter.paintLive(patch, registries)
                     is LandPatch -> {
                         patch.picture = JourneyMapShared.picture(patch.land)
-                        patch.painted = JourneyMapEdits.paintLand(patch)
+                        patch.painted = JourneyMapPainter.paintLand(patch)
                     }
                 }
             } catch (e: Exception) {
@@ -342,7 +342,7 @@ internal object JourneyMapLiveSync {
 
     /**
      * Client thread: the [synced] chunks into JourneyMap's chunk cache, as a download's go
-     * ([JourneyMapEdits.downloadColumns]), so its other maps show them ([JourneyMapOtherMaps]) and a
+     * ([JourneyMapColumns.downloadColumns]), so its other maps show them ([JourneyMapOtherMaps]) and a
      * saved terrain file has them; and any lamps there off its night map ([JourneyMapLights]).
      * Written on [writer]; no other patch is taken until it is done.
      */
@@ -400,7 +400,7 @@ internal object JourneyMapLiveSync {
         val key = registries to patch.dimension
         val guesser = guesser?.takeIf { it.first == key }?.second
             ?: BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour).also { guesser = key to it }
-        return JourneyMapEdits.downloadColumns(patch.picture, null, guesser, chunks)
+        return JourneyMapColumns.downloadColumns(patch.picture, null, guesser, chunks)
     }
 
     /** [region] with nothing but [chunks] in it. */
@@ -497,7 +497,7 @@ internal object JourneyMapLiveSync {
                     val flat = patch.flatColour(px, pz)
                     if (flat == 0) continue
                     val i = pz * JourneyMapFiles.REGION + px
-                    val colour = patch.painted?.get(i)?.takeIf(JourneyMapEdits::isPainted) ?: flat
+                    val colour = patch.painted?.get(i)?.takeIf(JourneyMapPainter::isPainted) ?: flat
                     val wasOpaque = pixels[i] ushr 24 != 0
                     if (wasOpaque) {
                         existingOpaque++

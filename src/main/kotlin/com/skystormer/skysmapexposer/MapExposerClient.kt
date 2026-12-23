@@ -94,7 +94,7 @@ object MapExposerClient : ClientModInitializer {
         return Ui.text("skysmapexposer.chat.texture_memory_mb", session.tiles.heldBytes / mb, pacer.budgetBytes() / mb) + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
     }
 
-    /** Whether dropping map files onto the game window reaches [TerrainFiles] (`MouseHandlerMixin`). */
+    /** Whether dropping map files onto the game window reaches [XaeroTerrainSave] (`MouseHandlerMixin`). */
     fun dropHookInstalled() = injected("net.minecraft.client.MouseHandler", "skysmapexposer\$onDrop")
 
     /**

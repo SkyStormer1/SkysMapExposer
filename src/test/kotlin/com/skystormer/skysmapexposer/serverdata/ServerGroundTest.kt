@@ -1,11 +1,11 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.EdgeFill
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -312,9 +312,9 @@ class ServerGroundTest {
         val chunk = SharedTerrain.SharedChunk().also { for (i in 0 until 256) it.height[i] = i.toShort() }
         val region = SharedTerrain.Region(1, 1).also { it.chunks[0] = chunk }
         // The one to the west of it: every column has the height of the first block beside it.
-        val west = JourneyMapEdits.carriedOn(region, 31, 32)
+        val west = JourneyMapPainter.carriedOn(region, 31, 32)
         for (x in 0 until 16) for (z in 0 until 16) assertEquals(z, west.height[x * 16 + z].toInt())
-        val corner = JourneyMapEdits.carriedOn(region, 33, 33)
+        val corner = JourneyMapPainter.carriedOn(region, 33, 33)
         assertEquals(255, corner.height[0].toInt())
     }
 }

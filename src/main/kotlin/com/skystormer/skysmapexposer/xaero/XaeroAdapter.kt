@@ -1,9 +1,11 @@
 package com.skystormer.skysmapexposer.xaero
 
+import com.skystormer.skysmapexposer.download.xaero.XaeroDownload
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainAdd
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes
-import com.skystormer.skysmapexposer.download.xaero.BlueMapDownload
-import com.skystormer.skysmapexposer.download.xaero.MapClear
+import com.skystormer.skysmapexposer.download.xaero.XaeroRegionJob
+import com.skystormer.skysmapexposer.download.xaero.XaeroClear
 import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
@@ -12,7 +14,7 @@ import com.skystormer.skysmapexposer.overlay.xaero.XaeroGapFinder
 import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrain
 import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.pins.xaero.XaeroMinimapPins
-import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
 import com.skystormer.skysmapexposer.waypoints.WaypointStore
 import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypoints
 import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypointFilter
@@ -145,7 +147,7 @@ object XaeroAdapter : MapAdapter {
     }
 
     override fun addSharedTerrain(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean): String? =
-        TerrainFiles.add(file, id, unexploredOnly, confirmed)
+        XaeroTerrainAdd.add(file, id, unexploredOnly, confirmed)
 
     override val regionExtension get() = ".zip"
 
@@ -163,9 +165,9 @@ object XaeroAdapter : MapAdapter {
         // Every frame, even under a screen: saving a terrain file reads a thin slice of your map.
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("skysmapexposer", "terrain_save"), object : HudElement {
             //? if >=26.4 {
-            /*override fun extractRenderState(graphics: GuiGraphicsExtractor) = TerrainFiles.frame()
+            /*override fun extractRenderState(graphics: GuiGraphicsExtractor) = XaeroTerrainSave.frame()
             *///?} else {
-            override fun extractRenderState(graphics: GuiGraphicsExtractor, delta: DeltaTracker) = TerrainFiles.frame()
+            override fun extractRenderState(graphics: GuiGraphicsExtractor, delta: DeltaTracker) = XaeroTerrainSave.frame()
             //?}
         })
     }
@@ -242,10 +244,10 @@ object XaeroAdapter : MapAdapter {
     }
 
     override fun leave() {
-        BlueMapDownload.forget()
+        XaeroRegionJob.forget()
         XaeroLiveSync.forget()
         XaeroGapFinder.forget()
-        TerrainFiles.forget()
+        XaeroTerrainSave.forget()
         XaeroDimension.forget()
         XaeroMenuLayout.forget()
         XaeroBackups.leave()
@@ -257,17 +259,17 @@ object XaeroAdapter : MapAdapter {
         addPins()
         XaeroDimension.tick(client)
         XaeroMenuLayout.tick(client)
-        BlueMapDownload.tick()
+        XaeroRegionJob.tick()
         XaeroLiveSync.tick()
         XaeroBackups.tick()
-        TerrainFiles.tick()
+        XaeroTerrainSave.tick()
         XaeroGapFinder.tick()
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
-    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = MapClear.target()
+    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = XaeroClear.target()
 
-    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = MapClear.start(target, rule, regions)
+    override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = XaeroClear.start(target, rule, regions)
 
     override fun commands(root: LiteralArgumentBuilder<FabricClientCommandSource>) {
         root
@@ -338,7 +340,7 @@ object XaeroAdapter : MapAdapter {
     // The question before a big save is on the map too: left, the map would go back to your own dimension, and that be saved.
     override fun onTheMap(screen: Screen?): Boolean = super.onTheMap(screen) || (screen != null && screen === SharedTerrain.asking)
 
-    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed, dimension)
+    override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = XaeroTerrainSave.save(area, confirmed, dimension)
 
     override val canDownload: Boolean get() = true
 
@@ -353,5 +355,5 @@ object XaeroAdapter : MapAdapter {
     override fun forgetLiveSync() = XaeroLiveSync.forget()
 
     override fun download(unexploredOnly: Boolean, area: ShareFormat.Area?, dimension: String?): String =
-        BlueMapDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)
+        XaeroDownload.start(area?.let(BlockArea::ofChunks), unexploredOnly, dimension)
 }

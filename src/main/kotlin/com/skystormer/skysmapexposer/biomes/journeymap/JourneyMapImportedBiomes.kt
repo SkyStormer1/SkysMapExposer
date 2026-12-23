@@ -1,7 +1,8 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainAdd
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGrids.Grid
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
@@ -18,13 +19,13 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The biomes of shared map files added to JourneyMap's map ([JourneyMapEdits.addShared]), and the
+ * The biomes of shared map files added to JourneyMap's map ([JourneyMapTerrainAdd.add]), and the
  * biomes guessed for a download of BlueMap into it, as a download into Xaero's map guesses them.
  *
  * JourneyMap's map is only pictures; the biome under the mouse, its own and this mod's biome
  * highlight ([JourneyMapBiomes]) come from its chunk cache, which only holds chunks JourneyMap
  * mapped itself. A shared file keeps every block's biome, so they are kept here, in this mod's
- * folder for the server ([JourneyMapEdits.serverFolder]), one small file per region of a
+ * folder for the server ([Session.folderHere]), one small file per region of a
  * dimension: a biome every 4 blocks, as the game keeps them. Wherever JourneyMap knows a biome
  * itself, its own is used; these fill in only where it knows none.
  * Each file is a [BiomeGrids] grid.
@@ -35,7 +36,7 @@ internal object JourneyMapImportedBiomes {
     private val cache = ConcurrentHashMap<Path, Grid>()
 
     /** This server's folder of [dimension]'s biomes; null outside a world. Client thread. */
-    fun folder(dimension: String): Path? = JourneyMapEdits.serverFolder()?.resolve("journeymap-biomes")?.resolve(SafeFiles.name(dimension))
+    fun folder(dimension: String): Path? = Session.folderHere()?.resolve("journeymap-biomes")?.resolve(SafeFiles.name(dimension))
 
     private fun file(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.biomes")
 

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
@@ -190,7 +191,7 @@ class NaturalLookTest {
         net.minecraft.server.Bootstrap.bootStrap()
         val biomes = net.minecraft.world.level.biome.Biomes.SWAMP to net.minecraft.world.level.biome.Biomes.FOREST
         val chunk = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk()
-        val votes = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.BiomeVotes()
+        val votes = com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.BiomeVotes()
         fun column(c: Int, tinted: Boolean, guess: net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>?, biome: net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>) {
             chunk.biome[c] = biome
             votes.add(c, com.skystormer.skysmapexposer.download.BlockGuesser.Pixel().also { it.guess = guess; it.tinted = tinted; it.biome = biome })
@@ -214,10 +215,10 @@ class NaturalLookTest {
         val jungle = net.minecraft.world.level.biome.Biomes.JUNGLE
         // Chunk (-1, 2), its column at x = -1, z = 37.
         region.chunks[2 * 32 + 31] = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk().also { it.biome[15 * 16 + 5] = jungle; it.biome[15 * 16 + 15] = jungle }
-        val edits = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
-        assertEquals(jungle, edits.nearestBiome(region, 3, 37))
-        assertEquals(jungle, edits.nearestBiome(region, -1, 50), "beside a partial area")
-        assertEquals(null, edits.nearestBiome(region, -300, 300))
+        val columns = com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns
+        assertEquals(jungle, columns.nearestBiome(region, 3, 37))
+        assertEquals(jungle, columns.nearestBiome(region, -1, 50), "beside a partial area")
+        assertEquals(null, columns.nearestBiome(region, -300, 300))
     }
 
     @Test
@@ -228,7 +229,7 @@ class NaturalLookTest {
         val guesser = com.skystormer.skysmapexposer.download.BlockGuesser(net.minecraft.core.RegistryAccess.EMPTY, Config.OVERWORLD) { if (it.block == ice) 0xA0C0FF else 0x604020 }
         val around = NaturalLook.Around(0, 0)
         around.fill(BlueMapPicture.Tile(-1, 0, 16, IntArray(256) { 0xFFA0C0FF.toInt() }, ShortArray(256) { 70 }, ByteArray(256)))
-        val chunk = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.flatChunk(around, -1, 0, guesser, com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0))!!
+        val chunk = com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.flatChunk(around, -1, 0, guesser, com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0))!!
         assertEquals(ice, chunk.state[0]!!.block)
         assertTrue(chunk.bed.all { it != null })
     }

@@ -16,7 +16,7 @@ import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
-import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import xaero.map.MapProcessor
@@ -323,7 +323,7 @@ internal object XaeroLiveSync {
 
     /** What to write for [patch], as Xaero's blocks. Null until the colours it needs have been worked out. */
     private fun pixelsOf(patch: LivePatch, level: ClientLevel, deadline: Long): XaeroWriter.Pixels? {
-        if (patch is LandPatch) return TerrainFormat.SharedRegion(patch.land)
+        if (patch is LandPatch) return XaeroTerrainFormat.SharedRegion(patch.land)
         if (patch !is WorldMapLivePatch) return null
         val colours = palette?.takeIf { paletteSession === patch.session && paletteDimension == patch.dimension }
             ?: XaeroPalette(level, patch.dimension).also {

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
@@ -111,7 +112,7 @@ internal object JourneyMapOtherMaps {
     fun tick(api: IClientAPI) {
         if (!working || inFlight.size >= WORKERS) return
         val level = Minecraft.getInstance().level ?: return
-        val server = JourneyMapEdits.serverFolder() ?: return
+        val server = Session.folderHere() ?: return
         for (ui in UIS) {
             val state = api.getUIState(ui) ?: continue
             if (!state.active) continue

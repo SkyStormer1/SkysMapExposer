@@ -5,7 +5,7 @@ import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -114,9 +114,9 @@ class RegionJobEndTest {
         picture[0] = colour
         picture[16] = colour
         picture[17] = colour
-        assertEquals(ChunkCount(new = 1, updated = 1), JourneyMapEdits.merge(pixels, picture, unexploredOnly = false))
+        assertEquals(ChunkCount(new = 1, updated = 1), JourneyMapRegionJob.merge(pixels, picture, unexploredOnly = false))
         // Again: nothing more changes.
-        assertEquals(ChunkCount(), JourneyMapEdits.merge(pixels, picture, unexploredOnly = false))
+        assertEquals(ChunkCount(), JourneyMapRegionJob.merge(pixels, picture, unexploredOnly = false))
     }
 
     @Test

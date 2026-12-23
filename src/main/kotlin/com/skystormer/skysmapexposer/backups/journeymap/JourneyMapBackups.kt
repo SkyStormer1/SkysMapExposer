@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.backups.journeymap
 
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLights
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.background
@@ -17,7 +17,7 @@ import java.nio.file.Path
 /**
  * Copies of JourneyMap's map, made and put back the same way as Xaero's ([Backups]): a whole-map
  * copy, and restores, undo and redo. Files are copied off the game thread; what JourneyMap holds
- * in memory is read and told on it. Nothing here runs while an edit ([JourneyMapEdits]) does.
+ * in memory is read and told on it. Nothing here runs while an edit ([JourneyMapRegionJob]) does.
  */
 object JourneyMapBackups {
 

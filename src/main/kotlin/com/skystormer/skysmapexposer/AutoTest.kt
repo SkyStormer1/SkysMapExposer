@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.xaero.XaeroDownload
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.biomes.BiomeZoom
@@ -406,7 +407,7 @@ object AutoTest {
                 }
                 // `download <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into Xaero's map; `downloadwait` waits for it.
                 "download" -> rest.trim().split(' ').map(String::toInt).let { (a, b, c, d) ->
-                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.BlueMapDownload.start(BlockArea(a, b, c, d), false, null))
+                    Log.info("AutoTest: download: {}", com.skystormer.skysmapexposer.download.xaero.XaeroDownload.start(BlockArea(a, b, c, d), false, null))
                 }
                 // `mapdownload <minX> <minZ> <maxX> <maxZ>`: a download from BlueMap into whichever map is installed, by its own
                 // menu's path; `mapwait` waits for it, or for an added map file, to finish.
@@ -444,7 +445,7 @@ object AutoTest {
                     // Explored chunks: with no picture on a map, or still down as drawn by this mod.
                     val real = java.util.TreeMap<String, Int>()
                     val blank = ArrayList<String>()
-                    val server = com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits.serverFolder() ?: return
+                    val server = com.skystormer.skysmapexposer.download.journeymap.Session.folderHere() ?: return
                     for (rz in z1.toInt()..z2.toInt()) for (rx in x1.toInt()..x2.toInt()) {
                         val file = com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache.file(folder.resolve("chunk_cache"), rx, rz)
                         val maps = com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps

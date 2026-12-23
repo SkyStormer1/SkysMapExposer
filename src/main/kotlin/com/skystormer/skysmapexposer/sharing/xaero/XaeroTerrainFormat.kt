@@ -25,7 +25,7 @@ import xaero.map.region.Overlay
  * ([RegionReader]), and read back in to be written into it ([SharedTerrain.readBatch], [SharedRegion]). Every
  * block as Xaero keeps it, so this part works with Xaero's World Map only.
  */
-object TerrainFormat {
+object XaeroTerrainFormat {
 
     /** One step of reading your map ([RegionReader.next]). */
     sealed interface Step {

@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -464,7 +464,7 @@ internal object JourneyMapTerrain {
     }
 
     /**
-     * Region ([regionX], [regionZ]) of [dimension] was just written into ([JourneyMapEdits]): its
+     * Region ([regionX], [regionZ]) of [dimension] was just written into ([JourneyMapRegionJob]): its
      * squares are decided again at once.
      */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {

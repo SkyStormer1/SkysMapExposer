@@ -26,7 +26,7 @@ import java.util.concurrent.ThreadLocalRandom
 /**
  * Sharing waypoints you pick ([XaeroWaypoints]) with another player of this mod through private
  * messages (`/msg`), so it works on any server without anything installed there, and nobody else
- * sees it. Terrain is far too big for chat; it goes by file ([TerrainFiles]).
+ * sees it. Terrain is far too big for chat; it goes by file ([XaeroTerrainSave]).
  *
  * The waypoints are packed as one batch ([ShareFormat]), written as characters chat lets through
  * ([ChatChars]) and sent as numbered private messages. A vanilla server adds 20 to a player's spam

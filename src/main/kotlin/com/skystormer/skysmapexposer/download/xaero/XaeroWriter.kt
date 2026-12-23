@@ -519,7 +519,7 @@ object XaeroWriter {
 
         fun block(processor: MapProcessor, px: Int, pz: Int, old: MapBlock?, tally: Tally): MapBlock?
 
-        /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([MapClear]). */
+        /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([XaeroClear]). */
         fun clears(chunkX: Int, chunkZ: Int): Boolean = false
 
         /** Chunk ([chunkX], [chunkZ]) was written; [newBiomes] if any block of it got a biome your map did not have. */
