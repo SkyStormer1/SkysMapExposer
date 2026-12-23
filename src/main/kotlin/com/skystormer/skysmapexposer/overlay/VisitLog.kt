@@ -57,6 +57,10 @@ class VisitLog(
         return seen > 0L && nowMs - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
     }
 
+    /** Whether you were there after [atMs], or so shortly before it that other mods may not have had the real chunk saved by then. */
+    fun seenSince(dimension: String, chunkX: Int, chunkZ: Int, atMs: Long): Boolean =
+        lastSeenMillis(dimension, chunkX, chunkZ) > atMs - VoxySyncPolicy.SELF_VOXEL_GRACE_MS
+
     /** Takes the chunk off the record, as if never seen. */
     @Synchronized
     fun forget(dimension: String, chunkX: Int, chunkZ: Int) {

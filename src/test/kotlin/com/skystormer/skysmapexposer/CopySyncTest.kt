@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.BobbyTarget
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
@@ -223,6 +224,19 @@ class CopySyncTest {
     fun `a chunk saved by Bobby itself is not ours`() {
         assertFalse(BobbyTarget.isOurs(CompoundTag()))
         assertTrue(BobbyTarget.isOurs(CompoundTag().apply { putBoolean(BobbyTarget.MARKER, true) }))
+    }
+
+    @Test
+    fun `a fill sees that you walked through after it was planned`(@TempDir folder: Path) {
+        val visits = VisitLog(folder, direct)
+        val planned = 1_000_000_000L
+        assertFalse(visits.seenSince(world, 0, 0, planned), "never there")
+        visits.record(world, 0, 0, 1, planned - 10 * 60_000L)
+        assertFalse(visits.seenSince(world, 0, 0, planned), "long before: the mod was asked what it has")
+        visits.record(world, 0, 0, 2, planned - 30_000L)
+        assertTrue(visits.seenSince(world, 0, 0, planned), "it may not have been saved yet when planned")
+        visits.record(world, 0, 0, 3, planned + 5 * 60_000L)
+        assertTrue(visits.seenSince(world, 0, 0, planned))
     }
 
     @Test
