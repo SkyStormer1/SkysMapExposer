@@ -26,7 +26,7 @@
   "skysmapexposer.settings.while_block_creature_litematica": "Up close, the ping key only pings when pressed twice, so it can share the middle mouse button with pick block. Up close means a block, a creature or a Litematica schematic block is within your reach.",
   "skysmapexposer.settings.far_terrain_from_bluemap": "Install Bobby, Voxy or Distant Horizons to fill their far terrain from BlueMap's 3D map.",
   "skysmapexposer.settings.far_terrain_switch_on_mods": "Tick a mod under \"Save far terrain to\" first.",
-  "skysmapexposer.settings.save_far_terrain_to_tip": "Which mods far terrain is saved to. This goes for land from the server, live sync and the fill from BlueMap. Unticking one deletes nothing.",
+  "skysmapexposer.settings.save_far_terrain_to_tip": "Which mods far terrain is saved to. This goes for land from the server, live sync and the fill from BlueMap. Unticking one deletes nothing.\n\nVoxy and Distant Horizons have no backups. Where you were, newer land is mixed in with what you saw, and that can't be undone.",
   "skysmapexposer.settings.save_far_terrain_to": "Save far terrain to",
   "skysmapexposer.settings.not_installed": "%s (not installed)",
   "skysmapexposer.settings.in_use_now": "In use right now",
