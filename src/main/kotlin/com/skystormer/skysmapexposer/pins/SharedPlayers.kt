@@ -24,6 +24,6 @@ object SharedPlayers {
         val session = Session.current ?: return false
         val map = session.server.markersFor(dimension) ?: return false
         // One its BlueMap turns out not to have shows nobody, so it hides nobody either.
-        return !session.missingMaps.missing(map)
+        return !session.missingMaps.hidesNobody(map)
     }
 }

@@ -15,10 +15,14 @@ import java.net.InetSocketAddress
 /** A map set for a server that its BlueMap does not have hides nobody; one that only does not answer still does. */
 class MissingMapsTest {
 
+    private fun BlueMap.lacks(map: String) = othersIfLacking(map) != null
+
     private var now = 0L
     private var asked = 0
     private var answer: () -> Boolean = { true }
-    private val maps = MissingMaps({ asked++; answer() }, { it() }, { now })
+    private var instead: String? = null
+    private val told = ArrayList<String>()
+    private val maps = MissingMaps({ asked++; if (answer()) emptyList() else null }, { _, _ -> instead }, { it() }, { map, to -> told += "$map>$to" }, { now })
 
     /** Asked about at every tick for [ms]. */
     private fun pass(ms: Long): Boolean {
@@ -69,10 +73,61 @@ class MissingMapsTest {
 
     @Test
     fun `each map apart`() {
-        val two = MissingMaps({ it == "End" }, { it() }, { now })
+        val two = MissingMaps({ if (it == "End") emptyList() else null }, { _, _ -> null }, { it() }, nowMs = { now })
         for (i in 0..400) { now += 50; two.missing("End"); two.missing("world") }
         assertTrue(two.missing("End"))
         assertFalse(two.missing("world"))
+    }
+
+    @Test
+    fun `a renamed map still hides, and is told of once`() {
+        instead = "the_end"
+        assertTrue(pass(5 * MissingMaps.RETRY_MS))
+        assertFalse(maps.hidesNobody("End"))
+        assertEquals(listOf("End>the_end"), told)
+        instead = null
+        pass(MissingMaps.RETRY_MS + 1000)
+        assertTrue(maps.hidesNobody("End"))
+    }
+
+    @Test
+    fun `never asked twice at once, however slow the answer`() {
+        val waiting = ArrayList<() -> Unit>()
+        val slow = MissingMaps({ emptyList() }, { _, _ -> null }, { waiting += it }, nowMs = { now })
+        repeat(5000) { now += 50; slow.missing("End") }
+        assertEquals(1, waiting.size)
+        waiting.removeAt(0)()
+        assertFalse(slow.missing("End"))
+        now += MissingMaps.CONFIRM_MS - 1
+        slow.missing("End")
+        assertEquals(0, waiting.size)
+        now += 1
+        slow.missing("End")
+        waiting.single()()
+        assertTrue(slow.missing("End"))
+    }
+
+    @Test
+    fun `which map took a missing one's place`() {
+        val server = Config.Server(listOf("a"), "http://a/", mapOf(Config.OVERWORLD to "world", Config.NETHER to "nether", Config.END to "End"), emptySet())
+        fun of(vararg ids: String) = Session.insteadOf(server, "End", ids.map { it to it })
+        assertEquals(null, of("world", "nether"))
+        assertEquals(null, of("world", "nether", "creative"))
+        assertEquals("world_the_end", of("world", "nether", "world_the_end"))
+        assertEquals("end", of("world", "nether", "end"))
+    }
+
+    @Test
+    fun `live sync starts again soon, then not so soon`() {
+        val s = 1_000_000_000L
+        val wait = com.skystormer.skysmapexposer.terrain.RestartWait()
+        assertFalse(wait.waiting(0))
+        wait.failed(0)
+        assertTrue(wait.waiting(s)); assertFalse(wait.waiting(2 * s))
+        wait.failed(3 * s)
+        assertTrue(wait.waiting(32 * s)); assertFalse(wait.waiting(33 * s))
+        wait.failed(200 * s)
+        assertFalse(wait.waiting(202 * s))
     }
 
     @Test
@@ -99,6 +154,12 @@ class MissingMapsTest {
                 // Its own list was read a moment ago, but it says 404 to everything now: down, not missing.
                 replies.clear()
                 assertThrows(IOException::class.java) { blueMap.lacks("End") }
+                for (field in listOf("mapDataRoot", "liveDataRoot")) for (root in listOf("https://cdn.example.com/maps", "data")) {
+                    replies["/settings.json"] = 200 to """{"maps":["world"],"$field":"$root"}"""
+                    assertThrows(IOException::class.java, { blueMap.lacks("End") }, "$field $root: not looked for there")
+                }
+                replies["/settings.json"] = 200 to """{"maps":["world"],"mapDataRoot":"maps","liveDataRoot":"maps"}"""
+                assertTrue(blueMap.lacks("End"))
                 replies["/settings.json"] = 200 to "<html>welcome</html>"
                 assertThrows(IOException::class.java) { blueMap.lacks("End") }
                 replies["/settings.json"] = 200 to """{"maps":["world"]}"""

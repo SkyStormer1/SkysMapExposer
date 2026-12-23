@@ -4,8 +4,8 @@ One section per version, newest first, written from the commits when the version
 
 ## Unreleased
 
-- Where a dimension is set to a BlueMap map the server does not have (taken off it, or renamed), friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to. Nothing changes while BlueMap is only down or not answering.
-- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 30 seconds.
+- Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
+- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30. It no longer starts over at every tick while Voxy is switched off either.
 
 ## 1.12.3
 
