@@ -195,10 +195,11 @@ object BackupCommands {
 
     /**
      * A job ([what]) changed the map with region files ending [extension], its copy of before being
-     * batch [batch]: the newest change for `undo` ([UndoHistory]).
+     * batch [batch]: the newest change for `undo` ([UndoHistory]). [root] is the server's backups, once you have left it.
      */
-    fun changed(extension: String, what: String, batch: String, keepRedo: Boolean = false) {
-        val root = backupRoot() ?: return
+    @Synchronized
+    fun changed(extension: String, what: String, batch: String, keepRedo: Boolean = false, root: Path? = backupRoot()) {
+        root ?: return
         val history = history(root)
         // With its time, so two of the same kind can be told apart.
         history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo)

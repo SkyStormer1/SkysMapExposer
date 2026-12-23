@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
+import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.download.ChunkCount
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
@@ -46,6 +48,16 @@ class RegionJobEndTest {
     fun `nothing changed with regions skipped does not say the map already matches`() {
         // The skipped regions are listed under it: they were not matched, only left out.
         assertEquals("Download from BlueMap: done in 4.2s. 0 chunks in 0 regions (0 new, 0 updated)", end(ChunkCount(), 0, skipped = 12))
+    }
+
+    @Test
+    fun `a job you left the server during is the newest to undo, in that server's backups`(@TempDir root: Path) {
+        BackupCommands.changed(".png", "download from BlueMap", "first", root = root)
+        BackupCommands.changed(".png", "clear", "second", root = root)
+        BackupCommands.changed(".zip", "clear", "xaero", root = root)
+        val history = UndoHistory.fromJson(Files.readString(root.resolve("history.json")))
+        assertEquals("second", history.toUndo(".png")?.batch)
+        assertEquals("xaero", history.toUndo(".zip")?.batch)
     }
 
     @Test
