@@ -10,7 +10,7 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry
@@ -381,7 +381,7 @@ object ServerData {
     /** Asking how much room is left can take a while on a slow disk, so another thread does it. */
     private fun lookAtDisk(client: Minecraft, land: Land) {
         val now = System.currentTimeMillis()
-        if (now - diskAskedAt < DISK_EVERY_MS || !(land.ready || TerrainFill.running || VoxyLiveSync.working)) return
+        if (now - diskAskedAt < DISK_EVERY_MS || !(land.ready || TerrainFill.running || LiveSync.working)) return
         diskAskedAt = now
         val folder = client.gameDirectory.toPath()
         val into = savedTo()

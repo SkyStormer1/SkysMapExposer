@@ -337,7 +337,7 @@ object AutoTest {
                 "synclog" -> {
                     val session = Session.current ?: return Log.warn("AutoTest: sync has no session")
                     val dimension = client.level?.dimension()?.identifier()?.toString() ?: return
-                    val sync = com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+                    val sync = com.skystormer.skysmapexposer.terrain.LiveSync
                     Log.info("AutoTest: sync Voxy {} ({} 3D), worldmap {}: {} / {}", session.voxySyncIndex.count(dimension),
                         session.voxySyncIndex.countHires3d(dimension), session.worldMapSyncIndex.count(dimension), sync.status(), sync.worldMapStatus())
                     if (rest.isNotBlank()) {
@@ -377,7 +377,7 @@ object AutoTest {
                         }
                     }
                 }
-                "copylog" -> Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.VoxyLiveSync.copiesStatus())
+                "copylog" -> Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.LiveSync.copiesStatus())
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {
                         queue.addFirst(step)

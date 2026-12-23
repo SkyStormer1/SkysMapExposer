@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.CheckedTiles
 import com.skystormer.skysmapexposer.terrain.FlatRecord
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSyncJobs
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -149,11 +149,11 @@ class FlatRecordTest {
 
     @Test
     fun `a change held back or out of reach is not on record as done, also after a restart`(@TempDir folder: Path) {
-        assertTrue(VoxyLiveSync.Looked(true).done)
+        assertTrue(LiveSyncJobs.Looked(true).done)
         // Written nothing yet, only because you were there minutes ago.
-        assertFalse(VoxyLiveSync.Looked(true, againAt = 20 * minute).done)
-        assertFalse((VoxyLiveSync.Looked(true, againAt = 20 * minute) + VoxyLiveSync.Looked(true)).done)
-        assertFalse((VoxyLiveSync.Looked(true) + VoxyLiveSync.Looked(false)).done)
+        assertFalse(LiveSyncJobs.Looked(true, againAt = 20 * minute).done)
+        assertFalse((LiveSyncJobs.Looked(true, againAt = 20 * minute) + LiveSyncJobs.Looked(true)).done)
+        assertFalse((LiveSyncJobs.Looked(true) + LiveSyncJobs.Looked(false)).done)
 
         // One that cannot be seen from above: the flat tile looks the same before and after.
         val record = recorded(folder, 10 * minute)

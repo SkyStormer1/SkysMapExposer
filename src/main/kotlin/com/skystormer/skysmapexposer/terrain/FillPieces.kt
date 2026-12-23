@@ -53,7 +53,7 @@ internal data class SurfaceDiscovery(
 internal object FillPieces {
 
     /**
-     * Surface tile discovery shared by [TerrainFill] and [VoxyLiveSync]: uses [CoarseScan] when multiple LODs exist, and consistently falls
+     * Surface tile discovery shared by [TerrainFill] and [LiveSync]: uses [CoarseScan] when multiple LODs exist, and consistently falls
      * back to a bounded [HYBRID_3D_RADIUS] grid when `lodCount <= 1` or the scan returns empty.
      */
     internal fun discoverSurfaceTiles(

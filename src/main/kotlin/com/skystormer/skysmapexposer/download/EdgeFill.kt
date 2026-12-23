@@ -13,7 +13,7 @@ import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.serverdata.SurfaceColumns
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.SectionPos
@@ -39,7 +39,7 @@ internal object EdgeFill {
     fun mayFill(liveSync: Boolean, serverLand: Boolean, mapTakesLand: Boolean, mapsAllowed: Boolean): Boolean = (liveSync || serverLand) && mapTakesLand && mapsAllowed
 
     private fun mayFill(level: ClientLevel): Boolean = mayFill(
-        liveSync = VoxyLiveSync.keepsMap(MapExposerClient.dimensionOf(level)),
+        liveSync = LiveSync.keepsMap(MapExposerClient.dimensionOf(level)),
         serverLand = MapLand.current != null && ServerData.onMaps && !ServerData.paused,
         mapTakesLand = MapMods.adapter?.takesServerLand(level) == true,
         mapsAllowed = ServerData.mayFillMaps,

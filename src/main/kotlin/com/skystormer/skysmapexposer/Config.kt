@@ -270,10 +270,10 @@ object Config {
         { JsonPrimitive(it.name) },
     )
 
-    /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`VoxyLiveSync`, `CopySync`). */
+    /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`LiveSync`, `CopySync`). */
     var farLiveSync by bool(false)
 
-    /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
+    /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`LiveSync`). */
     var worldMapLiveSync by bool(false)
 
     /** Whether land is taken from servers that send it (`ServerData`). */

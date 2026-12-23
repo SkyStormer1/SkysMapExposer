@@ -80,7 +80,7 @@ class SettingsScreenNamesTest {
         for (key in once) assertEquals(1, code.split("\"skysmapexposer.settings.$key\"").size - 1, key)
         val status = listOf(
             "serversNote", "downloadNote", "declinedNote", "cacheLine", "prepareLine()", "warning", "ServerData.status()", "ServerData.diskStatus()", "ServerData.limitStatus()",
-            "SourceLines.text(Sources.now)", "VoxyLiveSync.status()", "VoxyLiveSync.worldMapStatus()", "VoxyLiveSync.copiesStatus()", "TerrainFill.status()",
+            "SourceLines.text(Sources.now)", "LiveSync.status()", "LiveSync.worldMapStatus()", "LiveSync.copiesStatus()", "TerrainFill.status()",
         )
         for (line in status) assertEquals(1, code.split("StatusEntry({ $line").size - 1, line)
     }

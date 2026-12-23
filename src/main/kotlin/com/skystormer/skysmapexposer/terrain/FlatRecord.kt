@@ -13,7 +13,7 @@ import java.util.concurrent.RejectedExecutionException
 
 /**
  * What BlueMap's flat tiles looked like when the 3D ground Voxy has under them was last known to be up to
- * date, as one hash for each square of [CELL] blocks. Live sync's check ([VoxyLiveSync]) compares the
+ * date, as one hash for each square of [CELL] blocks. Live sync's check ([LiveSync]) compares the
  * flat tiles with this and downloads 3D tiles only where they differ: BlueMap's own web server sends a
  * tile whole each time, never "unchanged", and there are hundreds of 3D tiles under each flat one.
  *

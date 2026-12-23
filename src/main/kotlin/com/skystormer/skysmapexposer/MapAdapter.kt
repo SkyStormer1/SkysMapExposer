@@ -183,7 +183,7 @@ interface MapAdapter {
     /** Whether this map's live sync patch queue is full and the worker should wait. */
     fun liveSyncQueueFull(): Boolean = false
 
-    /** Queues one region patch from [com.skystormer.skysmapexposer.terrain.VoxyLiveSync]. */
+    /** Queues one region patch from [com.skystormer.skysmapexposer.terrain.LiveSync]. */
     fun enqueueLiveSync(patch: WorldMapLivePatch): Boolean = false
 
     /** Clears pending live sync patches (session end / live sync disabled). */

@@ -23,7 +23,7 @@ import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.serverdata.Sources
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import me.shedaniel.clothconfig2.api.AbstractConfigListEntry
 import me.shedaniel.clothconfig2.api.ConfigBuilder
 import me.shedaniel.clothconfig2.api.ConfigCategory
@@ -568,9 +568,9 @@ object SettingsScreen {
             liveList += choice("skysmapexposer.settings.live_sync_radius", "skysmapexposer.settings.live_sync_radius_tip", "voxySyncRadius", Config.VOXY_SYNC_RADII) {
                 if (it == 0) Ui.text("skysmapexposer.settings.full_bluemap") else Ui.text("skysmapexposer.settings.blocks", it)
             }
-            liveList += StatusEntry({ VoxyLiveSync.status() ?: "" })
-            liveList += StatusEntry({ VoxyLiveSync.worldMapStatus() ?: "" })
-            liveList += StatusEntry({ VoxyLiveSync.copiesStatus() ?: "" })
+            liveList += StatusEntry({ LiveSync.status() ?: "" })
+            liveList += StatusEntry({ LiveSync.worldMapStatus() ?: "" })
+            liveList += StatusEntry({ LiveSync.copiesStatus() ?: "" })
             tab.addEntry(entries.startSubCategory(name("skysmapexposer.settings.live_sync_group"), liveList).setExpanded(Config.anyLiveSync).build())
 
             // Filling the ticked mods from BlueMap's 3D map ([TerrainFill]): how far, and a start/stop button, with how

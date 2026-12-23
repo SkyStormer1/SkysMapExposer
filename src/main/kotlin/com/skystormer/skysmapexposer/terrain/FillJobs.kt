@@ -119,7 +119,7 @@ internal object FillJobs {
     /** Why the fill should start nothing new just now: memory is low, or it is live sync's turn; null when it can go on. */
     internal fun holdUp(): String? = when {
         MemoryGuard.game.low -> Ui.text("skysmapexposer.memory.fill_paused")
-        VoxyLiveSync.wantsTurn && syncMayWork() -> Ui.text("skysmapexposer.fill.live_syncs_turn")
+        LiveSync.wantsTurn && syncMayWork() -> Ui.text("skysmapexposer.fill.live_syncs_turn")
         else -> null
     }
 

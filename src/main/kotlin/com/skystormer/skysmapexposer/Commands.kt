@@ -24,7 +24,7 @@ import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.suggestion.SuggestionProvider
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.terrain.FillTarget
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
@@ -236,9 +236,9 @@ object Commands {
             )
             source.sendFeedback(Component.literal(MapExposerClient.textureMemory(session)))
             MapPrep.status()?.let { source.sendFeedback(Component.literal(it)) }
-            VoxyLiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
-            VoxyLiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
-            VoxyLiveSync.copiesStatus()?.let { source.sendFeedback(Component.literal(it)) }
+            LiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
+            LiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
+            LiveSync.copiesStatus()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
         if (locked > 0) say(Ui.plural("skysmapexposer.cmd.locked_on_players", locked))
@@ -412,7 +412,7 @@ object Commands {
         val text = when {
             !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.not_installed")
             !Config.farLiveSync || "Voxy" !in Config.farTerrain -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
-            else -> VoxyLiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
+            else -> LiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
@@ -422,7 +422,7 @@ object Commands {
         Config.farLiveSync = on
         if (on) Config.farTerrain += "Voxy"
         Config.save()
-        if (!Config.anyLiveSync) VoxyLiveSync.forget()
+        if (!Config.anyLiveSync) LiveSync.forget()
         return Ui.reply(context, if (on) farSyncOn(FillTarget.chosen(), Config.voxySyncRadius) else Ui.text("skysmapexposer.voxy.sync_turned_off"))
     }
 
@@ -445,7 +445,7 @@ object Commands {
         val text = when {
             MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.unavailable")
             !Config.worldMapLiveSync -> if (r == 0) Ui.text("skysmapexposer.worldmap.sync_disabled_full") else Ui.text("skysmapexposer.worldmap.sync_disabled", r)
-            else -> VoxyLiveSync.worldMapStatus() ?: if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full") else Ui.text("skysmapexposer.worldmap.sync_idle", r)
+            else -> LiveSync.worldMapStatus() ?: if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full") else Ui.text("skysmapexposer.worldmap.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
@@ -453,7 +453,7 @@ object Commands {
     private fun setWorldMapSync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         Config.worldMapLiveSync = on
         Config.save()
-        if (!Config.anyLiveSync) VoxyLiveSync.forget()
+        if (!Config.anyLiveSync) LiveSync.forget()
         val r = Config.voxySyncRadius
         return Ui.reply(
             context,

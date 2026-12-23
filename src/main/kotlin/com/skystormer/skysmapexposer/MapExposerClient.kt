@@ -23,7 +23,7 @@ import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import com.skystormer.skysmapexposer.terrain.VoxyTarget
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
@@ -209,7 +209,7 @@ object MapExposerClient : ClientModInitializer {
         leaving("the edge of the map") { EdgeFill.forget() }
         leaving("the BlueMap session") { Session.end() }
         leaving("the marker filter") { MarkerFilter.forget() }
-        leaving("live sync") { VoxyLiveSync.forget() }
+        leaving("live sync") { LiveSync.forget() }
         leaving("terrain fill") { TerrainFill.forget() }
         leaving("progress bossbar") { ProgressBossBar.forget() }
         leaving("chat sharing") { ChatShare.forget() }
@@ -271,7 +271,7 @@ object MapExposerClient : ClientModInitializer {
         MapPrep.tick(Session.current)
         MemoryGuard.tickGame()
         TerrainFill.tick(client)
-        VoxyLiveSync.tick(Session.current)
+        LiveSync.tick(Session.current)
         ServerData.tick(client)
         EdgeFill.tick(client)
         MapSkip.tick(client.level)

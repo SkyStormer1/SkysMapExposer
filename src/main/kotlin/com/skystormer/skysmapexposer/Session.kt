@@ -15,7 +15,7 @@ import com.skystormer.skysmapexposer.pins.Locks
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
@@ -103,30 +103,30 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     init {
         tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
         tiles.pictureArrived = { key, source -> OverlayBiomes.pictureArrived(this, key, source) }
-        tiles.lowresArrived = { key, size, source, modified -> VoxyLiveSync.onDecodedLowresTile(this, key, size, source, modified) }
+        tiles.lowresArrived = { key, size, source, modified -> LiveSync.onDecodedLowresTile(this, key, size, source, modified) }
     }
     private val liveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
         tiles.invalidate(key)
-        VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
+        LiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
         // A finest tile BlueMap rendered, anywhere: regions it had nothing in there are guessed now, not on the next join.
         if (key.lod == 1) OverlayBiomes.rendered(this, key)
     }, { map, x, z ->
         seaFloor.invalidateHires(map, x, z)
-        VoxyLiveSync.onLiveHiresTile(map, x, z)
+        LiveSync.onLiveHiresTile(map, x, z)
     }).apply {
         missed = {
             tiles.refreshVisible(System.currentTimeMillis())
-            lastShownLiveMap?.let(VoxyLiveSync::onLiveEventsMissed)
+            lastShownLiveMap?.let(LiveSync::onLiveEventsMissed)
         }
     }
     // Second SSE subscription for the player's own dimension when no worldmap is installed or the
     // worldmap is displaying a different BlueMap map: else nothing would tell of changes around you.
     private val playerLiveTiles = BlueMapLiveTiles(blueMap, workers, { key ->
-        VoxyLiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
+        LiveSync.onLiveTile(key.map, key.lod, key.x, key.z)
     }, { map, x, z ->
-        VoxyLiveSync.onLiveHiresTile(map, x, z)
+        LiveSync.onLiveHiresTile(map, x, z)
     }).apply {
-        missed = { lastPlayerLiveMap?.let(VoxyLiveSync::onLiveEventsMissed) }
+        missed = { lastPlayerLiveMap?.let(LiveSync::onLiveEventsMissed) }
     }
     @Volatile private var lastShownLiveMap: String? = null
     @Volatile private var lastPlayerLiveMap: String? = null
@@ -340,7 +340,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         try {
             // First, so that what they were still writing is on the records before they are saved.
             if (!fillGoesOn) Log.guarded("Could not stop the terrain fill") { TerrainFill.forget() }
-            Log.guarded("Could not stop live sync") { VoxyLiveSync.forget(this) }
+            Log.guarded("Could not stop live sync") { LiveSync.forget(this) }
             if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { records.doubtInLine() }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
