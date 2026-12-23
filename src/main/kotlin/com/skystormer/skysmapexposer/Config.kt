@@ -276,6 +276,22 @@ object Config {
     /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
     var worldMapLiveSync by bool(false)
 
+    /** Whether land is taken from servers that send it (`ServerData`). */
+    var serverData by bool(true)
+
+    /** How many chunks around you to ask the server for, or 0 for as far as it sends. */
+    var serverDataDistance by int(0, 0, MAX_SERVER_DISTANCE)
+
+    /** The servers, by address as [normalise] writes it, whose land you don't want on your maps. */
+    val serverMapsOff: MutableSet<String> = HashSet()
+
+    /** "Use server data on my maps", for the server at [address]. The server itself can say no as well (`ServerData.onMaps`). */
+    fun serverDataOnMaps(address: String?): Boolean = address == null || normalise(address) !in serverMapsOff
+
+    fun setServerDataOnMaps(address: String, on: Boolean) {
+        if (on) serverMapsOff.remove(normalise(address)) else serverMapsOff.add(normalise(address))
+    }
+
     val anyLiveSync: Boolean get() = farLiveSync || worldMapLiveSync
 
     /**
@@ -505,6 +521,7 @@ object Config {
                 farTerrain += FAR_MODS.filter { it !in off || it in synced }
                 if (!json.has("farLiveSync")) farLiveSync = synced.isNotEmpty()
             }
+            read("serverMapsOff") { readNames(it, serverMapsOff) }
             read("setupDeclined") { readNames(it, setupDeclined) }
             // The old "tileRefreshSeconds" and "tileHardRefreshHours" are ignored: they asked and
             // downloaded far too often ([tileCheckMinutes] and [fullDownloadHours] took over).
@@ -613,6 +630,7 @@ object Config {
         if (trustsMe.isNotEmpty()) json.add("trustsMe", playersJson(trustsMe))
         if (toldTrust.isNotEmpty()) json.add("toldTrust", playersJson(toldTrust))
         json.add("farTerrain", JsonArray().also { list -> farTerrain.sorted().forEach(list::add) })
+        json.add("serverMapsOff", JsonArray().also { list -> serverMapsOff.sorted().forEach(list::add) })
         json.add("setupDeclined", JsonArray().also { list -> setupDeclined.sorted().forEach(list::add) })
         val array = JsonArray()
         for (server in servers) {
@@ -644,6 +662,10 @@ object Config {
 
     const val MIN_SHRINK_CHUNKS = 4
     const val MAX_SHRINK_CHUNKS = 256
+
+    /** The furthest a server is asked for land, in chunks. */
+    const val MAX_SERVER_DISTANCE = 512
+    val SERVER_DISTANCES = listOf(32, 64, 128, 256, MAX_SERVER_DISTANCE, 0)
 
     const val MIN_VOXY_SYNC_RADIUS = 250
     const val MAX_VOXY_SYNC_RADIUS = 10_000

@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -1594,7 +1595,7 @@ object TerrainFill {
                         val visits = job.session.visits
                         synchronized(visits) {
                             val (x, z) = chunk.pos.x() to chunk.pos.z()
-                            if (visits.seenSince(job.dimension, x, z, plan.at) || isLoadedNow(job.dimension, x, z)) false
+                            if (visits.seenSince(job.dimension, x, z, plan.at) || isLoadedNow(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z)) false
                             else true.also { target.accept(chunk, form) }
                         }
                     } == true

@@ -31,6 +31,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.level.chunk.LevelChunkSection
@@ -119,8 +121,8 @@ interface FillTarget {
  */
 class BobbyTarget private constructor(
     private val level: ClientLevel,
-    private val manager: FakeChunkManager,
-    private val storage: FakeChunkStorage,
+    internal val manager: FakeChunkManager,
+    internal val storage: FakeChunkStorage,
     private val factory: PalettedContainerFactory,
 ) : FillTarget, LiveCopy {
     override val name = "Bobby"
@@ -367,6 +369,21 @@ class VoxyTarget private constructor(
         return true
     }
 
+    /** Whether Voxy has nothing but air for each of [positions]. Throws when it can't tell. Not for the client thread. */
+    internal fun empty(positions: List<ChunkPos>): List<Boolean> {
+        if (closed) throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
+        // Four chunks share each piece of Voxy's world, so they are looked at together.
+        val masks = HashMap<Pair<Int, Int>, Int>()
+        return positions.map {
+            val mask = masks.getOrPut((it.x() shr 1) to (it.z() shr 1)) { wantsSectionColumn(it.x() shr 1, it.z() shr 1) }
+            mask and (1 shl (((it.z() and 1) shl 1) or (it.x() and 1))) != 0
+        }
+    }
+
+    /** Puts [sections] of the server's chunk ([x], [z]) in Voxy's queue as they are; false if not all were taken. */
+    internal fun giveSent(x: Int, z: Int, sections: List<Section>): Boolean =
+        sections.all { !closed && give(world, it.blocks, x, it.y, z, it.blockLight ?: EMPTY_BLOCK_LIGHT, it.skyLight ?: EMPTY_BLOCK_LIGHT) }
+
     /** Puts one section in Voxy's queue; false if it is not taken. */
     private fun give(world: WorldIdentifier, section: LevelChunkSection, x: Int, y: Int, z: Int, blockLight: DataLayer, skyLight: DataLayer): Boolean =
         VoxelIngestService.rawIngest(world, section, x, y, z, blockLight, skyLight).also { if (it) VoxyInLine.game.gaveSection() }
@@ -468,6 +485,41 @@ class DhTarget private constructor(
         return true
     }
 
+    /**
+     * The blocks DH has of the chunk, in [sectionCount] sections, in the order [DrawnGround.cell] gives. Null when it
+     * can't give every block, as for land it only keeps roughly.
+     */
+    internal fun blocks(pos: ChunkPos, sectionCount: Int): Array<BlockState>? {
+        val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
+        val columns = result.payload?.takeIf { result.success && it.size == 16 } ?: return null
+        val height = sectionCount * 16
+        val blocks = Array(height * 256) { Blocks.AIR.defaultBlockState() }
+        for (x in 0 until 16) for (z in 0 until 16) {
+            val column = columns[x]?.getOrNull(z)?.takeIf { it.isNotEmpty() } ?: return null
+            for (point in column) {
+                if (point == null || point.detailLevel != 0.toByte()) return null
+                if (point.blockStateWrapper.isAir) continue
+                val state = point.blockStateWrapper.wrappedMcObject as? BlockState ?: return null
+                for (y in point.bottomYBlockPos until point.topYBlockPos) {
+                    if (y - level.minY in 0 until height) blocks[DrawnGround.cell(x, y - level.minY, z)] = state
+                }
+            }
+        }
+        return blocks
+    }
+
+    /** DH's hash of a chunk made by [prepare], or null when it does not say. */
+    internal fun hashOfPrepared(prepared: Any): Int? = (prepared as Prepared).hash
+
+    /** Gives DH the server's chunk. Not noted as BlueMap's, so live sync never writes over it. */
+    internal fun giveSent(prepared: Any) {
+        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>((prepared as Prepared).chunk, level))
+        if (!result.success) throw IllegalStateException(result.message)
+    }
+
+    /** [hashNow], or null when this DH does not say. */
+    internal fun hashOrNull(pos: ChunkPos): Int? = orNull { hashNow(pos) }
+
     override fun finished() {
         cache.close()
     }
@@ -497,7 +549,7 @@ class DhTarget private constructor(
         false
     }
 
-    private fun isInLine(pos: ChunkPos): Boolean = SharedApi.isChunkAtChunkPosAlreadyUpdating(wrapper as ILevelWrapper, pos.x(), pos.z())
+    internal fun isInLine(pos: ChunkPos): Boolean = SharedApi.isChunkAtChunkPosAlreadyUpdating(wrapper as ILevelWrapper, pos.x(), pos.z())
 
     /** The hash DH will have for [chunk], made the way it does: with its own height maps, as the hash looks at the blocks on top. */
     private fun hashOf(chunk: LevelChunk): Int {

@@ -58,6 +58,13 @@ object Rules {
     }
 
     /**
+     * What to ask the server with, when several mods have [held] a chunk: the second of the oldest copy, or null to leave
+     * the chunk alone. Mods we can't tell about don't count, and one that has nothing means asking for the chunk whole.
+     */
+    fun askWith(held: List<Held>): Long? =
+        held.filter { it.origin != Origin.UNKNOWN }.minOfOrNull { if (it.origin <= Origin.BLUEMAP) 0L else it.time }
+
+    /**
      * What Voxy or Distant Horizons has at a chunk. Neither writes down where its land came from, so this mod's own
      * records have to say it.
      *
@@ -74,9 +81,10 @@ object Rules {
         val sentAt = kotlin.math.abs(servedTime.toLong())
         val seen = visited != 0 || kept != 0
         return when {
-            blueMaps && !seen && served == 0 && servedTime == 0 -> Held(Origin.BLUEMAP, 0L)
-            servedTime != 0 && !seen -> Held(Origin.SERVER, sentAt)
-            servedTime != 0 && seenAt <= sentAt -> Held(Origin.SERVER_OVER_SEEN, sentAt)
+            // Taking the server's chunk clears that record, so if it is there, BlueMap's land was written later.
+            blueMaps && !seen -> Held(Origin.BLUEMAP, 0L)
+            !blueMaps && servedTime != 0 && !seen -> Held(Origin.SERVER, sentAt)
+            !blueMaps && servedTime != 0 && seenAt <= sentAt -> Held(Origin.SERVER_OVER_SEEN, sentAt)
             seen -> Held(Origin.SEEN, seenAt)
             // Sent before this mod wrote down the exact time, so the minute it arrived has to do.
             served != 0 -> Held(Origin.SERVER, served * 60L - 60L)

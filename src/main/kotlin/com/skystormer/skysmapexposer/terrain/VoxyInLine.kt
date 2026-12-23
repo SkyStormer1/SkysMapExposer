@@ -9,7 +9,7 @@ package com.skystormer.skysmapexposer.terrain
  * more wait than this mod gave after it: sometimes later than it was, never earlier. Any thread.
  */
 class VoxyInLine {
-    class Given(val dimension: String, val chunkX: Int, val chunkZ: Int, val record: Int, val upTo: Long)
+    class Given(val dimension: String, val chunkX: Int, val chunkZ: Int, val record: Int, val upTo: Long, val taken: () -> Unit)
 
     private val waiting = ArrayDeque<Given>()
     private var sections = 0L
@@ -20,20 +20,23 @@ class VoxyInLine {
         sections++
     }
 
-    /** All of a chunk is in the queue now, and [record] is what the sync record has for it. */
+    /** All of a chunk is in the queue now, and [record] is what the sync record has for it. [taken] is called once Voxy has it. */
     @Synchronized
-    fun gave(dimension: String, chunkX: Int, chunkZ: Int, record: Int) {
-        waiting += Given(dimension, chunkX, chunkZ, record, sections)
+    fun gave(dimension: String, chunkX: Int, chunkZ: Int, record: Int, taken: () -> Unit = {}) {
+        waiting += Given(dimension, chunkX, chunkZ, record, sections, taken)
     }
 
     /** While you are in a world, now and then: lets go of the chunks Voxy has taken in. [queued] asks how many sections wait. */
-    @Synchronized
     fun look(queued: () -> Int) {
-        if (waiting.isEmpty()) return
-        // Counted before asking: what is given in between only makes this wait longer.
-        val given = sections
-        val left = queued()
-        while (waiting.isNotEmpty() && given - waiting.first().upTo >= left) waiting.removeFirst()
+        val done = ArrayList<Given>()
+        synchronized(this) {
+            if (waiting.isEmpty()) return
+            // Counted before asking: what is given in between only makes this wait longer.
+            val given = sections
+            val left = queued()
+            while (waiting.isNotEmpty() && given - waiting.first().upTo >= left) done += waiting.removeFirst()
+        }
+        done.forEach { it.taken() }
     }
 
     /** You left, and Voxy lets go of its queue: what may still have been in it, which is not waited for any more. */

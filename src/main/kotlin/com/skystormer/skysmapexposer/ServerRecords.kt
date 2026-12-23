@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.terrain.seenByYou
 import java.nio.file.Path
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,6 +39,13 @@ class ServerRecords(val folder: Path) {
 
     /** When the server last sent each chunk for Voxy itself ([com.skystormer.skysmapexposer.terrain.ServerSideChunks]). */
     val servedGround = VisitLog(folder, io, "voxy-served")
+
+    /**
+     * The second the server's copy of each chunk is from, for Voxy and for Distant Horizons, which don't keep it
+     * themselves. Negative for a chunk of nothing but air. 1 for a chunk that was given but maybe not taken in.
+     */
+    val voxyServed = VisitLog(folder, io, "voxy-served-time")
+    val dhServed = VisitLog(folder, io, "dh-served-time")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
@@ -76,15 +84,26 @@ class ServerRecords(val folder: Path) {
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
     fun saveVoxySync() {
         keptGround.save()
-        servedGround.save()
+        saveBig(servedGround)
+        saveBig(voxyServed)
         voxySyncIndex.save()
     }
 
     /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
     fun saveCopies() {
         dhGround.save()
+        saveBig(dhServed)
         bobbyFlat.save()
         dhFlat.save()
+    }
+
+    /** The server may send a million chunks. Copying a record that big takes too long for the client thread. */
+    private fun saveBig(log: VisitLog) {
+        try {
+            io.execute { log.save(Runnable::run) }
+        } catch (_: RejectedExecutionException) {
+            // You left, and everything was saved just before that.
+        }
     }
 
     fun save() {

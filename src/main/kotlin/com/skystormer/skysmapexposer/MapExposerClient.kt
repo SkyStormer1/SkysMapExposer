@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -110,6 +111,7 @@ object MapExposerClient : ClientModInitializer {
         SharedPlayers.register()
         MapSyncPlayers.register()
         Config.load()
+        ServerData.register()
         KeyMappingHelper.registerKeyMapping(pingKey)
 
         // Under the whole HUD, like anything else out in the world: the minimap (Xaero's draws
@@ -129,6 +131,7 @@ object MapExposerClient : ClientModInitializer {
                 if (left) leaveWorld()
                 inWorld = true
                 Session.start(addressOf(client))
+                ServerData.joined()
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 CaveNotice.forget()
@@ -157,11 +160,13 @@ object MapExposerClient : ClientModInitializer {
             // later Bobby sends its own: one put back from its store is not you being there.
             if (isBobbyChunk(chunk)) return@register
             records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
+            ServerData.loadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
         ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
             val records = ServerRecords.current ?: return@register
             if (isBobbyChunk(chunk)) return@register
             records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false)
+            ServerData.unloadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
@@ -192,6 +197,7 @@ object MapExposerClient : ClientModInitializer {
         left = false
         inWorld = false
         SetupPrompt.left()
+        leaving("the server's land") { ServerData.left() }
         leaving("the BlueMap session") { Session.end() }
         leaving("the marker filter") { MarkerFilter.forget() }
         leaving("live sync") { VoxyLiveSync.forget() }
@@ -251,6 +257,7 @@ object MapExposerClient : ClientModInitializer {
         MemoryGuard.tickGame()
         TerrainFill.tick(client)
         VoxyLiveSync.tick(Session.current)
+        ServerData.tick(client)
         // Not once the world is gone: Voxy's queue is then empty because it was thrown away.
         if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
         ProgressBossBar.tick(client)

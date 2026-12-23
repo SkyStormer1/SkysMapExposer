@@ -17,7 +17,13 @@ object MapMods {
     val journeyMap: Boolean by lazy { loaded("journeymap") }
 
     /** Voxy Server Side, or LOD Server Support, the same mod under its first name: chunks for Voxy sent by the server. */
-    val voxyServerSide: Boolean by lazy { loaded("lss", "vss", "voxy-server-side") && loaded("voxy") }
+    val voxyServerSide: Boolean by lazy { landMod && loaded("voxy") }
+
+    /** The same mod, with or without Voxy. It asks the server for land itself, so this mod leaves its messages to it. */
+    val landMod: Boolean by lazy { loaded("lss", "vss", "voxy-server-side") }
+
+    /** Bobby Server Side, which does for Bobby what this mod does now, and uses the same messages. */
+    val bobbyServerSide: Boolean by lazy { loaded("bobbyserverside") }
 
     /** Whether any map this mod draws on is installed; without one it only says which to get. */
     val any: Boolean get() = xaeroWorldMap || journeyMap

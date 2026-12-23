@@ -178,6 +178,7 @@ internal fun VoxyTarget.deliver(
         if (fillsEmpty) {
             session.keptGround.forget(dimension, cx, cz)
             session.servedGround.forget(dimension, cx, cz)
+            session.records.voxyServed.forget(dimension, cx, cz)
         }
         val given = index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) {
             accept(chunk, oldMaxSectionY, emptySection, replaceExisting = !fillsEmpty)

@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.SettingsCheck
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
@@ -688,6 +689,21 @@ object SettingsScreen {
             )
             list += StatusEntry({ TerrainFill.status() ?: fillSaid })
             tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.far_terrain"), list).setExpanded(true).build())
+
+            val serverList = ArrayList<AbstractConfigListEntry<*>>()
+            serverList += toggle("skysmapexposer.settings.server_data", "skysmapexposer.settings.server_data_tip", "serverData")
+            serverList += choice("skysmapexposer.settings.server_data_distance", "skysmapexposer.settings.server_data_distance_tip", "serverDataDistance", Config.SERVER_DISTANCES) {
+                if (it == 0) Ui.text("skysmapexposer.settings.server_data_furthest") else Ui.plural("skysmapexposer.settings.chunks", it)
+            }
+            connectedAddress?.takeIf { it != MapExposerClient.SINGLE_PLAYER }?.let { address ->
+                serverList += entries.startBooleanToggle(Component.translatable("skysmapexposer.settings.server_data_on_maps"), Config.serverDataOnMaps(address))
+                    .setDefaultValue(true)
+                    .setTooltip(*tip("skysmapexposer.settings.server_data_on_maps_tip"))
+                    .setSaveConsumer { Config.setServerDataOnMaps(address, it) }
+                    .build()
+            }
+            serverList += StatusEntry({ ServerData.status() })
+            tab.addEntry(entries.startSubCategory(Component.translatable("skysmapexposer.settings.server_data_group"), serverList).setExpanded(true).build())
 
             val liveList = ArrayList<AbstractConfigListEntry<*>>()
             val farSyncEntry = toggle("skysmapexposer.settings.far_live_sync", "skysmapexposer.settings.far_live_sync_tip", "farLiveSync")

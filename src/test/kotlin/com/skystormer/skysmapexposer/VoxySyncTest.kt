@@ -69,6 +69,16 @@ class VoxySyncTest {
         give(6, 5)
         line.look { 0 }
         assertEquals(0, line.leave().size)
+        // Told once Voxy has it, and never for what was thrown away.
+        val taken = ArrayList<Int>()
+        for (x in 7..8) {
+            line.gaveSection()
+            line.gave("d", x, 0, 0) { taken += x }
+        }
+        line.look { 1 }
+        line.leave()
+        line.look { 0 }
+        assertEquals(listOf(7), taken)
     }
 
     @Test

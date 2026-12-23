@@ -148,6 +148,8 @@ class ServerDataTest {
         assertEquals(Held.NOTHING, held(empty = true, visited = 9, served = 9, time = 600), "the files of that mod were deleted")
         assertEquals(Held(Origin.SERVER, 600), held(empty = true, time = -600), "the server really sent an empty chunk")
         assertEquals(Origin.BLUEMAP, held(blueMaps = true).origin)
+        assertEquals(Origin.BLUEMAP, held(blueMaps = true, served = 9, time = 600).origin, "BlueMap's land was written after the server's")
+        assertEquals(Held(Origin.SEEN, 540), held(blueMaps = true, visited = 10, served = 9, time = 600), "and your own ground is under it")
         assertEquals(Origin.SEEN, held(blueMaps = true, kept = 5).origin, "your own ground is under what came from BlueMap")
         assertEquals(Held(Origin.SEEN, 540), held(visited = 10), "a minute early")
         assertEquals(Held(Origin.SERVER, 600), held(served = 10, time = 600))
@@ -155,6 +157,18 @@ class ServerDataTest {
         assertEquals(Held(Origin.SERVER_OVER_SEEN, 600), held(visited = 10, served = 10, time = 600))
         assertEquals(Held(Origin.SEEN, 1140), held(visited = 20, served = 10, time = 600), "you were there after that")
         assertEquals(Held(Origin.SERVER, 1), held(served = 10, time = 1), "given, but maybe not taken in: asked for again")
+    }
+
+    @Test
+    fun `with several mods the oldest copy counts, and land nobody can tell about is left alone`() {
+        val seen = Held(Origin.SEEN, 50)
+        val server = Held(Origin.SERVER, 90)
+        assertEquals(50L, Rules.askWith(listOf(seen, server)))
+        assertEquals(0L, Rules.askWith(listOf(seen, Held.NOTHING)), "one of them has nothing yet")
+        assertEquals(0L, Rules.askWith(listOf(server, Held(Origin.BLUEMAP, 0))))
+        assertEquals(90L, Rules.askWith(listOf(Held.UNKNOWN, server)))
+        assertEquals(null, Rules.askWith(listOf(Held.UNKNOWN, Held.UNKNOWN)))
+        assertEquals(null, Rules.askWith(emptyList()))
     }
 
     @Test
@@ -212,6 +226,106 @@ class ServerDataTest {
         tag.put("block_entities", list)
         val kept = SavedChunk.blockEntitiesStillThere(tag, old, now, MIN)
         assertEquals(listOf("chest0"), kept.map { (it as CompoundTag).getStringOr("id", "") })
+    }
+
+    // --- Saving to several mods ---
+
+    private class Mod(override val name: String, val has: () -> Held, val takes: () -> Boolean = { true }) : LandTarget {
+        override val full = false
+        val got = ArrayList<Boolean>()
+        override fun held(positions: List<ChunkPos>) = positions.map { has() }
+        override fun write(chunk: SentChunk, merge: Boolean, mayWrite: () -> Boolean): Boolean {
+            if (!mayWrite()) return true
+            if (!takes()) return false
+            got += merge
+            return true
+        }
+        override fun close() {}
+    }
+
+    private val sentChunk get() = SentChunk(ChunkPos(1, 2), 100) { world { _, _ -> Blocks.STONE.defaultBlockState() } }
+
+    private fun saveTo(vararg mods: Mod, real: Boolean = false, went: ArrayList<Pair<String, Throwable>> = ArrayList()): Saved =
+        saveTo(mods.toList(), sentChunk, {}, { !real }) { mod, e -> went += mod.name to e }
+
+    @Test
+    fun `a chunk goes to each mod by what that one has, and counts once all took it`() {
+        val empty = Mod("a", { Held.NOTHING })
+        val seen = Mod("b", { Held(Origin.SEEN, 50) })
+        val newer = Mod("c", { Held(Origin.SEEN, 200) })
+        val unknown = Mod("d", { Held.UNKNOWN })
+        assertEquals(100L, (saveTo(empty, seen, newer, unknown) as Saved.At).time)
+        assertEquals(listOf(listOf(false), listOf(true), emptyList(), emptyList()), listOf(empty, seen, newer, unknown).map { it.got })
+        assertEquals(0L, (saveTo(unknown) as Saved.At).time)
+    }
+
+    @Test
+    fun `one mod that is busy, fails or breaks does not stop the others, and the chunk is asked for again`() {
+        val bad = listOf<Pair<Mod, Saved>>(
+            Mod("full", { Held.NOTHING }, { false }) to Saved.LATER,
+            Mod("busy", { throw TryLater() }) to Saved.LATER,
+            Mod("closed", { error("no world") }) to Saved.LATER,
+            Mod("gone", { throw NoSuchMethodError("x") }) to Saved.LATER,
+            Mod("fails", { Held.NOTHING }, { throw java.io.IOException("x") }) to Saved.FAILED,
+            Mod("refuses", { Held.NOTHING }, { error("x") }) to Saved.FAILED,
+        )
+        for ((mod, end) in bad) {
+            val good = Mod("good", { Held.NOTHING })
+            val went = ArrayList<Pair<String, Throwable>>()
+            assertEquals(end, saveTo(mod, good, went = went), mod.name)
+            assertEquals(1, good.got.size, mod.name)
+            if (mod.name == "closed") assertTrue(went.single().second is IllegalStateException)
+            if (mod.name == "refuses") assertFalse(went.single().second is IllegalStateException, "a refused chunk does not mean the mod is gone")
+        }
+    }
+
+    @Test
+    fun `nothing is written where the game has the real chunk now`() {
+        val mod = Mod("a", { Held.NOTHING })
+        saveTo(mod, real = true)
+        assertEquals(0, mod.got.size)
+    }
+
+    @Test
+    fun `a chunk no mod wants is not even unpacked`() {
+        val chunk = SentChunk(ChunkPos(0, 0), 100) { error("unpacked") }
+        assertTrue(saveTo(listOf(Mod("a", { Held.UNKNOWN })), chunk, {}, { true }) { _, e -> throw e } is Saved.At)
+        assertEquals(Saved.FAILED, saveTo(listOf(Mod("a", { Held.NOTHING })), chunk, {}, { true }) { _, _ -> }, "and one that can't be read is given up after three tries")
+    }
+
+    // --- Limits ---
+
+    @Test
+    fun `the disk is warned about once, and land stops until there is room again`() {
+        val gb = 1L shl 30
+        val disk = DiskSpace()
+        assertFalse(disk.check(null), "not known is not full")
+        assertFalse(disk.check(6 * gb))
+        assertTrue(disk.check(4 * gb))
+        assertFalse(disk.full)
+        assertFalse(disk.check(3 * gb), "said once")
+        disk.check(gb - 1)
+        assertTrue(disk.full)
+        disk.check(null)
+        assertTrue(disk.full, "nothing new is known")
+        disk.check(gb + 1)
+        assertTrue(disk.full, "not on and off all the time")
+        disk.check(2 * gb)
+        assertFalse(disk.full)
+    }
+
+    @Test
+    fun `never asked for further than the server sends`() {
+        assertEquals(256, ServerData.askedDistance(0, 256))
+        assertEquals(512, ServerData.askedDistance(0, 4096))
+        assertEquals(64, ServerData.askedDistance(128, 64))
+        assertEquals(32, ServerData.askedDistance(32, 256))
+        assertEquals(0, ServerData.askedDistance(32, 0))
+    }
+
+    @Test
+    fun `we say what we can do in one number`() {
+        assertEquals(1 or 8, Protocol.CAPABILITIES)
     }
 
     // --- What to ask for ---

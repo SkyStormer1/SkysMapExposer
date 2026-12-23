@@ -41,6 +41,12 @@ class VisitLog(
         recentMillis.getOrPut(dimension) { Long2LongOpenHashMap().also { it.defaultReturnValue(0L) } }.put(key, nowMs)
     }
 
+    /** Only notes [value] for the chunk, for a record whose numbers are not the minute something happened just now. */
+    @Synchronized
+    fun note(dimension: String, chunkX: Int, chunkZ: Int, value: Int) {
+        if (visitsIn(dimension).put(chunkKey(chunkX, chunkZ), value) != value) changed.add(dimension)
+    }
+
     /** Exact millisecond timestamp if seen this session, else `lastSeen * 60_000L`, else `0L`. */
     @Synchronized
     fun lastSeenMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {

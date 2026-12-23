@@ -63,6 +63,9 @@ class ConfigFileTest {
           "trusted": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "pingTo": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "farTerrain": ["Bobby", "Voxy"],
+          "serverData": false,
+          "serverDataDistance": 128,
+          "serverMapsOff": ["play.example.com"],
           "setupDeclined": ["play.example.com"],
           "barScale": 1.5,
           "barExtra": 40,
@@ -158,6 +161,16 @@ class ConfigFileTest {
         carriedOver(file, """{"fillOff":"nonsense"}""")
         assertEquals(all, Config.farTerrain.toSet())
         assertEquals(true, Config.takeLoadProblem() != null)
+    }
+
+    @Test
+    fun `your maps can be kept free of the land of one server, by any way to write its address`() {
+        Config.setServerDataOnMaps("Play.Example.com:25565", false)
+        assertEquals(false, Config.serverDataOnMaps("play.example.com"))
+        assertEquals(true, Config.serverDataOnMaps("other.example.com"))
+        assertEquals(true, Config.serverDataOnMaps(null))
+        Config.setServerDataOnMaps("play.example.com.", true)
+        assertEquals(true, Config.serverDataOnMaps("Play.Example.com:25565"))
     }
 
     @Test

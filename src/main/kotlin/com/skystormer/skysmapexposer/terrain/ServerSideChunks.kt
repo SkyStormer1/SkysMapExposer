@@ -10,7 +10,6 @@ import me.cortex.voxy.commonImpl.WorldIdentifier
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.Blocks
-import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 
@@ -28,7 +27,17 @@ object ServerSideChunks {
     /** What Voxy gets instead of [column]. Called on that mod's own thread; what it throws, that mod logs and asks for again. */
     @JvmStatic
     fun beforeVoxy(level: ClientLevel, dimension: String, chunkX: Int, chunkZ: Int, column: VoxelColumnData): VoxelColumnData {
-        val engine = WorldIdentifier.of(level)?.getOrCreateEngine() ?: return column
+        val sent = column.sections().map { Section(it.sectionY(), it.section(), it.blockLight(), it.skyLight()) }
+        val sections = forVoxy(level, dimension, chunkX, chunkZ, sent) ?: return column
+        return VoxelColumnData(sections.map { SectionData(it.y, it.blocks, it.blockLight, it.skyLight) }.toTypedArray(), column.columnTimestamp())
+    }
+
+    /**
+     * What to give Voxy for a chunk the server sent, and notes that it is the server's from now on. Null if Voxy has no
+     * world open. Not for the client thread, as it reads what Voxy has there.
+     */
+    internal fun forVoxy(level: ClientLevel, dimension: String, chunkX: Int, chunkZ: Int, sent: List<Section>): List<Section>? {
+        val engine = WorldIdentifier.of(level)?.getOrCreateEngine() ?: return null
         val records = ServerRecords.current
         val synced = records?.voxySyncIndex?.get(dimension, chunkX, chunkZ) ?: 0
         val explored = records == null || records.mayHoldSeen(dimension, chunkX, chunkZ, synced)
@@ -44,31 +53,26 @@ object ServerSideChunks {
         val minute = (System.currentTimeMillis() / 60_000L).toInt()
         // Remembered apart: after this the record says "from the server".
         if (explored && !empty) records?.keptGround?.record(dimension, chunkX, chunkZ, minute)
-        val sections = if (empty) column.sections() else {
+        val sections = if (empty) sent else {
             // Sections of nothing but air are not sent; what Voxy has there would stay.
-            val all = withAir(column.sections(), Math.floorDiv(level.minY, 16), level.height / 16) {
+            val all = withAir(sent, Math.floorDiv(level.minY, 16), level.height / 16) {
                 LevelChunkSection(PalettedContainerFactory.create(level.registryAccess()))
             }
             if (!explored) all
-            else keepExplored(all, Math.floorDiv(level.minY, 16), level.height / 16) { cell ->
+            else KeepSeen.merge(all, Math.floorDiv(level.minY, 16), level.height / 16) { cell ->
                 ground[cell].let { if (Mapper.isAir(it)) air else mapper.getBlockStateFromBlockId(Mapper.getBlockId(it)) }
             }
         }
         // From now on it is the server's ground, not BlueMap's, as new as a visit.
         records?.servedGround?.record(dimension, chunkX, chunkZ, minute)
         records?.voxySyncIndex?.remove(dimension, chunkX, chunkZ)
-        return VoxelColumnData(sections, column.columnTimestamp())
+        return sections
     }
 
     /** [sections] with one of air, from [empty], for each of the world's that is not there. */
-    internal fun withAir(sections: Array<SectionData>, minSectionY: Int, count: Int, empty: () -> LevelChunkSection): Array<SectionData> {
-        val there = sections.mapTo(HashSet()) { it.sectionY() }
+    internal fun withAir(sections: List<Section>, minSectionY: Int, count: Int, empty: () -> LevelChunkSection): List<Section> {
+        val there = sections.mapTo(HashSet()) { it.y }
         val missing = (minSectionY until minSectionY + count).filter { it !in there }
-        return sections + missing.map { SectionData(it, empty(), null, null) }
+        return sections + missing.map { Section(it, empty(), null, null) }
     }
-
-    /** [KeepSeen.merge], for chunks in the form that mod hands them over in. */
-    internal fun keepExplored(sections: Array<SectionData>, minSectionY: Int, count: Int, own: (cell: Int) -> BlockState): Array<SectionData> =
-        KeepSeen.merge(sections.map { Section(it.sectionY(), it.section(), it.blockLight(), it.skyLight()) }, minSectionY, count, own)
-            .map { SectionData(it.y, it.blocks, it.blockLight, it.skyLight) }.toTypedArray()
 }
