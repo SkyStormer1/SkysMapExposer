@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.MarkerFilter.Kind
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
-import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
 import xaero.common.minimap.waypoints.Waypoint
 import xaero.hud.minimap.BuiltInHudModules
 import xaero.hud.minimap.waypoint.WaypointPurpose
@@ -15,15 +14,15 @@ import java.util.IdentityHashMap
  * Xaero's maps where the filter does not let them in. Only that they are drawn changes; the
  * waypoints, their beams in the world and Xaero's own lists stay as they are.
  *
- * Only touched with Xaero's Minimap installed ([Waypoints.available]).
+ * Only touched with Xaero's Minimap installed ([XaeroWaypoints.available]).
  */
-object WaypointFilter {
+object XaeroWaypointFilter {
 
     /** Every waypoint of [dimension], all sets, but those other mods put there. */
     fun of(dimension: String): List<MarkerFilter.Item> {
-        val world = Waypoints.worldFor(levelKey(dimension)) ?: return emptyList()
+        val world = XaeroWaypoints.worldFor(levelKey(dimension)) ?: return emptyList()
         return world.iterableWaypointSets.flatMap { set ->
-            set.waypoints.filter { !it.isThirdParty }.map { itemOf(it, WaypointShare.setName(set.name), dimension) }
+            set.waypoints.filter { !it.isThirdParty }.map { itemOf(it, XaeroWaypoints.setName(set.name), dimension) }
         }
     }
 
@@ -63,9 +62,9 @@ object WaypointFilter {
             // with Xaero's "only display current map waypoints" off.
             val current = BuiltInHudModules.MINIMAP.currentSession?.worldManager?.currentWorld?.dimId?.identifier()?.toString()
             for (dimension in listOfNotNull(MarkerElements.worldMapDimension(), current).distinct()) {
-                val world = Waypoints.worldFor(levelKey(dimension)) ?: continue
+                val world = XaeroWaypoints.worldFor(levelKey(dimension)) ?: continue
                 for (set in world.iterableWaypointSets) for (one in set.waypoints) {
-                    read[one] = itemOf(one, WaypointShare.setName(set.name), dimension)
+                    read[one] = itemOf(one, XaeroWaypoints.setName(set.name), dimension)
                 }
             }
             items = read

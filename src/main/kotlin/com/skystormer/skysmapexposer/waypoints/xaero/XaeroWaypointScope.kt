@@ -22,7 +22,7 @@ import xaero.map.config.util.WorldMapClientConfigUtils
  * if it is already on; and [Config.matchWaypointsToDimension] switches this off for anyone who
  * wants Xaero's original behaviour back.
  */
-object WaypointScope {
+object XaeroWaypointScope {
 
     /** Once per game launch. Turning it off in Xaero mid-session is not fought. */
     private var applied = false

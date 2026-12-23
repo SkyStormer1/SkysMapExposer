@@ -24,7 +24,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadLocalRandom
 
 /**
- * Sharing waypoints you pick ([WaypointShare]) with another player of this mod through private
+ * Sharing waypoints you pick ([XaeroWaypoints]) with another player of this mod through private
  * messages (`/msg`), so it works on any server without anything installed there, and nobody else
  * sees it. Terrain is far too big for chat; it goes by file ([TerrainFiles]).
  *

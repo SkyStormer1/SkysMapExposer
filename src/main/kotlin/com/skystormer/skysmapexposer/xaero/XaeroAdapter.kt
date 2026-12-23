@@ -13,10 +13,9 @@ import com.skystormer.skysmapexposer.overlay.xaero.Overlay
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
 import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements
 import com.skystormer.skysmapexposer.sharing.xaero.TerrainFiles
-import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
-import com.skystormer.skysmapexposer.waypoints.xaero.WaypointFilter
-import com.skystormer.skysmapexposer.waypoints.xaero.WaypointScope
-import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
+import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypoints
+import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypointFilter
+import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypointScope
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.OptionalHook
 import com.skystormer.skysmapexposer.backups.Backups
@@ -236,7 +235,7 @@ object XaeroAdapter : MapAdapter {
     private const val GUI_MAP = "xaero.map.gui.GuiMap"
 
     // Xaero's config is up by now; this is a one-off nudge to one of its own options.
-    override fun join() = WaypointScope.matchToMapDimension()
+    override fun join() = XaeroWaypointScope.matchToMapDimension()
 
     override fun leave() {
         BlueMapDownload.forget()
@@ -325,18 +324,18 @@ object XaeroAdapter : MapAdapter {
     override fun summary(): String = Overlay.lastSummary
 
     override fun myWaypoints(dimension: String?): Pair<String, List<ShareableWaypoint>>? =
-        if (!Waypoints.available()) null else WaypointShare.mine(dimension)
+        if (!XaeroWaypoints.available()) null else XaeroWaypoints.mine(dimension)
 
-    override fun waypointsIn(dimension: String): List<MarkerFilter.Item> = if (Waypoints.available()) WaypointFilter.of(dimension) else emptyList()
+    override fun waypointsIn(dimension: String): List<MarkerFilter.Item> = if (XaeroWaypoints.available()) XaeroWaypointFilter.of(dimension) else emptyList()
 
     override fun addWaypoints(dimension: String, from: String, waypoints: List<ShareFormat.SharedWaypoint>): MapAdapter.WaypointsAdded =
-        WaypointShare.add(dimension, from, waypoints)
+        XaeroWaypoints.add(dimension, from, waypoints)
 
-    override fun waypointsUnavailable(): String? = if (Waypoints.available()) null else Ui.text("skysmapexposer.xaero.waypoints_need_minimap")
+    override fun waypointsUnavailable(): String? = if (XaeroWaypoints.available()) null else Ui.text("skysmapexposer.xaero.waypoints_need_minimap")
 
-    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String = Waypoints.save(pin, dimension)
+    override fun saveWaypoint(pin: Markers.Pin, dimension: String): String = XaeroWaypoints.save(pin, dimension)
 
-    override fun setCounterpart(x: Int, z: Int, dimension: String): String = Waypoints.setCounterpart(x, z, dimension)
+    override fun setCounterpart(x: Int, z: Int, dimension: String): String = XaeroWaypoints.setCounterpart(x, z, dimension)
 
     override val takesShapes: Boolean get() = true
 
@@ -345,7 +344,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = TerrainFiles.save(area, confirmed, dimension)
 
-    override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = Waypoints.temporaryAt(dimension, name, x, y, z)
+    override fun setTemporary(dimension: String, name: String, x: Int, y: Int?, z: Int): String = XaeroWaypoints.temporaryAt(dimension, name, x, y, z)
 
     override val canDownload: Boolean get() = true
 

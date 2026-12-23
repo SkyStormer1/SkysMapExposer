@@ -2,8 +2,7 @@ package com.skystormer.skysmapexposer.xaero
 
 import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
 import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
-import com.skystormer.skysmapexposer.sharing.xaero.WaypointShare
-import com.skystormer.skysmapexposer.waypoints.xaero.Waypoints
+import com.skystormer.skysmapexposer.waypoints.xaero.XaeroWaypoints
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
@@ -121,8 +120,8 @@ object MapMenus {
     fun replaceWaypointShare(options: ArrayList<RightClickOption>, waypoint: xaero.map.mods.gui.Waypoint, target: IRightClickableElement) {
         guard {
             val at = options.indexOfFirst { (it as? RightClickOptionAccess)?.`skysmapexposer$name`() == "gui.xaero_right_click_waypoint_share" }
-            if (at < 0 || !Waypoints.available()) return@guard
-            val (dimension, shared) = WaypointShare.shareable(waypoint.original) ?: return@guard
+            if (at < 0 || !XaeroWaypoints.available()) return@guard
+            val (dimension, shared) = XaeroWaypoints.shareable(waypoint.original) ?: return@guard
             options[at] = option(Ui.text("skysmapexposer.menu.share"), at, target) { parent ->
                 Ui.open(ShareScreen.forWaypoint(parent, dimension, shared))
             }
