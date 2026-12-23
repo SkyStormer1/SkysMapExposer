@@ -4,12 +4,12 @@ import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
-import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups.Origin
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.serverdata.BobbyPutBack
+import com.skystormer.skysmapexposer.terrain.BobbyTarget
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.client.Minecraft
@@ -25,23 +25,27 @@ import java.io.EOFException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.time.LocalDate
 import java.util.zip.CRC32
 
 /**
  * The chunks you visited, as Bobby had them before the server's land first changed them. One folder for each dimension and
- * day among the other copies, with one file ([FILE]) that chunks are added to: x, z, the length, a checksum, and the chunk
+ * time you play ([LiveCopies.batchForBobby]) among the other copies, with one file ([FILE]) that chunks are added to: x, z, the length, a checksum, and the chunk
  * as Bobby saved it, compressed. A chunk cut short by a crash is left out when it is read.
+ *
+ * A server can have several worlds with the same dimensions. [store] is Bobby's own folder for the one you are in, so chunks
+ * never go back into another. Null if that can't be told.
  *
  * Voxy and Distant Horizons have no copies: they keep land in a form of their own that nothing can be put back into.
  */
-class BobbyCopies(private val root: Path, private val dimension: String, private val server: String, private val take: (Long) -> Boolean) {
+class BobbyCopies(
+    private val dimension: String, private val server: String, private val store: Path?, private val take: (Long) -> Boolean, private val batch: () -> Path,
+) {
 
     /**
      * Keeps chunk ([x], [z]) as it is in [saved]. False if there is no room for it under the limit: then it must stay as
      * it is in Bobby. Throws if it can't be written. Not on the client thread.
      */
-    fun keep(x: Int, z: Int, saved: CompoundTag, day: LocalDate = LocalDate.now()): Boolean {
+    fun keep(x: Int, z: Int, saved: CompoundTag): Boolean {
         val chunk = ByteArrayOutputStream().also { NbtIo.writeCompressed(saved, it) }.toByteArray()
         if (!take(chunk.size + HEAD.toLong())) return false
         val entry = ByteArrayOutputStream()
@@ -53,10 +57,10 @@ class BobbyCopies(private val root: Path, private val dimension: String, private
             out.write(chunk)
         }
         synchronized(LOCK) {
-            val batch = root.resolve("${day}_00-00-00-bobby-${SafeFiles.name(dimension)}")
+            val batch = batch()
             if (Files.notExists(batch.resolve(Backups.INFO))) {
                 Files.createDirectories(batch)
-                Origin(dimension, MapLayers.SURFACE, batch, server).write(batch)
+                Origin(dimension, MapLayers.SURFACE, store ?: batch, server).write(batch)
             }
             Files.write(batch.resolve(FILE), entry.toByteArray(), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
         }
@@ -103,6 +107,12 @@ class BobbyCopies(private val root: Path, private val dimension: String, private
         /** A chunk of [read] as Bobby saves it. */
         fun tagOf(bytes: ByteArray): CompoundTag = NbtIo.readCompressed(ByteArrayInputStream(bytes), NbtAccounter.defaultQuota())
 
+        /** Whether the chunks of [origin], in [batch], are of the world Bobby keeps in [store]. Null if that can't be told. */
+        internal fun isOfWorld(origin: Origin, batch: Path, store: Path?): Boolean? {
+            fun plain(path: Path) = path.toAbsolutePath().normalize()
+            return if (store == null || plain(origin.folder) == plain(batch)) null else plain(origin.folder) == plain(store)
+        }
+
         /** `/mapexposer restore` of [batch]: says what it would do, with a button; [confirmed], does it. */
         fun command(context: CommandContext<FabricClientCommandSource>, batch: Path, confirmed: Boolean) {
             fun no(why: String) = context.source.sendError(Component.literal(why))
@@ -112,13 +122,15 @@ class BobbyCopies(private val root: Path, private val dimension: String, private
             val level = Minecraft.getInstance().level ?: return
             val name = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
             if (MapExposerClient.dimensionOf(level) != origin.dimensionId) return no(Ui.text("skysmapexposer.backup.bobby_go_there", name))
+            val ofWorld = isOfWorld(origin, batch, BobbyTarget.folderNow(level))
+            if (ofWorld == false) return no(Ui.text("skysmapexposer.backup.bobby_other_world"))
             BackupLimit.hold(batch)
             background("SkysMapExposer Bobby copies") {
                 try {
                     val chunks = read(batch)
                     if (!confirmed) {
                         Ui.tell(
-                            Component.literal(Ui.plural("skysmapexposer.backup.bobby_ask", chunks.size, name))
+                            Component.literal(Ui.plural("skysmapexposer.backup.bobby_ask", chunks.size, name) + if (ofWorld == null) Ui.text("skysmapexposer.backup.bobby_world_unknown") else "")
                                 .append(ChatButton.of(Ui.text("skysmapexposer.backup.restore_button"), "/mapexposer restore \"${batch.fileName}\" confirm", Ui.text("skysmapexposer.backup.puts_back_now", batch.fileName))),
                         )
                     } else {

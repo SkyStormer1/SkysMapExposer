@@ -1263,6 +1263,8 @@
   "skysmapexposer.backup.limit_ask.other": "There is a limit on the size of backups now: %2$s. To stay under it, %1$s old copies of your map would be deleted, which frees %3$s. Nothing old is deleted until you choose.  ",
   "skysmapexposer.backup.bobby_missing": "That copy is of chunks in Bobby. Install Bobby to put it back.",
   "skysmapexposer.backup.bobby_go_there": "That copy is of chunks in Bobby. Go to the %s to put it back.",
+  "skysmapexposer.backup.bobby_other_world": "That copy is of another world of this server. Go there to put it back.",
+  "skysmapexposer.backup.bobby_world_unknown": "§eThis copy does not say which world of the server it is of. Only go on if it is this one.§r  ",
   "skysmapexposer.backup.bobby_ask.one": "Put %s chunk of the %s back into Bobby, as you last saw it? One you visited since stays. If land from the server is on, it updates that chunk again.  ",
   "skysmapexposer.backup.bobby_ask.other": "Put %s chunks of the %s back into Bobby, as you last saw them? Those you visited since stay. If land from the server is on, it updates them again.  ",
   "skysmapexposer.backup.bobby_done.one": "Put %s chunk back into Bobby. It shows once you rejoin.",

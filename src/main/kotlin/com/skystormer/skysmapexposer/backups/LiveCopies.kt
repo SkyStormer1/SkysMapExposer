@@ -133,14 +133,24 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
     private fun batchFor(origin: Origin, region: String): Path {
         val folder = plain(origin.folder)
         batches[folder]?.takeIf { !Backups.hasFirstCopy(it, region) }?.let { return it }
-        val name = "${Backups.stamp(root)}$NAME${SafeFiles.name(Backups.label(origin.dimensionId, origin.layer))}"
+        return newBatch(NAME + SafeFiles.name(Backups.label(origin.dimensionId, origin.layer))).also { batches[folder] = it }
+    }
+
+    /** The batch chunks of [dimension] from Bobby go into this time you play ([BobbyCopies]). [store] is Bobby's folder of the world you are in. */
+    @Synchronized
+    fun batchForBobby(dimension: String, store: Path?): Path =
+        bobbys.getOrPut(dimension to store) { newBatch("$BOBBY${SafeFiles.name(dimension)}") }
+
+    private val bobbys = HashMap<Pair<String, Path?>, Path>()
+
+    private fun newBatch(rest: String): Path {
+        val name = "${Backups.stamp(root)}$rest"
         var into = root.resolve(name)
         var n = 2
         while (Files.exists(into)) into = root.resolve("$name-${n++}")
         // Kept from the limit while you play ([close]): these copies are what lets the land under them be changed.
         BackupLimit.hold(into)
         holds.add(into)
-        batches[folder] = into
         return into
     }
 
@@ -202,6 +212,7 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
         /** Beside a region's copy: what it [Covers]. */
         const val NOTE = ".land"
         private const val NAME = "-live-sync-"
+        private const val BOBBY = "-bobby-"
 
         private var of: Any? = null
         private var current: LiveCopies? = null

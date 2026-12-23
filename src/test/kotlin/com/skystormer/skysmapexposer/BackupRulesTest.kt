@@ -25,7 +25,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.time.LocalDate
 import java.util.BitSet
 
 /** What is copied before something changes your map, how long it is kept, and what an undo does without a copy. */
@@ -543,22 +542,30 @@ class BackupRulesTest {
 
     @Test
     fun `chunks from Bobby are kept, the last one counts, and one cut short is left out`() {
-        val day = LocalDate.of(2026, 1, 2)
         var room = true
-        val bobby = BobbyCopies(root, world, "here") { room }
+        val live = live()
+        val store = folder.resolve("bobby/12345/overworld")
+        val bobby = BobbyCopies(world, "here", store, { room }) { live.batchForBobby(world, store) }
         fun chunk(n: Int) = CompoundTag().apply { putInt("n", n) }
-        assertTrue(bobby.keep(1, -2, chunk(1), day))
-        assertTrue(bobby.keep(3, 4, chunk(2), day))
-        assertTrue(bobby.keep(1, -2, chunk(3), day))
+        assertTrue(bobby.keep(1, -2, chunk(1)))
+        assertTrue(bobby.keep(3, 4, chunk(2)))
+        assertTrue(bobby.keep(1, -2, chunk(3)))
         val batch = root.resolve(Backups.names(root).single())
         assertTrue(BobbyCopies.isOne(batch))
+        assertTrue(batch.fileName.toString() >= java.time.LocalDateTime.now().minusMinutes(1).format(Backups.STAMP), "named by the real time, so it is not the first to go")
+        assertEquals(emptyList<String>(), BackupLimit.tidy(root, 1).deleted, "in use as long as you play")
+        val origin = Backups.Origin.read(batch)!!
+        assertEquals(true, BobbyCopies.isOfWorld(origin, batch, store))
+        assertEquals(false, BobbyCopies.isOfWorld(origin, batch, folder.resolve("bobby/999/overworld")))
+        assertNull(BobbyCopies.isOfWorld(origin, batch, null))
+        assertNotEquals(batch, live.batchForBobby(world, folder.resolve("bobby/999/overworld")), "another world has a batch of its own")
         assertEquals(1, BackupLimit.batches(root).count { !it.old }, "counted in the limit")
         Files.write(batch.resolve(BobbyCopies.FILE), byteArrayOf(0, 0, 0, 7, 0, 0, 0, 7, 0, 0), StandardOpenOption.APPEND)
         val read = BobbyCopies.read(batch)
         assertEquals(setOf(1 to -2, 3 to 4), read.keys)
         assertEquals(chunk(3), BobbyCopies.tagOf(read.getValue(1 to -2)))
         room = false
-        assertFalse(bobby.keep(9, 9, chunk(4), day))
+        assertFalse(bobby.keep(9, 9, chunk(4)))
         assertFalse((9 to 9) in BobbyCopies.read(batch))
         assertFalse(BobbyPutBack.mayPutBack(Origin.SEEN))
         assertTrue(BobbyPutBack.mayPutBack(Origin.SERVER_OVER_SEEN))

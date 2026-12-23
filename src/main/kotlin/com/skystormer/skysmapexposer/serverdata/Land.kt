@@ -20,6 +20,7 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -169,7 +170,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     private fun create(mod: String): Result<LandTarget> = when (mod) {
-        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS, ::keepBobbys) }
+        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS, { pos, saved -> keepBobbys(pos, saved, it.folder) }) }
         MapLand.NAME -> Result.success(MapLand(dimension, records))
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.
@@ -178,9 +179,9 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     /** Keeps a chunk you visited as Bobby has it ([BobbyCopies]), counted with the copies of your map. A working thread. */
-    private fun keepBobbys(pos: ChunkPos, saved: CompoundTag): Boolean {
+    private fun keepBobbys(pos: ChunkPos, saved: CompoundTag, store: Path?): Boolean {
         val live = LiveCopies.of(LiveCopies.owner() ?: return false) ?: return false
-        return BobbyCopies(records.folder.resolve("backups"), dimension, server, live::take).keep(pos.x(), pos.z(), saved)
+        return BobbyCopies(dimension, server, store, live::take) { live.batchForBobby(dimension, store) }.keep(pos.x(), pos.z(), saved)
     }
 
     /** Looks up again what the mods have everywhere, for example because BlueMap may have written there in the meantime. Client thread. */

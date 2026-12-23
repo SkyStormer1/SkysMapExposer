@@ -41,6 +41,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.chunk.UpgradeData
 import net.minecraft.world.ticks.LevelChunkTicks
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 import com.seibel.distanthorizons.core.config.Config as DhConfig
@@ -129,6 +130,9 @@ class BobbyTarget private constructor(
 ) : FillTarget, LiveCopy {
     override val name = "Bobby"
     private var lastReload = 0L
+
+    /** Where Bobby keeps the chunks of this world, told apart from the server's others. Null if Bobby does not say. */
+    internal val folder: Path? by lazy { folderOf(storage) }
 
     /** The session the fill is for: a chunk finished after you left notes nothing in the next one. */
     private val session = Session.current
@@ -264,6 +268,14 @@ class BobbyTarget private constructor(
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
             return Result.success(BobbyTarget(level, manager, storage, factory))
         }
+
+        /** [folder] for [level]; null too if Bobby has nothing open. Only with Bobby installed. */
+        internal fun folderNow(level: ClientLevel): Path? = (level.chunkSource as? ClientChunkCacheExt)?.bobby_getFakeChunkManager()?.storage?.let(::folderOf)
+
+        /** Not for others to see in Bobby, so by name: a Bobby that calls it something else is one that does not say. */
+        private fun folderOf(storage: FakeChunkStorage): Path? = runCatching {
+            FakeChunkStorage::class.java.getDeclaredField("directory").apply { isAccessible = true }.get(storage) as? Path
+        }.getOrNull()
     }
 }
 
