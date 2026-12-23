@@ -68,14 +68,14 @@ internal class CopySync(
 
     /**
      * Compares a flat tile downloaded at [at] with each copy's record, and puts the squares that differ and
-     * have ground of ours on [cells]. A tile not on record counts as changed all over: its ground was filled by
-     * a version that recorded nothing, or the record was lost. False when a copy could not say what is ours.
+     * have ground of ours on [cells]. A tile not on record, filled by a version that recorded nothing, is only
+     * recorded: looking at all of it would download the 3D tiles of the whole fill again. False when a copy could not say what is ours.
      */
     fun compare(tx: Int, tz: Int, size: Int, hashes: IntArray, at: Long): Boolean {
         var all = true
         for (copy in copies) {
             if (!here()) return false
-            if (!copy.flat.has(dimension, tx, tz, size)) copy.flat.start(dimension, tx, tz, hashes, at) { true }
+            if (!copy.flat.has(dimension, tx, tz, size)) copy.flat.start(dimension, tx, tz, hashes, at) { false }
             val differing = copy.flat.differing(dimension, tx, tz, hashes)
             if (differing.isEmpty()) continue
             val chunks = differing.associateWith { chunksIn(tx, tz, size, it) }

@@ -55,19 +55,17 @@ class CopySyncTest {
         sync.update(sync.copies, layout, 0, 0, { x, z -> asked += x to z; tileAt(x, z) }, { chunks, _ -> built(chunks) }, { stopped })
 
     @Test
-    fun `ground with nothing on record is looked at once, and later only squares that changed`(@TempDir folder: Path) {
+    fun `ground with nothing on record is only recorded, and later squares that changed are found`(@TempDir folder: Path) {
         val copy = Copy(folder, direct, setOf(ChunkPos(2, 0)))
         val sync = CopySync(world, listOf(copy)) { false }
         assertTrue(sync.compare(0, 0, size, hashes, 10L))
-        assertEquals(listOf(1), sync.cells.map { it.cell }, "it may have changed since it was filled")
-        assertEquals(listOf(1), copy.flat.differing(world, 0, 0, hashes), "on record only once it was brought up to date")
-        sync.compare(0, 0, size, hashes, 20L)
-        assertEquals(1, sync.cells.size, "asked for once, however often it is found")
-        sync.cells.clear()
-        copy.flat.set(world, 0, 0, hashes.size, 1, hashes[1], 20L)
-        assertTrue(sync.compare(0, 0, size, hashes, 30L) && sync.cells.isEmpty())
-        assertTrue(sync.compare(0, 0, size, intArrayOf(9, 9, 3, 9), 40L))
+        assertTrue(sync.cells.isEmpty(), "a big old fill is not downloaded all over again")
+        assertTrue(copy.flat.differing(world, 0, 0, hashes).isEmpty())
+        assertTrue(sync.compare(0, 0, size, intArrayOf(9, 9, 3, 9), 20L))
         assertEquals(listOf(1), sync.cells.map { it.cell })
+        assertEquals(listOf(1), copy.flat.differing(world, 0, 0, intArrayOf(9, 9, 3, 9)), "on record only once it was brought up to date")
+        sync.compare(0, 0, size, intArrayOf(9, 9, 3, 9), 30L)
+        assertEquals(1, sync.cells.size, "asked for once, however often it is found")
     }
 
     @Test

@@ -203,7 +203,7 @@ object VoxyLiveSync {
             current.worldMapEnabled == wantWorldMap &&
             current.copiesWanted == wantCopies && (wantCopies.isEmpty() || current.level === level) &&
             (!current.stopped || (current.failed && restarts.waiting(System.nanoTime()))) &&
-            !voxyCameUp(current, level) && !copiesChanged(current, level)
+            !voxyCameUp(current, level) && (current.stopped || !copiesChanged(current, level))
         ) {
             if (!current.stopped) current.copies.forEach { it.tick() }
             return

@@ -1144,7 +1144,7 @@
   "skysmapexposer.copies.sync_waiting": "Live sync is waiting for %s",
   "skysmapexposer.copies.sync_watching": "%s live sync: watching for changes (%,d chunks updated, %s waiting)",
   "skysmapexposer.settings.bobby_live_sync": "Bobby live sync",
-  "skysmapexposer.settings.bobby_live_sync_tip": "Keeps the far terrain this mod filled into Bobby up to date: when BlueMap redraws a place, it is rebuilt there too, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled. Needs Bobby and BlueMap's 3D tiles.",
+  "skysmapexposer.settings.bobby_live_sync_tip": "Keeps the far terrain this mod filled into Bobby up to date: when BlueMap redraws a place, it is rebuilt there too, and changes made while you were offline are found when you come back. For ground filled by an older version, only changes from when you first turn this on are found. Ground you explored yourself is never touched, and nothing new is filled. Needs Bobby and BlueMap's 3D tiles.",
   "skysmapexposer.settings.dh_live_sync": "Distant Horizons live sync",
   "skysmapexposer.settings.dh_live_sync_tip": "The same for the far terrain this mod filled into Distant Horizons. Only for ground filled with this version or later: for older ground, Distant Horizons doesn't say whether it came from BlueMap or from you, so it is left alone. Not on servers that send Distant Horizons their own terrain. Needs Distant Horizons and BlueMap's 3D tiles.",
   "skysmapexposer.settings.live_sync_group": "Live sync",
