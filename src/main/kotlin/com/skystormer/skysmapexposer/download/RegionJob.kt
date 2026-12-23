@@ -99,6 +99,9 @@ open class RegionJob<T>(
     /** Whether it takes land off the map rather than writes it. */
     val clears: Boolean get() = kind.clears
 
+    /** Whether it is part of an undo, which copies whatever it takes off, for a redo. */
+    val isUndo: Boolean get() = kind.undo != null
+
     /** Region ([x], [z]) is as the job makes it, for [ClearRules.Undo]. Client thread. */
     fun regionDone(x: Int, z: Int) {
         kind.undo?.done?.invoke(x, z)
@@ -375,9 +378,13 @@ open class RegionJob<T>(
      * your map's region files. Null to go on, else why it stops. Finding thread.
      */
     fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path): String? {
+        if (isUndo) {
+            // What it said before you confirmed it: past the limit it goes on without copies.
+            Backups.partOnly = true
+            return null
+        }
         val limit = BackupLimit.bytes ?: return null
         val room = (Backups.backupRoot() ?: return null).let { BackupLimit.room(it, limit) } ?: return null
-        if (kind.undo != null) return null
         val between = if (extension == ".zip") "_" else ","
         val size = Backups.estimate(folder, regions.map { (x, z) -> "$x$between$z$extension" }, records, dimensionId, sure)
         if (size <= room) return null
@@ -469,7 +476,7 @@ open class RegionJob<T>(
 
     /**
      * One line in chat, where it stays to be read after a map screen closes, with what was skipped
-     * and, when anything was copied aside before being changed ([undoable]), [Undo]. Nothing more
+     * and, when anything was copied aside before being changed ([undoable]) and can be put back, [Undo]. Nothing more
      * for a job turned down at its question.
      */
     private fun announce(line: String) {
@@ -480,8 +487,9 @@ open class RegionJob<T>(
         }
         if (declined) return
         val batch = undoable(Backups.backupRoot(), Backups.batchName(label))
-        batch?.let(::copied)
-        Ui.tell(chatLine(line, batch?.let { BackupCommands.undoButton() }))
+        if (batch == null) return Ui.tell(chatLine(line, null))
+        copied(batch)
+        BackupCommands.withButton(redo = false, Ui.text("skysmapexposer.backup.takes_this_back_mapexposer")) { Ui.tell(chatLine(line, it)) }
     }
 
     /** Where its copies go: asked for now, as the server is gone once you leave it. */

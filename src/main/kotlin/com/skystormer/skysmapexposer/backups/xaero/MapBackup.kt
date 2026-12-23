@@ -10,7 +10,6 @@ import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.backups.View
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.SkippedRegions
-import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.ServerRecords
@@ -56,10 +55,11 @@ object MapBackup {
      * is also the case when there is no file yet: a region that does not exist is restored by
      * deleting whatever gets written, and [restore] does that. A region with no land you were in,
      * by [records], is only noted ([NotCopied]); [sure] is whether those are about this map
-     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written. [copied] is told the batch's
+     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written; with [always] it is copied
+     * whosever land it has. [copied] is told the batch's
      * name once a copy or note is in it, before the region is written to; on the copying thread.
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, copied: (String) -> Unit): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, always: Boolean, copied: (String) -> Unit): Kept {
         val file = regionFile(x, z)
         val id = "${origin.folder}|$file"
         kept[id]?.let { return it }
@@ -72,7 +72,7 @@ object MapBackup {
             if (result === Kept.Yes || result === Kept.Noted) kept[id] = result
             return result
         }
-        if (!(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
+        if (!always && !(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
             return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
                 NotCopied.write(into, file, if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
                 copied(into.fileName.toString())
@@ -345,7 +345,6 @@ object MapBackup {
             // The files go back off the game thread; Xaero is told on it once they are in.
             try {
                 Backups.putBackInBackground(preview, saved.unsaved, putBackOne = { batch, _, entry -> putting.putBackOne(batch, entry) }, after = { restored ->
-                    if (restored.needless.isNotEmpty()) background("SkysMapExposer copies") { putting.root?.let { Backups.slim(it.resolve(restored.before), restored) } }
                     reread(preview, restored, putting)
                 }, done = { restored, said ->
                     holding = null

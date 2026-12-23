@@ -71,7 +71,7 @@ object JourneyMapBackups {
                 JourneyMapFiles.write(into.resolve(region), pixels)
             }
         }
-        return Backups.putBackInBackground(preview, current = current, landIn = { JourneyMapFiles.read(it)?.let(JourneyMapFiles::landIn) }, after = { afterRestore(preview, it) }, done = done)
+        return Backups.putBackInBackground(preview, current = current, after = { afterRestore(preview, it) }, done = done)
     }
 
     /**
@@ -125,7 +125,6 @@ object JourneyMapBackups {
                             Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
                         }
                     } finally {
-                        Log.guarded("Could not delete copies that are not needed") { Backups.slim(before, restored) }
                         Backups.withdrawing = false
                     }
                 }

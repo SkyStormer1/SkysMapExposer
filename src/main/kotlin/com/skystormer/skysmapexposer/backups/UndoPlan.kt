@@ -38,9 +38,14 @@ class UndoPlan(
     val stays: Int = 0,
     /** Regions of [back] where you were since. They go back whole, with what your map drew there since. */
     val newer: Int = 0,
+    /** The bytes the copies it puts back take. */
+    val batchSize: Long = 0L,
 ) {
     /** Whether it would change anything. */
     val any: Boolean get() = files.isNotEmpty() || clear.isNotEmpty()
+
+    /** Whether its copies are more than there is room for, so they are deleted once nothing is written any more. */
+    val goesSoon: Boolean get() = BackupLimit.isOver(batchSize, room)
 
     /** In plain words what goes back and what does not. Each part ends in a space. */
     fun describe(redo: Boolean, limit: Long? = room): String = buildString {
@@ -124,8 +129,11 @@ class UndoPlan(
                     // Else nothing was written there after all.
                 }
             }
-            val size = files.sumOf { entry -> preview.target.folder.resolve(entry.removeSuffix(ABSENT)).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
-            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)), stays, newer)
+            // What it clears chunks in is copied too.
+            val touched = files.map { it.removeSuffix(ABSENT) } +
+                (preview.regions.map { it.removeSuffix(ABSENT) } + preview.notCopied.map { it.region }).filter { Backups.regionOf(it) in clear }
+            val size = touched.distinct().sumOf { region -> preview.target.folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)), stays, newer, BackupLimit.sizeOf(preview.batch))
         }
     }
 }
