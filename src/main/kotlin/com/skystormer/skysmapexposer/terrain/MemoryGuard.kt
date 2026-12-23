@@ -66,7 +66,6 @@ class MemoryGuard(
         const val LOW_UNTIL = 0.80
         const val BUCKET_MS = 3_000L
         const val RAN_OUT_MS = 30_000L
-        private const val WARN_AGAIN_MS = 10 * 60_000L
 
         /** The level [lasting] memory use means, coming from [now]: each is left further down than it is reached, so it does not flicker. */
         fun judge(now: Level, lasting: Double): Level = when {
@@ -78,27 +77,21 @@ class MemoryGuard(
         /** The game's own. */
         val game = MemoryGuard()
 
-        private var warned = Level.FINE
-        private var warnedAt = 0L
+        /** When to say in chat that memory ran short. */
+        private val notices = MemoryNotices()
 
-        private fun working() = TerrainFill.running || VoxyLiveSync.working
-
-        /** Client thread, each tick: measures, and says so in chat when memory gets close or low while the fill or live sync works. */
+        /** Client thread, each tick: measures, and says in chat, seldom, that the fill or live sync ran short of memory ([MemoryNotices]). */
         fun tickGame() {
             game.tick()
-            val level = game.level
-            val now = System.currentTimeMillis()
-            if (now - warnedAt > WARN_AGAIN_MS) warned = Level.FINE
-            if (level <= warned || !working()) return
-            warned = level
-            warnedAt = now
-            val text = Ui.text(if (level == Level.LOW) "skysmapexposer.memory.low" else "skysmapexposer.memory.close", inUse(), most())
+            val worst = notices.tick(game.level, TerrainFill.running, VoxyLiveSync.working) ?: return
+            val key = when (worst) {
+                Level.LOW -> "skysmapexposer.memory.was_low"
+                else -> "skysmapexposer.memory.was_close"
+            }
+            val text = Ui.text(key, SharedTerrain.size(Runtime.getRuntime().maxMemory()))
             Log.warn("{}", text)
             Ui.notice(text)
         }
-
-        private fun inUse(): String = Runtime.getRuntime().let { SharedTerrain.size(it.totalMemory() - it.freeMemory()) }
-        private fun most(): String = SharedTerrain.size(Runtime.getRuntime().maxMemory())
 
         /** For the bar at the top, while live sync alone waits; the fill's own bar says it itself. */
         fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
@@ -112,5 +105,35 @@ class MemoryGuard(
                 endedAt = 0L,
             )
         }
+    }
+}
+
+/**
+ * When to say in chat that memory ran short: once, as a terrain fill ends, for the worst of it, never
+ * while it runs (the bar at the top says when it is paused). Live sync has no end, so with no fill
+ * it is said the first time only, and not again until the game is started again.
+ */
+class MemoryNotices {
+    private var worst = MemoryGuard.Level.FINE
+    private var filling = false
+    private var saidForSync = false
+
+    /** Each tick. The level to tell of now, or null for nothing to say. */
+    fun tick(level: MemoryGuard.Level, fillRunning: Boolean, syncWorking: Boolean): MemoryGuard.Level? {
+        if (fillRunning) {
+            if (!filling) worst = MemoryGuard.Level.FINE
+            filling = true
+            worst = maxOf(worst, level)
+            return null
+        }
+        if (filling) {
+            filling = false
+            if (worst == MemoryGuard.Level.FINE) return null
+            saidForSync = true
+            return worst
+        }
+        if (level != MemoryGuard.Level.LOW || !syncWorking || saidForSync) return null
+        saidForSync = true
+        return level
     }
 }

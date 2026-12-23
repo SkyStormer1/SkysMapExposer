@@ -33,6 +33,7 @@ One section per version, newest first, written from the commits when the version
 - Filling **Bobby** no longer writes over land you explored in another Minecraft version. Bobby does not load such chunks until you upgrade them, and the fill took that for nothing saved there. Filling **Distant Horizons** leaves places alone that Distant Horizons fails to read. Neither writes over land you walk through while the fill runs.
 - Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
 - Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30. It no longer starts over at every tick while Voxy is switched off either.
+- When Minecraft runs low on memory during a far terrain fill, chat says so once, when the fill ends, instead of again and again while it runs. Live sync says it at most once each time you play. The bar at the top still shows when they are paused.
 
 ## 1.12.3
 
