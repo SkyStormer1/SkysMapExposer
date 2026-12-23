@@ -117,7 +117,7 @@ object VoxyLiveSync {
         val blueMap = BlueMap(session.server.url)
         val liveQueue = VoxySyncIndex.DebounceQueue()
         val liveHiresQueue = VoxySyncIndex.DebounceQueue()
-        val sharedUpdateQueue = ArrayDeque<Pair<Int, Int>>()
+        val shared = ScreenTiles<DecodedSurface>(MAX_SHARED_DECODED, MAX_SHARED_UPDATES)
 
         /** The live 3D tile being dealt with, and when BlueMap told of it. */
         @Volatile var hiresInWork: Pair<Pair<Int, Int>, Long>? = null
@@ -165,8 +165,6 @@ object VoxyLiveSync {
     @Volatile private var syncRadius = Config.voxySyncRadius
     @Volatile private var gameBusy = false
     private var copiesAskedAt = 0L
-
-    private val sharedDecoded = lruMap<TileStore.Key, DecodedSurface>(MAX_SHARED_DECODED)
 
     /** Whether it has tiles left to go through, as against watching for changes. */
     val working: Boolean get() = job?.let { !it.stopped && !(it.caughtUp && it.worldMapCaughtUp) } ?: false
@@ -219,10 +217,11 @@ object VoxyLiveSync {
             if (!current.stopped) current.copies.forEach { it.tick() }
             return
         }
+        // First, or the world you left would stay in memory just when there is little of it.
+        forget()
         // Starting takes memory of its own: not while there is none to spare.
         if (MemoryGuard.game.low) return
 
-        forget()
         val target = if (wantVoxy) VoxyTarget.create(level).getOrNull() else null
         val effectiveVoxy = target != null
         if (!effectiveVoxy && !wantWorldMap && wantCopies.isEmpty()) return
@@ -333,18 +332,7 @@ object VoxyLiveSync {
         val current = job ?: return
         if (current.stopped || current.session !== session || current.map != key.map) return
         val decoded = runCatching { BlueMapPicture.decode(key.x, key.z, tileSize, source) }.getOrNull() ?: return
-        synchronized(sharedDecoded) {
-            if (job !== current || current.stopped) return
-            sharedDecoded[key] = DecodedSurface(decoded, modifiedAtMs)
-        }
-        if (!current.stopped && current.map == key.map) {
-            val coord = key.x to key.z
-            synchronized(current.sharedUpdateQueue) {
-                if (current.sharedUpdateQueue.size < MAX_SHARED_UPDATES && coord !in current.sharedUpdateQueue) {
-                    current.sharedUpdateQueue.addLast(coord)
-                }
-            }
-        }
+        if (!current.stopped) current.shared.add(key.x to key.z, DecodedSurface(decoded, modifiedAtMs))
     }
 
     private fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
@@ -405,7 +393,7 @@ object VoxyLiveSync {
         current.session.records.saveMapSync()
         current.session.flatRecord.save()
         current.session.saveCopies()
-        synchronized(sharedDecoded) { sharedDecoded.clear() }
+        current.shared.freeMemory()
     }
 
     fun status(): String? {
@@ -534,7 +522,7 @@ object VoxyLiveSync {
                             return if (cached != null) FetchResult.Hit(cached) else FetchResult.Empty
                         }
                     }
-                    val shared = synchronized(sharedDecoded) { sharedDecoded.remove(TileStore.Key(job.map, 1, tx, tz)) }
+                    val shared = job.shared.take(tx to tz)
                     if (shared != null) {
                         rendered.add(tx to tz)
                         synchronized(tileCache) { tileCache[tx to tz] = shared }
@@ -896,7 +884,7 @@ object VoxyLiveSync {
                     if (MemoryGuard.game.low) {
                         synchronized(tileCache) { tileCache.clear() }
                         synchronized(hiresCache) { hiresCache.clear() }
-                        synchronized(sharedDecoded) { sharedDecoded.clear() }
+                        job.shared.freeMemory()
                         lowresSource.clear()
                     }
                     Thread.sleep(200)
@@ -925,7 +913,7 @@ object VoxyLiveSync {
                     // revisions before checking content, otherwise the periodic pass compares old hashes.
                     synchronized(tileCache) { tileCache.clear() }
                     synchronized(hiresCache) { hiresCache.clear() }
-                    synchronized(sharedDecoded) { sharedDecoded.clear() }
+                    job.shared.freeMemory()
                     lowresSource.clear()
                     worldMapGuesses.clear()
                     if (now - startedAt >= SAVE_EVERY_MS) rediscover() // else just done
@@ -1027,15 +1015,16 @@ object VoxyLiveSync {
                         continue
                     }
 
-                    val sharedCoord = synchronized(job.sharedUpdateQueue) { job.sharedUpdateQueue.removeFirstOrNull() }
-                    if (sharedCoord != null) {
-                        val key = TileStore.Key(job.map, 1, sharedCoord.first, sharedCoord.second)
-                        val hasShared = synchronized(sharedDecoded) { sharedDecoded.containsKey(key) }
-                        if (hasShared && tileInRadius(sharedCoord.first, sharedCoord.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
+                    val next = job.shared.next()
+                    if (next != null) {
+                        val sharedCoord = next.tile
+                        if (tileInRadius(sharedCoord.first, sharedCoord.second, tileSize, playerChunkX, playerChunkZ, syncRadius)) {
                             rendered.add(sharedCoord)
-                            synchronized(tileCache) { tileCache.remove(sharedCoord) }
-                            lowresSource.invalidate(sharedCoord.first, sharedCoord.second)
-                            surfaceBuilder?.invalidateTile(sharedCoord.first, sharedCoord.second)
+                            if (next.isNew) {
+                                synchronized(tileCache) { tileCache.remove(sharedCoord) }
+                                lowresSource.invalidate(sharedCoord.first, sharedCoord.second)
+                                surfaceBuilder?.invalidateTile(sharedCoord.first, sharedCoord.second)
+                            }
                             syncSurfaceTile(
                                 job, sharedCoord.first, sharedCoord.second, tileSize, forceNetwork = false, checkContentHash = true,
                                 minSectionY, surfaceBuilder, lowresSource, emptySection, guide, worldMapGuesses, ::fetchSurfaceTile,
