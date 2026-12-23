@@ -156,6 +156,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
 
     private fun create(mod: String): Result<LandTarget> = when (mod) {
         "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS) }
+        MapLand.NAME -> Result.success(MapLand(dimension, records))
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.
         else -> if (DhTarget.serverSendsTerrain()) Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.dh_server")))

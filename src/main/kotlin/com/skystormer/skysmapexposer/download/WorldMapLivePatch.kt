@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import net.minecraft.client.multiplayer.ClientLevel
@@ -45,8 +46,11 @@ object WorldMapSyncPolicy {
         isLiveSse: Boolean,
         checkContentHash: Boolean,
         nowMs: Long = System.currentTimeMillis(),
+        isServers: Boolean = false,
     ): ChunkAction = when {
         isLoadedNow -> ChunkAction.SKIP
+        // The server's own land is better than anything BlueMap has.
+        isServers -> ChunkAction.SKIP
         syncedPacked > 0 -> if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
         visitSeenMs in 1 until coverBeforeMs -> ChunkAction.REPLACE
         visitSeenMs > 0L && nowMs - visitSeenMs <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS -> ChunkAction.SKIP
@@ -169,10 +173,11 @@ class WorldMapLivePatch(
 
     override fun flatColour(px: Int, pz: Int): Int = picture.shaded(px, pz)
 
-    /** Your own chunk is there now, or was a moment ago. */
+    /** Your own chunk is there now, or was a moment ago, or the server's land came in the meantime. */
     override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean {
         if (level != null && level.dimension().identifier().toString() != dimension) return false
         if (level?.chunkSource?.hasChunk(chunkX, chunkZ) == true) return true
+        if (records?.let { ServerGround.isServers(it, dimension, chunkX, chunkZ) } == true) return true
         val seen = session?.visits?.lastSeenMillis(dimension, chunkX, chunkZ) ?: 0L
         return seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
     }

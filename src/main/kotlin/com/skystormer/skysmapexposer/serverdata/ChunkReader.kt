@@ -37,6 +37,7 @@ class ChunkReader(
 ) {
     private val states = ConcurrentHashMap<String, BlockState>()
     private val biomesByName = ConcurrentHashMap<String, Holder<Biome>>()
+    private val unknownBiomes = ConcurrentHashMap.newKeySet<String>()
     private val plains: Holder<Biome> by lazy {
         biomes.get(Identifier.parse("minecraft:plains")).orElse(null) ?: biomes.listElements().findFirst().orElseThrow()
     }
@@ -60,6 +61,7 @@ class ChunkReader(
             // Biomes are kept coarser than blocks, by the game too: one for every 4 x 4 x 4 blocks, 64 a section.
             val biomeContainer = factory.createForBiomes()
             val biomePalette = sent.biomes().palette()!!.map { biome(names[it]) }
+            val unknown = BooleanArray(biomePalette.size) { names[sent.biomes().palette()!![it]] in unknownBiomes }
             val biomeCells = if (sent.biomes().bits() == 0) IntArray(64) else WireSectionCursor.unpack(sent.biomes().data(), sent.biomes().bits(), 64)
             //? if >=26.4 {
             /*each { x, y, z, _ -> biomeContainer.getAndSetUnchecked(x, y, z, biomePalette[biomeCells[((y shr 2) shl 4) or ((z shr 2) shl 2) or (x shr 2)]]) }
@@ -69,7 +71,9 @@ class ChunkReader(
             }
             //?}
             val section = LevelChunkSection(blocks, biomeContainer).also { it.recalcBlockCounts() }
-            Section(sent.sectionY(), section, sent.blockLight()?.let(::DataLayer), sent.skyLight()?.let(::DataLayer))
+            var unknownCells = 0L
+            if (unknown.any { it }) for (cell in 0 until 64) if (unknown[biomeCells[cell]]) unknownCells = unknownCells or (1L shl cell)
+            Section(sent.sectionY(), section, sent.blockLight()?.let(::DataLayer), sent.skyLight()?.let(::DataLayer), unknownCells)
         })
     }
 
@@ -82,7 +86,11 @@ class ChunkReader(
     fun complete(sent: List<Section>): Array<Section> {
         var sections = sent.toTypedArray()
         if (hasSky && sections.isNotEmpty() && ClientSkyLightEstimator.lacksSkyLight(sections)) {
-            ClientSkyLightEstimator().estimate(sections, sectionCount, minSection, factory)?.let { sections = it.sections() }
+            ClientSkyLightEstimator().estimate(sections, sectionCount, minSection, factory)?.let { lit ->
+                // It makes new sections, without that note.
+                val unknown = sent.associate { it.y to it.unknownBiomes }
+                sections = lit.sections().map { Section(it.y, it.blocks, it.blockLight, it.skyLight, unknown[it.y] ?: 0L) }.toTypedArray()
+            }
         }
         val byHeight = sections.associateBy { it.y }
         val top = sections.maxOfOrNull { it.y } ?: Int.MIN_VALUE
@@ -96,8 +104,11 @@ class ChunkReader(
         for (cell in 0 until 4096) what(cell and 15, cell shr 8, (cell shr 4) and 15, cell)
     }
 
+    /** A biome this game does not have, from a newer or modded server, becomes plains. Maps are told not to believe it ([Section.unknownBiomes]). */
     private fun biome(name: String): Holder<Biome> = biomesByName.getOrPut(name) {
-        Identifier.tryParse(name)?.let { biomes.get(it).orElse(null) } ?: plains.also { Log.warn("This game has no biome {}: plains instead", name) }
+        Identifier.tryParse(name)?.let { biomes.get(it).orElse(null) } ?: plains.also {
+            if (unknownBiomes.add(name)) Log.warn("This game has no biome {}: plains instead, and maps don't name it", name)
+        }
     }
 
     /** A block this game does not have, from a newer or modded server, becomes stone: air would be a hole. */

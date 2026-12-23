@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
+import com.skystormer.skysmapexposer.serverdata.MapLand
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
 import net.minecraft.client.Minecraft
@@ -57,6 +58,7 @@ internal object JourneyMapLiveSync {
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private val writer: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JM live sync"))
     private val written = ConcurrentLinkedQueue<Written>()
+    private var serversTurn = false
     private val writing = AtomicInteger()
     /** Patches off the queue, painted by JourneyMap where it can ([LivePatch.painted]). */
     private val painted = ConcurrentLinkedQueue<LivePatch>()
@@ -163,6 +165,7 @@ internal object JourneyMapLiveSync {
     private fun keepBiomes(patch: LivePatch, biomes: Path, synced: BitSet) {
         if (synced.isEmpty) return
         try {
+            if (patch is MapLand.Patch) return JourneyMapImportedBiomes.add(biomes, patch.regionX, patch.regionZ, only(patch.land, synced))
             if (patch !is WorldMapLivePatch) return
             val guess = patch.picture.guess?.takeIf { Config.guessBiomes } ?: return
             JourneyMapImportedBiomes.addGuess(biomes, patch.regionX, patch.regionZ, guess) { px, pz ->
@@ -173,22 +176,32 @@ internal object JourneyMapLiveSync {
         }
     }
 
-    /** The next patch to write. Null if there is none. */
-    private fun nextPatch(): LivePatch? = if (Config.worldMapLiveSync) queue.poll() else null
+    /** The next patch to write, from the server and from BlueMap by turns. Null if there is none. */
+    private fun nextPatch(): LivePatch? {
+        serversTurn = !serversTurn
+        val blueMaps = { if (Config.worldMapLiveSync) queue.poll() else null }
+        return if (serversTurn) MapLand.current?.nextPatch() ?: blueMaps() else blueMaps() ?: MapLand.current?.nextPatch()
+    }
 
     /** The next patch of the queue, painted on the writer thread as a download is, so what it changes looks like the ground around it. */
     private fun paintNext() {
         val patch = nextPatch() ?: return
         if (!patch.isCurrent) return
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return patch.putBack(failed = false)
-        if (Config.detailedLook != Config.DetailedLook.EXPLORED) {
+        if (patch is WorldMapLivePatch && Config.detailedLook != Config.DetailedLook.EXPLORED) {
             painted.add(patch)
             return
         }
         writing.incrementAndGet()
         writer.execute {
             try {
-                if (patch is WorldMapLivePatch) patch.painted = JourneyMapEdits.paintLive(patch, registries)
+                when (patch) {
+                    is WorldMapLivePatch -> patch.painted = JourneyMapEdits.paintLive(patch, registries)
+                    is MapLand.Patch -> {
+                        patch.picture = JourneyMapShared.picture(patch.land)
+                        patch.painted = JourneyMapEdits.paintServerLand(patch)
+                    }
+                }
             } catch (e: Exception) {
                 Log.warn("Worldmap live sync: could not have JourneyMap paint region {}, {}: {}", patch.regionX, patch.regionZ, e.toString())
             }
@@ -265,6 +278,7 @@ internal object JourneyMapLiveSync {
 
     /** Notes the chunks that stayed written ([synced]), and that those of them in [fresh] got their first biome ([LivePatch.wrote]). */
     private fun noteWritten(patch: LivePatch, synced: BitSet, fresh: BitSet) {
+        if (patch is MapLand.Patch) checkBiomes(patch, synced)
         fun chunks(of: BitSet) = of.stream().toArray().map { patch.regionX * 32 + (it and 31) to patch.regionZ * 32 + (it shr 5) }
         patch.wrote(chunks(synced), chunks((fresh.clone() as BitSet).apply { and(synced) }))
     }
@@ -303,14 +317,38 @@ internal object JourneyMapLiveSync {
         }
     }
 
+    /**
+     * JourneyMap names the biomes of chunks it drew itself out of its own cache, which this mod never writes over. One it
+     * drew from Bobby can have biomes guessed from BlueMap. So where there was a guess, the mark only goes once that cache is
+     * seen to name the server's biomes. Client thread.
+     */
+    private fun checkBiomes(patch: MapLand.Patch, synced: BitSet) {
+        val doubtful = BitSet()
+        synced.stream().forEach {
+            if (patch.records.guessedBiomes.lastSeen(patch.dimension, patch.regionX * 32 + (it and 31), patch.regionZ * 32 + (it shr 5)) != 0) doubtful.set(it)
+        }
+        if (doubtful.isEmpty) return
+        patch.oldBiomes = doubtful
+        val place = JourneyMapCacheWrites.placeOf(patch.dimension) ?: return
+        writer.execute {
+            val right = JourneyMapCacheWrites.sameBiomes(place, patch.land, doubtful)
+            Minecraft.getInstance().execute { if (patch.isCurrent) patch.biomesAreRight(right) }
+        }
+    }
+
     /** The blocks of the [chunks] of [patch], for JourneyMap's chunk cache. On [writer]. */
     private fun columnsOf(patch: LivePatch, registries: RegistryAccess, chunks: BitSet): SharedTerrain.Region? {
+        if (patch is MapLand.Patch) return only(patch.land, chunks)
         if (patch !is WorldMapLivePatch) return null
         val key = registries to patch.dimension
         val guesser = guesser?.takeIf { it.first == key }?.second
             ?: BlockGuesser(registries, patch.dimension, JourneyMapShared::baseColour).also { guesser = key to it }
         return JourneyMapEdits.downloadColumns(patch.picture, null, guesser, chunks)
     }
+
+    /** [region] with nothing but [chunks] in it. */
+    private fun only(region: SharedTerrain.Region, chunks: BitSet): SharedTerrain.Region =
+        SharedTerrain.Region(region.regionX, region.regionZ).also { some -> for (i in some.chunks.indices) if (chunks.get(i)) some.chunks[i] = region.chunks[i] }
 
     /** Waits, up to [seconds], for the writes handed to [writer] so far. Off the client thread. */
     fun awaitWrites(seconds: Long) {

@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.overlay.VisitLog
+import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 
 /**
@@ -23,7 +24,10 @@ object DownloadedGround {
     /** Notes that [chunks] (x, z) of [dimension] are now BlueMap's. Any thread. */
     fun note(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>) {
         val now = Clock.nowMinutes()
-        for ((chunkX, chunkZ) in chunks) session.downloadedGround.record(dimension, chunkX, chunkZ, now)
+        for ((chunkX, chunkZ) in chunks) {
+            session.downloadedGround.record(dimension, chunkX, chunkZ, now)
+            ServerGround.forget(session.records, dimension, chunkX, chunkZ)
+        }
     }
 
     /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there. Any thread. */
@@ -31,6 +35,7 @@ object DownloadedGround {
         for ((chunkX, chunkZ) in chunks) {
             records.downloadedGround.forget(dimension, chunkX, chunkZ)
             records.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
+            ServerGround.forget(records, dimension, chunkX, chunkZ)
         }
     }
 
@@ -42,15 +47,21 @@ object DownloadedGround {
      * known): what was written since is gone from them, so what is there may be yours again. Any thread.
      */
     fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) =
-        restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt)
+        restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
+            if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
+        }
 
-    internal fun restored(ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?) {
+    internal fun restored(
+        ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?,
+        servers: (chunkX: Int, chunkZ: Int, since: Int) -> Unit = { _, _, _ -> },
+    ) {
         val since = copiedAt?.let(Clock::minutesOf) ?: 0
         for ((regionX, regionZ) in regions) for (i in 0 until 1024) {
             val chunkX = regionX * 32 + (i and 31)
             val chunkZ = regionZ * 32 + (i shr 5)
             synced.remove(dimension, chunkX, chunkZ)
             if (ground.lastSeen(dimension, chunkX, chunkZ) >= since) ground.forget(dimension, chunkX, chunkZ)
+            servers(chunkX, chunkZ, since)
         }
     }
 }

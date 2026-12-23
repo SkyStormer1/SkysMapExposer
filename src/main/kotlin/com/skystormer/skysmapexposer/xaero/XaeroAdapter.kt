@@ -49,6 +49,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.multiplayer.ClientLevel
 import xaero.map.WorldMapSession
 
 /**
@@ -351,6 +352,8 @@ object XaeroAdapter : MapAdapter {
     override val canDownload: Boolean get() = true
 
     override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
+
+    override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync
 
     override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
 

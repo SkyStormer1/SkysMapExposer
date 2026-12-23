@@ -18,6 +18,7 @@ import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overlay.SeaFloor
+import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
@@ -1584,6 +1585,7 @@ object VoxyLiveSync {
                     isLiveSse = forceNetwork,
                     checkContentHash = checkContentHash,
                     nowMs = nowMs,
+                    isServers = ServerGround.isServers(job.session.records, job.dimension, cx, cz),
                 )
                 if (action != WorldMapSyncPolicy.ChunkAction.SKIP) wmPlanned += PlannedWorldMapChunk(pos, action, synced)
             }

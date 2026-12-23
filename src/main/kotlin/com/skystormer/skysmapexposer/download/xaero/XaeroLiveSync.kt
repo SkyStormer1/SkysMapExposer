@@ -13,6 +13,8 @@ import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.serverdata.MapLand
+import com.skystormer.skysmapexposer.sharing.xaero.TerrainFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import xaero.map.MapProcessor
@@ -92,6 +94,7 @@ internal object XaeroLiveSync {
 
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private var active: Active? = null
+    private var serversTurn = false
     private class Saving(val region: MapRegion, val active: Active, val since: Long)
     private val saving = ArrayList<Saving>()
     private var palette: XaeroPalette? = null
@@ -281,11 +284,16 @@ internal object XaeroLiveSync {
         }
     }
 
-    /** The next patch to write. Null if there is none. */
-    private fun nextPatch(): LivePatch? = if (Config.worldMapLiveSync) queue.poll() else null
+    /** The next patch to write, from the server and from BlueMap by turns. Null if there is none. */
+    private fun nextPatch(): LivePatch? {
+        serversTurn = !serversTurn
+        val blueMaps = { if (Config.worldMapLiveSync) queue.poll() else null }
+        return if (serversTurn) MapLand.current?.nextPatch() ?: blueMaps() else blueMaps() ?: MapLand.current?.nextPatch()
+    }
 
     /** What to write for [patch], as Xaero's blocks. Null until the colours it needs have been worked out. */
     private fun pixelsOf(patch: LivePatch, level: ClientLevel, deadline: Long): XaeroWriter.Pixels? {
+        if (patch is MapLand.Patch) return TerrainFormat.SharedRegion(patch.land)
         if (patch !is WorldMapLivePatch) return null
         val colours = palette?.takeIf { paletteSession === patch.session && paletteDimension == patch.dimension }
             ?: XaeroPalette(level, patch.dimension).also {

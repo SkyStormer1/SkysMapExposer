@@ -38,6 +38,7 @@ import journeymap.api.v2.common.Context
 import journeymap.client.model.block.BiomeMD
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
 import java.util.UUID
@@ -268,6 +269,9 @@ object JourneyMapAdapter : MapAdapter {
     override val canLiveSync: Boolean get() = api != null
 
     override val liveSyncWantsGround: Boolean get() = com.skystormer.skysmapexposer.Config.detailedLook == com.skystormer.skysmapexposer.Config.DetailedLook.EXPLORED
+
+    /** Not under a ceiling: its day map would be the top of the Nether's roof. */
+    override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync && !level.dimensionType().hasCeiling()
 
     override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
 

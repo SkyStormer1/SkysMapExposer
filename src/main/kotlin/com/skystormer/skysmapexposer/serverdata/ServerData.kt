@@ -22,7 +22,7 @@ import java.nio.file.Files
 /**
  * The connection to a server that runs Voxy Server Side (LOD Server Support). Your own client does not need that mod: this
  * one speaks its messages ([Protocol]), and saves the land it gets into Bobby, Voxy and Distant Horizons, whichever are
- * ticked ([Land]).
+ * ticked, and onto your map ([Land]).
  *
  * If that mod is on your client after all, it has to do the talking, and hands its chunks on ([OtherMod]).
  */
@@ -186,6 +186,7 @@ object ServerData {
         flags = 0
         noMaps = false
         heardServer = false
+        forMap = false
         address = null
         greeted = false
         greetAgain = false
@@ -202,7 +203,7 @@ object ServerData {
         val records = ServerRecords.current
         land?.let { if (it.level === level && it.records === records) return it }
         closeLand()
-        if (records == null || way == Way.NONE || Minecraft.getInstance().hasSingleplayerServer() || FillTarget.installed().isEmpty()) return null
+        if (records == null || way == Way.NONE || Minecraft.getInstance().hasSingleplayerServer() || (FillTarget.installed().isEmpty() && !MapMods.any)) return null
         return Land(level, records).also { land = it }
     }
 
@@ -215,11 +216,14 @@ object ServerData {
         land?.takeIf { it.level === level }?.unloadedReal(x, z)
     }
 
-    /** The mods that get the server's land now. */
+    /** The mods that get the server's land now, your map among them. */
     private fun mods(): List<String> = Land.ticked().filterNot {
         // The other mod gives Voxy its land itself.
         (it == "Voxy" && way == Way.OTHER_MOD) || (it == "Bobby" && bobbyWaits)
-    }
+    } + if (forMap) listOf(MapLand.NAME) else emptyList()
+
+    /** Whether your map gets the server's land where you are. Worked out once a tick. */
+    @Volatile private var forMap = false
 
     private val bobbyWaits: Boolean get() = noMaps && MapMods.any && !mapsCanSkip
 
@@ -235,6 +239,7 @@ object ServerData {
             if ((!greeted && now - greetedAt < GREET_FOR_MS) || (greetAgain && now - greetedAt > GREET_EVERY_MS)) greet()
             lookAtDisk(client, land)
         }
+        forMap = onMaps && MapMods.adapter?.takesServerLand(level) == true
         land.tick(if (Config.serverData) mods() else emptyList())
         val sends = if (way == Way.OTHER_MOD) otherDistance() else welcome?.distance ?: 0
         land.forgetFar(distance(sends), sends.takeIf { it > 0 } ?: Int.MAX_VALUE)
@@ -272,7 +277,7 @@ object ServerData {
     private fun tellOnce(land: Land) {
         val here = address ?: return
         if (!land.ready || !told.add(here)) return
-        Ui.notice(Ui.text("skysmapexposer.serverdata.found", mods().joinToString()))
+        Ui.notice(Ui.text("skysmapexposer.serverdata.found", mods().joinToString { if (it == MapLand.NAME) Ui.text("skysmapexposer.serverdata.your_map") else it }))
     }
 
     /** How many chunks around you to ask for, from a server that sends [sends]. */
@@ -332,7 +337,7 @@ object ServerData {
             blockedBy != null -> blockedBy
             !Config.serverData -> "skysmapexposer.serverdata.off"
             land == null -> "skysmapexposer.serverdata.no_server"
-            Land.ticked().isEmpty() -> "skysmapexposer.serverdata.nothing_ticked"
+            Land.ticked().isEmpty() && !forMap -> "skysmapexposer.serverdata.nothing_ticked"
             way == Way.OTHER_MOD -> if (disk.full) "skysmapexposer.serverdata.disk_full" else null
             !greeted -> "skysmapexposer.serverdata.not_there"
             welcome == null -> if (System.currentTimeMillis() - greetedAt < ANSWERS_WITHIN_MS) "skysmapexposer.serverdata.waiting" else "skysmapexposer.serverdata.no_answer"

@@ -3,7 +3,8 @@ Sky's Map Exposer contains code from other projects.
 == LOD Server Support / Voxy Server Side ==
 https://github.com/VoX/lod-server-support (commit 89ea93e)
 The message format, the section reader, the block names and the sky light estimate:
-everything in com.skystormer.skysmapexposer.serverdata.lss.
+everything in com.skystormer.skysmapexposer.serverdata.lss. Also which block of a real
+chunk a map shows: com.skystormer.skysmapexposer.serverdata.SurfaceColumns.
 
 MIT License
 

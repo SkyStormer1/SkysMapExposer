@@ -124,6 +124,59 @@ class ServerDataTest {
         assertEquals(Origin.UNKNOWN, SavedChunk.held(over).origin)
     }
 
+    // --- What a map shows of it ---
+
+    @Test
+    fun `a map gets the top block, what it is seen through, and the biome there`() {
+        val columns = SurfaceColumns.of(
+            world { y, cell ->
+                when (cell) {
+                    // Sand under five blocks of water with a plant in it, and glass above.
+                    0 -> if (y < 10) Blocks.SAND.defaultBlockState() else if (y < 15) Blocks.WATER.defaultBlockState() else if (y == 20) Blocks.ICE.defaultBlockState() else null
+                    // Grass on dirt: a map looks past the plant.
+                    1 -> if (y < 5) Blocks.DIRT.defaultBlockState() else if (y == 5) Blocks.SHORT_GRASS.defaultBlockState() else null
+                    2 -> if (y < 5) Blocks.STONE.defaultBlockState() else if (y == 5) Blocks.MOSS_CARPET.defaultBlockState() else null
+                    // Nothing at all.
+                    3 -> null
+                    else -> if (y == 0) Blocks.GLOWSTONE.defaultBlockState() else null
+                } ?: Blocks.AIR.defaultBlockState()
+            },
+        )!!
+        fun at(cell: Int) = (cell and 15) * 16 + (cell shr 4)
+        assertEquals(Blocks.SAND, columns.state[at(0)]!!.block)
+        assertEquals(MIN * 16 + 9, columns.height[at(0)].toInt())
+        assertEquals(MIN * 16 + 20, columns.top[at(0)].toInt())
+        assertEquals(listOf(Blocks.ICE, Blocks.WATER), columns.overlays[at(0)]!!.map { it.state.block })
+        assertEquals(5, columns.overlays[at(0)]!![1].opacity, "as deep as the water is")
+        assertEquals(Blocks.DIRT, columns.state[at(1)]!!.block)
+        assertNull(columns.overlays[at(1)])
+        assertEquals(Blocks.MOSS_CARPET, columns.state[at(2)]!!.block)
+        assertEquals(Blocks.STONE, columns.bed[at(2)]!!.block)
+        assertTrue(columns.state[at(3)]!!.isAir)
+        assertNull(columns.biome[at(3)])
+        assertTrue(columns.glowing[at(4)])
+        assertNotNull(columns.biome[at(4)])
+        assertFalse(SurfaceColumns.hasUnknownBiome(columns))
+        assertNull(SurfaceColumns.of(world { _, _ -> Blocks.AIR.defaultBlockState() }))
+    }
+
+    @Test
+    fun `a biome this game does not have is not named on a map`() {
+        val names = listOf("minecraft:stone", "minecraft:no_such_biome", "minecraft:desert")
+        // The lower half of the section has the unknown one, the west side of the upper half too.
+        val cells = IntArray(64) { if (it shr 4 < 2 || it and 3 == 0) 0 else 1 }
+        val biomes = WireContainer(1, intArrayOf(1, 2), WireSectionCursor.pack(cells, 1))
+        // No sky light, so it is worked out here, and the note has to survive that.
+        val body = WireSectionCursor.emit(WireColumn(names, listOf(WireSection(MIN, 4096, 0, one(0), biomes, null, null))), WireSectionCursor.Layout.V20)
+        val sections = reader.read(body)
+        assertTrue(sections[0].isUnknownBiome(0, 0, 0))
+        assertFalse(sections[0].isUnknownBiome(15, 15, 15))
+        val columns = SurfaceColumns.of(sections)!!
+        assertNull(columns.biome[0])
+        assertEquals("desert", columns.biome[15 * 16 + 15]!!.identifier().path)
+        assertTrue(SurfaceColumns.hasUnknownBiome(columns))
+    }
+
     // --- What replaces what ---
 
     @Test

@@ -283,6 +283,34 @@ internal object JourneyMapCacheWrites {
         (about.clone() as BitSet).apply { toKeep.stream().forEach { if (!kept(it)) clear(it) } }
 
     /**
+     * Those of [chunks] where JourneyMap's cache names no other biomes than [region] has. Where it has a chunk it mapped
+     * itself, that one is what it names. Off the client thread.
+     */
+    fun sameBiomes(place: Place, region: SharedTerrain.Region, chunks: BitSet): BitSet {
+        if (!working) return BitSet()
+        return try {
+            val target = Target.of(place) ?: return BitSet()
+            files.withLock {
+                val kinds = target.kinds(region.regionX, region.regionZ)
+                val own = BitSet(CHUNKS).apply { chunks.stream().forEach { if (kinds[it] == Kind.REAL) set(it) } }
+                val held = target.read(region.regionX, region.regionZ, own)
+                BitSet(CHUNKS).apply { chunks.stream().forEach { if (kinds[it].free || (own.get(it) && sameBiomes(held[it], region.chunks[it]))) set(it) } }
+            }
+        } catch (e: Throwable) {
+            Log.warn("Could not compare the biomes in JourneyMap's chunk cache: {}", e.toString())
+            BitSet()
+        }
+    }
+
+    /** Looked at once every 4 blocks, as biomes are kept. */
+    private fun sameBiomes(held: JourneyMapChunkCache.Chunk?, now: SharedTerrain.SharedChunk?): Boolean =
+        held != null && now != null && (0 until 16).all { cell ->
+            val x = (cell shr 2) * 4 + 2
+            val z = (cell and 3) * 4 + 2
+            held.biomeAt(x, z, null) == now.biome[x * 16 + z]
+        }
+
+    /**
      * The columns of [region] that [keep] allows, into [target] wherever it has no chunk of its own,
      * over what this mod has there already, and noted in [backups] for an undo ([note]). How many
      * chunks were written.

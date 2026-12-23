@@ -46,6 +46,13 @@ class ServerRecords(val folder: Path) {
      */
     val voxyServed = VisitLog(folder, io, "voxy-served-time")
     val dhServed = VisitLog(folder, io, "dh-served-time")
+
+    /**
+     * The land from the server on your map ([com.skystormer.skysmapexposer.serverdata.ServerGround]): the second the server's
+     * copy of each chunk is from, negative if its biomes are not sure, and the minute it was written there.
+     */
+    val mapServed = VisitLog(folder, io, "map-served-time")
+    val mapServedAt = VisitLog(folder, io, "map-served")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
@@ -63,6 +70,11 @@ class ServerRecords(val folder: Path) {
         worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
         downloadedGround.forget(dimension, chunkX, chunkZ)
         dhGround.forget(dimension, chunkX, chunkZ)
+        // These can be big, and the first look at one reads it from disk. The game must not wait for that.
+        later {
+            mapServed.forget(dimension, chunkX, chunkZ)
+            mapServedAt.forget(dimension, chunkX, chunkZ)
+        }
     }
 
     /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
@@ -98,12 +110,19 @@ class ServerRecords(val folder: Path) {
     }
 
     /** The server may send a million chunks. Copying a record that big takes too long for the client thread. */
-    private fun saveBig(log: VisitLog) {
+    private fun saveBig(log: VisitLog) = later { log.save(Runnable::run) }
+
+    private fun later(what: () -> Unit) {
         try {
-            io.execute { log.save(Runnable::run) }
+            io.execute(what)
         } catch (_: RejectedExecutionException) {
             // You left, and everything was saved just before that.
         }
+    }
+
+    private fun saveMapServed() {
+        saveBig(mapServed)
+        saveBig(mapServedAt)
     }
 
     fun save() {
@@ -111,6 +130,7 @@ class ServerRecords(val folder: Path) {
         guessedBiomes.save()
         downloadedGround.save()
         saveVoxySync()
+        saveMapServed()
         worldMapSyncIndex.save()
         flatRecord.save()
         saveCopies()
@@ -124,6 +144,8 @@ class ServerRecords(val folder: Path) {
         if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
         guessedBiomes.save(Runnable::run)
         downloadedGround.save(Runnable::run)
+        mapServed.save(Runnable::run)
+        mapServedAt.save(Runnable::run)
         worldMapSyncIndex.save(Runnable::run)
     }
 

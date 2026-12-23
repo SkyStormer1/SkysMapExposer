@@ -1204,6 +1204,7 @@
   "skysmapexposer.serverdata.saving": "Taking land from the server: %,d chunks saved, %,d being saved.",
   "skysmapexposer.serverdata.server_off": "The server has sending land switched off.",
   "skysmapexposer.serverdata.waiting": "Waiting for the server to answer.",
+  "skysmapexposer.serverdata.your_map": "your map",
   "skysmapexposer.settings.chunks.one": "%s chunk",
   "skysmapexposer.settings.chunks.other": "%s chunks",
   "skysmapexposer.settings.server_data": "Take land from the server",

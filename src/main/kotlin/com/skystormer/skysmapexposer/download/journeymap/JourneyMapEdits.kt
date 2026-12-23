@@ -19,6 +19,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.serverdata.MapLand
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -262,6 +263,44 @@ internal object JourneyMapEdits {
         return painter.paint(columns) { cx, cz ->
             if (besideAny(columns, cx, cz)) flatChunk(around, cx, cz, guesser, columns, patch.picture.guess) else null
         }?.also { landOnly(it, columns) }
+    }
+
+    /** The server's land in [patch] as JourneyMap paints it, for its live writer; null where it cannot. Off the client thread. */
+    fun paintServerLand(patch: MapLand.Patch): IntArray? = JourneyMapPainter.of(patch.dimension)?.paint(patch.land) { cx, cz ->
+        // JourneyMap takes a chunk it does not have for a hole, and draws a line along it.
+        if (!besideAny(patch.land, cx, cz)) null else patch.beside(cx, cz) ?: carriedOn(patch.land, cx, cz)
+    }
+
+    /** A chunk beside those of [region], as if their edges just carried on: flat to the shading, so no line is drawn there. */
+    internal fun carriedOn(region: SharedTerrain.Region, chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk {
+        val out = SharedTerrain.SharedChunk()
+        val x0 = (chunkX - region.regionX * CHUNKS) * 16
+        val z0 = (chunkZ - region.regionZ * CHUNKS) * 16
+        for (x in 0 until 16) for (z in 0 until 16) {
+            var nearest = Int.MAX_VALUE
+            for (nx in maxOf(0, (x0 shr 4) - 1)..minOf(CHUNKS - 1, (x0 shr 4) + 1)) for (nz in maxOf(0, (z0 shr 4) - 1)..minOf(CHUNKS - 1, (z0 shr 4) + 1)) {
+                val from = region.chunks[nz * CHUNKS + nx] ?: continue
+                val px = (x0 + x).coerceIn(nx * 16, nx * 16 + 15)
+                val pz = (z0 + z).coerceIn(nz * 16, nz * 16 + 15)
+                val away = kotlin.math.abs(x0 + x - px) + kotlin.math.abs(z0 + z - pz)
+                if (away >= nearest) continue
+                nearest = away
+                copyColumn(from, (px and 15) * 16 + (pz and 15), out, x * 16 + z)
+            }
+        }
+        return out
+    }
+
+    private fun copyColumn(from: SharedTerrain.SharedChunk, i: Int, to: SharedTerrain.SharedChunk, o: Int) {
+        to.state[o] = from.state[i]
+        to.height[o] = from.height[i]
+        to.top[o] = from.top[i]
+        to.biome[o] = from.biome[i]
+        to.light[o] = from.light[i]
+        to.glowing[o] = from.glowing[i]
+        to.overlays[o] = from.overlays[i]
+        to.bed[o] = from.bed[i]
+        to.bedBelow[o] = from.bedBelow[i]
     }
 
     /** Whether chunk ([chunkX], [chunkZ]) of the world touches one that [region] has. */
