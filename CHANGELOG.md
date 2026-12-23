@@ -7,6 +7,10 @@ One section per version, newest first, written from the commits when the version
 - **Bobby live sync** and **Distant Horizons live sync** (Terrain tab, Live sync, both off at first): the far terrain this mod filled in there is rebuilt when BlueMap redraws it, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled.
 - For Distant Horizons this works for ground filled from this version on. For older ground it can't be told whether it came from BlueMap or from you, so it is left alone.
 
+## 1.12.3
+
+- Fixed severe frame drops on the **Experimental** settings tab when Voxy or Worldmap live sync had many synced chunks: `VoxySyncIndex.count` is now maintained incrementally in O(1) without locking on the render thread, `VoxyLiveSync` warms sync indexes off the client thread and avoids eager counts while starting, and settings `StatusEntry` rows cache their text across repeated per-frame layout queries.
+
 ## 1.12.2
 
 - Minecraft 26.4 works as in 1.11.0. Voxy has no 26.4 version yet, so filling Voxy and Voxy live sync are for 26.2 and 26.3 only.
