@@ -122,10 +122,15 @@ class BobbyTarget private constructor(
 
     override fun wants(pos: ChunkPos): Boolean = pos in wanted(listOf(pos))
 
-    /** Every chunk's saved copy asked for at once: Bobby reads them on its own thread. */
+    /**
+     * Every chunk's saved copy asked for at once: Bobby reads them on its own thread. Read as saved, not with Bobby's
+     * loadTag: that says there is nothing where a chunk was saved by another Minecraft version, and what you explored
+     * then would be written over.
+     */
     override fun wanted(positions: List<ChunkPos>): Set<ChunkPos> {
-        val asked = positions.map { it to storage.loadTag(it) }
-        return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).isEmpty }.mapTo(HashSet()) { it.first }
+        val version = SharedConstants.getCurrentVersion().dataVersion().version()
+        val asked = positions.map { it to storage.read(it) }
+        return asked.filter { (_, saved) -> mayFill(saved.get(30, TimeUnit.SECONDS).orElse(null), version) }.mapTo(HashSet()) { it.first }
     }
 
     override fun prepare(chunk: BuiltChunk): Any = tag(chunk)
@@ -183,6 +188,12 @@ class BobbyTarget private constructor(
     companion object {
         /** Marks a chunk this mod made, so other tools can tell it from a real one. */
         const val MARKER = "skysmapexposer_bluemap"
+
+        fun isOurs(saved: CompoundTag): Boolean = saved.getBooleanOr(MARKER, false)
+
+        /** Whether a fill may write where [saved] is: nothing, or a chunk of ours that Bobby can't show, as another version than [version] made it. */
+        internal fun mayFill(saved: CompoundTag?, version: Int): Boolean =
+            saved == null || (isOurs(saved) && saved.getIntOr("DataVersion", 0) != version)
 
         fun create(level: ClientLevel, factory: PalettedContainerFactory): Result<FillTarget> {
             val manager = (level.chunkSource as? ClientChunkCacheExt)?.bobby_getFakeChunkManager()
@@ -340,6 +351,7 @@ class DhTarget private constructor(
      * one ("Missing cache"), so without it every chunk looked empty and was built again on each run.
      */
     private val cache = DhApi.Delayed.terrainRepo.createSoftCache()
+    private var saidNotRead = false
 
     /**
      * Only where DH has nothing but air for the chunk, and never a chunk you have loaded: DH takes
@@ -350,14 +362,18 @@ class DhTarget private constructor(
         if (level.chunkSource.hasChunk(pos.x(), pos.z())) return false
         val result = DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), cache)
         if (!result.success) {
-            // DH's own answer for ground it has nothing of. Any other failure (no world loaded yet,
-            // cancelled, an error of DH's) is not knowing, never "nothing": the fill drops DH and
-            // says why, rather than building over terrain DH may have.
-            if (result.message?.startsWith(DH_HAS_NOTHING) == true) return true
+            // DH could not read this place (its file, or too busy): not knowing, never "nothing". Left alone,
+            // as DH may have what you explored there, and the fill goes on elsewhere.
+            if (result.message?.startsWith(DH_COULD_NOT_READ) == true) {
+                if (!saidNotRead) Log.warn("Distant Horizons could not read what it has at chunk {}, {}: places like it are left out of this fill", pos.x(), pos.z())
+                saidNotRead = true
+                return false
+            }
+            // Any other failure (no world loaded yet, cancelled): the fill drops DH and says why.
             Log.warn("Distant Horizons could not say what it has at chunk {}, {}: {}", pos.x(), pos.z(), result.message)
             throw IllegalStateException(Ui.text("skysmapexposer.fill.cant_tell_what_it_has"))
         }
-        // Succeeding with no columns is DH's other way of saying it has nothing there ("No data found.").
+        // Succeeding with no columns is how DH says it has nothing there ("No data found.").
         val columns = result.payload ?: return true
         for (row in columns) for (column in row ?: continue) for (point in column ?: continue) {
             if (point != null && !point.blockStateWrapper.isAir) return false
@@ -381,8 +397,8 @@ class DhTarget private constructor(
     }
 
     companion object {
-        /** How DH 3.3 begins its failure for a place it has no data of, found in its own code. */
-        private const val DH_HAS_NOTHING = "Unable to find/generate any data"
+        /** How DH begins its failure for a place it could not read, found in the code of 3.3.3, 3.3.4 and 3.4.1. */
+        private const val DH_COULD_NOT_READ = "Unable to find/generate any data"
 
         fun create(level: ClientLevel): Result<FillTarget> {
             val proxy = DhApi.Delayed.worldProxy
