@@ -200,6 +200,7 @@ object MapExposerClient : ClientModInitializer {
     private fun leaveWorld() {
         left = false
         inWorld = false
+        lastLevel = null
         SetupPrompt.left()
         leaving("the server's land") { ServerData.left() }
         leaving("the BlueMap session") { Session.end() }
@@ -230,6 +231,9 @@ object MapExposerClient : ClientModInitializer {
     }
 
     private const val GONE_TICKS = 200
+
+    /** The world of the last tick, to see when it changes. */
+    private var lastLevel: ClientLevel? = null
 
     /** This mod's work each client tick. */
     private fun tick(client: Minecraft) {
@@ -275,6 +279,9 @@ object MapExposerClient : ClientModInitializer {
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
         if (ticks % 400 == 0L) recordLoadedChunks(client, records)
+        // Every 20 seconds, and as you go to another dimension.
+        if (ticks % 400 == 0L || client.level !== lastLevel) records.saveNew()
+        lastLevel = client.level
         if (ticks % 6000 == 0L) if (session != null) session.saveRecords() else records.save()
     }
 

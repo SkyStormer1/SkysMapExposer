@@ -105,24 +105,35 @@ class ServerRecords(val folder: Path) {
         if (lost.isNotEmpty()) Log.info("{} chunks given to Voxy may not have been taken in: looked at again next time", lost.size)
     }
 
+    /**
+     * The records that say whose land is where. First those that say a chunk may be yours, then those that say it is not.
+     * Taken from the last to the first and written from the first to the last ([saveTogether]).
+     */
+    private val whose: List<SavedRecord>
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, voxySyncIndex, worldMapSyncIndex)
+
+    /**
+     * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
+     * record from before that says it is BlueMap's. Costs the client thread nothing.
+     */
+    fun saveNew() = later { whose.reversed().map { it.takeNew() }.reversed().forEach { one -> one.forEach { it() } } }
+
+    /**
+     * Saves [records] so that the game closing at any moment never leaves one that says land is not yours without the one
+     * before it that says it is. They can be big: the server may send a million chunks. So this is not done on the client thread.
+     */
+    private fun saveTogether(records: List<SavedRecord>) = later { records.reversed().map { it.takeAll() }.reversed().forEach { one -> one.forEach { it() } } }
+
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
-    fun saveVoxySync() {
-        keptGround.save()
-        saveBig(servedGround)
-        saveBig(voxyServed)
-        voxySyncIndex.save()
-    }
+    fun saveVoxySync() = saveTogether(listOf(keptGround, servedGround, voxyServed, voxySyncIndex))
 
     /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
     fun saveCopies() {
         dhGround.save()
-        saveBig(dhServed)
+        dhServed.save()
         bobbyFlat.save()
         dhFlat.save()
     }
-
-    /** The server may send a million chunks. Copying a record that big takes too long for the client thread. */
-    private fun saveBig(log: VisitLog) = later { log.save(Runnable::run) }
 
     private fun later(what: () -> Unit) {
         try {
@@ -138,19 +149,9 @@ class ServerRecords(val folder: Path) {
         mapFlat.save()
     }
 
-    private fun saveMapServed() {
-        saveBig(mapServed)
-        saveBig(mapServedAt)
-    }
-
     fun save() {
-        visits.save()
-        guessedBiomes.save()
-        downloadedGround.save()
-        givenLand.save()
-        saveVoxySync()
-        saveMapServed()
-        saveMapSync()
+        saveTogether(whose)
+        mapFlat.save()
         flatRecord.save()
         saveCopies()
     }
@@ -161,12 +162,7 @@ class ServerRecords(val folder: Path) {
      */
     fun saveLate() {
         if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
-        guessedBiomes.save(Runnable::run)
-        downloadedGround.save(Runnable::run)
-        givenLand.save(Runnable::run)
-        mapServed.save(Runnable::run)
-        mapServedAt.save(Runnable::run)
-        worldMapSyncIndex.save(Runnable::run)
+        listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, worldMapSyncIndex).forEach { it.takeAll().forEach { write -> write() } }
     }
 
     /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */

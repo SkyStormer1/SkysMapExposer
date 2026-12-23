@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.RecordJournal
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.SavedRecord
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.chunkKey
@@ -26,12 +28,13 @@ class VoxySyncIndex(
     private val folder: Path,
     private val io: Executor,
     private val prefix: String = "voxy-sync",
-) {
+) : SavedRecord {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val syncedCounts = ConcurrentHashMap<String, Int>()
     private val hires3dCounts = ConcurrentHashMap<String, Int>()
     private val changed = HashSet<String>()
+    private val journal = RecordJournal(::fileFor)
 
     @Synchronized
     fun get(dimension: String, chunkX: Int, chunkZ: Int): Int =
@@ -44,9 +47,10 @@ class VoxySyncIndex(
     @Synchronized
     fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
         val map = entriesIn(dimension)
-        val prev = map.put(chunkKey(chunkX, chunkZ), EXTERNAL)
+        val key = chunkKey(chunkX, chunkZ)
+        val prev = map.put(key, EXTERNAL)
         if (prev > 0) {
-            changed.add(dimension)
+            changed(dimension, key, 0)
             syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
         }
         if (isHires3d(prev)) hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
@@ -56,9 +60,10 @@ class VoxySyncIndex(
     fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false) {
         val packed = pack(hash24, maxSectionOffset, hires3d)
         val map = entriesIn(dimension)
-        val prev = map.put(chunkKey(chunkX, chunkZ), packed)
+        val key = chunkKey(chunkX, chunkZ)
+        val prev = map.put(key, packed)
         if (prev != packed) {
-            changed.add(dimension)
+            changed(dimension, key, packed)
             if (prev <= 0) {
                 syncedCounts[dimension] = (syncedCounts[dimension] ?: 0) + 1
             }
@@ -72,9 +77,10 @@ class VoxySyncIndex(
 
     @Synchronized
     fun remove(dimension: String, chunkX: Int, chunkZ: Int) {
-        val removed = entriesIn(dimension).remove(chunkKey(chunkX, chunkZ))
+        val key = chunkKey(chunkX, chunkZ)
+        val removed = entriesIn(dimension).remove(key)
         if (removed > 0) {
-            changed.add(dimension)
+            changed(dimension, key, 0)
             syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
             if (isHires3d(removed)) {
                 hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
@@ -133,23 +139,52 @@ class VoxySyncIndex(
         hires3dCounts[dimension] ?: 0
     }
 
+    private fun changed(dimension: String, key: Long, value: Int) {
+        changed.add(dimension)
+        journal.changed(dimension, key, value)
+    }
+
+    /** What is new since the last save, to be written down by whoever saves. */
     @Synchronized
-    fun save(by: Executor = io) {
-        for (dimension in changed.toList()) {
-            val copy = Long2IntOpenHashMap(entriesIn(dimension))
-            val path = fileFor(dimension)
-            try {
-                by.execute { write(path, copy) }
-            } catch (_: RejectedExecutionException) {
-                return // the session has ended: still to be written, if by another thread
+    override fun takeNew(): List<() -> Unit> = journal.dimensions().map { dimension ->
+        val new = checkNotNull(journal.take(dimension));
+        { if (!journal.add(dimension, new)) synchronized(this) { journal.giveBack(dimension, new) } }
+    }
+
+    @Synchronized
+    override fun takeAll(): List<() -> Unit> = changed.toList().map { dimension ->
+        changed.remove(dimension)
+        val new = journal.take(dimension)
+        val copy = Long2IntOpenHashMap(entriesIn(dimension));
+        {
+            // What is new first. If the game closes before the small file is gone, it still ends with how things are now.
+            val added = new == null || journal.add(dimension, new)
+            if (write(fileFor(dimension), copy)) journal.done(dimension)
+            else synchronized(this) {
+                changed.add(dimension)
+                if (!added) journal.giveBack(dimension, checkNotNull(new))
             }
-            changed.remove(dimension)
+        }
+    }
+
+    /**
+     * Writes every dimension that has changed, [by] a thread that is not the client's. What cannot be
+     * written now is still to be.
+     */
+    fun save(by: Executor = io) {
+        if (synchronized(this) { changed.isEmpty() }) return
+        try {
+            by.execute { takeAll().forEach { it() } }
+        } catch (_: RejectedExecutionException) {
+            // The session has ended: still to be written, if by another thread.
         }
     }
 
     private fun entriesIn(dimension: String): Long2IntOpenHashMap =
         byDimension.getOrPut(dimension) {
             read(fileFor(dimension)).also { map ->
+                // The game closed before these were in the whole file.
+                if (journal.read(dimension) { key, value -> if (value == 0) map.remove(key) else map.put(key, value) }) changed.add(dimension)
                 var synced = 0
                 var hires = 0
                 val iter = map.long2IntEntrySet().fastIterator()
