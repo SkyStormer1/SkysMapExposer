@@ -59,6 +59,22 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
     }
 
     /**
+     * New ground is about to be filled from 3D tiles still to be downloaded, or from this flat tile itself. Its squares go on
+     * record as they are now, so a change from here on stands out; those that [had] older ground changed since are to be looked at again.
+     */
+    @Synchronized
+    fun beforeFill(dimension: String, tileX: Int, tileZ: Int, hashes: IntArray, at: Long, had: (Int) -> Boolean) {
+        val old = stored(dimension, tileX, tileZ, hashes.size) ?: return start(dimension, tileX, tileZ, hashes, at, had)
+        for (cell in hashes.indices) {
+            if (old[cell] == hashes[cell] || old[cell] == UNKNOWN) continue
+            if (had(cell)) {
+                old[cell] = AGAIN
+                changed.add(dimension)
+            } else set(dimension, tileX, tileZ, hashes.size, cell, hashes[cell], at)
+        }
+    }
+
+    /**
      * The squares of a flat tile downloaded at [at] that are not as recorded, given its [hashes], each with
      * when it was last known to be as recorded, 0 if never. The others are known to be so at [at].
      */

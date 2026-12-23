@@ -55,18 +55,55 @@ class CopySyncTest {
         sync.update(sync.copies, layout, 0, 0, { x, z -> asked += x to z; tileAt(x, z) }, { chunks, _ -> built(chunks) }, { stopped })
 
     @Test
-    fun `the first look only records, and later only squares with ground of ours are looked at`(@TempDir folder: Path) {
+    fun `ground with nothing on record is looked at once, and later only squares that changed`(@TempDir folder: Path) {
         val copy = Copy(folder, direct, setOf(ChunkPos(2, 0)))
         val sync = CopySync(world, listOf(copy)) { false }
         assertTrue(sync.compare(0, 0, size, hashes, 10L))
-        assertTrue(sync.cells.isEmpty())
-        val later = intArrayOf(9, 9, 3, 9)
-        assertTrue(sync.compare(0, 0, size, later, 20L))
-        assertEquals(listOf(1), sync.cells.map { it.cell })
-        // The others are on record now; the one with our ground only once it was brought up to date.
-        assertEquals(listOf(1), copy.flat.differing(world, 0, 0, later))
-        sync.compare(0, 0, size, later, 30L)
+        assertEquals(listOf(1), sync.cells.map { it.cell }, "it may have changed since it was filled")
+        assertEquals(listOf(1), copy.flat.differing(world, 0, 0, hashes), "on record only once it was brought up to date")
+        sync.compare(0, 0, size, hashes, 20L)
         assertEquals(1, sync.cells.size, "asked for once, however often it is found")
+        sync.cells.clear()
+        copy.flat.set(world, 0, 0, hashes.size, 1, hashes[1], 20L)
+        assertTrue(sync.compare(0, 0, size, hashes, 30L) && sync.cells.isEmpty())
+        assertTrue(sync.compare(0, 0, size, intArrayOf(9, 9, 3, 9), 40L))
+        assertEquals(listOf(1), sync.cells.map { it.cell })
+    }
+
+    @Test
+    fun `a change between the fill and the first look is found, and older ground there is looked at too`(@TempDir folder: Path) {
+        val copy = Copy(folder, direct, setOf(ChunkPos(0, 0), ChunkPos(2, 0)))
+        copy.flat.beforeFill(world, 0, 0, hashes, 10L) { false }
+        val sync = CopySync(world, listOf(copy)) { false }
+        assertTrue(sync.compare(0, 0, size, hashes, 20L) && sync.cells.isEmpty(), "nothing changed since")
+        assertTrue(sync.compare(0, 0, size, intArrayOf(1, 9, 3, 4), 30L))
+        assertEquals(listOf(1), sync.cells.map { it.cell })
+
+        // Another fill over the same tile, where square 0 had ground of ours before and square 2 had none.
+        copy.flat.beforeFill(world, 0, 0, intArrayOf(8, 5, 8, 4), 40L) { it == 0 }
+        assertEquals(listOf(0), copy.flat.differing(world, 0, 0, intArrayOf(8, 5, 8, 4)))
+        val fresh = FlatRecord(folder.resolve("other"), direct, "test-flat")
+        fresh.beforeFill(world, 0, 0, hashes, 10L) { it == 3 }
+        assertEquals(listOf(3), fresh.differing(world, 0, 0, hashes), "what was there may be from any time")
+    }
+
+    @Test
+    fun `nothing counts as dealt with while you change dimension`(@TempDir folder: Path) {
+        val copy = Copy(folder, direct, setOf(ChunkPos(0, 0)))
+        var here = false
+        // As in the game: in another level every chunk counts as loaded.
+        val sync = CopySync(world, listOf(copy), { here }) { !here }
+        copy.flat.beforeFill(world, 0, 0, hashes, 10L) { false }
+        val later = intArrayOf(9, 9, 9, 9)
+        assertFalse(sync.compare(0, 0, size, later, 20L))
+        assertEquals(4, copy.flat.differing(world, 0, 0, later).size)
+        assertFalse(update(sync).settled)
+        here = true
+        assertFalse(update(sync) { _, _ -> tile.also { here = false } }.settled, "left halfway")
+        here = true
+        assertTrue(sync.compare(0, 0, size, later, 30L))
+        assertEquals(listOf(0), sync.cells.map { it.cell })
+        assertTrue(update(sync).settled)
     }
 
     @Test
@@ -108,6 +145,10 @@ class CopySyncTest {
         assertTrue(update(sync) { _, _ -> CopySync.Got(null) }.settled && copy.written.isEmpty())
         copy.answer = LiveCopy.Written.LATER
         assertTrue(update(sync).let { it.later && !it.settled })
+        copy.answer = LiveCopy.Written.GIVEN
+        assertTrue(update(sync).let { it.later && !it.settled }, "handed over is not taken in")
+        copy.answer = LiveCopy.Written.SAME
+        assertTrue(update(sync).settled)
         for (trouble in listOf(IllegalStateException("not now"), NoSuchMethodError("gone"))) {
             copy.trouble = trouble
             assertTrue(update(sync).let { it.failed && !it.settled })
@@ -124,23 +165,48 @@ class CopySyncTest {
         assertEquals(listOf(ChunkPos(0, 0)), fine.written)
     }
 
+    private val given = 1_000_000L
+    private val dropped = given + DhGround.TAKING_IN_MS
+
     @Test
     fun `Distant Horizons ground is ours only while DH has the hash of what it was given`(@TempDir folder: Path) {
         val ground = DhGround(folder, direct)
-        assertFalse(ground.isOurs(world, 3, -4, 0), "never given")
-        ground.gave(world, 3, -4, hash = -77, before = 0)
-        assertTrue(ground.isOurs(world, 3, -4, 0), "not taken in yet")
-        assertFalse(ground.hasLanded(world, 3, -4, 0))
-        assertTrue(ground.hasLanded(world, 3, -4, -77))
-        assertFalse(ground.isOurs(world, 3, -4, 12345), "a real chunk came after it")
-        ground.gave(world, 3, -4, hash = 5, before = -77)
-        ground.gave(world, 1, 1, hash = 6, before = 0)
+        assertFalse(ground.isOurs(world, 3, -4, 0, given), "never given")
+        ground.gave(world, 3, -4, hash = -77, before = 0, at = given)
+        assertTrue(ground.isOurs(world, 3, -4, 0, given) && ground.isTakingIn(world, 3, -4, 0, given))
+        assertFalse(ground.isTakingIn(world, 3, -4, -77, given), "taken in")
+        assertTrue(ground.isOurs(world, 3, -4, -77, dropped))
+        assertFalse(ground.isOurs(world, 3, -4, 12345, given), "a real chunk came after it")
+        ground.gave(world, 1, 1, hash = 6, before = 0, at = given)
         ground.forget(world, 1, 1)
         ground.save()
         val again = DhGround(folder, direct)
-        assertTrue(again.isOurs(world, 3, -4, 5) && again.isOurs(world, 3, -4, -77))
-        assertFalse(again.isOurs(world, 3, -4, 0))
-        assertFalse(again.isOurs(world, 1, 1, 6), "you were there")
+        assertTrue(again.knows(world, 3, -4) && again.isOurs(world, 3, -4, -77, dropped) && again.isOurs(world, 3, -4, 0, given))
+        assertFalse(again.knows(world, 1, 1), "you were there")
+        again.forgetAll(world)
+        assertFalse(again.isOurs(world, 3, -4, -77, given))
+    }
+
+    @Test
+    fun `a chunk Distant Horizons never took in does not make its ground ours for good`(@TempDir folder: Path) {
+        val ground = DhGround(folder, direct)
+        // With DH's check for unchanged chunks off it has no hash, before or after: 0 says nothing.
+        ground.gave(world, 0, 0, hash = 5, before = 0, at = given)
+        assertFalse(ground.isOurs(world, 0, 0, 0, dropped))
+        assertFalse(ground.isTakingIn(world, 0, 0, 0, dropped), "given up on, so it can be given again")
+        // The clock was set back: not still being taken in for years.
+        assertFalse(ground.isTakingIn(world, 0, 0, 0, given - 5_000L))
+    }
+
+    @Test
+    fun `a second chunk that Distant Horizons drops leaves the first one ours`(@TempDir folder: Path) {
+        val ground = DhGround(folder, direct)
+        ground.gave(world, 0, 0, hash = 5, before = 0, at = given)
+        ground.gave(world, 0, 0, hash = 6, before = 0, at = given)
+        assertTrue(ground.isOurs(world, 0, 0, 5, dropped), "the first landed, the second did not")
+        assertTrue(ground.isOurs(world, 0, 0, 6, dropped))
+        for (hash in 7..20) ground.gave(world, 0, 0, hash, before = hash - 1, at = given)
+        assertTrue(ground.isOurs(world, 0, 0, 20, dropped) && !ground.isOurs(world, 0, 0, 5, dropped))
     }
 
     @Test

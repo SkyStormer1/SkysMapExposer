@@ -98,7 +98,10 @@ object VoxyLiveSync {
         val voxyEnabled: Boolean get() = target != null
         /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
         val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
-        val copySync = CopySync(dimension, copies) { isLoadedNow(dimension, it.x(), it.z()) }
+        val copySync = CopySync(dimension, copies, here = ::isHere) { isLoadedNow(dimension, it.x(), it.z()) }
+
+        /** Whether it still works for the level you are in; not once you changed dimension or left, before it is [stopped]. */
+        fun isHere(): Boolean = !stopped && Minecraft.getInstance().level === level
         @Volatile var no3dTiles = false
         val blueMap = BlueMap(session.server.url)
         val liveQueue = VoxySyncIndex.DebounceQueue()
@@ -183,6 +186,7 @@ object VoxyLiveSync {
             return
         }
 
+        forgetServersGround(session, dimension)
         val source = Config.terrainFillSource
         val current = job
         if (current != null && current.session === session && current.dimension == dimension &&
@@ -190,7 +194,7 @@ object VoxyLiveSync {
             (!wantVoxy || current.source == source) &&
             current.worldMapEnabled == wantWorldMap && !current.stopped &&
             current.copiesWanted == wantCopies && (wantCopies.isEmpty() || current.level === level) &&
-            !copyGotReady(current, level)
+            !copiesChanged(current, level)
         ) {
             current.copies.forEach { it.tick() }
             return
@@ -219,19 +223,34 @@ object VoxyLiveSync {
         started.thread = background("SkysMapExposer live sync") { work(started) }
     }
 
+    private var serverAskedAt = 0L
+
+    /** On a server that sends Distant Horizons its terrain, what was filled there may be the server's by now, and DH does not say so. */
+    private fun forgetServersGround(session: Session, dimension: String) {
+        val now = System.currentTimeMillis()
+        if (now - serverAskedAt < COPY_READY_EVERY_MS || !FillTarget.isInstalled("distanthorizons")) return
+        serverAskedAt = now
+        // A DH without these insides is not kept up to date at all.
+        if (try { DhTarget.serverSendsTerrain() } catch (_: LinkageError) { false }) session.dhGround.forgetAll(dimension)
+    }
+
     private fun copyOf(name: String, level: ClientLevel): Result<LiveCopy> = try {
-        if (name == "Bobby") BobbyTarget.create(level, PalettedContainerFactory.create(level.registryAccess())) else DhTarget.create(level)
+        if (name == "Bobby") BobbyTarget.create(level, PalettedContainerFactory.create(level.registryAccess())) else DhTarget.live(level)
     } catch (e: Exception) {
         Result.failure(e)
     } catch (e: LinkageError) {
         Result.failure(e)
     }
 
-    /** Whether a mod that was not ready when [job] started is by now: asked now and then, as DH opens its world after you join. */
-    private fun copyGotReady(job: Job, level: ClientLevel): Boolean {
+    /**
+     * Whether a mod that was not ready when [job] started is by now, or one no longer is: asked now and then, as DH opens its
+     * world after you join, and hears from the server after that.
+     */
+    private fun copiesChanged(job: Job, level: ClientLevel): Boolean {
         val now = System.currentTimeMillis()
-        if (job.copyNotes.isEmpty() || now - copiesAskedAt < COPY_READY_EVERY_MS) return false
+        if (job.copiesWanted.isEmpty() || now - copiesAskedAt < COPY_READY_EVERY_MS) return false
         copiesAskedAt = now
+        if (job.copies.any { it.unfit() != null }) return true
         return job.copiesWanted.filter { name -> job.copies.none { it.name == name } }.any { name -> copyOf(name, level).onSuccess { it.close() }.isSuccess }
     }
 
@@ -727,7 +746,9 @@ object VoxyLiveSync {
                 flatChecked.checked(tx to tz, chunkX, chunkZ, radius)
                 flatLeft -= tx to tz
                 if (job.copies.isNotEmpty() && rebuilder != null) {
-                    holdFlat(tx to tz, again = !job.copySync.compare(tx, tz, tileSize, FlatRecord.hashes(flat.tile), flat.fetchedAt))
+                    val told = job.copySync.compare(tx, tz, tileSize, FlatRecord.hashes(flat.tile), flat.fetchedAt)
+                    if (told && job.copySync.cells.none { it.tx == tx && it.tz == tz }) copyTries.remove(tx to tz)
+                    holdFlat(tx to tz, again = !told)
                 }
                 if (!job.voxyEnabled) return
                 val hashes = FlatRecord.hashes(flat.tile)
@@ -1052,7 +1073,7 @@ object VoxyLiveSync {
                     }
                     holdFlat(copyCell.tx to copyCell.tz, again)
                     // As with Voxy's: what is not up to date stays off the record.
-                    if (settled && !job.stopped) {
+                    if (settled && job.isHere()) {
                         copyCell.copy.flat.set(job.dimension, copyCell.tx, copyCell.tz, copyCell.cells, copyCell.cell, copyCell.hash, copyCell.seenAt)
                     }
                     continue

@@ -11,7 +11,18 @@ interface LiveCopy {
     /** What BlueMap's flat tiles looked like when this mod's ground was last up to date. */
     val flat: FlatRecord
 
-    enum class Written { WRITTEN, SAME, NOT_OURS, LATER }
+    enum class Written {
+        WRITTEN,
+
+        /** Handed over, but the mod has not taken it in yet and may still drop it: to be looked at again. */
+        GIVEN,
+        SAME,
+        NOT_OURS,
+        LATER,
+    }
+
+    /** Why the mod cannot be kept up to date (any more), or null. Asked now and then: its answer may change while you play. */
+    fun unfit(): String? = null
 
     /** Of [positions], the ones that hold what this mod wrote. Throws when that cannot be told now. */
     fun ours(positions: List<ChunkPos>): Set<ChunkPos>
@@ -32,7 +43,13 @@ interface LiveCopy {
  * Live sync for [copies]. Unlike with Voxy, nothing new is filled and only ground this mod wrote is
  * replaced, so it needs no dates: what BlueMap has now is always at least as new.
  */
-internal class CopySync(private val dimension: String, val copies: List<LiveCopy>, private val isLoaded: (ChunkPos) -> Boolean) {
+internal class CopySync(
+    private val dimension: String,
+    val copies: List<LiveCopy>,
+    /** Whether you are still in the level the [copies] are of. Elsewhere nothing can be told, which is never "nothing of ours". */
+    private val here: () -> Boolean = { true },
+    private val isLoaded: (ChunkPos) -> Boolean,
+) {
 
     /** A square of a flat tile that is not as [LiveCopy.flat] has it, with ground of ours in it. */
     class Cell(val copy: LiveCopy, val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long)
@@ -51,16 +68,14 @@ internal class CopySync(private val dimension: String, val copies: List<LiveCopy
 
     /**
      * Compares a flat tile downloaded at [at] with each copy's record, and puts the squares that differ and
-     * have ground of ours on [cells]. The first time there is nothing to compare with: it is only recorded.
-     * False when a copy could not say what is ours.
+     * have ground of ours on [cells]. A tile not on record counts as changed all over: its ground was filled by
+     * a version that recorded nothing, or the record was lost. False when a copy could not say what is ours.
      */
     fun compare(tx: Int, tz: Int, size: Int, hashes: IntArray, at: Long): Boolean {
         var all = true
         for (copy in copies) {
-            if (!copy.flat.has(dimension, tx, tz, size)) {
-                copy.flat.start(dimension, tx, tz, hashes, at) { false }
-                continue
-            }
+            if (!here()) return false
+            if (!copy.flat.has(dimension, tx, tz, size)) copy.flat.start(dimension, tx, tz, hashes, at) { true }
             val differing = copy.flat.differing(dimension, tx, tz, hashes)
             if (differing.isEmpty()) continue
             val chunks = differing.associateWith { chunksIn(tx, tz, size, it) }
@@ -92,6 +107,7 @@ internal class CopySync(private val dimension: String, val copies: List<LiveCopy
     ): Looked {
         val x = layout.blockX(hx)
         val z = layout.blockZ(hz)
+        if (!here()) return Looked(false)
         val under = chunksOver(x..x + layout.tileSize - 1, z..z + layout.tileSize - 1).filterNot(isLoaded)
         var failed = false
         val ours = among.mapNotNull { copy ->
@@ -115,17 +131,23 @@ internal class CopySync(private val dimension: String, val copies: List<LiveCopy
             if (chunk.pos !in chunks) continue
             when (attempt(copy) { copy.replace(chunk) { !stopped() && !isLoaded(chunk.pos) } }) {
                 LiveCopy.Written.WRITTEN -> written++
+                LiveCopy.Written.GIVEN -> {
+                    written++
+                    later = true
+                }
                 LiveCopy.Written.LATER -> later = true
                 LiveCopy.Written.SAME, LiveCopy.Written.NOT_OURS -> {}
                 null -> failed = true
             }
         }
-        return Looked(!failed && !later, failed, later)
+        return Looked(!failed && !later && here(), failed, later)
     }
 
+    /** Null when that cannot be told: also while you change dimension or leave, when every chunk counts as loaded. */
     private fun oursOf(copy: LiveCopy, positions: List<ChunkPos>): Set<ChunkPos>? {
-        val here = positions.filterNot(isLoaded)
-        return if (here.isEmpty()) emptySet() else attempt(copy) { copy.ours(here) }
+        val far = positions.filterNot(isLoaded)
+        val ours = if (far.isEmpty()) emptySet() else attempt(copy) { copy.ours(far) }
+        return ours.takeIf { here() }
     }
 
     /** One mod's trouble never stops the others, nor live sync. */
