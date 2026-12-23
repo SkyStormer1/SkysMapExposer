@@ -8,6 +8,8 @@ One section per version, newest first, written from the commits when the version
 - **Size limit for backups** (Storage tab), 1 GB for each server at first. The oldest copies go first, and nothing is kept back from that, not even the newest undo or a copy you made yourself. Copies you have from before this version are only deleted once you said so in chat. If a job's own copies may be more than the limit, it asks before it starts.
 - An undo on JourneyMap's map is saved right away, and holds if you leave or close the game right after it: what JourneyMap saved over it is put right, at the latest when you join again. Anything you explored since stays.
 - When a clear or a friend's map asks before it goes over your limit for backups, the buttons and answers say what it does, no longer "Download".
+- `/mapexposer backups` and `/mapexposer restore` work without a map mod too, for the chunks kept from Bobby.
+- In the settings, the texts on the sliders are no longer cut off, in German too.
 - If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
 - An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. **[Undo]** and **[Redo]** only show when there is something to put back.
 - Live sync and land from the server copy a region again only if land you visited there changed since the last copy, not each time you join. Once their copies reach the limit, they leave land you explored alone until you join again, and say so.

@@ -184,11 +184,12 @@ object Commands {
                         .then(ClientCommands.literal("on").executes { setWorldMapSync(it, true) })
                         .then(ClientCommands.literal("off").executes { setWorldMapSync(it, false) })
                 )
+        // Also without a map mod: Bobby's chunks are copied too.
+        BackupCommands.commands(root)
         val adapter = MapMods.adapter
         if (adapter?.canDownload == true) root.then(DownloadOffer.command())
         if (adapter != null) {
             root.then(ClearRules.command())
-            BackupCommands.commands(root)
             // The terrain of the chunks picked, or of the whole map shown, to a file in the shared maps folder.
             root.then(SharedTerrain.command { area, confirmed -> adapter.saveTerrain(area, confirmed) })
         }
