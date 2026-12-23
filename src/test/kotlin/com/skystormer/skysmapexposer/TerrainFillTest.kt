@@ -95,6 +95,18 @@ class TerrainFillTest {
     }
 
     @Test
+    fun `a tile still being fetched is never let go of for room, so it is not downloaded twice`() {
+        val tiles = SharedTiles<Int>(2)
+        val underWay = (1L..5L).associateWith { java.util.concurrent.CompletableFuture<Int>() }
+        for ((key, tile) in underWay) tiles.get(key) { tile }
+        for ((key, tile) in underWay) assertTrue(tiles.get(key) { throw AssertionError("asked for twice") } === tile)
+        // Once they are in, only as many as it keeps stay.
+        for (tile in underWay.values) tile.complete(1)
+        tiles.get(6L) { java.util.concurrent.CompletableFuture.completedFuture(1) }
+        assertEquals(listOf(5L, 6L), (1L..6L).filter { tiles.peek(it) != null })
+    }
+
+    @Test
     fun `SharedTiles evicts oldest completed entries past byte cap and keeps in-flight futures`() {
         val tiles = SharedTiles<Int>(keep = 16, maxBytes = 100L) { it.toLong() }
         val inFlight = java.util.concurrent.CompletableFuture<Int>()

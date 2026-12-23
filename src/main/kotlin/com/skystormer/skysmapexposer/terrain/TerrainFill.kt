@@ -48,16 +48,18 @@ import kotlin.math.max
  * them. A tile that failed is asked for again by the next piece, not shared as a hole. One thread.
  */
 internal class SharedTiles<T>(
-    keep: Int,
+    private val keep: Int,
     private val maxBytes: Long = Long.MAX_VALUE,
     private val sizeOf: (T) -> Long = { 0L },
 ) {
-    private val tiles = lruMap<Long, CompletableFuture<T>>(keep)
+    /** The least recently used first. One still being fetched is never let go of for room: it would be downloaded twice. */
+    private val tiles = LinkedHashMap<Long, CompletableFuture<T>>(16, 0.75f, true)
 
     /** Tile [key] as being fetched or read, else as [fetch] starts fetching it. */
     fun get(key: Long, fetch: () -> CompletableFuture<T>): CompletableFuture<T> =
         tiles[key]?.takeUnless { it.isCompletedExceptionally } ?: fetch().also {
             tiles[key] = it
+            trimCount()
             trimBytes()
         }
 
@@ -72,6 +74,11 @@ internal class SharedTiles<T>(
     /** Lets go of every tile that is not still being fetched. */
     fun release() {
         tiles.values.removeIf { it.isDone }
+    }
+
+    private fun trimCount() {
+        val iter = tiles.values.iterator()
+        while (tiles.size > keep && iter.hasNext()) if (iter.next().isDone) iter.remove()
     }
 
     private fun trimBytes() {

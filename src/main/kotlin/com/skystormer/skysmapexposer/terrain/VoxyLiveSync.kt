@@ -572,10 +572,6 @@ object VoxyLiveSync {
                     Thread.sleep(200)
                 }
                 if (job.stopped) break
-                if (MemoryGuard.game.level == MemoryGuard.Level.CLOSE) {
-                    synchronized(hiresCache) { hiresCache.clear() }
-                    synchronized(sharedDecoded) { sharedDecoded.clear() }
-                }
 
                 val now = System.currentTimeMillis()
                 // `review-1.11.md` P2 #10: catch-up after missed SSE events or periodic revalidation.
@@ -1322,9 +1318,9 @@ object VoxyLiveSync {
     private const val REORDER_CHUNKS = 8
     private const val MAX_INGEST_QUEUE = 400
     private const val MAX_HIRES_BYTES = 32 * 1024 * 1024
-    private const val MAX_DECODED_TILES = 6
-    private const val MAX_DECODED_HIRES = 6
-    private const val MAX_SHARED_DECODED = 6
+    private const val MAX_DECODED_TILES = 12
+    private const val MAX_DECODED_HIRES = 16
+    private const val MAX_SHARED_DECODED = 16
     private const val MAX_HIRES_CACHE_BYTES = 32L * 1024L * 1024L
     private const val IDLE_CACHE_MS = 15_000L
     private const val MAX_SHARED_UPDATES = 64
