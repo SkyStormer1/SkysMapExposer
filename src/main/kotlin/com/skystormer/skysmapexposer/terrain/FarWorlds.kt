@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.terrain
 
+//? if <26.4 {
 import com.skystormer.skysmapexposer.biomes.BiomeZoom
+//?}
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import net.minecraft.client.multiplayer.ClientLevel
 
