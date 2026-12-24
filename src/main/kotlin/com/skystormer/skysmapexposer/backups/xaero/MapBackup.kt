@@ -42,9 +42,10 @@ object MapBackup {
      * of the same name never land on each other. [Kept.Yes] means a copy exists afterwards, which
      * is also the case when there is no file yet: a region that does not exist is restored by
      * deleting whatever gets written, and [restore] does that. With [live], a copy for that
-     * session's live sync, in its own folder ([Backups.LiveCopies]).
+     * session's live sync, in its own folder ([Backups.LiveCopies]). [copied] is told the batch's
+     * name once a copy is in it, before the region is written to; on the copying thread.
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Session? = null): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, live: Session? = null, copied: ((String) -> Unit)? = null): Kept {
         val file = regionFile(x, z)
         val id = if (live != null) "live|${origin.folder}|$file" else "${origin.folder}|$file"
         if (id in kept) return Kept.Yes
@@ -65,6 +66,7 @@ object MapBackup {
             copying[id] = COPIER.submit<Kept> {
                 try {
                     if (live != null) Backups.LiveCopies.copy(origin.folder, into, file) else Backups.copyAside(origin.folder, into, file)
+                    copied?.invoke(into.fileName.toString())
                     Kept.Yes
                 } catch (e: Throwable) {
                     notCopied(x, z, e)

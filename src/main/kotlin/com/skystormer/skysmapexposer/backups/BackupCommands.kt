@@ -24,6 +24,7 @@ import com.skystormer.skysmapexposer.backups.Backups.server
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
 import net.minecraft.network.chat.Component
@@ -140,12 +141,13 @@ object BackupCommands {
             )
             return 1
         }
+        // In the history from its first region on: after a crash, undo would else take back the change before it.
+        preview.started = { before -> changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), before, root = root) }
         val refused = adapter.restore(preview) { restored, note ->
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
             }
-            changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), restored.before)
             if (restored.failed != null) return@restore stoppedPartWay(context, restored, note)
             context.source.sendFeedback(
                 Component.literal(Ui.plural("skysmapexposer.backup.put_back_regions", restored.regions.size, where, name))
@@ -207,6 +209,19 @@ object BackupCommands {
     }
 
     /**
+     * To be told the copy of before once an undo, or a [redo], of [what] has put its first region back: noted as a change of
+     * its own right then, so if the game closes on it, undo still finds what was there. Once only.
+     */
+    internal fun beginning(root: Path, extension: String, what: String, redo: Boolean): (String) -> Unit {
+        val noted = AtomicBoolean()
+        return { before ->
+            if (noted.compareAndSet(false, true)) {
+                changed(extension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", what), before, keepRedo = true, root = root)
+            }
+        }
+    }
+
+    /**
      * `undo` takes back the last change to this map ([UndoHistory.toUndo]), `redo` puts back the last
      * one undone ([UndoHistory.toRedo]): what it would do, with a button; [confirmed], does it.
      */
@@ -246,7 +261,10 @@ object BackupCommands {
             )
             return 1
         }
-        // Nothing else can change the history meanwhile: no job or other restore starts while this runs.
+        // Nothing else can change the history meanwhile: no job or other restore starts while this runs. Once it is
+        // over, [history] is saved over what is noted while it is not.
+        val begun = beginning(root, adapter.regionExtension, step.what, redo)
+        preview.started = begun
         val refused = adapter.restore(preview) { restored, note ->
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
@@ -255,7 +273,7 @@ object BackupCommands {
             if (restored.failed != null) {
                 // Not undone or redone after all: what it did put back is a change of its own, undone
                 // first; what could be redone, this step included, still can be.
-                changed(adapter.regionExtension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", step.what), restored.before, keepRedo = true)
+                begun(restored.before)
                 return@restore stoppedPartWay(context, restored, note)
             }
             if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)

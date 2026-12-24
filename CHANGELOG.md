@@ -9,6 +9,7 @@ Fixes only: nothing new, and no settings changed.
 - Undo and backups on Xaero's map always have your newest exploring in them. Up to the last minute of it could be missing, and undoing a download over land you had only just explored could take that land away.
 - Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
 - Undo finds a download you left the server during.
+- If the game crashes during a download, clear, friend's map, restore, undo or redo, undo takes back that one, not the change before it.
 - `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
 - Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
 - On networks with several worlds behind one address, putting a copy back on Xaero's map no longer mixes one world's map into another's.

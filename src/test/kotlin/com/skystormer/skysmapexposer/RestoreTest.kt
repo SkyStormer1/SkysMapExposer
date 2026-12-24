@@ -1,12 +1,15 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -255,6 +258,45 @@ class RestoreTest {
         file(world.overworld, "0_0.zip", "explored", date = 1_000_000L)
         file(world.overworld, "1_0.zip", "download")
         for (entry in entries) assertFalse(Backups.isPutBack(batch, world.overworld, entry), entry)
+    }
+
+    @Test
+    fun `a restore is noted for undo from its first region on, not only at its end`(@TempDir root: Path) {
+        val world = World(root)
+        batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, Int.MAX_VALUE, world.overworld, server), "0_0.zip" to "old", "1_0.zip" to "old")
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val noted = ArrayList<String>()
+        preview.started = { noted += it }
+        var put = 0
+        val restored = Backups.putBack(world.backups, preview, server) { batch, target, entry ->
+            assertEquals(if (put++ == 0) 0 else 1, noted.size)
+            Backups.putBackFile(batch, target, entry)
+        }
+        assertEquals(listOf(restored.before), noted)
+        // One that changed nothing is no change to undo.
+        noted.clear()
+        assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server) { _, _, _ -> throw java.io.IOException("in use") } }
+        assertTrue(noted.isEmpty())
+    }
+
+    @Test
+    fun `an undo the game closes on can be undone itself`(@TempDir root: Path) {
+        val world = World(root)
+        val name = "2026-12-18_10-00-00-Overworld"
+        batch(world, name, Backups.Origin(overworld, Int.MAX_VALUE, world.overworld, server), "0_0.zip" to "before", "1_0.zip" to "before")
+        for (region in listOf("0_0.zip", "1_0.zip")) file(world.overworld, region, "after")
+        BackupCommands.changed(".zip", "a download", name, root = world.backups)
+        val undoing = Backups.preview(world.backups, name, false, server, null).first!!
+        undoing.started = BackupCommands.beginning(world.backups, ".zip", "a download", redo = false)
+        assertThrows(Error::class.java) {
+            Backups.putBack(world.backups, undoing, server) { from, into, entry ->
+                if (entry.startsWith("1")) throw Error("the game closes")
+                Backups.putBackFile(from, into, entry)
+            }
+        }
+        val newest = UndoHistory.fromJson(Files.readString(world.backups.resolve("history.json"))).toUndo(".zip")!!.batch
+        assertNotEquals(name, newest)
+        assertEquals("after", Files.readString(world.backups.resolve(newest).resolve("0_0.zip")))
     }
 
     @Test
