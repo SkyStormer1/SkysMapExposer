@@ -106,7 +106,25 @@ class ExploredMarksTest {
         records.mapServed.note(world, 1, 0, 9000)
         records.downloadedGround.record(world, 2, 0, 50)
         records.givenLand.note(world, 3, 0, 50)
-        assertEquals(listOf(true, false, false, false, true), (0..4).map { VisitedLand.exploredForFile(records, world, it, 0) })
+        assertEquals(listOf(true, true, false, false, true), (0..4).map { VisitedLand.exploredForFile(records, world, it, 0) })
+        records.close()
+    }
+
+    @Test
+    fun `land you explored stays explored in a file, whatever was written over it since`() {
+        val records = ServerRecords(folder)
+        // Explored, then downloaded.
+        records.sawReal(world, 0, 0, 50, arrived = true)
+        records.downloadedGround.record(world, 0, 0, 60)
+        // Downloaded, then explored.
+        records.downloadedGround.record(world, 1, 0, 50)
+        records.sawReal(world, 1, 0, 60, arrived = true)
+        // Only downloaded.
+        records.downloadedGround.record(world, 2, 0, 50)
+        // Explored, then a friend's map went over it.
+        records.sawReal(world, 4, 0, 50, arrived = true)
+        DownloadedGround.noteFriends(records, world, 0, 0, listOf(4 to 0), BitSet(), folder)
+        assertEquals(listOf(true, true, false, true, true), (0..4).map { VisitedLand.exploredForFile(records, world, it, 0) }, "3 has no record")
         records.close()
     }
 

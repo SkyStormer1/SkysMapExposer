@@ -453,7 +453,7 @@ class ServerDataTest {
         for (n in 1L..Wanted.MAX_TRIES) {
             assertTrue(at in wanted.fresh(0).chunks)
             wanted.arrived(at)
-            wanted.notRead(at)
+            assertEquals(n == Wanted.MAX_TRIES, wanted.notRead(at), "only the last try is worth a warning")
             assertFalse(at in wanted.fresh(0).chunks, "not right away")
             repeat((Wanted.UNREAD_TICKS * n).toInt()) { wanted.next(0, 0, 0) { false } }
         }

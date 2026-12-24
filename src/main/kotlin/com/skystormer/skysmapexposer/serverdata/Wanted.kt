@@ -191,10 +191,11 @@ class Wanted {
         if (!again) settled.add(at)
     }
 
-    /** A mod can't say what it has there, so it was left alone. Asked for again after a while, and after [MAX_TRIES] only once it changes. */
-    fun notRead(at: Long) {
+    /** A mod can't say what it has there, so it was left alone. Asked for again after a while, and after [MAX_TRIES] only once it changes. Whether that was the last try. */
+    fun notRead(at: Long): Boolean {
         saved(at, null)
         if (!settled.contains(at)) notBefore.put(at, ticks + UNREAD_TICKS * failures.get(at))
+        return failures.get(at) >= MAX_TRIES
     }
 
     /** It was sent, but we had to drop it. Nothing is wrong with the chunk itself, so it is asked for again. */
