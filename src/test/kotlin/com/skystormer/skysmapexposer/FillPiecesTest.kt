@@ -1,5 +1,13 @@
 package com.skystormer.skysmapexposer
 
+import net.minecraft.world.level.chunk.PalettedContainer
+import net.minecraft.world.level.chunk.LevelChunkSection
+import net.minecraft.world.level.chunk.DataLayer
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.biome.Biome
+import net.minecraft.resources.ResourceKey
+import com.skystormer.skysmapexposer.terrain.tellBiomes
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.GameStandIn.Companion.HEIGHT
 import com.skystormer.skysmapexposer.GameStandIn.Companion.MIN_Y
 import com.skystormer.skysmapexposer.GameStandIn.Companion.OVERWORLD
@@ -181,6 +189,37 @@ class FillPiecesTest {
 
     private fun field(x: Int, z: Int, height: Int) {
         answers[x to z] = TestGround.png(40, { _, _ -> 0xFF7F7F7F.toInt() }, { _, _ -> height })
+    }
+
+    /** Leaves in [biome], as a section. */
+    private fun leaves(biome: ResourceKey<Biome>): LevelChunkSection {
+        val holder = TestGround.registries.lookupOrThrow(Registries.BIOME).getOrThrow(biome)
+        val section = LevelChunkSection(factory.createForBlockStates(), PalettedContainer(holder, factory.biomeStrategy()))
+        section.setBlockState(0, 0, 0, Blocks.OAK_LEAVES.defaultBlockState(), false)
+        return section
+    }
+
+    @Test
+    fun `Voxy knows the biomes of what it is given, one after the other, before it gets it`() {
+        val heard = ArrayList<Pair<Int, Int>>()
+        game.engine.mapper.setBiomeCallback { heard += it.id to game.inLine }
+        fun fill(x: Int, biome: ResourceKey<Biome>) =
+            game.target.accept(BuiltChunk(ChunkPos(x, 0), -4, arrayOf(leaves(biome)), arrayOf(DataLayer()), arrayOf(DataLayer())), replaceExisting = false)
+        assertTrue(fill(0, Biomes.DESERT))
+        assertTrue(fill(1, Biomes.DESERT))
+        // The server's land goes the same way.
+        assertTrue(game.target.giveSent(2, 0, listOf(Section(0, leaves(Biomes.PLAINS), null, null))))
+        assertEquals(listOf(0 to 0, 1 to 2), heard, "each once, with only what came before it in line")
+    }
+
+    @Test
+    fun `a section's biomes are made known once, in order`() {
+        val heard = ArrayList<Int>()
+        game.engine.mapper.setBiomeCallback { heard += it.id }
+        val sections = listOf(Section(0, leaves(Biomes.DESERT), null, null), Section(1, leaves(Biomes.PLAINS), null, null))
+        sections.forEach { game.engine.mapper.tellBiomes(it.blocks) }
+        sections.forEach { game.engine.mapper.tellBiomes(it.blocks) }
+        assertEquals(listOf(0, 1), heard)
     }
 
     private fun run(job: FillJob, tiles: Set<Pair<Int, Int>>): Counts {

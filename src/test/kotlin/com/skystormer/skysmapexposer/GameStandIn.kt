@@ -105,13 +105,18 @@ internal class GameStandIn(folder: Path, url: String = "http://127.0.0.1:1/") : 
         }
     }) as MapAdapter
 
+    /** How many sections Voxy was given and has not taken in. */
+    val inLine: Int get() = line().size
+
+    private fun line() = VoxelIngestService::class.java.getDeclaredField("ingestQueue").apply { isAccessible = true }.get(voxy.ingestService) as Queue<*>
+
     /**
      * Has Voxy take in all it was given. Not by its own way of doing it: that reads parts of the game that are only open
      * to it once it is loaded as a mod.
      */
     fun settle() {
         val service = voxy.ingestService
-        val queue = VoxelIngestService::class.java.getDeclaredField("ingestQueue").apply { isAccessible = true }.get(service) as Queue<*>
+        val queue = line()
         while (true) {
             val given = queue.poll() ?: break
             val parts = given.javaClass.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.map { it.apply { isAccessible = true }.get(given) }

@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.terrain
 
+import net.minecraft.world.level.chunk.LevelChunkSection
+import net.minecraft.world.level.biome.Biome
+import net.minecraft.core.Holder
 import me.cortex.voxy.common.voxelization.VoxelizedSection
 import me.cortex.voxy.common.voxelization.WorldVoxilizedSectionMipper
 import me.cortex.voxy.common.world.WorldEngine
@@ -55,7 +58,7 @@ internal fun mergeSeen(engine: WorldEngine, chunk: BuiltChunk, minY: Int, height
                     *///?} else {
                     val guessed = chunk.sections[s].getNoiseBiome(x shr 2, (y and 15) shr 2, z shr 2)
                     //?}
-                    val own = if (biome >= 0) biome else mapper.getIdForBiome(guessed)
+                    val own = if (biome >= 0) biome else mapper.inOrder(guessed)
                     Mapper.composeMappingId(light.toByte(), mapper.getIdForBlockState(state), own)
                 }
             }
@@ -98,3 +101,16 @@ internal fun readGround(engine: WorldEngine, pos: ChunkPos, minY: Int, height: I
     }
     return ground
 }
+
+private val biomeOrder = Any()
+
+/**
+ * Voxy's number for [biome], given it now if it has none. Voxy numbers biomes on the threads that take chunks in, and hears
+ * of each from them a moment later: of two new at once it may hear of the second first, and it then crashes if it works
+ * out the colour of a leaf before the other (`ModelFactory`, "biome is null", 0.2.21). So what this mod gives it is made
+ * known here first, one biome after the other ([tellBiomes]). What you explore yourself is still up to Voxy.
+ */
+internal fun Mapper.inOrder(biome: Holder<Biome>): Int = synchronized(biomeOrder) { getIdForBiome(biome) }
+
+/** Makes the biomes of [section] known, before Voxy is given it. */
+internal fun Mapper.tellBiomes(section: LevelChunkSection) = section.biomes.getAll { inOrder(it) }

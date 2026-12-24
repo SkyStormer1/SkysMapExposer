@@ -427,9 +427,11 @@ class VoxyTarget private constructor(
     internal fun giveSent(x: Int, z: Int, sections: List<Section>): Boolean =
         sections.all { !closed && give(world, it.blocks, x, it.y, z, it.blockLight ?: EMPTY_BLOCK_LIGHT, it.skyLight ?: EMPTY_BLOCK_LIGHT) }
 
-    /** Puts one section in Voxy's queue; false if it is not taken. */
-    private fun give(world: WorldIdentifier, section: LevelChunkSection, x: Int, y: Int, z: Int, blockLight: DataLayer, skyLight: DataLayer): Boolean =
-        VoxelIngestService.rawIngest(world, section, x, y, z, blockLight, skyLight).also { if (it) VoxyInLine.game.gaveSection() }
+    /** Puts one section in Voxy's queue, its biomes made known first ([tellBiomes]); false if it is not taken. */
+    private fun give(world: WorldIdentifier, section: LevelChunkSection, x: Int, y: Int, z: Int, blockLight: DataLayer, skyLight: DataLayer): Boolean {
+        world.nullable?.mapper?.tellBiomes(section)
+        return VoxelIngestService.rawIngest(world, section, x, y, z, blockLight, skyLight).also { if (it) VoxyInLine.game.gaveSection() }
+    }
 
     /**
      * Writes only what BlueMap shows of [chunk] into what Voxy has there ([mergeSeen]). False if Voxy went

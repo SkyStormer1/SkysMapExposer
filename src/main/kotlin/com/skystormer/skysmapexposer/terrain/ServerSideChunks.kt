@@ -68,6 +68,8 @@ object ServerSideChunks {
         records?.servedGround?.record(dimension, chunkX, chunkZ, minute)
         records?.voxySyncIndex?.remove(dimension, chunkX, chunkZ)
         records?.voxyWorlds?.note(dimension, chunkX, chunkZ, world)
+        // Here, as with that mod installed it is the one that hands them to Voxy.
+        for (section in sections) mapper.tellBiomes(section.blocks)
         return sections
     }
 
