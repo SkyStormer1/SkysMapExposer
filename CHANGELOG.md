@@ -23,6 +23,14 @@ One section per version, newest first, written from the commits when the version
 - Markers show on a BlueMap that keeps its live data in another place, and stay when it does not answer for a moment.
 - Players you locked on to are not forgotten when their file can't be read: it is copied aside.
 - The marker list no longer starts its tooltips again each second as you walk, and the mouse wheel turns the pages of **Edit menu**.
+- **A tile BlueMap fails to send costs a download only its region.** It is tried again after the others, and named at the end if it still fails. It ended the whole download before.
+- Land from the server no longer stays black on a second map: after changing between Xaero's World Map and JourneyMap, or in another of a network's worlds.
+- Land from the server is kept up to date again on a server whose clock was ahead once.
+- If the game closes part way through an undo or a restore, you are told the next time you join, with a button that takes that part back.
+- The end of a big undo no longer freezes the game for a moment.
+- If you leave during a download into Xaero's map, the area it was at still counts as BlueMap's and is kept up to date.
+- Shares and pings from before no longer carry over when a network moves you to another of its servers.
+- An error in one part of this mod's work each tick is logged and no longer closes the game.
 - Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
 - Putting a new address first for a server no longer makes its undo history and tiles look gone.
 - On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.

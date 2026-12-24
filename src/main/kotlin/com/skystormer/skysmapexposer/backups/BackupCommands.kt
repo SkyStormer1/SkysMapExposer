@@ -179,12 +179,13 @@ object BackupCommands {
             if (!inHistory) changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), before, root = root)
             inHistory = true
         }
+        val unfinished = UnfinishedUndo(adapter.regionExtension, name, redo = false, restore = true)
         preview.started = {
             change(it)
-            UnfinishedUndo.forget(root)
+            unfinished.begins(root)
         }
         plan(preview, redo = false) { plan ->
-            UnfinishedUndo(adapter.regionExtension, name, redo = false, restore = true).write(root)
+            unfinished.write(root)
             context.source.sendFeedback(Component.literal(Ui.text("skysmapexposer.backup.putting_back", where)))
             carryOut(adapter, plan) { restored, note ->
                 UnfinishedUndo.forget(root)
@@ -292,6 +293,8 @@ object BackupCommands {
         val root = backupRoot() ?: return
         val left = UnfinishedUndo.read(root)?.takeIf { it.map == MapMods.adapter?.regionExtension } ?: return
         UnfinishedUndo.forget(root)
+        // What it had put back by then is the newest change in the history ([beginning]), so undo takes that back.
+        if (left.begun) return withButton(redo = false, Ui.text("skysmapexposer.backup.puts_back_your_map")) { Ui.notice(withIt(Ui.text("skysmapexposer.backup.closed_part_way", left.what), it)) }
         if (left.restore) {
             // Its copy may be gone by now.
             val button = if (hasCopies(root.resolve(left.what))) restoreButton(left.what, Ui.text("skysmapexposer.backup.tries_again")) else null
@@ -426,10 +429,10 @@ object BackupCommands {
         // Nothing else can change the history meanwhile: no job or other restore starts while this runs. Once it is
         // over, [history] is saved over what is noted while it is not.
         val begun = beginning(root, adapter.regionExtension, step.what, redo)
-        UnfinishedUndo(adapter.regionExtension, step.what, redo).write(root)
+        val unfinished = UnfinishedUndo(adapter.regionExtension, step.what, redo).also { it.write(root) }
         preview.started = {
             begun(it)
-            UnfinishedUndo.forget(root)
+            unfinished.begins(root)
         }
         carryOut(adapter, plan) { restored, note ->
             UnfinishedUndo.forget(root)

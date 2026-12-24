@@ -586,15 +586,20 @@ object Backups {
             val then = if (records == null) emptyMap() else result.getOrNull()?.let { recordsIn(preview, it.regions) }.orEmpty()
             BackupLimit.letGo(preview.batch)
             BackupLimit.look()
-            Minecraft.getInstance().execute {
-                restoring = false
-                result.onSuccess { restored ->
-                    // Not if you moved on to another server meanwhile, whose records these are not.
+            // Off the game thread: a big undo goes through millions of notes. Not if you moved on to another server
+            // meanwhile, whose records these are not.
+            result.onSuccess { restored ->
+                Log.guarded("Could not note whose land was put back") {
                     ServerRecords.current?.let {
                         val guesses = DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder, if (it === records) then else emptyMap())
                         restored.guessesGone = guesses.gone
                         restored.guessesBack = guesses.back
                     }
+                }
+            }
+            Minecraft.getInstance().execute {
+                restoring = false
+                result.onSuccess { restored ->
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->

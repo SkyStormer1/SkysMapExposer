@@ -51,20 +51,30 @@ object Rules {
     fun action(held: Held, sentTime: Long): Action = when (held.origin) {
         Origin.NOTHING, Origin.BLUEMAP -> Action.REPLACE
         // You never saw this land, so the newer copy wins.
-        Origin.SERVER -> if (sentTime < held.time) Action.KEEP else Action.REPLACE
+        Origin.SERVER -> if (isOlder(sentTime, held.time)) Action.KEEP else Action.REPLACE
         // Some of it is yours, kept from before. Replacing it completely would lose that on the second update.
-        Origin.SERVER_OVER_SEEN -> if (sentTime < held.time) Action.KEEP else Action.MERGE
+        Origin.SERVER_OVER_SEEN -> if (isOlder(sentTime, held.time)) Action.KEEP else Action.MERGE
         // Yours. An older copy from the server would undo changes you saw, and one from the same second is no better.
         Origin.SEEN -> if (sentTime <= held.time) Action.KEEP else Action.MERGE
         Origin.UNKNOWN -> Action.KEEP
     }
 
     /**
+     * Whether the server's copy from second [sent] is older than its copy from second [held] that is there. One from the
+     * future says nothing: the server's clock was ahead then, and once it is right nothing would seem newer until that time.
+     */
+    fun isOlder(sent: Long, held: Long, now: Long = System.currentTimeMillis() / 1000L): Boolean = sent < held && held <= now + CLOCK_SLACK_S
+
+    /** How far two computers' clocks may be apart without one being wrong. */
+    private const val CLOCK_SLACK_S = 10 * 60L
+
+    /**
      * What to ask the server with, when several mods have [held] a chunk: the second of the oldest copy, or null to leave
      * the chunk alone. Mods we can't tell about don't count, and one that has nothing means asking for the chunk whole.
      */
-    fun askWith(held: List<Held>): Long? =
-        held.filter { it.origin != Origin.UNKNOWN }.minOfOrNull { if (it.origin <= Origin.BLUEMAP) 0L else it.time }
+    fun askWith(held: List<Held>, now: Long = System.currentTimeMillis() / 1000L): Long? =
+        // Never with a time still to come ([isOlder]): the server would have nothing newer.
+        held.filter { it.origin != Origin.UNKNOWN }.minOfOrNull { if (it.origin <= Origin.BLUEMAP) 0L else if (it.time > now + CLOCK_SLACK_S) now else it.time }
 
     /**
      * Whether BlueMap may write over the server's copy of a chunk, which is from [serverSecond]. BlueMap still drew the old

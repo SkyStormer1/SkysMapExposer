@@ -1,13 +1,20 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.UnfinishedUndo
 import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.RegionsLeft
 import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.pins.Locks
+import com.skystormer.skysmapexposer.serverdata.Held
+import com.skystormer.skysmapexposer.serverdata.Origin
+import com.skystormer.skysmapexposer.serverdata.Rules
+import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -103,5 +110,81 @@ class ComparedCopiesTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `a region that fails is tried again after the others, and costs only itself`() {
+        val left = RegionsLeft(listOf(0 to 0, 1 to 0, 2 to 0))
+        val broken = IOException("timed out")
+        assertEquals(0 to 0, left.next())
+        assertFalse(left.failed(0 to 0, broken))
+        assertTrue(left.waitMs > 0)
+        assertEquals(1 to 0, left.next())
+        left.worked()
+        assertEquals(0L, left.waitMs)
+        assertEquals(2 to 0, left.next())
+        assertTrue(left.failed(2 to 0, BlueMap.HttpStatus(403, "refused")), "refused is an answer: not asked again")
+        assertEquals(0 to 0, left.next())
+        assertFalse(left.failed(0 to 0, broken))
+        assertEquals(0 to 0, left.next())
+        assertTrue(left.failed(0 to 0, broken), "given up on after three tries")
+        assertNull(left.next())
+    }
+
+    @Test
+    fun `with BlueMap gone a download ends, and is not tried region by region`() {
+        val gone = IOException("connection refused")
+        val many = RegionsLeft(List(100) { it to 0 })
+        assertThrows(IOException::class.java) { while (true) many.failed(many.next()!!, gone) }
+        assertTrue(many.next()!!.first <= RegionsLeft.MOST_IN_A_ROW)
+        val one = RegionsLeft(listOf(0 to 0))
+        assertThrows(IOException::class.java) { while (true) one.failed(one.next()!!, gone) }
+        assertNull(one.next())
+    }
+
+    @Test
+    fun `a server clock that was ahead does not freeze its land`() {
+        val now = 1_000_000L
+        assertTrue(Rules.isOlder(sent = 10, held = 20, now))
+        assertFalse(Rules.isOlder(sent = 20, held = 20, now))
+        assertFalse(Rules.isOlder(sent = now, held = now + 86_400, now), "from the future, it says nothing")
+        assertTrue(Rules.isOlder(sent = now, held = now + 60, now), "clocks differ a little")
+        assertEquals(now, Rules.askWith(listOf(Held(Origin.SERVER, now + 86_400)), now))
+        assertEquals(20L, Rules.askWith(listOf(Held(Origin.SERVER, 20)), now))
+    }
+
+    @Test
+    fun `the servers land and your visits on one map say nothing of another that was empty`(@TempDir folder: Path) {
+        val records = ServerRecords(folder.resolve("records"))
+        val first = Files.createDirectories(folder.resolve("xaero"))
+        Files.writeString(first.resolve("0_0.zip"), "")
+        val second = folder.resolve("journeymap")
+        records.visits.record(world, 5, 5, 100)
+        ServerGround.note(records, world, 7, 7, 500, biomesKnown = true, first)
+        assertEquals(0, records.sinceOf(first))
+        assertEquals(Origin.SERVER, ServerGround.held(records, world, 7, 7, first).origin)
+        assertEquals(Held.NOTHING, ServerGround.held(records, world, 7, 7, second))
+        // Its neighbours were seen too, so the first map has drawn it.
+        for (x in 4..6) for (z in 4..6) records.visits.record(world, x, z, 100)
+        assertEquals(Origin.SEEN, ServerGround.held(records, world, 5, 5, first).origin)
+        assertEquals(Held.NOTHING, ServerGround.held(records, world, 5, 5, second))
+        assertFalse(ServerGround.mayReplace(records, world, 5, 5, Long.MAX_VALUE, second), "only what is empty is filled")
+        val since = records.sinceOf(second)
+        assertTrue(since > 100)
+        Files.createDirectories(second)
+        Files.writeString(second.resolve("0,0.png"), "")
+        assertEquals(since, ServerRecords(folder.resolve("records")).sinceOf(second), "as first seen")
+    }
+
+    @Test
+    fun `an undo the game closed on part way is told apart from one that never began`(@TempDir root: Path) {
+        val undo = UnfinishedUndo(".png", "a download", redo = false)
+        undo.write(root)
+        assertFalse(UnfinishedUndo.read(root)!!.begun)
+        undo.begins(root)
+        assertTrue(UnfinishedUndo.read(root)!!.begun)
+        assertEquals("a download", UnfinishedUndo.read(root)!!.what)
+        UnfinishedUndo.forget(root)
+        assertNull(UnfinishedUndo.read(root))
     }
 }

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.download.xaero
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.download.BlockArea
@@ -15,7 +16,6 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
-import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
@@ -170,6 +170,11 @@ object XaeroRegionJob {
     fun forget() {
         job?.let { left ->
             left.cancel()
+            // As on JourneyMap's map: the region it was at has land of the download already, which would else count as yours.
+            left.active?.takeIf { it.changed.any && it.writtenAt == 0L }?.pixels?.let { written ->
+                Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written) }
+                background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
+            }
             Log.guarded("Could not note the download you left for undo", left.whenLeft())
         }
         job = null
@@ -182,14 +187,15 @@ object XaeroRegionJob {
      * they now are ([DownloadedGround]). Client thread.
      */
     private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
-        val session = Session.current
+        // Those it began with: as you leave there are no others any more.
+        val session = job.session
         when (pixels) {
             is XaeroWriter.BlueMapPixels -> if (session != null) {
                 DownloadedGuesses.note(session.records, job.dimensionId, pixels.guessedChunks)
                 DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks, job.folder)
             }
             is XaeroTerrainFormat.SharedRegion -> {
-                ServerRecords.current?.let {
+                job.records?.let {
                     // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
                     if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
                     if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)

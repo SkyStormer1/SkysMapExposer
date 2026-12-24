@@ -32,25 +32,32 @@ object ServerGround {
         val served: Long,
     )
 
-    private fun known(records: ServerRecords, dimension: String, x: Int, z: Int): Known {
+    /**
+     * On the map with its region files in [map], null for any. The server's land counts only where it was written into that
+     * one, and your visits only from when there was that one ([ServerRecords.sinceOf]): else a second map, or another world
+     * of a network, would stay black there.
+     */
+    private fun known(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path?): Known {
         fun visited(cx: Int, cz: Int) = records.visits.lastSeen(dimension, cx, cz)
         val synced = records.worldMapSyncIndex
         val visited = visited(x, z)
         val season = Session.current?.takeIf { it.records === records }?.let { CoverDates.coverBefore(it, dimension) } ?: 0
+        val from = maxOf(season, map?.let(records::sinceOf) ?: 0)
+        val isHere = map == null || records.writtenIn(map).lastSeen(dimension, x, z) != 0
         val guessed = records.guessedBiomes.lastSeen(dimension, x, z)
         return Known(
             blueMaps = records.downloadedGround.lastSeen(dimension, x, z) != 0 || synced.get(dimension, x, z) > 0 ||
                 (visited == 0 && guessed != 0 && MapSkip.drewBlueMaps(dimension, x, z)) || DownloadedGround.isEdge(records, dimension, x, z),
-            visited = if (visited < season) 0 else visited,
+            visited = if (visited < from) 0 else visited,
             atTheEdge = visited != 0 && (-1..1).any { dz -> (-1..1).any { dx -> visited(x + dx, z + dz) == 0 } },
             guessed = guessed,
             mapped = synced.isExternal(dimension, x, z),
-            served = abs(records.mapServed.lastSeen(dimension, x, z).toLong()),
+            served = if (isHere) abs(records.mapServed.lastSeen(dimension, x, z).toLong()) else 0L,
         )
     }
 
     /** What your map has at a chunk, for asking the server. Nothing, where the map may be empty: only opening it can tell. */
-    fun held(records: ServerRecords, dimension: String, x: Int, z: Int): Held = held(known(records, dimension, x, z))
+    fun held(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path? = null): Held = held(known(records, dimension, x, z, map))
 
     internal fun held(known: Known): Held = when {
         known.blueMaps -> Held(Origin.BLUEMAP, 0L)
@@ -61,11 +68,11 @@ object ServerGround {
     }
 
     /** Whether a copy from second [time] may go over what your map has there. If not, it may still fill an empty chunk. */
-    fun mayReplace(records: ServerRecords, dimension: String, x: Int, z: Int, time: Long): Boolean = mayReplace(known(records, dimension, x, z), time)
+    fun mayReplace(records: ServerRecords, dimension: String, x: Int, z: Int, time: Long, map: Path? = null): Boolean = mayReplace(known(records, dimension, x, z, map), time)
 
     internal fun mayReplace(known: Known, time: Long): Boolean = when {
         known.blueMaps -> true
-        known.served != 0L -> time >= known.served
+        known.served != 0L -> !Rules.isOlder(time, known.served)
         // Yours: only something newer.
         known.visited != 0 -> time > before(known.visited)
         // From a friend's file, which has no dates, so the minute you added it has to do.
@@ -124,7 +131,7 @@ object ServerGround {
      * null if that can't be told just now: then the land counts as yours when it comes to copies.
      */
     fun noteOffered(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path?, now: Int = Clock.nowMinutes()) {
-        val known = known(records, dimension, x, z)
+        val known = known(records, dimension, x, z, map)
         if (known.blueMaps || known.served != 0L) return
         // Your map had land there that nothing says whose it is. It still counts as yours, or it could be lost without a copy.
         if (known.mapped && known.guessed == 0 && records.givenLand.lastSeen(dimension, x, z) == 0) records.givenLand.note(dimension, x, z, ServerRecords.LAND_BEFORE)
@@ -143,7 +150,7 @@ object ServerGround {
      * it could be yours.
      */
     fun noteBlueMapOffered(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path?, now: Int = Clock.nowMinutes()) {
-        val known = known(records, dimension, x, z)
+        val known = known(records, dimension, x, z, map)
         if (known.blueMaps || known.served != 0L || known.mapped || records.visits.lastSeen(dimension, x, z) != 0) return
         if (records.givenLand.lastSeen(dimension, x, z) != 0) return
         records.givenLand.note(dimension, x, z, ServerRecords.LAND_SHOWN)

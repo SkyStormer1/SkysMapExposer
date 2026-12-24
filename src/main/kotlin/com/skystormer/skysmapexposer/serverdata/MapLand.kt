@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
+import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
 
@@ -59,7 +60,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
     override fun held(positions: List<ChunkPos>): List<Held> = positions.map { pos ->
         // You may have been there, but at another height. So the server is asked for all it has, and each layer then decides for itself.
         if (kept != null) return@map kept.time(pos.x(), pos.z()).let { if (it == 0L) Held.NOTHING else Held(Origin.SERVER, it) }
-        line.queue.find(pos.x(), pos.z())?.let { Held(Origin.SERVER, it.time) } ?: ServerGround.held(records, dimension, pos.x(), pos.z())
+        line.queue.find(pos.x(), pos.z())?.let { Held(Origin.SERVER, it.time) } ?: ServerGround.held(records, dimension, pos.x(), pos.z(), map)
     }
 
     override fun write(chunk: SentChunk, merge: Boolean, mayWrite: () -> Boolean): Boolean {
@@ -96,6 +97,9 @@ internal class MapLand(private val dimension: String, private val records: Serve
         if (kept != null) Land.WORKERS.execute { kept.closeFiles() }
     }
 
+    /** The folder of the map's surface in this dimension, of whichever world it shows; null until it says. For the working threads. */
+    @Volatile private var map: Path? = MapMods.adapter?.mappedFolder(dimension)
+
     /** Where you are, for the working threads. */
     @Volatile private var at = 0 to 0
 
@@ -121,6 +125,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
         val client = Minecraft.getInstance()
         val player = client.player?.chunkPosition() ?: return null
         at = player.x() to player.z()
+        MapMods.adapter?.mappedFolder(dimension)?.let { map = it }
         if (kept == null) return patchOf(line, client.level)
         val level = client.level?.takeIf { MapExposerClient.dimensionOf(it) == dimension } ?: return null
         // Its start goes with your height, so it is the one of just now that counts.
@@ -147,7 +152,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
 
     /** Whether the server's copy from second [time] may go over what the map has there, on the layer [drawn] or on the surface. */
     private fun mayReplace(drawn: MapLayers.Drawn?, x: Int, z: Int, time: Long): Boolean =
-        if (drawn == null || drawn.layer == MapLayers.SURFACE) ServerGround.mayReplace(records, dimension, x, z, time)
+        if (drawn == null || drawn.layer == MapLayers.SURFACE) ServerGround.mayReplace(records, dimension, x, z, time, map)
         else ServerGround.mayReplace(ServerGround.onLayer(records, dimension, x, z, drawn.folder), time)
 
     private fun isRealNow(level: ClientLevel?, x: Int, z: Int) =

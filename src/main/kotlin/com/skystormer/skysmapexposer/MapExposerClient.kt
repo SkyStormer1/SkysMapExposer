@@ -145,6 +145,8 @@ object MapExposerClient : ClientModInitializer {
                 CaveNotice.forget()
                 // A proxy can send you on to another server without a leave. A change of dimension never comes here.
                 MarkerFilter.forget()
+                ChatShare.forget()
+                PlayerPings.forget()
                 PlayerBeacon.reset()
             }
         }
@@ -242,6 +244,15 @@ object MapExposerClient : ClientModInitializer {
     /** The world of the last tick, to see when it changes. */
     private var lastLevel: ClientLevel? = null
 
+    /** One [name]d part of a tick. An error in it reaches neither the game, which would close, nor the other parts; it is in the log once. */
+    private inline fun part(name: String, work: () -> Unit) {
+        try {
+            work()
+        } catch (e: Throwable) {
+            HookErrors.skipped("tick of $name", e)
+        }
+    }
+
     /** This mod's work each client tick. */
     private fun tick(client: Minecraft) {
         noticeLeft(client)
@@ -259,29 +270,29 @@ object MapExposerClient : ClientModInitializer {
                 Ui.notice("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
             }
         }
-        MapMods.adapter?.tick(client, Session.current)
-        BiomePicks.tick()
-        MapPins.tick(client.gui.screen())
-        RegionJob.tick()
-        BackupLimit.tick()
-        TerrainSave.tick()
-        ChatShare.tick()
-        ChatCoords.tick()
-        PlayerPings.tick()
-        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show()
-        FramePacer.game.tick()
-        PictureUploads.tick()
-        MapPrep.tick(Session.current)
-        MemoryGuard.tickGame()
-        TerrainFill.tick(client)
-        LiveSync.tick(Session.current)
-        ServerData.tick(client)
-        EdgeFill.tick(client)
-        MapSkip.tick(client.level)
+        part("the map") { MapMods.adapter?.tick(client, Session.current) }
+        part("biome highlights") { BiomePicks.tick() }
+        part("pins") { MapPins.tick(client.gui.screen()) }
+        part("a job's progress") { RegionJob.tick() }
+        part("backups") { BackupLimit.tick() }
+        part("saving a terrain file") { TerrainSave.tick() }
+        part("chat sharing") { ChatShare.tick() }
+        part("positions in chat") { ChatCoords.tick() }
+        part("pings") { PlayerPings.tick() }
+        part("the ping key") { while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show() }
+        part("frame pacing") { FramePacer.game.tick() }
+        part("picture uploads") { PictureUploads.tick() }
+        part("preparing the map") { MapPrep.tick(Session.current) }
+        part("the memory guard") { MemoryGuard.tickGame() }
+        part("terrain fill") { TerrainFill.tick(client) }
+        part("live sync") { LiveSync.tick(Session.current) }
+        part("the server's land") { ServerData.tick(client) }
+        part("the edge of the map") { EdgeFill.tick(client) }
+        part("land kept off the map") { MapSkip.tick(client.level) }
         // Not once the world is gone: Voxy's queue is then empty because it was thrown away.
         if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
-        ProgressBossBar.tick(client)
-        CaveNotice.tick(client)
+        part("progress bossbar") { ProgressBossBar.tick(client) }
+        part("the cave mode note") { CaveNotice.tick(client) }
         val session = Session.current
         session?.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
         val records = ServerRecords.current ?: return

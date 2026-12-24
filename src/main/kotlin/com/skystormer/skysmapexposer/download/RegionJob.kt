@@ -30,6 +30,7 @@ import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
+import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -675,8 +676,9 @@ open class RegionJob<T>(
         // Decoded tiles, kept while neighbouring regions still need them; and their colours for the biomes.
         val source = LowresSource(size, hasSea = dimensionId == Config.OVERWORLD, found::tile)
         var sinceRoomChecked = 0
-        for ((rx, rz) in found.regions) {
-            if (cancelled) break
+        val left = RegionsLeft(found.regions)
+        while (!cancelled) {
+            val (rx, rz) = left.next() ?: break
             // The drive filling up as it writes (with something else writing too): stopped before it is
             // full. Said plainly at the end, as a reason rather than a failure: there is nothing more to log.
             if (++sinceRoomChecked >= ROOM_EVERY) {
@@ -695,9 +697,25 @@ open class RegionJob<T>(
                 done.incrementAndGet()
                 continue
             }
-            val picture = BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
-                if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+            // Tiles that fail cost their region, not the download: tried again after the others, then named at the end.
+            val picture = try {
+                if (keepAround || detailed?.natural == true) JourneyMapNaturalLook.Around(rx, rz).let { around ->
+                    // Kept by [source], for the shading at the region's edge further on.
+                    for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) if (!cancelled) source.tile(tx, tz)
+                }
+                BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
+                    if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+                }
+            } catch (e: IOException) {
+                if (cancelled) break
+                Log.warn("{}: region {}, {} could not be fetched: {}", title, rx, rz, e.toString())
+                if (left.failed(rx to rz, e)) {
+                    skipped.add(rx, rz, SkippedRegions.NOT_FETCHED)
+                    done.incrementAndGet()
+                } else pause(left.waitMs)
+                continue
             }
+            left.worked()
             if (picture.count == 0) {
                 done.incrementAndGet()
                 continue
@@ -730,6 +748,12 @@ open class RegionJob<T>(
             if (cancelled || !each(picture, detail)) break
         }
         if (!cancelled) downloadQualityNote = detailed?.note().orEmpty()
+    }
+
+    /** Waits [ms], but no longer than the job goes on. */
+    private fun pause(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        while (!cancelled && System.currentTimeMillis() < until) Thread.sleep(100)
     }
 
     private var progressTicks = 0

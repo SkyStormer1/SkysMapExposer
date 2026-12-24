@@ -9,7 +9,9 @@ import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.seenByYou
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Properties
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -103,6 +105,32 @@ class ServerRecords(val folder: Path) {
         val before = fullKey(map).takeIf { it != key }?.let { VisitLog(folder, io, "land-in-$it") }
         VisitLog(folder, io, "land-in-$key", startFrom = before)
     }
+
+    private val since = ConcurrentHashMap<String, Int>()
+
+    /**
+     * The minute the map with its region files in [map] was first seen here, if it was empty then: what the records say from
+     * before is about another map, as before you changed from Xaero's to JourneyMap, or in another of a network's worlds. 0
+     * for one that had land already, or where that can't be told.
+     */
+    fun sinceOf(map: Path): Int = since.computeIfAbsent(mapKey(map)) { key ->
+        val file = folder.resolve(MAPS)
+        synchronized(since) {
+            try {
+                val known = Properties().also { if (Files.exists(file)) SafeFiles.whenFree { Files.newInputStream(file) }.use(it::load) }
+                known.getProperty(key)?.toIntOrNull() ?: (if (hasRegions(map)) 0 else Clock.nowMinutes()).also {
+                    known.setProperty(key, it.toString())
+                    SafeFiles.writeProperties(file, known, "When each map of this server was first seen, empty; 0: it had land already")
+                }
+            } catch (e: Exception) {
+                Log.warn("Could not tell since when there is a map in {}: {}", map, e.toString())
+                0
+            }
+        }
+    }
+
+    private fun hasRegions(map: Path): Boolean =
+        Files.isDirectory(map) && Files.newDirectoryStream(map, "*.{zip,png}").use { it.iterator().hasNext() }
 
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
@@ -284,6 +312,8 @@ class ServerRecords(val folder: Path) {
         /** Those of the server you are on, whether or not it has a BlueMap; null in single player without one and outside a world. */
         @Volatile var current: ServerRecords? = null
             internal set
+
+        private const val MAPS = "maps-since.properties"
 
         /** In [givenLand]: there was land on your map already that nothing says whose it is, so it counts as yours. */
         const val LAND_BEFORE = 1
