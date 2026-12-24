@@ -117,17 +117,17 @@ class ComparedCopiesTest {
         val left = RegionsLeft(listOf(0 to 0, 1 to 0, 2 to 0))
         val broken = IOException("timed out")
         assertEquals(0 to 0, left.next())
-        assertFalse(left.failed(0 to 0, broken))
+        assertFalse(left.failed(0 to 0, 0 to 0, broken))
         assertTrue(left.waitMs > 0)
         assertEquals(1 to 0, left.next())
         left.worked()
         assertEquals(0L, left.waitMs)
         assertEquals(2 to 0, left.next())
-        assertTrue(left.failed(2 to 0, BlueMap.HttpStatus(403, "refused")), "refused is an answer: not asked again")
+        assertTrue(left.failed(2 to 0, 1 to 0, BlueMap.HttpStatus(403, "refused")), "refused is an answer: not asked again")
         assertEquals(0 to 0, left.next())
-        assertFalse(left.failed(0 to 0, broken))
+        assertFalse(left.failed(0 to 0, 0 to 0, broken))
         assertEquals(0 to 0, left.next())
-        assertTrue(left.failed(0 to 0, broken), "given up on after three tries")
+        assertTrue(left.failed(0 to 0, 0 to 0, broken), "given up on after three tries")
         assertNull(left.next())
     }
 
@@ -135,11 +135,24 @@ class ComparedCopiesTest {
     fun `with BlueMap gone a download ends, and is not tried region by region`() {
         val gone = IOException("connection refused")
         val many = RegionsLeft(List(100) { it to 0 })
-        assertThrows(IOException::class.java) { while (true) many.failed(many.next()!!, gone) }
+        assertThrows(IOException::class.java) { while (true) many.next()!!.let { many.failed(it, it, gone) } }
         assertTrue(many.next()!!.first <= RegionsLeft.MOST_IN_A_ROW)
         val one = RegionsLeft(listOf(0 to 0))
-        assertThrows(IOException::class.java) { while (true) one.failed(one.next()!!, gone) }
+        assertThrows(IOException::class.java) { while (true) one.failed(one.next()!!, 0 to 0, gone) }
         assertNull(one.next())
+    }
+
+    @Test
+    fun `one tile that never comes costs the regions over it, however often they are tried`() {
+        val left = RegionsLeft(List(5) { it to 0 })
+        val failed = ArrayList<Pair<Int, Int>>()
+        left.next()
+        left.worked()
+        while (true) {
+            val region = left.next() ?: break
+            if (left.failed(region, -3 to -1, IOException("503"))) failed += region
+        }
+        assertEquals(List(4) { it + 1 to 0 }, failed)
     }
 
     @Test

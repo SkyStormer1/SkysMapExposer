@@ -698,19 +698,21 @@ open class RegionJob<T>(
                 done.incrementAndGet()
                 continue
             }
+            var asked: Pair<Int, Int>? = null
+            fun tile(tx: Int, tz: Int) = source.also { asked = tx to tz }.tile(tx, tz)?.tile
             // Tiles that fail cost their region, not the download: tried again after the others, then named at the end.
             val picture = try {
                 if (keepAround || detailed?.natural == true) JourneyMapNaturalLook.Around(rx, rz).let { around ->
                     // Kept by [source], for the shading at the region's edge further on.
-                    for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) if (!cancelled) source.tile(tx, tz)
+                    for ((tx, tz) in BlueMapPicture.tilesOver(around.minX, around.minZ, around.maxX, around.maxZ, size)) if (!cancelled) tile(tx, tz)
                 }
                 BlueMapPicture.region(rx, rz, size, area?.minX, area?.minZ, area?.maxX, area?.maxZ) { tx, tz ->
-                    if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else source.tile(tx, tz)?.tile
+                    if (gaps != null && !BlueMapPicture.anyGapUnder(gaps, rx, rz, tx, tz, size)) null else tile(tx, tz)
                 }
             } catch (e: IOException) {
                 if (cancelled) break
                 Log.warn("{}: region {}, {} could not be fetched: {}", title, rx, rz, e.toString())
-                if (left.failed(rx to rz, e)) {
+                if (left.failed(rx to rz, asked, e)) {
                     skipped.add(rx, rz, SkippedRegions.NOT_FETCHED)
                     done.incrementAndGet()
                 } else pause(left.waitMs)
