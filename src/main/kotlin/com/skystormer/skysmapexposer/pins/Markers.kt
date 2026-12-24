@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.pins
 
+import com.skystormer.skysmapexposer.AskAgain
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ModTexture
@@ -77,13 +78,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     class Snapshot(val points: List<Point>, val outlines: List<Outline>)
 
     private val byMap = ConcurrentHashMap<String, Snapshot>()
-    private val askedAt = HashMap<String, Long>()
-    /** Maps whose markers are being read: a slow BlueMap is not asked again meanwhile, which would take all threads. */
-    private val markerRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val markerReads = Reads({ Config.markerRefreshSeconds * 1000L }, ::read)
     private class PlayerSnapshot(val players: List<Player>, val readAt: Long = System.nanoTime())
     private val playersByMap = ConcurrentHashMap<String, PlayerSnapshot>()
-    private val playersAskedAt = HashMap<String, Long>()
-    private val playerRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val playerReads = Reads({ PlayerMotion.BLUEMAP_EVERY_MS }, ::readPlayers)
     private val icons = ConcurrentHashMap<String, IconSlot>()
     /** By player alone: the same face is the same picture on every BlueMap map. */
     private val heads = ConcurrentHashMap<UUID, IconSlot>()
@@ -102,20 +100,31 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         var retryAt = Long.MAX_VALUE
     }
 
-    /** The markers of [map], as last read. Asks again when due. Client thread. */
-    fun of(map: String): Snapshot? {
-        val now = System.currentTimeMillis()
-        val asked = askedAt[map]
-        if ((asked == null || now - asked > Config.markerRefreshSeconds * 1000L) && markerRequests.add(map)) {
-            askedAt[map] = now
+    /** Something [read] of each map again and again, [every] so many milliseconds. */
+    private inner class Reads(every: () -> Long, private val read: (map: String) -> Unit) {
+        private val asked = AskAgain<String>(wait = every)
+
+        /** Maps being read: a slow BlueMap is not asked again meanwhile, which would take all threads. */
+        private val reading: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Has [map] read again, on another thread, if that is due. Client thread. */
+        fun ask(map: String) {
+            val now = System.currentTimeMillis()
+            if (!asked.due(map, now) || !reading.add(map)) return
+            asked.note(map, now)
             workers.execute {
                 try {
                     read(map)
                 } finally {
-                    markerRequests.remove(map)
+                    reading.remove(map)
                 }
             }
         }
+    }
+
+    /** The markers of [map], as last read. Asks again when due. Client thread. */
+    fun of(map: String): Snapshot? {
+        markerReads.ask(map)
         return byMap[map]
     }
 
@@ -126,18 +135,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
      * player who stops is overrun by less. Client thread.
      */
     fun players(map: String): List<Player> {
-        val now = System.currentTimeMillis()
-        val asked = playersAskedAt[map]
-        if ((asked == null || now - asked > PlayerMotion.BLUEMAP_EVERY_MS) && playerRequests.add(map)) {
-            playersAskedAt[map] = now
-            workers.execute {
-                try {
-                    readPlayers(map)
-                } finally {
-                    playerRequests.remove(map)
-                }
-            }
-        }
+        playerReads.ask(map)
         return playersByMap[map]?.takeIf { System.nanoTime() - it.readAt < PLAYER_EXPIRY_NS }?.players.orEmpty()
     }
 

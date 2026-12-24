@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.tiles
 
+import com.skystormer.skysmapexposer.FailurePause
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -11,7 +12,6 @@ import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
-import com.skystormer.skysmapexposer.terrain.FailurePause
 import java.io.IOException
 import java.util.BitSet
 

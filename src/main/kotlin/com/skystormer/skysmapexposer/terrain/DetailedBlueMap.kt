@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.FailurePause
 import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.each
 import com.skystormer.skysmapexposer.download.BlockGuesser
@@ -267,37 +268,5 @@ internal class DetailedBlueMap(
             }
             return result
         }
-    }
-}
-
-/**
- * Failures in a row: after [limit] of them, nothing is tried for [firstPause] nanoseconds, then
- * once; each failure of that one try doubles the pause, up to [longestPause]. A success starts
- * over. So a server that is really down is asked once in a while, not for every region, and one
- * that comes back is used again. One thread at a time.
- */
-internal class FailurePause(
-    private val limit: Int, private val firstPause: Long, private val longestPause: Long, private val clock: () -> Long,
-) {
-    private var inARow = 0
-    private var pause = firstPause
-    private var until = 0L
-    private var paused = false
-
-    fun mayTry(): Boolean = !paused || clock() - until >= 0
-
-    fun succeeded() {
-        inARow = 0
-        pause = firstPause
-        paused = false
-    }
-
-    /** [all]: nothing at all can be tried (the layer's settings did not read), so the pause starts at once. */
-    fun failed(all: Boolean = false) {
-        if (paused && clock() - until < 0) return
-        if (++inARow < limit && !all && !paused) return
-        if (paused) pause = minOf(pause * 2, longestPause)
-        until = clock() + pause
-        paused = true
     }
 }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.AskAgain
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -93,7 +94,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer sea floor"))
     private val sources = ConcurrentHashMap<String, Source>()
-    private val sourceFailedAt = ConcurrentHashMap<String, Long>()
+    private val sourceFailed = AskAgain<String> { SOURCE_RETRY_MS }
     private val builds = HashMap<TileStore.Key, Build>()
 
     /**
@@ -123,8 +124,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      */
     private val fetching: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
 
-    /** 3D tiles whose download failed, and when they may be asked for again; let go of once that is past ([want]). */
-    private val hiresRetryAt = ConcurrentHashMap<Hires, Long>()
+    /** 3D tiles whose download failed, not asked for again for a while; let go of once that is past ([want]). */
+    private val hiresFailed = AskAgain<Hires> { FETCH_RETRY_MS }
 
     /**
      * 3D tiles over the size limit ([BlueMap.ReplyTooBig]): never asked for again this session (each
@@ -222,7 +223,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 }
             }
             // Failed 3D tiles past their wait: asked for again like any other, so nothing is kept of them.
-            hiresRetryAt.values.removeIf { it <= now }
+            hiresFailed.forgetDue(now)
         }
     }
 
@@ -331,7 +332,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 build.waiting.remove(hires)
                 continue
             }
-            if (hires in fetching || !onScreen(hires, view) || (hiresRetryAt[hires] ?: 0L) > now) continue
+            if (hires in fetching || !onScreen(hires, view) || !hiresFailed.due(hires, now)) continue
             queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
             added = true
         }
@@ -366,7 +367,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             if (!fetching.add(hires)) continue
             var failed = false
             val columns = try {
-                fetch(hires).also { hiresRetryAt.remove(hires) }
+                fetch(hires).also { hiresFailed.forget(hires) }
             } catch (e: Exception) {
                 // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
                 // not a failure, so it neither warns nor uses up one of the few failures that are logged.
@@ -381,7 +382,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 // Failed (BlueMap out of reach a moment): still waited for, and asked again after a while ([queue]).
                 if (!cancelled && !huge) {
                     failed = true
-                    hiresRetryAt[hires] = System.currentTimeMillis() + FETCH_RETRY_MS
+                    hiresFailed.note(hires)
                 }
                 null
             }
@@ -594,13 +595,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private fun source(map: String): Source? {
         sources[map]?.let { return it }
-        val failedAt = sourceFailedAt[map]
-        if (failedAt != null && System.currentTimeMillis() - failedAt < SOURCE_RETRY_MS) return null
+        if (!sourceFailed.due(map)) return null
         return try {
             val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
             Source(layout, textures).also { sources[map] = it }
         } catch (e: Exception) {
-            sourceFailedAt[map] = System.currentTimeMillis()
+            sourceFailed.note(map)
             Log.warn("Sea floor: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
             null
         }

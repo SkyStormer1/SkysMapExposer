@@ -215,7 +215,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     fun gapRecord(dimension: String, layer: Int): String = if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer"
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
-    private val layoutAsked = AskOnce()
+    private val layoutAsked = AskAgain<String> { ASK_AGAIN_MS }
 
     /**
      * Follows the BlueMap map shown on the worldmap and, if live sync needs a different map (or no
@@ -237,7 +237,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     /** How [map] lays out its tiles, or null while that is still being asked (retried each minute). */
     fun layout(map: String): BlueMap.MapLayout? {
         layouts[map]?.let { return it }
-        if (layoutAsked.mayAsk(map)) {
+        if (layoutAsked.claim(map)) {
             work {
                 try {
                     layouts[map] = blueMap.layout(map)
@@ -252,7 +252,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     /** What maps of a dimension with a ceiling show ([MapLayers.View]), remembered from last time until BlueMap is asked again. */
     private val views = ConcurrentHashMap<String, MapLayers.View>()
     private val viewsFile = folder.resolve("map-views.properties")
-    private val viewAsked = AskOnce()
+    private val viewAsked = AskAgain<String> { ASK_AGAIN_MS }
 
     init {
         try {
@@ -271,7 +271,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
      */
     fun view(map: String): MapLayers.View? {
         val known = views[map]
-        if (viewAsked.mayAsk(map, retry = known == null)) {
+        if (viewAsked.claim(map, retry = known == null)) {
             work { askView(map, known) }
         }
         return known
@@ -360,6 +360,9 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             val free = others.filter { it.first !in server.maps.values }
             return server.maps.filterValues { it == map }.keys.firstNotNullOfOrNull { com.skystormer.skysmapexposer.gui.ServerFields.guessMap(it, free) }
         }
+
+        /** How long after asking BlueMap about a map's layout or view, unanswered, it is asked again. */
+        private const val ASK_AGAIN_MS = 60_000L
 
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
@@ -467,34 +470,6 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             if (!handOver) ServerRecords.current = null
             MapPins.forget()
             if (previous != null) previous.close(restarting, handOver, fillGoesOn) else records?.end(restarting, handOver)
-        }
-    }
-
-    /**
-     * When each map was last asked something of BlueMap, so it is asked once and then, while
-     * unanswered, again at most each [RETRY]. Safe from any thread: only one of two threads asking
-     * at once gets a yes.
-     */
-    private class AskOnce {
-        private val askedAt = ConcurrentHashMap<String, Long>()
-
-        /** Whether to ask about [map] now (never asked, or with [retry] last asked over [RETRY] ago); if so, marks it asked. */
-        fun mayAsk(map: String, retry: Boolean = true): Boolean {
-            val now = System.currentTimeMillis()
-            var yes = false
-            askedAt.compute(map) { _, asked ->
-                if (asked == null || (retry && now - asked > RETRY)) {
-                    yes = true
-                    now
-                } else {
-                    asked
-                }
-            }
-            return yes
-        }
-
-        companion object {
-            const val RETRY = 60_000L
         }
     }
 }

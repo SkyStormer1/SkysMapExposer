@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.bluemap
 
+import com.skystormer.skysmapexposer.AskAgain
 import com.skystormer.skysmapexposer.SettingsCheck
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
@@ -497,15 +498,15 @@ class BlueMap(
 
     private val dataRoots = ConcurrentHashMap<String, URI>()
 
-    /** When working out each data root last failed ([System.nanoTime]), so polling players does not ask every time. */
-    private val dataRootFailedAt = ConcurrentHashMap<String, Long>()
+    /** When working out each data root last failed, so polling players does not ask every time. */
+    private val dataRootFailed = AskAgain<String>(System::nanoTime) { DATA_ROOT_RETRY_NS }
 
     /** [dataRoot], kept once known; after a failure, not asked again for [DATA_ROOT_RETRY_NS]. */
     private fun cachedDataRoot(field: String): URI? {
         dataRoots[field]?.let { return it }
-        if (dataRootFailedAt[field]?.let { System.nanoTime() - it < DATA_ROOT_RETRY_NS } == true) return null
+        if (!dataRootFailed.due(field)) return null
         val root = dataRoot(field)
-        if (root == null) dataRootFailedAt[field] = System.nanoTime() else dataRoots[field] = root
+        if (root == null) dataRootFailed.note(field) else dataRoots[field] = root
         return root
     }
 
