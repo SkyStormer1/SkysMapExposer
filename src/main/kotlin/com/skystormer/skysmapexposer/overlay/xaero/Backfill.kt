@@ -550,10 +550,10 @@ object Backfill {
         }
     }
 
-    /** Whether Xaero has mapped nothing of the chunk: null when it cannot say just now (its region not loaded). */
-    internal fun xaeroHasNothing(mapProcessor: MapProcessor, chunkX: Int, chunkZ: Int): Boolean? {
+    /** Whether Xaero has mapped nothing of the chunk on [layer]: null when it cannot say just now (its region not loaded). */
+    internal fun xaeroHasNothing(mapProcessor: MapProcessor, chunkX: Int, chunkZ: Int, layer: Int = mapProcessor.currentCaveLayer): Boolean? {
         return try {
-            val region = mapProcessor.getLeafMapRegion(mapProcessor.currentCaveLayer, chunkX shr 5, chunkZ shr 5, false) ?: return null
+            val region = mapProcessor.getLeafMapRegion(layer, chunkX shr 5, chunkZ shr 5, false) ?: return null
             if (!region.isLoaded) return null
             val tileChunk = region.getChunk((chunkX shr 2) and 7, (chunkZ shr 2) and 7) ?: return true
             val texture = tileChunk.leafTexture ?: return null

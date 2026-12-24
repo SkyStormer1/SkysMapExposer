@@ -62,7 +62,7 @@ object JourneyMapBackups {
             val region = entry.removeSuffix(Backups.ABSENT)
             Backups.regionOf(region)?.let { region to it }
         }
-        val holding = heldPixels(folder.parent, dimension, named)
+        val holding = heldPixels(folder.parent, dimension, named, preview.target.layer)
         val current = { from: Path, into: Path, region: String ->
             val pixels = holding[region]
             if (pixels == null) {
@@ -162,12 +162,12 @@ object JourneyMapBackups {
      * are in [dimensionFolder], by the file name each region is paired with. Regions it does not hold
      * are left out.
      */
-    private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>): Map<String, IntArray> {
+    private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>, layer: Int = MapLayers.SURFACE): Map<String, IntArray> {
         val held = HashMap<String, IntArray>()
         for ((name, region) in regions) {
             val (rx, rz) = region
             if (!JourneyMapFiles.held(dimensionFolder, rx, rz)) continue
-            val holder = JourneyMapFiles.heldDay(dimensionFolder, dimension, rx, rz) ?: continue
+            val holder = JourneyMapFiles.heldLayer(dimensionFolder, dimension, layer, rx, rz) ?: continue
             // A copy of the pixels, as JourneyMap keeps drawing into its own while the files are written.
             JourneyMapFiles.pixelsOf(holder)?.let { held[name] = it.copyOf() }
         }
@@ -182,19 +182,22 @@ object JourneyMapBackups {
     private fun afterRestore(preview: Backups.Preview, restored: Backups.Restored, root: Path?, since: Long): String? {
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
+        val layer = preview.target.layer
         return try {
-            val shown = JourneyMapFiles.isShown(dimension, folder)
+            val shown = JourneyMapFiles.isShown(dimension, layer, folder)
             // Those JourneyMap has open and would not take another picture of.
-            val stuck = restored.regions.filter { (rx, rz) -> JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz)?.let(JourneyMapFiles::canReplace) == false }.toSet()
-            if (shown) for ((rx, rz) in restored.regions) tell(dimension, folder, rx, rz)
-            val place = JourneyMapCacheWrites.placeOf(dimension, folder.parent)
+            val stuck = restored.regions.filter { (rx, rz) -> JourneyMapFiles.heldLayer(folder.parent, dimension, layer, rx, rz)?.let(JourneyMapFiles::canReplace) == false }.toSet()
+            if (shown) for ((rx, rz) in restored.regions) tell(preview.target, rx, rz)
+            // Nothing of a cave layer goes in its chunk cache, and the biomes kept for one are the server's own.
+            val isDay = layer == MapLayers.SURFACE
+            val place = if (isDay) JourneyMapCacheWrites.placeOf(dimension, folder.parent) else null
             if (restored.regions.isNotEmpty()) {
                 val before = preview.batch.resolveSibling(restored.before)
                 val byRegion = preview.regions.associateBy { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
                 val entries = restored.regions.filter { it !in stuck }.mapNotNull(byRegion::get)
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
-                val biomes = JourneyMapImportedBiomes.folder(dimension)
+                val biomes = if (isDay) JourneyMapImportedBiomes.folder(dimension) else null
                 val noted = noteFor(root ?: before.parent, preview, restored.before, entries, since)
                 // You left, or a network moved you to another server, while its files were still going back.
                 val gone = left || root != Backups.backupRoot()
@@ -242,9 +245,12 @@ object JourneyMapBackups {
     private fun over(noted: PutBackWatch): Boolean = (settling === noted).also { if (it) settling = null }
 
     /** Client thread: JourneyMap told that region ([rx], [rz]) of the world it shows is changed. */
-    private fun tell(dimension: String, folder: Path, rx: Int, rz: Int) {
-        if (!JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(JourneyMapFiles.regionFile(folder, rx, rz)))
-        JourneyMapTerrain.changed(dimension, rx, rz)
+    private fun tell(target: Backups.Target, rx: Int, rz: Int) {
+        val folder = target.folder
+        if (JourneyMapFiles.heldLayer(folder.parent, target.dimensionId, target.layer, rx, rz) == null) {
+            JourneyMapFiles.written(target.dimensionId, folder, rx, rz, exists = Files.exists(JourneyMapFiles.regionFile(folder, rx, rz)), target.layer)
+        }
+        JourneyMapTerrain.changed(target.dimensionId, rx, rz)
     }
 
     private fun restoreCache(place: JourneyMapCacheWrites.Place, preview: Backups.Preview, before: Path, regions: List<Pair<Int, Int>>) {
@@ -288,7 +294,7 @@ object JourneyMapBackups {
                     wrong++
                     Minecraft.getInstance().execute {
                         Log.guarded("Could not tell JourneyMap of a region put back once more") {
-                            if (JourneyMapFiles.isShown(target.dimensionId, target.folder)) tell(target.dimensionId, target.folder, rx, rz)
+                            if (JourneyMapFiles.isShown(target.dimensionId, target.layer, target.folder)) tell(target, rx, rz)
                         }
                     }
                 } catch (e: Exception) {
@@ -305,13 +311,13 @@ object JourneyMapBackups {
         return wrong
     }
 
-    /** Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no day picture of it. */
+    /** Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no picture of it on that layer. */
     private fun rightInMemory(target: Backups.Target, batch: Path, before: Path, entry: String, rx: Int, rz: Int): Boolean? {
         val folder = target.folder
         val was = pictureOf(before, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy of before can't be read")
         val copy = pictureOf(batch, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy can't be read")
         return onClient {
-            val holder = JourneyMapFiles.heldDay(folder.parent, target.dimensionId, rx, rz) ?: return@onClient null
+            val holder = JourneyMapFiles.heldLayer(folder.parent, target.dimensionId, target.layer, rx, rz) ?: return@onClient null
             val now = JourneyMapFiles.pixelsOf(holder) ?: return@onClient null
             val right = JourneyMapFiles.mergeSince(now, was, copy)
             if (right.contentEquals(now)) return@onClient true

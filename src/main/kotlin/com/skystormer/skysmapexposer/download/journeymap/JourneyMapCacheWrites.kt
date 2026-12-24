@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import journeymap.client.JourneymapClient
 import journeymap.client.model.block.BlockFlag
@@ -449,17 +450,22 @@ internal object JourneyMapCacheWrites {
     }
 
     /** Makes JourneyMap's chunks of downloaded ones without keeping them ([JourneyMapPainter]); for one thread at a time. */
-    class Snapshots internal constructor(private val make: (Int, Int, SharedTerrain.SharedChunk) -> JMChunkSnapshot?) {
+    class Snapshots internal constructor(
+        private val make: (Int, Int, SharedTerrain.SharedChunk) -> JMChunkSnapshot?, private val whole: (Int, Int, Array<Section>) -> JMChunkSnapshot?,
+    ) {
         fun of(chunkX: Int, chunkZ: Int, chunk: SharedTerrain.SharedChunk): JMChunkSnapshot? = make(chunkX, chunkZ, chunk)
+
+        /** A real chunk, every section from the bottom up. */
+        fun of(chunkX: Int, chunkZ: Int, sections: Array<Section>): JMChunkSnapshot? = whole(chunkX, chunkZ, sections)
     }
 
     /** [Snapshots] of [dimension], sharing nothing with any others; null if this is not working or its heights are not known. */
     fun snapshots(dimension: String): Snapshots? {
         if (!working || construct == null) return null
         val target = placeOf(dimension)?.let { Target.of(it) } ?: return null
-        return Snapshots { x, z, chunk ->
+        return Snapshots({ x, z, chunk ->
             target.build(x shr 5, z shr 5, (z and 31) * 32 + (x and 31), null, chunk, { true }, ADDED, forDayMap = true)
-        }
+        }, target::whole)
     }
 
     /** [read] with no write into the cache by this mod under way, for files opened past JourneyMap; null if that takes too long. */
@@ -681,10 +687,24 @@ internal object JourneyMapCacheWrites {
             val built = builder.build(base, added, keep, evenIfEmpty = mark === WITHDRAWN, forDayMap) ?: return null
             val bottom = built.light[0] ?: DataLayer().also { built.light[0] = it }
             for (m in MARK_AT.indices) bottom.set(MARK_AT[m][0], 0, MARK_AT[m][1], mark[m])
-            val heights = EnumMap<Heightmap.Types, IntArray>(Heightmap.Types::class.java)
-            heights[Heightmap.Types.WORLD_SURFACE] = built.surface
-            heights[Heightmap.Types.MOTION_BLOCKING] = built.surface.copyOf()
-            return make.newInstance(ChunkPos(rx * 32 + (index and 31), rz * 32 + (index shr 5)), built.sections, minBuild shr 4, minBuild, maxBuild, heights, built.light)
+            return make.newInstance(ChunkPos(rx * 32 + (index and 31), rz * 32 + (index shr 5)), built.sections, minBuild shr 4, minBuild, maxBuild, heightsOf(built.surface), built.light)
+        }
+
+        /** Chunk ([chunkX], [chunkZ]) of the world with all of its blocks. Only to be drawn, so it has no mark. */
+        fun whole(chunkX: Int, chunkZ: Int, sections: Array<Section>): JMChunkSnapshot? {
+            val make = construct ?: return null
+            if (sections.size != (maxBuild - minBuild) shr 4) return null
+            val surface = IntArray(256) { column ->
+                var h = sections.size * 16 - 1
+                while (h >= 0 && sections[h shr 4].let { it.blocks.hasOnlyAir() || it.blocks.getBlockState(column and 15, h and 15, column shr 4).isAir }) h--
+                minBuild + h + 1
+            }
+            return make.newInstance(ChunkPos(chunkX, chunkZ), Array(sections.size) { sections[it].blocks }, minBuild shr 4, minBuild, maxBuild, heightsOf(surface), Array(sections.size) { sections[it].blockLight })
+        }
+
+        private fun heightsOf(surface: IntArray) = EnumMap<Heightmap.Types, IntArray>(Heightmap.Types::class.java).also {
+            it[Heightmap.Types.WORLD_SURFACE] = surface
+            it[Heightmap.Types.MOTION_BLOCKING] = surface.copyOf()
         }
 
         /** [chunk], one of this mod's, just as it is. */
