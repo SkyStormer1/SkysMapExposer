@@ -100,10 +100,11 @@ class VisitedLand(
         )
 
         /**
-         * Whether chunk ([x], [z]) goes into a map file as land you explored. Not if it came from BlueMap, the server or
-         * another friend. Land from before this mod was installed does: one copy too many is better than one too few.
+         * Whether chunk ([x], [z]) goes into a map file as land you explored: if you were ever there, whatever was written
+         * over it since, as for your own copies. Else not if it came from BlueMap, the server or another friend. Land from
+         * before this mod was installed does: one copy too many is better than one too few.
          */
         fun exploredForFile(records: ServerRecords?, dimension: String, x: Int, z: Int): Boolean =
-            records == null || (records.givenLand.lastSeen(dimension, x, z) == 0 && !isOthers(records, dimension, x, z))
+            records == null || records.visits.lastSeen(dimension, x, z) != 0 || (records.givenLand.lastSeen(dimension, x, z) == 0 && !isOthers(records, dimension, x, z))
     }
 }
