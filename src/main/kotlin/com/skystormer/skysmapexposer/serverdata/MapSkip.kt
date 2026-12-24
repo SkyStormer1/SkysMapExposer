@@ -1,11 +1,13 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.level.chunk.status.ChunkStatus
 import java.nio.file.Path
 import java.util.Collections
 import java.util.WeakHashMap
@@ -78,6 +80,55 @@ object MapSkip {
     /** Whether your map may have drawn BlueMap's land there by itself, because Bobby showed it. */
     internal fun drewBlueMaps(dimension: String, x: Int, z: Int): Boolean = (dimension to Protocol.pack(x, z)) in blueMaps
 
+    /** A chunk the game got from the server, and whether your map drew it. */
+    private class Real(val records: ServerRecords?, @Volatile var before: ServerRecords.BeforeReal?) {
+        @Volatile var drawn = false
+
+        /** The game let go of it, and it was noted as never drawn. */
+        @Volatile var gone = false
+    }
+
+    private val reals: MutableMap<LevelChunk, Real> = Collections.synchronizedMap(WeakHashMap())
+
+    /** The game got [chunk] from the server. Before that is noted. Client thread. */
+    fun arrived(chunk: LevelChunk, records: ServerRecords) {
+        val before = records.beforeReal(dimensionOf(chunk), chunk.pos.x(), chunk.pos.z())
+        val known = reals[chunk]
+        // Sent once more: what the first time took off the records is what counts.
+        if (known?.before != null && known.records === records && !known.gone) return
+        reals[chunk] = Real(records, before).also { it.drawn = known?.drawn == true }
+    }
+
+    /** The game lets go of [chunk], which [seen] notes. If your map never drew it, a download's land there stays BlueMap's. Client thread. */
+    fun gone(chunk: LevelChunk, records: ServerRecords, seen: () -> Unit) {
+        val real = reals[chunk]
+        val before = real?.before
+        // If we aren't told what the map draws, or didn't see the chunk come, it may have drawn it.
+        if (!ServerData.mapsCanSkip || real == null || before == null || real.records !== records || real.gone) return seen()
+        // Before it is asked: whichever comes later sees the other.
+        real.gone = true
+        if (real.drawn) return seen()
+        records.leftUndrawn(dimensionOf(chunk), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), before, seen)
+        if (real.drawn) records.drawnLate(dimensionOf(chunk), chunk.pos.x(), chunk.pos.z())
+    }
+
+    /**
+     * A map is about to draw [chunk]. Xaero's World Map leaves one out as long as a chunk [around] it is missing. Asked for
+     * each chunk a map looks at, on its own threads.
+     */
+    @JvmStatic
+    fun drew(chunk: Any?, around: Boolean) {
+        if (chunk !is LevelChunk || MapExposerClient.isBobbyChunk(chunk)) return
+        val real = synchronized(reals) { reals.getOrPut(chunk) { Real(null, null) } }
+        if (real.drawn) return
+        val (x, z) = chunk.pos.x() to chunk.pos.z()
+        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false) == null } }) return
+        real.drawn = true
+        if (real.gone) real.records?.drawnLate(dimensionOf(chunk), x, z)
+    }
+
+    private fun dimensionOf(chunk: LevelChunk) = chunk.level.dimension().identifier().toString()
+
     /** Which map draws [level] now, by the folder of its region files. */
     private class Shown(val level: Any, val folder: Path)
 
@@ -94,6 +145,9 @@ object MapSkip {
     private const val LOOK_TICKS = 20
 
     fun left() {
+        // The game may not say that it lets go of these. You were there until now, which is noted already.
+        for ((chunk, real) in synchronized(reals) { reals.map { it.key to it.value } }) real.records?.let { gone(chunk, it) {} }
+        reals.clear()
         blueMaps.clear()
         shown = null
     }

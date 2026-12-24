@@ -166,13 +166,14 @@ object MapExposerClient : ClientModInitializer {
             // Only the server's chunks come here (Bobby's never do, as of Bobby 5.2); kept in case a
             // later Bobby sends its own: one put back from its store is not you being there.
             if (isBobbyChunk(chunk)) return@register
+            MapSkip.arrived(chunk, records)
             records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
             ServerData.loadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
         ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
             val records = ServerRecords.current ?: return@register
             if (isBobbyChunk(chunk)) return@register
-            records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false)
+            MapSkip.gone(chunk, records) { records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false) }
             ServerData.unloadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
 

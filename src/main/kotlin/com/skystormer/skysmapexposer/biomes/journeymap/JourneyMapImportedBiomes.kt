@@ -85,6 +85,22 @@ internal object JourneyMapImportedBiomes {
         }
     }
 
+    /** Copies the biomes of the regions of [chunks] into [batch], before [remove] takes them out. Off the client thread. */
+    fun copyInto(batch: Path, folder: Path, chunks: Collection<Pair<Int, Int>>) {
+        for ((x, z) in regionsOf(chunks)) gridAt(file(folder, x, z)).takeIf { it.palette.isNotEmpty() }?.let { BiomeGrids.write(file(batch, x, z), it) }
+    }
+
+    /** Puts the biomes of [chunks] back that [copyInto] left in [batch], as a redo put back the land they came with. Never over others. Off the client thread. */
+    fun putBack(batch: Path, folder: Path, chunks: Collection<Pair<Int, Int>>) {
+        val wanted = chunks.toHashSet()
+        for ((rx, rz) in regionsOf(chunks)) {
+            val was = BiomeGrids.read(file(batch, rx, rz)).takeIf { it.palette.isNotEmpty() } ?: continue
+            keep(folder, rx, rz, overKept = false) { x, z -> if (rx * 32 + (x shr 4) to rz * 32 + (z shr 4) in wanted) was.atBlock(x, z) else null }
+        }
+    }
+
+    private fun regionsOf(chunks: Collection<Pair<Int, Int>>) = chunks.mapTo(HashSet()) { (x, z) -> (x shr 5) to (z shr 5) }
+
     /** Region ([regionX], [regionZ])'s grid, or null where no shared file left any biomes. Any thread; reads the file the first time. */
     fun read(folder: Path, regionX: Int, regionZ: Int): Grid? {
         return gridAt(file(folder, regionX, regionZ)).takeIf { it.palette.isNotEmpty() }

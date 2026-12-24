@@ -139,7 +139,14 @@ object JourneyMapBackups {
                         // Its chunk cache made to match too: the chunks the edit put in taken back, and those
                         // it took out put back, in the regions that were put back.
                         if (place != null) restoreCache(place, preview, before, restored.regions)
-                        Log.guarded("Could not take guessed biomes back out") { biomes?.let { JourneyMapImportedBiomes.remove(it, restored.guessesGone) } }
+                        Log.guarded("Could not take guessed biomes back out") {
+                            biomes?.let {
+                                // Kept with the copy of before, for a redo.
+                                JourneyMapImportedBiomes.copyInto(before, it, restored.guessesGone)
+                                JourneyMapImportedBiomes.remove(it, restored.guessesGone)
+                                JourneyMapImportedBiomes.putBack(preview.batch, it, restored.guessesBack)
+                            }
+                        }
                         val wrong = settle(preview.target, preview.batch, before, entries, SETTLE_ROUNDS, here)
                         // Else it is looked after for longer, with its note ([lookAfter]).
                         if (over(noted)) PutBackWatch.forget(noted.root)

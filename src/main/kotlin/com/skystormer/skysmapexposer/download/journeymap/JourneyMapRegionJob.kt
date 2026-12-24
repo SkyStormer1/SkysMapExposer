@@ -387,12 +387,16 @@ internal object JourneyMapRegionJob {
         val size = if (Files.exists(file)) Files.size(file) else 0L
         // One with no file is noted as such by [copy].
         val nothing = Files.notExists(file) && was.none { it ushr 24 != 0 }
+        fun copyWithRecords() {
+            copy()
+            visited.then?.write(job.backups, region)
+        }
         when {
-            nothing -> copy()
+            nothing -> copyWithRecords()
             !job.isUndo && !visited.worthCopying(JourneyMapFiles.landIn(was)) ->
                 NotCopied.write(job.backups, region, if (job.clears) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
             Backups.withoutRoom(size) -> NotCopied.write(job.backups, region, NotCopied.Why.NO_ROOM)
-            else -> copy()
+            else -> copyWithRecords()
         }
     }
 

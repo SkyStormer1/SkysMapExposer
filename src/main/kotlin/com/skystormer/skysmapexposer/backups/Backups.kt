@@ -299,6 +299,7 @@ object Backups {
         val into = root.resolve(name)
         copying = true
         BackupLimit.hold(into)
+        val records = ServerRecords.current?.takeIf { isSure(origin.dimensionId, origin.layer) }
         background("SkysMapExposer map copy") {
             val said = try {
                 val noRoom = roomFor(into, origin.folder, regions) ?: overLimit(sizeOf(origin.folder, regions), into.parent)
@@ -309,7 +310,9 @@ object Backups {
                     origin.write(into)
                     for (region in regions) {
                         val held = pictures[region]
+                        val then = recordsOf(records, origin.dimensionId, origin.folder, region)
                         if (held != null) writePicture(into.resolve(region), held) else copyAside(origin.folder, into, region)
+                        then?.write(into, region)
                     }
                     Ui.plural("skysmapexposer.edit.copied_regions_as", regions.size, shown, name) +
                         if (origin.unsaved.isEmpty()) "" else Ui.text("skysmapexposer.edit.without_xaeros_newest_exploring", origin.unsaved.size)
@@ -377,6 +380,12 @@ object Backups {
         } else {
             Files.writeString(into.resolve("$region$ABSENT"), "")
         }
+    }
+
+    /** What [records] say now of [region] (a file name) of the map in [folder]; null without them. */
+    private fun recordsOf(records: ServerRecords?, dimension: String, folder: Path, region: String): RecordsThen? {
+        val (x, z) = regionOf(region) ?: return null
+        return RecordsThen.of(records ?: return null, dimension, x, z, folder)
     }
 
     /** Whether [region] is seen to in [into]: copied, or noted as not copied ([NotCopied]). */
@@ -499,6 +508,9 @@ object Backups {
     class Restored(val regions: List<Pair<Int, Int>>, val before: String, val failed: String? = null, val of: Int = regions.size) {
         /** The chunks (x, z) whose guessed biomes are off the map again. */
         internal var guessesGone: List<Pair<Int, Int>> = emptyList()
+
+        /** Those whose guessed biomes are on it again. */
+        internal var guessesBack: List<Pair<Int, Int>> = emptyList()
     }
 
     /**
@@ -554,15 +566,22 @@ object Backups {
         val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         val server = server()
         BackupLimit.hold(preview.batch)
+        val records = ServerRecords.current?.takeIf { isSure(preview.target.dimensionId, preview.target.layer) }
         restoring = true
         background("SkysMapExposer map restore") {
-            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne) }
+            val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne, records = records) }
+            val then = if (records == null) emptyMap() else result.getOrNull()?.let { recordsIn(preview, it.regions) }.orEmpty()
             BackupLimit.letGo(preview.batch)
             BackupLimit.look()
             Minecraft.getInstance().execute {
                 restoring = false
                 result.onSuccess { restored ->
-                    ServerRecords.current?.let { restored.guessesGone = DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder) }
+                    // Not if you moved on to another server meanwhile, whose records these are not.
+                    ServerRecords.current?.let {
+                        val guesses = DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder, if (it === records) then else emptyMap())
+                        restored.guessesGone = guesses.gone
+                        restored.guessesBack = guesses.back
+                    }
                     Log.info("Put back {} regions of {} into {}; what was there is in {}", restored.regions.size, preview.name, preview.target.folder, restored.before)
                     done(restored, after(restored))
                 }.onFailure { e ->
@@ -587,13 +606,15 @@ object Backups {
      * region as it is now (by default its file; a map holding newer of it in memory copies that);
      * [putBackOne] puts one back (by default the file, or no file for an [ABSENT] one).
      *
+     * What [records] say of the regions is kept beside those copies ([RecordsThen]); null where they are not about this map.
+     *
      * If putting one back fails, it stops there: what it put back is told ([Restored.failed]), so
      * the map reads those again and the copy of before can undo them. If it failed on the first,
      * nothing changed, and it throws.
      */
     fun putBack(
         root: Path, preview: Preview, server: String, now: LocalDateTime = LocalDateTime.now(),
-        unsaved: Set<String> = emptySet(),
+        unsaved: Set<String> = emptySet(), records: ServerRecords? = null,
         current: (from: Path, into: Path, region: String) -> Unit = ::copyAside,
         putBackOne: (batch: Path, target: Path, entry: String) -> Unit = ::putBackFile,
     ): Restored {
@@ -609,7 +630,7 @@ object Backups {
         val aside = root.resolve(before)
         BackupLimit.hold(aside)
         try {
-            return putBack(preview, aside, server, now, unsaved, current, putBackOne)
+            return putBack(preview, aside, server, now, unsaved, current, putBackOne, records)
         } finally {
             BackupLimit.letGo(aside)
         }
@@ -617,7 +638,7 @@ object Backups {
 
     private fun putBack(
         preview: Preview, aside: Path, server: String, now: LocalDateTime, unsaved: Set<String>,
-        current: (Path, Path, String) -> Unit, putBackOne: (Path, Path, String) -> Unit,
+        current: (Path, Path, String) -> Unit, putBackOne: (Path, Path, String) -> Unit, records: ServerRecords?,
     ): Restored {
         val target = preview.target
         val before = aside.fileName.toString()
@@ -629,7 +650,11 @@ object Backups {
             Origin(target.dimensionId, target.layer, target.folder, preview.origin?.server ?: server, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), unsaved)
                 .write(aside)
             // All of them, land nobody was in too: the undo itself may be what you want to take back.
-            for (region in files) current(target.folder, aside, region)
+            for (region in files) {
+                val then = recordsOf(records, target.dimensionId, target.folder, region)
+                current(target.folder, aside, region)
+                then?.write(aside, region)
+            }
         } catch (e: Throwable) {
             runCatching { SafeFiles.deleteTree(aside) }.onFailure { Log.error("Could not take away the unfinished copy $aside", it) }
             throw IOException(Ui.text("skysmapexposer.backup.could_not_copy_your", e.message), e)
@@ -657,6 +682,18 @@ object Backups {
             if (restored.size == 1) preview.started?.invoke(before)
         }
         return Restored(restored, before)
+    }
+
+    /** What the records said of [regions] when the copies in [preview]'s batch were made, by region. Without those from before that was kept. */
+    internal fun recordsIn(preview: Preview, regions: Collection<Pair<Int, Int>>): Map<Pair<Int, Int>, RecordsThen> {
+        val wanted = regions.toSet()
+        val found = HashMap<Pair<Int, Int>, RecordsThen>()
+        for (entry in preview.regions) {
+            val name = entry.removeSuffix(ABSENT)
+            val region = regionOf(name)?.takeIf { it in wanted } ?: continue
+            found[region] = RecordsThen.read(preview.batch, name) ?: continue
+        }
+        return found
     }
 
     /** When [file] was last written, or null if there is none. */

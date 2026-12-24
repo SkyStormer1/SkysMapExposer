@@ -6,12 +6,13 @@ One section per version, newest first, written from the commits when the version
 
 - **Backups take far less room.** Only regions with land you were in are copied before something changes them. A region with only land from BlueMap, the server or Bobby is not: undoing clears what was added there, so you can download it again, and says how many regions are put back and how many cleared. Land you visited since is never cleared.
 - **Size limit for backups** (Storage tab), 1 GB for each server at first. The oldest copies go first, and nothing is kept back from that, not even the newest undo or a copy you made yourself. Copies you have from before this version are only deleted once you said so in chat. If a job's own copies may be more than the limit, it asks before it starts.
+- Around where you stood at a download, a ring of BlueMap's land no longer stays on your map when the server's land comes, and an undo takes off the parts of a download you only passed by before your map drew them.
 - An undo on JourneyMap's map is saved right away, and holds if you leave or close the game right after it: what JourneyMap saved over it is put right, at the latest when you join again. Anything you explored since stays.
 - When a clear or a friend's map asks before it goes over your limit for backups, the buttons and answers say what it does, no longer "Download".
 - `/mapexposer backups` and `/mapexposer restore` work without a map mod too, for the chunks kept from Bobby.
 - In the settings, the texts on the sliders are no longer cut off, in German too.
 - If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
-- An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. **[Undo]** and **[Redo]** only show when there is something to put back.
+- An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. Land from the server also goes over a download that was undone and redone. **[Undo]** and **[Redo]** only show when there is something to put back.
 - Live sync and land from the server copy a region again only if land you visited there changed since the last copy, not each time you join. Once their copies reach the limit, they leave land you explored alone until you join again, and say so.
 - Land you explored gets newer copies from the server in Distant Horizons right away, not only after you rejoin.
 - JourneyMap no longer keeps a dark outline where a BlueMap download ended once the server's land is there. Outlines from before go too.

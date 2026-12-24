@@ -16,6 +16,8 @@ class VisitedLand(
     val notKnown: BitSet,
     /** The minute each chunk of [yours] was last visited, 0 for the rest. */
     private val minutes: IntArray = IntArray(CHUNKS),
+    /** What the records said at that moment, to go beside the region's copy. Null where they can't be trusted to be about this map. */
+    val then: RecordsThen? = null,
 ) {
     /** Every chunk that counts as yours, given which chunks the map has [land] in (null: can't be told, so all of them). */
     fun counted(land: BitSet?): BitSet = (notKnown.clone() as BitSet).apply {
@@ -56,7 +58,7 @@ class VisitedLand(
                     records == null || !sure || written?.lastSeen(dimension, x, z) == 0 || !isOthers(records, dimension, x, z) -> notKnown.set(i)
                 }
             }
-            return VisitedLand(yours, notKnown, minutes)
+            return VisitedLand(yours, notKnown, minutes, if (records != null && sure) RecordsThen.of(records, dimension, rx, rz, map) else null)
         }
 
         /** Whether a record says the land came from BlueMap, the server or a friend who had not been there either. */
@@ -81,9 +83,12 @@ class VisitedLand(
             return found
         }
 
-        /** Whether an undo may take chunk ([x], [z]) off your map: you were never there, and it is not land from before this mod. */
+        /**
+         * Whether an undo may take chunk ([x], [z]) off your map: you were never there, or only so that your map never drew
+         * it and still shows a download ([ServerRecords.neverDrawn]). And it is not land from before this mod.
+         */
         fun mayTakeOff(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean =
-            records.visits.lastSeen(dimension, x, z) == 0 && records.givenLand.lastSeen(dimension, x, z) != ServerRecords.LAND_BEFORE
+            (records.visits.lastSeen(dimension, x, z) == 0 || (records.neverDrawn.lastSeen(dimension, x, z) != 0 && records.downloadedGround.lastSeen(dimension, x, z) != 0)) && records.givenLand.lastSeen(dimension, x, z) != ServerRecords.LAND_BEFORE
 
         /** Whether region ([rx], [rz]) has a chunk an undo must leave alone ([mayTakeOff]). */
         fun hasYourOwn(records: ServerRecords, dimension: String, rx: Int, rz: Int): Boolean =

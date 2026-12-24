@@ -51,6 +51,10 @@ class VisitLog(
         if (visitsIn(dimension).put(key, value) != value) changed(dimension, key, value)
     }
 
+    /** [note], or [forget] where [value] is 0. */
+    fun set(dimension: String, chunkX: Int, chunkZ: Int, value: Int) =
+        if (value == 0) forget(dimension, chunkX, chunkZ) else note(dimension, chunkX, chunkZ, value)
+
     private fun changed(dimension: String, key: Long, value: Int) {
         changed.add(dimension)
         journal.changed(dimension, key, value)

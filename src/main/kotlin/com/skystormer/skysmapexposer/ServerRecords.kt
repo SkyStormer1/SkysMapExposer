@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What is known of a server's chunks, by dimension: where you were, and whose ground is where. They belong to
@@ -35,6 +36,12 @@ class ServerRecords(val folder: Path) {
 
     /** When BlueMap was last written into each chunk of your map ([com.skystormer.skysmapexposer.download.DownloadedGround]). */
     val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes)
+
+    /**
+     * The minute the game last let go of a chunk with a download's land on your map that your map never drew itself
+     * ([leftUndrawn]). You were there, but nothing of what you saw is on the map.
+     */
+    val neverDrawn = VisitLog(folder, io, "never-drawn")
     val voxySyncIndex = VoxySyncIndex(folder, io)
 
     /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
@@ -99,6 +106,7 @@ class ServerRecords(val folder: Path) {
         voxySyncIndex.remove(dimension, chunkX, chunkZ)
         worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
         downloadedGround.forget(dimension, chunkX, chunkZ)
+        neverDrawn.forget(dimension, chunkX, chunkZ)
         givenLand.forget(dimension, chunkX, chunkZ)
         dhGround.forget(dimension, chunkX, chunkZ)
         // These can be big, and the first look at one reads it from disk. The game must not wait for that.
@@ -106,6 +114,47 @@ class ServerRecords(val folder: Path) {
             mapServed.forget(dimension, chunkX, chunkZ)
             mapServedAt.forget(dimension, chunkX, chunkZ)
         }
+    }
+
+    /** What was known of a chunk before the game got the real one ([sawReal]). */
+    class BeforeReal internal constructor(internal val downloaded: Int, internal val guessed: Int, internal val wasThere: Boolean, internal val changes: Int)
+
+    /** Counts the times land was taken off the map or put back: what was noted of a chunk before that may be wrong since. */
+    private val changes = AtomicInteger()
+
+    /** Land was taken off the map, or put back. */
+    fun landChanged() {
+        changes.incrementAndGet()
+    }
+
+    /** To be kept until the game lets go of the chunk. Asked right before [sawReal]. */
+    fun beforeReal(dimension: String, chunkX: Int, chunkZ: Int) = BeforeReal(
+        downloadedGround.lastSeen(dimension, chunkX, chunkZ), guessedBiomes.lastSeen(dimension, chunkX, chunkZ),
+        visits.lastSeen(dimension, chunkX, chunkZ) != 0 && neverDrawn.lastSeen(dimension, chunkX, chunkZ) == 0, changes.get(),
+    )
+
+    /**
+     * The game lets go of a chunk your map never drew. The maps leave out those at the edge of what the game has, and those
+     * it has for a moment only. If a download wrote it, before or while the game had it, its land is still what your map
+     * shows, so it stays BlueMap's there and the server's may go over it. It counts as visited all the same. [before] is
+     * from when the chunk came. [seen] is [sawReal], which is done in here.
+     */
+    fun leftUndrawn(dimension: String, chunkX: Int, chunkZ: Int, minute: Int, before: BeforeReal, seen: () -> Unit) {
+        val now = downloadedGround.lastSeen(dimension, chunkX, chunkZ)
+        val downloaded = if (now != 0 || before.changes != changes.get()) now else before.downloaded
+        seen()
+        if (downloaded == 0) return
+        if (before.guessed != 0 && before.changes == changes.get() && guessedBiomes.lastSeen(dimension, chunkX, chunkZ) == 0) guessedBiomes.note(dimension, chunkX, chunkZ, before.guessed)
+        // Where you had been before that, what the download went over was yours: no undo takes anything off there.
+        if (!before.wasThere) neverDrawn.note(dimension, chunkX, chunkZ, minute)
+        downloadedGround.note(dimension, chunkX, chunkZ, downloaded)
+    }
+
+    /** Your map drew the chunk after all, late. */
+    fun drawnLate(dimension: String, chunkX: Int, chunkZ: Int) {
+        neverDrawn.forget(dimension, chunkX, chunkZ)
+        downloadedGround.forget(dimension, chunkX, chunkZ)
+        guessedBiomes.forget(dimension, chunkX, chunkZ)
     }
 
     /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */
@@ -129,7 +178,7 @@ class ServerRecords(val folder: Path) {
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog) + written.values
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog) + written.values
 
     /**
      * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
@@ -181,7 +230,7 @@ class ServerRecords(val folder: Path) {
      */
     fun saveLate() {
         if (!io.isShutdown || !io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) return
-        (listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, worldMapSyncIndex) + written.values).forEach { it.takeAll().forEach { write -> write() } }
+        (listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, neverDrawn, worldMapSyncIndex) + written.values).forEach { it.takeAll().forEach { write -> write() } }
     }
 
     /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */
