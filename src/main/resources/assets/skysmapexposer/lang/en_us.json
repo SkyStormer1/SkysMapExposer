@@ -567,6 +567,7 @@
   "skysmapexposer.backup.open_world_map_on": "Open the world map on the map this copy is for first",
   "skysmapexposer.backup.that_copy_another_server": "That copy is of another server (%s); join it there to put it back",
   "skysmapexposer.backup.map_folder_that_copy": "The map folder that copy came from is gone: %s",
+  "skysmapexposer.backup.another_game_folder": "That copy belongs to another game folder, not to the map you are playing with, so nothing was changed: %s",
   "skysmapexposer.backup.could_not_read_copy": "Could not read the copy '%s'; the log says why",
   "skysmapexposer.backup.copy_has_no_regions": "The copy '%s' has no regions in it",
   "skysmapexposer.backup.could_not_copy_your": "could not copy your map aside before restoring (%s), so nothing was changed",

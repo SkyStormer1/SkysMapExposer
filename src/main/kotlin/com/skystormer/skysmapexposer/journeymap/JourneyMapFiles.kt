@@ -67,6 +67,13 @@ internal object JourneyMapFiles {
         null
     }
 
+    /** JourneyMap's folder for the world you are in, with all its dimensions; null before it has one. */
+    fun worldFolder(): Path? = try {
+        FileHandler.getJMWorldDir(Minecraft.getInstance())?.toPath()
+    } catch (e: LinkageError) {
+        null
+    }
+
     fun regionFile(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.png")
 
     /** Season dates for [dimension]'s day map, whose regions are in [folder] ([MapAge]). */

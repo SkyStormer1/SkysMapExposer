@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
@@ -71,7 +72,7 @@ class JourneyMapUndoTest {
         Files.setLastModifiedTime(map.resolve("1,0.png"), FileTime.fromMillis(began + 86_400_000))
         PutBackWatch(root, Backups.Target("minecraft:overworld", 0, map), copy, listOf("0,0.png", "1,0.png"), began, began + 60_000, before).write()
 
-        val watch = PutBackWatch.read(root, ".png")!!
+        val watch = PutBackWatch.read(root, ".png", MapHome(root, "xaero/world-map") { null })!!
         val right = { entry: String -> JourneyMapBackups.rightOnDisk(watch.batch, watch.before!!, map, entry, change = false) }
         assertFalse(watch.pass(right) { JourneyMapBackups.rightOnDisk(watch.batch, watch.before!!, map, it) })
         assertArrayEquals(picture(0 to yours, 2 to explored), JourneyMapFiles.read(map.resolve("0,0.png")))

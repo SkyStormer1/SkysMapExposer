@@ -6,6 +6,7 @@ One section per version, newest first, written from the commits when the version
 
 Fixes only: nothing new, and no settings changed.
 
+- **In a copied or moved game folder, undo, redo and restore change the map you are playing with.** They wrote into the folder the copy was made in: that map got older land, and yours stayed as it was. If a copy belongs to a map that is not in this game folder, you are told so and nothing is changed.
 - Undo and backups on Xaero's map always have your newest exploring in them. Up to the last minute of it could be missing, and undoing a download over land you had only just explored could take that land away.
 - Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
 - Leaving the server right after an undo on Xaero's map no longer brings part of the undone download back. If you close the game that quickly, it is put right when you join again. Anything you explored after the undo is left alone.

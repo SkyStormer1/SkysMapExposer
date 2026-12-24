@@ -117,7 +117,7 @@ object BackupCommands {
             context.source.sendError(Component.translatable("skysmapexposer.common.no_copies_folder"))
             return 0
         }
-        val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
+        val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget(), adapter.home()) { Ui.dimensionName(it) ?: it }
         if (preview == null) {
             context.source.sendError(Component.literal(why!!))
             return 0
@@ -260,7 +260,7 @@ object BackupCommands {
             context.source.sendError(Component.translatable("skysmapexposer.backup.copy_with_gone_so", word, step.what))
             return 0
         }
-        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
+        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.dimensionName(it) ?: it }
         if (preview == null) {
             context.source.sendError(Component.literal(why!!))
             return 0

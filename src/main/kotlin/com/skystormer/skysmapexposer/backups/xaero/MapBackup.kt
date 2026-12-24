@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.backups.xaero
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.backups.View
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -13,6 +14,7 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
+import xaero.map.WorldMap
 import xaero.map.WorldMapSession
 import xaero.map.file.RegionDetection
 import xaero.map.world.MapDimension
@@ -30,6 +32,13 @@ object MapBackup {
 
     /** The map the world map is showing, as where a copy without an [Origin] would go. */
     fun shownTarget(): Backups.Target? = XaeroWriter.shown().first?.let { Backups.Target(it.dimensionId, it.layer, it.folder) }
+
+    /** Where Xaero keeps the map you are playing with ([MapHome]). */
+    fun home(): MapHome = MapHome(WorldMap.saveFolder.toPath(), "xaero/world-map") { dimension ->
+        // Not there yet as you join.
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor
+        processor?.mapWorld?.mainId?.let { processor.mapSaveLoad.getMainFolder(it, processor.getDimensionName(levelKey(dimension))) }
+    }
 
     /** What [keep] came to. */
     sealed interface Kept {
@@ -355,7 +364,7 @@ object MapBackup {
         if (here != null) {
             here.cameBack()
         } else {
-            val unfinished = PutBackWatch.read(root, ".zip")
+            val unfinished = PutBackWatch.read(root, ".zip", home())
             watch = unfinished ?: return
             unfinished.cameBack()
             val putting = Putting(unfinished.target, root, unfinished.since, null)
