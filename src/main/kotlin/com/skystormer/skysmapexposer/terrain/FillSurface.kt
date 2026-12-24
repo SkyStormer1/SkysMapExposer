@@ -2,15 +2,12 @@ package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
-import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.chunk.LevelChunkSection
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
@@ -46,10 +43,7 @@ internal object FillSurface {
         flatBefore: FlatBefore,
     ) {
         val tileSize = layout.tileSize
-        val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
-        val guide = if (Config.guessBiomes) BiomeGuide.forDimension(job.dimension) else null
-        val builder = SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
-        val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+        val builder = job.makers.surfaceBuilder(job.vanillaColors, ChunkMakers.guideFor(job.dimension), tileSize)
         val progress = job.progress
         val failures = FailedTiles("surface")
 
@@ -179,7 +173,7 @@ internal object FillSurface {
             }
             counts.empty += buildChunks.size - done.size
             flatBefore.use(done.map { it.pos }) { x, z -> lowresSource.tile(x, z)?.tile }
-            handOver(job, plan, done, hashes, counts, emptySection, is3d = false)
+            handOver(job, plan, done, hashes, counts, is3d = false)
             settle(piece, missed = failedHere.isNotEmpty())
         }
         waitWhileBusy(job)

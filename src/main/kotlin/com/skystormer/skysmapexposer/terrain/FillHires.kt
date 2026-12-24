@@ -9,7 +9,6 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.chunk.LevelChunkSection
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -209,10 +208,8 @@ internal object FillHires {
         chunkCap: Int,
     ) {
         val tb = job.textureBlocks ?: return
-        val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
         // One rebuilder for each rebuilding thread: each keeps its own working space.
-        val rebuilders = ThreadLocal.withInitial { ChunkRebuilder(tb, biomes, job.factory, job.minY, job.height, filterDeepCaves = true) }
-        val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+        val rebuilders = ThreadLocal.withInitial { job.makers.rebuilder(tb) }
         val progress = job.progress
         val tiles = HiresTiles(job, blueMap, layout, downloads, tracker, pieces.values)
         val failures = FailedTiles("3D")
@@ -236,7 +233,7 @@ internal object FillHires {
             val fault = if (again) built.ranOut else 0
             checkBatch(job, built.asked - fault, built.failed.drop(fault), again) { Ui.text("skysmapexposer.fill.every_bluemap_3d_tile", it) }
             counts.empty += built.empty
-            handOver(job, piece.plan, built.chunks, built.hashes, counts, emptySection, is3d = true, prepared = built.prepared)
+            handOver(job, piece.plan, built.chunks, built.hashes, counts, is3d = true, prepared = built.prepared)
             if (!again) tracker.finishPiece(piece.pieceTiles)
             updateFillMessage(job)
         }

@@ -230,10 +230,14 @@ object LiveSync {
         }
     }
 
-    /** As the job ends: the live 3D changes it did not get to. Doing it twice changes nothing. */
-    private fun leaveWaitingOpen(job: LiveSyncJob) {
+    /** As the job ends: notes the live 3D changes it did not get to, and saves its records. Doing it twice changes nothing. */
+    private fun saveAll(job: LiveSyncJob) {
         job.hiresInWork?.let { (tile, saidAt) -> leaveOpen(job, tile.first, tile.second, saidAt) }
         for ((tile, saidAt) in job.liveHiresQueue.waiting()) leaveOpen(job, tile.first, tile.second, saidAt)
+        job.session.saveVoxySync()
+        job.session.records.saveMapSync()
+        job.session.flatRecord.save()
+        job.session.saveCopies()
     }
 
     /** Stops it if it works for [session], which ends. */
@@ -254,11 +258,7 @@ object LiveSync {
             if (Thread.currentThread() !== worker) runCatching { worker.join(500) }
         }
         current.copies.forEach { runCatching { it.close() } }
-        leaveWaitingOpen(current)
-        current.session.saveVoxySync()
-        current.session.records.saveMapSync()
-        current.session.flatRecord.save()
-        current.session.saveCopies()
+        saveAll(current)
         current.shared.freeMemory()
     }
 
@@ -266,21 +266,9 @@ object LiveSync {
         val current = job ?: return null
         if (!current.voxyEnabled) return null
         if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
-        current.error?.let { return Ui.text("skysmapexposer.voxy.sync_error", it) }
-        return when {
-            current.caughtUp -> Ui.text(
-                "skysmapexposer.voxy.sync_watching",
-                current.session.voxySyncIndex.count(current.dimension),
-                current.liveHiresQueue.size() + current.liveQueue.size(),
-            )
-            current.totalTiles > 0 -> Ui.text(
-                "skysmapexposer.voxy.sync_progress",
-                current.doneTiles,
-                current.totalTiles,
-                current.session.voxySyncIndex.count(current.dimension),
-            )
-            else -> Ui.text("skysmapexposer.voxy.sync_starting")
-        }
+        return VOXY_LINE.say(
+            current, current.caughtUp, current.doneTiles, current.totalTiles, waiting = current.liveHiresQueue.size() + current.liveQueue.size(),
+        ) { current.session.voxySyncIndex.count(current.dimension) }
     }
 
     fun worldMapStatus(): String? {
@@ -288,22 +276,30 @@ object LiveSync {
         if (!current.worldMapEnabled) return null
         if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
         if (!TerrainFill.syncMayWork() && wantsTurn) return Ui.text("skysmapexposer.worldmap.sync_fills_turn")
-        current.error?.let { return Ui.text("skysmapexposer.worldmap.sync_error", it) }
-        return when {
-            current.worldMapCaughtUp -> Ui.text(
-                "skysmapexposer.worldmap.sync_watching",
-                current.session.worldMapSyncIndex.count(current.dimension),
-                current.liveQueue.size(),
-            )
-            current.totalSurfaceTiles > 0 -> Ui.text(
-                "skysmapexposer.worldmap.sync_progress",
-                current.doneSurfaceTiles,
-                current.totalSurfaceTiles,
-                current.session.worldMapSyncIndex.count(current.dimension),
-            )
-            else -> Ui.text("skysmapexposer.worldmap.sync_starting")
+        return MAP_LINE.say(
+            current, current.worldMapCaughtUp, current.doneSurfaceTiles, current.totalSurfaceTiles, waiting = current.liveQueue.size(),
+        ) { current.session.worldMapSyncIndex.count(current.dimension) }
+    }
+
+    /** A status line, by the names of its texts. */
+    private class StatusLine(private val error: String, private val watching: String, private val progress: String, private val starting: String) {
+        /** How far [job] is with it: [done] of [total] tiles until [caughtUp], and then how many changes are [waiting]. [chunks] counts those written. */
+        fun say(job: LiveSyncJob, caughtUp: Boolean, done: Int, total: Int, waiting: Int, chunks: () -> Int): String {
+            job.error?.let { return Ui.text(error, it) }
+            return when {
+                caughtUp -> Ui.text(watching, chunks(), waiting)
+                total > 0 -> Ui.text(progress, done, total, chunks())
+                else -> Ui.text(starting)
+            }
         }
     }
+
+    private val VOXY_LINE = StatusLine(
+        "skysmapexposer.voxy.sync_error", "skysmapexposer.voxy.sync_watching", "skysmapexposer.voxy.sync_progress", "skysmapexposer.voxy.sync_starting",
+    )
+    private val MAP_LINE = StatusLine(
+        "skysmapexposer.worldmap.sync_error", "skysmapexposer.worldmap.sync_watching", "skysmapexposer.worldmap.sync_progress", "skysmapexposer.worldmap.sync_starting",
+    )
 
     /** How it goes for Bobby and Distant Horizons, or null when neither is kept up to date. */
     fun copiesStatus(): String? {
@@ -348,11 +344,7 @@ object LiveSync {
         } finally {
             // However it ended, so tick() sees it and can start a new one.
             job.stopped = true
-            leaveWaitingOpen(job)
-            job.session.saveVoxySync()
-            job.session.records.saveMapSync()
-            job.session.flatRecord.save()
-            job.session.saveCopies()
+            saveAll(job)
         }
     }
 

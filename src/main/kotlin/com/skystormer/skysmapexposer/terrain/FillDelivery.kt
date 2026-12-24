@@ -3,7 +3,6 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.chunk.LevelChunkSection
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -22,10 +21,10 @@ internal object FillDelivery {
 
     /** Gives the mods [chunks], built from [plan] with [hashes] of what they are made from ([PiecePlan.hashes]), and counts them. [prepared] is what each mod made of them already. */
     internal fun handOver(
-        job: FillJob, plan: PiecePlan, chunks: List<BuiltChunk>, hashes: Map<ChunkPos, Int>, counts: Counts, emptySection: LevelChunkSection, is3d: Boolean,
+        job: FillJob, plan: PiecePlan, chunks: List<BuiltChunk>, hashes: Map<ChunkPos, Int>, counts: Counts, is3d: Boolean,
         prepared: Map<ChunkPos, Map<FillTarget, Any?>>? = null,
     ) {
-        deliverChunks(job, chunks, plan, emptySection, is3d, prepared, hashes)
+        deliverChunks(job, chunks, plan, is3d, prepared, hashes)
         counts.built += chunks.size
         job.progress.active.toList().forEach { target -> job.progress.use(target, nowIn()) { target.afterBatch() } }
     }
@@ -34,7 +33,6 @@ internal object FillDelivery {
         job: FillJob,
         chunks: List<BuiltChunk>,
         plan: PiecePlan,
-        emptySection: LevelChunkSection,
         is3d: Boolean,
         prepared: Map<ChunkPos, Map<FillTarget, Any?>>?,
         hashes: Map<ChunkPos, Int>,
@@ -54,7 +52,7 @@ internal object FillDelivery {
                     val hash = hashes[chunk.pos] ?: continue
                     // Record index ownership only when Voxy accepted every section.
                     val accepted = progress.use(target, nowIn()) {
-                        target.deliver(job.session, job.dimension, chunk, planned, hash, is3d, emptySection,
+                        target.deliver(job.session, job.dimension, chunk, planned, hash, is3d, job.makers.emptySection,
                             canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
                     } == true

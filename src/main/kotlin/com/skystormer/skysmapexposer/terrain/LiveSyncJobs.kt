@@ -54,13 +54,13 @@ internal object LiveSyncJobs {
         val map: String,
         val source: Config.TerrainFillSource,
         val target: VoxyTarget?,
-        val factory: PalettedContainerFactory?,
-        val registries: RegistryAccess,
-        val standingBiome: Holder<Biome>?,
+        factory: PalettedContainerFactory?,
+        registries: RegistryAccess,
+        standingBiome: Holder<Biome>?,
         val vanillaColors: ((BlockState) -> Int)?,
         val textureBlocks: TextureBlocks?,
-        val minY: Int,
-        val height: Int,
+        minY: Int,
+        height: Int,
         val worldMapEnabled: Boolean,
         val level: ClientLevel,
         /** The names in [Config] of the copies wanted, those not [ready][copies] included. */
@@ -71,6 +71,8 @@ internal object LiveSyncJobs {
         /** Voxy is to be synced, whether or not it could be opened ([voxyEnabled]). */
         val wantVoxy: Boolean,
     ) {
+        /** Null when only your map is kept in sync. */
+        val makers = if (factory != null && standingBiome != null) ChunkMakers(dimension, factory, registries, standingBiome, minY, height) else null
         val voxyEnabled: Boolean get() = target != null
         /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
         val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
