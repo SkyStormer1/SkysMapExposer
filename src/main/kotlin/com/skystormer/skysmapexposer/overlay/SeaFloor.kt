@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.AskAgain
+import com.skystormer.skysmapexposer.FirstFew
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -138,7 +139,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     @Volatile private var closed = false
     @Volatile private var centreX = 0.0
     @Volatile private var centreZ = 0.0
-    private val failures = AtomicInteger()
+    private val warnings = FirstFew(LOGGED_FAILURES)
 
     /** Downloaded since joining, for the status line: 3D tiles and bytes. */
     val downloaded = AtomicInteger()
@@ -291,7 +292,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             build.listed = true
             done = true
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
+            warnings.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
         } finally {
             // Not started: started again once it is next drawn, after a while, not left without its floor for good.
             if (!done) {
@@ -376,8 +377,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 if (huge) {
                     // Too big is too big every time: given up on for this session, said once for this tile.
                     if (tooBig.add(hires)) Log.warn("Sea floor: BlueMap 3D tile {} is over the size limit; no sea floor there", hires)
-                } else if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) {
-                    Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                } else if (!cancelled) {
+                    warnings.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 }
                 // Failed (BlueMap out of reach a moment): still waited for, and asked again after a while ([queue]).
                 if (!cancelled && !huge) {
@@ -479,7 +480,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             clearChanged(hires, askedAt)
         } catch (e: IOException) {
             same = false
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
+            warnings.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
         }
         return if (same) null else if (columns.count == 0) NOTHING else columns
     }
@@ -531,7 +532,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             }
             if (changed.isNotEmpty()) restart.add(key)
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
+            warnings.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
         }
     }
 
@@ -546,9 +547,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                     restartHires.add(hires)
                 }
             } catch (e: Exception) {
-                if (failures.getAndIncrement() < LOGGED_FAILURES) {
-                    Log.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
-                }
+                warnings.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
             }
         }
     }
@@ -666,7 +665,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 build.waterColour = null
             }
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not draw BlueMap tile {}: {}", build.tile.key, e.toString())
+            warnings.warn("Sea floor: could not draw BlueMap tile {}: {}", build.tile.key, e.toString())
         } finally {
             build.composing = false
         }

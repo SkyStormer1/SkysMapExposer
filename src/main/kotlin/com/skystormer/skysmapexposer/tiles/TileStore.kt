@@ -2,8 +2,8 @@ package com.skystormer.skysmapexposer.tiles
 
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ModTexture
+import com.skystormer.skysmapexposer.Once
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -375,13 +375,13 @@ class TileStore(
     var coarser: Int = 0
         private set
 
-    /** Tiles whose failure has been logged, so each is logged once. */
-    private val logged: MutableSet<Key> = ConcurrentHashMap.newKeySet()
+    /** Tiles that failed, each logged once. */
+    private val warnings = Once<Key>()
 
     /** Not while leaving the world, which stops the work still going: that is no fault of the tile. */
     private fun warnOnce(key: Key, message: String, error: Throwable) {
         if (Thread.currentThread().isInterrupted) return
-        if (logged.add(key)) Log.warn("{} {}: {} (said once per tile)", message, key, error.toString())
+        warnings.warn(key, "{} {}: {} (said once per tile)", message, key, error.toString())
     }
 
     /** A finest tile ([get]) for any map drawn at [factor] blocks a pixel: zoomed out past 4, too many are on screen to check with the server. */

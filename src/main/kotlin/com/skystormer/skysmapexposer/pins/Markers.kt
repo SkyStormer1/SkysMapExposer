@@ -2,8 +2,8 @@ package com.skystormer.skysmapexposer.pins
 
 import com.skystormer.skysmapexposer.AskAgain
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ModTexture
+import com.skystormer.skysmapexposer.Once
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import net.minecraft.resources.Identifier
 import com.google.gson.JsonObject
@@ -169,7 +169,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         } catch (e: Exception) {
             // Asked every second, so said once per map; the last players known stay. Not on
             // leaving, when the session's threads are stopped part way through a reply.
-            if (!closed && warned.add("players:$map")) Log.warn("Could not read BlueMap's players for {}: {}", map, e.toString())
+            if (!closed) warnings.warn("players:$map", "Could not read BlueMap's players for {}: {}", map, e.toString())
         }
     }
 
@@ -291,10 +291,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                 }
             }
             byMap[map] = Snapshot(points, outlines)
-            if (skipped > 0 && warned.add("skipped:$map")) Log.warn("Left out {} BlueMap marker(s) on {} that could not be read", skipped, map)
+            if (skipped > 0) warnings.warn("skipped:$map", "Left out {} BlueMap marker(s) on {} that could not be read", skipped, map)
         } catch (e: Exception) {
             // Said once per map, not on every refresh; the markers already shown stay. Not on leaving.
-            if (!closed && warned.add(map)) Log.warn("Could not read BlueMap's markers for {}: {}", map, e.toString())
+            if (!closed) warnings.warn(map, "Could not read BlueMap's markers for {}: {}", map, e.toString())
         }
     }
 
@@ -357,8 +357,8 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         fun JsonObject.string(name: String): String? = get(name)?.takeIf { !it.isJsonNull }?.asString
     }
 
-    /** Maps whose markers could not be read, so it is said once rather than every refresh. */
-    private val warned: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** What could not be read of each map's markers and players, said once rather than every refresh. */
+    private val warnings = Once<String>()
 
     /**
      * Marker text as a person would read it: BlueMap labels may carry HTML, and some servers' labels

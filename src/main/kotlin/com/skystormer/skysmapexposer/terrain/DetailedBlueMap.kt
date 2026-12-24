@@ -1,13 +1,13 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.FailurePause
+import com.skystormer.skysmapexposer.FirstFew
 import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.each
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overColour
@@ -52,7 +52,7 @@ internal class DetailedBlueMap(
     var onlyWater: ((colour: Int, height: Int) -> Boolean)? = null
 
     private var loaded: Source? = null
-    private var sourceLogs = 0
+    private val sourceWarnings = FirstFew(FAILURE_LIMIT)
 
     /** The 3D layer's settings and textures; not to be had while [failures] pauses, as after a failed read. */
     private fun source(): Source? {
@@ -66,7 +66,7 @@ internal class DetailedBlueMap(
             failures.succeeded()
         }.onFailure {
             if (!cancelled()) {
-                if (sourceLogs++ < FAILURE_LIMIT) Log.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString())
+                sourceWarnings.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString())
                 failures.failed(all = true)
             }
         }.getOrNull()
@@ -75,7 +75,7 @@ internal class DetailedBlueMap(
     /** A small cache for models crossing region boundaries. Large models are used and then let go. */
     private val sent = lruMap<Pair<Int, Int>, ByteArray>(16)
     private var emptyInARow = 0
-    private var failureLogs = 0
+    private val tileWarnings = FirstFew(FAILURE_LIMIT)
     /** BlueMap has no 3D layer here at all: Standard for the rest of the download. */
     private var stopped = false
     /** After failures in a row, Standard for a while, then one 3D tile tried again. */
@@ -190,7 +190,7 @@ internal class DetailedBlueMap(
             render(tile).also { emptyInARow = 0; failures.succeeded() }
         } catch (e: Exception) {
             if (!cancelled()) {
-                if (failureLogs++ < FAILURE_LIMIT) Log.warn("Could not use BlueMap 3D tile ({}, {}): {}", x, z, e.toString())
+                tileWarnings.warn("Could not use BlueMap 3D tile ({}, {}): {}", x, z, e.toString())
                 failures.failed()
                 missing()
             }
