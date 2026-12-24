@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.widgetVisible
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
@@ -79,8 +80,16 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
     /** Which row the search box is on, from the top, the title being 0. */
     protected abstract val searchRow: Int
 
+    /** Whether there is anything to clear, which the Clear button at the end of the search box's row does. */
+    protected abstract val clearable: Boolean
+
+    private val clearLeft get() = baseWidth - PAD - switchWidth(CLEAR)
+
     /** How wide the search box is, unscaled. */
-    protected abstract fun searchWidth(): Int
+    private fun searchWidth() = baseWidth - 6 - (if (clearable) switchWidth(CLEAR) + PAD else 0)
+
+    /** Whether [lx] on the search box's row is on Clear. The rest of the row is the box's, which the mouse reaches directly. */
+    protected fun onClear(lx: Double) = clearable && lx >= clearLeft
 
     private var offset = 0
     override var scrollOffset: Int
@@ -116,10 +125,86 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
         offset = (offset - Math.signum(amount).toInt()).coerceIn(0, maxOf(0, itemCount() - shownRows))
     }
 
-    protected fun drawSearch(graphics: GuiGraphicsExtractor, lx: Int, ly: Int, partialTick: Float) {
+    /** The search box, and Clear beside it while there is something to; whether the mouse is on Clear. */
+    protected fun drawSearch(graphics: GuiGraphicsExtractor, lx: Int, ly: Int, partialTick: Float): Boolean {
         val top = ROW * searchRow
         graphics.fill(2, top + 1, baseWidth - 2, top + ROW, 0x40000000)
         search.drawAt(graphics, 3, top + 2, searchWidth(), lx, ly, partialTick)
+        if (!clearable) return false
+        val over = onRow(searchRow, lx, ly) && onClear(lx.toDouble())
+        button(graphics, CLEAR, clearLeft, top, false, over, lit = true)
+        return over
+    }
+
+    /** Whether ([lx], [ly]) is on [row] of the panel, the title being 0. */
+    protected fun onRow(row: Int, lx: Int, ly: Int) = lx in 0 until baseWidth && ly in ROW * row until ROW * (row + 1)
+
+    // ---- rows of small buttons ----
+
+    /**
+     * One button of a row, made anew each time it is drawn or clicked. One that is off is written in grey unless [lit].
+     * [toggles] is false for one that only opens something, whose tooltip then does not say on or off.
+     */
+    protected class Chip(val label: String, private val tip: String, val on: Boolean, val lit: Boolean, private val toggles: Boolean = true, val press: () -> Unit) {
+        /** Its tooltip, and whether it is on. */
+        val fullTip: String get() = tip + if (!toggles) "" else onOrOff(on)
+    }
+
+    protected fun chipsWidth(chips: List<Chip>) = chips.sumOf { switchWidth(it.label) + PAD } + PAD
+
+    /** Which of [chips] [lx] is on, or null. */
+    protected fun chipAt(chips: List<Chip>, lx: Double): Chip? {
+        var left = PAD
+        for (chip in chips) {
+            val w = switchWidth(chip.label)
+            if (lx >= left && lx < left + w) return chip
+            left += w + PAD
+        }
+        return null
+    }
+
+    /** Draws [chips] on [row] of the panel; the one under the mouse, or null. */
+    protected fun drawChips(graphics: GuiGraphicsExtractor, chips: List<Chip>, row: Int, lx: Int, ly: Int): Chip? {
+        val over = if (onRow(row, lx, ly)) chipAt(chips, lx.toDouble()) else null
+        var left = PAD
+        for (chip in chips) {
+            button(graphics, chip.label, left, ROW * row, chip.on, chip === over, chip.lit)
+            left += switchWidth(chip.label) + PAD
+        }
+        return over
+    }
+
+    // ---- the list ----
+
+    /** Which row of the list the mouse is on, or -1. */
+    protected fun rowUnder(lx: Int, ly: Int): Int = if (lx in 0 until baseWidth && ly >= listTop) (ly - listTop) / ROW else -1
+
+    /** Which of the listed [items] a click at [ly] is on, or null. */
+    protected fun <T> clicked(items: List<T>, ly: Double): T? {
+        val row = ((ly - listTop) / ROW).toInt()
+        return if (row in 0 until shownRows) items.getOrNull(row + scrollOffset) else null
+    }
+
+    /** Draws the rows of [items] on show, each by [draw] at its top, or [empty] if there are none; the one on row [hovered], or null. */
+    protected fun <T : Any> drawList(graphics: GuiGraphicsExtractor, items: List<T>, hovered: Int, empty: () -> String, draw: (T, Int) -> Unit): T? {
+        if (items.isEmpty()) graphics.text(font, empty(), 3, listTop + 2, OFF, false)
+        var over: T? = null
+        for (i in 0 until shownRows) {
+            val item = items.getOrNull(i + scrollOffset) ?: break
+            val top = listTop + i * ROW
+            if (i == hovered) {
+                graphics.fill(0, top, baseWidth, top + ROW, HOVER)
+                over = item
+            }
+            draw(item, top)
+        }
+        return over
+    }
+
+    /** A row of the list that can be picked: its square, filled with [colour] once it is, and [name]. */
+    protected fun drawPick(graphics: GuiGraphicsExtractor, top: Int, name: String, colour: Int?) {
+        if (colour != null) graphics.fill(3, top + 2, 10, top + 9, colour) else graphics.outline(3, top + 2, 7, 7, 0x80FFFFFF.toInt())
+        graphics.text(font, font.plainSubstrByWidth(name, baseWidth - 18), 14, top + 2, if (colour != null) WHITE else TEXT, false)
     }
 
     /** How wide a [button] saying [label] is. */
@@ -142,6 +227,12 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
         const val HOVER = 0x30FFFFFF
         const val WHITE = 0xFFFFFFFF.toInt()
         const val OFF = 0xFF9A9A9A.toInt()
+        const val TEXT = 0xFFD0D0D0.toInt()
+
+        private val CLEAR get() = Ui.text("skysmapexposer.bar.clear")
+
+        /** What a tooltip says after what a switch is for. */
+        fun onOrOff(on: Boolean): String = Ui.text(if (on) "skysmapexposer.bar.on" else "skysmapexposer.bar.off")
     }
 }
 
