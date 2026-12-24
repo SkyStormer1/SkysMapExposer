@@ -1,11 +1,12 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.WholeRecord
 import com.skystormer.skysmapexposer.chunkKey
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import java.io.DataOutputStream
 import java.nio.file.Path
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 
 /**
  * The chunks this mod gave Distant Horizons, each with DH's own hash of it. DH keeps no note of where its
@@ -16,11 +17,10 @@ import java.util.concurrent.RejectedExecutionException
  * Being given a chunk is not taking it in: DH does that later, and may drop it. So until DH has its hash, or
  * for [TAKING_IN_MS], what DH had just before counts as ours too, and the hashes of the chunks given before it stay.
  */
-class DhGround(private val folder: Path, private val io: Executor) {
+class DhGround(folder: Path, io: Executor) : WholeRecord(folder, io, "dh-ground", MAGIC) {
 
     /** For each chunk: when it was last given one, in seconds, DH's hash just before, and the hashes given, the last one first. */
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()
-    private val changed = HashSet<String>()
 
     /** Notes a chunk given to DH at [at], whose hash is [hash], where DH's own was [before] until then. */
     @Synchronized
@@ -68,17 +68,15 @@ class DhGround(private val folder: Path, private val io: Executor) {
         changed.add(dimension)
     }
 
-    @Synchronized
-    fun save() {
-        for (dimension in changed.toList()) {
-            val copy = Long2ObjectOpenHashMap(entriesIn(dimension))
-            val path = fileFor(dimension)
-            changed.remove(dimension)
-            try {
-                io.execute { if (!write(path, copy)) synchronized(this) { changed.add(dimension) } } // a full drive: still to be written
-            } catch (_: RejectedExecutionException) {
-                changed.add(dimension)
-                return // the session has ended: still to be written, if by another thread
+    /** An entry is replaced, never changed, so a copy of the map alone will do. */
+    override fun writerOf(dimension: String): (DataOutputStream) -> Unit {
+        val entries = Long2ObjectOpenHashMap(entriesIn(dimension))
+        return { output ->
+            output.writeInt(entries.size)
+            for (entry in entries.long2ObjectEntrySet()) {
+                output.writeLong(entry.longKey)
+                output.writeByte(entry.value.size)
+                entry.value.forEach(output::writeInt)
             }
         }
     }
@@ -94,18 +92,6 @@ class DhGround(private val folder: Path, private val io: Executor) {
             }
         }
         entries
-    }
-
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, "dh-ground", dimension)
-
-    /** An entry is replaced, never changed, so [entries] can be a copy of the map alone. */
-    private fun write(path: Path, entries: Long2ObjectOpenHashMap<IntArray>) = SafeFiles.writeRecord(path, MAGIC) { output ->
-        output.writeInt(entries.size)
-        for (entry in entries.long2ObjectEntrySet()) {
-            output.writeLong(entry.longKey)
-            output.writeByte(entry.value.size)
-            entry.value.forEach(output::writeInt)
-        }
     }
 
     companion object {

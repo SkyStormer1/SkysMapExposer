@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.bluemap
 
+import com.skystormer.skysmapexposer.AskAgain
+import com.skystormer.skysmapexposer.FailurePause
 import com.skystormer.skysmapexposer.tiles.MapRefresh
 import com.skystormer.skysmapexposer.tiles.TileStore
 import com.google.gson.JsonObject
@@ -35,9 +37,15 @@ internal class BlueMapLiveTiles(
     @Volatile private var stream: TileEventStream? = null
     private var nextAddress: URI? = null
     private var redirects = 0
-    private var retryAt = 0L
-    private var retrySeconds = FIRST_RETRY_SECONDS
-    private val unsupportedUntil = HashMap<String, Long>()
+
+    /** Nothing is asked before this, a moment after the map shown changed. */
+    private var startAt = 0L
+
+    /** Waits longer after each time in a row that BlueMap could not be reached, or cut the connection soon. */
+    private val failures = FailurePause(1, FIRST_RETRY_NANOS, LONGEST_RETRY_NANOS, System::nanoTime)
+
+    /** Maps whose BlueMap answered that it has no live updates. */
+    private val unsupported = AskAgain<String>(System::nanoTime) { UNSUPPORTED_NANOS }
 
     /**
      * Called (client thread) when events may have been missed: the connection dropped and is made
@@ -74,8 +82,8 @@ internal class BlueMapLiveTiles(
             stream = null
             nextAddress = null
             redirects = 0
-            retrySeconds = FIRST_RETRY_SECONDS
-            retryAt = now + TimeUnit.MILLISECONDS.toNanos(500)
+            failures.succeeded()
+            startAt = now + TimeUnit.MILLISECONDS.toNanos(500)
             wasConnected = false
             // Another map's catch-up says nothing about this one's.
             missedAt = 0L
@@ -83,7 +91,7 @@ internal class BlueMapLiveTiles(
         }
         if (catchUpDue) catchUp(now)
         if (map == null || lodCount == null || !BlueMap.isMapId(map)) return
-        if (now - retryAt < 0 || unsupportedUntil[map]?.let { now - it < 0 } == true) return
+        if (now - startAt < 0 || !failures.mayTry() || !unsupported.due(map, now)) return
 
         val lookup = root ?: CompletableFuture.supplyAsync(blueMap::liveDataRoot, workers)
             .exceptionally { null }.also { root = it }
@@ -92,13 +100,12 @@ internal class BlueMapLiveTiles(
         if (base == null) {
             root = null
             rootFailed = true
-            retryAt = now + TimeUnit.SECONDS.toNanos(retrySeconds)
-            retrySeconds = (retrySeconds * 2).coerceAtMost(60)
+            failures.failed()
             return
         }
         if (rootFailed) {
             rootFailed = false
-            retrySeconds = FIRST_RETRY_SECONDS
+            failures.succeeded()
         }
 
         val active = stream
@@ -121,12 +128,11 @@ internal class BlueMapLiveTiles(
                 redirects = 0
                 nextAddress = null
                 if (response != null && unavailable(response.statusCode())) {
-                    unsupportedUntil[map] = now + UNSUPPORTED_NANOS
+                    unsupported.note(map, now)
                 } else {
                     // A connection that lasted a while is worth retrying sooner than repeated failures.
-                    if (now - active.startedAt >= IDLE_NANOS) retrySeconds = FIRST_RETRY_SECONDS
-                    retryAt = now + TimeUnit.SECONDS.toNanos(retrySeconds)
-                    retrySeconds = (retrySeconds * 2).coerceAtMost(60)
+                    if (now - active.startedAt >= IDLE_NANOS) failures.succeeded()
+                    failures.failed()
                 }
                 return
             }
@@ -170,7 +176,8 @@ internal class BlueMapLiveTiles(
     private fun unavailable(status: Int): Boolean = (status < 500 && status != 408 && status != 429) || status == 501
 
     companion object {
-        private const val FIRST_RETRY_SECONDS = 2L
+        private val FIRST_RETRY_NANOS = TimeUnit.SECONDS.toNanos(2)
+        private val LONGEST_RETRY_NANOS = TimeUnit.SECONDS.toNanos(60)
         private const val MAX_REDIRECTS = 5
         // BlueMap sends a keepalive every 30 seconds, including when nobody is changing the world.
         private val IDLE_NANOS = TimeUnit.SECONDS.toNanos(75)

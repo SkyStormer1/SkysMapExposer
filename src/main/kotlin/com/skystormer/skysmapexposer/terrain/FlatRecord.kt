@@ -1,14 +1,15 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.WholeRecord
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.packXZ
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
+import java.io.DataOutputStream
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 
 /**
  * What BlueMap's flat tiles looked like when the 3D ground Voxy has under them was last known to be up to
@@ -27,11 +28,10 @@ import java.util.concurrent.RejectedExecutionException
  *
  * Bobby and Distant Horizons have a record each under another [prefix], for the ground filled in there ([CopySync]).
  */
-class FlatRecord(private val folder: Path, private val io: Executor, private val prefix: String = "voxy-flat") {
+class FlatRecord(folder: Path, io: Executor, prefix: String = "voxy-flat") : WholeRecord(folder, io, prefix, MAGIC) {
 
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()
     private val times = HashMap<String, Long2ObjectOpenHashMap<LongArray>>()
-    private val changed = HashSet<String>()
 
     /** Flat tiles BlueMap said it changed and when, until they are looked at again. */
     private val stale = HashMap<String, Long2LongOpenHashMap>()
@@ -182,18 +182,16 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
         changed.add(dimension)
     }
 
-    @Synchronized
-    fun save() {
-        for (dimension in changed.toList()) {
-            val known = timesIn(dimension)
-            val copy = tilesIn(dimension).long2ObjectEntrySet().map { Triple(it.longKey, it.value.clone(), known.get(it.longKey).clone()) }
-            val path = fileFor(dimension)
-            changed.remove(dimension)
-            try {
-                io.execute { if (!write(path, copy)) synchronized(this) { changed.add(dimension) } } // a full drive: still to be written
-            } catch (_: RejectedExecutionException) {
-                changed.add(dimension)
-                return // the session has ended: still to be written, if by another thread
+    override fun writerOf(dimension: String): (DataOutputStream) -> Unit {
+        val knownAt = timesIn(dimension)
+        val tiles = tilesIn(dimension).long2ObjectEntrySet().map { Triple(it.longKey, it.value.clone(), knownAt.get(it.longKey).clone()) }
+        return { output ->
+            output.writeInt(tiles.size)
+            for ((key, hashes, known) in tiles) {
+                output.writeLong(key)
+                output.writeInt(hashes.size)
+                hashes.forEach(output::writeInt)
+                known.forEach(output::writeLong)
             }
         }
     }
@@ -214,8 +212,6 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
         return times.getValue(dimension)
     }
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
-
     private fun read(path: Path, known: Long2ObjectOpenHashMap<LongArray>): Long2ObjectOpenHashMap<IntArray> {
         val tiles = Long2ObjectOpenHashMap<IntArray>()
         SafeFiles.readRecord(path, MAGIC, "flat tile") { input ->
@@ -229,16 +225,6 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
             }
         }
         return tiles
-    }
-
-    private fun write(path: Path, tiles: List<Triple<Long, IntArray, LongArray>>) = SafeFiles.writeRecord(path, MAGIC) { output ->
-        output.writeInt(tiles.size)
-        for ((key, hashes, known) in tiles) {
-            output.writeLong(key)
-            output.writeInt(hashes.size)
-            hashes.forEach(output::writeInt)
-            known.forEach(output::writeLong)
-        }
     }
 
     companion object {

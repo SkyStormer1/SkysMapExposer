@@ -135,16 +135,10 @@ object XaeroBiomes {
         gapsKnown[key]?.let { (at, gaps) -> if (now - at < GAPS_MILLIS) return gaps }
         if (System.nanoTime() > until) return false
         val layer = processor.currentCaveLayer
-        var gaps = false
-        if (processor.getLeafMapRegion(layer, regionX, regionZ, false)?.isLoaded == true) {
-            search@ for (cz in 0 until 32) for (cx in 0 until 32) {
-                if (XaeroTerrainPlan.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true) {
-                    gaps = true
-                    break@search
-                }
-            }
+        val gaps = if (processor.getLeafMapRegion(layer, regionX, regionZ, false)?.isLoaded == true) {
+            anyOf(0 until 32) { cz, cx -> XaeroTerrainPlan.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true }
         } else {
-            gaps = leveledGaps(processor, layer, regionX, regionZ, level) ?: return false
+            leveledGaps(processor, layer, regionX, regionZ, level) ?: return false
         }
         if (gapsKnown.size > MAX_GAPS_KNOWN) gapsKnown.clear()
         gapsKnown[key] = now to gaps
@@ -156,38 +150,29 @@ object XaeroBiomes {
      * with no biome, looking once in each chunk; null if that copy is not in memory.
      */
     private fun leveledGaps(processor: MapProcessor, layer: Int, regionX: Int, regionZ: Int, level: Int): Boolean? = try {
-        if (level <= 0) {
+        val leveled = if (level <= 0) null else leveledRegion(processor, layer, regionX shr level, regionZ shr level, level)
+        if (leveled == null) {
             null
         } else {
-            val leveled = leveledRegion(processor, layer, regionX shr level, regionZ shr level, level)
-            if (leveled == null) {
-                null
-            } else {
-                // The region is (8 >> level) of the leveled region's squares a side, each pixel (1 << level) blocks.
-                val per = 8 shr level
-                val offX = (regionX and ((1 shl level) - 1)) * per
-                val offZ = (regionZ and ((1 shl level) - 1)) * per
-                val stride = 16 shr level
-                var gaps = false
-                search@ for (cx in 0 until per) for (cz in 0 until per) {
-                    val texture = leveled.getTexture(offX + cx, offZ + cz)
-                    if (texture == null) {
-                        gaps = true
-                        break@search
-                    }
-                    for (px in stride / 2 until SIDE step stride) for (pz in stride / 2 until SIDE step stride) {
-                        if (texture.getBiome(px, pz) == null) {
-                            gaps = true
-                            break@search
-                        }
-                    }
-                }
-                gaps
+            // The region is (8 >> level) of the leveled region's squares a side, each pixel (1 << level) blocks.
+            val per = 8 shr level
+            val offX = (regionX and ((1 shl level) - 1)) * per
+            val offZ = (regionZ and ((1 shl level) - 1)) * per
+            val stride = 16 shr level
+            anyOf(0 until per) { cx, cz ->
+                val texture = leveled.getTexture(offX + cx, offZ + cz)
+                texture == null || anyOf(stride / 2 until SIDE step stride) { px, pz -> texture.getBiome(px, pz) == null }
             }
         }
     } catch (e: RuntimeException) {
         // Xaero's threads may be rebuilding it; asked again next time.
         null
+    }
+
+    /** Whether [has] is true for any two numbers of [side], looking no further than the first. */
+    private inline fun anyOf(side: IntProgression, has: (Int, Int) -> Boolean): Boolean {
+        for (first in side) for (second in side) if (has(first, second)) return true
+        return false
     }
 
     /**

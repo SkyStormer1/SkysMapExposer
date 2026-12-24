@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.bluemap
 
+import com.skystormer.skysmapexposer.AskAgain
 import com.skystormer.skysmapexposer.SettingsCheck
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
@@ -130,8 +131,12 @@ class BlueMap(
 
     /** `maps/<map>/settings.json`, which holds its layouts and where its viewer opens ([settingsFile]). Blocking. */
     @Throws(IOException::class)
-    private fun settings(map: String): JsonObject =
-        settingsFile(settingsPath(map)) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", settingsPath(map)))
+    private fun settings(map: String): JsonObject = settingsNeeded(settingsPath(map))
+
+    /** [settingsFile], which is an error where the server says there is none. Blocking. */
+    @Throws(IOException::class)
+    private fun settingsNeeded(path: String): JsonObject =
+        settingsFile(path) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", path))
 
     private fun settingsPath(map: String) = "maps/${checkMapId(map)}/settings.json"
 
@@ -198,7 +203,7 @@ class BlueMap(
 
     @Throws(IOException::class)
     private fun mapIds(): List<String> {
-        val settings = settingsFile(ROOT_SETTINGS) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", ROOT_SETTINGS))
+        val settings = settingsNeeded(ROOT_SETTINGS)
         return parsed(ROOT_SETTINGS) {
             settings.getAsJsonArray("maps").asSequence()
                 .filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }
@@ -222,7 +227,7 @@ class BlueMap(
             val name = settingsFile(settingsPath(id))?.get("name")?.takeIf { it.isJsonPrimitive }?.asString
             id to (name ?: id)
         }
-        val settings = settingsFile(ROOT_SETTINGS) ?: throw IOException(Ui.text("skysmapexposer.bluemap.no_settings", ROOT_SETTINGS))
+        val settings = settingsNeeded(ROOT_SETTINGS)
         val usual = parsed(ROOT_SETTINGS) { URI.create(base).resolve("maps/") }
         for (field in listOf("mapDataRoot", "liveDataRoot")) {
             val set = settings.get(field)?.takeIf { !it.isJsonNull } ?: continue
@@ -303,18 +308,33 @@ class BlueMap(
         lastModified: String? = null,
         revalidate: Boolean = false,
     ): TileReply {
+        return ask(map, tilePath(map, lod, tileX, tileZ), TILE_LIMIT, emptyList(), etag, lastModified, revalidate) { status ->
+            if (status == 304) Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)
+            else Ui.text("skysmapexposer.bluemap.http_tile", status, map, lod, tileX, tileZ)
+        }
+    }
+
+    /**
+     * Asks for the tile at [path], at most [limit] bytes, sending [headers] too; given the [etag] or [lastModified] of the copy
+     * already held, only whether it changed; with [revalidate], of BlueMap itself rather than of a cache on the way.
+     * [failure] says what is wrong with a status that is no answer to that: a 304 though no copy is held, or one that is an error.
+     */
+    @Throws(IOException::class)
+    private fun ask(
+        map: String, path: String, limit: Int, headers: List<Pair<String, String>>,
+        etag: String?, lastModified: String?, revalidate: Boolean, failure: (status: Int) -> String,
+    ): TileReply {
         val validators = ifChanged(etag, lastModified)
-        val headers = if (revalidate) validators + ("Cache-Control" to "no-cache") else validators
-        val response = getBytes(tilePath(map, lod, tileX, tileZ), TILE_LIMIT, headers)
-        return when (response.statusCode()) {
+        val response = getBytes(path, limit, headers + validators + if (revalidate) listOf(NO_CACHE) else emptyList())
+        return when (val status = response.statusCode()) {
             200 -> imageReply(response)
             304 -> {
                 updateClockOffset(response)
-                if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_tile", map, lod, tileX, tileZ)) else TileReply.NotModified
+                if (validators.isEmpty()) throw IOException(failure(status)) else TileReply.NotModified
             }
             204 -> TileReply.Empty
             404 -> notFound(map)
-            else -> throw HttpStatus(response.statusCode(), Ui.text("skysmapexposer.bluemap.http_tile", response.statusCode(), map, lod, tileX, tileZ))
+            else -> throw HttpStatus(status, failure(status))
         }
     }
 
@@ -421,22 +441,9 @@ class BlueMap(
         lastModified: String? = null,
         revalidate: Boolean = false,
     ): TileReply {
-        val validators = ifChanged(etag, lastModified)
-        val headers = buildList {
-            add(askGzip)
-            addAll(validators)
-            if (revalidate) add("Cache-Control" to "no-cache")
-        }
-        val response = getBytes("maps/${checkMapId(map)}/tiles/0/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.prbm", HIRES_LIMIT, headers)
-        return when (response.statusCode()) {
-            200 -> imageReply(response)
-            304 -> {
-                updateClockOffset(response)
-                if (validators.isEmpty()) throw IOException(Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)) else TileReply.NotModified
-            }
-            204 -> TileReply.Empty
-            404 -> notFound(map)
-            else -> throw HttpStatus(response.statusCode(), Ui.text("skysmapexposer.bluemap.http_hires_tile", response.statusCode(), map, tileX, tileZ))
+        return ask(map, tileFile(map, 0, tileX, tileZ, "prbm"), HIRES_LIMIT, listOf(askGzip), etag, lastModified, revalidate) { status ->
+            if (status == 304) Ui.text("skysmapexposer.bluemap.unasked_304_hires_tile", map, tileX, tileZ)
+            else Ui.text("skysmapexposer.bluemap.http_hires_tile", status, map, tileX, tileZ)
         }
     }
 
@@ -477,13 +484,13 @@ class BlueMap(
     /** Who is where, `maps/<map>/live/players.json`, or null if BlueMap does not share it. Blocking. */
     @Throws(IOException::class)
     fun players(map: String): JsonObject? {
-        return live(map, "players", "Cache-Control" to "no-cache")
+        return live(map, "players", NO_CACHE)
     }
 
     /** A map's live [file], from wherever BlueMap's settings say it keeps those. */
     private fun live(map: String, file: String, vararg headers: Pair<String, String>): JsonObject? {
         val path = "${checkMapId(map)}/live/$file.json"
-        val root = cachedDataRoot("liveDataRoot") ?: URI.create(base).resolve("maps/")
+        val root = cachedDataRoot("liveDataRoot")
         val response = getBytes(root.resolve(path), JSON_LIMIT, headers.toList())
         return when (response.statusCode()) {
             200 -> json(response.body(), path)
@@ -497,16 +504,20 @@ class BlueMap(
 
     private val dataRoots = ConcurrentHashMap<String, URI>()
 
-    /** When working out each data root last failed ([System.nanoTime]), so polling players does not ask every time. */
-    private val dataRootFailedAt = ConcurrentHashMap<String, Long>()
+    /** When working out each data root last failed, so polling players does not ask every time. */
+    private val dataRootFailed = AskAgain<String>(System::nanoTime) { DATA_ROOT_RETRY_NS }
 
-    /** [dataRoot], kept once known; after a failure, not asked again for [DATA_ROOT_RETRY_NS]. */
-    private fun cachedDataRoot(field: String): URI? {
+    /** [dataRoot], kept once known, or else the usual place; after a failure, not asked again for [DATA_ROOT_RETRY_NS]. */
+    private fun cachedDataRoot(field: String): URI {
         dataRoots[field]?.let { return it }
-        if (dataRootFailedAt[field]?.let { System.nanoTime() - it < DATA_ROOT_RETRY_NS } == true) return null
-        val root = dataRoot(field)
-        if (root == null) dataRootFailedAt[field] = System.nanoTime() else dataRoots[field] = root
-        return root
+        if (dataRootFailed.due(field)) {
+            dataRoot(field)?.let { root ->
+                dataRoots[field] = root
+                return root
+            }
+            dataRootFailed.note(field)
+        }
+        return URI.create(base).resolve("maps/")
     }
 
     private fun dataRoot(field: String): URI? {
@@ -556,15 +567,13 @@ class BlueMap(
     /** Any other file the web app serves, such as a marker icon; null if missing. Blocking. */
     @Throws(IOException::class)
     fun file(path: String): ByteArray? {
-        val response = getBytes(path.trimStart('/'), ICON_LIMIT)
-        return if (response.statusCode() == 200) response.body() else null
+        return getBytes(path.trimStart('/'), ICON_LIMIT).bodyIfFound()
     }
 
     /** A rendered player face from the same asset directory as the BlueMap viewer. */
     internal fun playerHead(map: String, uuid: UUID): ByteArray? {
-        val root = cachedDataRoot("mapDataRoot") ?: URI.create(base).resolve("maps/")
-        val response = getBytes(root.resolve("${checkMapId(map)}/assets/playerheads/$uuid.png"), ICON_LIMIT)
-        return if (response.statusCode() == 200) response.body() else null
+        val root = cachedDataRoot("mapDataRoot")
+        return getBytes(root.resolve("${checkMapId(map)}/assets/playerheads/$uuid.png"), ICON_LIMIT).bodyIfFound()
     }
 
     /**
@@ -628,6 +637,7 @@ class BlueMap(
     private class Reply<T>(private val status: Int, private val content: T, private val headers: HttpHeaders? = null) {
         fun statusCode() = status
         fun body() = content
+        fun bodyIfFound(): T? = if (status == 200) content else null
 
         /** A header the server sent, if it is short enough to be one worth keeping. */
         fun header(name: String): String? = headers?.firstValue(name)?.orElse(null)?.takeIf { it.isNotBlank() && it.length <= 200 }
@@ -768,7 +778,10 @@ class BlueMap(
          * `tiles/1/x-1/2/z3.png`. This keeps any one folder on the server small.
          */
         fun tilePath(map: String, lod: Int, tileX: Int, tileZ: Int): String =
-            "maps/${checkMapId(map)}/tiles/$lod/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.png"
+            tileFile(map, lod, tileX, tileZ, "png")
+
+        private fun tileFile(map: String, lod: Int, tileX: Int, tileZ: Int, kind: String): String =
+            "maps/${checkMapId(map)}/tiles/$lod/x${splitDigits(tileX)}/z${splitDigits(tileZ)}.$kind"
 
         /*
          * The most bytes a reply may have, by kind of request. Each is read whole into memory, so
@@ -793,6 +806,9 @@ class BlueMap(
         private val DATA_ROOT_RETRY_NS = TimeUnit.SECONDS.toNanos(10)
 
         private const val ROOT_SETTINGS = "settings.json"
+
+        /** Asks BlueMap itself, not a cache on the way. */
+        private val NO_CACHE = "Cache-Control" to "no-cache"
 
         /*
          * The lowres layouts used ([usable]). BlueMap's own is tiles of 500 blocks, each level 5

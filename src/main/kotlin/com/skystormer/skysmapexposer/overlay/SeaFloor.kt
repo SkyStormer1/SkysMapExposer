@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.AskAgain
+import com.skystormer.skysmapexposer.FirstFew
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -93,7 +95,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer sea floor"))
     private val sources = ConcurrentHashMap<String, Source>()
-    private val sourceFailedAt = ConcurrentHashMap<String, Long>()
+    private val sourceFailed = AskAgain<String> { SOURCE_RETRY_MS }
     private val builds = HashMap<TileStore.Key, Build>()
 
     /**
@@ -123,8 +125,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      */
     private val fetching: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
 
-    /** 3D tiles whose download failed, and when they may be asked for again; let go of once that is past ([want]). */
-    private val hiresRetryAt = ConcurrentHashMap<Hires, Long>()
+    /** 3D tiles whose download failed, not asked for again for a while; let go of once that is past ([want]). */
+    private val hiresFailed = AskAgain<Hires> { FETCH_RETRY_MS }
 
     /**
      * 3D tiles over the size limit ([BlueMap.ReplyTooBig]): never asked for again this session (each
@@ -137,7 +139,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     @Volatile private var closed = false
     @Volatile private var centreX = 0.0
     @Volatile private var centreZ = 0.0
-    private val failures = AtomicInteger()
+    private val warnings = FirstFew(LOGGED_FAILURES)
 
     /** Downloaded since joining, for the status line: 3D tiles and bytes. */
     val downloaded = AtomicInteger()
@@ -222,7 +224,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 }
             }
             // Failed 3D tiles past their wait: asked for again like any other, so nothing is kept of them.
-            hiresRetryAt.values.removeIf { it <= now }
+            hiresFailed.forgetDue(now)
         }
     }
 
@@ -290,7 +292,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             build.listed = true
             done = true
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
+            warnings.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
         } finally {
             // Not started: started again once it is next drawn, after a while, not left without its floor for good.
             if (!done) {
@@ -331,7 +333,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 build.waiting.remove(hires)
                 continue
             }
-            if (hires in fetching || !onScreen(hires, view) || (hiresRetryAt[hires] ?: 0L) > now) continue
+            if (hires in fetching || !onScreen(hires, view) || !hiresFailed.due(hires, now)) continue
             queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
             added = true
         }
@@ -366,7 +368,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             if (!fetching.add(hires)) continue
             var failed = false
             val columns = try {
-                fetch(hires).also { hiresRetryAt.remove(hires) }
+                fetch(hires).also { hiresFailed.forget(hires) }
             } catch (e: Exception) {
                 // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
                 // not a failure, so it neither warns nor uses up one of the few failures that are logged.
@@ -375,13 +377,13 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 if (huge) {
                     // Too big is too big every time: given up on for this session, said once for this tile.
                     if (tooBig.add(hires)) Log.warn("Sea floor: BlueMap 3D tile {} is over the size limit; no sea floor there", hires)
-                } else if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) {
-                    Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                } else if (!cancelled) {
+                    warnings.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 }
                 // Failed (BlueMap out of reach a moment): still waited for, and asked again after a while ([queue]).
                 if (!cancelled && !huge) {
                     failed = true
-                    hiresRetryAt[hires] = System.currentTimeMillis() + FETCH_RETRY_MS
+                    hiresFailed.note(hires)
                 }
                 null
             }
@@ -478,7 +480,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             clearChanged(hires, askedAt)
         } catch (e: IOException) {
             same = false
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
+            warnings.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
         }
         return if (same) null else if (columns.count == 0) NOTHING else columns
     }
@@ -530,7 +532,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             }
             if (changed.isNotEmpty()) restart.add(key)
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
+            warnings.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
         }
     }
 
@@ -545,9 +547,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                     restartHires.add(hires)
                 }
             } catch (e: Exception) {
-                if (failures.getAndIncrement() < LOGGED_FAILURES) {
-                    Log.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
-                }
+                warnings.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
             }
         }
     }
@@ -594,13 +594,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private fun source(map: String): Source? {
         sources[map]?.let { return it }
-        val failedAt = sourceFailedAt[map]
-        if (failedAt != null && System.currentTimeMillis() - failedAt < SOURCE_RETRY_MS) return null
+        if (!sourceFailed.due(map)) return null
         return try {
             val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
             Source(layout, textures).also { sources[map] = it }
         } catch (e: Exception) {
-            sourceFailedAt[map] = System.currentTimeMillis()
+            sourceFailed.note(map)
             Log.warn("Sea floor: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
             null
         }
@@ -666,7 +665,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 build.waterColour = null
             }
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not draw BlueMap tile {}: {}", build.tile.key, e.toString())
+            warnings.warn("Sea floor: could not draw BlueMap tile {}: {}", build.tile.key, e.toString())
         } finally {
             build.composing = false
         }

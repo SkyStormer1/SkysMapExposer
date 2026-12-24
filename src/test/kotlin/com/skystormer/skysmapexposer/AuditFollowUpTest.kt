@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapDiscovery
 import com.skystormer.skysmapexposer.tiles.TileIndex
 import com.skystormer.skysmapexposer.tiles.TileStore
-import com.skystormer.skysmapexposer.terrain.FailurePause
 import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
 import com.sun.net.httpserver.HttpServer
 import net.fabricmc.loader.api.SemanticVersion
