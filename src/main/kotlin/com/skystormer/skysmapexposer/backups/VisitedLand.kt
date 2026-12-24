@@ -83,9 +83,12 @@ class VisitedLand(
             return found
         }
 
-        /** Whether an undo may take chunk ([x], [z]) off your map: you were never there, and it is not land from before this mod. */
+        /**
+         * Whether an undo may take chunk ([x], [z]) off your map: you were never there, or only so that your map never drew
+         * it and still shows a download ([ServerRecords.neverDrawn]). And it is not land from before this mod.
+         */
         fun mayTakeOff(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean =
-            records.visits.lastSeen(dimension, x, z) == 0 && records.givenLand.lastSeen(dimension, x, z) != ServerRecords.LAND_BEFORE
+            (records.visits.lastSeen(dimension, x, z) == 0 || (records.neverDrawn.lastSeen(dimension, x, z) != 0 && records.downloadedGround.lastSeen(dimension, x, z) != 0)) && records.givenLand.lastSeen(dimension, x, z) != ServerRecords.LAND_BEFORE
 
         /** Whether region ([rx], [rz]) has a chunk an undo must leave alone ([mayTakeOff]). */
         fun hasYourOwn(records: ServerRecords, dimension: String, rx: Int, rz: Int): Boolean =

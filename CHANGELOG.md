@@ -6,6 +6,7 @@ One section per version, newest first, written from the commits when the version
 
 - **Backups take far less room.** Only regions with land you were in are copied before something changes them. A region with only land from BlueMap, the server or Bobby is not: undoing clears what was added there, so you can download it again, and says how many regions are put back and how many cleared. Land you visited since is never cleared.
 - **Size limit for backups** (Storage tab), 1 GB for each server at first. The oldest copies go first, and nothing is kept back from that, not even the newest undo or a copy you made yourself. Copies you have from before this version are only deleted once you said so in chat. If a job's own copies may be more than the limit, it asks before it starts.
+- Around where you stood at a download, a ring of BlueMap's land no longer stays on your map when the server's land comes, and an undo takes off the parts of a download you only passed by before your map drew them.
 - An undo on JourneyMap's map is saved right away, and holds if you leave or close the game right after it: what JourneyMap saved over it is put right, at the latest when you join again. Anything you explored since stays.
 - When a clear or a friend's map asks before it goes over your limit for backups, the buttons and answers say what it does, no longer "Download".
 - `/mapexposer backups` and `/mapexposer restore` work without a map mod too, for the chunks kept from Bobby.

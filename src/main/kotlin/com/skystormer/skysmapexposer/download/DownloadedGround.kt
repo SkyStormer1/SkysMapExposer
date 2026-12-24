@@ -54,8 +54,10 @@ object DownloadedGround {
     /** Takes [chunks] of [dimension] off every record of being BlueMap's: a friend's map was written there, or they were cleared. [map] has its region files. Any thread. */
     fun clear(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>, map: Path) {
         val written = records.writtenIn(map)
+        records.landChanged()
         for ((chunkX, chunkZ) in chunks) {
             records.downloadedGround.forget(dimension, chunkX, chunkZ)
+            records.neverDrawn.forget(dimension, chunkX, chunkZ)
             records.worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
             ServerGround.forget(records, dimension, chunkX, chunkZ)
             records.givenLand.forget(dimension, chunkX, chunkZ)
@@ -102,6 +104,7 @@ object DownloadedGround {
         val written = records.writtenIn(map)
         val guesses = ArrayList<Pair<Int, Int>>()
         val back = ArrayList<Pair<Int, Int>>()
+        records.landChanged()
         restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
             val was = then[(x shr 5) to (z shr 5)]
             val chunk = (z and 31) * 32 + (x and 31)
@@ -112,6 +115,7 @@ object DownloadedGround {
                 was.putBack(records, dimension, x, z, chunk, map)
                 return@restored
             }
+            records.neverDrawn.forget(dimension, x, z)
             if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
             if (abs(records.givenLand.lastSeen(dimension, x, z)) >= since) records.givenLand.forget(dimension, x, z)
             if (written.lastSeen(dimension, x, z) >= since) written.forget(dimension, x, z)

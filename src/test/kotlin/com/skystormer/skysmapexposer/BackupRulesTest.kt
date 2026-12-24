@@ -667,9 +667,58 @@ class BackupRulesTest {
         assertNotEquals(0, records.givenLand.lastSeen(world, 2, 0))
     }
 
+    /** The game had chunk ([x], 0) from minute [from] to [to], and the map never drew it. [meanwhile] happens in between. */
+    private fun undrawn(x: Int, from: Int, to: Int, meanwhile: () -> Unit = {}) {
+        val before = records.beforeReal(world, x, 0)
+        records.sawReal(world, x, 0, from, arrived = true)
+        meanwhile()
+        records.leftUndrawn(world, x, 0, to, before) { records.sawReal(world, x, 0, to, arrived = false) }
+    }
+
+    @Test
+    fun `a download your map never drew over gives way to the servers land, and is still land you were at`() {
+        fun download(x: Int, minute: Int) = records.downloadedGround.record(world, x, 0, minute)
+        // 1: downloaded while the game had it. 2: downloaded first. 3: no download. 4: the map drew it. 5: cleared meanwhile.
+        undrawn(1, 100, 110) { download(1, 105) }
+        for (x in listOf(2, 4, 5)) download(x, 90)
+        records.guessedBiomes.record(world, 2, 0, 90)
+        undrawn(2, 100, 110)
+        undrawn(3, 100, 110)
+        records.sawReal(world, 4, 0, 100, arrived = true)
+        records.sawReal(world, 4, 0, 110, arrived = false)
+        undrawn(5, 100, 110) { DownloadedGround.clear(records, world, listOf(5 to 0), map) }
+        assertEquals(listOf(105, 90, 0, 0, 0), (1..5).map { records.downloadedGround.lastSeen(world, it, 0) })
+        assertEquals(90, records.guessedBiomes.lastSeen(world, 2, 0))
+        val old = 80 * 60L
+        assertEquals(listOf(true, true, false, false, false), (1..5).map { ServerGround.mayReplace(records, world, it, 0, old) })
+        assertEquals(bits(1, 2, 3, 4, 5), land().yours, "copied before anything goes over it")
+        // The map drew it late, or the next time you come.
+        records.drawnLate(world, 1, 0)
+        records.sawReal(world, 2, 0, 120, arrived = true)
+        assertFalse((1..2).any { ServerGround.mayReplace(records, world, it, 0, old) })
+    }
+
+    @Test
+    fun `an undo clears a download your map never drew over, but not where you had been before it`() {
+        val batch = undoBatch(100 * MINUTE)
+        NotCopied.write(batch, "0_0.zip", NotCopied.Why.NOT_VISITED, 100 * MINUTE)
+        records.sawReal(world, 3, 0, 50, arrived = true)
+        for (x in 1..4) {
+            records.downloadedGround.record(world, x, 0, 101)
+            records.writtenIn(map).note(world, x, 0, 101)
+        }
+        undrawn(1, 105, 106)
+        undrawn(1, 107, 108)
+        undrawn(3, 105, 106)
+        records.sawReal(world, 4, 0, 105, arrived = true)
+        records.sawReal(world, 4, 0, 106, arrived = false)
+        assertEquals(mapOf((0 to 0) to bits(1, 2)), UndoPlan.of(preview(batch), records, sure = true, redo = false).clear)
+        assertTrue(VisitedLand.exploredForFile(records, world, 1, 0))
+    }
+
     /** Every record a restore touches, for chunk ([x], 0). */
     private fun said(x: Int) = listOf(
-        records.downloadedGround, records.guessedBiomes, records.givenLand, records.mapServed, records.mapServedAt, records.writtenIn(map),
+        records.downloadedGround, records.guessedBiomes, records.givenLand, records.mapServed, records.mapServedAt, records.writtenIn(map), records.neverDrawn,
     ).map { it.lastSeen(world, x, 0) } + records.worldMapSyncIndex.get(world, x, 0)
 
     /** Puts [batch] back as the game does, records and all. Returns the copy of before. */

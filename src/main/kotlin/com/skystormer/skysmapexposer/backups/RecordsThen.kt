@@ -21,7 +21,7 @@ class RecordsThen private constructor(
     private val values: Array<IntArray>,
 ) {
     /** The records kept. Their order is that of the file: new ones go at the end. */
-    private enum class Kind { VISITS, DOWNLOADED, GUESSED, GIVEN, SERVED, SERVED_AT, SYNCED, WRITTEN }
+    private enum class Kind { VISITS, DOWNLOADED, GUESSED, GIVEN, SERVED, SERVED_AT, SYNCED, WRITTEN, NEVER_DRAWN }
 
     private fun value(kind: Kind, chunk: Int) = values[kind.ordinal][chunk]
 
@@ -38,6 +38,7 @@ class RecordsThen private constructor(
         records.givenLand.set(dimension, x, z, value(Kind.GIVEN, chunk))
         records.guessedBiomes.set(dimension, x, z, value(Kind.GUESSED, chunk))
         records.mapServed.set(dimension, x, z, value(Kind.SERVED, chunk))
+        records.neverDrawn.set(dimension, x, z, value(Kind.NEVER_DRAWN, chunk))
         records.mapServedAt.set(dimension, x, z, value(Kind.SERVED_AT, chunk))
         records.downloadedGround.set(dimension, x, z, value(Kind.DOWNLOADED, chunk))
         records.worldMapSyncIndex.set(dimension, x, z, value(Kind.SYNCED, chunk))
@@ -80,6 +81,7 @@ class RecordsThen private constructor(
                     // That the map has land of its own there is looked at again.
                     Kind.SYNCED -> records.worldMapSyncIndex.get(dimension, x, z).coerceAtLeast(0)
                     Kind.WRITTEN -> written.lastSeen(dimension, x, z)
+                    Kind.NEVER_DRAWN -> records.neverDrawn.lastSeen(dimension, x, z)
                 }
             }
             return RecordsThen(now, values)

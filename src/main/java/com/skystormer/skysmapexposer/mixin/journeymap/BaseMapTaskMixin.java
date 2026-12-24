@@ -11,12 +11,16 @@ import org.spongepowered.asm.mixin.injection.At;
  * cache. Land from the server that Bobby shows is left out where it may not go on maps ({@link MapSkip}).
  * It can still be a neighbour of a chunk that is drawn, so the shading at the edge stays right. Optional
  * (require = 0): what happens without it is up to {@code ServerData.mapsCanSkip}.
+ * It also tells which of the game's own chunks JourneyMap draws.
  */
 @Mixin(targets = "journeymap.client.task.multi.BaseMapTask", remap = false)
 public abstract class BaseMapTaskMixin {
 
     @ModifyReturnValue(method = "resolveChunk", at = @At("RETURN"), require = 0)
     private ChunkMD skysmapexposer$leaveServerLand(ChunkMD chunk) {
-        return chunk != null && chunk.hasLevelChunk() && MapSkip.skips(chunk.getChunk()) ? null : chunk;
+        if (chunk == null || !chunk.hasLevelChunk()) return chunk;
+        if (MapSkip.skips(chunk.getChunk())) return null;
+        MapSkip.drew(chunk.getChunk(), false);
+        return chunk;
     }
 }
