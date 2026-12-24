@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
 import journeymap.client.cartography.render.BiomeRenderer
+import journeymap.client.cartography.render.NetherCaveRenderer
 import journeymap.client.cartography.render.SurfaceRenderer
 import journeymap.client.cartography.render.TopoRenderer
 import journeymap.client.log.StatTimer
@@ -26,6 +27,12 @@ internal class TimedTopoRenderer : TopoRenderer() {
 internal class TimedBiomeRenderer : BiomeRenderer() {
     init {
         renderTopoTimer = StatTimer.getDisposable("SkysMapExposer.renderBiome")
+    }
+}
+
+internal class TimedNetherCaveRenderer : NetherCaveRenderer() {
+    init {
+        renderCaveTimer = StatTimer.getDisposable("SkysMapExposer.renderCave")
     }
 }
 

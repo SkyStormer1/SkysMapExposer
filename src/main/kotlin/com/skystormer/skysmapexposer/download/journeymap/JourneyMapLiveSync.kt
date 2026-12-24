@@ -112,7 +112,7 @@ internal object JourneyMapLiveSync {
             synced.clear(index)
             external.clear(index)
         }
-        if (patch is MapLand.Patch) patch.oldBiomes = withGuess(patch, synced)
+        if (patch is MapLand.Patch && !patch.isCave) patch.oldBiomes = withGuess(patch, synced)
         noteChunks(patch, synced, fresh)
         patch.recordOutcome(synced, external)
     }
@@ -134,10 +134,12 @@ internal object JourneyMapLiveSync {
         if (!patch.switchedOn) return patch.putBack(failed = false)
 
         val level = Minecraft.getInstance().level ?: return patch.putBack(failed = false)
-        val folder = JourneyMapFiles.dayFolder(patch.dimension) ?: return patch.putBack(failed = true)
+        val folder = JourneyMapFiles.layerFolder(patch.dimension, patch.layer) ?: return patch.putBack(failed = true)
+        // JourneyMap turned to another of the server's worlds since.
+        if (patch.drawn?.let { !JourneyMapFiles.sameFolder(it.folder, folder) } == true) return patch.putBack(failed = false)
         val biomes = JourneyMapImportedBiomes.folder(patch.dimension)
-        val origin = Backups.Origin(patch.dimension, MapLayers.SURFACE, folder, Backups.server())
-        val sure = Backups.isSure(patch.dimension, MapLayers.SURFACE)
+        val origin = Backups.Origin(patch.dimension, patch.layer, folder, Backups.server())
+        val sure = Backups.isSure(patch.dimension, patch.layer)
         val copies = LiveCopies.of(owner) ?: return notCopied(patch, "no folder for copies")
         patch.map = folder
 
@@ -147,8 +149,9 @@ internal object JourneyMapLiveSync {
         val oldChunks = computeOldChunks(patch, folder)
         val rx = patch.regionX
         val rz = patch.regionZ
-        if (JourneyMapFiles.held(folder.parent, rx, rz)) {
-            val holder = JourneyMapFiles.heldDay(folder.parent, patch.dimension, rx, rz)
+        val holder = JourneyMapFiles.heldLayer(folder.parent, patch.dimension, patch.layer, rx, rz)
+        // It holds the day picture of every region it has, but only those cave layers it has shown.
+        if (holder != null || (patch.layer == MapLayers.SURFACE && JourneyMapFiles.held(folder.parent, rx, rz))) {
             if (holder != null) {
                 val pixels = JourneyMapFiles.pixelsOf(holder)
                 if (pixels != null) {
@@ -238,6 +241,11 @@ internal object JourneyMapLiveSync {
         val patch = turns.next { if (Config.worldMapLiveSync) queue.poll() else null } ?: return
         if (!patch.isCurrent) return
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return patch.putBack(failed = false)
+        // Painted already, by the renderer for caves ([prepareLand]).
+        if (patch.layer != MapLayers.SURFACE) {
+            painted.add(patch)
+            return
+        }
         if (patch is WorldMapLivePatch && Config.detailedLook != Config.DetailedLook.EXPLORED) {
             painted.add(patch)
             return
@@ -258,6 +266,13 @@ internal object JourneyMapLiveSync {
             painted.add(patch)
             writing.decrementAndGet()
         }
+    }
+
+    /** Paints a patch for a cave layer, or looks at what a patch for the roof of the Nether shows, which is then painted as any surface. Off the client thread. */
+    fun prepareLand(patch: LandPatch) {
+        if (patch.layer == MapLayers.SURFACE) return patch.lookAtAll()
+        val painter = JourneyMapPainter.of(patch.dimension) ?: throw IllegalStateException("JourneyMap can't paint it")
+        patch.picture = painter.paintLayer(patch)
     }
 
     /**
@@ -300,7 +315,7 @@ internal object JourneyMapLiveSync {
         if (pixels != null) {
             val rx = done.patch.regionX
             val rz = done.patch.regionZ
-            JourneyMapFiles.heldDay(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
+            JourneyMapFiles.heldLayer(done.folder.parent, done.patch.dimension, done.patch.layer, rx, rz)?.let { holder ->
                 val now = JourneyMapFiles.pixelsOf(holder)
                 val before = done.before
                 if (now == null || before == null) {
@@ -318,7 +333,7 @@ internal object JourneyMapLiveSync {
                     }
                 }
             }
-            JourneyMapFiles.written(done.patch.dimension, done.folder, rx, rz, exists = true)
+            JourneyMapFiles.written(done.patch.dimension, done.folder, rx, rz, exists = true, done.patch.layer)
             JourneyMapTerrain.changed(done.patch.dimension, rx, rz)
         }
         noteWritten(done.patch, done.synced, done.fresh)
@@ -328,7 +343,7 @@ internal object JourneyMapLiveSync {
 
     /** Notes the chunks that stayed written ([synced]), and that those of them in [fresh] got their first biome ([LivePatch.wrote]). */
     private fun noteWritten(patch: LivePatch, synced: BitSet, fresh: BitSet) {
-        if (patch is MapLand.Patch) checkBiomes(patch, synced)
+        if (patch is MapLand.Patch && !patch.isCave) checkBiomes(patch, synced)
         noteChunks(patch, synced, fresh)
     }
 
@@ -347,7 +362,8 @@ internal object JourneyMapLiveSync {
      * Written on [writer]; no other patch is taken until it is done.
      */
     private fun keepInCache(patch: LivePatch, folder: Path, synced: BitSet, level: ClientLevel, live: LiveCopies?) {
-        if (synced.isEmpty) return
+        // Its cache is for the maps of the surface. For its cave layers the chunks are kept whole ([com.skystormer.skysmapexposer.serverdata.LayerLand]).
+        if (synced.isEmpty || patch.layer != MapLayers.SURFACE) return
         val chunks = synced.clone() as BitSet
         // Where it goes, as it is now: you may have left the world by the time it is written.
         val place = if (JourneyMapCacheWrites.working) JourneyMapCacheWrites.placeOf(patch.dimension) else null
@@ -495,7 +511,8 @@ internal object JourneyMapLiveSync {
             for (pz in z0 until z0 + 16) {
                 for (px in x0 until x0 + 16) {
                     val flat = patch.flatColour(px, pz)
-                    if (flat == 0) continue
+                    // On a cave layer JourneyMap may leave solid rock empty.
+                    if (flat == 0 && patch.layer == MapLayers.SURFACE) continue
                     val i = pz * JourneyMapFiles.REGION + px
                     val colour = patch.painted?.get(i)?.takeIf(JourneyMapEdits::isPainted) ?: flat
                     val wasOpaque = pixels[i] ushr 24 != 0

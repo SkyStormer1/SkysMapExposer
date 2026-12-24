@@ -34,6 +34,7 @@ import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapPanels
@@ -357,6 +358,8 @@ object XaeroAdapter : MapAdapter {
     override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
 
     override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync
+
+    override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? = XaeroWriter.drawn(level.dimension().identifier().toString())
 
     override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
 

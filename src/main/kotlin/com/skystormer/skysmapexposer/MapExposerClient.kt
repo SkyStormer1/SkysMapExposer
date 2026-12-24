@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.serverdata.ShownLayer
 import com.skystormer.skysmapexposer.serverdata.MapSkip
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.ChatCoords
@@ -208,6 +209,7 @@ object MapExposerClient : ClientModInitializer {
         SetupPrompt.left()
         leaving("the server's land") { ServerData.left() }
         leaving("the edge of the map") { EdgeFill.forget() }
+        leaving("the layer shown") { ShownLayer.forget() }
         leaving("the BlueMap session") { Session.end() }
         leaving("the marker filter") { MarkerFilter.forget() }
         leaving("live sync") { VoxyLiveSync.forget() }

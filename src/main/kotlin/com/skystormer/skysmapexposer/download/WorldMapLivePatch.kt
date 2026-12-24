@@ -6,6 +6,8 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.serverdata.MapLand
+import com.skystormer.skysmapexposer.serverdata.Section
+import com.skystormer.skysmapexposer.serverdata.SurfaceColumns
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
@@ -90,6 +92,12 @@ abstract class LivePatch(
     /** Chunks to write whatever your map has there. */
     val replace: BitSet,
 ) {
+    /** The layer it goes on, in a dimension with a ceiling. Null for the surface of any other. */
+    open val drawn: MapLayers.Drawn? get() = null
+
+    /** The number of that layer ([MapLayers]). */
+    val layer: Int get() = drawn?.layer ?: MapLayers.SURFACE
+
     /** The records of the server it is for. */
     abstract val records: ServerRecords?
 
@@ -165,7 +173,7 @@ abstract class LivePatch(
 }
 
 /** A [LivePatch] of real blocks, by chunk ([columns]): the server's land ([MapLand]), or chunks the game has ([EdgeFill]). */
-internal abstract class LandPatch(
+abstract class LandPatch(
     dimension: String, regionX: Int, regionZ: Int, columns: (Int) -> SharedTerrain.SharedChunk?,
 ) : LivePatch(dimension, regionX, regionZ, BitSet(CHUNKS_PER_REGION), BitSet(CHUNKS_PER_REGION)) {
 
@@ -174,6 +182,22 @@ internal abstract class LandPatch(
 
     /** Its picture for JourneyMap, where JourneyMap can't paint it itself. */
     @Volatile var picture: IntArray? = null
+
+    /**
+     * The blocks of a chunk of this region, or of one beside it, where there is a layer to draw ([drawn]): its columns are not
+     * known until [look]. Null if there are none. Off the client thread.
+     */
+    open fun sectionsAt(chunkX: Int, chunkZ: Int): Array<Section>? = null
+
+    /** Works out what [drawn] shows of the chunk with number [index], which has [sections]. */
+    fun look(index: Int, sections: Array<Section>) {
+        land.chunks[index] = SurfaceColumns.of(sections, drawn)
+    }
+
+    /** [look] for every chunk that may be written. Off the client thread. */
+    fun lookAtAll() = touched(withEmpty = true).stream().forEach { index ->
+        sectionsAt(regionX * 32 + (index and 31), regionZ * 32 + (index shr 5))?.let { look(index, it) }
+    }
 
     /** What is beside the region and also on its way. */
     abstract fun beside(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk?

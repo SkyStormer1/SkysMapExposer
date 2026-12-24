@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.download.DownloadOffer
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.ClearRules
@@ -172,6 +173,12 @@ interface MapAdapter {
 
     /** Whether land the server sends for the level you are in can go on this map ([com.skystormer.skysmapexposer.serverdata.MapLand]). */
     fun takesServerLand(level: ClientLevel): Boolean = false
+
+    /** The layer this map draws now, if it shows the dimension of [level], the one you are in. Null if it shows nothing land can go on. Client thread. */
+    fun drawnLayer(level: ClientLevel): MapLayers.Drawn? = null
+
+    /** Works out what [patch] looks like on its layer ([LandPatch.drawn]) of this map, before it is written. Off the client thread. */
+    fun prepareLand(patch: LandPatch) = patch.lookAtAll()
 
     /** Whether this map's live sync patch queue is full and the worker should wait. */
     fun liveSyncQueueFull(): Boolean = false

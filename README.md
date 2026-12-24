@@ -194,7 +194,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Save far terrain to** | A tick each for Bobby, Voxy and Distant Horizons, in any mix. It goes for land from the server, live sync and the fill. Unticking one writes nothing new there and deletes nothing. |
 | **In use right now** | Where far terrain, your map, biomes and players come from at the moment, and why if it is not the server. |
-| **Land from the server** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked, and to your own map. On as the mod comes, and after updating. You don't need that mod yourself. **Distance** sets how many chunks around you to ask for; all the way right is as far as the server sends, and a line below says how far that is. To keep the land off your map, use **Use server data on my maps** on the Servers tab. |
+| **Land from the server** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked, and to your own map. On as the mod comes, and after updating. You don't need that mod yourself. **Distance** sets how many chunks around you to ask for; all the way right is as far as the server sends, and a line below says how far that is. In the Nether it goes on the cave layer your map shows, and the chunks are kept in this mod's folder (256 MB at most) to draw the other layers from as you climb. To keep the land off your map, use **Use server data on my maps** on the Servers tab. |
 | **Live sync** | **Far terrain live sync** keeps the far terrain in all the mods you ticked up to date from BlueMap. In Voxy it adds new terrain too (3D nearby, horizon farther out). **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. In Bobby and Distant Horizons, live sync keeps the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Full BlueMap**. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill with** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and **Fill distance**, up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
 
@@ -726,8 +726,8 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 
 ## Limits
 
-- Surface only: in Xaero's cave mode only borders and markers are drawn, not terrain, and a
-  download writes only the surface. Shared terrain files and clearing work on the layer the world
+- BlueMap's surface only: in Xaero's cave mode only borders and markers are drawn, not terrain, and a
+  download writes only the surface. The server's own land does go on the cave layers of the Nether. Shared terrain files and clearing work on the layer the world
   map is showing.
 - Biomes are only guessed in the overworld; downloads into the nether and the end use one biome
   each.

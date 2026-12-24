@@ -7,6 +7,8 @@ import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherWorld
+import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
@@ -40,6 +42,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.resources.ResourceKey
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.biome.Biome
 import java.util.UUID
 
@@ -272,8 +275,23 @@ object JourneyMapAdapter : MapAdapter {
 
     override val liveSyncWantsGround: Boolean get() = com.skystormer.skysmapexposer.Config.detailedLook == com.skystormer.skysmapexposer.Config.DetailedLook.EXPLORED
 
-    /** Not under a ceiling: its day map would be the top of the Nether's roof. */
-    override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync && !level.dimensionType().hasCeiling()
+    /** Under a ceiling only in the Nether, which JourneyMap has a renderer of its own for. */
+    override fun takesServerLand(level: ClientLevel): Boolean =
+        canLiveSync && (!level.dimensionType().hasCeiling() || (level.dimension() == Level.NETHER && JourneyMapOtherWorld.hooked))
+
+    /** Of the full-screen map while that is open, else of the minimap. Its day map of the Nether is the roof. */
+    override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? {
+        val state = fullscreen() ?: api?.getUIState(Context.UI.Minimap)?.takeIf { it.active } ?: return null
+        val dimension = MapExposerClient.dimensionOf(level)
+        if (JourneyMapDimension.of(state) != dimension || (state.mapType != Context.MapType.Underground && state.mapType != Context.MapType.Day)) return null
+        val layer = layerOf(state).takeIf(MapLayers::validLayer) ?: return null
+        val folder = JourneyMapFiles.layerFolder(dimension, layer) ?: return null
+        if (layer == MapLayers.SURFACE) return MapLayers.Drawn(layer, folder)
+        // JourneyMap looks for the floor as far down as it goes.
+        return MapLayers.Drawn(layer, folder, MapLayers.topOf(layer), MapLayers.topOf(layer) + 1 - level.minY)
+    }
+
+    override fun prepareLand(patch: LandPatch) = JourneyMapLiveSync.prepareLand(patch)
 
     override fun liveSyncQueueFull(): Boolean = JourneyMapLiveSync.queueFull()
 

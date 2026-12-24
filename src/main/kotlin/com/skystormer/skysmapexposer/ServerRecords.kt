@@ -71,6 +71,13 @@ class ServerRecords(val folder: Path) {
     val mapServedAt = VisitLog(folder, io, "map-served")
 
     /**
+     * The server's chunks kept for the layers of a dimension with a ceiling ([com.skystormer.skysmapexposer.serverdata.LayerLand]):
+     * the second each copy is from, negative once it was deleted to stay under the limit, and the minute it came.
+     */
+    val layerLand = VisitLog(folder, io, "layer-land-time")
+    val layerLandAt = VisitLog(folder, io, "layer-land")
+
+    /**
      * The land on your map that neither you nor a download put there: the minute it came. From a friend's map file it is
      * positive where they had been there themselves, which counts like land you were in ([com.skystormer.skysmapexposer.backups.VisitedLand]),
      * and negative where not, or where the file doesn't say. [LAND_SHOWN] where Bobby showed your map land from BlueMap, and
@@ -178,7 +185,7 @@ class ServerRecords(val folder: Path) {
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog) + written.values
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
 
     /**
      * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
