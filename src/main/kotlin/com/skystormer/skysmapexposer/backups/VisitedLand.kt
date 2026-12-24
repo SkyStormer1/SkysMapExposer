@@ -16,6 +16,8 @@ class VisitedLand(
     val notKnown: BitSet,
     /** The minute each chunk of [yours] was last visited, 0 for the rest. */
     private val minutes: IntArray = IntArray(CHUNKS),
+    /** What the records said at that moment, to go beside the region's copy. Null where they can't be trusted to be about this map. */
+    val then: RecordsThen? = null,
 ) {
     /** Every chunk that counts as yours, given which chunks the map has [land] in (null: can't be told, so all of them). */
     fun counted(land: BitSet?): BitSet = (notKnown.clone() as BitSet).apply {
@@ -56,7 +58,7 @@ class VisitedLand(
                     records == null || !sure || written?.lastSeen(dimension, x, z) == 0 || !isOthers(records, dimension, x, z) -> notKnown.set(i)
                 }
             }
-            return VisitedLand(yours, notKnown, minutes)
+            return VisitedLand(yours, notKnown, minutes, if (records != null && sure) RecordsThen.of(records, dimension, rx, rz, map) else null)
         }
 
         /** Whether a record says the land came from BlueMap, the server or a friend who had not been there either. */

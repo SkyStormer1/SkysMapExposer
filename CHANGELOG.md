@@ -11,7 +11,7 @@ One section per version, newest first, written from the commits when the version
 - `/mapexposer backups` and `/mapexposer restore` work without a map mod too, for the chunks kept from Bobby.
 - In the settings, the texts on the sliders are no longer cut off, in German too.
 - If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
-- An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. **[Undo]** and **[Redo]** only show when there is something to put back.
+- An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. Land from the server also goes over a download that was undone and redone. **[Undo]** and **[Redo]** only show when there is something to put back.
 - Live sync and land from the server copy a region again only if land you visited there changed since the last copy, not each time you join. Once their copies reach the limit, they leave land you explored alone until you join again, and say so.
 - Land you explored gets newer copies from the server in Distant Horizons right away, not only after you rejoin.
 - JourneyMap no longer keeps a dark outline where a BlueMap download ended once the server's land is there. Outlines from before go too.

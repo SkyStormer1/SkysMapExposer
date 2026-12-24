@@ -79,6 +79,9 @@ class UndoPlan(
     }
 
     companion object {
+        /** From here on everything a record has a time for counts. What has none is not known, and stays. */
+        private const val FIRST_MINUTE_MS = 60_000L
+
         /**
          * For [preview]. [records] are this server's, [sure] whether they are about this map ([Backups.isSure]). A [redo]
          * clears nothing: what has no copy there was downloaded, and can only be downloaded again. Not on the client thread.
@@ -113,7 +116,8 @@ class UndoPlan(
                 // It had no file, so its file goes. Unless you were there since: then only what was written goes. In the Nether
                 // and in caves the records don't say which layer you were on, so there only a visit since then counts.
                 val yours = records != null && if (sure) VisitedLand.hasYourOwn(records, dimension, region.first, region.second) else wasThereSince(region)
-                if (yours && created != null && clearSince(region, created, map = null)) stays++ else files += entry
+                // All that was written there came since, also what a redo brought back with its older notes.
+                if (yours && created != null && clearSince(region, at = FIRST_MINUTE_MS, map = null)) stays++ else files += entry
             }
             var lost = 0
             var noRoom = 0

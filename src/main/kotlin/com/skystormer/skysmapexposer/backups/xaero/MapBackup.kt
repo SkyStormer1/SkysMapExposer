@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.backups.Backups.Origin
 import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.backups.NotCopied
 import com.skystormer.skysmapexposer.backups.PutBackWatch
+import com.skystormer.skysmapexposer.backups.RecordsThen
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.backups.View
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -83,8 +84,14 @@ object MapBackup {
         // What you explored since the file was saved would be in no copy, and nothing could give it back.
         if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
         return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
+            // Before the copy, as you may come there while it is made.
+            val then = if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder) else null
             val size = origin.folder.resolve(file).let { if (Files.isRegularFile(it)) Files.size(it) else 0L }
-            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM)
+            else {
+                Backups.copyAside(origin.folder, into, file)
+                then?.write(into, file)
+            }
             copied(into.fileName.toString())
             Kept.Yes
         }

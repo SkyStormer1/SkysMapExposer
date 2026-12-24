@@ -88,6 +88,12 @@ class VoxySyncIndex(
         }
     }
 
+    /** Notes [record] as [get] gave it before, or takes the chunk off where it says nothing. */
+    @Synchronized
+    fun set(dimension: String, chunkX: Int, chunkZ: Int, record: Int) =
+        if (record <= 0) remove(dimension, chunkX, chunkZ)
+        else put(dimension, chunkX, chunkZ, hashOf(record), maxSectionOffsetOf(record), isHires3d(record))
+
     /**
      * [record] was noted for a chunk that Voxy may never have taken in: it stays BlueMap's, but as nothing BlueMap has now, so
      * it is given again. Not if something else was noted since.

@@ -100,6 +100,7 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
         try {
             ready(into, origin)
             copy(into)
+            visited.then?.write(into, region)
             // After the copy: without its note a copy only means one more is made.
             val covers = Covers(minute, visited.counted(land), visited)
             SafeFiles.writeString(into.resolve(region + NOTE), covers.text())

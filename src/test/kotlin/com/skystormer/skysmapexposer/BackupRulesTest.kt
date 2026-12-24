@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.BobbyCopies
 import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.backups.NotCopied
+import com.skystormer.skysmapexposer.backups.RecordsThen
 import com.skystormer.skysmapexposer.backups.UndoHistory
 import com.skystormer.skysmapexposer.backups.UndoPlan
 import com.skystormer.skysmapexposer.backups.UnfinishedUndo
@@ -666,12 +667,109 @@ class BackupRulesTest {
         assertNotEquals(0, records.givenLand.lastSeen(world, 2, 0))
     }
 
+    /** Every record a restore touches, for chunk ([x], 0). */
+    private fun said(x: Int) = listOf(
+        records.downloadedGround, records.guessedBiomes, records.givenLand, records.mapServed, records.mapServedAt, records.writtenIn(map),
+    ).map { it.lastSeen(world, x, 0) } + records.worldMapSyncIndex.get(world, x, 0)
+
+    /** Puts [batch] back as the game does, records and all. Returns the copy of before. */
+    private fun putBack(batch: Path): Path {
+        val preview = preview(batch)
+        val restored = Backups.putBack(root, preview, "here", records = records)
+        DownloadedGround.restored(records, world, restored.regions, preview.origin!!.created, map, Backups.recordsIn(preview, restored.regions))
+        return root.resolve(restored.before)
+    }
+
+    @Test
+    fun `an undo and a redo bring back whose land it was with the land`() {
+        val now = Clock.nowMinutes()
+        Files.writeString(map.resolve("0_0.zip"), "before")
+        // 1 is BlueMap's from long ago, 2 the server's, 3 a friend's, 4 live sync's, 5 yours, 6 has nothing.
+        records.downloadedGround.record(world, 1, 0, now - 500)
+        records.guessedBiomes.record(world, 1, 0, now - 500)
+        ServerGround.note(records, world, 2, 0, 9000, biomesKnown = true, map = map, now = now - 400)
+        DownloadedGround.noteFriends(records, world, 0, 0, listOf(3 to 0), bits(3), map)
+        records.downloadedGround.record(world, 4, 0, now - 300)
+        records.worldMapSyncIndex.put(world, 4, 0, 0x1234, 5)
+        records.visits.record(world, 5, 0, now - 200, nowMs = 0)
+        val before = (1..6).map(::said)
+        val batch = undoBatch(System.currentTimeMillis())
+        Backups.copyAside(map, batch, "0_0.zip")
+        land().then!!.write(batch, "0_0.zip")
+
+        // The download goes over all of them.
+        Files.writeString(map.resolve("0_0.zip"), "the download")
+        for (x in 1..6) {
+            DownloadedGround.clear(records, world, listOf(x to 0), map)
+            records.downloadedGround.record(world, x, 0, now)
+            records.guessedBiomes.record(world, x, 0, now)
+            records.writtenIn(map).note(world, x, 0, now)
+        }
+        val after = (1..6).map(::said)
+
+        val redo = putBack(batch)
+        assertEquals("before", Files.readString(map.resolve("0_0.zip")))
+        assertEquals(before, (1..6).map(::said))
+        val again = putBack(redo)
+        assertEquals("the download", Files.readString(map.resolve("0_0.zip")))
+        assertEquals(after, (1..6).map(::said))
+        assertTrue((1..6).all { ServerGround.mayReplace(records, world, it, 0, 5000) }, "so the server's land goes over it")
+        putBack(again)
+        assertEquals(before, (1..6).map(::said))
+    }
+
+    @Test
+    fun `a redo says nothing of land you were at since the undo`() {
+        val now = Clock.nowMinutes()
+        Files.writeString(map.resolve("0_0.zip"), "the download")
+        val batch = undoBatch(System.currentTimeMillis())
+        records.downloadedGround.record(world, 1, 0, now - 50)
+        records.downloadedGround.record(world, 2, 0, now - 50)
+        Backups.copyAside(map, batch, "0_0.zip")
+        land().then!!.write(batch, "0_0.zip")
+        for (x in 1..2) DownloadedGround.clear(records, world, listOf(x to 0), map)
+        records.sawReal(world, 1, 0, now + 1, arrived = true)
+        putBack(batch)
+        assertEquals(0, records.downloadedGround.lastSeen(world, 1, 0))
+        assertEquals(now + 1, records.visits.lastSeen(world, 1, 0), "you were there, whatever is put back")
+        assertEquals(now - 50, records.downloadedGround.lastSeen(world, 2, 0))
+    }
+
+    @Test
+    fun `a clear undone has its records again, and a copy whose records can't be read still goes back`() {
+        Files.writeString(map.resolve("0_0.zip"), "land")
+        allDownloaded()
+        val batch = undoBatch(System.currentTimeMillis())
+        Backups.copyAside(map, batch, "0_0.zip")
+        land().then!!.write(batch, "0_0.zip")
+        DownloadedGround.clear(records, world, listOf(1 to 0), map)
+        putBack(batch)
+        assertEquals(50, records.downloadedGround.lastSeen(world, 1, 0))
+        assertEquals(50, records.writtenIn(map).lastSeen(world, 1, 0))
+        DownloadedGround.clear(records, world, listOf(1 to 0), map)
+        Files.write(batch.resolve("0_0.zip" + RecordsThen.SUFFIX), byteArrayOf(1, 2, 3))
+        putBack(batch)
+        assertEquals("land", Files.readString(map.resolve("0_0.zip")))
+        assertEquals(0, records.downloadedGround.lastSeen(world, 1, 0))
+        assertNull(VisitedLand.of(records, world, 0, 0, map, sure = false).then, "not for a map the records are not about")
+    }
+
+    @Test
+    fun `undoing once more clears what a redo brought back into a region that had no file`() {
+        val batch = undoBatch(100 * MINUTE)
+        Files.writeString(batch.resolve("0_0.zip" + Backups.ABSENT), "")
+        // Back since minute 200, with its notes from minute 50. You were at 5, and nothing is known of 6.
+        for (x in listOf(1, 5)) records.downloadedGround.record(world, x, 0, 50)
+        records.visits.record(world, 5, 0, 210)
+        assertEquals(mapOf((0 to 0) to bits(1)), UndoPlan.of(preview(batch), records, sure = true, redo = false).clear)
+    }
+
     @Test
     fun `putting a copy back forgets the biomes guessed since`() {
         records.guessedBiomes.record(world, 1, 0, 101)
         records.visits.record(world, 1, 0, 90)
         records.guessedBiomes.record(world, 2, 0, 99)
-        assertEquals(listOf(1 to 0), DownloadedGround.restored(records, world, listOf(0 to 0), copiedAt = 100 * MINUTE, map = map))
+        assertEquals(listOf(1 to 0), DownloadedGround.restored(records, world, listOf(0 to 0), copiedAt = 100 * MINUTE, map = map).gone)
         assertEquals(0, records.guessedBiomes.lastSeen(world, 1, 0), "your own biomes are back")
         assertEquals(99, records.guessedBiomes.lastSeen(world, 2, 0))
     }

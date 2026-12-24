@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.download
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.backups.RecordsThen
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
@@ -91,13 +92,26 @@ object DownloadedGround {
 
     /**
      * [regions] of [dimension], on the map with its region files in [map], were put back from a copy made at [copiedAt] (milliseconds; null: not
-     * known): what was written since is gone from them, so what is there may be yours again. Returns the chunks (x, z)
-     * whose guessed biomes went with that. Any thread.
+     * known): what was written since is gone from them, so what is there may be yours again. Where the copy came with what the
+     * records said then ([then], by region), they say that again: after a redo the land is the download's as it was before
+     * the undo. Not for a chunk you were at since. Any thread.
      */
-    fun restored(records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?, map: Path): List<Pair<Int, Int>> {
+    fun restored(
+        records: ServerRecords, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?, map: Path, then: Map<Pair<Int, Int>, RecordsThen> = emptyMap(),
+    ): Guesses {
         val written = records.writtenIn(map)
         val guesses = ArrayList<Pair<Int, Int>>()
+        val back = ArrayList<Pair<Int, Int>>()
         restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
+            val was = then[(x shr 5) to (z shr 5)]
+            val chunk = (z and 31) * 32 + (x and 31)
+            if (was != null && !was.visitedSince(records, dimension, x, z, chunk)) {
+                val guessed = records.guessedBiomes.lastSeen(dimension, x, z) != 0
+                if (guessed && !was.wasGuessed(chunk)) guesses += x to z
+                if (!guessed && was.wasGuessed(chunk)) back += x to z
+                was.putBack(records, dimension, x, z, chunk, map)
+                return@restored
+            }
             if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
             if (abs(records.givenLand.lastSeen(dimension, x, z)) >= since) records.givenLand.forget(dimension, x, z)
             if (written.lastSeen(dimension, x, z) >= since) written.forget(dimension, x, z)
@@ -107,8 +121,11 @@ object DownloadedGround {
                 guesses += x to z
             }
         }
-        return guesses
+        return Guesses(guesses, back)
     }
+
+    /** The chunks (x, z) whose guessed biomes went off the map with what a restore took back, and those whose came [back] with it. */
+    class Guesses(val gone: List<Pair<Int, Int>>, val back: List<Pair<Int, Int>>)
 
     internal fun restored(
         ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?,
