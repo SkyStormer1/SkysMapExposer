@@ -3,8 +3,10 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.lruMap
+import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunkSection
 
 /** What live sync reads and builds BlueMap's tiles with, made as it starts. Those left null are not needed, or cannot be had. */
@@ -12,7 +14,7 @@ internal class LiveSyncTools(job: LiveSyncJob) {
 
     val layout = job.blueMap.layout(job.map)
     val tileSize = layout.tileSize
-    val hiresLayout = if (job.textureBlocks != null) runCatching { job.blueMap.hiresLayout(job.map) }.getOrNull() else null
+    private val hiresLayout = if (job.textureBlocks != null) runCatching { job.blueMap.hiresLayout(job.map) }.getOrNull() else null
 
     init {
         job.no3dTiles = hiresLayout == null
@@ -27,11 +29,19 @@ internal class LiveSyncTools(job: LiveSyncJob) {
         SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
     } else null
 
-    val hiresTextures = hiresLayout?.let { ChunkRebuilder.Textures(job.blueMap.textures(job.map)) }
-    val rebuilder = if (hiresLayout != null && job.textureBlocks != null && job.factory != null && job.standingBiome != null) {
+    /** What 3D ground is made with. */
+    class Detailed(val layout: BlueMap.HiresLayout, private val textures: ChunkRebuilder.Textures, private val rebuilder: ChunkRebuilder) {
+        fun build(chunks: List<ChunkPos>, tiles: List<ChunkRebuilder.Tile>): List<BuiltChunk> = rebuilder.build(chunks, tiles, textures)
+    }
+
+    val detailed = if (hiresLayout != null && job.textureBlocks != null && job.factory != null && job.standingBiome != null) {
         val biomes = BiomePicker.build(job.registries, job.dimension, job.standingBiome)
-        ChunkRebuilder(job.textureBlocks, biomes, job.factory, job.minY, job.height, filterDeepCaves = true)
+        val rebuilder = ChunkRebuilder(job.textureBlocks, biomes, job.factory, job.minY, job.height, filterDeepCaves = true)
+        Detailed(hiresLayout, ChunkRebuilder.Textures(job.blueMap.textures(job.map)), rebuilder)
     } else null
+
+    /** The same, if Voxy is to get 3D ground: Bobby and Distant Horizons may want it alone. */
+    val detailedForVoxy = detailed.takeIf { job.voxy3d }
 
     val emptySection = if (job.voxyEnabled && job.factory != null) {
         LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())

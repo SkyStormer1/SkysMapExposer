@@ -143,7 +143,7 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
     }
 
     /** Null without 3D tiles. */
-    private val hires = tools.hiresLayout?.let { layout ->
+    private val hires = tools.detailed?.layout?.let { layout ->
         Source(
             "hires", MAX_DECODED_HIRES, HIRES_HTTP_GAP_MS,
             ask = { x, z, since, revalidate -> job.blueMap.fetchHires(job.map, x, z, lastModified = since, revalidate = revalidate) },

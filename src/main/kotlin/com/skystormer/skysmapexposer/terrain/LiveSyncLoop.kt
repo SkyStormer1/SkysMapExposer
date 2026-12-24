@@ -27,23 +27,18 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     private val layout = tools.layout
     private val tileSize = tools.tileSize
-    private val hiresLayout = tools.hiresLayout
+    private val detailed = tools.detailed
+    private val detailedForVoxy = tools.detailedForVoxy
     private val worldMapGuesses = tools.worldMapGuesses
     private val surfaceBuilder = tools.surfaceBuilder
-    private val hiresTextures = tools.hiresTextures
-    private val rebuilder = tools.rebuilder
-    private val emptySection = tools.emptySection
 
     private fun rebuildQueues(centreCx: Int, centreCz: Int, radiusBlocks: Int): Pair<List<Pair<Int, Int>>, List<Pair<Int, Int>>> {
         // Bobby and Distant Horizons are not gone through: only what changes is looked at.
         if (!job.voxyEnabled && !job.worldMapEnabled) return emptyList<Pair<Int, Int>>() to emptyList()
         val surface = buildSurfaceSpiral(tiles.rendered, tileSize, centreCx, centreCz, radiusBlocks)
-        val hl = hiresLayout
-        if (!job.voxy3d || hl == null || rebuilder == null || hiresTextures == null) {
-            return emptyList<Pair<Int, Int>>() to surface
-        }
+        if (detailedForVoxy == null) return emptyList<Pair<Int, Int>>() to surface
         val hiresRadius = HybridCore.within(job.source, radiusBlocks)
-        val hires = buildHiresSpiral(tiles.rendered, tileSize, hl, centreCx, centreCz, hiresRadius)
+        val hires = buildHiresSpiral(tiles.rendered, tileSize, detailedForVoxy.layout, centreCx, centreCz, hiresRadius)
         val overCap = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
         val outerSurface = if (job.worldMapEnabled || overCap) {
             surface
@@ -195,17 +190,15 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     /** A 3D tile BlueMap said has changed. */
     private fun changedHires(now: Long): Boolean {
-        val liveHires = if (hiresLayout != null && rebuilder != null && hiresTextures != null && (!job.voxy3d || emptySection != null)) {
-            job.liveHiresQueue.pollReady(now, HIRES_DEBOUNCE_MS, HIRES_MAX_DEBOUNCE_MS)
-        } else null
-        if (liveHires != null) {
+        val liveHires = if (detailed != null) job.liveHiresQueue.pollReady(now, HIRES_DEBOUNCE_MS, HIRES_MAX_DEBOUNCE_MS) else null
+        if (detailed != null && liveHires != null) {
             val saidAt = job.liveHiresQueue.polledSaidAt
             job.hiresInWork = liveHires to saidAt
             var left = job.voxy3d
             // Kept from before this change.
             synchronized(tiles.hiresCache) { tiles.hiresCache[liveHires]?.let { if (it.fetchedAt <= saidAt) tiles.hiresCache.remove(liveHires) } }
             var copiesLeft = job.copies.isNotEmpty()
-            if (job.voxy3d && hiresTileInRadius(liveHires.first, liveHires.second, hiresLayout!!, playerChunkX, playerChunkZ, hiresRadius)) {
+            if (job.voxy3d && hiresTileInRadius(liveHires.first, liveHires.second, detailed.layout, playerChunkX, playerChunkZ, hiresRadius)) {
                 // Downloaded since, as a neighbour of another: it has the change already.
                 var kept = synchronized(tiles.hiresCache) { tiles.hiresCache[liveHires] }
                 val looked = checks.syncHires(
@@ -222,7 +215,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 left = !looked.done && !job.liveHiresQueue.contains(liveHires)
             }
             // After Voxy, whose download is used again.
-            if (job.copies.isNotEmpty() && hiresTileInRadius(liveHires.first, liveHires.second, hiresLayout!!, playerChunkX, playerChunkZ, syncRadius)) {
+            if (job.copies.isNotEmpty() && hiresTileInRadius(liveHires.first, liveHires.second, detailed.layout, playerChunkX, playerChunkZ, syncRadius)) {
                 val looked = checks.syncCopies(job.copies, liveHires.first, liveHires.second, seenAt = now, oldUntil = saidAt)
                 if ((looked.failed || looked.later) && now - saidAt < LIVE_RETRY_FOR_MS) {
                     job.liveHiresQueue.again(liveHires.first, liveHires.second, saidAt, now + LIVE_RETRY_WAIT_MS)
@@ -289,11 +282,9 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     /** A 3D tile that failed a while ago. */
     private fun hiresAgain(now: Long): Boolean {
         // Tiles that failed a while ago, by content: a chunk may have been built without them.
-        val hiresAgain = if (job.voxy3d && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null) {
-            job.hiresRetry.next(now)
-        } else null
-        if (hiresAgain != null) {
-            if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, hiresLayout!!, playerChunkX, playerChunkZ, hiresRadius)) {
+        val hiresAgain = if (detailedForVoxy != null) job.hiresRetry.next(now) else null
+        if (detailedForVoxy != null && hiresAgain != null) {
+            if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, detailedForVoxy.layout, playerChunkX, playerChunkZ, hiresRadius)) {
                 checks.syncHires(hiresAgain.first, hiresAgain.second, forceNetwork = false, checkContentHash = true)
             } else job.hiresRetry.done(hiresAgain)
             return true
@@ -317,12 +308,12 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     private fun changedCell(): Boolean {
         // In turns with new ground, so neither waits for all of the other.
         val cell = if (hiresIndex < hiresQueue.size && ++checkStep % 2 != 0) null else checks.changedCells.removeFirstOrNull()
-        if (cell != null && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null) {
+        if (cell != null && detailedForVoxy != null) {
             synchronized(tiles.hiresCache) { tiles.hiresCache.entries.removeIf { (tile, kept) -> kept == null || !checks.hasChange(tile, kept, cell.seenAt) } }
             val (x, z) = FlatRecord.blocks(cell.tx, cell.tz, tileSize, cell.cell)
             var looked = Looked(true)
             tiles.looking = true
-            for ((hx, hz) in hiresLayout.tilesOver(x.first, z.first, x.last, z.last)) {
+            for ((hx, hz) in detailedForVoxy.layout.tilesOver(x.first, z.first, x.last, z.last)) {
                 looked += checks.syncHires(hx, hz, forceNetwork = false, checkContentHash = true) { pos ->
                     // The square changed, not all that its 3D tiles cover.
                     if (pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last) cell.changedAfter else 0L
@@ -341,11 +332,11 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     /** The same for Bobby or Distant Horizons. */
     private fun changedCopyCell(): Boolean {
         val copyCell = if (hiresIndex < hiresQueue.size && ++copyStep % 2 != 0) null else job.copySync.cells.removeFirstOrNull()
-        if (copyCell != null && hiresLayout != null) {
+        if (copyCell != null && detailed != null) {
             val (x, z) = FlatRecord.blocks(copyCell.tx, copyCell.tz, tileSize, copyCell.cell)
             var settled = true
             var again = false
-            for ((hx, hz) in hiresLayout.tilesOver(x.first, z.first, x.last, z.last)) {
+            for ((hx, hz) in detailed.layout.tilesOver(x.first, z.first, x.last, z.last)) {
                 val looked = checks.syncCopies(listOf(copyCell.copy), hx, hz, seenAt = copyCell.seenAt, oldUntil = copyCell.oldUntil)
                 settled = looked.settled && settled
                 again = again || looked.failed || looked.later
@@ -409,7 +400,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     /** The next tile outwards from you; nothing left, and it rests a moment. */
     private fun nextGround(now: Long, worldMapQueueFull: Boolean) {
-        val canHires = job.voxy3d && hiresIndex < hiresQueue.size && hiresLayout != null && rebuilder != null && hiresTextures != null && emptySection != null
+        val canHires = detailedForVoxy != null && hiresIndex < hiresQueue.size
         val canSurface = surfaceIndex < surfaceQueue.size && !worldMapQueueFull
         val pickSurface = canSurface && (!canHires || (++spiralStep % 2 == 0))
         if (pickSurface) {

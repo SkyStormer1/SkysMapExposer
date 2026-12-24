@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunkSection
@@ -22,18 +21,17 @@ internal object LiveSyncHires {
     /** [changedAfter] says for a chunk when the tile is known to have changed after, or 0 ([VoxySyncPolicy.isNewer]). */
     internal fun syncHiresTile(
         job: LiveSyncJob,
-        layout: BlueMap.HiresLayout,
-        textures: ChunkRebuilder.Textures,
+        detailed: LiveSyncTools.Detailed,
         hx: Int,
         hz: Int,
         forceNetwork: Boolean,
         checkContentHash: Boolean,
-        rebuilder: ChunkRebuilder,
         emptySection: LevelChunkSection,
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires>,
         beforeFetch: () -> Unit = {},
         changedAfter: (ChunkPos) -> Long = { 0L },
     ): Looked {
+        val layout = detailed.layout
         val minBx = layout.blockX(hx)
         val maxBx = minBx + layout.tileSize - 1
         val minBz = layout.blockZ(hz)
@@ -131,7 +129,7 @@ internal object LiveSyncHires {
         val stage2Now = System.currentTimeMillis()
         val written = LiveSyncVoxy.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
             item.hashFrom3d(layout, stage2Now, forceNetwork, if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L) { loaded[it] }
-        }) { rebuilder.build(it, allTiles, textures) } ?: return looked(false)
+        }) { detailed.build(it, allTiles) } ?: return looked(false)
         if (!written.settled) settled = false
         if (!written.any && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] = stage2Now }
