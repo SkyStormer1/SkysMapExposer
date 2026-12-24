@@ -225,7 +225,7 @@ object XaeroBackups {
     private fun fileIsCurrent(origin: Origin, x: Int, z: Int): Boolean? {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return true
         val dimension = processor.mapWorld?.currentDimension ?: return true
-        if (dimension.dimId?.identifier()?.toString() != origin.dimensionId || !XaeroWriter.isFolderNow(dimension, origin.layer, origin.folder)) return true
+        if (!XaeroWriter.isShowing(processor, origin.dimensionId, origin.layer, origin.folder)) return true
         val region = dimension.layeredMapRegions.getLeaf(origin.layer, x, z) ?: return true
         val id = "${origin.folder}|${regionFile(x, z)}"
         val now = System.currentTimeMillis()

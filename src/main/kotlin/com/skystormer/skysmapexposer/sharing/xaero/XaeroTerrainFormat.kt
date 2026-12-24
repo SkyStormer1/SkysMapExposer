@@ -150,6 +150,8 @@ object XaeroTerrainFormat {
             if (processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() != dimensionId) {
                 return Step.Failed(Ui.text("skysmapexposer.xaero.world_map_switched_dimension"))
             }
+            // Another of the server's worlds: the file would have some of each.
+            if (!XaeroWriter.isShowing(processor, dimensionId, layer, folder)) return Step.Failed(Ui.text("skysmapexposer.xaero.world_map_switched_world"))
             val (part, regions) = parts[batch]
             val collector = collector ?: run {
                 pending.clear()

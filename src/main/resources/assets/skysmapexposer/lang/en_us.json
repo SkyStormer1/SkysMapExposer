@@ -1107,6 +1107,7 @@
   "skysmapexposer.xaero.more_arrow": "More  ›",
   "skysmapexposer.xaero.back": "‹ Back",
   "skysmapexposer.xaero.world_map_switched_dimension": "the world map switched dimension while your map was being read",
+  "skysmapexposer.xaero.world_map_switched_world": "the world map switched to another world's map while your map was being read",
   "skysmapexposer.xaero.nothing_your_map_save": "Nothing of your map to save yet: Xaero has not saved any of this dimension's map to disk; try again in a minute",
   "skysmapexposer.xaero.xaeros_world_map_not": "Xaero's World Map is not ready yet; open it once and try again",
   "skysmapexposer.xaero.minimap_no_waypoints_go_there": "Xaero's Minimap has no waypoints for the %s yet; go there once first",

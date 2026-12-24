@@ -262,6 +262,15 @@ object XaeroWriter {
     /** Whether [folder] is that of [layer] of the map Xaero has of [dimension] just now ([folderNow]). */
     fun isFolderNow(dimension: MapDimension, layer: Int, folder: Path): Boolean = sameFolder(folderNow(dimension, layer), folder)
 
+    /**
+     * Whether Xaero still has open the map [folder] is of: that of cave [layer] of [dimensionId], in the same world. On a
+     * network it can turn to another world's within the same dimension, and what it holds then is that one's.
+     */
+    fun isShowing(processor: MapProcessor, dimensionId: String, layer: Int, folder: Path): Boolean {
+        val dimension = processor.mapWorld?.currentDimension ?: return false
+        return dimension.dimId?.identifier()?.toString() == dimensionId && isFolderNow(dimension, layer, folder)
+    }
+
     internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
 
     /**

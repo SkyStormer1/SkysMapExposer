@@ -44,6 +44,9 @@ internal object XaeroLiveSync {
         var land: BitSet? = null
         var backedUp = false
         var region: MapRegion? = null
+
+        /** Asked of Xaero and not loaded yet, or not written into: to be let go of if it is not needed after all ([releaseUntouched]). */
+        var asked: MapRegion? = null
         var tileChunkPos = 0
         var writtenAt = 0L
         val since = System.currentTimeMillis()
@@ -186,8 +189,8 @@ internal object XaeroLiveSync {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
         val dimension = processor.mapWorld?.currentDimension ?: return
         val currentDimId = dimension.dimId?.identifier()?.toString() ?: return
-        val multiworld = dimension.currentMultiworld ?: return
-        val base = dimension.mainFolderPath?.resolve(multiworld) ?: return
+        // None chosen yet.
+        if (dimension.currentMultiworld == null) return
 
         if (active == null && saving.size < MAX_SAVING) {
             val next = turns.next { if (Config.worldMapLiveSync) queue.poll() else null }
@@ -200,7 +203,7 @@ internal object XaeroLiveSync {
                 }
                 val tileChunks = next.targetTileChunks()
                 if (tileChunks.isEmpty()) return
-                val folder = XaeroWriter.layerFolder(base, next.layer)
+                val folder = XaeroWriter.folderNow(dimension, next.layer) ?: return next.putBack(failed = false)
                 // Xaero turned to another of the server's worlds since.
                 if (next.drawn?.let { !XaeroWriter.sameFolder(it.folder, folder) } == true) return next.putBack(failed = false)
                 next.map = folder
@@ -214,6 +217,9 @@ internal object XaeroLiveSync {
         if (current.patch.dimension != currentDimId || level.dimension().identifier().toString() != current.patch.dimension) {
             return stop(putBack = true, failed = false)
         }
+        // Xaero turned to another of the server's worlds since it was picked: its regions are that one's now, and the copy
+        // is of the other. Looked at each time, as JourneyMap's live sync does.
+        if (!XaeroWriter.isShowing(processor, current.patch.dimension, current.patch.layer, current.folder)) return stop(putBack = true, failed = false)
 
         val deadline = System.nanoTime() + WRITE_BUDGET
         val land = pixelsOf(current.patch, level, deadline) ?: return
@@ -221,10 +227,7 @@ internal object XaeroLiveSync {
         if (current.region == null && current.patch.replace.isEmpty) {
             val existing = processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)
             if (existing != null && existing.isLoaded && allFillEmptyAlreadyMapped(processor, current)) {
-                current.external.or(current.patch.fillEmpty)
-                current.patch.recordOutcome(current.synced, current.external)
-                active = null
-                return
+                return nothingToFill(current)
             }
         }
 
@@ -254,8 +257,8 @@ internal object XaeroLiveSync {
 
         val region = current.region ?: XaeroWriter.loaded(processor, current.folder, current.patch.regionX, current.patch.regionZ, current.patch.layer)
         if (region == null) {
+            current.asked = processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)
             if (now - current.loadSince > LOAD_WAIT) {
-                processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)?.let(XaeroWriter::release)
                 Log.warn("Worldmap live sync: Xaero did not load region {}_{} within {} s", current.patch.regionX, current.patch.regionZ, LOAD_WAIT / 1000)
                 stop(putBack = true, failed = true)
             }
@@ -266,13 +269,7 @@ internal object XaeroLiveSync {
             Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, current.patch.layer, region) }
             current.land = XaeroWriter.landIn(region)
             XaeroWriter.release(region)
-            if (current.patch.replace.isEmpty && allFillEmptyAlreadyMapped(processor, current)) {
-                current.external.or(current.patch.fillEmpty)
-                current.patch.recordOutcome(current.synced, current.external)
-                active = null
-            } else {
-                current.toWrite = true
-            }
+            if (current.patch.replace.isEmpty && allFillEmptyAlreadyMapped(processor, current)) nothingToFill(current) else current.toWrite = true
             return
         }
         current.region = region
@@ -346,6 +343,14 @@ internal object XaeroLiveSync {
         if (putBack) current.patch.putBack(failed)
     }
 
+    /** Your map has all of what [current] was to fill: noted so, and Xaero need not keep the region for it. */
+    private fun nothingToFill(current: Active) {
+        current.external.or(current.patch.fillEmpty)
+        current.patch.recordOutcome(current.synced, current.external)
+        releaseUntouched(current)
+        active = null
+    }
+
     private fun allFillEmptyAlreadyMapped(processor: MapProcessor, current: Active): Boolean {
         val patch = current.patch
         val baseCx = patch.regionX * 32
@@ -361,8 +366,10 @@ internal object XaeroLiveSync {
         return true
     }
 
+    /** Lets go of [current]'s region, also of one Xaero is still loading: it would keep that in full, and save it again for nothing. Not of one written into. */
     private fun releaseUntouched(current: Active?) {
-        val region = current?.region ?: return
+        current ?: return
+        val region = current.region ?: current.asked ?: return
         if (current.tally.newChunks + current.tally.replacedChunks == 0) {
             XaeroWriter.release(region)
         } else if (current.writtenAt != 0L) {

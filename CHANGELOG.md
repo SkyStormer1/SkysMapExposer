@@ -16,6 +16,8 @@ One section per version, newest first, written from the commits when the version
 - If you leave, or the game closes, during an undo on JourneyMap's map, its night, topo and biome maps, lamps and biomes are put right too the next time you join.
 - Biomes from a download or a friend's map stay off JourneyMap's map where the land itself was cancelled or skipped, and go with an undo on a server without a BlueMap too.
 - Many areas saved at once by JourneyMap no longer make the game stutter while this mod waits for them.
+- On a network with several worlds, live sync and saving a terrain file on Xaero's map stop at once when Xaero turns to another world's map. Live sync could go on into the wrong world's map, and a file could have some of each.
+- Xaero no longer keeps regions in memory, and saves them again for nothing, that live sync looked at but did not need.
 - Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
 - Putting a new address first for a server no longer makes its undo history and tiles look gone.
 - On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.

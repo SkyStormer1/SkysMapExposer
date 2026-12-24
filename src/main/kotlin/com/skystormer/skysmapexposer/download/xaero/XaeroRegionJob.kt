@@ -324,8 +324,7 @@ object XaeroRegionJob {
         }
         // On a server with several worlds behind a proxy, Xaero can switch map folders (its
         // multiworld) within the same dimension; the job's regions are in the folder it started in.
-        val base = dimension.currentMultiworld?.let { dimension.mainFolderPath?.resolve(it) }
-        if (base == null || !job.folder.startsWith(base)) {
+        if (!XaeroWriter.isShowing(processor, job.dimensionId, job.layer, job.folder)) {
             return Ui.text("skysmapexposer.download.paused_xaero_showing_another", job.title, job.name)
         }
         return null
