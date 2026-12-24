@@ -5,12 +5,10 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.JourneyMapNaturalLook.Glow
-import java.io.DataInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.Executors
-import java.util.zip.GZIPInputStream
 
 /**
  * The block light of chunks downloaded in the Natural look, a file per region, for drawing their lamps
@@ -79,7 +77,7 @@ internal object JourneyMapLights {
      * which a chunk that had no lamps to keep is a dropped one, and one not kept has no stamp at all.
      */
     internal fun keep(folder: Path, backups: Path, rx: Int, rz: Int, chunks: Set<Int>) {
-        val kept = read(backups.resolve(KEPT), rx, rz) ?: Region()
+        val kept = toChange(backups.resolve(KEPT), rx, rz) ?: Region()
         val new = chunks.filter { kept.stamps[it].toInt() == 0 }
         if (new.isEmpty()) return
         val now = read(folder, rx, rz)
@@ -113,7 +111,7 @@ internal object JourneyMapLights {
 
     /** What [note] does; the regions to draw again: this one, and any whose chunks its lamps newly reach or no longer do. */
     internal fun put(folder: Path, rx: Int, rz: Int, chunks: Map<Int, Boolean>, light: ByteArray?): Set<Pair<Int, Int>> {
-        val had = read(folder, rx, rz)
+        val had = toChange(folder, rx, rz)
         if (had == null && light == null) return emptySet()
         val region = had ?: Region()
         val redrawn = LinkedHashSet<Pair<Int, Int>>()
@@ -146,7 +144,7 @@ internal object JourneyMapLights {
         }
         for ((at, reached) in near) {
             val here = at == rx to rz
-            val other = (if (here) region else read(folder, at.first, at.second)) ?: continue
+            val other = (if (here) region else toChange(folder, at.first, at.second)) ?: continue
             val again = reached.filter { other.stamp(it) != 0 && !(here && it in done) }
             if (again.isEmpty()) continue
             again.forEach(other::restamp)
@@ -171,7 +169,7 @@ internal object JourneyMapLights {
         val file = file(folder, rx, rz)
         if (!Files.isRegularFile(file)) return null
         return try {
-            DataInputStream(GZIPInputStream(Files.newInputStream(file)).buffered()).use { input ->
+            SafeFiles.gzipIn(file).use { input ->
                 check(input.readByte().toInt() == VERSION) { "unknown version" }
                 Region().also {
                     input.readFully(it.stamps)
@@ -184,6 +182,12 @@ internal object JourneyMapLights {
             Log.warn("Could not read {}: {}", file.fileName, e.toString())
             null
         }
+    }
+
+    /** As [read], for one to be written over: a file that can't be read is not an empty one, so it is kept aside first ([SafeFiles.keepAside]), and nothing is written if that fails. */
+    private fun toChange(folder: Path, rx: Int, rz: Int): Region? = read(folder, rx, rz) ?: null.also {
+        val file = file(folder, rx, rz)
+        if (Files.isRegularFile(file)) Log.warn("Kept what could not be read in {}", SafeFiles.keepAside(file).fileName)
     }
 
     /** The lamplight over region ([rx], [rz]), with its neighbours' lamps near the edge. */

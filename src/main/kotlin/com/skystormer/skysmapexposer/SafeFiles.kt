@@ -162,7 +162,7 @@ object SafeFiles {
     fun readRecord(path: Path, magic: Int, what: String, body: (DataInputStream) -> Unit) {
         if (Files.notExists(path)) return
         try {
-            DataInputStream(BufferedInputStream(GZIPInputStream(whenFree { Files.newInputStream(path) }))).use { input ->
+            gzipIn(path).use { input ->
                 check(input.readInt() == magic) { Ui.text("skysmapexposer.core.not_file", what) }
                 input.readInt() // format version, 1 so far
                 body(input)
@@ -195,6 +195,17 @@ object SafeFiles {
         Files.newDirectoryStream(path.parent) { it.fileName.toString().startsWith("${path.fileName}.broken-") }.use { copies ->
             copies.any { Files.size(it) == Files.size(path) && Files.getLastModifiedTime(it) == Files.getLastModifiedTime(path) }
         }
+
+    /** What the packed file [path] holds, opened [whenFree]. Closed again if it is not one: Windows would let nobody write over it. */
+    fun gzipIn(path: Path): DataInputStream {
+        val file = whenFree { Files.newInputStream(path) }
+        try {
+            return DataInputStream(BufferedInputStream(GZIPInputStream(file)))
+        } catch (e: Throwable) {
+            file.close()
+            throw e
+        }
+    }
 
     /** [open], tried again a few times, a little apart: on Windows a file another program has open for a moment can't be read. */
     fun <T> whenFree(open: () -> T): T {

@@ -27,6 +27,8 @@ internal class PutBackWatch(
     @Volatile private var until: Long,
     /** The copy of what was there before, if the map needs it to tell your land from what was put back (JourneyMap). */
     val before: Path? = null,
+    /** What goes with the files, for a map that keeps more than those (JourneyMap), is right too. Until then its note stays, for the next time you join. */
+    @Volatile var restDone: Boolean = true,
 ) {
     private val entries = ArrayList(entries)
 
@@ -56,7 +58,7 @@ internal class PutBackWatch(
     }
 
     /** The same, not begun yet, with the map's last save from [now] on. */
-    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before)
+    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before, restDone)
 
     /** Stops it after the region it is at; [over] is set then. */
     fun stop() {
@@ -100,6 +102,10 @@ internal class PutBackWatch(
         return date in since..until
     }
 
+    /** The regions still looked after: not those changed since. */
+    @Synchronized
+    fun regions(): List<Pair<Int, Int>> = entries.mapNotNull { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
+
     /** Runs it on a thread of its own, as [pass]. */
     fun start(isRight: (String) -> Boolean = { Backups.isPutBack(batch, target.folder, it) }, putBack: (String) -> Unit) = background("SkysMapExposer undo watch") {
         try {
@@ -117,7 +123,7 @@ internal class PutBackWatch(
                 Thread.sleep(LOOK_EVERY_MS)
             }
         } finally {
-            forget(root)
+            if (restDone) forget(root)
             over = true
         }
     }
@@ -130,6 +136,7 @@ internal class PutBackWatch(
         NotedFolder.write(json, target.folder, game)
         json.addProperty("batch", batch.fileName.toString())
         before?.let { json.addProperty("before", it.fileName.toString()) }
+        if (!restDone) json.addProperty("restDone", false)
         json.addProperty("since", since)
         json.addProperty("until", until)
         json.add("regions", JsonArray().also { entries.forEach(it::add) })
@@ -174,7 +181,7 @@ internal class PutBackWatch(
                 if (listOfNotNull(batch, before).any { it.normalize().parent != root.normalize() }) null
                 else if (regions.any { !it.removeSuffix(Backups.ABSENT).endsWith(extension) }) null
                 else if (folder == null) null.also { Log.warn("The undo that was not finished is of {}, which is not the map you are playing with, so it is left alone", NotedFolder.written(json)) }
-                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before)
+                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before, json.get("restDone")?.asBoolean ?: true)
             }
         } catch (e: Exception) {
             Log.warn("Could not read the note of an undo that was not finished: {}", e.toString())

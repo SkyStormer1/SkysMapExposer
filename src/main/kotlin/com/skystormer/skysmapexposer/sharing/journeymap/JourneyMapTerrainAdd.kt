@@ -23,6 +23,7 @@ import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.Edi
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.Job
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.begin
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.queue
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.withBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.oldChunks
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.cacheWhereTaken
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.merge
@@ -55,7 +56,6 @@ internal object JourneyMapTerrainAdd {
     }
 
     private fun find(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?, server: Path?) {
-        val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
         job.checkCopies(entries.keys, job.folder, job.friendsLine(entries.keys, job.folder, unexploredOnly))?.let { why -> return job.refuse(why) }
         job.total = entries.size
@@ -64,14 +64,6 @@ internal object JourneyMapTerrainAdd {
             if (job.cancelled) break
             val (region, picture) = try {
                 val region = SharedTerrain.region(file, entries.getValue(rx to rz))
-                // Its biomes too, which JourneyMap's pictures have no room for ([JourneyMapImportedBiomes]).
-                biomes?.let { folder ->
-                    try {
-                        JourneyMapImportedBiomes.add(folder, rx, rz, region)
-                    } catch (e: Exception) {
-                        Log.warn("Could not keep the biomes of region {}, {} of {}: {}", rx, rz, file.path.fileName, e.toString())
-                    }
-                }
                 region to JourneyMapShared.picture(region)
             } catch (e: UnreadableRegion) {
                 job.done.incrementAndGet()
@@ -87,13 +79,13 @@ internal object JourneyMapTerrainAdd {
             val unconfirmed = ArrayList<Pair<Int, Int>>()
             // Noted once the region is written, so one that could not be copied first is not taken for the friend's.
             val noteWritten: () -> Unit = {
-                session?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
+                job.records?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
                 job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored, job.folder) }
                 server?.let {
                     JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
                 }
             }
-            if (!queue(job, Edit(rx, rz, cacheWhereTaken(job, region, picture), wrote = noteWritten) { pixels, _ ->
+            if (!queue(job, Edit(rx, rz, withBiomes(cacheWhereTaken(job, region, picture), biomes?.let { { JourneyMapImportedBiomes.add(it, rx, rz, region) } }), wrote = noteWritten) { pixels, _ ->
                     unlit.clear()
                     if (!unexploredOnly) chunksOf(picture).forEach { unlit[it] = false }
                     written.clear()

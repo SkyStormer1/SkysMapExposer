@@ -233,10 +233,10 @@ interface MapAdapter {
 
     /**
      * The map a clear works on ([ClearRules.preview], [ClearRules.confirm]): [dimension]'s, where it
-     * was asked for, else the one on screen; or why it can't be cleared. A map that clears only the
+     * was asked for, else the one on screen, and of it [layer], likewise; or why it can't be cleared. A map that clears only the
      * one it shows gives that one, and [ClearRules.confirm] refuses another.
      */
-    fun clearTarget(dimension: String? = null): Pair<ClearRules.Target?, String?>
+    fun clearTarget(dimension: String? = null, layer: Int? = null): Pair<ClearRules.Target?, String?>
 
     /** Starts taking [rule]'s chunks off [regions] of [target], as a job of this map's; null once started, else why not. */
     fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String?

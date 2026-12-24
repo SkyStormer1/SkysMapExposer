@@ -36,7 +36,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Kind
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.kindOf
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.stop
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.CHUNKS
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.WITHDRAWN
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.ADDED
@@ -55,7 +54,7 @@ internal object JourneyMapCacheFiles {
                 Int::class.javaPrimitiveType, Map::class.java, Array<DataLayer>::class.java,
             ).apply { isAccessible = true }
         } catch (e: Throwable) {
-            stop(Ui.text("skysmapexposer.jm.journeymaps_chunk_snapshot_not"), e)
+            JourneyMapCacheWrites.trouble.stop(Ui.text("skysmapexposer.jm.journeymaps_chunk_snapshot_not"), e)
             null
         }
     }

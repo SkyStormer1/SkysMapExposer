@@ -165,6 +165,7 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun leave() {
+        lastShown = null
         JourneyMapRegionReturn.leave()
         JourneyMapRegionJob.forget()
         JourneyMapLiveSync.forget()
@@ -191,6 +192,7 @@ object JourneyMapAdapter : MapAdapter {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
+        fullscreen()?.let { state -> JourneyMapDimension.of(state)?.let { lastShown = it to (layerOf(state).takeIf(MapLayers::validLayer) ?: MapLayers.SURFACE) } }
         JourneyMapFiles.look()
         JourneyMapRegionJob.tick()
         JourneyMapLiveSync.tick()
@@ -226,7 +228,7 @@ object JourneyMapAdapter : MapAdapter {
 
     override fun restore(preview: com.skystormer.skysmapexposer.backups.Backups.Preview, done: (com.skystormer.skysmapexposer.backups.Backups.Restored?, String?) -> Unit): String? = JourneyMapBackups.restore(preview, done)
 
-    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = JourneyMapClear.target(dimension)
+    override fun clearTarget(dimension: String?, layer: Int?): Pair<ClearRules.Target?, String?> = JourneyMapClear.target(dimension, layer)
 
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
         JourneyMapClear.start(target, rule, regions)
@@ -242,6 +244,15 @@ object JourneyMapAdapter : MapAdapter {
     override fun shownDimension(): String? = JourneyMapDimension.shown()?.identifier()?.toString()
 
     override fun shownLayer(): Int? = fullscreen()?.let(::layerOf)
+
+    /** The dimension and layer the full-screen map showed last. */
+    private var lastShown: Pair<String, Int>? = null
+
+    /**
+     * The layer the full-screen map shows of [dimension], or showed last: it is closed by the time a button in chat is
+     * pressed. The surface if it has not shown that dimension.
+     */
+    fun lastLayer(dimension: String): Int = lastShown?.takeIf { it.first == dimension }?.second ?: MapLayers.SURFACE
 
     /** The layer [state]'s map shows, as Xaero numbers them ([MapLayers]): its day map is the surface and its cave map a cave layer. */
     fun layerOf(state: UIState): Int = if (state.mapType == Context.MapType.Underground) state.chunkY ?: 0 else MapLayers.SURFACE

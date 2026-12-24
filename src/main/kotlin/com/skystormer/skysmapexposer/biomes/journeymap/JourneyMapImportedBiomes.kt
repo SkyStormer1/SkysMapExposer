@@ -15,6 +15,7 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.biome.Biome
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -85,9 +86,9 @@ internal object JourneyMapImportedBiomes {
         }
     }
 
-    /** Copies the biomes of the regions of [chunks] into [batch], before [remove] takes them out. Off the client thread. */
+    /** Copies the biomes of the regions of [chunks] into [batch], before [remove] takes them out; what is there already is from before too. Off the client thread. */
     fun copyInto(batch: Path, folder: Path, chunks: Collection<Pair<Int, Int>>) {
-        for ((x, z) in regionsOf(chunks)) gridAt(file(folder, x, z)).takeIf { it.palette.isNotEmpty() }?.let { BiomeGrids.write(file(batch, x, z), it) }
+        for ((x, z) in regionsOf(chunks)) if (Files.notExists(file(batch, x, z))) gridAt(file(folder, x, z)).takeIf { it.palette.isNotEmpty() }?.let { BiomeGrids.write(file(batch, x, z), it) }
     }
 
     /** Puts the biomes of [chunks] back that [copyInto] left in [batch], as a redo put back the land they came with. Never over others. Off the client thread. */

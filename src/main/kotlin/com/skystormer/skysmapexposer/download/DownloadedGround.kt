@@ -139,6 +139,20 @@ object DownloadedGround {
         return Guesses(guesses, back)
     }
 
+    /** What [restored] came to, told afterwards from what the records of each region said right before it ([before]) and say now. Any thread. */
+    fun guessesSince(records: ServerRecords, dimension: String, before: Map<Pair<Int, Int>, RecordsThen>): Guesses {
+        val gone = ArrayList<Pair<Int, Int>>()
+        val back = ArrayList<Pair<Int, Int>>()
+        for ((region, was) in before) for (i in 0 until 1024) {
+            val x = region.first * 32 + (i and 31)
+            val z = region.second * 32 + (i shr 5)
+            val guessed = records.guessedBiomes.lastSeen(dimension, x, z) != 0
+            if (was.wasGuessed(i) && !guessed) gone += x to z
+            if (!was.wasGuessed(i) && guessed) back += x to z
+        }
+        return Guesses(gone, back)
+    }
+
     /** The chunks (x, z) whose guessed biomes went off the map with what a restore took back, and those whose came [back] with it. */
     class Guesses(val gone: List<Pair<Int, Int>>, val back: List<Pair<Int, Int>>)
 

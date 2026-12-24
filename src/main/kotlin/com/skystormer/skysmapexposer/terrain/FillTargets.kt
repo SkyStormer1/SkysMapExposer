@@ -182,7 +182,7 @@ class BobbyTarget private constructor(
         storage.save(chunk.pos, prepared as CompoundTag)
         // Its biomes are guessed from BlueMap's colours, and Bobby shows the chunk to your map as if
         // the server sent it: noted, so the map says "(guessed)" until you go there yourself.
-        session?.let { DownloadedGuesses.note(it, dimension, listOf(chunk.pos.x() to chunk.pos.z())) }
+        session?.let { DownloadedGuesses.note(it.records, dimension, listOf(chunk.pos.x() to chunk.pos.z())) }
     }
 
     override fun afterBatch(last: Boolean) {

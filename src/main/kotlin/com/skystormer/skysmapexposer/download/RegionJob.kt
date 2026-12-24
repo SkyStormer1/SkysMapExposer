@@ -53,7 +53,7 @@ open class RegionJob<T>(
     /** How many regions may wait for the client thread at once: a region's pixels take memory. */
     capacity: Int,
     /** The cave layer written into, which names its copies ([label]). */
-    layer: Int,
+    val layer: Int,
     /** The map's region files' extension, `.zip` or `.png`, for the undo history. */
     private val extension: String,
     /** The server's BlueMap, for a download; null for a terrain file or a clear. */

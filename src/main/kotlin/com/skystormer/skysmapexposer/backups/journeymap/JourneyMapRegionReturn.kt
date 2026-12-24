@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.backups.journeymap
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.Log
@@ -24,7 +25,17 @@ import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups.SETTLE
 internal object JourneyMapRegionReturn {
 
     internal fun noteFor(root: Path, preview: Backups.Preview, before: String, entries: List<String>, since: Long) =
-        PutBackWatch(root, preview.target, preview.batch, entries, since, System.currentTimeMillis() + PutBackWatch.LAST_SAVE_MS, root.resolve(before))
+        PutBackWatch(root, preview.target, preview.batch, entries, since, System.currentTimeMillis() + PutBackWatch.LAST_SAVE_MS, root.resolve(before), restDone = preview.target.layer != MapLayers.SURFACE)
+
+    /** [noted]'s chunk cache, lamps and biomes are right too ([JourneyMapBackups.matchRest]), also for the one it became as you left. */
+    @Synchronized
+    internal fun restIsDone(noted: PutBackWatch) {
+        noted.restDone = true
+        if (settling === noted) Log.guarded("Could not note an undo") { noted.write() }
+        val since = watch?.takeIf { it.root == noted.root && it.batch == noted.batch && !it.restDone } ?: return
+        since.restDone = true
+        if (since.over) PutBackWatch.forget(since.root) else Log.guarded("Could not note an undo you left during") { since.write() }
+    }
 
     /** What was put back last, until JourneyMap has it all. */
     @Volatile internal var settling: PutBackWatch? = null
@@ -84,6 +95,8 @@ internal object JourneyMapRegionReturn {
                 while (!watch.over) Thread.sleep(50)
                 // JourneyMap may have opened these before they were right.
                 val wrong = settle(watch.target, watch.batch, checkNotNull(watch.before), watch.toReread(), SETTLE_ROUNDS) { this.watch === watch && !left }
+                // Its land is back, but you left before what goes with it was.
+                if (!watch.restDone && !left && JourneyMapBackups.matchRest(watch) && watch.over) PutBackWatch.forget(watch.root)
                 if (watch.gaveUp || wrong > 0) Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
             } finally {
                 finishing = false
@@ -196,7 +209,7 @@ internal object JourneyMapRegionReturn {
         if (Backups.hasFirstCopy(copies, region)) JourneyMapFiles.read(copies.resolve(region)) else null
 
     /** What [get] gives on the client thread, waited for; what it throws is thrown here. */
-    private fun <V> onClient(get: () -> V): V {
+    internal fun <V> onClient(get: () -> V): V {
         val answer = CompletableFuture<Result<V>>()
         Minecraft.getInstance().execute { answer.complete(runCatching(get)) }
         return answer.get(10, TimeUnit.SECONDS).getOrThrow()

@@ -270,7 +270,7 @@ object XaeroAdapter : MapAdapter {
         if (session != null && ++ticks % 40 == 0L) learnGaps(client, session)
     }
 
-    override fun clearTarget(dimension: String?): Pair<ClearRules.Target?, String?> = XaeroClear.target()
+    override fun clearTarget(dimension: String?, layer: Int?): Pair<ClearRules.Target?, String?> = XaeroClear.target()
 
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? = XaeroClear.start(target, rule, regions)
 

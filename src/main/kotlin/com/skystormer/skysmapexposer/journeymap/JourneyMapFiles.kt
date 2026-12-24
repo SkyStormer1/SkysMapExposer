@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.journeymap
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.overlay.MapAge
@@ -29,6 +30,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
@@ -127,20 +129,45 @@ internal object JourneyMapFiles {
      */
     fun isInFile(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean {
         lookNow()
-        saveLetGo()
+        saveLetGoSoon()
         return !held(dimensionFolder, regionX, regionZ) && letGo.isSaved(dimensionFolder to packXZ(regionX, regionZ))
     }
 
-    /** Has JourneyMap save the regions it let go of, which it otherwise does some time later. Client thread. */
-    fun saveLetGo() = try {
-        DataCache.INSTANCE.regionImageSets.cleanUp()
-        letGo.tidied(System.currentTimeMillis())
-    } catch (e: LinkageError) {
-        if (!warnedLetGo) Log.warn("This JourneyMap can't be told to save the regions it let go of: {}", e.toString())
-        warnedLetGo = true
+    /**
+     * Has JourneyMap save the regions it let go of, which it otherwise does some time later. It writes them on the thread that
+     * asks, so only where they are needed at once, as for a list of all there is; else [saveLetGoSoon]. Client thread.
+     */
+    fun saveLetGo() {
+        if (tidyCache()) letGo.tidied(System.currentTimeMillis())
     }
 
-    private var warnedLetGo = false
+    /** The same off the client thread, which some dozens of pictures would hold up for a second. Client thread. */
+    private fun saveLetGoSoon() {
+        if (tidying) return
+        val waiting = letGo.waiting()
+        if (waiting.isEmpty()) return
+        tidying = true
+        saver.execute {
+            val tidied = tidyCache()
+            Minecraft.getInstance().execute {
+                tidying = false
+                if (tidied) letGo.tidied(System.currentTimeMillis(), waiting)
+            }
+        }
+    }
+
+    private fun tidyCache(): Boolean = try {
+        DataCache.INSTANCE.regionImageSets.cleanUp()
+        true
+    } catch (e: Throwable) {
+        if (!warnedLetGo) Log.warn("This JourneyMap can't be told to save the regions it let go of: {}", e.toString())
+        warnedLetGo = true
+        false
+    }
+
+    private var tidying = false
+    private val saver by lazy { Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JourneyMap saves")) }
+    @Volatile private var warnedLetGo = false
     private const val LOOK_EVERY_MS = 250L
 
     /** The regions JourneyMap holds in memory just now, and draws, of the dimension whose folder is [dimensionFolder], by region key. Client thread. */
@@ -160,15 +187,15 @@ internal object JourneyMapFiles {
     }
 
     /**
-     * Every region of [dimension]'s day map, whose folder is [folder]: those with a file, and new land JourneyMap holds
+     * Every region of [dimension]'s map of [layer], whose folder is [folder]: those with a file, and new land JourneyMap holds
      * but has not saved yet, which has no file for its first minute. Client thread.
      */
-    fun regions(dimension: String, folder: Path): List<Pair<Int, Int>> {
+    fun regions(dimension: String, folder: Path, layer: Int = MapLayers.SURFACE): List<Pair<Int, Int>> {
         // Else one it let go of but did not save yet would be in neither.
         saveLetGo()
         val held = heldRegions(folder.parent)
         return Backups.regionsAnd(folder, held.values.map { it.regionCoord.regionX to it.regionCoord.regionZ }) { (x, z) ->
-            heldDay(folder.parent, dimension, x, z)?.let(::pixelsOf)?.any { it ushr 24 != 0 } == true
+            heldLayer(folder.parent, dimension, layer, x, z)?.let(::pixelsOf)?.any { it ushr 24 != 0 } == true
         }
     }
 

@@ -7,7 +7,9 @@ import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.f
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.left
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.lookAfter
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.noteFor
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.onClient
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.over
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.restIsDone
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.settle
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.settling
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.tell
@@ -21,6 +23,9 @@ import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.PutBackWatch
+import com.skystormer.skysmapexposer.backups.RecordsThen
+import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.Ui
@@ -49,16 +54,18 @@ object JourneyMapBackups {
     }
 
     /**
-     * Copies JourneyMap's map of the dimension it shows (`/mapexposer backup`), as Xaero's is copied
+     * Copies JourneyMap's map of the dimension and layer it shows (`/mapexposer backup`), as Xaero's is copied
      * ([Backups.copyWholeMap]): the regions JourneyMap holds are read from its memory here, on the
      * game thread, and everything is written off it. Returns what to say now.
      */
     fun backUpWholeMap(): String {
-        val target = backupTarget() ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        val regions = JourneyMapFiles.regions(target.dimensionId, target.folder)
+        val dimension = JourneyMapAdapter.shownDimension() ?: return Ui.text("skysmapexposer.common.not_in_world")
+        val layer = JourneyMapAdapter.lastLayer(dimension)
+        val target = Backups.Target(dimension, layer, JourneyMapFiles.layerFolder(dimension, layer) ?: return Ui.text("skysmapexposer.edit.journeymap_has_no_map"))
+        val regions = JourneyMapFiles.regions(dimension, target.folder, layer)
         val files = regions.map { (rx, rz) -> JourneyMapFiles.regionFile(target.folder, rx, rz).fileName.toString() }
-        val held = heldPixels(target.folder.parent, target.dimensionId, files.zip(regions))
-        return Backups.copyWholeMap(Backups.Origin(target.dimensionId, MapLayers.SURFACE, target.folder, Backups.server()), files, held, JourneyMapFiles::write)
+        val held = heldPixels(target.folder.parent, target.dimensionId, files.zip(regions), layer)
+        return Backups.copyWholeMap(Backups.Origin(target.dimensionId, layer, target.folder, Backups.server()), files, held, JourneyMapFiles::write)
     }
 
     /**
@@ -154,14 +161,9 @@ object JourneyMapBackups {
                         settle(preview.target, preview.batch, before, entries, rounds = 1, here)
                         // Its chunk cache made to match too: the chunks the edit put in taken back, and those
                         // it took out put back, in the regions that were put back.
-                        if (place != null) restoreCache(place, preview, before, restored.regions)
-                        Log.guarded("Could not take guessed biomes back out") {
-                            biomes?.let {
-                                // Kept with the copy of before, for a redo.
-                                JourneyMapImportedBiomes.copyInto(before, it, restored.guessesGone)
-                                JourneyMapImportedBiomes.remove(it, restored.guessesGone)
-                                JourneyMapImportedBiomes.putBack(preview.batch, it, restored.guessesBack)
-                            }
+                        if (place != null && biomes != null) {
+                            matchRest(place, biomes, preview.target.folder, preview.batch, before, restored.regions, restored.guessesGone, restored.guessesBack)
+                            restIsDone(noted)
                         }
                         val wrong = settle(preview.target, preview.batch, before, entries, SETTLE_ROUNDS, here)
                         // Else it is looked after for longer, with its note ([lookAfter]).
@@ -182,18 +184,59 @@ object JourneyMapBackups {
         }
     }
 
-    private fun restoreCache(place: JourneyMapCacheFiles.Place, preview: Backups.Preview, before: Path, regions: List<Pair<Int, Int>>) {
-        val folder = preview.target.folder
-        val changed = JourneyMapCacheWrites.restored(place, preview.batch, before, folder, regions)
+    /**
+     * [matchRest] for an undo you left during ([noted]), now you are back; false if it can't be done now, so that it is
+     * tried the next time you join. Off the client thread.
+     */
+    internal fun matchRest(noted: PutBackWatch): Boolean {
+        val target = noted.target
+        val before = noted.before ?: return true
+        val until = System.currentTimeMillis() + WORLD_WAIT_MS
+        // The world may not be there yet as you join.
+        while (onClient { Minecraft.getInstance().level == null }) {
+            if (left || System.currentTimeMillis() > until) return false
+            Thread.sleep(250)
+        }
+        val (place, biomes, records) = onClient {
+            Triple(JourneyMapCacheFiles.placeOf(target.dimensionId, target.folder.parent), JourneyMapImportedBiomes.folder(target.dimensionId), ServerRecords.current)
+        }
+        if (left || place == null || biomes == null || records == null) return false
+        val regions = noted.regions()
+        val then = regions.mapNotNull { (x, z) -> RecordsThen.read(before, JourneyMapFiles.regionFile(target.folder, x, z).fileName.toString())?.let { (x to z) to it } }.toMap()
+        val guesses = DownloadedGround.guessesSince(records, target.dimensionId, then)
+        matchRest(place, biomes, target.folder, noted.batch, before, regions, guesses.gone, guesses.back)
+        return true
+    }
+
+    /**
+     * What goes with the pictures of [regions] made to match them, once those of [batch] are back in [folder]: JourneyMap's
+     * chunk cache, from which its other maps are drawn, the lamps, and the biomes. Can be done twice. Off the client thread.
+     */
+    private fun matchRest(
+        place: JourneyMapCacheFiles.Place, biomes: Path, folder: Path, batch: Path, before: Path, regions: List<Pair<Int, Int>>,
+        guessesGone: List<Pair<Int, Int>>, guessesBack: List<Pair<Int, Int>>,
+    ) {
+        restoreCache(place, folder, batch, before, regions)
+        Log.guarded("Could not take guessed biomes back out") {
+            // Kept with the copy of before, for a redo.
+            JourneyMapImportedBiomes.copyInto(before, biomes, guessesGone)
+            JourneyMapImportedBiomes.remove(biomes, guessesGone)
+            JourneyMapImportedBiomes.putBack(batch, biomes, guessesBack)
+        }
+    }
+
+    private fun restoreCache(place: JourneyMapCacheFiles.Place, folder: Path, batch: Path, before: Path, regions: List<Pair<Int, Int>>) {
+        val changed = JourneyMapCacheWrites.restored(place, batch, before, folder, regions)
         // After it, as it takes lamps out with the chunks: those of what was put back, for the night map.
-        place.server?.let { JourneyMapLights.restore(it, place.dimension, preview.batch, before, regions) { rx, rz -> JourneyMapCacheWrites.emptyOn(folder, rx, rz) } }
+        place.server?.let { JourneyMapLights.restore(it, place.dimension, batch, before, regions) { rx, rz -> JourneyMapCacheWrites.emptyOn(folder, rx, rz) } }
         if (changed == null) {
             Log.warn("Restore: JourneyMap's chunk cache was still being written, so it was left as it was")
-            Ui.notice(Ui.text("skysmapexposer.edit.other_maps_still_busy", preview.name))
+            Ui.notice(Ui.text("skysmapexposer.edit.other_maps_still_busy", batch.fileName.toString()))
         }
         val (taken, put) = changed ?: (0 to 0)
         if (taken > 0 || put > 0) Log.info("Restore: took {} chunks back out of JourneyMap's chunk cache and put {} back in", taken, put)
     }
 
     internal const val SETTLE_ROUNDS = 8
+    private const val WORLD_WAIT_MS = 30_000L
 }

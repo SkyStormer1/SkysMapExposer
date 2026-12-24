@@ -17,10 +17,16 @@ internal class JourneyMapLetGo<K> {
         held = now
     }
 
-    /** Its cache was tidied at [now]: what it let go of before is saved, or another thread is at it since before now. */
-    fun tidied(now: Long) {
+    /** Those it let go of since its cache was last tidied, or not long before. */
+    fun waiting(): Set<K> = gone.keys.toSet()
+
+    /**
+     * Its cache was tidied at [now]: what it let go of before is saved, or another thread is at it since before now. That
+     * is only known of [these], should the tidying have begun a while ago ([waiting]).
+     */
+    fun tidied(now: Long, these: Set<K> = waiting()) {
         gone.entries.removeIf { it.value != 0L && now - it.value !in 0..SAVED_WITHIN_MS }
-        gone.replaceAll { _, at -> if (at == 0L) now else at }
+        gone.replaceAll { region, at -> if (at == 0L && region in these) now else at }
     }
 
     /** Whether all that JourneyMap drew in [region] is in its file. Not while it holds it. */

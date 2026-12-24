@@ -924,6 +924,7 @@
   "skysmapexposer.edit.add_anyway": "[Add anyway]",
   "skysmapexposer.edit.adds": "Adds it to %s.",
   "skysmapexposer.edit.border_used": "Border used: %s. ",
+  "skysmapexposer.edit.clear_only_layer": "Only %s is cleared.",
   "skysmapexposer.bluemap.http_settings": "HTTP %s for %s",
   "skysmapexposer.bluemap.no_settings": "BlueMap has no %s",
   "skysmapexposer.bluemap.unreadable": "could not read BlueMap's %s",

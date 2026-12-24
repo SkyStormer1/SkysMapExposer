@@ -17,13 +17,10 @@ import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
-import com.skystormer.skysmapexposer.daemonThreads
+import com.skystormer.skysmapexposer.download.InOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Changing JourneyMap's own map ([JourneyMapFiles]) region by region, as `XaeroRegionJob` changes Xaero's, in the
@@ -75,8 +72,8 @@ internal object JourneyMapRegionJob {
         val was: IntArray? = null,
     )
 
-    internal class Job(kind: RegionJob.Kind, session: Session?, dimension: String, val folder: Path) :
-        RegionJob<Edit>(kind, dimension, QUEUE, MapLayers.SURFACE, ".png", session) {
+    internal class Job(kind: RegionJob.Kind, session: Session?, dimension: String, val folder: Path, layer: Int) :
+        RegionJob<Edit>(kind, dimension, QUEUE, layer, ".png", session) {
         /** Its batch of copies, named by its [label] as its [Undo] is. */
         lateinit var backups: Path
         /** Stopped by an error in [tick]: only what the writer still has is waited for ([drain]). */
@@ -101,11 +98,9 @@ internal object JourneyMapRegionJob {
          * decoding and encoding never holds up a frame. Only the writer touches the batch of copies
          * while the job runs.
          */
-        val writer: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JourneyMap writes"))
+        val writer = InOrder("SkysMapExposer JourneyMap writes")
         /** What the writer has finished, for the game thread to tell JourneyMap about. */
         val written = ConcurrentLinkedQueue<Written>()
-        /** Edits handed to the writer and not yet back in [written]. */
-        val writing = AtomicInteger()
     }
 
     private var job: Job? = null
@@ -141,6 +136,14 @@ internal object JourneyMapRegionJob {
             }
         }
     }
+
+    /** An [Edit.cache] that first keeps the region's biomes, which JourneyMap's pictures have no room for, then does [cache]. */
+    internal fun withBiomes(cache: ((IntArray) -> Unit)?, keep: (() -> Unit)?): ((IntArray) -> Unit)? =
+        if (keep == null) cache
+        else { pixels ->
+            Log.guarded("Could not keep the biomes of a region", keep)
+            cache?.invoke(pixels)
+        }
 
     /**
      * Puts [picture]'s pixels into [pixels], over your map or only where it has nothing, and over
@@ -196,26 +199,27 @@ internal object JourneyMapRegionJob {
 
     /**
      * A job of [kind]; [session] for a download. Or, with no job, why it can't start, to tell you:
-     * the map busy ([RegionJob.busy]), no map folder, not in a world, or no folder for its copies.
+     * the map busy ([RegionJob.busy]), no map folder, not in a world, or no folder for its copies. In its map of cave
+     * [layer], or the day map; only that one's chunks go in the chunk cache ([keepInCache]).
      */
-    internal fun begin(kind: RegionJob.Kind, session: Session?, dimension: String, keepInCache: Boolean = false): Pair<Job?, String?> {
+    internal fun begin(kind: RegionJob.Kind, session: Session?, dimension: String, keepInCache: Boolean = false, layer: Int = MapLayers.SURFACE): Pair<Job?, String?> {
         if (job != null || RegionJob.busy() != null) {
             return null to (RegionJob.busy() ?: Ui.text("skysmapexposer.download.something_already_being_written"))
         }
-        val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
+        val folder = JourneyMapFiles.layerFolder(dimension, layer) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
         Minecraft.getInstance().player ?: return null to Ui.text("skysmapexposer.common.not_in_world")
         // Each edit's copies go into a batch of their own, so it can be put back in one go.
         Backups.forget()
-        val started = Job(kind, session, dimension, folder)
+        val started = Job(kind, session, dimension, folder, layer)
         started.backups = try {
-            Backups.batchFolder(started.label, Backups.Origin(dimension, MapLayers.SURFACE, folder, Backups.server()))
+            Backups.batchFolder(started.label, Backups.Origin(dimension, layer, folder, Backups.server()))
         } catch (e: java.io.IOException) {
             // Nothing is changed without its copy, so nothing is changed at all: said in a few words,
             // the full error logged.
             Log.warn("{}: could not make the folder for its copies: {}", started.title, e.toString())
             return null to Ui.text("skysmapexposer.edit.couldnt_make_copies_folder", SkippedRegions.whyNotCopied(e))
         } ?: return null to Ui.text("skysmapexposer.common.no_copies_folder")
-        if (keepInCache && JourneyMapCacheWrites.working) {
+        if (keepInCache && layer == MapLayers.SURFACE && JourneyMapCacheWrites.working) {
             started.cache = JourneyMapCacheFiles.placeOf(dimension)?.let { JourneyMapCacheWrites.Batch(it, started.backups) }
         }
         job = started.also { RegionJob.last = it }
@@ -238,7 +242,7 @@ internal object JourneyMapRegionJob {
         // Writes already handed over finish; what they changed shows when you come back. They hand
         // the chunk cache their columns: only after them is it closed, what it has written, and its thread ended.
         if (!running.closing) {
-            running.writer.execute {
+            running.writer.close {
                 // What the game thread did not get to: the lamps and records of what is in the files now. A
                 // region JourneyMap held is not: it was never handed what changed.
                 while (true) {
@@ -249,7 +253,6 @@ internal object JourneyMapRegionJob {
                 running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
                 Log.guarded("Could not note the download you left for undo", noted)
             }
-            running.writer.shutdown()
         } else Log.guarded("Could not note the download you left for undo", noted)
         RegionJob.last = null
         if (running.waiting.isNotEmpty()) Log.info("{} region(s) of JourneyMap's map were still open in JourneyMap and were not changed", running.waiting.size)
@@ -283,7 +286,7 @@ internal object JourneyMapRegionJob {
         running.waiting.clear()
         running.next = null
         // Looked at first: a result is added before the count drops, so none is left behind.
-        val idle = running.writing.get() == 0
+        val idle = running.writer.pending == 0
         while (true) {
             val done = running.written.poll() ?: break
             done.failed?.let { running.skipped.add(done.edit.regionX, done.edit.regionZ, it) }
@@ -306,7 +309,7 @@ internal object JourneyMapRegionJob {
             running.waiting.values.removeIf { (edit) -> !edit.begun }
             running.next = null
         } else {
-            if (running.writing.get() < MAX_WRITING) (running.next ?: running.ready.poll())?.let { edit ->
+            if (running.writer.pending < MAX_WRITING) (running.next ?: running.ready.poll())?.let { edit ->
                 // New land it only just let go of is not in the file yet, nor in the copy that would be made of it.
                 running.next = edit.takeIf { !JourneyMapFiles.isInFile(running.folder.parent, it.regionX, it.regionZ) && !JourneyMapFiles.held(running.folder.parent, it.regionX, it.regionZ) }
                 if (running.next == null) change(running, edit)
@@ -328,7 +331,7 @@ internal object JourneyMapRegionJob {
                 }
             }
         }
-        val handedAll = running.found && running.ready.isEmpty() && running.next == null && running.writing.get() == 0 && running.written.isEmpty()
+        val handedAll = running.found && running.ready.isEmpty() && running.next == null && running.writer.pending == 0 && running.written.isEmpty()
         if (handedAll && running.waiting.isEmpty()) return finish(running)
         // Only regions JourneyMap holds are left: the edit isn't over until it lets go.
         running.waitingFor = if (handedAll) Ui.plural("skysmapexposer.edit.waiting_for_journeymap_let", running.waiting.size, running.title) else null
@@ -354,36 +357,29 @@ internal object JourneyMapRegionJob {
      * anything; [afterWrite] then tells JourneyMap on the game thread.
      */
     private fun write(job: Job, edit: Edit) {
-        job.writing.incrementAndGet()
-        job.writer.execute {
+        // Added before it stops counting, so the job never looks finished with a result unread.
+        job.writer.make(failed = { notChanged(edit, it) }, done = { job.written.add(it) }) {
             val file = JourneyMapFiles.regionFile(job.folder, edit.regionX, edit.regionZ)
-            val result = try {
-                val pixels = JourneyMapFiles.read(file)
-                if (pixels == null) {
-                    Written(edit, null, failed = UNREADABLE)
+            val pixels = JourneyMapFiles.read(file)
+            if (pixels == null) {
+                Written(edit, null, failed = UNREADABLE)
+            } else {
+                val was = pixels.copyOf()
+                val visited = visitedIn(job, edit)
+                val changed = edit.apply(pixels, file)
+                val notCopied = if (changed.any) backedUp(job) { seeTo(job, file, was, visited) { Backups.copyAside(file.parent, job.backups, file.fileName.toString()) } } else null
+                if (notCopied != null) {
+                    Written(edit, null, failed = notCopied)
                 } else {
-                    val was = pixels.copyOf()
-                    val visited = visitedIn(job, edit)
-                    val changed = edit.apply(pixels, file)
-                    val notCopied = if (changed.any) backedUp(job) { seeTo(job, file, was, visited) { Backups.copyAside(file.parent, job.backups, file.fileName.toString()) } } else null
-                    if (notCopied != null) {
-                        Written(edit, null, failed = notCopied)
-                    } else {
-                        // The cache only beside a region copied first: its list of chunks goes in the
-                        // same batch, and a batch with no region copy is deleted at the end, list and all.
-                        if (changed.any) {
-                            JourneyMapFiles.write(file, pixels)
-                            keepInCache(edit, pixels)
-                        }
-                        Written(edit, pixels.takeIf { changed.any }, changed, was = was)
+                    // The cache only beside a region copied first: its list of chunks goes in the
+                    // same batch, and a batch with no region copy is deleted at the end, list and all.
+                    if (changed.any) {
+                        JourneyMapFiles.write(file, pixels)
+                        keepInCache(edit, pixels)
                     }
+                    Written(edit, pixels.takeIf { changed.any }, changed, was = was)
                 }
-            } catch (e: Exception) {
-                notChanged(edit, e)
             }
-            // Added before the count drops, so the job never looks finished with a result unread.
-            job.written.add(result)
-            job.writing.decrementAndGet()
         }
     }
 
@@ -421,7 +417,7 @@ internal object JourneyMapRegionJob {
     }
 
     /** On the writer thread: [edit] failed with [e], so its region is left as it was and named at the end. */
-    private fun notChanged(edit: Edit, e: Exception): Written {
+    private fun notChanged(edit: Edit, e: Throwable): Written {
         Log.warn("Could not change JourneyMap's region {}, {}: {}", edit.regionX, edit.regionZ, e.toString())
         return Written(edit, null, failed = SkippedRegions.notChanged(e))
     }
@@ -438,13 +434,13 @@ internal object JourneyMapRegionJob {
         // there since ([JourneyMapFiles.handOver]). If it will not take it,
         // the region is named as written but kept open, as it may yet be saved over; its copy stays
         // for an undo. The rest is told of the file either way, so it matches what is on the drive.
-        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, MapLayers.SURFACE, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, job.layer, edit.regionX, edit.regionZ)
         if (holder != null && !JourneyMapFiles.handOver(holder, done.was ?: pixels, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
         else {
             job.counted(done.changed)
             edit.wrote?.invoke()
         }
-        JourneyMapFiles.written(job.dimensionId, job.folder, edit.regionX, edit.regionZ, exists = true)
+        JourneyMapFiles.written(job.dimensionId, job.folder, edit.regionX, edit.regionZ, exists = true, job.layer)
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)
     }
 
@@ -454,31 +450,24 @@ internal object JourneyMapRegionJob {
      * writer thread, and [afterHeld] hands JourneyMap the result.
      */
     private fun writeHeld(job: Job, edit: Edit): Boolean {
-        // Held, but not its day picture: nothing of JourneyMap's would be written over the file.
-        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, MapLayers.SURFACE, edit.regionX, edit.regionZ)
+        // Held, but not its picture of this layer: nothing of JourneyMap's would be written over the file.
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, job.layer, edit.regionX, edit.regionZ)
             ?: return true.also { write(job, edit) }
         if (!JourneyMapFiles.canReplace(holder)) return false
         val before = JourneyMapFiles.pixelsOf(holder) ?: return false
-        job.writing.incrementAndGet()
-        job.writer.execute {
+        job.writer.make(failed = { notChanged(edit, it) }, done = { job.written.add(it) }) {
             val file = JourneyMapFiles.regionFile(job.folder, edit.regionX, edit.regionZ)
-            val result = try {
-                val pixels = before.copyOf()
-                val visited = visitedIn(job, edit)
-                val changed = edit.apply(pixels, file)
-                val notCopied = if (changed.any) backedUp(job) { seeTo(job, file, before, visited) { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } } else null
-                if (notCopied != null) {
-                    Written(edit, null, failed = notCopied)
-                } else {
-                    // As in [write]: the cache only once the region is copied, never for one skipped.
-                    if (changed.any) keepInCache(edit, pixels)
-                    Written(edit, pixels.takeIf { changed.any }, changed, before = before, native = if (changed.any) JourneyMapFiles.toNative(pixels) else null)
-                }
-            } catch (e: Exception) {
-                notChanged(edit, e)
+            val pixels = before.copyOf()
+            val visited = visitedIn(job, edit)
+            val changed = edit.apply(pixels, file)
+            val notCopied = if (changed.any) backedUp(job) { seeTo(job, file, before, visited) { JourneyMapFiles.backUpHeld(before, job.backups.resolve(file.fileName)) } } else null
+            if (notCopied != null) {
+                Written(edit, null, failed = notCopied)
+            } else {
+                // As in [write]: the cache only once the region is copied, never for one skipped.
+                if (changed.any) keepInCache(edit, pixels)
+                Written(edit, pixels.takeIf { changed.any }, changed, before = before, native = if (changed.any) JourneyMapFiles.toNative(pixels) else null)
             }
-            job.written.add(result)
-            job.writing.decrementAndGet()
         }
         return true
     }
@@ -489,7 +478,7 @@ internal object JourneyMapRegionJob {
      * go of the region meanwhile, its file is changed instead, once that has what it drew ([JourneyMapFiles.isInFile]).
      */
     private fun afterHeld(job: Job, edit: Edit, before: IntArray, pixels: IntArray, native: IntArray?, changed: ChunkCount) {
-        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, MapLayers.SURFACE, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, job.layer, edit.regionX, edit.regionZ)
         // Its columns are in the chunk cache already.
         if (holder == null || JourneyMapFiles.pixelsOf(holder) == null) {
             // Not before JourneyMap has saved what it drew there last.
@@ -523,7 +512,7 @@ internal object JourneyMapRegionJob {
      * would go in after the undo.
      */
     private fun finish(job: Job) {
-        job.writer.shutdown()
+        job.writer.close {}
         // A copy with no regions in it would only be in the way of the next restore: gone once the cache is done with it.
         val dropIfEmpty = { if (!Backups.hasCopies(job.backups)) runCatching { job.backups.toFile().deleteRecursively() } }
         val cache = job.cache

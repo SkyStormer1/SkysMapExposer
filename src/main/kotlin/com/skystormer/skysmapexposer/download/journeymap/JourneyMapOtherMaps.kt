@@ -9,7 +9,6 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.levelKey
@@ -71,9 +70,7 @@ import journeymap.client.model.region.RegionImageSet
  */
 internal object JourneyMapOtherMaps {
 
-    /** False once JourneyMap's classes turned out not to be as expected. */
-    @Volatile
-    private var working = true
+    private val trouble = JourneyMapTrouble("JourneyMap's night, topo and biome maps will not be drawn of downloaded and shared areas", "JourneyMap's other maps not drawn yet")
 
     /** Region ([regionX], [regionZ]) of [dimension] to draw into the maps [wanted] (bits of [NIGHT], [TOPO], [BIOME]). */
     private class Job(
@@ -110,7 +107,7 @@ internal object JourneyMapOtherMaps {
 
     /** Client thread, each tick: the next regions on screen to draw into the map shown, while a worker is free. */
     fun tick(api: IClientAPI) {
-        if (!working || inFlight.size >= WORKERS) return
+        if (!trouble.working || inFlight.size >= WORKERS) return
         val level = Minecraft.getInstance().level ?: return
         val server = Session.folderHere() ?: return
         for (ui in UIS) {
@@ -147,7 +144,9 @@ internal object JourneyMapOtherMaps {
                     try {
                         finished = run(job)
                     } catch (e: Throwable) {
-                        stop(Ui.text("skysmapexposer.jm.drawing_region", job.regionX, job.regionZ), e)
+                        // Tried again a few times, as one whose chunks were not loaded in time.
+                        finished = false
+                        trouble.met(Ui.text("skysmapexposer.jm.drawing_region", job.regionX, job.regionZ), e)
                     } finally {
                         // Of a world left since, nothing is noted: the next one's regions are its own.
                         if (Minecraft.getInstance().level === level) {
@@ -212,12 +211,6 @@ internal object JourneyMapOtherMaps {
     fun forget() {
         progress.forget()
         regionList = null
-    }
-
-    private fun stop(why: String, e: Throwable) {
-        if (!working) return
-        working = false
-        Log.warn("JourneyMap's night, topo and biome maps will not be drawn of downloaded and shared areas ({}): {}", why, e.toString())
     }
 
     /**

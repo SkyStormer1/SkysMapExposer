@@ -20,10 +20,10 @@ import com.skystormer.skysmapexposer.serverdata.ServerGround
  */
 object DownloadedGuesses {
 
-    /** Notes that a download or a shared map file just wrote biomes into [chunks] (x, z) of [dimension] on [session]'s server. Any thread. */
-    fun note(session: Session, dimension: String, chunks: Collection<Pair<Int, Int>>) {
+    /** Notes that a download or a shared map file just wrote biomes into [chunks] (x, z) of [dimension] in the [records] of a server, with a BlueMap or not. Any thread. */
+    fun note(records: ServerRecords, dimension: String, chunks: Collection<Pair<Int, Int>>) {
         val now = Clock.nowMinutes()
-        for ((chunkX, chunkZ) in chunks) session.guessedBiomes.record(dimension, chunkX, chunkZ, now)
+        for ((chunkX, chunkZ) in chunks) records.guessedBiomes.record(dimension, chunkX, chunkZ, now)
     }
 
     /**

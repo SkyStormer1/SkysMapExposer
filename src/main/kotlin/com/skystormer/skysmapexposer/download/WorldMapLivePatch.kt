@@ -274,7 +274,7 @@ class WorldMapLivePatch(
     override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) {
         val session = session ?: return
         DownloadedGround.note(session, dimension, chunks, map)
-        DownloadedGuesses.note(session, dimension, newBiomes)
+        DownloadedGuesses.note(session.records, dimension, newBiomes)
     }
 
     override fun putBack(failed: Boolean) {

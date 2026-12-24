@@ -21,19 +21,23 @@ internal object JourneyMapClear {
 
     // ---- clear ----
 
-    /** [asked]'s map, else the one JourneyMap shows, the surface; or why it can't be cleared. */
-    fun target(asked: String?): Pair<ClearRules.Target?, String?> {
+    /**
+     * [asked]'s map, else the one JourneyMap shows, and of that the [layer] asked for, else the one on screen, as Xaero's
+     * is; or why it can't be cleared.
+     */
+    fun target(asked: String?, layer: Int?): Pair<ClearRules.Target?, String?> {
         val dimension = asked ?: JourneyMapAdapter.shownDimension() ?: return null to Ui.text("skysmapexposer.common.not_in_world")
-        val folder = JourneyMapFiles.dayFolder(dimension) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
-        return ClearRules.Target(dimension, MapLayers.SURFACE, { JourneyMapFiles.regions(dimension, folder) }) { JourneyMapFiles.age(dimension, folder) } to null
+        val shown = layer?.takeIf(MapLayers::validLayer) ?: JourneyMapAdapter.lastLayer(dimension)
+        val folder = JourneyMapFiles.layerFolder(dimension, shown) ?: return null to Ui.text("skysmapexposer.edit.journeymap_has_no_map")
+        return ClearRules.Target(dimension, shown, { JourneyMapFiles.regions(dimension, folder, shown) }, folder) { JourneyMapFiles.age(dimension, folder) } to null
     }
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
     fun start(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? {
-        if (target.folder != null && JourneyMapFiles.dayFolder(target.dimensionId)?.toAbsolutePath()?.normalize() != target.folder.toAbsolutePath().normalize()) {
+        if (target.folder != null && !JourneyMapFiles.isShown(target.dimensionId, target.layer, target.folder)) {
             return Ui.text("skysmapexposer.backup.other_world")
         }
-        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId, keepInCache = true)
+        val (job, cannot) = begin(RegionJob.Kind.clearing(rule), null, target.dimensionId, keepInCache = true, target.layer)
         job ?: return cannot
         job.findOff("SkysMapExposer JourneyMap clear") { findClear(job, rule, regions) }
         return null

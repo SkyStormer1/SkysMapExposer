@@ -12,6 +12,7 @@ import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.download.MapBorder
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.brigadier.arguments.IntegerArgumentType
@@ -83,8 +84,8 @@ object ClearRules {
     private class Plan(val target: Target, val rule: Rule, val regions: List<Pair<Int, Int>>)
 
     /** What clearing [kind] takes off [dimension]'s map (null: the one shown), and the regions that may hold any; or why not. */
-    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter, dimension: String?): Pair<Plan?, String?> {
-        val (target, notShown) = map.clearTarget(dimension)
+    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter, dimension: String?, layer: Int? = null): Pair<Plan?, String?> {
+        val (target, notShown) = map.clearTarget(dimension, layer)
         target ?: return null to notShown
         val name = Ui.dimensionName(target.dimensionId) ?: target.dimensionId
         val (rule, why) = of(kind, box, target.dimensionId, name, target.age)
@@ -116,6 +117,7 @@ object ClearRules {
         BackUpChoice.measure(target.dimensionId, target.layer, plan.regions, target.folder) { sizes ->
             say(
                 Component.literal(Ui.plural("skysmapexposer.edit.clear_up_regions_are", plan.regions.size, rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: ""))
+                    .append(if (target.layer == MapLayers.SURFACE && !SeaFloor.hasCeiling(target.dimensionId)) "" else "\n" + Ui.text("skysmapexposer.edit.clear_only_layer", SharedTerrain.layerName(target.layer)))
                     .append(if (friends == 0) "" else "\n" + Ui.plural("skysmapexposer.backup.friends_ask", friends))
                     .append("\n").append(BackUpChoice.line(what, sizes) { "$clear with ${it.word} \"${target.dimensionId}\"" })
                     .append("\n").append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
@@ -131,7 +133,7 @@ object ClearRules {
      */
     fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?, what: Config.BackUp = Config.backUpBefore): String {
         val map = MapMods.adapter ?: return Ui.text("skysmapexposer.common.no_map_mod")
-        val (plan, why) = plan(kind, box, map, previewed?.first)
+        val (plan, why) = plan(kind, box, map, previewed?.first, previewed?.second)
         plan ?: return why!!
         val target = plan.target
         if (previewed != null) {

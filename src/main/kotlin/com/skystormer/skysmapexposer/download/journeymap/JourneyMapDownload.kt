@@ -29,6 +29,7 @@ import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.Edi
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.Job
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.begin
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.queue
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.withBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.oldChunks
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.cacheWhereTaken
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.merge
@@ -124,11 +125,10 @@ internal object JourneyMapDownload {
                 painted?.get(i)?.takeIf { isPainted(it) && region.colour[i] != 0 }
                     ?: detail?.picture(i, region) ?: region.shaded(i % JourneyMapFiles.REGION, i / JourneyMapFiles.REGION)
             }
+            // With the region, not before it: one that is cancelled or skipped would leave its guesses behind, shown as real.
             val guess = region.guess
-            if (guess != null && biomes != null) {
-                runCatching { JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz -> picture[pz * JourneyMapFiles.REGION + px] ushr 24 != 0 } }
-                    .onFailure { Log.warn("Could not keep the biomes of region {}, {}: {}", rx, rz, it.toString()) }
-            }
+            val keepBiomes = if (guess == null || biomes == null) null
+            else { -> JourneyMapImportedBiomes.addGuess(biomes, rx, rz, guess) { px, pz -> picture[pz * JourneyMapFiles.REGION + px] ushr 24 != 0 } }
             val old = olds.remove(rx to rz)
             val taken = if (detail != null) java.util.BitSet(picture.size) else null
             // The chunks with nothing but BlueMap's land once this is written ([DownloadedGround]). Also those at the edge of the
@@ -145,12 +145,12 @@ internal object JourneyMapDownload {
             else ByteArray(picture.size) { i -> if (detail.hasColumn(i)) detail.columns.light[i] else region.light[i] }
             val noteWhole: () -> Unit = {
                 session?.let {
-                    DownloadedGuesses.note(it, job.dimensionId, guessed)
+                    DownloadedGuesses.note(it.records, job.dimensionId, guessed)
                     DownloadedGround.note(it, job.dimensionId, whole, job.folder)
                 }
                 JourneyMapLights.note(lights, rx, rz, lit, light, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(job.dimensionId, x, z) }
             }
-            queue(job, Edit(rx, rz, columns?.let { cacheWhereTaken(job, it, picture, taken) }, wrote = noteWhole) { pixels, _ ->
+            queue(job, Edit(rx, rz, withBiomes(columns?.let { cacheWhereTaken(job, it, picture, taken) }, keepBiomes), wrote = noteWhole) { pixels, _ ->
                 whole.clear()
                 guessed.clear()
                 lit.clear()

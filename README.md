@@ -76,8 +76,8 @@ A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server'
   with an **[Undo]** button in chat, and `/mapexposer undo` and `/mapexposer redo` step back and
   forward through them one at a time, as in any editor. See [Backups](#downloading-into-your-own-map).
 
-Your own map is only changed when you download into it, turn on **Worldmap live sync**, or play on a server that
-sends its own land (**Land from the server**, on by default). If none of that happened, remove the mod and Xaero's map is exactly as it
+Your own map is only changed when you download into it, clear part of it, add a friend's map file, turn on
+**Worldmap live sync**, or play on a server that sends its own land (**Land from the server**, on by default). If none of that happened, remove the mod and Xaero's map is exactly as it
 was, and wherever you go, Xaero maps the area again and your own map takes over from BlueMap.
 
 <p align="center"><img src="docs/backfill.png" width="560" alt="One island on Xaero's World Map, labelled: the top part, where Xaero's map is blank or old, is BlueMap's backfill, and the bottom part, inside a red line, is Xaero's own render"></p>
@@ -628,7 +628,8 @@ can be switched between dimensions.
 Everything stays on your computer. The mod only downloads from the BlueMap address you enter, and
 sends nothing to the Minecraft server or anywhere else, with two exceptions. On a server that runs
 Voxy Server Side (LOD Server Support), the mod greets the server, also with **Land from the server**
-off, and with it on it asks for the land you do not have yet. The other is sharing: when you
+off, tells it whether it may show others where you are (**Let others see me through this**), and with
+**Land from the server** on asks for the land you do not have yet. The other is sharing: when you
 share waypoints with a player or ping a spot, it goes to that player as private messages through
 the server. Waypoints shared with you are only taken from a private message sent by the player they
 name; on servers whose chat plugin delivers `/msg` as a server message, the game cannot check who
@@ -650,7 +651,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
 - **The bar** ([as on Xaero's map](#the-bar-on-the-world-map)) sits on JourneyMap's full-screen
   map, with the same switches, Refresh, settings and biome finder.
 - **Markers, players and pings** on the full-screen map and the minimap, with the same right-click
-  menus (lock on, trust, save as waypoint, temporary waypoint, copy).
+  menus (lock on, trust, save as waypoint, temporary waypoint, copy). JourneyMap draws nothing outside
+  its minimap, so a locked player or a ping that is off it is not kept at its edge.
 - **Right-click on the map:** Copy coordinates, Ping here, Share waypoints…, a temporary waypoint
   in the other dimension, Players… and Download BlueMap…. The other dimension's coordinates of the
   block under the mouse show at the top, and a dimension button sits at the end of the top row; its
@@ -665,8 +667,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
   last two to go over your own map too), and `/mapexposer undo` puts
   them back. Regions JourneyMap has open wait until it lets go of them. With the map closed, how far
   it has got shows on the action bar.
-- **Seasons and clearing:** `/mapexposer clear oldseason` and `/mapexposer clear border`, with the
-  same backups and undo.
+- **Seasons and clearing:** `/mapexposer clear oldseason` and `/mapexposer clear border`, on the layer
+  the map shows, with the same backups and undo.
 - **Biome highlight:** pick biomes in the bar, right-click the map to highlight the biome under the
   click, or `/mapexposer biome <name>` / `/mapexposer biome clear`; on the full-screen map and, by
   the bar's Minimap switch, the minimap. Biomes are read from JourneyMap's own chunk cache, so they

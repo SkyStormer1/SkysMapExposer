@@ -9,7 +9,14 @@ One section per version, newest first, written from the commits when the version
 - Far less often a crash in Voxy ("biome is null") during a far terrain fill, live sync or land from the server: Voxy can crash when several new biomes reach it at once, so it is told of them one at a time first.
 - A terrain fill no longer builds chunks with a hole where a 3D tile could not be had: they stay empty, so running the fill again fills them.
 - A terrain fill waits while you change server or world, instead of counting the land it could not look at as done.
-- A disk error no longer switches JourneyMap's chunk cache off until you restart.
+- A disk error no longer switches JourneyMap's chunk cache, or its night, topo and biome maps of downloaded land, off until you restart.
+- On JourneyMap, an error while a download or live sync writes (such as running out of memory) no longer leaves it stuck as busy until you leave the server: that area is skipped, or tried again.
+- `/mapexposer clear`, **Clear** on the right-click menu and `/mapexposer backup` on JourneyMap work on the layer its map shows, as on Xaero's: in the Nether's caves that is the caves, not the roof. The question says so. Undo works there too.
+- **Minimap icons** and **Minimap marker reach** work on JourneyMap's minimap: only markers near you, smaller with distance.
+- If you leave, or the game closes, during an undo on JourneyMap's map, its night, topo and biome maps, lamps and biomes are put right too the next time you join.
+- Biomes from a download or a friend's map stay off JourneyMap's map where the land itself was cancelled or skipped, and go with an undo on a server without a BlueMap too.
+- Many areas saved at once by JourneyMap no longer make the game stutter while this mod waits for them.
+- Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
 - Putting a new address first for a server no longer makes its undo history and tiles look gone.
 - On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.
 - **Backups take far less room.** Only regions with land you were in, or that a friend explored, are copied before something changes them. A region with only land from BlueMap, the server or Bobby is not: undoing clears what was added there, so you can download it again, and says how many regions are put back and how many cleared. Land you visited since is never cleared. Land from a map file that your friend had not explored, or from an older file, is not copied: you are told before something goes over it, and by the undo, that you have to add the file again.

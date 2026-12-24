@@ -3,10 +3,8 @@ package com.skystormer.skysmapexposer.backups
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.ServerRecords
-import java.io.DataInputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.GZIPInputStream
 
 /**
  * What this mod's records said about the land of one region when it was copied, kept beside the copy. Putting the copy back
@@ -96,7 +94,7 @@ class RecordsThen private constructor(
             val file = batch.resolve(region + SUFFIX)
             if (Files.notExists(file)) return null
             return try {
-                DataInputStream(GZIPInputStream(Files.newInputStream(file)).buffered()).use { input ->
+                SafeFiles.gzipIn(file).use { input ->
                     check(input.readInt() == FORMAT) { "another format" }
                     val takenAt = input.readLong()
                     check(input.readInt() == Kind.entries.size) { "other records" }

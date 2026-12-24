@@ -112,7 +112,7 @@ object XaeroRegionJob {
         kind: RegionJob.Kind = RegionJob.Kind.download(),
         capacity: Int = 2,
         /** Xaero's cave layer written into: the surface, except for a shared map read from a cave layer. */
-        val layer: Int = MapLayers.SURFACE,
+        layer: Int = MapLayers.SURFACE,
         val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
     ) : RegionJob<Pending>(kind, dimensionId, capacity, layer, ".zip", session) {
         // Regions Xaero was slow to load, tried once more at the end.
@@ -185,13 +185,13 @@ object XaeroRegionJob {
         val session = Session.current
         when (pixels) {
             is XaeroWriter.BlueMapPixels -> if (session != null) {
-                DownloadedGuesses.note(session, job.dimensionId, pixels.guessedChunks)
+                DownloadedGuesses.note(session.records, job.dimensionId, pixels.guessedChunks)
                 DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks, job.folder)
             }
             is XaeroTerrainFormat.SharedRegion -> {
-                // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
-                if (job.layer == MapLayers.SURFACE && session != null) DownloadedGuesses.note(session, job.dimensionId, pixels.writtenChunks)
                 ServerRecords.current?.let {
+                    // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
+                    if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
                     if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
                     else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks, job.folder)
                 }
