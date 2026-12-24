@@ -29,13 +29,13 @@ class SettingsScreenNamesTest {
     /** What each kind of entry edits: a switch a Boolean, a slider or a choice a whole number, a size a Float. */
     private val types = mapOf(
         "toggle" to Boolean::class.javaObjectType, "slider" to Int::class.javaObjectType,
-        "choice" to Int::class.javaObjectType, "percent" to Float::class.javaObjectType,
+        "choice" to Int::class.javaObjectType, "steps" to Int::class.javaObjectType, "percent" to Float::class.javaObjectType,
     )
 
     @Test
     fun `every setting the screen names is one, of the type its entry edits`() {
         val edits = Config.edits()
-        val entries = Regex("""\b(toggle|slider|percent|choice|selector)\(\s*"[^"]*",\s*"[^"]*",\s*"(\w+)"""")
+        val entries = Regex("""\b(toggle|slider|percent|choice|steps|selector)\(\s*"[^"]*",\s*"[^"]*",\s*"(\w+)"""")
             .findAll(code).map { it.groupValues[1] to it.groupValues[2] }.toList()
         val direct = Regex("""edits(?:\.(?:get|default)<\w+>\(|\[)\s*"(\w+)"""").findAll(code).map { "edits" to it.groupValues[1] }.toList()
         assertTrue(entries.size >= 30, "found the screen's entries (${entries.size})")
@@ -59,8 +59,8 @@ class SettingsScreenNamesTest {
             "pings", "pingSound", "pingVolume", "pingFlashes", "pingDoublePressNear",
         ),
         "downloadsTab" to listOf("downloadQuality", "detailedLook", "guessBiomes"),
-        "farTerrainTab" to listOf("serverData", "farLiveSync", "worldMapLiveSync", "liveSyncPreferBlueMap", "voxySyncRadius", "terrainFillSource"),
-        "storageTab" to listOf("tileCacheMb", "backUpBefore", "textureBudgetMb", "prepareMap", "prepareTilesPerSecond", "tileCheckMinutes", "fullDownloadHours"),
+        "farTerrainTab" to listOf("serverData", "serverDataDistance", "farLiveSync", "worldMapLiveSync", "liveSyncPreferBlueMap", "voxySyncRadius", "terrainFillSource"),
+        "storageTab" to listOf("tileCacheMb", "backUpBefore", "backupLimitMb", "textureBudgetMb", "prepareMap", "prepareTilesPerSecond", "tileCheckMinutes", "fullDownloadHours"),
         "chatTab" to listOf("chatPositions", "caveNotice", "progressLines", "progressBossBar", "updateCheck", "setupPrompt"),
     )
 
@@ -68,7 +68,7 @@ class SettingsScreenNamesTest {
     fun `every setting is on the screen once, on its own tab, and the tabs are in order`() {
         val built = code.substringAfter("fun build(): Screen {").substringBefore("config.setSavingRunnable")
         assertEquals(tabs.keys.toList(), Regex("""(\w+Tab)\(\)""").findAll(built).map { it.groupValues[1] }.toList())
-        val entry = Regex("""\b(?:toggle|slider|percent|choice|selector)\(\s*"[^"]*",\s*"[^"]*",\s*"(\w+)"|startDoubleField\([^\n]*edits\.get<Double>\("(\w+)"\)""")
+        val entry = Regex("""\b(?:toggle|slider|percent|choice|steps|selector)\(\s*"[^"]*",\s*"[^"]*",\s*"(\w+)"|startDoubleField\([^\n]*edits\.get<Double>\("(\w+)"\)""")
         fun settings(text: String) = entry.findAll(text).map { it.groupValues[1] + it.groupValues[2] }.toList()
         for ((tab, expected) in tabs) assertEquals(expected, settings(code.substringAfter("private fun $tab()").substringBefore("\n        }\n")), tab)
         assertEquals(tabs.values.flatten().sorted(), settings(code).sorted(), "no setting twice, or outside its tab")

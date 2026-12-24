@@ -8,6 +8,8 @@ import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.orConfirmed
+import com.skystormer.skysmapexposer.string
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -60,10 +62,8 @@ object BackupCommands {
                         .then(ClientCommands.literal("yes").executes { Ui.reply(it, BackupLimit.agree()) })
                         .then(ClientCommands.literal("none").executes { Ui.reply(it, BackupLimit.keepAll()) })),
             )
-            .then(ClientCommands.literal("undo").executes { undo(it, redo = false, confirmed = false) }
-                .then(ClientCommands.literal("confirm").executes { undo(it, redo = false, confirmed = true) }))
-            .then(ClientCommands.literal("redo").executes { undo(it, redo = true, confirmed = false) }
-                .then(ClientCommands.literal("confirm").executes { undo(it, redo = true, confirmed = true) }))
+            .then(ClientCommands.literal("undo").orConfirmed { it, confirmed -> undo(it, redo = false, confirmed) })
+            .then(ClientCommands.literal("redo").orConfirmed { it, confirmed -> undo(it, redo = true, confirmed) })
             .then(
                 ClientCommands.literal("restore")
                     .executes { restore(it, newest(), plain = true, confirmed = false) }
@@ -73,10 +73,7 @@ object BackupCommands {
                                 names().filter { it.startsWith(builder.remaining) }.forEach(builder::suggest)
                                 builder.buildFuture()
                             }
-                            .executes { restore(it, StringArgumentType.getString(it, "name"), plain = false, confirmed = false) }
-                            .then(ClientCommands.literal("confirm").executes {
-                                restore(it, StringArgumentType.getString(it, "name"), plain = false, confirmed = true)
-                            })
+                            .orConfirmed { it, confirmed -> restore(it, it.string("name"), plain = false, confirmed) }
                     )
             )
     }

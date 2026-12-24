@@ -224,4 +224,22 @@ class ConfigFileTest {
         assertEquals(20, Config.pingFlashes)
         assertEquals(100, Config.pingVolume)
     }
+
+    @Test
+    fun `zero or less is off, and a choice nobody knows leaves the setting as it was`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        Files.writeString(file, """{ "voxySyncRadius": -5, "fullDownloadHours": 0, "servers": [] }""")
+        Config.load(file)
+        assertEquals(0, Config.voxySyncRadius)
+        assertEquals(0, Config.fullDownloadHours)
+        Files.writeString(file, """{ "voxySyncRadius": 1, "servers": [] }""")
+        Config.load(file)
+        assertEquals(Config.MIN_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
+        assertEquals(null, Config.takeLoadProblem())
+        Config.backUpBefore = Config.BackUp.ALL
+        Files.writeString(file, """{ "backUpBefore": "SOME", "servers": [] }""")
+        Config.load(file)
+        assertEquals(Config.BackUp.ALL, Config.backUpBefore)
+        assertEquals(true, Config.takeLoadProblem() != null)
+    }
 }

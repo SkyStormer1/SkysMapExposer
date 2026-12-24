@@ -9,7 +9,6 @@ import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.MarkerFilter.Dye
 import com.skystormer.skysmapexposer.pins.MarkerFilter.Kind
 import net.fabricmc.loader.api.FabricLoader
-import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
 
@@ -60,19 +59,20 @@ class FindPanel(screen: Screen) : SearchPanel(
 
     // ---- the rows of buttons ----
 
-    private class Chip(val label: String, val tip: String, val on: Boolean, val press: () -> Unit)
+    /** White even when not picked, which most are: grey is hard to read over snow. */
+    private fun chip(label: String, tip: String, on: Boolean, press: () -> Unit) = Chip(label, tip, on, lit = true, press = press)
 
     private fun kinds(): List<Chip> = Kind.entries.map { kind ->
-        Chip(kind.label, kind.tip, kind in rules.kinds) { change(rules.copy(kinds = MarkerFilter.toggled(rules.kinds, kind))) }
+        chip(kind.label, kind.tip, kind in rules.kinds) { change(rules.copy(kinds = MarkerFilter.toggled(rules.kinds, kind))) }
     }
 
     private fun more(): List<Chip> = listOfNotNull(
-        Chip(distanceLabel(), Ui.text("skysmapexposer.find.distance_tip"), rules.within > 0) {
+        chip(distanceLabel(), Ui.text("skysmapexposer.find.distance_tip"), rules.within > 0) {
             val distances = MarkerFilter.DISTANCES
             change(rules.copy(within = distances[(distances.indexOf(rules.within) + 1) % distances.size]))
         },
-        Chip(Ui.text("skysmapexposer.find.unsaved"), Ui.text("skysmapexposer.find.unsaved_tip"), rules.unsaved) { change(rules.copy(unsaved = !rules.unsaved)) },
-        Chip(
+        chip(Ui.text("skysmapexposer.find.unsaved"), Ui.text("skysmapexposer.find.unsaved_tip"), rules.unsaved) { change(rules.copy(unsaved = !rules.unsaved)) },
+        chip(
             if (rules.sets.isEmpty()) Ui.text("skysmapexposer.find.sets") else Ui.text("skysmapexposer.find.sets_picked", rules.sets.size),
             Ui.text("skysmapexposer.find.sets_tip"), showSets || rules.sets.isNotEmpty(),
         ) {
@@ -81,7 +81,7 @@ class FindPanel(screen: Screen) : SearchPanel(
         },
         // Only with a minimap to leave them off, as in the bar.
         if (MapMods.adapter?.tintsMinimap != true) null
-        else Chip(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.find.minimap_tip"), Config.filterMinimap) {
+        else chip(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.find.minimap_tip"), Config.filterMinimap) {
             Config.filterMinimap = !Config.filterMinimap
             Config.save()
         },
@@ -90,36 +90,14 @@ class FindPanel(screen: Screen) : SearchPanel(
     private fun distanceLabel() =
         if (rules.within == 0) Ui.text("skysmapexposer.find.any_distance") else Ui.text("skysmapexposer.find.within", Ui.number(rules.within))
 
-    private fun rowWidth(chips: List<Chip>) = chips.sumOf { switchWidth(it.label) + PAD } + PAD
-
-    private fun chipAt(chips: List<Chip>, lx: Double): Chip? {
-        var left = PAD
-        for (chip in chips) {
-            val w = switchWidth(chip.label)
-            if (lx >= left && lx < left + w) return chip
-            left += w + PAD
-        }
-        return null
-    }
-
-    private fun drawRow(graphics: GuiGraphicsExtractor, chips: List<Chip>, top: Int, over: Chip?) {
-        var left = PAD
-        for (chip in chips) {
-            // White even when not picked, which most are: grey is hard to read over snow.
-            button(graphics, chip.label, left, top, chip.on, over != null && chip.label == over.label, lit = true)
-            left += switchWidth(chip.label) + PAD
-        }
-    }
-
     private fun dyeAt(lx: Double): Dye? = if (lx < PAD) null else Dye.entries.getOrNull(((lx - PAD) / SWATCH).toInt())
 
     override fun naturalWidth(): Int =
-        maxOf(rowWidth(kinds()), rowWidth(more()), PAD * 2 + Dye.entries.size * SWATCH, 3 + font.width("- " + title()) + 8 + switchWidth(LIST) + PAD)
+        maxOf(chipsWidth(kinds()), chipsWidth(more()), PAD * 2 + Dye.entries.size * SWATCH, 3 + font.width("- " + title()) + 8 + switchWidth(LIST) + PAD)
 
-    override fun searchWidth() = baseWidth - 6 - (if (rules.active) switchWidth(CLEAR) + PAD else 0)
+    override val clearable get() = rules.active
 
     private val listLeft get() = baseWidth - PAD - switchWidth(LIST)
-    private val clearLeft get() = baseWidth - PAD - switchWidth(CLEAR)
 
     /** "Find markers", and how many of how many while a filter is on. Not [open]'s sign: asking for that asks for the width, which asks for this. */
     private fun title(): String {
@@ -132,11 +110,10 @@ class FindPanel(screen: Screen) : SearchPanel(
     override fun drawLocal(graphics: GuiGraphicsExtractor, lx: Int, ly: Int, mouseX: Int, mouseY: Int, idle: Boolean, partialTick: Float) {
         // The filter can change elsewhere (a pin's menu, the list): the box follows.
         if (search.value != rules.search) search.value = rules.search
-        val inside = lx in 0 until baseWidth
         val mx = lx.toDouble()
         var tip: String? = null
 
-        val overHeader = inside && ly in 0 until ROW
+        val overHeader = onRow(0, lx, ly)
         val overList = overHeader && mx >= listLeft
         if (overHeader && !overList) graphics.fill(0, 0, listLeft - 1, ROW, HOVER)
         graphics.text(font, (if (open) "- " else "+ ") + title(), 3, 2, if (rules.active) FILTERED else WHITE, false)
@@ -144,29 +121,19 @@ class FindPanel(screen: Screen) : SearchPanel(
         if (overList) tip = Ui.text("skysmapexposer.find.list_tip") else if (overHeader) tip = Ui.text("skysmapexposer.find.title_tip")
         if (!open) return finish(graphics, tip, mouseX, mouseY, idle)
 
-        drawSearch(graphics, lx, ly, partialTick)
-        if (rules.active) {
-            val overClear = inside && ly in ROW until ROW * 2 && mx >= clearLeft
-            button(graphics, CLEAR, clearLeft, ROW, false, overClear, lit = true)
-            if (overClear) tip = Ui.text("skysmapexposer.find.clear_tip")
-        }
+        if (drawSearch(graphics, lx, ly, partialTick)) tip = Ui.text("skysmapexposer.find.clear_tip")
+        for ((row, chips) in listOf(2 to kinds(), 4 to more())) drawChips(graphics, chips, row, lx, ly)?.let { tip = it.fullTip }
 
-        for ((row, chips) in listOf(2 to kinds(), 4 to more())) {
-            val over = if (inside && ly in ROW * row until ROW * (row + 1)) chipAt(chips, mx) else null
-            drawRow(graphics, chips, ROW * row, over)
-            if (over != null) tip = over.tip + if (over.on) Ui.text("skysmapexposer.bar.on") else Ui.text("skysmapexposer.bar.off")
-        }
-
-        val overDye = if (inside && ly in ROW * 3 until ROW * 4) dyeAt(mx) else null
+        val overDye = if (onRow(3, lx, ly)) dyeAt(mx) else null
         for (dye in Dye.entries) {
             val left = PAD + dye.ordinal * SWATCH
             val picked = dye in rules.dyes
             if (picked || dye == overDye) graphics.fill(left, ROW * 3 + 1, left + 9, ROW * 3 + 10, if (picked) WHITE else 0x80FFFFFF.toInt())
             graphics.fill(left + 1, ROW * 3 + 2, left + 8, ROW * 3 + 9, dye.rgb or OPAQUE)
         }
-        if (overDye != null) tip = Ui.text("skysmapexposer.find.colour_tip", overDye.label) + if (overDye in rules.dyes) Ui.text("skysmapexposer.bar.on") else Ui.text("skysmapexposer.bar.off")
+        if (overDye != null) tip = Ui.text("skysmapexposer.find.colour_tip", overDye.label) + onOrOff(overDye in rules.dyes)
 
-        val row = if (idle && inside && ly >= listTop) (ly - listTop) / ROW else -1
+        val row = if (idle) rowUnder(lx, ly) else -1
         tip = (if (showSets) drawSets(graphics, row) else drawFound(graphics, row)) ?: tip
         finish(graphics, tip, mouseX, mouseY, idle)
     }
@@ -177,48 +144,22 @@ class FindPanel(screen: Screen) : SearchPanel(
 
     /** What matches, row [hovered] under the mouse; that row's tooltip. */
     private fun drawFound(graphics: GuiGraphicsExtractor, hovered: Int): String? {
-        val found = found()
-        if (found.isEmpty()) {
-            graphics.text(font, if (rules.active) Ui.text("skysmapexposer.find.nothing_matches") else Ui.text("skysmapexposer.find.nothing_here"), 3, listTop + 2, OFF, false)
-            return null
-        }
         val you = dimension()?.let(MarkerFilter::you)
-        var tip: String? = null
-        for (i in 0 until shownRows) {
-            val item = found.getOrNull(i + scrollOffset) ?: break
-            val top = listTop + i * ROW
-            if (i == hovered) {
-                graphics.fill(0, top, baseWidth, top + ROW, HOVER)
-                tip = describe(item) + Ui.text("skysmapexposer.find.click_to_show")
-            }
+        val empty = { Ui.text(if (rules.active) "skysmapexposer.find.nothing_matches" else "skysmapexposer.find.nothing_here") }
+        return drawList(graphics, found(), hovered, empty) { item, top ->
             picture(graphics, item, 3, top + 1, 9)
             val far = you?.let { Ui.number(MarkerFilter.distance(item, it).toInt()) + Ui.text("skysmapexposer.screen.metres_away") }.orEmpty()
             val right = baseWidth - 6 - font.width(far)
             graphics.text(font, font.plainSubstrByWidth(item.name, right - 18), 14, top + 2, TEXT, false)
             graphics.text(font, far, right, top + 2, OFF, false)
-        }
-        return tip
+        }?.let { describe(it) + Ui.text("skysmapexposer.find.click_to_show") }
     }
 
+    /** The waypoint sets to pick from, as [drawFound]. */
     private fun drawSets(graphics: GuiGraphicsExtractor, hovered: Int): String? {
-        val sets = sets()
-        if (sets.isEmpty()) {
-            graphics.text(font, MapMods.adapter?.waypointsUnavailable() ?: Ui.text("skysmapexposer.find.no_waypoints_here"), 3, listTop + 2, OFF, false)
-            return null
-        }
-        var tip: String? = null
-        for (i in 0 until shownRows) {
-            val set = sets.getOrNull(i + scrollOffset) ?: break
-            val top = listTop + i * ROW
-            val picked = set in rules.sets
-            if (i == hovered) {
-                graphics.fill(0, top, baseWidth, top + ROW, HOVER)
-                tip = Ui.text("skysmapexposer.find.set_tip", set)
-            }
-            if (picked) graphics.fill(3, top + 2, 10, top + 9, WHITE) else graphics.outline(3, top + 2, 7, 7, 0x80FFFFFF.toInt())
-            graphics.text(font, font.plainSubstrByWidth(set, baseWidth - 18), 14, top + 2, if (picked) WHITE else TEXT, false)
-        }
-        return tip
+        val empty = { MapMods.adapter?.waypointsUnavailable() ?: Ui.text("skysmapexposer.find.no_waypoints_here") }
+        return drawList(graphics, sets(), hovered, empty) { set, top -> drawPick(graphics, top, set, if (set in rules.sets) WHITE else null) }
+            ?.let { Ui.text("skysmapexposer.find.set_tip", it) }
     }
 
     override fun clickLocal(lx: Double, ly: Double): Click {
@@ -226,18 +167,14 @@ class FindPanel(screen: Screen) : SearchPanel(
         when ((ly / ROW).toInt()) {
             0 -> {
                 if (lx < listLeft) return Click.MOVE
-                Minecraft.getInstance().gui.setScreen(MarkerListScreen(screen))
+                Ui.open(MarkerListScreen(screen))
             }
-            1 -> if (rules.active && lx >= clearLeft) MarkerFilter.clear()
+            1 -> if (onClear(lx)) MarkerFilter.clear()
             2 -> chipAt(kinds(), lx)?.press?.invoke()
             3 -> dyeAt(lx)?.let { change(rules.copy(dyes = MarkerFilter.toggled(rules.dyes, it))) }
             4 -> chipAt(more(), lx)?.press?.invoke()
-            else -> {
-                val row = ((ly - listTop) / ROW).toInt()
-                if (row !in 0 until shownRows) return Click.DONE
-                if (showSets) sets().getOrNull(row + scrollOffset)?.let { MarkerFilter.rules = rules.copy(sets = MarkerFilter.toggled(rules.sets, it)) }
-                else found().getOrNull(row + scrollOffset)?.let { MapPins.goTo(it.dimension, it.x, it.z, screen, null) }
-            }
+            else -> if (showSets) clicked(sets(), ly)?.let { MarkerFilter.rules = rules.copy(sets = MarkerFilter.toggled(rules.sets, it)) }
+            else clicked(found(), ly)?.let { MapPins.goTo(it.dimension, it.x, it.z, screen, null) }
         }
         return Click.DONE
     }
@@ -282,11 +219,9 @@ class FindPanel(screen: Screen) : SearchPanel(
         )
 
         private val LIST get() = Ui.text("skysmapexposer.bar.list")
-        private val CLEAR get() = Ui.text("skysmapexposer.bar.clear")
 
         private const val SWATCH = 10
         private const val OPAQUE = 0xFF000000.toInt()
-        private const val TEXT = 0xFFD0D0D0.toInt()
         /** The title while a filter is on, so it stands out folded too. */
         private const val FILTERED = 0xFFFFE070.toInt()
 

@@ -4,8 +4,9 @@ import com.mojang.brigadier.CommandDispatcher
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.Offers
+import com.skystormer.skysmapexposer.OnlinePlayers
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ASK
@@ -116,10 +117,7 @@ object ChatShare {
     val sending: Boolean get() = outgoing != null || plain.isNotEmpty()
 
     /** The names of everyone else on the server, to share with. */
-    fun others(): List<String> {
-        val me = myName()
-        return Minecraft.getInstance().connection?.onlinePlayers.orEmpty().map { it.profile.name() }.filter { it != me }.sortedBy { it.lowercase() }
-    }
+    fun others(): List<String> = OnlinePlayers.names()
 
     /** Your name, or null when not in a world. Client thread. */
     fun myName(): String? = Minecraft.getInstance().player?.gameProfile?.name()
@@ -361,7 +359,7 @@ object ChatShare {
 
     private class ReceivedWaypoints(val from: String, val dimensionId: String, val waypoints: List<ShareFormat.SharedWaypoint>)
 
-    private val receivedWaypoints = LinkedHashMap<Int, ReceivedWaypoints>()
+    private val receivedWaypoints = Offers<ReceivedWaypoints>(KEEP_RECEIVED)
 
     private val unpacking = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer chat share"))
 
@@ -417,22 +415,13 @@ object ChatShare {
         return "${text(args[0])} whispers to you: ${text(args[1])}"
     }
 
-    private fun keepReceived(id: Int, from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>) {
-        receivedWaypoints.remove(id)
-        receivedWaypoints[id] = ReceivedWaypoints(from, dimensionId, waypoints)
-        receivedWaypoints.trimTo(KEEP_RECEIVED, emptyList())
-    }
-
     /** Keeps [waypoints] for [addWaypoints], as a share is kept. Returns the id its button asks for. */
-    fun offerWaypoints(from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>): Int {
-        val id = ThreadLocalRandom.current().nextInt(1 shl 30)
-        keepReceived(id, from, dimensionId, waypoints)
-        return id
-    }
+    fun offerWaypoints(from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>): Int =
+        receivedWaypoints.add(ReceivedWaypoints(from, dimensionId, waypoints))
 
     private fun waypointsArrived(received: ShareInbox.Received) {
         val waypoints = received.waypoints
-        keepReceived(received.shareId, received.from, received.dimensionId, waypoints)
+        receivedWaypoints.add(ReceivedWaypoints(received.from, received.dimensionId, waypoints), received.shareId)
         Log.info(
             "Received {} waypoints of the {} from {} ({}), share {}", waypoints.size, received.dimensionId, received.from,
             if (received.verified) "verified" else "unverified", received.shareId,
@@ -441,11 +430,12 @@ object ChatShare {
         val list = waypoints.take(15).joinToString("\n") { "${it.name}  ${it.x}, ${if (it.yIncluded) "${it.y}, " else ""}${it.z}" } +
             if (waypoints.size > 15) Ui.text("skysmapexposer.chat.more", waypoints.size - 15) else ""
         val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.unverified")
-        val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))
+        val add = ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list)
         // One waypoint gets Temp waypoint too; Go to shows the first, the rest listed on the Add button's tip.
-        waypoints.singleOrNull()?.let { line.append(" ").append(ChatCoords.temporaryButton(it.name, it.x, if (it.yIncluded) it.y else null, it.z, received.dimensionId)) }
-        waypoints.firstOrNull()?.let { line.append(" ").append(ChatCoords.goToButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
+        val buttons = waypoints.firstOrNull()?.let {
+            ChatCoords.placeButtons(add, it.name, it.x, if (it.yIncluded) it.y else null, it.z, received.dimensionId, temporary = waypoints.size == 1)
+        }
+        val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name)).append(buttons ?: add)
         Ui.tell(line)
     }
 

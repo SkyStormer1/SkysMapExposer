@@ -13,6 +13,7 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
 import net.minecraft.tags.BiomeTags
 import net.minecraft.world.level.biome.Biome
+import kotlin.reflect.KMutableProperty0
 
 /**
  * The bar on the world map, Xaero's or JourneyMap's full-screen one: this mod's switches, and a
@@ -45,40 +46,6 @@ object MapBar {
     private val TITLE get() = Ui.text("skysmapexposer.bar.title")
     private val SET get() = Ui.text("skysmapexposer.bar.set")
     private val REFRESH get() = Ui.text("skysmapexposer.bar.refresh")
-    private val CLEAR get() = Ui.text("skysmapexposer.bar.clear")
-
-    /**
-     * One button of the bar's row, its words looked up when drawn so they follow the game's language.
-     * [toggles] is false for one that only opens something (the list), which is never shown as off.
-     */
-    private class Switch(private val labelKey: String, private val tipKey: String, val on: () -> Boolean, val toggles: Boolean = true, val press: (Screen) -> Unit) {
-        val label: String get() = Ui.text(labelKey)
-        val tip: String get() = Ui.text(tipKey)
-    }
-
-    private val SWITCHES = listOfNotNull(
-        Switch("skysmapexposer.bar.terrain", "skysmapexposer.bar.bluemaps_terrain_where_your", { Config.enabled }) {
-            Config.enabled = !Config.enabled; Config.save()
-        },
-        Switch("skysmapexposer.bar.markers", "skysmapexposer.bar.bluemaps_markers_shops_banners", { Config.showMarkers }) {
-            Config.showMarkers = !Config.showMarkers; Config.save()
-        },
-        Switch("skysmapexposer.bar.borders", "skysmapexposer.bar.bluemaps_outlines_world_border", { Config.showOutlines }) {
-            Config.showOutlines = !Config.showOutlines; Config.save()
-        },
-        Switch("skysmapexposer.bar.players", "skysmapexposer.bar.other_players_heads_on", { Config.showPlayers }) {
-            Config.showPlayers = !Config.showPlayers; Config.save()
-        },
-        // Only with a minimap that shows them: Xaero's Minimap (or Fair-Play), or JourneyMap's.
-        if (MapMods.adapter?.tintsMinimap == true) {
-            Switch("skysmapexposer.bar.minimap", "skysmapexposer.bar.biomes_you_pick_below", { Config.minimapBiomes }) {
-                Config.minimapBiomes = !Config.minimapBiomes; Config.save()
-            }
-        } else null,
-        Switch("skysmapexposer.bar.list", "skysmapexposer.bar.everyone_online_search_go", { true }, toggles = false) { screen ->
-            Minecraft.getInstance().gui.setScreen(PlayerListScreen(screen))
-        },
-    )
 
     private class Biomes(val dimension: String?, val unknownVersion: Int, val all: List<Pair<ResourceKey<Biome>, String>>)
 
@@ -138,39 +105,42 @@ object MapBar {
             return listedCache
         }
 
-        private fun switchesWidth() = SWITCHES.sumOf { switchWidth(it.label) + PAD } + PAD
+        /** Turns [setting] on and off, in the settings too; written in grey while it is off. */
+        private fun switch(label: String, tip: String, setting: KMutableProperty0<Boolean>) = Chip(label, tip, setting.get(), lit = setting.get()) {
+            setting.set(!setting.get())
+            Config.save()
+        }
+
+        private fun switches(): List<Chip> = listOfNotNull(
+            switch(Ui.text("skysmapexposer.bar.terrain"), Ui.text("skysmapexposer.bar.bluemaps_terrain_where_your"), Config::enabled),
+            switch(Ui.text("skysmapexposer.bar.markers"), Ui.text("skysmapexposer.bar.bluemaps_markers_shops_banners"), Config::showMarkers),
+            switch(Ui.text("skysmapexposer.bar.borders"), Ui.text("skysmapexposer.bar.bluemaps_outlines_world_border"), Config::showOutlines),
+            switch(Ui.text("skysmapexposer.bar.players"), Ui.text("skysmapexposer.bar.other_players_heads_on"), Config::showPlayers),
+            // Only with a minimap that shows them: Xaero's Minimap (or Fair-Play), or JourneyMap's.
+            if (MapMods.adapter?.tintsMinimap != true) null
+            else switch(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.bar.biomes_you_pick_below"), Config::minimapBiomes),
+            Chip(Ui.text("skysmapexposer.bar.list"), Ui.text("skysmapexposer.bar.everyone_online_search_go"), on = true, lit = true, toggles = false) {
+                Ui.open(PlayerListScreen(screen))
+            },
+        )
 
         override fun naturalWidth(): Int {
             val header = 3 + font.width("- $TITLE") + 8 + switchWidth(REFRESH) + PAD + switchWidth(SET) + PAD
-            return maxOf(header, switchesWidth(), 120)
+            return maxOf(header, chipsWidth(switches()), 120)
         }
 
         override fun itemCount() = listed().size
 
-        override fun searchWidth() = baseWidth - 6 - (if (BiomePicks.any) switchWidth(CLEAR) + PAD else 0)
+        override val clearable get() = BiomePicks.any
 
         private val setLeft get() = baseWidth - PAD - switchWidth(SET)
         private val refreshLeft get() = setLeft - PAD - switchWidth(REFRESH)
-        private val clearLeft get() = baseWidth - PAD - switchWidth(CLEAR)
-
-        /** Which switch of the second row [lx] is on, or null. */
-        private fun switchAt(lx: Double): Switch? {
-            var left = PAD
-            for (switch in SWITCHES) {
-                val w = switchWidth(switch.label)
-                if (lx >= left && lx < left + w) return switch
-                left += w + PAD
-            }
-            return null
-        }
 
         override fun drawLocal(graphics: GuiGraphicsExtractor, lx: Int, ly: Int, mouseX: Int, mouseY: Int, idle: Boolean, partialTick: Float) {
-            val listed = listed()
-            val inside = lx in 0 until baseWidth
             val mx = lx.toDouble()
 
             // Header: fold and move, and the settings.
-            val overHeader = inside && ly in 0 until ROW
+            val overHeader = onRow(0, lx, ly)
             val overSet = overHeader && mx >= setLeft
             val overRefresh = overHeader && !overSet && mx >= refreshLeft
             if (overHeader && !overSet && !overRefresh) graphics.fill(0, 0, refreshLeft - 1, ROW, HOVER)
@@ -183,50 +153,22 @@ object MapBar {
             else if (idle && overHeader) tooltip(graphics, Ui.text("skysmapexposer.bar.click_fold_bar_away"), mouseX, mouseY)
             if (!open) return
 
-            // The switches.
-            val overSwitches = inside && ly in ROW until ROW * 2
-            var left = PAD
-            for (switch in SWITCHES) {
-                val hovered = overSwitches && switchAt(mx) === switch
-                button(graphics, switch.label, left, ROW, switch.on(), hovered, lit = switch.on() || !switch.toggles)
-                if (idle && hovered) {
-                    val state = if (!switch.toggles) "" else if (switch.on()) Ui.text("skysmapexposer.bar.on") else Ui.text("skysmapexposer.bar.off")
-                    tooltip(graphics, switch.tip + state, mouseX, mouseY)
-                }
-                left += switchWidth(switch.label) + PAD
-            }
-
-            // The search box and the Clear button beside it.
-            drawSearch(graphics, lx, ly, partialTick)
-            val searchTop = ROW * searchRow
-            if (BiomePicks.any) {
-                val overClear = inside && ly in searchTop until searchTop + ROW && mx >= clearLeft
-                button(graphics, CLEAR, clearLeft, searchTop, false, overClear, lit = true)
-                if (idle && overClear) tooltip(graphics, Ui.text("skysmapexposer.bar.stop_highlighting_every_biome"), mouseX, mouseY)
-            }
+            var tip = drawChips(graphics, switches(), 1, lx, ly)?.fullTip
+            if (drawSearch(graphics, lx, ly, partialTick)) tip = Ui.text("skysmapexposer.bar.stop_highlighting_every_biome")
 
             // The biomes, scrolled.
-            val rows = shownRows
-            if (listed.isEmpty()) {
-                graphics.text(font, if (search.value.isBlank()) Ui.text("skysmapexposer.bar.no_biomes_known_yet") else Ui.text("skysmapexposer.bar.no_biome_matches"), 3, listTop + 2, OFF, false)
+            val empty = { Ui.text(if (search.value.isBlank()) "skysmapexposer.bar.no_biomes_known_yet" else "skysmapexposer.bar.no_biome_matches") }
+            val over = drawList(graphics, listed(), if (idle) rowUnder(lx, ly) else -1, empty) { (biome, name), top ->
+                drawPick(graphics, top, name, BiomePicks.colourOf(biome)?.let { it or 0xFF000000.toInt() })
             }
-            for (i in 0 until rows) {
-                val (biome, name) = listed.getOrNull(i + scrollOffset) ?: break
-                val top = listTop + i * ROW
-                val colour = BiomePicks.colourOf(biome)
-                val over = idle && inside && ly >= top && ly < top + ROW
-                if (over) graphics.fill(0, top, baseWidth, top + ROW, HOVER)
-                if (colour != null) graphics.fill(3, top + 2, 10, top + 9, colour or 0xFF000000.toInt())
-                else graphics.outline(3, top + 2, 7, 7, 0x80FFFFFF.toInt())
-                graphics.text(font, font.plainSubstrByWidth(name, baseWidth - 18), 14, top + 2, if (colour != null) WHITE else 0xFFD0D0D0.toInt(), false)
-                if (over) tooltip(graphics, Ui.text(if (colour != null) "skysmapexposer.bar.stop_highlighting" else "skysmapexposer.bar.highlight", name), mouseX, mouseY)
-            }
+            if (over != null) tip = Ui.text(if (BiomePicks.isPicked(over.first)) "skysmapexposer.bar.stop_highlighting" else "skysmapexposer.bar.highlight", over.second)
+            if (idle && tip != null) tooltip(graphics, tip, mouseX, mouseY)
         }
 
         override fun clickLocal(lx: Double, ly: Double): Click {
             when {
                 ly < ROW -> if (lx >= setLeft) {
-                    Minecraft.getInstance().gui.setScreen(SettingsScreen.create(screen))
+                    Ui.open(SettingsScreen.create(screen))
                     return Click.DONE
                 } else if (lx >= refreshLeft) {
                     MapRefresh.press()
@@ -236,16 +178,9 @@ object MapBar {
                     // The title: a drag moves the bar, a click without one folds it (on release).
                     return Click.MOVE
                 }
-                ly < ROW * 2 -> switchAt(lx)?.press?.invoke(screen)
-                ly < ROW * 3 -> {
-                    // The rest of this row is the search box's, which the mouse reaches directly.
-                    if (BiomePicks.any && lx >= clearLeft) BiomePicks.clear()
-                }
-                else -> {
-                    val row = ((ly - listTop) / ROW).toInt()
-                    val listed = listed()
-                    if (row in 0 until shownRows) listed.getOrNull(row + scrollOffset)?.let { BiomePicks.toggle(it.first) }
-                }
+                ly < ROW * 2 -> chipAt(switches(), lx)?.press?.invoke()
+                ly < ROW * 3 -> if (onClear(lx)) BiomePicks.clear()
+                else -> clicked(listed(), ly)?.let { BiomePicks.toggle(it.first) }
             }
             search.isFocused = false
             return Click.DONE
