@@ -242,23 +242,9 @@ internal object LiveSyncSurface {
 
         if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
             val written = LiveSyncVoxy.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
-                val decoded = surfaceTiles(item.pos)
-                val tiles = decoded.map { it.tile }
-                if (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && !VoxySyncIndex.hasCompleteSurface(tiles, item.pos.x(), item.pos.z())) return@write null
-                val hash24 = VoxySyncIndex.chunkHash24(tiles, item.pos.x(), item.pos.z())
-                hash24.takeIf {
-                    VoxySyncPolicy.shouldApplyTile(
-                        action = item.action,
-                        syncedPacked = item.synced,
-                        targetHires3d = false,
-                        visitSeenMs = item.seenMs,
-                        tileModifiedMs = decoded.minOfOrNull { it.modifiedAtMs } ?: 0L,
-                        tileHash24 = hash24,
-                        isLiveSse = forceNetwork,
-                        changedAfterMs = if (decoded.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L,
-                        nowMs = stage2Now,
-                    )
-                }
+                val over = surfaceTiles(item.pos)
+                val changed = if (over.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L
+                item.hashFromFlat(over.map { it.tile }, over.minOfOrNull { it.modifiedAtMs } ?: 0L, stage2Now, forceNetwork, changed)
             }) { builder.build(it, source) } ?: return Looked(false)
             if (written.any) anyApplied = true
             if (!written.settled) settled = false

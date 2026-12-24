@@ -23,7 +23,7 @@ internal object LiveSyncJobs {
 
     internal class DecodedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long, val fetchedAt: Long = System.currentTimeMillis())
 
-    internal class DecodedHires(val tile: ChunkRebuilder.Tile, val hash24: Int, val modifiedAtMs: Long, val fetchedAt: Long)
+    internal class DecodedHires(val tile: ChunkRebuilder.Tile, override val hash24: Int, override val modifiedAtMs: Long, val fetchedAt: Long) : Tile3d
 
     /** A square of a flat tile that is not as [FlatRecord] has it: its 3D ground is to be looked at again. */
     internal class ChangedCell(val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long, val changedAfter: Long)

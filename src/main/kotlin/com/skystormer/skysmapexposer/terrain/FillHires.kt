@@ -45,7 +45,7 @@ import com.skystormer.skysmapexposer.terrain.FillJobs.waitWhileBusy
 /** The part of a fill that rebuilds BlueMap's 3D tiles: downloaded and rebuilt a few pieces ahead, on threads of their own. */
 internal object FillHires {
 
-    internal class HiresTileEntry(val tile: ChunkRebuilder.Tile, val hash24: Int, val modifiedAtMs: Long)
+    internal class HiresTileEntry(val tile: ChunkRebuilder.Tile, override val hash24: Int, override val modifiedAtMs: Long) : Tile3d
 
     /**
      * Puts what the flat tiles look like on the records of the mods live sync can keep up to date ([LiveCopy.flat]), before ground
@@ -342,27 +342,8 @@ internal object FillHires {
             val targets = plan.wanted[pos] ?: continue
             if (targets.none { it is VoxyTarget }) continue
             val planned = plan.voxy[pos] ?: continue
-            val overlapping = tilesUnder(pos, layout)
-            // Never replace an existing chunk if any 3D tile over it failed or is missing.
-            val missingOverlap = overlapping.any { it in failedCoords }
-            val present = overlapping.mapNotNull { loaded[it] }
-            if (present.isEmpty() || (planned.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && (missingOverlap || present.size < overlapping.size))) {
-                targets.removeAll { it is VoxyTarget }
-                continue
-            }
-            val sortedHashes = overlapping.sortedWith(compareBy({ it.first }, { it.second })).mapNotNull { loaded[it]?.hash24 }.toIntArray()
-            val combinedHash = VoxySyncIndex.combineHashes24(sortedHashes)
-            val apply = VoxySyncPolicy.shouldApplyTile(
-                action = planned.action,
-                syncedPacked = planned.synced,
-                targetHires3d = true,
-                visitSeenMs = planned.seenMs,
-                tileModifiedMs = present.maxOf { it.modifiedAtMs },
-                tileHash24 = combinedHash,
-                isLiveSse = false,
-                nowMs = now,
-            )
-            if (!apply) targets.removeAll { it is VoxyTarget } else hashes[pos] = combinedHash
+            val hash = planned.hashFrom3d(layout, now) { loaded[it] }
+            if (hash == null) targets.removeAll { it is VoxyTarget } else hashes[pos] = hash
         }
 
         val wanted = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }

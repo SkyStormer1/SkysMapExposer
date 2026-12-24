@@ -177,23 +177,8 @@ internal object FillSurface {
                 val overlappingCoords = BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize)
                 val overlappingCached = synchronized(tileCache) { overlappingCoords.mapNotNull { tileCache[it] } }
                 val tiles = overlappingCoords.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
-                val apply = if (overlappingCached.isEmpty() || (planned.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY &&
-                        !VoxySyncIndex.hasCompleteSurface(tiles, pos.x(), pos.z()))) false else {
-                    val hash = VoxySyncIndex.chunkHash24(tiles, pos.x(), pos.z())
-                    val modifiedMs = overlappingCached.minOfOrNull { it.modifiedAtMs } ?: 0L
-                    surfaceHashes[pos] = hash
-                    VoxySyncPolicy.shouldApplyTile(
-                        action = planned.action,
-                        syncedPacked = planned.synced,
-                        targetHires3d = false,
-                        visitSeenMs = planned.seenMs,
-                        tileModifiedMs = modifiedMs,
-                        tileHash24 = hash,
-                        isLiveSse = false,
-                        nowMs = stage2Now,
-                    )
-                }
-                if (!apply) targets.removeAll { it is VoxyTarget }
+                val hash = if (overlappingCached.isEmpty()) null else planned.hashFromFlat(tiles, overlappingCached.minOf { it.modifiedAtMs }, stage2Now)
+                if (hash == null) targets.removeAll { it is VoxyTarget } else surfaceHashes[pos] = hash
             }
             val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
             if (buildChunks.isEmpty()) {

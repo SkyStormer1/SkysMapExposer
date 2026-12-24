@@ -173,24 +173,7 @@ internal object LiveSyncHires {
 
         val stage2Now = System.currentTimeMillis()
         val written = LiveSyncVoxy.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
-            val overlapping = tilesUnder(item.pos, layout)
-            // With one of its 3D tiles missing, a chunk that is there would get a hole.
-            val present = overlapping.mapNotNull { loaded[it] }
-            if (present.isEmpty() || (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && present.size != overlapping.size)) return@write null
-            val combinedHash = VoxySyncIndex.combineHashes24(present.map { it.hash24 }.toIntArray())
-            combinedHash.takeIf {
-                VoxySyncPolicy.shouldApplyTile(
-                    action = item.action,
-                    syncedPacked = item.synced,
-                    targetHires3d = true,
-                    visitSeenMs = item.seenMs,
-                    tileModifiedMs = present.maxOf { it.modifiedAtMs },
-                    tileHash24 = combinedHash,
-                    isLiveSse = forceNetwork,
-                    changedAfterMs = if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L,
-                    nowMs = stage2Now,
-                )
-            }
+            item.hashFrom3d(layout, stage2Now, forceNetwork, if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L) { loaded[it] }
         }) { rebuilder.build(it, allTiles, textures) } ?: return looked(false)
         if (!written.settled) settled = false
         if (!written.any && !forceNetwork && !checkContentHash && allTileNewer) {
