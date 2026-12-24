@@ -201,6 +201,25 @@ class LiveSyncTilesTest {
     }
 
     @Test
+    fun `a tile without a date is only used over ground you explored if it is known to have changed since`() {
+        val hires = Hires()
+        hires.field(0, 0, 20)
+        hires.sync()
+        val seen = System.currentTimeMillis() - 24 * 60 * 60_000L
+        for (x in 0..1) for (z in 0..1) {
+            game.records.visits.record(OVERWORLD, x, z, (seen / 60_000).toInt(), seen)
+            game.session.voxySyncIndex.markExternal(OVERWORLD, x, z)
+        }
+        hires.field(0, 0, 21, "oak_planks")
+        hires.sync(live = true)
+        assertEquals(20, game.top(5, 5))
+        // Known for one chunk only.
+        hires.sync(live = true) { if (it == ChunkPos(0, 0)) seen + 60_000L else 0L }
+        assertEquals(21, game.top(5, 5))
+        assertEquals(20, game.top(20, 20))
+    }
+
+    @Test
     fun `a change too far away is not taken for done`() {
         LiveSync.syncRadius = 160
         val hires = Hires()
