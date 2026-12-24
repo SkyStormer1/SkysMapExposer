@@ -137,7 +137,7 @@ object MapMenu {
      */
     private fun clearEntry(kind: ClearRules.Kind, id: String, label: String, tip: String, busy: String?, dimension: String?) = Entry(id, label, tip, busy) {
         Ui.open(null)
-        Ui.tell(ClearRules.preview(kind, dimension = dimension))
+        ClearRules.preview(kind, dimension = dimension) { Ui.tell(it) }
     }
 
     /** A marker's, ping's or player's menu, [pin] being in [dimension]'s coordinates. */

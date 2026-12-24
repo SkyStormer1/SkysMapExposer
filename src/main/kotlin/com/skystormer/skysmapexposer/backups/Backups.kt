@@ -345,7 +345,7 @@ object Backups {
     }
 
     /** The bytes of the files of [regions] in [folder]. */
-    private fun sizeOf(folder: Path, regions: List<String>): Long =
+    internal fun sizeOf(folder: Path, regions: Collection<String>): Long =
         regions.sumOf { region -> folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
 
     /** Why a copy of [size] bytes is not worth making: it is more than the limit, and would be deleted at once. Null if it is. */

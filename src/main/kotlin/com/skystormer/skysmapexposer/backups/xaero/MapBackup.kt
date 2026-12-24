@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.Ui
@@ -56,11 +57,11 @@ object MapBackup {
      * is also the case when there is no file yet: a region that does not exist is restored by
      * deleting whatever gets written, and [restore] does that. A region with no land you were in,
      * by [records], is only noted ([NotCopied]); [sure] is whether those are about this map
-     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written; with [always] it is copied
-     * whosever land it has. [copied] is told the batch's
+     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written. [what] is what
+     * you want backed up; with all of it, it is copied whosever land it has. [copied] is told the batch's
      * name once a copy or note is in it, before the region is written to; on the copying thread.
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, always: Boolean, copied: (String) -> Unit): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, what: Config.BackUp, copied: (String) -> Unit): Kept {
         val file = regionFile(x, z)
         val id = "${origin.folder}|$file"
         kept[id]?.let { return it }
@@ -73,12 +74,15 @@ object MapBackup {
             if (result === Kept.Yes || result === Kept.Noted) kept[id] = result
             return result
         }
-        if (!always && !(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
+        val worth = what != Config.BackUp.EXPLORED || isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait
+        val why = NotCopied.why(what, worth, takesOff)
+        if (why != null) {
             return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
                 if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder).write(into, file)
-                NotCopied.write(into, file, if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
+                NotCopied.write(into, file, why)
                 copied(into.fileName.toString())
-                Kept.Noted
+                // Without a backup by your own choice, land you were in is changed like the rest.
+                if (why == NotCopied.Why.NOT_WANTED) Kept.Yes else Kept.Noted
             }
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait

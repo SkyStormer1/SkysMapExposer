@@ -1,15 +1,18 @@
 package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.ChatButton
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Seasons
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.download.MapBorder
+import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
@@ -94,23 +97,30 @@ object ClearRules {
 
     /**
      * What clearing [kind] would take off [dimension]'s map (null: the one shown), with a button to
-     * go ahead for that map; or why it can't. The same on every map.
+     * go ahead for that map; or why it can't. With what is backed up first ([what]), and buttons to choose otherwise. The
+     * same on every map. [say] is told, on the client thread, once it is known how much that takes.
      */
-    fun preview(kind: Kind, box: MapBorder.Box? = null, dimension: String? = null): Component {
-        val map = MapMods.adapter ?: return Component.translatable("skysmapexposer.common.no_map_mod")
+    fun preview(kind: Kind, box: MapBorder.Box? = null, dimension: String? = null, what: Config.BackUp = Config.backUpBefore, say: (Component) -> Unit) {
+        val map = MapMods.adapter ?: return say(Component.translatable("skysmapexposer.common.no_map_mod"))
         val (plan, why) = plan(kind, box, map, dimension)
-        plan ?: return Component.literal(why!!)
+        plan ?: return say(Component.literal(why!!))
         val rule = plan.rule
-        if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
+        if (plan.regions.isEmpty()) return say(Component.literal(rule.nothing))
         // The button is for this map: a map that clears only the one it shows refuses it there once it shows another ([mismatch]).
-        val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"${plan.target.dimensionId}\" ${plan.target.layer}"
+        val clear = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""}"
+        val command = "$clear confirm \"${plan.target.dimensionId}\" ${plan.target.layer} ${what.word}"
         val target = plan.target
-        val friends = VisitedLand.friendsNotCopied(
+        val friends = if (what != Config.BackUp.EXPLORED) 0 else VisitedLand.friendsNotCopied(
             ServerRecords.current, target.dimensionId, plan.regions, target.folder ?: map.mappedFolder(target.dimensionId), Backups.isSure(target.dimensionId, target.layer), rule.clears,
         )
-        return Component.literal(Ui.plural("skysmapexposer.edit.clear_up_regions_are", plan.regions.size, rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: ""))
-            .append(if (friends == 0) "" else Ui.plural("skysmapexposer.backup.friends_ask", friends) + "  ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
+        BackUpChoice.measure(target.dimensionId, target.layer, plan.regions, target.folder) { sizes ->
+            say(
+                Component.literal(Ui.plural("skysmapexposer.edit.clear_up_regions_are", plan.regions.size, rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: ""))
+                    .append(if (friends == 0) "" else "\n" + Ui.plural("skysmapexposer.backup.friends_ask", friends))
+                    .append("\n").append(BackUpChoice.line(what, sizes) { "$clear with ${it.word} \"${target.dimensionId}\"" })
+                    .append("\n").append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
+            )
+        }
     }
 
     /**
@@ -119,7 +129,7 @@ object ClearRules {
      * map can only clear the one it shows, and that is another now, nothing is. What to tell you.
      * The same on every map.
      */
-    fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String {
+    fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?, what: Config.BackUp = Config.backUpBefore): String {
         val map = MapMods.adapter ?: return Ui.text("skysmapexposer.common.no_map_mod")
         val (plan, why) = plan(kind, box, map, previewed?.first)
         plan ?: return why!!
@@ -128,7 +138,9 @@ object ClearRules {
             mismatch(previewed.first, previewed.second, target.dimensionId, target.layer) { Ui.dimensionName(it) ?: it }?.let { return it }
         }
         if (plan.regions.isEmpty()) return plan.rule.nothing
-        map.startClear(target, plan.rule, plan.regions)?.let { return it }
+        // Not seen in a preview, then.
+        if (previewed == null && what == Config.BackUp.NONE) Ui.tell(BackUpChoice.says(what, null))
+        RegionJob.with(what) { map.startClear(target, plan.rule, plan.regions) }?.let { return it }
         return Ui.text("skysmapexposer.edit.clearing_started", plan.rule.what)
     }
 
@@ -157,30 +169,43 @@ object ClearRules {
             if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
         )
         fun show(context: CommandContext<FabricClientCommandSource>, kind: Kind, box: MapBorder.Box?): Int {
-            context.source.sendFeedback(preview(kind, box))
+            preview(kind, box) { context.source.sendFeedback(it) }
             return 1
+        }
+        // Another backup than the preview had, by its buttons: the preview again, with that.
+        fun withNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) = ClientCommands.literal("with").also { node ->
+            for (what in Config.BackUp.entries) node.then(ClientCommands.literal(what.word)
+                .executes { preview(kind, box(it), what = what) { line -> it.source.sendFeedback(line) }; 1 }
+                .then(ClientCommands.argument("dimension", StringArgumentType.string()).executes {
+                    preview(kind, box(it), StringArgumentType.getString(it, "dimension"), what) { line -> it.source.sendFeedback(line) }
+                    1
+                }))
         }
         fun confirmNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) =
             ClientCommands.literal("confirm")
                 .executes { Ui.reply(it, confirm(kind, box(it), null)) }
                 .then(ClientCommands.argument("dimension", StringArgumentType.string())
-                    .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).executes {
-                        val previewed = StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer")
-                        Ui.reply(it, confirm(kind, box(it), previewed))
+                    .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).also { node ->
+                        fun previewed(it: CommandContext<FabricClientCommandSource>) = StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer")
+                        node.executes { Ui.reply(it, confirm(kind, box(it), previewed(it))) }
+                        for (what in Config.BackUp.entries) node.then(ClientCommands.literal(what.word).executes { Ui.reply(it, confirm(kind, box(it), previewed(it), what)) })
                     }))
         val clear = ClientCommands.literal("clear")
         for (kind in Kind.entries) {
             val node = ClientCommands.literal(kind.word)
                 .executes { show(it, kind, null) }
                 .then(confirmNode(kind) { null })
+                .then(withNode(kind) { null })
             if (kind == Kind.BORDER) {
                 node.then(ClientCommands.argument("radius", IntegerArgumentType.integer(1))
                     .executes { show(it, kind, box(it, false)) }
                     .then(confirmNode(kind) { box(it, false) })
+                    .then(withNode(kind) { box(it, false) })
                     .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
                         .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
                             .executes { show(it, kind, box(it, true)) }
-                            .then(confirmNode(kind) { box(it, true) }))))
+                            .then(confirmNode(kind) { box(it, true) })
+                            .then(withNode(kind) { box(it, true) }))))
             }
             clear.then(node)
         }

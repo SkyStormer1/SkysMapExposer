@@ -45,6 +45,8 @@ class UndoPlan(
     val friendsOff: Int = 0,
     /** Regions where a friend's land was written over or taken off without a copy, so it can't be put back. */
     val friendsGone: Int = 0,
+    /** Regions changed without a backup, as you chose. */
+    val notWanted: Int = 0,
 ) {
     /** Whether it would change anything. */
     val any: Boolean get() = files.isNotEmpty() || clear.isNotEmpty()
@@ -61,6 +63,7 @@ class UndoPlan(
         if (stays > 0) append(Ui.plural("skysmapexposer.backup.part_stays", stays))
         if (lost > 0) append(Ui.plural(if (redo) "skysmapexposer.backup.part_not_redone" else "skysmapexposer.backup.part_lost", lost))
         if (noRoom > 0) append(Ui.plural("skysmapexposer.backup.part_no_room", noRoom))
+        if (notWanted > 0) append(Ui.plural("skysmapexposer.backup.part_not_wanted", notWanted))
         if (friendsGone > 0) append(Ui.plural("skysmapexposer.backup.part_friends_gone", friendsGone))
         if (BackupLimit.isOver(copySize, limit)) append(Ui.text("skysmapexposer.backup.part_not_back"))
     }
@@ -104,6 +107,7 @@ class UndoPlan(
             var newer = 0
             var friendsOff = 0
             var friendsGone = 0
+            var notWanted = 0
             val created = preview.origin?.created
             fun given(region: Pair<Int, Int>, chunk: Int) = records?.givenLand?.lastSeen(dimension, region.first * 32 + (chunk and 31), region.second * 32 + (chunk shr 5)) ?: 0
             fun hasFriends(region: Pair<Int, Int>, chunks: BitSet?) =
@@ -141,6 +145,10 @@ class UndoPlan(
             var noRoom = 0
             for (note in preview.notCopied) {
                 val region = Backups.regionOf(note.region) ?: continue
+                if (note.why == NotCopied.Why.NOT_WANTED) {
+                    notWanted++
+                    continue
+                }
                 val then = if (redo || !sure) null else RecordsThen.read(preview.batch, note.region)
                 var kept = false
                 // A friend's land that was there before and still is stays, though it came in that same minute.
@@ -180,7 +188,7 @@ class UndoPlan(
             val touched = files.map { it.removeSuffix(ABSENT) } +
                 (preview.regions.map { it.removeSuffix(ABSENT) } + preview.notCopied.map { it.region }).filter { Backups.regionOf(it) in clear }
             val size = touched.distinct().sumOf { region -> preview.target.folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
-            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)), stays, newer, BackupLimit.sizeOf(preview.batch), friendsOff, friendsGone)
+            return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)), stays, newer, BackupLimit.sizeOf(preview.batch), friendsOff, friendsGone, notWanted)
         }
     }
 }

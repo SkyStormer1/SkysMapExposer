@@ -60,7 +60,7 @@ class SettingsScreenNamesTest {
         ),
         "downloadsTab" to listOf("downloadQuality", "detailedLook", "guessBiomes"),
         "farTerrainTab" to listOf("serverData", "farLiveSync", "worldMapLiveSync", "liveSyncPreferBlueMap", "voxySyncRadius", "terrainFillSource"),
-        "storageTab" to listOf("tileCacheMb", "textureBudgetMb", "prepareMap", "prepareTilesPerSecond", "tileCheckMinutes", "fullDownloadHours"),
+        "storageTab" to listOf("tileCacheMb", "backUpBefore", "textureBudgetMb", "prepareMap", "prepareTilesPerSecond", "tileCheckMinutes", "fullDownloadHours"),
         "chatTab" to listOf("chatPositions", "caveNotice", "progressLines", "progressBossBar", "updateCheck", "setupPrompt"),
     )
 

@@ -204,6 +204,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Tile cache limit** | How much disk space each server's tile cache may use (2 GB as the mod comes, or no limit). Past it, the tiles changed longest ago go when you join. |
 | **Tile cache: Clear** | Deletes this server's BlueMap tiles kept on disk; they download again as needed. The tab also shows how much the cache takes, here and for all servers, and the video memory tiles hold. Your own map is not touched. |
+| **Back up before changes** | What is copied before a download, a clear or a friend's map file changes your map: **Explored land** (as the mod comes: areas with land you were in, or that a friend explored), **All land** (every area that is changed) or **None** (it can't be undone). Live sync and land from the server always copy at least explored land. |
 | **Size limit for backups** | How much room the copies of your map may take for each server (1 GB as the mod comes). The oldest go first; see [Downloading into your own map](#downloading-into-your-own-map). |
 | **Video memory for tiles** | How much video memory BlueMap's tiles may hold (256 MB as the mod comes). Past it, tiles are drawn coarser rather than dropped. |
 | **Prepare map** | After you join, downloads every tile BlueMap has, a few a second, and makes it ready to draw, so the map is ready before you open it. On as the mod comes. It starts from the middle of the map and works outwards, the dimension you are in first; tiles you are looking at always come first, and it pauses while the game is busy. How far it has got shows at the top of the world map. |
@@ -435,7 +436,14 @@ before a download, clear or another file goes over it, as undo can't bring it ba
 to add the file again. Land you were in is never cleared. Land
 that nothing is known of may be from before you had this mod, so it counts as yours. Each folder
 remembers which dimension, layer and map folder it came from, and goes back there whatever the
-world map is showing. Downloads, clears and map files end with an **[Undo]** button. To undo:
+world map is showing.
+
+That is how the mod comes. **Back up before changes** (settings, Storage) can also be **All land**, so
+every region that is changed is copied, or **None**, which can't be undone. Chat says what is backed
+up before a download from the right-click menu, a clear or a map file, with buttons to choose
+otherwise for that one. Undo, redo and restore always copy what they change.
+
+Downloads, clears and map files end with an **[Undo]** button. To undo:
 
 - `/mapexposer backups` lists them, newest first;
 - `/mapexposer undo` takes back the last change to your map, and `/mapexposer redo` puts it back
@@ -593,8 +601,8 @@ before** in the settings, and the other dimensions' cover your map the same way.
   `/mapexposer clear border <radius> [<centerX> <centerZ>]`.
 
 Each says in chat what it would take off and waits for you to click **[Clear]**. Every region
-with land you were in, or that a friend explored, is backed up just before it is changed, and an **[Undo]** button at the end puts
-those back. Land that was only downloaded you can download again. Zoomed
+with land you were in, or that a friend explored, is backed up just before it is changed, unless you
+choose otherwise there, and an **[Undo]** button at the end puts those back. Land that was only downloaded you can download again. Zoomed
 out, a cleared region may look blank until you zoom in on it once.
 
 ## Copying coordinates
@@ -696,6 +704,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `shared <id> waypoints` · `shared <id> blank` · `shared <id> all` | Takes what was shared with you: its waypoints, or a map file into the unexplored parts or over everything |
 | `download unexplored` · `download all` · `download cancel` | Downloads BlueMap into your map where you have nothing, or everywhere, or stops |
 | `download go <n>` · `download no <n>` | Answers a download's question in chat (its buttons type these) |
+| `download with explored\|all\|none …` · `clear … with explored\|all\|none` · `shared <id> with explored\|all\|none` | The same with another backup than the settings say, for this one (the buttons in chat type these) |
 | `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
 | `backup` · `backups` | Copies the map on screen, or lists the copies |
 | `backups limit yes` · `backups limit none` | Answers the question about old copies: delete the oldest until the rest fits, or turn the size limit off |

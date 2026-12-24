@@ -714,6 +714,7 @@ object SettingsScreen {
                     },
                 ),
             )
+            tab.addEntry(selector("skysmapexposer.settings.back_up", "skysmapexposer.settings.back_up_tip", "backUpBefore", Config.BackUp.entries.toTypedArray()) { Component.literal(it.label) })
             tab.addEntry(backupLimit())
             BackupLimit.look()
             tab.addEntry(StatusEntry({ BackupLimit.status() }))

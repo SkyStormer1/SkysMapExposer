@@ -93,6 +93,11 @@ object Commands {
                             .then(ClientCommands.literal("waypoints").executes {
                                 Ui.reply(it, ChatShare.addWaypoints(IntegerArgumentType.getInteger(it, "id")))
                             })
+                            .then(ClientCommands.literal("with").also { node ->
+                                for (what in Config.BackUp.entries) node.then(ClientCommands.literal(what.word).executes {
+                                    if (SharedTerrain.backUp(IntegerArgumentType.getInteger(it, "id"), what)) 1 else Ui.reply(it, Ui.text("skysmapexposer.cmd.that_map_file_no"))
+                                })
+                            })
                             .then(ClientCommands.literal("blank").executes { addShared(it, unexploredOnly = true) }
                                 .then(ClientCommands.literal("confirm").executes { addShared(it, unexploredOnly = true, confirmed = true) }))
                             .then(ClientCommands.literal("all").executes { addShared(it, unexploredOnly = false) }
@@ -292,7 +297,7 @@ object Commands {
         val text = when {
             file == null -> Ui.text("skysmapexposer.cmd.that_map_file_no")
             adapter == null -> Ui.text("skysmapexposer.cmd.shared_terrain_goes_into")
-            else -> adapter.addSharedTerrain(file, id, unexploredOnly, confirmed) ?: return 1
+            else -> RegionJob.with(file.backUp) { adapter.addSharedTerrain(file, id, unexploredOnly, confirmed) } ?: return 1
         }
         return Ui.reply(context, text)
     }

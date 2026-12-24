@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.ServerRecords
@@ -20,8 +21,14 @@ import java.util.BitSet
  *
  * There is nobody to ask here. So once this session's copies would pass the limit ([BackupLimit]), land you were in is not
  * written over any more until you join again. Other land is.
+ *
+ * With all land to be backed up ([Config.backUpBefore]), a region is also copied before other land in it is changed, once
+ * each time you play. With nothing to be backed up, land you were in still is: nobody is asked here.
  */
-class LiveCopies(private val root: Path, private val limit: () -> Long? = { BackupLimit.bytes }, private val full: () -> Unit = {}) {
+class LiveCopies(
+    private val root: Path, private val limit: () -> Long? = { BackupLimit.bytes },
+    private val all: () -> Boolean = { Config.backUpBefore == Config.BackUp.ALL }, private val full: () -> Unit = {},
+) {
 
     /** What the copy of a region has: the chunks that counted as yours ([counted]), last visited in [visits], as they were in [minute]. */
     class Covers(val minute: Int, val counted: BitSet, private val visits: IntArray) {
@@ -57,7 +64,8 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
         }
     }
 
-    private class Copy(val batch: Path, val covers: Covers)
+    /** [now]: made since you joined. */
+    private class Copy(val batch: Path, val covers: Covers, val now: Boolean)
 
     /** The newest copy of each region, by its file in the map. */
     private val copies = HashMap<Path, Copy>()
@@ -73,13 +81,24 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
     /** Whether [before] may have anything to copy or to leave alone. Not on the client thread. */
     @Synchronized
     fun needed(origin: Origin, region: String, visited: VisitedLand, land: BitSet?, touched: BitSet): Boolean =
-        !visited.counted(land).isEmpty && (lastCopy(plain(origin.folder.resolve(region)), region) == null || !uncovered(origin, region, visited, land, touched).isEmpty)
+        wanted(visited, land).let { wanted ->
+            !wanted.isEmpty && (lastCopy(plain(origin.folder.resolve(region)), region) == null || !uncovered(origin, region, visited, land, touched, wanted).isEmpty)
+        }
 
-    /** The chunks of [touched] that count as yours and are in no copy as they are now. */
-    private fun uncovered(origin: Origin, region: String, visited: VisitedLand, land: BitSet?, touched: BitSet): BitSet {
-        val open = visited.counted(land).apply { and(touched) }
+    /** The chunks to be backed up: those that count as yours, or everything there is. */
+    private fun wanted(visited: VisitedLand, land: BitSet?): BitSet = when {
+        !all() -> visited.counted(land)
+        land == null -> BitSet().apply { set(0, VisitedLand.CHUNKS) }
+        else -> (land.clone() as BitSet).apply { or(visited.counted(land)) }
+    }
+
+    /** The chunks of [touched] that are [wanted], those that count as yours at first, and are in no copy as they are now. */
+    private fun uncovered(origin: Origin, region: String, visited: VisitedLand, land: BitSet?, touched: BitSet, wanted: BitSet = visited.counted(land)): BitSet {
+        val open = (wanted.clone() as BitSet).apply { and(touched) }
         val last = lastCopy(plain(origin.folder.resolve(region)), region) ?: return open
-        open.stream().toArray().forEach { if (last.covers.has(it, visited)) open.clear(it) }
+        val yours = visited.counted(land)
+        // When other land was last changed is not known, so only a copy from this time counts.
+        open.stream().toArray().forEach { if (last.covers.has(it, visited) && (yours[it] || last.now)) open.clear(it) }
         return open
     }
 
@@ -102,9 +121,9 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
             copy(into)
             visited.then?.write(into, region)
             // After the copy: without its note a copy only means one more is made.
-            val covers = Covers(minute, visited.counted(land), visited)
+            val covers = Covers(minute, wanted(visited, land), visited)
             SafeFiles.writeString(into.resolve(region + NOTE), covers.text())
-            copies[file] = Copy(into, covers)
+            copies[file] = Copy(into, covers, now = true)
             BackupLimit.look()
         } catch (e: Exception) {
             used -= size
@@ -198,7 +217,7 @@ class LiveCopies(private val root: Path, private val limit: () -> Long? = { Back
                 Files.newDirectoryStream(batch, "*$NOTE").use { notes ->
                     for (note in notes) {
                         val region = note.fileName.toString().removeSuffix(NOTE)
-                        copies[plain(origin.folder.resolve(region))] = Copy(batch, Covers.read(note) ?: continue)
+                        copies[plain(origin.folder.resolve(region))] = Copy(batch, Covers.read(note) ?: continue, now = false)
                     }
                 }
             } catch (e: Exception) {

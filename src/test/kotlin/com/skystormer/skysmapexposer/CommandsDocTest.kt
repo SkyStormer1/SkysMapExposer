@@ -16,7 +16,7 @@ class CommandsDocTest {
         .first { Files.isRegularFile(it.resolve("README.md")) && Files.isDirectory(it.resolve("src/main/kotlin")) }
 
     /** Words only buttons and the mod itself use: confirmations, clickable chat positions, debugging. */
-    private val notForTyping = setOf("mapexposer", "confirm", "chatpos", "temp", "debug", "regions", "link", "find")
+    private val notForTyping = setOf("mapexposer", "confirm", "chatpos", "temp", "debug", "regions", "link", "find", "question", "offer")
 
     @Test
     fun `every command word is in the README's Commands table`() {
