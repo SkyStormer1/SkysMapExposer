@@ -1,8 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.RecordJournal
-import com.skystormer.skysmapexposer.SafeFiles
-import com.skystormer.skysmapexposer.SavedRecord
+import com.skystormer.skysmapexposer.ChunkRecord
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.chunkKey
@@ -12,7 +10,6 @@ import net.minecraft.world.level.ChunkPos
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 
 /**
  * Compact per-dimension index of chunks synced into Voxy (or worldmap) from BlueMap, storing a
@@ -25,20 +22,17 @@ import java.util.concurrent.RejectedExecutionException
  *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
  */
 class VoxySyncIndex(
-    private val folder: Path,
-    private val io: Executor,
-    private val prefix: String = "voxy-sync",
-) : SavedRecord {
+    folder: Path,
+    io: Executor,
+    prefix: String = "voxy-sync",
+) : ChunkRecord(folder, io, prefix, MAGIC, "Voxy sync") {
 
-    private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val syncedCounts = ConcurrentHashMap<String, Int>()
     private val hires3dCounts = ConcurrentHashMap<String, Int>()
-    private val changed = HashSet<String>()
-    private val journal = RecordJournal(::fileFor)
 
     @Synchronized
     fun get(dimension: String, chunkX: Int, chunkZ: Int): Int =
-        entriesIn(dimension).get(chunkKey(chunkX, chunkZ))
+        valuesIn(dimension).get(chunkKey(chunkX, chunkZ))
 
     @Synchronized
     fun isExternal(dimension: String, chunkX: Int, chunkZ: Int): Boolean =
@@ -46,7 +40,7 @@ class VoxySyncIndex(
 
     @Synchronized
     fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
-        val map = entriesIn(dimension)
+        val map = valuesIn(dimension)
         val key = chunkKey(chunkX, chunkZ)
         val prev = map.put(key, EXTERNAL)
         if (prev > 0) {
@@ -59,7 +53,7 @@ class VoxySyncIndex(
     @Synchronized
     fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false) {
         val packed = pack(hash24, maxSectionOffset, hires3d)
-        val map = entriesIn(dimension)
+        val map = valuesIn(dimension)
         val key = chunkKey(chunkX, chunkZ)
         val prev = map.put(key, packed)
         if (prev != packed) {
@@ -78,7 +72,7 @@ class VoxySyncIndex(
     @Synchronized
     fun remove(dimension: String, chunkX: Int, chunkZ: Int) {
         val key = chunkKey(chunkX, chunkZ)
-        val removed = entriesIn(dimension).remove(key)
+        val removed = valuesIn(dimension).remove(key)
         if (removed > 0) {
             changed(dimension, key, 0)
             syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
@@ -135,100 +129,22 @@ class VoxySyncIndex(
 
     /** O(1) count of synced chunks in [dimension] (maintained incrementally; lock-free once loaded). */
     fun count(dimension: String): Int = syncedCounts[dimension] ?: synchronized(this) {
-        entriesIn(dimension)
+        valuesIn(dimension)
         syncedCounts[dimension] ?: 0
     }
 
     /** O(1) count of 3D PRBM-synced chunks in [dimension] (maintained incrementally; lock-free once loaded). */
     fun countHires3d(dimension: String): Int = hires3dCounts[dimension] ?: synchronized(this) {
-        entriesIn(dimension)
+        valuesIn(dimension)
         hires3dCounts[dimension] ?: 0
     }
 
-    private fun changed(dimension: String, key: Long, value: Int) {
-        changed.add(dimension)
-        journal.changed(dimension, key, value)
+    override fun wasRead(dimension: String, values: Long2IntOpenHashMap) {
+        syncedCounts[dimension] = values.values.intStream().filter { it > 0 }.count().toInt()
+        hires3dCounts[dimension] = values.values.intStream().filter(::isHires3d).count().toInt()
     }
 
-    /** What is new since the last save, to be written down by whoever saves. */
-    @Synchronized
-    override fun takeNew(): List<() -> Unit> = journal.dimensions().map { dimension ->
-        val new = checkNotNull(journal.take(dimension));
-        { if (!journal.add(dimension, new)) synchronized(this) { journal.giveBack(dimension, new) } }
-    }
-
-    @Synchronized
-    override fun takeAll(): List<() -> Unit> = changed.toList().map { dimension ->
-        changed.remove(dimension)
-        val new = journal.take(dimension)
-        val copy = Long2IntOpenHashMap(entriesIn(dimension));
-        {
-            // What is new first. If the game closes before the small file is gone, it still ends with how things are now.
-            val added = new == null || journal.add(dimension, new)
-            if (write(fileFor(dimension), copy)) journal.done(dimension)
-            else synchronized(this) {
-                changed.add(dimension)
-                if (!added) journal.giveBack(dimension, checkNotNull(new))
-            }
-        }
-    }
-
-    /**
-     * Writes every dimension that has changed, [by] a thread that is not the client's. What cannot be
-     * written now is still to be.
-     */
-    fun save(by: Executor = io) {
-        if (synchronized(this) { changed.isEmpty() }) return
-        try {
-            by.execute { takeAll().forEach { it() } }
-        } catch (_: RejectedExecutionException) {
-            // The session has ended: still to be written, if by another thread.
-        }
-    }
-
-    private fun entriesIn(dimension: String): Long2IntOpenHashMap =
-        byDimension.getOrPut(dimension) {
-            read(fileFor(dimension)).also { map ->
-                // The game closed before these were in the whole file.
-                if (journal.read(dimension) { key, value -> if (value == 0) map.remove(key) else map.put(key, value) }) changed.add(dimension)
-                var synced = 0
-                var hires = 0
-                val iter = map.long2IntEntrySet().fastIterator()
-                while (iter.hasNext()) {
-                    val value = iter.next().intValue
-                    if (value > 0) synced++
-                    if (isHires3d(value)) hires++
-                }
-                syncedCounts[dimension] = synced
-                hires3dCounts[dimension] = hires
-            }
-        }
-
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
-
-    private fun read(path: Path): Long2IntOpenHashMap {
-        val map = Long2IntOpenHashMap()
-        map.defaultReturnValue(0)
-        SafeFiles.readRecord(path, MAGIC, "Voxy sync") { input ->
-            repeat(input.readInt()) { map.put(input.readLong(), input.readInt()) }
-        }
-        return map
-    }
-
-    private fun write(path: Path, map: Long2IntOpenHashMap) = SafeFiles.writeRecord(path, MAGIC) { output ->
-        var synced = 0
-        val countIter = map.long2IntEntrySet().fastIterator()
-        while (countIter.hasNext()) if (countIter.next().intValue > 0) synced++
-        output.writeInt(synced)
-        val iter = map.long2IntEntrySet().fastIterator()
-        while (iter.hasNext()) {
-            val entry = iter.next()
-            if (entry.intValue > 0) {
-                output.writeLong(entry.longKey)
-                output.writeInt(entry.intValue)
-            }
-        }
-    }
+    override fun isSaved(value: Int): Boolean = value > 0
 
     /** Coalesces rapid live SSE tile notifications per tile with debounce + max-wait bounds. */
     class DebounceQueue {
