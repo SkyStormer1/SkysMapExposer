@@ -142,8 +142,13 @@ object BackupCommands {
             return 1
         }
         // In the history from its first region on: after a crash, undo would else take back the change before it.
-        preview.started = { before -> changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), before, root = root) }
+        preview.started = { before ->
+            changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.the_restore_of", name), before, root = root)
+            UnfinishedUndo.forget(root)
+        }
+        UnfinishedUndo(adapter.regionExtension, name, redo = false, restore = true).write(root)
         val refused = adapter.restore(preview) { restored, note ->
+            UnfinishedUndo.forget(root)
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
@@ -156,6 +161,7 @@ object BackupCommands {
             note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         }
         if (refused != null) {
+            UnfinishedUndo.forget(root)
             context.source.sendError(Component.literal(refused))
             return 0
         }
@@ -176,6 +182,20 @@ object BackupCommands {
     }
 
     // ---- undo and redo ----
+
+    /** You joined a server: says so once if you left it before an undo or restore you confirmed had begun, or part way through its first half. Client thread. */
+    fun joined() {
+        // It goes on without you once the files are being put back.
+        if (Backups.restoring) return
+        val root = backupRoot() ?: return
+        val left = UnfinishedUndo.read(root)?.takeIf { it.map == MapMods.adapter?.regionExtension } ?: return
+        UnfinishedUndo.forget(root)
+        val said = Ui.text(if (left.restore) "skysmapexposer.backup.not_restored" else if (left.redo) "skysmapexposer.backup.not_redone" else "skysmapexposer.backup.not_undone", left.what)
+        // Asks again first: you may have explored there since.
+        val command = if (left.restore) "/mapexposer restore \"${left.what}\"" else if (left.redo) "/mapexposer redo" else "/mapexposer undo"
+        val button = if (left.restore) Ui.text("skysmapexposer.backup.restore_button") else "[${Ui.text(if (left.redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")}]"
+        Ui.notice(Component.literal(said).append(ChatButton.of(button, command, Ui.text("skysmapexposer.backup.tries_again"))))
+    }
 
     private const val HISTORY = "history.json"
 
@@ -264,8 +284,13 @@ object BackupCommands {
         // Nothing else can change the history meanwhile: no job or other restore starts while this runs. Once it is
         // over, [history] is saved over what is noted while it is not.
         val begun = beginning(root, adapter.regionExtension, step.what, redo)
-        preview.started = begun
+        preview.started = {
+            begun(it)
+            UnfinishedUndo.forget(root)
+        }
+        UnfinishedUndo(adapter.regionExtension, step.what, redo).write(root)
         val refused = adapter.restore(preview) { restored, note ->
+            UnfinishedUndo.forget(root)
             if (restored == null) {
                 context.source.sendError(Component.literal(note!!))
                 return@restore
@@ -286,6 +311,7 @@ object BackupCommands {
             note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
         }
         if (refused != null) {
+            UnfinishedUndo.forget(root)
             context.source.sendError(Component.literal(refused))
             return 0
         }

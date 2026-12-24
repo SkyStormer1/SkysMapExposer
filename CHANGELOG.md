@@ -13,6 +13,7 @@ Fixes only: nothing new, and no settings changed.
 - Undo on JourneyMap's map holds now when JourneyMap saves the undone picture over it, and keeps what you explored meanwhile. If it can't be made to hold, you are told.
 - An undo on JourneyMap's map is saved right away. The undone download could be back if the game crashed within a minute of it.
 - Undo finds a download you left the server during.
+- If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
 - If the game crashes during a download, clear, friend's map, restore, undo or redo, undo takes back that one, not the change before it.
 - `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
 - Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.

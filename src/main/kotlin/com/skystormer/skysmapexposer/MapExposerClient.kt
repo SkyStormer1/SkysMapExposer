@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -128,6 +129,7 @@ object MapExposerClient : ClientModInitializer {
                 Session.start(addressOf(client))
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
+                BackupCommands.joined()
                 CaveNotice.forget()
                 PlayerBeacon.reset()
             }

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.UndoHistory
+import com.skystormer.skysmapexposer.backups.UnfinishedUndo
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.overlay.ClearRules
@@ -294,6 +295,20 @@ class RestoreTest {
         noted.clear()
         assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server) { _, _, _ -> throw java.io.IOException("in use") } }
         assertTrue(noted.isEmpty())
+    }
+
+    @Test
+    fun `an undo you left before it was done is known the next time, once`(@TempDir root: Path) {
+        assertNull(UnfinishedUndo.read(root))
+        UnfinishedUndo(".zip", "download from BlueMap at 10:00", redo = false).write(root)
+        val left = UnfinishedUndo.read(root)!!
+        assertEquals(listOf(".zip", "download from BlueMap at 10:00", false, false), listOf(left.map, left.what, left.redo, left.restore))
+        UnfinishedUndo.forget(root)
+        assertNull(UnfinishedUndo.read(root))
+        UnfinishedUndo(".png", "a copy", redo = false, restore = true).write(root)
+        assertTrue(UnfinishedUndo.read(root)!!.restore)
+        Files.writeString(root.resolve("undo-begun.json"), "??")
+        assertNull(UnfinishedUndo.read(root))
     }
 
     @Test
