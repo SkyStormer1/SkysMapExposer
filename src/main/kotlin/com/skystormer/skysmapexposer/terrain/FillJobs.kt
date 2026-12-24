@@ -156,6 +156,8 @@ internal object FillJobs {
 
     /** Before each piece: waits while memory is low or a mod is behind, and stops before the drive is full, as the mods and the spare tiles write to it. */
     internal fun beforePiece(job: FillJob) {
+        // Between two worlds nobody can say what you have loaded, and all of it would count as loaded, so as done.
+        while (!job.cancelled && liveDimension == null) Thread.sleep(250)
         waitForRoom(job)
         waitWhileBusy(job)
         if (job.cancelled) return

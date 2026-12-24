@@ -144,7 +144,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 job.session.tiles.busy.get() > 0 ||
                 System.currentTimeMillis() < tiles.nextRetryAt ||
                 (job.voxyEnabled && VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE) ||
-                (!job.voxyEnabled && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
+                (!job.voxyEnabled && job.copies.isEmpty() && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
             )
         ) {
             if (MemoryGuard.game.low) {

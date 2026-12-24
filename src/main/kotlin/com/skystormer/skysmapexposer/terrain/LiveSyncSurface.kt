@@ -103,6 +103,7 @@ internal object LiveSyncSurface {
                 }
             },
         ) else LiveSyncVoxy.Planned(emptyList(), 0L)
+        if (job.stopped) return Looked(false)
         val planned = plan.chunks
         val againAt = plan.againAt
 

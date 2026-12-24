@@ -75,6 +75,7 @@ internal object LiveSyncHires {
             job, target, candidates, hires3d = true, forceNetwork, checkContentHash, nowMs, changedAfter,
             leaveOut = { _, synced -> over3dCap && !VoxySyncIndex.isHires3d(synced) }, downgrade = { false },
         )
+        if (job.stopped) return Looked(false)
         val planned = plan.chunks
         fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else plan.againAt)
         if (planned.isEmpty()) return looked(!skipped)

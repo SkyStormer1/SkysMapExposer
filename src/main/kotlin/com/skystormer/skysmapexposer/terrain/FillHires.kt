@@ -333,8 +333,8 @@ internal object FillHires {
                 }
             }
         }
-        // What a failed tile covers is left for the next try, not built with a hole in it, until the last.
-        if (!lastTry && failedCoords.isNotEmpty()) plan.chunks.removeAll { pos -> tilesUnder(pos, layout).any { it in failedCoords } }
+        // What a failed tile covers is left for the next try or, after the last, for the next fill: built with a hole in it, it would count as there.
+        if (failedCoords.isNotEmpty()) plan.chunks.removeAll { pos -> tilesUnder(pos, layout).any { it in failedCoords } }
 
         val now = System.currentTimeMillis()
         val hashes = HashMap<ChunkPos, Int>(plan.chunks.size)

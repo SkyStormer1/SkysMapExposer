@@ -177,15 +177,16 @@ internal fun VoxyTarget.deliver(
     val worlds = session.records.voxyWorlds
     val known = worlds.isAbout(dimension, cx, cz, worldId)
     if (fillsEmpty || (known && !session.mayHoldExplored(dimension, cx, cz, synced))) {
-        if (fillsEmpty) {
-            session.keptGround.forget(dimension, cx, cz)
-            session.servedGround.forget(dimension, cx, cz)
-            session.records.voxyServed.forget(dimension, cx, cz)
-        }
         val given = index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) {
             accept(chunk, planned.oldMaxSectionY(chunk.minSectionY), emptySection, replaceExisting = !fillsEmpty)
         }
         if (given) {
+            // Only now: until then they tell whether the server sent something since this was planned.
+            if (fillsEmpty) {
+                session.keptGround.forget(dimension, cx, cz)
+                session.servedGround.forget(dimension, cx, cz)
+                session.records.voxyServed.forget(dimension, cx, cz)
+            }
             worlds.note(dimension, cx, cz, worldId)
             VoxyInLine.game.gave(dimension, cx, cz, VoxySyncIndex.pack(hash24, chunk.maxOccupiedSection, hires3d))
         }

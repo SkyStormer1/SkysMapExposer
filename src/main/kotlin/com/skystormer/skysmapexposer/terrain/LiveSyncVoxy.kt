@@ -45,6 +45,8 @@ internal object LiveSyncVoxy {
                     index.isExternal(job.dimension, pos.x(), pos.z()) -> false
                     else -> {
                         if (mask == -1) mask = target.wantsSectionColumn(section.first, section.second)
+                        // Stopping, Voxy is closed and says "not empty" of everything.
+                        if (job.stopped) return Planned(planned, againAt)
                         val isAir = VoxyTarget.isEmptyIn(mask, pos)
                         if (!isAir) {
                             index.markExternal(job.dimension, pos.x(), pos.z())

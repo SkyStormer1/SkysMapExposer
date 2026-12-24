@@ -351,6 +351,16 @@ class LiveSyncTilesTest {
     }
 
     @Test
+    fun `stopping, with Voxy closed already, nothing is put down as not ours`() {
+        val hires = Hires()
+        hires.field(0, 0, 20)
+        hires.job.stopped = true
+        game.target.close()
+        assertFalse(hires.sync().settled)
+        assertFalse(game.session.voxySyncIndex.isExternal(OVERWORLD, 0, 0))
+    }
+
+    @Test
     fun `a job that was stopped writes nothing more`() {
         val flat = Flat()
         flat.field(0, 0, 30)
