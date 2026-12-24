@@ -1,13 +1,14 @@
 package com.skystormer.skysmapexposer
 
-import com.mojang.serialization.Lifecycle
+import com.skystormer.skysmapexposer.TestGround.Face
+import com.skystormer.skysmapexposer.TestGround.tile
+import com.skystormer.skysmapexposer.TestGround.top
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
 import com.skystormer.skysmapexposer.terrain.ColumnChange
 import com.skystormer.skysmapexposer.terrain.DrawnGround
 import com.skystormer.skysmapexposer.terrain.FlatGround
-import com.skystormer.skysmapexposer.terrain.HiresTile
 import com.skystormer.skysmapexposer.terrain.ServerSideChunks
 import com.skystormer.skysmapexposer.terrain.TextureBlocks
 import com.skystormer.skysmapexposer.terrain.goneIfNotDrawn
@@ -23,18 +24,10 @@ import me.cortex.voxy.common.voxelization.WorldVoxilizedSectionMipper
 import me.cortex.voxy.common.world.WorldEngine
 import me.cortex.voxy.common.world.WorldUpdater
 import me.cortex.voxy.common.world.other.Mapper
-import net.minecraft.SharedConstants
-import net.minecraft.core.MappedRegistry
-import net.minecraft.core.RegistrationInfo
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.Registries
-import net.minecraft.server.Bootstrap
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.biome.Biome
-import net.minecraft.world.level.biome.BiomeGenerationSettings
-import net.minecraft.world.level.biome.BiomeSpecialEffects
 import net.minecraft.world.level.biome.Biomes
-import net.minecraft.world.level.biome.MobSpawnSettings
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.StairBlock
@@ -47,52 +40,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /** Updating ground you explored from BlueMap: what it shows is written, everything it cannot see stays. */
 class ExploredGroundTest {
-
-    /** One block face: the block it belongs to, the way it looks, its texture and light. */
-    private class Face(val x: Int, val y: Int, val z: Int, val dx: Int, val dy: Int, val dz: Int, val texture: String, val sky: Int = 15)
-
-    private fun top(x: Int, y: Int, z: Int, texture: String, sky: Int = 15) = Face(x, y, z, 0, 1, 0, texture, sky)
-
-    private fun tile(faces: List<Face>): HiresTile {
-        val corners = faces.size * 6
-        val buffer = ByteBuffer.allocate(256 + corners * 21 + faces.size * 12).order(ByteOrder.LITTLE_ENDIAN)
-        fun u24(v: Int) { buffer.put(v.toByte()).put((v shr 8).toByte()).put((v shr 16).toByte()) }
-        fun attribute(name: String, type: Int) {
-            buffer.put(name.toByteArray()).put(0).put(type.toByte())
-            while (buffer.position() % 4 != 0) buffer.put(0)
-        }
-        buffer.put(1).put(6)
-        u24(corners)
-        u24(0)
-        attribute("position", 0x21)
-        for (f in faces) for ((a, b) in listOf(0 to 0, 1 to 0, 1 to 1, 0 to 0, 1 to 1, 0 to 1)) {
-            val at = when {
-                f.dy != 0 -> Triple(a, maxOf(f.dy, 0), b)
-                f.dx != 0 -> Triple(maxOf(f.dx, 0), a, b)
-                else -> Triple(a, b, maxOf(f.dz, 0))
-            }
-            buffer.putFloat((f.x + at.first).toFloat()).putFloat((f.y + at.second).toFloat()).putFloat((f.z + at.third).toFloat())
-        }
-        attribute("normal", 0x23)
-        for (f in faces) repeat(6) { buffer.put((f.dx * 127).toByte()).put((f.dy * 127).toByte()).put((f.dz * 127).toByte()) }
-        attribute("color", 0x23)
-        repeat(corners * 3) { buffer.put(-1) }
-        attribute("ao", 0x07)
-        repeat(corners) { buffer.put(-1) }
-        attribute("sunlight", 0x03)
-        for (f in faces) repeat(6) { buffer.put(f.sky.toByte()) }
-        attribute("blocklight", 0x03)
-        repeat(corners) { buffer.put(0) }
-        while (buffer.position() % 4 != 0) buffer.put(0)
-        faces.forEachIndexed { i, f -> buffer.putInt(NAMES.indexOf("minecraft:block/${f.texture}").also { check(it >= 0) }).putInt(i * 6).putInt(6) }
-        buffer.putInt(-1)
-        return HiresTile.read(buffer.array().copyOf(buffer.position()))
-    }
 
     private fun rebuild(faces: List<Face>): BuiltChunk {
         val rebuilder = ChunkRebuilder(blocks, BiomePicker.build(registries, "minecraft:overworld"), PalettedContainerFactory.create(registries), MIN_Y, HEIGHT)
@@ -316,31 +266,16 @@ class ExploredGroundTest {
         private const val HEIGHT = 128
         private const val GROUND = 40
         private val POS = ChunkPos(3, -5)
-        private val NAMES = listOf("grass_block_top", "grass_block_side", "dirt", "stone", "oak_planks", "water_still").map { "minecraft:block/$it" }
+        private val NAMES = TestGround.NAMES
         private lateinit var registries: RegistryAccess
         private lateinit var blocks: TextureBlocks
 
         @BeforeAll
         @JvmStatic
         fun start() {
-            SharedConstants.tryDetectVersion()
-            Bootstrap.bootStrap()
-            val biomes = MappedRegistry<Biome>(Registries.BIOME, Lifecycle.stable())
-            for (key in listOf(Biomes.PLAINS, Biomes.DESERT)) {
-                val biome = Biome.BiomeBuilder().hasPrecipitation(false).temperature(1f).downfall(0f)
-                    .specialEffects(BiomeSpecialEffects.Builder().waterColor(0x3F76E4).build())
-                    .mobSpawnSettings(MobSpawnSettings.EMPTY).generationSettings(BiomeGenerationSettings.EMPTY).build()
-                biomes.register(key, biome, RegistrationInfo.BUILT_IN)
-            }
-            biomes.bindAllTagsToEmpty()
-            registries = RegistryAccess.ImmutableRegistryAccess(listOf(biomes.freeze()))
-            fun names(vararg short: String) = short.map { "minecraft:block/$it" }.toSet()
-            val textures: Map<Block, Set<String>> = mapOf(
-                Blocks.GRASS_BLOCK to names("grass_block_top", "grass_block_side", "dirt"), Blocks.DIRT to names("dirt"),
-                Blocks.STONE to names("stone"), Blocks.OAK_PLANKS to names("oak_planks"), Blocks.OAK_STAIRS to names("oak_planks"),
-                Blocks.WATER to names("water_still"),
-            )
-            blocks = TextureBlocks(textures, textures.entries.flatMap { (b, t) -> t.map { it to b } }.groupBy({ it.first }, { it.second }))
+            TestGround.start()
+            registries = TestGround.registries
+            blocks = TestGround.blocks
         }
     }
 
