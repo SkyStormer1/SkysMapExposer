@@ -22,7 +22,9 @@ internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val
 
     private val planned: Set<Pair<Int, Int>> = remaining.keys.toSet()
     private val completed = HashSet<Pair<Int, Int>>()
-    private val seen = HashSet<Pair<Int, Int>>()
+
+    /** Those asked for or done with. Kept as it goes: counted at each step, a big fill would spend minutes on it. */
+    private val accounted = HashSet<Pair<Int, Int>>()
     private var fetched = 0
 
     val totalPieces: Int = pieces.size
@@ -41,7 +43,7 @@ internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val
 
     val estimatedTotalBytes: Long
         @Synchronized get() = ProgressBossBar.estimateSingleTypeTotalBytes(
-            doneTiles = completed.size + seen.count { it !in completed },
+            doneTiles = accounted.size,
             totalTiles = totalTiles,
             fetchedTiles = fetched,
             downloadedBytes = bytes,
@@ -55,7 +57,7 @@ internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val
                 fetched++
                 bytes += size
             }
-            if (coord in planned) seen.add(coord)
+            if (coord in planned) accounted.add(coord)
         }
         changed()
     }
@@ -69,6 +71,7 @@ internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val
                 if (left <= 1) {
                     remaining.remove(c)
                     completed.add(c)
+                    accounted.add(c)
                 } else {
                     remaining[c] = left - 1
                 }
