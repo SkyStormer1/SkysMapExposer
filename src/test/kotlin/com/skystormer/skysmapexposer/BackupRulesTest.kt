@@ -1,10 +1,12 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.BobbyCopies
 import com.skystormer.skysmapexposer.backups.LiveCopies
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.NotCopied
 import com.skystormer.skysmapexposer.backups.RecordsThen
 import com.skystormer.skysmapexposer.backups.UndoHistory
@@ -269,7 +271,7 @@ class BackupRulesTest {
 
     // --- Undo without a copy ---
 
-    private fun preview(batch: Path) = Backups.preview(root, batch.fileName.toString(), false, "here", null).first!!
+    private fun preview(batch: Path) = Backups.preview(root, batch.fileName.toString(), false, "here", null, MapHome(map.parent, "xaero/world-map") { null }).first!!
 
     private fun undoBatch(created: Long): Path {
         val batch = Files.createDirectories(root.resolve("2026-01-05_10-00-00-Overworld"))
@@ -339,7 +341,7 @@ class BackupRulesTest {
         assertEquals(mapOf((0 to 0) to bits(0)), plan.clear)
         assertEquals(listOf(2, 1, 1), listOf(plan.cleared, plan.stays, plan.newer))
         val said = plan.describe(redo = false)
-        assertTrue("1 region had no land you were in" in said, said)
+        assertTrue("1 region had no land that you or a friend explored" in said, said)
         assertTrue("What you saw there stays" in said, said)
         assertTrue("What your map drew there since goes too" in said, said)
     }
@@ -435,7 +437,7 @@ class BackupRulesTest {
         val plan = UndoPlan.of(preview(batch), records, sure = true, redo = false)
         val said = plan.describe(redo = false, limit = 400)
         assertTrue("1 region goes back as it was." in said, said)
-        assertTrue("1 region had no land you were in" in said, said)
+        assertTrue("1 region had no land that you or a friend explored" in said, said)
         assertTrue("had no room for a copy" in said, said)
         assertTrue("you can't take this back" in said, said)
         assertFalse("you can't take this back" in plan.describe(redo = false, limit = 500))
@@ -645,6 +647,10 @@ class BackupRulesTest {
         assertEquals(true, BobbyCopies.isOfWorld(origin, batch, store))
         assertEquals(false, BobbyCopies.isOfWorld(origin, batch, folder.resolve("bobby/999/overworld")))
         assertNull(BobbyCopies.isOfWorld(origin, batch, null))
+        val old = Backups.Origin(world, SURFACE, folder.resolve("first/.bobby/here/12345/overworld"), "here")
+        assertEquals(true, BobbyCopies.isOfWorld(old, batch, folder.resolve("copied/.bobby/here/12345/overworld")), "the game folder was copied")
+        assertEquals(false, BobbyCopies.isOfWorld(old, batch, folder.resolve("copied/.bobby/here/999/overworld")))
+        assertNull(BobbyCopies.isOfWorld(Backups.Origin(world, SURFACE, folder.resolve("first").resolve(batch.fileName), "here"), batch, store))
         assertNotEquals(batch, live.batchForBobby(world, folder.resolve("bobby/999/overworld")), "another world has a batch of its own")
         assertEquals(1, BackupLimit.batches(root).count { !it.old }, "counted in the limit")
         Files.write(batch.resolve(BobbyCopies.FILE), byteArrayOf(0, 0, 0, 7, 0, 0, 0, 7, 0, 0), StandardOpenOption.APPEND)
@@ -714,6 +720,225 @@ class BackupRulesTest {
         records.sawReal(world, 4, 0, 106, arrived = false)
         assertEquals(mapOf((0 to 0) to bits(1, 2)), UndoPlan.of(preview(batch), records, sure = true, redo = false).clear)
         assertTrue(VisitedLand.exploredForFile(records, world, 1, 0))
+    }
+
+    // --- Land from a friend's map ---
+
+    /** A friend's file goes onto the map: chunks [chunks] of region 0, 0, of which [explored] were explored. */
+    private fun addFriends(minute: Int, vararg chunks: Int, explored: BitSet = BitSet()) {
+        DownloadedGround.noteFriends(records, world, 0, 0, chunks.map { it to 0 }, explored, map)
+        for (x in chunks) {
+            records.givenLand.note(world, x, 0, if (explored[x]) minute else -minute)
+            records.writtenIn(map).note(world, x, 0, minute)
+        }
+    }
+
+    /** BlueMap goes over [chunks]. */
+    private fun download(minute: Int, vararg chunks: Int) {
+        DownloadedGround.clear(records, world, chunks.map { it to 0 }, map)
+        for (x in chunks) {
+            records.downloadedGround.record(world, x, 0, minute)
+            records.writtenIn(map).note(world, x, 0, minute)
+        }
+    }
+
+    /** What a job does before it changes region 0, 0, at [minute], by the rule for what is copied. Returns its batch. */
+    private fun before(name: String, minute: Int, takesOff: Boolean = false): Path {
+        val batch = Files.createDirectories(root.resolve(name))
+        Backups.Origin(world, SURFACE, map, "here", minute * MINUTE).write(batch)
+        val land = land()
+        if (land.worthCopying(BitSet())) Backups.copyAside(map, batch, "0_0.zip")
+        else NotCopied.write(batch, "0_0.zip", if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED, minute * MINUTE)
+        land.then!!.write(batch, "0_0.zip")
+        return batch
+    }
+
+    private fun undoOf(batch: Path) = UndoPlan.of(preview(batch), records, sure = true, redo = false)
+
+    @Test
+    fun `land a friend explored is copied, and undo, redo and restore bring it back as a friends`() {
+        val now = Clock.nowMinutes()
+        Files.writeString(map.resolve("0_0.zip"), "the friend's")
+        addFriends(now - 9, 1, 2, explored = bits(1))
+        val batch = before("2026-01-05_10-00-00-Overworld", now)
+        assertTrue(Files.exists(batch.resolve("0_0.zip")))
+        Files.writeString(map.resolve("0_0.zip"), "the download")
+        download(now, 1, 2)
+        val redo = putBack(batch)
+        assertEquals("the friend's", Files.readString(map.resolve("0_0.zip")))
+        assertEquals(listOf(now - 9, 9 - now), (1..2).map { records.givenLand.lastSeen(world, it, 0) })
+        val again = putBack(redo)
+        assertEquals(listOf(0, 0), (1..2).map { records.givenLand.lastSeen(world, it, 0) })
+        putBack(again)
+        assertEquals(listOf(now - 9, 9 - now), (1..2).map { records.givenLand.lastSeen(world, it, 0) })
+        // The server's land comes over it: copied first, and left alone without room.
+        assertEquals(bits(1), live(limit = 0).before(origin, "0_0.zip", land(), BitSet(), bits(1), now))
+        assertTrue(live().before(origin, "0_0.zip", land(), BitSet(), bits(1), now).isEmpty)
+        val copy = root.resolve(Backups.names(root).single { "live-sync" in it })
+        ServerGround.note(records, world, 1, 0, 9000, biomesKnown = true, map = map)
+        putBack(copy)
+        assertEquals(now - 9, records.givenLand.lastSeen(world, 1, 0))
+        assertFalse(ServerGround.isServers(records, world, 1, 0))
+    }
+
+    @Test
+    fun `a friends land that is not copied is said to be gone, never to be downloaded again`() {
+        addFriends(90, 1, 2, 3)
+        assertEquals(1, VisitedLand.friendsNotCopied(records, world, listOf(0 to 0, 1 to 0), map, sure = true))
+        assertEquals(0, VisitedLand.friendsNotCopied(records, world, listOf(0 to 0), map, sure = true) { x, _ -> x > 3 }, "it doesn't go there")
+        val download = before("2026-01-05_10-00-00-Overworld", 100)
+        assertTrue(preview(download).notCopied.isNotEmpty())
+        download(101, 1, 2)
+        val undo = undoOf(download)
+        assertEquals(mapOf((0 to 0) to bits(1, 2)), undo.clear)
+        assertEquals(1, undo.friendsGone)
+        assertTrue("add the file again" in undo.describe(redo = false))
+        assertTrue("add the file again" in undo.done())
+        // Taking off the friend's map itself.
+        val added = Files.createDirectories(root.resolve("2026-01-05_09-00-00-Overworld"))
+        Backups.Origin(world, SURFACE, map, "here", 80 * MINUTE).write(added)
+        NotCopied.write(added, "0_0.zip", NotCopied.Why.NOT_VISITED, 80 * MINUTE)
+        DownloadedGround.clear(records, world, listOf(1 to 0, 2 to 0), map)
+        val said = undoOf(added)
+        assertEquals(mapOf((0 to 0) to bits(3)), said.clear)
+        assertFalse("download it again" in said.describe(redo = false), said.describe(redo = false))
+        assertTrue("add the file again" in said.describe(redo = false))
+        // Explored by you or your friend too: then the region is copied after all.
+        records.visits.record(world, 9, 0, 50)
+        assertEquals(0, VisitedLand.friendsNotCopied(records, world, listOf(0 to 0), map, sure = true))
+    }
+
+    @Test
+    fun `two friends files with a download in between are undone one by one`() {
+        val first = before("2026-01-05_10-00-00-a", 90)
+        addFriends(90, 1, 2)
+        // All within a minute, so the times say nothing.
+        val download = before("2026-01-05_10-00-01-b", 90)
+        download(90, 2, 3)
+        val second = before("2026-01-05_10-00-02-c", 90)
+        addFriends(90, 3, 4)
+        fun undo(batch: Path): UndoPlan = undoOf(batch).also { plan ->
+            DownloadedGround.clear(records, world, plan.clear[0 to 0]?.stream()?.toArray()?.map { it to 0 }.orEmpty(), map)
+        }
+        undo(second).let {
+            assertFalse(it.clear[0 to 0]!![1], "the first friend's stays")
+            assertTrue(it.clear[0 to 0]!![3] && it.clear[0 to 0]!![4])
+            assertEquals(listOf(1, 0), listOf(it.friendsOff, it.friendsGone))
+        }
+        undo(download).let {
+            assertFalse(it.clear[0 to 0]?.get(1) == true)
+            assertEquals(1, it.friendsGone)
+        }
+        assertEquals(bits(1), undo(first).clear[0 to 0])
+    }
+
+    @Test
+    fun `clearing a friends land says that it can't be put back, and forgets it`() {
+        addFriends(90, 1, 2)
+        val clear = before("2026-01-05_10-00-00-Overworld", 100, takesOff = true)
+        DownloadedGround.friendsCleared(records, world, 0, 0) { x, _ -> x == 1 }
+        assertEquals(listOf(0, -90), (1..2).map { records.givenLand.lastSeen(world, it, 0) })
+        val plan = undoOf(clear)
+        assertFalse(plan.any)
+        assertEquals(listOf(0, 1), listOf(plan.lost, plan.friendsGone))
+        assertFalse("download it again" in plan.describe(redo = false))
+    }
+
+    @Test
+    fun `with an old note, a friends land from that same minute is left if something else was written too`() {
+        val batch = undoBatch(100 * MINUTE)
+        NotCopied.write(batch, "0_0.zip", NotCopied.Why.NOT_VISITED, 100 * MINUTE)
+        addFriends(100, 1, 2)
+        assertEquals(bits(1, 2), undoOf(batch).clear[0 to 0], "only the file was added")
+        download(100, 2)
+        assertEquals(bits(2), undoOf(batch).clear[0 to 0])
+    }
+
+    // --- What you want backed up ---
+
+    @Test
+    fun `each choice copies what it says, before a download, a clear and a friends file`() {
+        // A clear takes land off, a download and a file write it. The rule is the same on both maps.
+        for (takesOff in listOf(false, true)) {
+            val noted = if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED
+            assertNull(NotCopied.why(Config.BackUp.EXPLORED, worth = true, takesOff))
+            assertEquals(noted, NotCopied.why(Config.BackUp.EXPLORED, worth = false, takesOff))
+            for (worth in listOf(false, true)) {
+                assertNull(NotCopied.why(Config.BackUp.ALL, worth, takesOff))
+                assertEquals(NotCopied.Why.NOT_WANTED, NotCopied.why(Config.BackUp.NONE, worth, takesOff))
+            }
+        }
+        assertEquals(Config.BackUp.EXPLORED, Config.edits().default<Config.BackUp>("backUpBefore"))
+    }
+
+    @Test
+    fun `each choice says what is copied and how much room that takes`() {
+        Files.write(map.resolve("0_0.zip"), ByteArray(3000))
+        Files.write(map.resolve("1_0.zip"), ByteArray(70_000))
+        allDownloaded()
+        val sizes = BackUpChoice.sizes(map, listOf(0 to 0, 1 to 0, 9 to 9), ".zip", records, world, sure = true)
+        assertEquals(listOf(70_000L, 73_000L, 0L), Config.BackUp.entries.map(sizes::of))
+        assertTrue("up to 69 KB" in BackUpChoice.says(Config.BackUp.EXPLORED, sizes))
+        assertTrue("up to 72 KB" in BackUpChoice.says(Config.BackUp.ALL, sizes))
+        assertTrue("can't be undone" in BackUpChoice.says(Config.BackUp.NONE, sizes))
+        val line = BackUpChoice.line(Config.BackUp.ALL, sizes) { "do ${it.word}" }
+        assertTrue("[Explored land]" in line.string && "[None]" in line.string && "[All land]" !in line.string, line.string)
+        assertEquals(listOf("do explored", "do none"), line.siblings.mapNotNull { (it.style.clickEvent as? net.minecraft.network.chat.ClickEvent.RunCommand)?.command })
+    }
+
+    @Test
+    fun `with all land, undo and redo put back land that was only downloaded, and a friends`() {
+        val now = Clock.nowMinutes()
+        Files.writeString(map.resolve("0_0.zip"), "before")
+        addFriends(now - 9, 1)
+        download(now - 8, 2)
+        assertFalse(land().worthCopying(BitSet()))
+        val batch = undoBatch(System.currentTimeMillis())
+        assertNull(NotCopied.why(Config.BackUp.ALL, land().worthCopying(BitSet()), takesOff = false))
+        Backups.copyAside(map, batch, "0_0.zip")
+        land().then!!.write(batch, "0_0.zip")
+        Files.writeString(map.resolve("0_0.zip"), "after")
+        download(now, 1, 2)
+        assertEquals(listOf(1, 0, 0), undoOf(batch).let { listOf(it.back, it.cleared, it.friendsGone) })
+        val redo = putBack(batch)
+        assertEquals("before", Files.readString(map.resolve("0_0.zip")))
+        assertEquals(listOf(9 - now, now - 8), listOf(records.givenLand.lastSeen(world, 1, 0), records.downloadedGround.lastSeen(world, 2, 0)))
+        putBack(redo)
+        assertEquals("after", Files.readString(map.resolve("0_0.zip")))
+    }
+
+    @Test
+    fun `without a backup an undo clears nothing and says why, before it goes on to an older change`() {
+        val batch = undoBatch(100 * MINUTE)
+        NotCopied.write(batch, "0_0.zip", NotCopied.Why.NOT_WANTED, 100 * MINUTE)
+        download(101, 1, 2)
+        assertTrue(Backups.hasCopies(batch), "it stays in the history, so it is not passed over")
+        val plan = undoOf(batch)
+        assertFalse(plan.any)
+        assertEquals(1, plan.notWanted)
+        val said = plan.describe(redo = false)
+        assertTrue("as you chose" in said && "download it again" !in said, said)
+    }
+
+    @Test
+    fun `live sync copies land you explored whatever you chose, and all it changes with all land`() {
+        Files.writeString(map.resolve("0_0.zip"), "land")
+        allDownloaded()
+        val land = bits(1, 2)
+        fun live(all: Boolean, limit: Long? = null) = LiveCopies(root, { limit }, { all }) { full++ }
+        val none = live(all = false)
+        none.before(origin, "0_0.zip", land(), land, bits(1), 100)
+        assertEquals(0, copies())
+        val all = live(all = true)
+        repeat(2) { assertTrue(all.before(origin, "0_0.zip", land(), land, bits(1), 100).isEmpty) }
+        assertEquals(1, copies(), "once each time you play")
+        live(all = true).before(origin, "0_0.zip", land(), land, bits(1), 101)
+        assertEquals(2, copies())
+        // Past the limit only land you were in is left alone.
+        records.visits.record(world, 2, 0, 90)
+        assertEquals(bits(2), live(all = true, limit = 0).before(origin, "0_0.zip", land(), land, bits(1, 2), 102))
+        live(all = false).before(origin, "0_0.zip", land(), land, bits(2), 102)
+        assertEquals(3, copies())
     }
 
     /** Every record a restore touches, for chunk ([x], 0). */

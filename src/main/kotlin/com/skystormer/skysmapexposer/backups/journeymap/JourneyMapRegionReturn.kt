@@ -69,7 +69,7 @@ internal object JourneyMapRegionReturn {
         // Still going back, or being seen to: that goes on.
         if (settling != null || Backups.restoring) return
         val going = watch?.takeIf { it.root == root && !it.over }
-        val watch = going ?: PutBackWatch.read(root, ".png")?.takeIf { it.before != null } ?: return
+        val watch = going ?: PutBackWatch.read(root, ".png", JourneyMapBackups.home())?.takeIf { it.before != null } ?: return
         this.watch = watch
         watch.cameBack()
         if (going == null) start(watch)
@@ -100,9 +100,12 @@ internal object JourneyMapRegionReturn {
     internal fun over(noted: PutBackWatch): Boolean = (settling === noted).also { if (it) settling = null }
 
     /** Client thread: JourneyMap told that region ([rx], [rz]) of the world it shows is changed. */
-    internal fun tell(dimension: String, folder: Path, rx: Int, rz: Int) {
-        if (!JourneyMapFiles.held(folder.parent, rx, rz)) JourneyMapFiles.written(dimension, folder, rx, rz, exists = Files.exists(JourneyMapFiles.regionFile(folder, rx, rz)))
-        JourneyMapTerrain.changed(dimension, rx, rz)
+    internal fun tell(target: Backups.Target, rx: Int, rz: Int) {
+        val folder = target.folder
+        if (JourneyMapFiles.heldLayer(folder.parent, target.dimensionId, target.layer, rx, rz) == null) {
+            JourneyMapFiles.written(target.dimensionId, folder, rx, rz, exists = Files.exists(JourneyMapFiles.regionFile(folder, rx, rz)), target.layer)
+        }
+        JourneyMapTerrain.changed(target.dimensionId, rx, rz)
     }
 
     /**
@@ -133,7 +136,7 @@ internal object JourneyMapRegionReturn {
                     wrong++
                     Minecraft.getInstance().execute {
                         Log.guarded("Could not tell JourneyMap of a region put back once more") {
-                            if (JourneyMapFiles.isShown(target.dimensionId, target.folder)) tell(target.dimensionId, target.folder, rx, rz)
+                            if (JourneyMapFiles.isShown(target.dimensionId, target.layer, target.folder)) tell(target, rx, rz)
                         }
                     }
                 } catch (e: Exception) {
@@ -150,13 +153,13 @@ internal object JourneyMapRegionReturn {
         return wrong
     }
 
-    /** Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no day picture of it. */
+    /** Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no picture of it on that layer. */
     private fun rightInMemory(target: Backups.Target, batch: Path, before: Path, entry: String, rx: Int, rz: Int): Boolean? {
         val folder = target.folder
         val was = pictureOf(before, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy of before can't be read")
         val copy = pictureOf(batch, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy can't be read")
         return onClient {
-            val holder = JourneyMapFiles.heldToChange(folder.parent, target.dimensionId, rx, rz) ?: return@onClient null
+            val holder = JourneyMapFiles.heldToChange(folder.parent, target.dimensionId, target.layer, rx, rz) ?: return@onClient null
             val now = JourneyMapFiles.pixelsOf(holder) ?: return@onClient null
             val right = JourneyMapFiles.mergeSince(now, was, copy)
             if (right.contentEquals(now)) return@onClient true

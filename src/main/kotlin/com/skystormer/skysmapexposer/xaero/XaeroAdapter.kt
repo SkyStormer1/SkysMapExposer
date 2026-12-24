@@ -34,6 +34,7 @@ import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.gui.MapPanels
@@ -152,6 +153,8 @@ object XaeroAdapter : MapAdapter {
     override val regionExtension get() = ".zip"
 
     override fun backupTarget(): Backups.Target? = XaeroBackups.backupTarget()
+
+    override fun home() = XaeroBackups.home()
 
     /** The surface's region folder of [dimensionId] while the map shows it, a cave layer of it too (the surface folder holds the cave layers' folders). */
     override fun mappedFolder(dimensionId: String): java.nio.file.Path? = XaeroWriter.shown(dimensionId).first?.base
@@ -347,6 +350,8 @@ object XaeroAdapter : MapAdapter {
     override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
 
     override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync
+
+    override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? = XaeroWriter.drawn(level.dimension().identifier().toString())
 
     override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
 

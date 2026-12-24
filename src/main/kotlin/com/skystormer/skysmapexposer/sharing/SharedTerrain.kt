@@ -1,12 +1,14 @@
 package com.skystormer.skysmapexposer.sharing
 
 import com.skystormer.skysmapexposer.ChatButton
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -33,6 +35,7 @@ import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
+import net.minecraft.network.chat.MutableComponent
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
@@ -109,6 +112,9 @@ object SharedTerrain {
         val cutShort: Boolean = false,
     ) {
         val chunks get() = entries.sumOf { it.chunks }
+
+        /** What is backed up before it is added, by the buttons under it; null for what the settings say. Client thread. */
+        var backUp: Config.BackUp? = null
     }
 
     class SharedOverlay(val state: BlockState, val light: Byte, val glowing: Boolean, val opacity: Int)
@@ -487,8 +493,23 @@ object SharedTerrain {
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
         val line = Component.literal(Ui.plural("skysmapexposer.shared.someones_terrain", file.chunks, file.from, name, layer, file.area.x, file.area.z))
         if (file.cutShort) line.append(Component.literal(Ui.plural("skysmapexposer.shared.cut_short_kept", file.entries.size)))
+        ask(id, file, line)
+    }
+
+    /** The buttons under map file [id] were pressed for another backup, for this file only: asked again with that. Client thread. */
+    fun backUp(id: Int, what: Config.BackUp): Boolean {
+        val file = opened[id] ?: return false
+        file.backUp = what
+        val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
+        ask(id, file, Component.literal(Ui.text("skysmapexposer.backup.file_again", file.from, name)))
+        return true
+    }
+
+    /** Offers to add [file], with what is backed up first, after [line]. Client thread. */
+    private fun ask(id: Int, file: Opened, line: MutableComponent) = BackUpChoice.measure(file.dimensionId, file.layer, file.entries.map { it.regionX to it.regionZ }, null) { sizes ->
         Ui.tell(
             line
+                .append("\n").append(BackUpChoice.line(file.backUp ?: Config.backUpBefore, sizes) { "/mapexposer shared $id with ${it.word}" }).append("\n")
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
                 .append(Component.literal(" "))
                 .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))

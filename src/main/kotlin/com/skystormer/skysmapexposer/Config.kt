@@ -398,6 +398,24 @@ object Config {
     /** How many MB of copies of your map are kept for each server; 0 for no limit ([com.skystormer.skysmapexposer.backups.BackupLimit]). */
     var backupLimitMb by int(1024, 0)
 
+    /** What is copied before a download, clear or friend's file changes your map ([com.skystormer.skysmapexposer.backups.BackUpChoice]). */
+    var backUpBefore by setting(BackUp.EXPLORED, { BackUp.valueOf(it.asString) }, { JsonPrimitive(it.name) })
+
+    enum class BackUp(private val key: String) {
+        /** Regions with land you were in, or that a friend explored. */
+        EXPLORED("skysmapexposer.settings.back_up_explored"),
+
+        /** Every region that is changed and has anything in it. */
+        ALL("skysmapexposer.settings.back_up_all"),
+        NONE("skysmapexposer.settings.back_up_none"),
+        ;
+
+        val label: String get() = Ui.text(key)
+
+        /** In commands. */
+        val word: String get() = name.lowercase()
+    }
+
     /** Whether every tile BlueMap has is downloaded and made ready in the background after joining ([MapPrep]), and how many a second at most. */
     var prepareMap by bool(true)
     var prepareTilesPerSecond by int(4, 1, 50)

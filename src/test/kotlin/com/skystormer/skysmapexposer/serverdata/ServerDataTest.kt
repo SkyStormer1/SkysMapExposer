@@ -651,7 +651,7 @@ class ServerDataTest {
         Section(MIN + s, blocks, null, null)
     }
 
-    private companion object {
+    internal companion object {
         const val MIN = -4
         const val COUNT = 24
 

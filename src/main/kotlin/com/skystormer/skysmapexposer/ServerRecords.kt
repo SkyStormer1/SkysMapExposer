@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.MapHome
+import com.skystormer.skysmapexposer.backups.NotedFolder
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FarWorlds
@@ -71,10 +73,17 @@ class ServerRecords(val folder: Path) {
     val mapServedAt = VisitLog(folder, io, "map-served")
 
     /**
+     * The server's chunks kept for the layers of a dimension with a ceiling ([com.skystormer.skysmapexposer.serverdata.LayerLand]):
+     * the second each copy is from, negative once it was deleted to stay under the limit, and the minute it came.
+     */
+    val layerLand = VisitLog(folder, io, "layer-land-time")
+    val layerLandAt = VisitLog(folder, io, "layer-land")
+
+    /**
      * The land on your map that neither you nor a download put there: the minute it came. From a friend's map file it is
      * positive where they had been there themselves, which counts like land you were in ([com.skystormer.skysmapexposer.backups.VisitedLand]),
-     * and negative where not. Negative too where Bobby showed your map land from BlueMap, and [LAND_BEFORE] where your
-     * map had land of its own before Bobby showed it the server's.
+     * and negative where not, or where the file doesn't say. [LAND_SHOWN] where Bobby showed your map land from BlueMap, and
+     * [LAND_BEFORE] where your map had land of its own before Bobby showed it the server's.
      */
     val givenLand = VisitLog(folder, io, "given-land")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
@@ -87,7 +96,14 @@ class ServerRecords(val folder: Path) {
     private val written = ConcurrentHashMap<String, VisitLog>()
 
     /** The one of [written] for the map whose region files are in [map]. */
-    fun writtenIn(map: Path): VisitLog = mapKey(map).let { key -> written.computeIfAbsent(key) { VisitLog(folder, io, "land-in-$it") } }
+    fun writtenIn(map: Path): VisitLog = writtenIn(map, mapKey(map))
+
+    internal fun writtenIn(map: Path, key: String): VisitLog = written.computeIfAbsent(key) {
+        // It was named by the full path at first.
+        val before = fullKey(map).takeIf { it != key }?.let { VisitLog(folder, io, "land-in-$it") }
+        VisitLog(folder, io, "land-in-$key", startFrom = before)
+    }
+
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
     val dhFlat = FlatRecord(folder, io, "dh-flat")
@@ -178,7 +194,7 @@ class ServerRecords(val folder: Path) {
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog) + written.values
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
 
     /**
      * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
@@ -272,9 +288,25 @@ class ServerRecords(val folder: Path) {
         /** In [givenLand]: there was land on your map already that nothing says whose it is, so it counts as yours. */
         const val LAND_BEFORE = 1
 
-        /** A short name for the map with its region files in [map]. */
-        internal fun mapKey(map: Path): String =
-            MessageDigest.getInstance("SHA-256").digest(map.toAbsolutePath().normalize().toString().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+        /** In [givenLand]: BlueMap's land that Bobby showed your map. */
+        const val LAND_SHOWN = -1
+
+        /** Whether a value of [givenLand] says the land is a friend's. */
+        fun isFriends(given: Int): Boolean = given != 0 && given != LAND_BEFORE && given != LAND_SHOWN
+
+        /** Asked for every chunk that is written. */
+        private val keys = ConcurrentHashMap<Path, String>()
+
+        /** A short name for the map with its region files in [map]. The same in a copy of the game folder, whose records are copied too. */
+        internal fun mapKey(map: Path): String = keys[map] ?: NotedFolder.game().let { game -> mapKey(map, game).also { if (game != null) keys[map] = it } }
+
+        internal fun mapKey(map: Path, game: Path?): String =
+            game?.let { MapHome.below(map, it) }?.let { shortName("in the game folder: " + it.joinToString("/")) } ?: fullKey(map)
+
+        private fun fullKey(map: Path): String = shortName(map.toAbsolutePath().normalize().toString())
+
+        private fun shortName(text: String): String =
+            MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
         /** How long leaving or starting again waits for the last saves. */
         private const val SAVE_WAIT_S = 2L

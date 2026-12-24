@@ -109,8 +109,12 @@ class BobbyCopies(
 
         /** Whether the chunks of [origin], in [batch], are of the world Bobby keeps in [store]. Null if that can't be told. */
         internal fun isOfWorld(origin: Origin, batch: Path, store: Path?): Boolean? {
+            // Only a batch has a name like that, whichever game folder it was made in.
+            if (store == null || origin.folder.fileName == batch.fileName) return null
             fun plain(path: Path) = path.toAbsolutePath().normalize()
-            return if (store == null || plain(origin.folder) == plain(batch)) null else plain(origin.folder) == plain(store)
+            // In a copied game folder: the server, the world and the dimension are what comes after Bobby's own folder.
+            fun inBobby(path: String) = path.replace('\\', '/').substringAfterLast("/.bobby/", "")
+            return plain(origin.folder) == plain(store) || inBobby(origin.written).let { it.isNotEmpty() && it == inBobby(store.toString()) }
         }
 
         /** `/mapexposer restore` of [batch]: says what it would do, with a button; [confirmed], does it. */

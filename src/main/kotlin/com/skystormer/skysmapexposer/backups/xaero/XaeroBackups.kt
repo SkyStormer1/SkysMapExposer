@@ -1,5 +1,9 @@
 package com.skystormer.skysmapexposer.backups.xaero
 
+import com.skystormer.skysmapexposer.levelKey
+import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.backups.MapHome
+import xaero.map.WorldMap
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
@@ -31,6 +35,13 @@ object XaeroBackups {
     /** The map the world map is showing, as where a copy without an [Origin] would go. */
     fun backupTarget(): Backups.Target? = XaeroWriter.shown().first?.let { Backups.Target(it.dimensionId, it.layer, it.folder) }
 
+    /** Where Xaero keeps the map you are playing with ([MapHome]). */
+    fun home(): MapHome = MapHome(WorldMap.saveFolder.toPath(), "xaero/world-map") { dimension ->
+        // Not there yet as you join.
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor
+        processor?.mapWorld?.mainId?.let { processor.mapSaveLoad.getMainFolder(it, processor.getDimensionName(levelKey(dimension))) }
+    }
+
     /** What [keep] came to. */
     sealed interface Kept {
         object Yes : Kept
@@ -50,11 +61,11 @@ object XaeroBackups {
      * is also the case when there is no file yet: a region that does not exist is restored by
      * deleting whatever gets written, and [restore] does that. A region with no land you were in,
      * by [records], is only noted ([NotCopied]); [sure] is whether those are about this map
-     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written; with [always] it is copied
-     * whosever land it has. [copied] is told the batch's
+     * ([Backups.isSure]), and [takesOff] whether land is taken off rather than written. [what] is what
+     * you want backed up; with all of it, it is copied whosever land it has. [copied] is told the batch's
      * name once a copy or note is in it, before the region is written to; on the copying thread.
      */
-    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, always: Boolean, copied: (String) -> Unit): Kept {
+    fun keep(origin: Origin, label: String, x: Int, z: Int, records: ServerRecords?, sure: Boolean, takesOff: Boolean, what: Config.BackUp, copied: (String) -> Unit): Kept {
         val file = regionFile(x, z)
         val id = "${origin.folder}|$file"
         kept[id]?.let { return it }
@@ -67,11 +78,15 @@ object XaeroBackups {
             if (result === Kept.Yes || result === Kept.Noted) kept[id] = result
             return result
         }
-        if (!always && !(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
+        val worth = what != Config.BackUp.EXPLORED || isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait
+        val why = NotCopied.why(what, worth, takesOff)
+        if (why != null) {
             return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
-                NotCopied.write(into, file, if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
+                if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder).write(into, file)
+                NotCopied.write(into, file, why)
                 copied(into.fileName.toString())
-                Kept.Noted
+                // Without a backup by your own choice, land you were in is changed like the rest.
+                if (why == NotCopied.Why.NOT_WANTED) Kept.Yes else Kept.Noted
             }
         }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
@@ -81,11 +96,8 @@ object XaeroBackups {
             // Before the copy, as you may come there while it is made.
             val then = if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder) else null
             val size = origin.folder.resolve(file).let { if (Files.isRegularFile(it)) Files.size(it) else 0L }
-            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM)
-            else {
-                Backups.copyAside(origin.folder, into, file)
-                then?.write(into, file)
-            }
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            then?.write(into, file)
             copied(into.fileName.toString())
             Kept.Yes
         }

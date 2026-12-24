@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import java.nio.file.Files
@@ -25,9 +26,22 @@ class NotCopied(
 
         /** It had land you were in, but you said to go on without room for its copy. */
         NO_ROOM,
+
+        /** You chose to back up nothing. It can't be undone. */
+        NOT_WANTED,
     }
 
     companion object {
+        /**
+         * Why a region is not copied, given [what] is to be backed up, whether it is [worth] a copy by the rule for explored
+         * land, and whether land is taken off it rather than written; null if it is.
+         */
+        fun why(what: Config.BackUp, worth: Boolean, takesOff: Boolean): Why? = when {
+            what == Config.BackUp.NONE -> Why.NOT_WANTED
+            what == Config.BackUp.ALL || worth -> null
+            else -> if (takesOff) Why.TAKEN_OFF else Why.NOT_VISITED
+        }
+
         const val SUFFIX = ".notcopied"
 
         /** Notes it in [batch]. Before the region is changed, so a crash in between leaves nothing undo does not know of. */

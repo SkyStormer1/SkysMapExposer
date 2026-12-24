@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.MARK_AT
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -283,10 +284,24 @@ internal object JourneyMapCacheFiles {
             val built = builder.build(base, added, keep, evenIfEmpty = mark === WITHDRAWN, forDayMap) ?: return null
             val bottom = built.light[0] ?: DataLayer().also { built.light[0] = it }
             for (m in MARK_AT.indices) bottom.set(MARK_AT[m][0], 0, MARK_AT[m][1], mark[m])
-            val heights = EnumMap<Heightmap.Types, IntArray>(Heightmap.Types::class.java)
-            heights[Heightmap.Types.WORLD_SURFACE] = built.surface
-            heights[Heightmap.Types.MOTION_BLOCKING] = built.surface.copyOf()
-            return make.newInstance(ChunkPos(rx * 32 + (index and 31), rz * 32 + (index shr 5)), built.sections, minBuild shr 4, minBuild, maxBuild, heights, built.light)
+            return make.newInstance(ChunkPos(rx * 32 + (index and 31), rz * 32 + (index shr 5)), built.sections, minBuild shr 4, minBuild, maxBuild, heightsOf(built.surface), built.light)
+        }
+
+        /** Chunk ([chunkX], [chunkZ]) of the world with all of its blocks. Only to be drawn, so it has no mark. */
+        fun whole(chunkX: Int, chunkZ: Int, sections: Array<Section>): JMChunkSnapshot? {
+            val make = construct ?: return null
+            if (sections.size != (maxBuild - minBuild) shr 4) return null
+            val surface = IntArray(256) { column ->
+                var h = sections.size * 16 - 1
+                while (h >= 0 && sections[h shr 4].let { it.blocks.hasOnlyAir() || it.blocks.getBlockState(column and 15, h and 15, column shr 4).isAir }) h--
+                minBuild + h + 1
+            }
+            return make.newInstance(ChunkPos(chunkX, chunkZ), Array(sections.size) { sections[it].blocks }, minBuild shr 4, minBuild, maxBuild, heightsOf(surface), Array(sections.size) { sections[it].blockLight })
+        }
+
+        private fun heightsOf(surface: IntArray) = EnumMap<Heightmap.Types, IntArray>(Heightmap.Types::class.java).also {
+            it[Heightmap.Types.WORLD_SURFACE] = surface
+            it[Heightmap.Types.MOTION_BLOCKING] = surface.copyOf()
         }
 
         /** [chunk], one of this mod's, just as it is. */

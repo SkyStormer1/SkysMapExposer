@@ -1,8 +1,10 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -67,12 +69,14 @@ open class RegionJob<T>(
         val undo: ClearRules.Undo? = null,
         /** What it says when it asks something first ([ask]). */
         val words: Words = Words.CLEAR,
+        /** For a clear you asked for: whether chunk (x, z) goes. */
+        val cleared: ((Int, Int) -> Boolean)? = null,
     ) {
         companion object {
             fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"), Words.DOWNLOAD)
             /** A terrain file [from] shared. */
             fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), Words.ADD)
-            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo, words = if (rule.undo == null) Words.CLEAR else Words.PUT_BACK)
+            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo, words = if (rule.undo == null) Words.CLEAR else Words.PUT_BACK, cleared = if (rule.undo == null) rule.clears else null)
             private fun writing(title: String, source: String, words: Words) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source), words = words)
         }
     }
@@ -133,9 +137,17 @@ open class RegionJob<T>(
     /** Whether it is part of an undo, which copies whatever it takes off, for a redo. */
     val isUndo: Boolean get() = kind.undo != null
 
+    /** What you want backed up before it changes anything: as in the settings, or by a button for this one ([with]). */
+    @Volatile var backUp: Config.BackUp = chosen ?: Config.backUpBefore
+
+    /** What is copied: an undo always copies all it changes, for a redo. */
+    val copies: Config.BackUp get() = if (isUndo) Config.BackUp.ALL else backUp
+
     /** Region ([x], [z]) is as the job makes it, for [ClearRules.Undo]. Client thread. */
     fun regionDone(x: Int, z: Int) {
         kind.undo?.done?.invoke(x, z)
+        val goes = kind.cleared ?: return
+        if (sure) records?.let { DownloadedGround.friendsCleared(it, dimensionId, x, z, goes) }
     }
 
     val name: String = Ui.dimensionName(dimensionId) ?: dimensionId
@@ -179,6 +191,9 @@ open class RegionJob<T>(
     @Volatile var question: String? = null
     /** Set by `/mapexposer download go`: you said to go ahead. */
     @Volatile var goAhead = false
+
+    /** Set by a button under its question: [backUp] is another now, so it is asked again with that. */
+    @Volatile var changedChoice = false
     /** Names this job's question in its chat buttons, so an old button answers nothing but the question it came with. */
     @Volatile var questionId = 0
         private set
@@ -359,7 +374,7 @@ open class RegionJob<T>(
      * map than was looked at — and waits for `/mapexposer download go` or `cancel`. Null to go on,
      * else why it stops ([cancelled] when you said no), for [refuse]. Finding thread.
      */
-    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality): String? {
+    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality, unexploredOnly: Boolean): String? {
         // Detailed quality writes more a region than standard: measured apart.
         val kind = when (quality) {
             Config.DownloadQuality.STANDARD -> mapKind
@@ -387,8 +402,9 @@ open class RegionJob<T>(
             title, estimate.regions, estimate.newRegions, SharedTerrain.size(estimate.bytes), SharedTerrain.size(estimate.perRegion),
             free?.let(SharedTerrain::size) ?: "unknown", if (area != null) "an area" else border?.from ?: "none", found.limited, verdict,
         )
+        val friends = friendsLine(found.regions, folders.first(), unexploredOnly, area)
         when (verdict) {
-            DownloadCheck.Verdict.GO -> return checkCopies(found.regions, folders.first())
+            DownloadCheck.Verdict.GO -> return checkCopies(found.regions, folders.first(), friends)
             DownloadCheck.Verdict.NO_ROOM -> return Ui.text("skysmapexposer.download.no_room", sizeText)
             DownloadCheck.Verdict.ASK -> {}
         }
@@ -400,37 +416,83 @@ open class RegionJob<T>(
         }
         val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
         for (line in why) message.append("\n" + line)
-        return ask(message) ?: checkCopies(found.regions, folders.first())
+        return askWithCopies(message, copySizes(found.regions, folders.first()), friends)
+    }
+
+    private fun copySizes(regions: Collection<Pair<Int, Int>>, folder: Path) = BackUpChoice.sizes(folder, regions, extension, records, dimensionId, sure)
+
+    /**
+     * That undo can't bring back land from a friend's map in [regions] that this may go over ([VisitedLand.friendsNotCopied]),
+     * for its question or a line in chat; null if there is none. A clear says so before its button. Finding thread.
+     */
+    fun friendsLine(regions: Collection<Pair<Int, Int>>, folder: Path, unexploredOnly: Boolean, area: BlockArea? = null): String? {
+        if (unexploredOnly || clears) return null
+        val n = VisitedLand.friendsNotCopied(records, dimensionId, regions, folder, sure) { x, z ->
+            area == null || (x * 16 <= area.maxX && x * 16 + 15 >= area.minX && z * 16 <= area.maxZ && z * 16 + 15 >= area.minZ)
+        }
+        return if (n == 0) null else Ui.plural("skysmapexposer.backup.friends_ask", n)
     }
 
     /**
-     * Before anything of [regions] is changed: whether the copies of land you were in there may be more than the limit on
+     * Before anything of [regions] is changed: whether the copies of land you or a friend explored there may be more than the limit on
      * their size, so that the job can't be fully undone. Then it asks in chat, as [checkBeforeWriting] does. [folder] has
-     * your map's region files. Null to go on, else why it stops. Finding thread.
+     * your map's region files. [friends] ([friendsLine]) is said too, and in plain words if nothing is backed up. Null to
+     * go on, else why it stops. Finding thread.
      */
-    fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path): String? {
+    fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path, friends: String? = null): String? {
         if (isUndo) {
             // What it said before you confirmed it: past the limit it goes on without copies.
             Backups.partOnly = true
             return null
         }
+        if (backUp == Config.BackUp.NONE) {
+            // What a clear says before its button.
+            if (!clears) Ui.tell(BackUpChoice.says(backUp, null))
+            return null
+        }
+        if (BackupLimit.bytes != null) {
+            val sizes = copySizes(regions, folder)
+            if (overLimit(sizes) != null) return askWithCopies(null, sizes, friends)
+        }
+        if (backUp == Config.BackUp.EXPLORED) friends?.let(Ui::tell)
+        return null
+    }
+
+    /** That the copies may be more than there is room for under the limit, so this can't be fully undone; null if they fit. */
+    private fun overLimit(sizes: BackUpChoice.Sizes): String? {
         val limit = BackupLimit.bytes ?: return null
         val room = (Backups.backupRoot() ?: return null).let { BackupLimit.room(it, limit) } ?: return null
-        val between = if (extension == ".zip") "_" else ","
-        val size = Backups.estimate(folder, regions.map { (x, z) -> "$x$between$z$extension" }, records, dimensionId, sure)
-        if (size <= room) return null
-        val why = if (size > limit) Ui.text("skysmapexposer.backup.copies_ask", title, SharedTerrain.size(size), SharedTerrain.size(limit))
-        else Ui.text("skysmapexposer.backup.copies_ask_held", title, SharedTerrain.size(size), SharedTerrain.size(limit), SharedTerrain.size(room))
-        return ask(Component.literal(why)).also {
-            if (it == null) Backups.partOnly = true
+        val size = sizes.of(backUp)
+        return when {
+            size <= room -> null
+            size > limit -> Ui.text("skysmapexposer.backup.copies_ask", title, SharedTerrain.size(size), SharedTerrain.size(limit))
+            else -> Ui.text("skysmapexposer.backup.copies_ask_held", title, SharedTerrain.size(size), SharedTerrain.size(limit), SharedTerrain.size(room))
         }
     }
 
-    /** Asks [message] in chat, with a button to go on and one to stop. Null to go on, else why it stops. Finding thread. */
-    private fun ask(message: net.minecraft.network.chat.MutableComponent): String? {
+    /**
+     * Asks [head], or whether to go on, with what is backed up first and the buttons to choose otherwise, and asks again
+     * with each choice. Null to go on, else why it stops. Finding thread.
+     */
+    private fun askWithCopies(head: Component?, sizes: BackUpChoice.Sizes, friends: String?): String? {
+        while (true) {
+            val over = overLimit(sizes)
+            val message = Component.empty().append(head ?: Component.literal(over ?: Ui.text("skysmapexposer.backup.go_on_ask", title)))
+            if (head != null && over != null) message.append("\n" + over)
+            if (backUp == Config.BackUp.EXPLORED) friends?.let { message.append("\n" + it) }
+            changedChoice = false
+            val stopped = ask(message) { id -> BackUpChoice.line(backUp, sizes) { "/mapexposer download with ${it.word} question $id" } }
+            if (stopped == null && changedChoice) continue
+            if (stopped == null && over != null) Backups.partOnly = true
+            return stopped
+        }
+    }
+
+    /** Asks [message] in chat, with [choices] given the question's number, a button to go on and one to stop. Null to go on or to ask again ([changedChoice]), else why it stops. Finding thread. */
+    private fun ask(message: net.minecraft.network.chat.MutableComponent, choices: (Int) -> Component): String? {
         goAhead = false
         questionId = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Int.MAX_VALUE)
-        message.append("\n")
+        message.append("\n").append(choices(questionId)).append("\n")
             .append(ChatButton.of(words.go, "/mapexposer download go $questionId", words.goTip))
             .append("  ")
             .append(ChatButton.of(Ui.text("skysmapexposer.download.cancel_button"), "/mapexposer download no $questionId", words.stopTip))
@@ -439,7 +501,7 @@ open class RegionJob<T>(
         asking = this
         try {
             val until = System.currentTimeMillis() + ANSWER_MS
-            while (!goAhead && !cancelled) {
+            while (!goAhead && !changedChoice && !cancelled) {
                 if (System.currentTimeMillis() > until) return Ui.text("skysmapexposer.download.no_answer", title)
                 Thread.sleep(200)
             }
@@ -520,6 +582,7 @@ open class RegionJob<T>(
         val batch = undoable(Backups.backupRoot(), Backups.batchName(label))
         if (batch == null) return Ui.tell(chatLine(line, null))
         copied(batch)
+        if (backUp == Config.BackUp.NONE) return Ui.tell(chatLine(line + Ui.text("skysmapexposer.backup.nothing_backed_up"), null))
         BackupCommands.withButton(redo = false, Ui.text("skysmapexposer.backup.takes_this_back_mapexposer")) { Ui.tell(chatLine(line, it)) }
     }
 
@@ -721,6 +784,19 @@ open class RegionJob<T>(
         /** The job waiting for your answer in chat ([checkBeforeWriting]), if any. */
         @Volatile
         var asking: RegionJob<*>? = null
+
+        /** What a job started now backs up, when a button said so ([with]). Client thread. */
+        private var chosen: Config.BackUp? = null
+
+        /** Runs [start], which starts a job that backs up [what]; null for what the settings say. Client thread. */
+        fun <T> with(what: Config.BackUp?, start: () -> T): T {
+            chosen = what
+            try {
+                return start()
+            } finally {
+                chosen = null
+            }
+        }
 
         /** How long a job's end line stays on the map's status line; one that failed, longer. */
         private const val ENDED_SHOWN = 20_000L

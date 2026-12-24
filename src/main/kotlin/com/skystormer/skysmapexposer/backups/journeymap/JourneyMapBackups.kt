@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.backups.journeymap
 
+import net.minecraft.client.Minecraft
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.finishing
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.left
 import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn.lookAfter
@@ -37,6 +40,14 @@ object JourneyMapBackups {
         return Backups.Target(dimension, MapLayers.SURFACE, JourneyMapFiles.dayFolder(dimension) ?: return null)
     }
 
+    /** Where JourneyMap keeps the map you are playing with ([MapHome]); null before it has a folder for it. */
+    fun home(): MapHome? {
+        // `journeymap/data/mp/<server>`, or `sp/<world>` in single player.
+        val data = JourneyMapFiles.worldFolder()?.parent?.parent ?: return null
+        val single = MapExposerClient.addressOf(Minecraft.getInstance()) == MapExposerClient.SINGLE_PLAYER
+        return MapHome(data, "journeymap/data", otherWorlds = !single, JourneyMapFiles::dimensionFolder)
+    }
+
     /**
      * Copies JourneyMap's map of the dimension it shows (`/mapexposer backup`), as Xaero's is copied
      * ([Backups.copyWholeMap]): the regions JourneyMap holds are read from its memory here, on the
@@ -65,7 +76,7 @@ object JourneyMapBackups {
             val region = entry.removeSuffix(Backups.ABSENT)
             Backups.regionOf(region)?.let { region to it }
         }
-        val holding = heldPixels(folder.parent, dimension, named)
+        val holding = heldPixels(folder.parent, dimension, named, preview.target.layer)
         val current = { from: Path, into: Path, region: String ->
             val pixels = holding[region]
             if (pixels == null) {
@@ -91,14 +102,14 @@ object JourneyMapBackups {
      * are in [dimensionFolder], by the file name each region is paired with. Regions it does not hold
      * are left out.
      */
-    private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>): Map<String, IntArray> {
+    private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>, layer: Int = MapLayers.SURFACE): Map<String, IntArray> {
         // What it let go of but did not save yet is in neither its memory nor the file.
         JourneyMapFiles.saveLetGo()
         val held = HashMap<String, IntArray>()
         for ((name, region) in regions) {
             val (rx, rz) = region
             if (!JourneyMapFiles.held(dimensionFolder, rx, rz)) continue
-            val holder = JourneyMapFiles.heldDay(dimensionFolder, dimension, rx, rz) ?: continue
+            val holder = JourneyMapFiles.heldLayer(dimensionFolder, dimension, layer, rx, rz) ?: continue
             // A copy of the pixels, as JourneyMap keeps drawing into its own while the files are written.
             JourneyMapFiles.pixelsOf(holder)?.let { held[name] = it.copyOf() }
         }
@@ -113,19 +124,22 @@ object JourneyMapBackups {
     private fun afterRestore(preview: Backups.Preview, restored: Backups.Restored, root: Path?, since: Long): String? {
         val dimension = preview.target.dimensionId
         val folder = preview.target.folder
+        val layer = preview.target.layer
         return try {
-            val shown = JourneyMapFiles.isShown(dimension, folder)
+            val shown = JourneyMapFiles.isShown(dimension, layer, folder)
             // Those JourneyMap has open and would not take another picture of.
-            val stuck = restored.regions.filter { (rx, rz) -> JourneyMapFiles.heldDay(folder.parent, dimension, rx, rz)?.let(JourneyMapFiles::canReplace) == false }.toSet()
-            if (shown) for ((rx, rz) in restored.regions) tell(dimension, folder, rx, rz)
-            val place = JourneyMapCacheFiles.placeOf(dimension, folder.parent)
+            val stuck = restored.regions.filter { (rx, rz) -> JourneyMapFiles.heldLayer(folder.parent, dimension, layer, rx, rz)?.let(JourneyMapFiles::canReplace) == false }.toSet()
+            if (shown) for ((rx, rz) in restored.regions) tell(preview.target, rx, rz)
+            // Nothing of a cave layer goes in its chunk cache, and the biomes kept for one are the server's own.
+            val isDay = layer == MapLayers.SURFACE
+            val place = if (isDay) JourneyMapCacheFiles.placeOf(dimension, folder.parent) else null
             if (restored.regions.isNotEmpty()) {
                 val before = preview.batch.resolveSibling(restored.before)
                 val byRegion = preview.regions.associateBy { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
                 val entries = restored.regions.filter { it !in stuck }.mapNotNull(byRegion::get)
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
-                val biomes = JourneyMapImportedBiomes.folder(dimension)
+                val biomes = if (isDay) JourneyMapImportedBiomes.folder(dimension) else null
                 val noted = noteFor(root ?: before.parent, preview, restored.before, entries, since)
                 // You left, or a network moved you to another server, while its files were still going back.
                 val gone = left || root != Backups.backupRoot()

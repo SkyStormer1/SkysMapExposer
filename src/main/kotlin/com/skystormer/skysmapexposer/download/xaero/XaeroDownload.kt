@@ -60,7 +60,7 @@ internal object XaeroDownload {
         val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
         val detailed = job.detailed(blueMap, map, job.quality)
         job.total = found.regions.size
-        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why -> return@findOff job.refuse(why) }
+        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality, job.unexploredOnly)?.let { why -> return@findOff job.refuse(why) }
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
         val asked = ArrayDeque<Probe>()

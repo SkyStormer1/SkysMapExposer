@@ -194,7 +194,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Save far terrain to** | A tick each for Bobby, Voxy and Distant Horizons, in any mix. It goes for land from the server, live sync and the fill. Unticking one writes nothing new there and deletes nothing. |
 | **In use right now** | Where far terrain, your map, biomes and players come from at the moment, and why if it is not the server. |
-| **Land from the server** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked, and to your own map. On as the mod comes, and after updating. You don't need that mod yourself. **Distance** sets how many chunks around you to ask for; all the way right is as far as the server sends, and a line below says how far that is. To keep the land off your map, use **Use server data on my maps** on the Servers tab. |
+| **Land from the server** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked, and to your own map. On as the mod comes, and after updating. You don't need that mod yourself. **Distance** sets how many chunks around you to ask for; all the way right is as far as the server sends, and a line below says how far that is. In the Nether it goes on the cave layer your map shows, and the chunks are kept in this mod's folder (256 MB at most) to draw the other layers from as you climb. To keep the land off your map, use **Use server data on my maps** on the Servers tab. |
 | **Live sync** | **Far terrain live sync** keeps the far terrain in all the mods you ticked up to date from BlueMap. In Voxy it adds new terrain too (3D nearby, horizon farther out). **Worldmap live sync** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Prefer BlueMap over Explored** is on, and copies each region before first changing it. In Bobby and Distant Horizons, live sync keeps the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Full BlueMap**. |
 | **Far terrain from BlueMap** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Fill with** (**Hybrid 3D + horizon**, **Surface**, or **3D models**) and **Fill distance**, up to **Full BlueMap**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
 
@@ -204,6 +204,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 |:--|:--|
 | **Tile cache limit** | How much disk space each server's tile cache may use (2 GB as the mod comes, or no limit). Past it, the tiles changed longest ago go when you join. |
 | **Tile cache: Clear** | Deletes this server's BlueMap tiles kept on disk; they download again as needed. The tab also shows how much the cache takes, here and for all servers, and the video memory tiles hold. Your own map is not touched. |
+| **Back up before changes** | What is copied before a download, a clear or a friend's map file changes your map: **Explored land** (as the mod comes: areas with land you were in, or that a friend explored), **All land** (every area that is changed) or **None** (it can't be undone). Live sync and land from the server always copy at least explored land. |
 | **Size limit for backups** | How much room the copies of your map may take for each server (1 GB as the mod comes). The oldest go first; see [Downloading into your own map](#downloading-into-your-own-map). |
 | **Video memory for tiles** | How much video memory BlueMap's tiles may hold (256 MB as the mod comes). Past it, tiles are drawn coarser rather than dropped. |
 | **Prepare map** | After you join, downloads every tile BlueMap has, a few a second, and makes it ready to draw, so the map is ready before you open it. On as the mod comes. It starts from the middle of the map and works outwards, the dimension you are in first; tiles you are looking at always come first, and it pauses while the game is busy. How far it has got shows at the top of the world map. |
@@ -425,13 +426,24 @@ plain placeholder). It looks like BlueMap, but the blocks are stand-ins: hoverin
 may name a block that is not really there. Where BlueMap has nothing, nothing is written, and
 anything of yours that already looks like BlueMap is left exactly as it was.
 
-**Backups.** Each region of your map (512 × 512 blocks) with land you were in is copied just before a
+**Backups.** Each region of your map (512 × 512 blocks) with land you were in, or that a friend
+explored, is copied just before a
 download first changes it, into `skysmapexposer/<server>/backups/` in your game folder, one folder
 per download. A region with only downloaded land, or land from the server, is not copied: undoing
-clears what was added there, and you can download it again. Land you were in is never cleared. Land
+clears what was added there, and you can download it again. Land from a friend's map file that your
+friend had not explored, or from an older file that doesn't say, is not copied either: you are told
+before a download, clear or another file goes over it, as undo can't bring it back and you would have
+to add the file again. Land you were in is never cleared. Land
 that nothing is known of may be from before you had this mod, so it counts as yours. Each folder
 remembers which dimension, layer and map folder it came from, and goes back there whatever the
-world map is showing. Downloads, clears and map files end with an **[Undo]** button. To undo:
+world map is showing.
+
+That is how the mod comes. **Back up before changes** (settings, Storage) can also be **All land**, so
+every region that is changed is copied, or **None**, which can't be undone. Chat says what is backed
+up before a download from the right-click menu, a clear or a map file, with buttons to choose
+otherwise for that one. Undo, redo and restore always copy what they change.
+
+Downloads, clears and map files end with an **[Undo]** button. To undo:
 
 - `/mapexposer backups` lists them, newest first;
 - `/mapexposer undo` takes back the last change to your map, and `/mapexposer redo` puts it back
@@ -447,8 +459,8 @@ world map is showing. Downloads, clears and map files end with an **[Undo]** but
 done, the oldest copies go until the rest fits, a whole folder at a time, and that can be the newest
 undo too. Copies from before there was a limit only go once you said so in chat. If a download's own copies may be
 more than the limit, you are asked before it starts, as it can't be fully undone then. Live sync and
-land from the server also copy land you explored before they change it. Once those copies reach the
-limit, they leave land you explored alone until you join again.
+land from the server also copy land you or a friend explored before they change it. Once those copies
+reach the limit, they leave that land alone until you join again.
 
 Before land from the server first changes a chunk you visited in **Bobby**, that chunk is kept too,
 in one folder for each dimension and day. `/mapexposer backups` lists it and `/mapexposer restore
@@ -589,8 +601,8 @@ before** in the settings, and the other dimensions' cover your map the same way.
   `/mapexposer clear border <radius> [<centerX> <centerZ>]`.
 
 Each says in chat what it would take off and waits for you to click **[Clear]**. Every region
-with land you were in is backed up just before it is changed, and an **[Undo]** button at the end puts
-those back. Land that was only downloaded you can download again. Zoomed
+with land you were in, or that a friend explored, is backed up just before it is changed, unless you
+choose otherwise there, and an **[Undo]** button at the end puts those back. Land that was only downloaded you can download again. Zoomed
 out, a cleared region may look blank until you zoom in on it once.
 
 ## Copying coordinates
@@ -692,6 +704,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `shared <id> waypoints` · `shared <id> blank` · `shared <id> all` | Takes what was shared with you: its waypoints, or a map file into the unexplored parts or over everything |
 | `download unexplored` · `download all` · `download cancel` | Downloads BlueMap into your map where you have nothing, or everywhere, or stops |
 | `download go <n>` · `download no <n>` | Answers a download's question in chat (its buttons type these) |
+| `download with explored\|all\|none …` · `clear … with explored\|all\|none` · `shared <id> with explored\|all\|none` | The same with another backup than the settings say, for this one (the buttons in chat type these) |
 | `download region <x> <z> [all]` · `download area <x1> <z1> <x2> <z2> [all]` | Downloads one region, or the chunks between two block positions |
 | `backup` · `backups` | Copies the map on screen, or lists the copies |
 | `backups limit yes` · `backups limit none` | Answers the question about old copies: delete the oldest until the rest fits, or turn the size limit off |
@@ -713,8 +726,8 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 
 ## Limits
 
-- Surface only: in Xaero's cave mode only borders and markers are drawn, not terrain, and a
-  download writes only the surface. Shared terrain files and clearing work on the layer the world
+- BlueMap's surface only: in Xaero's cave mode only borders and markers are drawn, not terrain, and a
+  download writes only the surface. The server's own land does go on the cave layers of the Nether. Shared terrain files and clearing work on the layer the world
   map is showing.
 - Biomes are only guessed in the overworld; downloads into the nether and the end use one biome
   each.

@@ -157,7 +157,8 @@ object XaeroRegionJob {
         XaeroBackups.forget()
         job = started.also { RegionJob.last = it }
         started.findOff("SkysMapExposer map copies") {
-            started.checkCopies(regions.map { (rx, rz, _) -> rx to rz }, started.folder)?.let { why -> return@findOff started.refuse(why) }
+            val asked = regions.map { (rx, rz, _) -> rx to rz }
+            started.checkCopies(asked, started.folder, started.friendsLine(asked, started.folder, unexploredOnly))?.let { why -> return@findOff started.refuse(why) }
             for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
             started.total = regions.size
         }
@@ -337,7 +338,7 @@ object XaeroRegionJob {
     private fun backUp(job: Job, active: Active): Boolean {
         if (active.backedUp) return true
         val pending = active.pending
-        return when (val kept = XaeroBackups.keep(job.origin, job.label, pending.regionX, pending.regionZ, job.records, job.sure, job.clears, job.isUndo, job::copied)) {
+        return when (val kept = XaeroBackups.keep(job.origin, job.label, pending.regionX, pending.regionZ, job.records, job.sure, job.clears, job.copies, job::copied)) {
             XaeroBackups.Kept.Yes -> true.also { active.backedUp = true }
             XaeroBackups.Kept.Noted -> true.also {
                 active.backedUp = true

@@ -65,6 +65,15 @@ object DownloadedGround {
         }
     }
 
+    /** The chunks of region ([rx], [rz]) that [goes] were cleared: no friend's land is there any more. Client thread. */
+    fun friendsCleared(records: ServerRecords, dimension: String, rx: Int, rz: Int, goes: (Int, Int) -> Boolean) {
+        for (i in 0 until 1024) {
+            val x = rx * 32 + (i and 31)
+            val z = rz * 32 + (i shr 5)
+            if (ServerRecords.isFriends(records.givenLand.lastSeen(dimension, x, z)) && goes(x, z)) records.givenLand.forget(dimension, x, z)
+        }
+    }
+
     fun isBlueMaps(session: Session, dimension: String, chunkX: Int, chunkZ: Int): Boolean =
         session.downloadedGround.lastSeen(dimension, chunkX, chunkZ) != 0 || isEdge(session.records, dimension, chunkX, chunkZ)
 
@@ -117,7 +126,9 @@ object DownloadedGround {
             }
             records.neverDrawn.forget(dimension, x, z)
             if (records.mapServedAt.lastSeen(dimension, x, z) >= since) ServerGround.forget(records, dimension, x, z)
-            if (abs(records.givenLand.lastSeen(dimension, x, z)) >= since) records.givenLand.forget(dimension, x, z)
+            val given = records.givenLand.lastSeen(dimension, x, z)
+            // What Bobby showed has no minute there, only here.
+            if ((if (given == ServerRecords.LAND_SHOWN) written.lastSeen(dimension, x, z) else abs(given)) >= since) records.givenLand.forget(dimension, x, z)
             if (written.lastSeen(dimension, x, z) >= since) written.forget(dimension, x, z)
             // It would call the real biome that is back a guess, and what you saw as old as that guess.
             if (records.guessedBiomes.lastSeen(dimension, x, z).let { it != 0 && it >= since }) {

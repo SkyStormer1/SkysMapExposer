@@ -92,7 +92,7 @@ internal object JourneyMapDownload {
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
-        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
+        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality, unexploredOnly)?.let { why -> return job.refuse(why) }
         val detailed = job.detailed(blueMap, mapId, quality)?.also { it.natural = look == Config.DetailedLook.NATURAL }
         // In the Explored look JourneyMap paints the day map from the blocks itself.
         val painter = if (look == Config.DetailedLook.EXPLORED) JourneyMapPainter.of(job.dimensionId) else null

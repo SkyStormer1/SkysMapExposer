@@ -73,6 +73,30 @@ object ServerGround {
         else -> false
     }
 
+    /** What the records say about a chunk on one cave layer, in minutes, 0 for never. */
+    class OnLayer(
+        /** When land that is not yours was last written there: the server's, or BlueMap's ([ServerRecords.writtenIn]). */
+        val written: Int,
+        /** When you were at the chunk, at whatever height. */
+        val visited: Int,
+    ) {
+        /** Nothing of yours is there: you were not at the chunk after that land was written. */
+        val isOthers: Boolean get() = written != 0 && written > visited
+    }
+
+    /**
+     * The other records are for the whole chunk, so on a cave layer they can't say whose land is there. What was written into
+     * the layer's own folder can. Land nothing is known of there is left alone.
+     */
+    fun onLayer(records: ServerRecords, dimension: String, x: Int, z: Int, map: Path) =
+        OnLayer(records.writtenIn(map).lastSeen(dimension, x, z), records.visits.lastSeen(dimension, x, z))
+
+    /** [mayReplace] for a cave layer. */
+    internal fun mayReplace(there: OnLayer, time: Long): Boolean = there.isOthers || (there.visited != 0 && time > before(there.visited))
+
+    /** Whether the layer has the server's copy that came at minute [cameAt] already, so it does not have to be drawn again. */
+    internal fun isDrawn(there: OnLayer, cameAt: Int): Boolean = there.isOthers && there.written >= cameAt
+
     /** The second a minute began, and a minute early because clocks differ. */
     private fun before(minute: Int): Long = minute * 60L - 60L
 
@@ -122,7 +146,7 @@ object ServerGround {
         val known = known(records, dimension, x, z)
         if (known.blueMaps || known.served != 0L || known.mapped || records.visits.lastSeen(dimension, x, z) != 0) return
         if (records.givenLand.lastSeen(dimension, x, z) != 0) return
-        records.givenLand.note(dimension, x, z, -now)
+        records.givenLand.note(dimension, x, z, ServerRecords.LAND_SHOWN)
         noteWritten(records, dimension, x, z, map, now)
     }
 

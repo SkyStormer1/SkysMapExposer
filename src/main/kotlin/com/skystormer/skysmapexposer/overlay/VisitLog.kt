@@ -92,6 +92,18 @@ class VisitLog(
     fun lastSeen(dimension: String, chunkX: Int, chunkZ: Int): Int =
         visitsIn(dimension).get(chunkKey(chunkX, chunkZ))
 
+    /** The regions (x, z) with a chunk whose value [fits]. */
+    fun regionsWith(dimension: String, fits: (chunkX: Int, chunkZ: Int, value: Int) -> Boolean): Set<Pair<Int, Int>> {
+        val found = HashSet<Pair<Int, Int>>()
+        forEach(dimension) { x, z, value -> if (fits(x, z, value)) found += (x shr 5) to (z shr 5) }
+        return found
+    }
+
+    /** Every chunk on the record, as it is now. */
+    fun forEach(dimension: String, what: (chunkX: Int, chunkZ: Int, value: Int) -> Unit) {
+        for ((key, value) in synchronized(this) { Long2IntOpenHashMap(visitsIn(dimension)) }) what(key.toInt(), (key shr 32).toInt(), value)
+    }
+
     @Synchronized
     fun count(dimension: String): Int = visitsIn(dimension).size
 

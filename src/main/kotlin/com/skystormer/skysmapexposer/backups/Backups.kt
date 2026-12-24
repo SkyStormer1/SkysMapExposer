@@ -72,14 +72,19 @@ object Backups {
         val created: Long = System.currentTimeMillis(),
         /** Regions copied while the map still had newer exploring of them that it did not save in time. */
         val unsaved: Set<String> = emptySet(),
+        /** The folder's full path as the note has it, which may lead to another game folder ([MapHome]). */
+        internal val written: String = folder.toString(),
     ) {
         fun withUnsaved(region: String) = Origin(dimensionId, layer, folder, server, created, unsaved + region)
 
-        fun write(batch: Path) {
+        fun write(batch: Path) = write(batch, NotedFolder.game())
+
+        /** With [game], the game folder you are playing in. */
+        internal fun write(batch: Path, game: Path?) {
             val json = JsonObject()
             json.addProperty("dimension", dimensionId)
             json.addProperty("layer", layer)
-            json.addProperty("folder", folder.toAbsolutePath().toString())
+            NotedFolder.write(json, folder, game)
             json.addProperty("server", server)
             json.addProperty("created", created)
             json.addProperty(LIMITED, true)
@@ -99,15 +104,19 @@ object Backups {
             }
 
             /** [batch]'s origin; null for a folder from before 1.9.2, or one whose [INFO] is damaged. */
-            fun read(batch: Path): Origin? = try {
+            fun read(batch: Path): Origin? = read(batch, NotedFolder.game())
+
+            /** With [game], the game folder you are playing in. */
+            internal fun read(batch: Path, game: Path?): Origin? = try {
                 val file = batch.resolve(INFO)
                 if (Files.notExists(file)) null
                 else {
                     val json = JsonParser.parseString(Files.readString(file)).asJsonObject
                     Origin(
-                        json.get("dimension").asString, json.get("layer").asInt, Path.of(json.get("folder").asString),
+                        json.get("dimension").asString, json.get("layer").asInt, NotedFolder.read(json, game),
                         json.get("server").asString, json.get("created").asLong,
                         json.getAsJsonArray("unsaved")?.map { it.asString }?.toSet().orEmpty(),
+                        NotedFolder.written(json),
                     )
                 }
             } catch (e: Exception) {
@@ -345,7 +354,7 @@ object Backups {
     }
 
     /** The bytes of the files of [regions] in [folder]. */
-    private fun sizeOf(folder: Path, regions: List<String>): Long =
+    internal fun sizeOf(folder: Path, regions: Collection<String>): Long =
         regions.sumOf { region -> folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
 
     /** Why a copy of [size] bytes is not worth making: it is more than the limit, and would be deleted at once. Null if it is. */
@@ -468,9 +477,10 @@ object Backups {
     /**
      * What restoring copy [name] out of [root] would do, or why it cannot be done. [plain] is a
      * `/mapexposer restore` with no name, which never takes a copy that does not say where it came
-     * from; [server] is the server you are on, and [shown] the map on screen.
+     * from; [server] is the server you are on, and [shown] the map on screen. [home] is where the map mod keeps the
+     * map you are playing with: nothing goes back anywhere else.
      */
-    fun preview(root: Path, name: String, plain: Boolean, server: String, shown: Target?, nameOf: (String) -> String = { it }): Pair<Preview?, String?> {
+    fun preview(root: Path, name: String, plain: Boolean, server: String, shown: Target?, home: MapHome?, nameOf: (String) -> String = { it }): Pair<Preview?, String?> {
         val batch = root.resolve(name)
         // A name is one of ours or it is nothing: no walking out of the folder with it.
         if (batch.normalize().parent != root.normalize() || !Files.isDirectory(batch)) return null to Ui.text("skysmapexposer.backup.no_copy_called_mapexposer", name)
@@ -482,8 +492,11 @@ object Backups {
             Target(shown?.dimensionId ?: return null to Ui.text("skysmapexposer.backup.open_world_map_on"), shown.layer, shown.folder)
         } else {
             if (origin.server != server) return null to Ui.text("skysmapexposer.backup.that_copy_another_server", origin.server)
-            if (!Files.isDirectory(origin.folder)) return null to Ui.text("skysmapexposer.backup.map_folder_that_copy", origin.folder)
-            Target(origin.dimensionId, origin.layer, origin.folder)
+            home ?: return null to Ui.text("skysmapexposer.backup.open_world_map_on")
+            val found = home.find(origin.dimensionId, origin.folder, origin.written)
+            val folder = found.folder
+                ?: return null to Ui.text(if (found.gone) "skysmapexposer.backup.map_folder_that_copy" else "skysmapexposer.backup.another_game_folder", origin.written)
+            Target(origin.dimensionId, origin.layer, folder)
         }
         val (regions, notCopied) = try {
             val names = Files.list(batch).use { entries -> entries.toList().map { it.fileName.toString() } }.sorted()

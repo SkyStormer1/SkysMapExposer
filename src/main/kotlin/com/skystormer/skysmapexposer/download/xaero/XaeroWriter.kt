@@ -100,6 +100,14 @@ object XaeroWriter {
         return Shown(processor, dimensionId, base, processor.currentCaveLayer) to null
     }
 
+    /** The layer the world map draws now, if it is [dimension]'s. */
+    fun drawn(dimension: String): MapLayers.Drawn? {
+        val shown = shown(dimension).first ?: return null
+        val world = shown.processor.mapWorld
+        val start = world.currentDimension?.layeredMapRegions?.getLayer(shown.layer)?.caveStart ?: return null
+        return MapLayers.Drawn(shown.layer, shown.folder, start, shown.processor.caveModeDepthConfig, world.isIgnoreHeightmaps)
+    }
+
     /** What a region write came to, for the log and the progress line. */
     class Tally {
         var written = 0
@@ -483,7 +491,8 @@ object XaeroWriter {
                 }
                 if (loaded) tally.replacedChunks++ else tally.newChunks++
                 tile.worldInterpretationVersion = 1
-                if (!mapped) tile.setWrittenCave(SURFACE, 0)
+                // Xaero also darkens the ground of a cave layer by how far below this it is.
+                if (!mapped || pixels.caveStart != SURFACE) tile.setWrittenCave(pixels.caveStart, pixels.caveDepth)
                 tileChunk.setTile(tileX, tileZ, tile, processor.blockStateShortShapeCache, processor)
                 tile.setWrittenOnce(true)
                 tile.isLoaded = true
@@ -507,6 +516,10 @@ object XaeroWriter {
     interface Pixels {
         val regionX: Int
         val regionZ: Int
+
+        /** Where the ground was looked for on a cave layer ([MapLayers.Drawn]). */
+        val caveStart: Int get() = SURFACE
+        val caveDepth: Int get() = 0
 
         /** How many of the 256 blocks of chunk ([chunkInRegionX], [chunkInRegionZ]) this has. */
         fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int

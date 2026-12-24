@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import journeymap.client.cartography.render.NetherCaveRenderer
+import journeymap.common.chunk.JMChunkSnapshot
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob.CHUNKS
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapColumns.flatChunk
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapShared
@@ -37,6 +39,8 @@ import net.minecraft.world.level.dimension.DimensionType
  * Hooks into JourneyMap's inner classes: if they change, [paint] answers null after a line in the
  * log, and the download is drawn in the look given up for it. One thread at a time; it shares each
  * region among a few of its own, JourneyMap keeping what it draws with per thread and renderer.
+ *
+ * A cave layer of real chunks is painted by its cave renderer for the Nether instead ([paintLayer]).
  */
 internal class JourneyMapPainter private constructor(
     private val dimension: String, private val level: ClientLevel, private val type: DimensionType,
@@ -55,7 +59,7 @@ internal class JourneyMapPainter private constructor(
      * [region]'s day picture, see-through where it has no block or JourneyMap paints none. [around]
      * stands in for chunks the region does not have (its neighbours, for the slopes at the edges).
      */
-    fun paint(region: SharedTerrain.Region, around: (chunkX: Int, chunkZ: Int) -> SharedTerrain.SharedChunk?): IntArray? {
+    fun paint(region: SharedTerrain.Region, around: (chunkX: Int, chunkZ: Int) -> SharedTerrain.SharedChunk?): IntArray? = synchronized(PAINTING) {
         if (!working) return null
         try {
             val out = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
@@ -72,9 +76,12 @@ internal class JourneyMapPainter private constructor(
             region.chunks.forEach { it?.let(::meet) }
             edges.values.forEach(::meet)
             val bands = rows.chunked((rows.size + hands.size - 1) / hands.size)
-            val others = bands.drop(1).mapIndexed { i, band -> threads.submit { paintRows(hands[i + 1], band, region, edges, out) } }
+            fun paintBand(hand: Hand, band: List<Int>) = paintRows(band, region.regionX, region.regionZ, { region.chunks[it] != null }, { index, cx, cz ->
+                ((if (index >= 0) region.chunks[index] else null) ?: edges[ChunkPos.pack(cx, cz)])?.let { hand.snapshots.of(cx, cz, it) }
+            }, { day, night, md -> hand.renderer.render(day, night, md) }, out)
+            val others = bands.drop(1).mapIndexed { i, band -> threads.submit { paintBand(hands[i + 1], band) } }
             try {
-                paintRows(hands[0], bands[0], region, edges, out)
+                paintBand(hands[0], bands[0])
             } finally {
                 // Waited for whatever happens: their renderers are used again.
                 others.forEach { runCatching { it.get() } }
@@ -86,6 +93,25 @@ internal class JourneyMapPainter private constructor(
             Log.warn("Could not have JourneyMap paint downloaded ground: {}", e.toString())
             return null
         }
+    }
+
+    /**
+     * [patch]'s cave layer as JourneyMap draws it around you: black where there is no cave, or see-through if that is what
+     * you set. What the layer shows of each chunk is looked at on the way ([LandPatch.look]). On this thread alone, and three
+     * rows of chunks at a time: with all their blocks they take a lot of memory.
+     */
+    fun paintLayer(patch: LandPatch): IntArray = synchronized(PAINTING) {
+        val out = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION)
+        val wanted = patch.touched(withEmpty = true)
+        val rows = (0 until 32).filter { z -> (0 until 32).any { x -> wanted.get(z * 32 + x) } }
+        val renderer = timedOr({ TimedNetherCaveRenderer() }, { NetherCaveRenderer() })
+        paintRows(rows, patch.regionX, patch.regionZ, wanted::get, { index, cx, cz ->
+            patch.sectionsAt(cx, cz)?.let { sections ->
+                if (index >= 0 && wanted.get(index)) patch.look(index, sections)
+                hands[0].snapshots.of(cx, cz, sections)
+            }
+        }, { image, _, md -> renderer.render(image, md, patch.layer) }, out)
+        out
     }
 
     /**
@@ -108,21 +134,22 @@ internal class JourneyMapPainter private constructor(
         }
     }
 
-    /** Paints the chunks of [rows] (0 to 31, in order) of [region] into [out]. */
+    /**
+     * Paints with [render] the chunks of [rows] (0 to 31, in order) of region ([regionX], [regionZ]) that are [wanted] into
+     * [out]. [snapshot] gives them and those beside them, by number in the region (-1 outside it) and place in the world.
+     */
     private fun paintRows(
-        hand: Hand, rows: List<Int>, region: SharedTerrain.Region, edges: Map<Long, SharedTerrain.SharedChunk>, out: IntArray,
+        rows: List<Int>, regionX: Int, regionZ: Int, wanted: (Int) -> Boolean, snapshot: (index: Int, chunkX: Int, chunkZ: Int) -> JMChunkSnapshot?,
+        render: (day: ComparableNativeImage, night: ComparableNativeImage, md: ChunkMD) -> Boolean, out: IntArray,
     ) {
         // Three rows of chunks at a time: a whole region of them takes a lot of memory.
         val loaded = java.util.TreeMap<Int, Map<Long, ChunkMD>>()
         fun load(z: Int) = loaded.getOrPut(z) {
             val row = HashMap<Long, ChunkMD>()
             for (x in -1..32) {
-                val cx = region.regionX * 32 + x
-                val cz = region.regionZ * 32 + z
-                val own = if (x in 0..31 && z in 0..31) region.chunks[z * 32 + x] else null
-                val snapshot = (own ?: edges[ChunkPos.pack(cx, cz)])?.let { hand.snapshots.of(cx, cz, it) } ?: continue
+                val made = snapshot(if (x in 0..31 && z in 0..31) z * 32 + x else -1, regionX * 32 + x, regionZ * 32 + z) ?: continue
                 // JourneyMap looks its neighbours up by its own packed position.
-                JourneyMapOtherWorld.OtherChunk(level, snapshot, key, type).let { row[it.coord.pack()] = it }
+                JourneyMapOtherWorld.OtherChunk(level, made, key, type).let { row[it.coord.pack()] = it }
             }
             row
         }
@@ -133,12 +160,12 @@ internal class JourneyMapPainter private constructor(
                     val chunks = load(z - 1) + load(z) + load(z + 1)
                     JourneyMapOtherWorld.with(type, chunks) {
                         for (x in 0 until 32) {
-                            if (region.chunks[z * 32 + x] == null) continue
-                            val md = chunks[ChunkPos.pack(region.regionX * 32 + x, region.regionZ * 32 + z)] ?: continue
+                            if (!wanted(z * 32 + x)) continue
+                            val md = chunks[ChunkPos.pack(regionX * 32 + x, regionZ * 32 + z)] ?: continue
                             day.fillRect(0, 0, 16, 16, 0)
                             ChunkRenderContext.instance().begin(md)
                             try {
-                                if (!hand.renderer.render(day, night, md)) continue
+                                if (!render(day, night, md)) continue
                             } finally {
                                 ChunkRenderContext.instance().end()
                             }
@@ -153,6 +180,8 @@ internal class JourneyMapPainter private constructor(
     }
 
     companion object {
+        /** Held by whoever paints: JourneyMap keeps the blocks it has met in plain maps. */
+        private val PAINTING = Any()
 
         /** The chunks of [patch] as JourneyMap paints them, for live sync; null where it cannot. Off the client thread. */
         fun paintLive(patch: WorldMapLivePatch, registries: net.minecraft.core.RegistryAccess): IntArray? {

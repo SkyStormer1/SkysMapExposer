@@ -93,6 +93,7 @@ class ConfigFileTest {
           "textureBudgetMb": 512,
           "tileCacheMb": 4096,
           "backupLimitMb": 5120,
+          "backUpBefore": "ALL",
           "prepareMap": false,
           "caveNotice": false,
           "chatPositions": false,

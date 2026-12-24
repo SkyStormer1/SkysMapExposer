@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.serverdata
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.BobbyCopies
@@ -133,6 +134,8 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
             askedModsAt = now
             open(mods)
         }
+        // Its kept land is of one map only. It is opened again for the other.
+        if (ticks % SETTLE_TICKS == 0) targets.firstOrNull { it is MapLand && it.isOfAnotherMap() }?.let { drop(it, IllegalStateException(Ui.text("skysmapexposer.serverdata.map_not_open")), broke = false) }
         targets.forEach { it.tick() }
         if (ticks % SETTLE_TICKS == 0 && settling.compareAndSet(false, true)) {
             WORKERS.execute {
@@ -171,11 +174,18 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
 
     private fun create(mod: String): Result<LandTarget> = when (mod) {
         "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS, { pos, saved -> keepBobbys(pos, saved, it.folder) }) }
-        MapLand.NAME -> Result.success(MapLand(dimension, records))
+        MapLand.NAME -> mapLand()
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.
         else -> if (DhTarget.serverSendsTerrain()) Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.dh_server")))
         else DhTarget.create(level).map { DhLand(level, dimension, records, it, factory) }
+    }
+
+    /** Your map. In a dimension with a ceiling the chunks are kept for its layers, by the map they are for, so it has to be known. */
+    private fun mapLand(): Result<LandTarget> {
+        if (!level.dimensionType().hasCeiling()) return Result.success(MapLand(dimension, records))
+        val map = MapMods.adapter?.mappedFolder(dimension) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.map_not_open")))
+        return Result.success(MapLand(dimension, records, LayerLand(dimension, ServerRecords.mapKey(map), records, SavedChunk(factory, level.minSectionY, level.sectionsCount))))
     }
 
     /** Keeps a chunk you visited as Bobby has it ([BobbyCopies]), counted with the copies of your map. A working thread. */

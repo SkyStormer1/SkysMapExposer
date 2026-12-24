@@ -57,7 +57,7 @@ internal object JourneyMapTerrainAdd {
     private fun find(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?, server: Path?) {
         val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
-        job.checkCopies(entries.keys, job.folder)?.let { why -> return job.refuse(why) }
+        job.checkCopies(entries.keys, job.folder, job.friendsLine(entries.keys, job.folder, unexploredOnly))?.let { why -> return job.refuse(why) }
         job.total = entries.size
         job.finding = false
         for ((rx, rz) in job.nearestFirst(entries.keys)) {

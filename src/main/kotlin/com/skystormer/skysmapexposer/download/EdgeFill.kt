@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.serverdata.ShownLayer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
@@ -25,7 +26,7 @@ import java.util.concurrent.Executors
  * Fills in the ring your map leaves empty around the loaded chunks ([MapEdge]), from those chunks themselves. Runs wherever
  * this mod may write into your map anyway ([mayFill]), with or without land from the server. The map's live writer takes the
  * chunks from [nextPatch], copies the region first, and only fills what is empty. You are there, so the land is yours like
- * any other, and no record is made of it.
+ * any other, and no record is made of it. In a dimension with a ceiling it goes on the layer the map shows ([ShownLayer]).
  */
 internal object EdgeFill {
 
@@ -52,7 +53,8 @@ internal object EdgeFill {
         val records = ServerRecords.current
         if (level == null || records == null || !mayFill(level)) return forget()
         val dimension = MapExposerClient.dimensionOf(level)
-        val ring = current?.takeIf { it.dimension == dimension && it.records === records } ?: Ring(dimension, records).also {
+        val drawn = if (level.dimensionType().hasCeiling()) ShownLayer.now(level) ?: return else null
+        val ring = current?.takeIf { it.dimension == dimension && it.records === records && it.drawn?.folder == drawn?.folder } ?: Ring(dimension, records, drawn).also {
             forget()
             current = it
         }
@@ -71,8 +73,12 @@ internal object EdgeFill {
     /** What is on its way for a chunk, for the shading of the land beside it. Any thread. */
     fun columnsAt(dimension: String, chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = current?.takeIf { it.dimension == dimension }?.columnsAt(chunkX, chunkZ)
 
-    private class Ring(val dimension: String, val records: ServerRecords) {
-        private val queue = MapQueue<SharedTerrain.SharedChunk>(MOST_WAITING)
+    /** A chunk of the ring: what the surface shows of it, or its blocks where there are layers. */
+    private class Seen(val columns: SharedTerrain.SharedChunk?, val sections: Array<Section>?)
+
+    private class Ring(val dimension: String, val records: ServerRecords, val drawn: MapLayers.Drawn?) {
+        private val queue = MapQueue<Seen>(if (drawn == null) MOST_WAITING else MOST_WITH_BLOCKS)
+        private val prepared = PreparedPatch(WORKER)
         private val edge = MapEdge()
         private var toFill: List<Long> = emptyList()
         private var ticks = 0
@@ -101,32 +107,39 @@ internal object EdgeFill {
             }
             WORKER.execute {
                 Log.guarded("Could not fill in a chunk at the edge of your map") {
-                    val columns = SurfaceColumns.of(sections)
-                    if (columns != null && current === this) queue.add(x, z, columns, System.currentTimeMillis())
+                    val seen = if (drawn != null) Seen(null, sections) else SurfaceColumns.of(sections)?.let { Seen(it, null) }
+                    if (seen != null && current === this) queue.add(x, z, seen, System.currentTimeMillis())
                 }
             }
         }
 
         fun nextPatch(): LivePatch? {
-            val at = Minecraft.getInstance().player?.chunkPosition() ?: return null
-            return queue.next(at.x(), at.z(), System.currentTimeMillis())?.let { Patch(this, it) }
+            val client = Minecraft.getInstance()
+            val at = client.player?.chunkPosition() ?: return null
+            fun next(on: MapLayers.Drawn?) = queue.next(at.x(), at.z(), System.currentTimeMillis())?.let { Patch(this, it, on) }
+            if (drawn == null) return next(null)
+            // As it is just now: where it starts goes with your height.
+            val now = client.level?.let(ShownLayer::now)?.takeIf { it.folder == drawn.folder } ?: return null
+            return prepared.next { next(now) }
         }
 
-        fun columnsAt(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = queue.find(chunkX, chunkZ)
+        fun columnsAt(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? = queue.find(chunkX, chunkZ)?.columns
+
+        fun sectionsAt(chunkX: Int, chunkZ: Int): Array<Section>? = queue.find(chunkX, chunkZ)?.sections
 
         fun clear() = queue.clear()
 
         /** The map has something at chunk ([x], [z]) now. */
         fun done(x: Int, z: Int) = edge.done(Protocol.pack(x, z))
 
-        fun done(batch: MapQueue.Batch<SharedTerrain.SharedChunk>) = queue.done(batch, System.currentTimeMillis())
+        fun done(batch: MapQueue.Batch<Seen>) = queue.done(batch, System.currentTimeMillis())
 
-        fun putBack(batch: MapQueue.Batch<SharedTerrain.SharedChunk>, failed: Boolean) = queue.putBack(batch, System.currentTimeMillis(), failed)
+        fun putBack(batch: MapQueue.Batch<Seen>, failed: Boolean) = queue.putBack(batch, System.currentTimeMillis(), failed)
     }
 
     /** One region of the ring for the map's live writer. */
-    private class Patch(private val ring: Ring, private val batch: MapQueue.Batch<SharedTerrain.SharedChunk>) :
-        LandPatch(ring.dimension, batch.regionX, batch.regionZ, { batch[it] }) {
+    private class Patch(private val ring: Ring, private val batch: MapQueue.Batch<Seen>, override val drawn: MapLayers.Drawn?) :
+        LandPatch(ring.dimension, batch.regionX, batch.regionZ, { batch[it]?.columns }) {
 
         init {
             for (index in 0 until CHUNKS_PER_REGION) if (batch[index] != null) fillEmpty.set(index)
@@ -137,6 +150,8 @@ internal object EdgeFill {
 
         /** Asked again, as a setting may have changed since the last tick. */
         override val switchedOn: Boolean get() = current === ring && Minecraft.getInstance().level?.let(::mayFill) == true
+
+        override fun sectionsAt(chunkX: Int, chunkZ: Int): Array<Section>? = ring.sectionsAt(chunkX, chunkZ)
 
         override fun beside(chunkX: Int, chunkZ: Int): SharedTerrain.SharedChunk? =
             ring.columnsAt(chunkX, chunkZ) ?: MapLand.current?.columnsAt(dimension, chunkX, chunkZ)
@@ -156,6 +171,9 @@ internal object EdgeFill {
 
     /** About 7 KB each. */
     private const val MOST_WAITING = 1000
+
+    /** About 40 KB each. The ring itself is hardly ever more than 200. */
+    private const val MOST_WITH_BLOCKS = 300
     private const val LOOK_TICKS = 40
     private const val PER_TICK = 2
     private const val MOST_AT_ONCE = 60

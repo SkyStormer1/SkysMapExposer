@@ -62,6 +62,8 @@ internal object XaeroLiveSync {
     ) : XaeroWriter.Pixels {
         override val regionX: Int get() = patch.regionX
         override val regionZ: Int get() = patch.regionZ
+        override val caveStart: Int get() = patch.drawn?.start ?: MapLayers.SURFACE
+        override val caveDepth: Int get() = patch.drawn?.depth ?: 0
 
         /** Asked right before writing, as you may have come there since this was planned. */
         private fun leaveAlone(chunkInRegionX: Int, chunkInRegionZ: Int): Boolean =
@@ -198,7 +200,9 @@ internal object XaeroLiveSync {
                 }
                 val tileChunks = next.targetTileChunks()
                 if (tileChunks.isEmpty()) return
-                val folder = XaeroWriter.layerFolder(base, MapLayers.SURFACE)
+                val folder = XaeroWriter.layerFolder(base, next.layer)
+                // Xaero turned to another of the server's worlds since.
+                if (next.drawn?.let { !XaeroWriter.sameFolder(it.folder, folder) } == true) return next.putBack(failed = false)
                 next.map = folder
                 active = Active(next, folder, tileChunks, XaeroBackups.age(next.dimension, folder))
             }
@@ -215,7 +219,7 @@ internal object XaeroLiveSync {
         val land = pixelsOf(current.patch, level, deadline) ?: return
 
         if (current.region == null && current.patch.replace.isEmpty) {
-            val existing = processor.getLeafMapRegion(MapLayers.SURFACE, current.patch.regionX, current.patch.regionZ, false)
+            val existing = processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)
             if (existing != null && existing.isLoaded && allFillEmptyAlreadyMapped(processor, current)) {
                 current.external.or(current.patch.fillEmpty)
                 current.patch.recordOutcome(current.synced, current.external)
@@ -226,10 +230,10 @@ internal object XaeroLiveSync {
 
         // Your map of this region is copied before anything is written over it.
         if (current.toWrite && !current.backedUp) {
-            val origin = Backups.Origin(current.patch.dimension, MapLayers.SURFACE, current.folder, Backups.server())
+            val origin = Backups.Origin(current.patch.dimension, current.patch.layer, current.folder, Backups.server())
             val kept = XaeroBackups.keepLive(
                 origin, current.patch.regionX, current.patch.regionZ, LiveCopies.of(owner), current.patch.records,
-                Backups.isSure(current.patch.dimension, MapLayers.SURFACE), current.patch.touched(withEmpty = current.age != null), current.land,
+                Backups.isSure(current.patch.dimension, current.patch.layer), current.patch.touched(withEmpty = current.age != null), current.land,
             )
             when (kept) {
                 XaeroBackups.Kept.Yes, XaeroBackups.Kept.Noted -> current.backedUp = true
@@ -248,10 +252,10 @@ internal object XaeroLiveSync {
             current.loadSince = now
         }
 
-        val region = current.region ?: XaeroWriter.loaded(processor, current.folder, current.patch.regionX, current.patch.regionZ, MapLayers.SURFACE)
+        val region = current.region ?: XaeroWriter.loaded(processor, current.folder, current.patch.regionX, current.patch.regionZ, current.patch.layer)
         if (region == null) {
             if (now - current.loadSince > LOAD_WAIT) {
-                processor.getLeafMapRegion(MapLayers.SURFACE, current.patch.regionX, current.patch.regionZ, false)?.let(XaeroWriter::release)
+                processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)?.let(XaeroWriter::release)
                 Log.warn("Worldmap live sync: Xaero did not load region {}_{} within {} s", current.patch.regionX, current.patch.regionZ, LOAD_WAIT / 1000)
                 stop(putBack = true, failed = true)
             }
@@ -259,7 +263,7 @@ internal object XaeroLiveSync {
         }
         if (!current.toWrite) {
             // Loaded to see whether anything is to be written: a region with nothing to fill is never copied.
-            Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, MapLayers.SURFACE, region) }
+            Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, current.patch.layer, region) }
             current.land = XaeroWriter.landIn(region)
             XaeroWriter.release(region)
             if (current.patch.replace.isEmpty && allFillEmptyAlreadyMapped(processor, current)) {
@@ -301,7 +305,7 @@ internal object XaeroLiveSync {
                 // Let Xaero upload only the modified tile chunks and mark the region's cache prepared
                 // before triggering save, so MapSaveLoad never calls requestRefresh on all 64 chunks.
                 if (!XaeroWriter.liveCacheReady(region) && now - current.writtenAt < CACHE_PREPARE_WAIT) return
-                Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, MapLayers.SURFACE, region) }
+                Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, current.patch.layer, region) }
                 save(current, region)
             } else if (XaeroWriter.saveFailed(region)) {
                 // Written the time before, but Xaero could not save it.
@@ -351,7 +355,7 @@ internal object XaeroLiveSync {
             val cx = baseCx + (idx and 31)
             val cz = baseCz + (idx shr 5)
             // Ground from before your "Cover map before" date is written over as if it were empty.
-            if (XaeroTerrainPlan.xaeroHasNothing(processor, cx, cz) != false || current.age?.isOld(cx, cz) == true) return false
+            if (XaeroTerrainPlan.xaeroHasNothing(processor, cx, cz, patch.layer) != false || current.age?.isOld(cx, cz) == true) return false
             idx = patch.fillEmpty.nextSetBit(idx + 1)
         }
         return true

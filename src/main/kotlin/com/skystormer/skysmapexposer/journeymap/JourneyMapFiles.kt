@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.overlay.MapAge
 import com.skystormer.skysmapexposer.overlay.RegionAges
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMap
+import com.skystormer.skysmapexposer.download.MapLayers
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
@@ -47,14 +48,21 @@ internal object JourneyMapFiles {
     /** JourneyMap's folder for [dimension]'s day map in the world you are in, or null before it has one. */
     fun dayFolder(dimension: String): Path? = dimensionFolder(dimension)?.let { mapFolder(it, null) }
 
+    /** As [dayFolder], for any [layer] ([MapLayers]): JourneyMap has a folder for each, as Xaero's World Map does. */
+    fun layerFolder(dimension: String, layer: Int): Path? = dimensionFolder(dimension)?.let { mapFolder(it, layer.takeIf { layer != MapLayers.SURFACE }) }
+
+    /** JourneyMap's name for its map of [layer] of [dimension]. */
+    private fun mapType(dimension: String, layer: Int): MapType =
+        levelKey(dimension).let { if (layer == MapLayers.SURFACE) MapType.day(it) else MapType.underground(layer, it) }
+
     /**
      * JourneyMap's folder, inside its [dimensionFolder], for the day map, or with [slice] for that
      * cave slice's map, which JourneyMap names by the slice's number.
      */
     fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
 
-    /** Whether [folder] is the day map folder of [dimension] in the world you are in now, and not in another of the same network. Client thread. */
-    fun isShown(dimension: String, folder: Path): Boolean = sameFolder(dayFolder(dimension), folder)
+    /** Whether [folder] is that of [layer] of [dimension] in the world you are in now, and not in another of the same network. Client thread. */
+    fun isShown(dimension: String, layer: Int, folder: Path): Boolean = sameFolder(layerFolder(dimension, layer), folder)
 
     internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
 
@@ -74,6 +82,13 @@ internal object JourneyMapFiles {
      */
     fun dimensionFolder(dimension: String): Path? = if (!ShareFormat.staysPut(dimension)) null else try {
         FileHandler.getJMWorldDir(Minecraft.getInstance())?.let { FileHandler.getDimPath(it, levelKey(dimension)) }
+    } catch (e: LinkageError) {
+        null
+    }
+
+    /** JourneyMap's folder for the world you are in, with all its dimensions; null before it has one. */
+    fun worldFolder(): Path? = try {
+        FileHandler.getJMWorldDir(Minecraft.getInstance())?.toPath()
     } catch (e: LinkageError) {
         null
     }
@@ -169,17 +184,20 @@ internal object JourneyMapFiles {
      * JourneyMap's day picture of region ([regionX], [regionZ]) of [dimension], as it holds it in
      * memory; null if it does not hold it. Client thread.
      */
-    fun heldDay(dimensionFolder: Path, dimension: String, regionX: Int, regionZ: Int): ImageHolder? {
-        return heldSet(dimensionFolder, regionX, regionZ)?.getExistingHolder(MapType.day(levelKey(dimension)))
-    }
+    fun heldDay(dimensionFolder: Path, dimension: String, regionX: Int, regionZ: Int): ImageHolder? =
+        heldLayer(dimensionFolder, dimension, MapLayers.SURFACE, regionX, regionZ)
+
+    /** The same for [layer]. */
+    fun heldLayer(dimensionFolder: Path, dimension: String, layer: Int, regionX: Int, regionZ: Int): ImageHolder? =
+        heldSet(dimensionFolder, regionX, regionZ)?.getExistingHolder(mapType(dimension, layer))
 
     /**
-     * As [heldDay], for a picture about to be changed ([replaceHeld]). It counts as used just now: JourneyMap lets go of a
+     * As [heldLayer], for a picture about to be changed ([replaceHeld]). It counts as used just now: JourneyMap lets go of a
      * region 30 seconds after it last used it, and then drops a picture changed in the last 10 without saving it.
      */
-    fun heldToChange(dimensionFolder: Path, dimension: String, regionX: Int, regionZ: Int): ImageHolder? {
+    fun heldToChange(dimensionFolder: Path, dimension: String, layer: Int, regionX: Int, regionZ: Int): ImageHolder? {
         val coord = heldSet(dimensionFolder, regionX, regionZ)?.regionCoord ?: return null
-        return DataCache.INSTANCE.regionImageSets.getIfPresent(RegionImageSet.Key.from(coord))?.getExistingHolder(MapType.day(levelKey(dimension)))
+        return DataCache.INSTANCE.regionImageSets.getIfPresent(RegionImageSet.Key.from(coord))?.getExistingHolder(mapType(dimension, layer))
     }
 
     /** [holder]'s picture, `REGION` square, ARGB; null if it has none to read. Client thread. */
@@ -294,14 +312,14 @@ internal object JourneyMapFiles {
     }
 
     /**
-     * Tells JourneyMap that [dimension]'s day map region ([regionX], [regionZ]) in [folder] was written
+     * Tells JourneyMap that region ([regionX], [regionZ]) of [layer] of [dimension] in [folder] was written
      * ([exists]) or taken away outside it, as it tells itself when it saves one: the region goes on (or
      * off) the list of files it draws, which it reads once and so would never show a region new since
      * (a download into a cleared map stayed black at every zoom), and its zoomed-out copies are made
      * again, or it would keep drawing the old ones zoomed out.
      */
-    fun written(dimension: String, folder: Path, regionX: Int, regionZ: Int, exists: Boolean) =
-        written(MapType.day(levelKey(dimension)), folder, regionX, regionZ, exists)
+    fun written(dimension: String, folder: Path, regionX: Int, regionZ: Int, exists: Boolean, layer: Int = MapLayers.SURFACE) =
+        written(mapType(dimension, layer), folder, regionX, regionZ, exists)
 
     /** [written] for any of JourneyMap's map types ([type]), whose region files are in [folder]. */
     fun written(type: MapType, folder: Path, regionX: Int, regionZ: Int, exists: Boolean) {

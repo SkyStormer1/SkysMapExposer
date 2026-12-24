@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.download.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.construct
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.Place
@@ -394,17 +395,22 @@ internal object JourneyMapCacheWrites {
     }
 
     /** Makes JourneyMap's chunks of downloaded ones without keeping them ([JourneyMapPainter]); for one thread at a time. */
-    class Snapshots internal constructor(private val make: (Int, Int, SharedTerrain.SharedChunk) -> JMChunkSnapshot?) {
+    class Snapshots internal constructor(
+        private val make: (Int, Int, SharedTerrain.SharedChunk) -> JMChunkSnapshot?, private val whole: (Int, Int, Array<Section>) -> JMChunkSnapshot?,
+    ) {
         fun of(chunkX: Int, chunkZ: Int, chunk: SharedTerrain.SharedChunk): JMChunkSnapshot? = make(chunkX, chunkZ, chunk)
+
+        /** A real chunk, every section from the bottom up. */
+        fun of(chunkX: Int, chunkZ: Int, sections: Array<Section>): JMChunkSnapshot? = whole(chunkX, chunkZ, sections)
     }
 
     /** [Snapshots] of [dimension], sharing nothing with any others; null if this is not working or its heights are not known. */
     fun snapshots(dimension: String): Snapshots? {
         if (!working || construct == null) return null
         val target = placeOf(dimension)?.let { Target.of(it) } ?: return null
-        return Snapshots { x, z, chunk ->
+        return Snapshots({ x, z, chunk ->
             target.build(x shr 5, z shr 5, (z and 31) * 32 + (x and 31), null, chunk, { true }, ADDED, forDayMap = true)
-        }
+        }, target::whole)
     }
 
     /** [read] with no write into the cache by this mod under way, for files opened past JourneyMap; null if that takes too long. */

@@ -392,7 +392,7 @@ internal object JourneyMapRegionJob {
 
     /**
      * On the writer thread: region [file], whose picture was [was], copied by [copy]; or only noted, if it has no land you
-     * were in ([visited]) and this is no undo, or you said to go on without room for its copy ([NotCopied]). Once for each job.
+     * were in ([visited]) and you want no other backed up ([RegionJob.copies]), or you said to go on without room for its copy ([NotCopied]). Once for each job.
      */
     private fun seeTo(job: Job, file: Path, was: IntArray, visited: VisitedLand, copy: () -> Unit) {
         val region = file.fileName.toString()
@@ -400,17 +400,14 @@ internal object JourneyMapRegionJob {
         val size = if (Files.exists(file)) Files.size(file) else 0L
         // One with no file is noted as such by [copy].
         val nothing = Files.notExists(file) && was.none { it ushr 24 != 0 }
-        fun copyWithRecords() {
-            copy()
-            visited.then?.write(job.backups, region)
-        }
+        val why = NotCopied.why(job.copies, nothing || visited.worthCopying(JourneyMapFiles.landIn(was)), job.clears)
         when {
-            nothing -> copyWithRecords()
-            !job.isUndo && !visited.worthCopying(JourneyMapFiles.landIn(was)) ->
-                NotCopied.write(job.backups, region, if (job.clears) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
+            why != null -> NotCopied.write(job.backups, region, why)
+            nothing -> copy()
             Backups.withoutRoom(size) -> NotCopied.write(job.backups, region, NotCopied.Why.NO_ROOM)
-            else -> copyWithRecords()
+            else -> copy()
         }
+        visited.then?.write(job.backups, region)
     }
 
     /** On the writer thread: [copy] made; null once it is, else why the region is skipped, as on Xaero's map. */
@@ -441,7 +438,7 @@ internal object JourneyMapRegionJob {
         // there since ([JourneyMapFiles.handOver]). If it will not take it,
         // the region is named as written but kept open, as it may yet be saved over; its copy stays
         // for an undo. The rest is told of the file either way, so it matches what is on the drive.
-        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, MapLayers.SURFACE, edit.regionX, edit.regionZ)
         if (holder != null && !JourneyMapFiles.handOver(holder, done.was ?: pixels, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
         else {
             job.counted(done.changed)
@@ -458,7 +455,7 @@ internal object JourneyMapRegionJob {
      */
     private fun writeHeld(job: Job, edit: Edit): Boolean {
         // Held, but not its day picture: nothing of JourneyMap's would be written over the file.
-        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, MapLayers.SURFACE, edit.regionX, edit.regionZ)
             ?: return true.also { write(job, edit) }
         if (!JourneyMapFiles.canReplace(holder)) return false
         val before = JourneyMapFiles.pixelsOf(holder) ?: return false
@@ -492,7 +489,7 @@ internal object JourneyMapRegionJob {
      * go of the region meanwhile, its file is changed instead, once that has what it drew ([JourneyMapFiles.isInFile]).
      */
     private fun afterHeld(job: Job, edit: Edit, before: IntArray, pixels: IntArray, native: IntArray?, changed: ChunkCount) {
-        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, MapLayers.SURFACE, edit.regionX, edit.regionZ)
         // Its columns are in the chunk cache already.
         if (holder == null || JourneyMapFiles.pixelsOf(holder) == null) {
             // Not before JourneyMap has saved what it drew there last.
