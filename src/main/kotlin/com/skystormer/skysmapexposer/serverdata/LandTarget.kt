@@ -3,10 +3,10 @@ package com.skystormer.skysmapexposer.serverdata
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.DhTarget
-import com.skystormer.skysmapexposer.terrain.DrawnGround
 import com.skystormer.skysmapexposer.terrain.ServerSideChunks
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxyTarget
+import com.skystormer.skysmapexposer.terrain.blocksOf
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.state.BlockState
@@ -202,10 +202,7 @@ internal class DhLand(
     private fun own(chunk: SentChunk): Array<Section>? {
         val blocks: Array<BlockState> = synchronized(dh) { dh.blocks(chunk.pos, chunk.sections.size) } ?: return null
         return Array(chunk.sections.size) { s ->
-            val states = factory.createForBlockStates()
-            for (y in 0 until 16) for (z in 0 until 16) for (x in 0 until 16) {
-                blocks[DrawnGround.cell(x, s * 16 + y, z)].let { if (!it.isAir) states.getAndSetUnchecked(x, y, z, it) }
-            }
+            val states = blocksOf(factory) { cell -> blocks[s * 16 * 16 * 16 + cell].takeUnless { it.isAir } }
             Section(chunk.sections[s].y, LevelChunkSection(states, chunk.sections[s].blocks.copy().biomes).also { it.recalcBlockCounts() }, null, null)
         }
     }

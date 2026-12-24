@@ -1,35 +1,27 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
-import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.world.level.ChunkPos
-import net.minecraft.world.level.chunk.LevelChunkSection
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillHires.FlatBefore
-import com.skystormer.skysmapexposer.terrain.TerrainFill.LOGGED_FAILURES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.PIECE_WAIT_MINUTES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.RETRY_WAITS_MS
-import com.skystormer.skysmapexposer.terrain.FillTracker.TransferTracker
 import com.skystormer.skysmapexposer.terrain.FillJobs.beforePiece
 import com.skystormer.skysmapexposer.terrain.FillJobs.checkBatch
+import com.skystormer.skysmapexposer.terrain.FillDelivery.FailedTiles
 import com.skystormer.skysmapexposer.terrain.FillDelivery.collectPieceChunks
-import com.skystormer.skysmapexposer.terrain.FillDelivery.deliverChunks
+import com.skystormer.skysmapexposer.terrain.FillDelivery.handOver
 import com.skystormer.skysmapexposer.terrain.FillDelivery.ifModifiedSinceForTile
 import com.skystormer.skysmapexposer.terrain.FillJobs.nextPiece
-import com.skystormer.skysmapexposer.terrain.TerrainFill.nowIn
 import com.skystormer.skysmapexposer.terrain.FillTracker.updateFillMessage
 import com.skystormer.skysmapexposer.terrain.FillJobs.waitForRetries
 import com.skystormer.skysmapexposer.terrain.FillJobs.waitWhileBusy
@@ -45,19 +37,15 @@ internal object FillSurface {
         downloads: ExecutorService,
         layout: BlueMap.MapLayout,
         renderedTiles: Set<Pair<Int, Int>>,
-        pieces: List<Pair<Int, Int>>,
-        pieceTilesList: List<Set<Pair<Int, Int>>>,
+        pieces: Map<Pair<Int, Int>, Set<Pair<Int, Int>>>,
         counts: Counts,
-        tracker: TransferTracker,
+        tracker: TileProgress,
         flatBefore: FlatBefore,
     ) {
         val tileSize = layout.tileSize
-        val guesser = BlockGuesser(job.registries, job.dimension, job.vanillaColors)
-        val guide = if (Config.guessBiomes) BiomeGuide.forDimension(job.dimension) else null
-        val builder = SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
-        val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
+        val builder = job.makers.surfaceBuilder(job.vanillaColors, ChunkMakers.guideFor(job.dimension), tileSize)
         val progress = job.progress
-        val loggedFailures = AtomicInteger()
+        val failures = FailedTiles("surface")
 
         val tileCache = lruMap<Pair<Int, Int>, CachedSurface?>(MAX_DECODED_LOWRES)
         // The tiles this piece could not get: nothing is built under them, and the next piece asks again.
@@ -69,26 +57,25 @@ internal object FillSurface {
             }
             val reply = job.outage.ask(packXZ(tx, tz)) { blueMap.fetchTile(job.map, 1, tx, tz) }
             if (reply is BlueMap.TileReply.Image) {
-                tracker.recordSurface(tx to tz, reply.bytes.size.toLong())
+                tracker.record(tx to tz, reply.bytes.size.toLong())
                 val decoded = BlueMapPicture.decode(tx, tz, tileSize, reply.bytes)
                 synchronized(tileCache) { tileCache[tx to tz] = CachedSurface(decoded, reply.modifiedAtMs) }
                 decoded
             } else {
-                tracker.recordSurface(tx to tz, 0L)
+                tracker.record(tx to tz, 0L)
                 synchronized(tileCache) { tileCache[tx to tz] = null }
                 null
             }
         }
 
-        val tilesOf = pieces.zip(pieceTilesList).toMap()
-        val left = PiecesLeft(pieces, job.aroundX, job.aroundZ) { some, x, z -> orderSurfacePiecesByTile(some, tileSize, x, z) }
+        val left = PiecesLeft(pieces.keys.toList(), job.aroundX, job.aroundZ) { some, x, z -> orderSurfacePiecesByTile(some, tileSize, x, z) }
         val retries = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
 
         // [piece] is over: done with, unless [missed] some of it that gets another try.
         fun settle(piece: Pair<Int, Int>, missed: Boolean) {
             if (!missed || !retries.failed(piece, System.currentTimeMillis())) {
                 retries.done(piece)
-                tracker.finishSurfacePiece(tilesOf.getValue(piece))
+                tracker.finishPiece(pieces.getValue(piece))
             }
             updateFillMessage(job)
         }
@@ -129,11 +116,11 @@ internal object FillSurface {
                 Triple(tx to tz, ims != null, downloads.submit<CachedSurface?> {
                     when (val reply = job.outage.ask(packXZ(tx, tz)) { blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ims) }) {
                         is BlueMap.TileReply.Image -> {
-                            tracker.recordSurface(tx to tz, reply.bytes.size.toLong())
+                            tracker.record(tx to tz, reply.bytes.size.toLong())
                             CachedSurface(BlueMapPicture.decode(tx, tz, tileSize, reply.bytes), reply.modifiedAtMs)
                         }
                         else -> {
-                            tracker.recordSurface(tx to tz, 0L)
+                            tracker.record(tx to tz, 0L)
                             null
                         }
                     }
@@ -153,34 +140,24 @@ internal object FillSurface {
                     }
                 } catch (e: Exception) {
                     if (job.cancelled) return
-                    val cause = (e as? ExecutionException)?.cause ?: e
-                    if (cause is OutOfMemoryError) MemoryGuard.game.ranOut()
+                    val cause = failures.note(coord, e, lastTry)
                     if (cause !is OutOfMemoryError || lastTry) errors += cause.toString()
                     failedHere += coord
-                    if (loggedFailures.incrementAndGet() <= LOGGED_FAILURES) {
-                        Log.warn("Terrain fill: {} BlueMap surface tile {}: {}", if (lastTry) "skipped" else "will try again", coord, cause.toString())
-                    }
                 }
             }
             if (job.cancelled) break
             checkBatch(job, fetches.size, errors, again = !lastTry) { Ui.text("skysmapexposer.fill.every_bluemap_surface_tile", it) }
-            if (failedHere.isNotEmpty()) {
-                plan.chunks.removeAll { pos -> BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize).any { it in failedHere } }
-            }
+            fun tilesOver(pos: ChunkPos) = BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize)
+            plan.leaveOut(failedHere, ::tilesOver)
 
             val stage2Now = System.currentTimeMillis()
-            val surfaceHashes = HashMap<ChunkPos, Int>()
-            for (pos in plan.chunks) {
-                val planned = plan.voxy[pos] ?: continue
-                val targets = plan.wanted[pos] ?: continue
-                if (targets.none { it is VoxyTarget }) continue
-                val overlappingCoords = BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize)
-                val overlappingCached = synchronized(tileCache) { overlappingCoords.mapNotNull { tileCache[it] } }
-                val tiles = overlappingCoords.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
-                val hash = if (overlappingCached.isEmpty()) null else planned.hashFromFlat(tiles, overlappingCached.minOf { it.modifiedAtMs }, stage2Now)
-                if (hash == null) targets.removeAll { it is VoxyTarget } else surfaceHashes[pos] = hash
+            val hashes = plan.hashes { planned ->
+                val over = tilesOver(planned.pos)
+                val cached = synchronized(tileCache) { over.mapNotNull { tileCache[it] } }
+                val tiles = over.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
+                if (cached.isEmpty()) null else planned.hashFromFlat(tiles, cached.minOf { it.modifiedAtMs }, stage2Now)
             }
-            val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
+            val buildChunks = plan.toBuild()
             if (buildChunks.isEmpty()) {
                 settle(piece, missed = failedHere.isNotEmpty())
                 continue
@@ -196,11 +173,7 @@ internal object FillSurface {
             }
             counts.empty += buildChunks.size - done.size
             flatBefore.use(done.map { it.pos }) { x, z -> lowresSource.tile(x, z)?.tile }
-            deliverChunks(job, done, plan, emptySection, is3d = false) { pos ->
-                surfaceHashes.getValue(pos)
-            }
-            counts.built += done.size
-            progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
+            handOver(job, plan, done, hashes, counts, is3d = false)
             settle(piece, missed = failedHere.isNotEmpty())
         }
         waitWhileBusy(job)

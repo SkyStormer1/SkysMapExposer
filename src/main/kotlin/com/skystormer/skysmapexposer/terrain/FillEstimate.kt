@@ -83,11 +83,7 @@ internal object FillEstimate {
                 Config.TerrainFillSource.SURFACE -> findSurfaceTiles(session, map, x, z)
                 Config.TerrainFillSource.DETAILED_3D, Config.TerrainFillSource.HYBRID -> findHiresTiles(session, map, x, z, blocks)
             }
-            val estimate = if (answer.problem != null) null else when (source) {
-                Config.TerrainFillSource.SURFACE -> estimateSurface(session, map, x, z, blocks, answer.typicalBytes, chosen)
-                Config.TerrainFillSource.DETAILED_3D -> estimate3D(session, map, x, z, blocks, answer.typicalBytes, answer.gzipped, chosen)
-                Config.TerrainFillSource.HYBRID -> estimateHybrid(session, map, x, z, blocks, answer.typicalBytes, answer.gzipped, chosen)
-            }
+            val estimate = if (answer.problem != null) null else EstimateParts(session, map, x, z, blocks, answer, chosen).estimate(source)
             minecraft.execute {
                 if (checkedFor === session && answer.keep) known[cacheKey] = answer
                 done(answer.problem, estimate)
@@ -162,128 +158,107 @@ internal object FillEstimate {
     private fun isGzip(bytes: ByteArray): Boolean =
         bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
 
-    /** [CoarseScan.fromBlueMap], each tile read once: the estimate looks at the same few twice. */
-    private fun coarsestOnce(session: Session, map: String, layout: BlueMap.MapLayout): (Int, Int) -> BitSet? {
-        val fetch = CoarseScan.fromBlueMap(session.blueMap, map, layout)
-        val read = HashMap<Pair<Int, Int>, BitSet?>()
-        return { tx, tz -> val key = tx to tz; if (key in read) read[key] else fetch(tx, tz).also { read[key] = it } }
-    }
-
-    /** The surface tiles a guess counts under; null when BlueMap could not say, so everything counts rather than the check left hanging. */
-    private fun discoverForEstimate(
-        session: Session, map: String, layout: BlueMap.MapLayout?, x: Int, z: Int, blocks: Int, coarsest: ((Int, Int) -> BitSet?)?,
-    ): SurfaceDiscovery? {
-        if (layout == null || coarsest == null) return null
-        return runCatching { discoverSurfaceTiles(session.blueMap, map, layout, x, z, blocks, coarsest) }.getOrNull()
-    }
-
-    private fun areaConfirmLine(blocks: Int, download: String, warning: String, extra: String = ""): String =
-        if (blocks == 0) Ui.text("skysmapexposer.fill.confirm_full", download, warning) + extra
-        else Ui.text("skysmapexposer.fill.confirm", blocks, download, warning) + extra
-
-    private fun fallbackNote(discovery: SurfaceDiscovery?): String = when {
-        discovery == null -> ""
-        discovery.usedFallbackRadius -> " " + Ui.text("skysmapexposer.fill.full_fallback_note", HybridCore.BLOCKS)
-        discovery.limited -> " " + Ui.text("skysmapexposer.fill.scan_limited_note")
-        else -> ""
-    }
-
-    private fun estimateSurface(
-        session: Session,
-        map: String,
-        x: Int,
-        z: Int,
-        blocks: Int,
-        typicalBytes: Long,
+    /**
+     * What the size guesses of the three sources share, for [blocks] around [x], [z] (0: the whole map). BlueMap is only asked
+     * for what the guess needs, and once.
+     */
+    internal class EstimateParts(
+        private val session: Session,
+        private val map: String,
+        private val x: Int,
+        private val z: Int,
+        private val blocks: Int,
+        private val checked: Checked,
         chosen: List<String>,
-    ): Estimate {
-        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
-        val layout = runCatching { session.blueMap.layout(map) }.getOrNull()
-            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
-        val discovery = discoverForEstimate(session, map, layout, x, z, blocks, CoarseScan.fromBlueMap(session.blueMap, map, layout))
-            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
-        val size = discovery.tiles.size * typicalBytes
-        val download = if (discovery.tiles.isEmpty()) Ui.text("skysmapexposer.fill.no_rendered_tiles_there")
-        else Ui.text("skysmapexposer.fill.about_surface_tiles", discovery.tiles.size, SharedTerrain.size(size))
-        return Estimate(areaConfirmLine(blocks, download, warning, fallbackNote(discovery)))
-    }
+    ) {
+        private val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
+        private val hires by lazy { runCatching { session.blueMap.hiresLayout(map) }.getOrNull() }
+        private val lowres by lazy { runCatching { session.blueMap.layout(map) }.getOrNull() }
 
-    private fun countHiresTiles(
-        hires: BlueMap.HiresLayout,
-        lowres: BlueMap.MapLayout?,
-        renderedTiles: Set<Pair<Int, Int>>?,
-        x: Int,
-        z: Int,
-        blocks: Int,
-        coarsest: ((Int, Int) -> BitSet?)?,
-    ): Int {
-        if (lowres != null && renderedTiles != null) {
-            val coveredHires = Reach(x, z, blocks).hiresUnder(renderedTiles, lowres.tileSize, hires)
+        /** [CoarseScan.fromBlueMap], each tile read once: the estimate looks at the same few twice. */
+        private val coarsest: ((Int, Int) -> BitSet?)? by lazy {
+            lowres?.let { layout ->
+                val fetch = CoarseScan.fromBlueMap(session.blueMap, map, layout)
+                val read = HashMap<Pair<Int, Int>, BitSet?>()
+                return@let { tx, tz -> val key = tx to tz; if (key in read) read[key] else fetch(tx, tz).also { read[key] = it } }
+            }
+        }
+
+        /** The surface tiles a guess counts under; null when BlueMap could not say, so everything counts rather than the check left hanging. */
+        private val discovery by lazy {
+            val layout = lowres
+            val read = coarsest
+            if (layout == null || read == null) null
+            else runCatching { discoverSurfaceTiles(session.blueMap, map, layout, x, z, blocks, read) }.getOrNull()
+        }
+
+        fun estimate(source: Config.TerrainFillSource): Estimate = when (source) {
+            Config.TerrainFillSource.SURFACE -> surface()
+            Config.TerrainFillSource.DETAILED_3D -> detailed3D()
+            Config.TerrainFillSource.HYBRID -> hybrid()
+        } ?: Estimate(confirmLine(Ui.text("skysmapexposer.fill.unknown_download_size")))
+
+        /** Null, as the others, when BlueMap could not say how its tiles lie. */
+        private fun surface(): Estimate? {
+            val tiles = discovery?.tiles ?: return null
+            return about(
+                if (tiles.isEmpty()) Ui.text("skysmapexposer.fill.no_rendered_tiles_there")
+                else Ui.text("skysmapexposer.fill.about_surface_tiles", tiles.size, SharedTerrain.size(tiles.size * checked.typicalBytes)),
+            )
+        }
+
+        private fun detailed3D(): Estimate? {
+            val count = countHiresTiles(hires ?: return null, blocks)
+            return about(Ui.plural("skysmapexposer.fill.about_tiles", count, SharedTerrain.size(count * checked.typicalBytes)))
+        }
+
+        private fun hybrid(): Estimate? {
+            val count3d = countHiresTiles(hires ?: return null, HybridCore.within(blocks))
+            val layout = lowres
+            val outerSurface = if (layout == null || !HybridCore.hasMore(blocks)) 0
+            else discovery?.tiles.orEmpty().count { (lx, lz) -> HybridCore.isTilePast(lx, lz, layout.tileSize, x, z) }
+            val size = count3d * checked.typicalBytes + outerSurface * DEFAULT_SURFACE_BYTES
+            return about(Ui.text("skysmapexposer.fill.about_hybrid", count3d, outerSurface, SharedTerrain.size(size)))
+        }
+
+        /** The question with [download] as the guess, and what else there is to say about it. */
+        private fun about(download: String): Estimate {
+            val gzipNote = if (checked.gzipped) "" else Ui.text("skysmapexposer.fill.uncompressed_note")
+            val areaNote = when {
+                discovery?.usedFallbackRadius == true -> " " + Ui.text("skysmapexposer.fill.full_fallback_note", HybridCore.BLOCKS)
+                discovery?.limited == true -> " " + Ui.text("skysmapexposer.fill.scan_limited_note")
+                else -> ""
+            }
+            return Estimate(confirmLine(download + gzipNote) + areaNote)
+        }
+
+        private fun confirmLine(download: String): String =
+            if (blocks == 0) Ui.text("skysmapexposer.fill.confirm_full", download, warning)
+            else Ui.text("skysmapexposer.fill.confirm", blocks, download, warning)
+
+        /** How many 3D tiles there are within [blocks] of you. */
+        private fun countHiresTiles(hires: BlueMap.HiresLayout, blocks: Int): Int {
+            val layout = lowres
+            val rendered = discovery?.tiles
+            if (layout == null || rendered == null) {
+                val span = if (blocks == 0) HybridCore.BLOCKS else blocks
+                return (hires.tileX(x + span) - hires.tileX(x - span) + 1) * (hires.tileZ(z + span) - hires.tileZ(z - span) + 1)
+            }
+            val covered = Reach(x, z, blocks).hiresUnder(rendered, layout.tileSize, hires)
             // Only 3D tiles over land BlueMap drew, off its coarsest pixels (about 25 blocks each), not all of any
             // 500-block tile with land in it. Everything counts if that would take too many downloads or fails.
-            if (blocks == 0 || coarsest == null) return coveredHires.size
-            if (Squares(x - blocks, z - blocks, x + blocks, z + blocks, lowres.tileBlocks(lowres.lodCount)).count > MAX_ESTIMATE_READS) return coveredHires.size
+            val read = coarsest
+            if (blocks == 0 || read == null) return covered.size
+            if (Squares(x - blocks, z - blocks, x + blocks, z + blocks, layout.tileBlocks(layout.lodCount)).count > MAX_ESTIMATE_READS) return covered.size
             val edge = hires.tileSize
-            val drawn = runCatching { CoarseScan.coverage(lowres, x - blocks - edge, z - blocks - edge, x + blocks + edge, z + blocks + edge, coarsest) }.getOrNull()
-                ?: return coveredHires.size
-            return coveredHires.count { (hx, hz) ->
+            val drawn = runCatching { CoarseScan.coverage(layout, x - blocks - edge, z - blocks - edge, x + blocks + edge, z + blocks + edge, read) }.getOrNull()
+                ?: return covered.size
+            return covered.count { (hx, hz) ->
                 val left = hires.blockX(hx)
                 val top = hires.blockZ(hz)
                 drawn.any(left, top, left + edge - 1, top + edge - 1)
             }
         }
-        val span = if (blocks == 0) HybridCore.BLOCKS else blocks
-        return (hires.tileX(x + span) - hires.tileX(x - span) + 1) * (hires.tileZ(z + span) - hires.tileZ(z - span) + 1)
-    }
-
-    private fun estimate3D(
-        session: Session,
-        map: String,
-        x: Int,
-        z: Int,
-        blocks: Int,
-        typicalBytes: Long,
-        gzipped: Boolean,
-        chosen: List<String>,
-    ): Estimate {
-        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
-        val hires = runCatching { session.blueMap.hiresLayout(map) }.getOrNull()
-            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
-        val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
-        val coarsest = lowres?.let { coarsestOnce(session, map, it) }
-        val discovery = discoverForEstimate(session, map, lowres, x, z, blocks, coarsest)
-        val count = countHiresTiles(hires, lowres, discovery?.tiles, x, z, blocks, coarsest)
-        val size = count * typicalBytes
-        val gzipNote = if (gzipped) "" else Ui.text("skysmapexposer.fill.uncompressed_note")
-        val download = Ui.plural("skysmapexposer.fill.about_tiles", count, SharedTerrain.size(size)) + gzipNote
-        return Estimate(areaConfirmLine(blocks, download, warning, fallbackNote(discovery)))
-    }
-
-    private fun estimateHybrid(
-        session: Session,
-        map: String,
-        x: Int,
-        z: Int,
-        blocks: Int,
-        typicalHiresBytes: Long,
-        gzipped: Boolean,
-        chosen: List<String>,
-    ): Estimate {
-        val warning = Ui.text("skysmapexposer.fill.this_cant_be_undone", chosen.joinToString(Ui.text("skysmapexposer.fill.list_and")))
-        val hires = runCatching { session.blueMap.hiresLayout(map) }.getOrNull()
-            ?: return Estimate(areaConfirmLine(blocks, Ui.text("skysmapexposer.fill.unknown_download_size"), warning))
-        val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
-        val coarsest = lowres?.let { coarsestOnce(session, map, it) }
-        val discovery = discoverForEstimate(session, map, lowres, x, z, blocks, coarsest)
-        val radius3d = HybridCore.within(blocks)
-        val count3d = countHiresTiles(hires, lowres, discovery?.tiles, x, z, radius3d, coarsest)
-        val outerSurface = if (lowres != null && discovery != null && HybridCore.hasMore(blocks)) {
-            discovery.tiles.count { (lx, lz) -> HybridCore.isTilePast(lx, lz, lowres.tileSize, x, z) }
-        } else 0
-        val size = count3d * typicalHiresBytes + outerSurface * DEFAULT_SURFACE_BYTES
-        val gzipNote = if (gzipped) "" else Ui.text("skysmapexposer.fill.uncompressed_note")
-        val download = Ui.text("skysmapexposer.fill.about_hybrid", count3d, outerSurface, SharedTerrain.size(size)) + gzipNote
-        return Estimate(areaConfirmLine(blocks, download, warning, fallbackNote(discovery)))
     }
 
     /** BlueMap's coarsest tiles a fill's size guess reads at most to leave out land BlueMap never drew; past this it counts every 3D tile. */

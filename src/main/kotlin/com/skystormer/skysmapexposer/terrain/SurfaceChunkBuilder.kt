@@ -16,11 +16,9 @@ import net.minecraft.tags.BlockTags
 import net.minecraft.util.RandomSource
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biome
-import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.DataLayer
-import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
@@ -259,20 +257,7 @@ class SurfaceChunkBuilder(
         val sectionCount = height / 16
         val minSectionY = Math.floorDiv(minY, 16)
         val occupied = SurfaceColumnMath.occupiedSectionRange(minSectionY, sectionCount, minPlacedY, maxPlacedY)
-        val defaultBiome = cellBiomes.filterNotNull().groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: fallbackBiome
-
-        val sections = Array(sectionCount) { s ->
-            val blockStates = factory.createForBlockStates()
-            val biomeStates = factory.createForBiomes()
-            if (s in occupied) {
-                for (y in 0 until 16) for (z in 0 until 16) for (x in 0 until 16) {
-                    val state = states[index(x, minY + s * 16 + y, z)] ?: continue
-                    blockStates.getAndSetUnchecked(x, y, z, state)
-                }
-            }
-            fillBiomes(biomeStates, cellBiomes, defaultBiome)
-            LevelChunkSection(blockStates, biomeStates).also { if (s in occupied) it.recalcBlockCounts() }
-        }
+        val sections = sectionsOf(factory, states, occupied, cellBiomes, fallbackBiome)
 
         val tops = IntArray(256) { if (topYs[it] == Int.MIN_VALUE) -1 else topYs[it] - minY }
         val sky = Array(sectionCount) { DataLayer() }
@@ -326,10 +311,5 @@ class SurfaceChunkBuilder(
 
     companion object {
         private const val KEEP_GUESSES = 4
-        private val DIRT_TOPS: Set<Block> = setOf(
-            Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.MYCELIUM,
-            Blocks.DIRT_PATH, Blocks.FARMLAND, Blocks.SNOW,
-            Blocks.MOSS_CARPET, Blocks.ROOTED_DIRT,
-        )
     }
 }

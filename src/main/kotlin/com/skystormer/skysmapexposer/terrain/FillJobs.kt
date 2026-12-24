@@ -34,15 +34,16 @@ internal object FillJobs {
         val centre: ChunkPos,
         val radiusChunks: Int,
         val source: Config.TerrainFillSource,
-        val factory: PalettedContainerFactory,
-        val registries: net.minecraft.core.RegistryAccess,
-        val standingBiome: Holder<Biome>,
+        factory: PalettedContainerFactory,
+        registries: net.minecraft.core.RegistryAccess,
+        standingBiome: Holder<Biome>,
         val vanillaColors: (BlockState) -> Int,
         val textureBlocks: TextureBlocks?,
-        val minY: Int,
-        val height: Int,
+        minY: Int,
+        height: Int,
         val targets: List<FillTarget>,
     ) {
+        val makers = ChunkMakers(dimension, factory, registries, standingBiome, minY, height)
         @Volatile var cancelled = false
         @Volatile var finished = false
         @Volatile var failed = false

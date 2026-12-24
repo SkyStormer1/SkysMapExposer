@@ -1,0 +1,351 @@
+package com.skystormer.skysmapexposer
+
+import com.skystormer.skysmapexposer.GameStandIn.Companion.HEIGHT
+import com.skystormer.skysmapexposer.GameStandIn.Companion.MIN_Y
+import com.skystormer.skysmapexposer.GameStandIn.Companion.OVERWORLD
+import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
+import com.skystormer.skysmapexposer.terrain.BuiltChunk
+import com.skystormer.skysmapexposer.terrain.FillEstimate
+import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
+import com.skystormer.skysmapexposer.terrain.FillTarget
+import com.skystormer.skysmapexposer.terrain.FlatRecord
+import com.skystormer.skysmapexposer.terrain.LiveCopy
+import com.skystormer.skysmapexposer.terrain.LiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
+import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
+import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
+import com.skystormer.skysmapexposer.terrain.LiveSyncTiles
+import com.skystormer.skysmapexposer.terrain.LiveSyncTools
+import com.skystormer.skysmapexposer.terrain.TerrainFill
+import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.sun.net.httpserver.HttpServer
+import net.minecraft.core.registries.Registries
+import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.biome.Biomes
+import net.minecraft.world.level.chunk.PalettedContainerFactory
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.net.InetSocketAddress
+import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
+
+/** Fills from start to end ([TerrainFill.work]), their size guesses, and the tiles of live sync ([LiveSyncTiles]), with a small BlueMap to ask. */
+class BlueMapTilesTest {
+
+    @TempDir lateinit var folder: Path
+    private lateinit var game: GameStandIn
+    private lateinit var web: HttpServer
+
+    /** What BlueMap answers for a path: a file, or an HTTP status. Nothing here is a 404. */
+    private val answers = ConcurrentHashMap<String, Any>()
+    private val asked = Collections.synchronizedList(ArrayList<String>())
+
+    @BeforeEach
+    fun open() {
+        TestGround.start()
+        web = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        web.createContext("/maps/world/") { exchange ->
+            val path = exchange.requestURI.path.removePrefix("/maps/world/")
+            asked += path
+            val answer = answers[path]
+            if (answer is ByteArray) {
+                exchange.sendResponseHeaders(200, answer.size.toLong())
+                exchange.responseBody.use { it.write(answer) }
+            } else exchange.sendResponseHeaders(answer as? Int ?: 404, -1)
+            exchange.close()
+        }
+        web.start()
+        game = GameStandIn(folder, "http://127.0.0.1:${web.address.port}/")
+        settings()
+        answers["textures.json"] = TestGround.NAMES.joinToString(",", "[", "]") { """{"resourcePath":"$it"}""" }.toByteArray()
+    }
+
+    @AfterEach
+    fun close() {
+        game.close()
+        web.stop(0)
+    }
+
+    private fun settings(flat: Int? = 40, lods: Int = 1) {
+        val lowres = flat?.let { ""","lowres":{"tileSize":[$it,$it],"lodFactor":5,"lodCount":$lods}""" }.orEmpty()
+        answers["settings.json"] = """{"hires":{"tileSize":[32,32],"translate":[0,0]}$lowres}""".toByteArray()
+    }
+
+    private fun flatPath(x: Int, z: Int, lod: Int = 1) = "tiles/$lod/x${digits(x)}/z${digits(z)}.png"
+    private fun hiresPath(x: Int, z: Int) = "tiles/0/x${digits(x)}/z${digits(z)}.prbm"
+    private fun digits(value: Int) = value.toString().replace(Regex("(?<=\\d)(?=\\d)"), "/")
+
+    private fun flat(x: Int, z: Int, height: Int, size: Int = 40, lod: Int = 1) {
+        answers[flatPath(x, z, lod)] = TestGround.png(size, { _, _ -> 0xFF7F7F7F.toInt() }, { _, _ -> height })
+    }
+
+    private fun hires(x: Int, z: Int, height: Int): ByteArray =
+        TestGround.tileBytes((0 until 32 * 32).map { TestGround.top(it % 32, height, it / 32, "stone") }).also { answers[hiresPath(x, z)] = it }
+
+    /** A mod with nothing yet, that live sync could keep up to date. */
+    private class Mod(override val flat: FlatRecord) : FillTarget, LiveCopy {
+        override val name = "Distant Horizons"
+        val given = LinkedHashMap<ChunkPos, BuiltChunk>()
+        var ended = false
+        override fun wants(pos: ChunkPos) = true
+        override fun accept(chunk: BuiltChunk, prepared: Any?) {
+            check(given.put(chunk.pos, chunk) == null) { "${chunk.pos} was given twice" }
+        }
+
+        override fun finished() {
+            ended = true
+        }
+
+        override fun ours(positions: List<ChunkPos>): Set<ChunkPos> = given.keys.intersect(positions.toSet())
+        override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean) = LiveCopy.Written.NOT_OURS
+    }
+
+    private val factory by lazy { PalettedContainerFactory.create(TestGround.registries) }
+    private val plains by lazy { TestGround.registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS) }
+
+    // ---- fills ----
+
+    private fun fill(source: Config.TerrainFillSource, radius: Int, vararg targets: FillTarget) = FillJob(
+        game.session, "world", OVERWORLD, ChunkPos(0, 0), radius, source, factory, TestGround.registries,
+        plains, { 0x7F7F7F }, TestGround.blocks, MIN_Y, HEIGHT, targets.toList(),
+    )
+
+    private fun chunks(reach: Int) = (-reach..reach).flatMap { x -> (-reach..reach).map { z -> ChunkPos(x, z) } }.toSet()
+
+    private fun assertWent(job: FillJob, mod: Mod) {
+        assertFalse(job.failed, job.message)
+        assertTrue(job.finished && mod.ended && !job.finding)
+        assertEquals(job.totalTiles, job.doneTiles.get())
+        assertEquals(1f, job.progressValue)
+        assertEquals(job.downloadedBytes.get(), job.estimatedTotalBytes)
+    }
+
+    @Test
+    fun `a flat fill builds all there is around you`() {
+        for (x in -2..2) for (z in -2..2) flat(x, z, 20)
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.SURFACE, 3, mod, game.target)
+        TerrainFill.work(job)
+        assertWent(job, mod)
+        assertEquals(chunks(3), mod.given.keys)
+        assertEquals(mapOf("Distant Horizons" to 49, "Voxy" to 49), job.sent.toMap())
+        assertFalse(asked.any { "tiles/0" in it || it == "textures.json" })
+        assertEquals(20, game.top(-40, 40))
+    }
+
+    @Test
+    fun `a 3D fill needs no flat tiles`() {
+        settings(flat = null)
+        val bytes = HashMap<Pair<Int, Int>, ByteArray>()
+        for (x in -1..1) for (z in -1..1) bytes[x to z] = hires(x, z, 24 + x)
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.DETAILED_3D, 2, mod, game.target)
+        TerrainFill.work(job)
+        assertWent(job, mod)
+        assertEquals(chunks(2), mod.given.keys)
+        assertEquals(mapOf("Distant Horizons" to 25, "Voxy" to 25), job.sent.toMap())
+        assertEquals(9, job.totalTiles)
+        for (x in -2..2) {
+            assertEquals(24 + Math.floorDiv(x, 2), game.top(x * 16 + 5, 5))
+            val packed = game.session.voxySyncIndex.get(OVERWORLD, x, 0)
+            assertTrue(VoxySyncIndex.isHires3d(packed))
+            val tile = bytes.getValue(Math.floorDiv(x, 2) to 0)
+            assertEquals(VoxySyncIndex.combineHashes24(intArrayOf(VoxySyncIndex.bytesHash24(tile))), VoxySyncIndex.hashOf(packed))
+        }
+    }
+
+    @Test
+    fun `a 3D fill puts the flat tiles over it on record first`() {
+        for (x in -1..1) for (z in -1..1) {
+            hires(x, z, 24)
+            flat(x, z, 24)
+        }
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.DETAILED_3D, 1, mod)
+        TerrainFill.work(job)
+        assertWent(job, mod)
+        assertEquals(chunks(1), mod.given.keys)
+        assertTrue(mod.flat.has(OVERWORLD, 0, 0, 40))
+        assertTrue(asked.indexOf(flatPath(0, 0)) in 0 until asked.indexOf(hiresPath(0, 0)))
+    }
+
+    @Test
+    fun `a Hybrid fill uses 3D tiles near you and flat ones farther out`() {
+        settings(flat = 500, lods = 2)
+        // The coarse tile over x 5000 to 7499 has land in its first pixels only, which is flat tile 10.
+        fun coarse(x: Int) {
+            answers[flatPath(x, 0, lod = 2)] = TestGround.png(500, { px, pz -> if (px < 100 && pz < 100) 0xFF7F7F7F.toInt() else 0 }, { _, _ -> 30 })
+        }
+        coarse(0)
+        coarse(2)
+        flat(0, 0, 30, 500)
+        flat(10, 0, 30, 500)
+        for (x in 0..3) for (z in 0..3) hires(x, z, 24)
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.HYBRID, 340, mod)
+        TerrainFill.work(job)
+        assertWent(job, mod)
+        val (near, far) = mod.given.keys.partition { it.x() < 300 }
+        assertEquals((0..7).flatMap { x -> (0..7).map { z -> ChunkPos(x, z) } }.toSet(), near.toSet())
+        assertEquals((312..340).flatMap { x -> (0..31).map { z -> ChunkPos(x, z) } }.toSet(), far.toSet())
+    }
+
+    @Test
+    fun `under a 3D tile BlueMap refuses nothing is built, and it waits to be tried again`() {
+        settings(flat = null)
+        for (x in -1..1) for (z in -1..1) hires(x, z, 24)
+        answers[hiresPath(1, 1)] = 403
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.DETAILED_3D, 2, mod)
+        val run = thread { TerrainFill.work(job) }
+        val until = System.currentTimeMillis() + 15_000
+        while (mod.given.size < 24 && System.currentTimeMillis() < until) Thread.sleep(20)
+        Thread.sleep(700)
+        assertTrue(run.isAlive, "it still has to try")
+        assertEquals(chunks(2) - ChunkPos(2, 2), mod.given.keys.toSet())
+        job.cancelled = true
+        run.join(5_000)
+        assertFalse(run.isAlive)
+        assertTrue(job.finished && mod.ended)
+    }
+
+    // ---- the guess before ----
+
+    /** The guess, without the warning that is always in it. */
+    private fun guess(source: Config.TerrainFillSource, blocks: Int = 60, gzipped: Boolean = true, map: String = "world"): String {
+        val text = FillEstimate.EstimateParts(game.session, map, 8, 8, blocks, FillEstimate.Checked(null, 1_000_000, gzipped), listOf("Voxy")).estimate(source).text
+        val warning = "\n\n" + Ui.text("skysmapexposer.fill.this_cant_be_undone", "Voxy")
+        assertTrue(warning in text)
+        return text.replace(warning, "")
+    }
+
+    @Test
+    fun `the guess counts the tiles of each source`() {
+        // Land in one flat tile, blocks 0 to 39: all of them are asked for, but only four 3D tiles are over it.
+        flat(0, 0, 20)
+        assertEquals("Fill 60 blocks around you: about 16 BlueMap surface tiles, roughly 15.3 MB.", guess(Config.TerrainFillSource.SURFACE))
+        assertEquals(
+            "Fill 60 blocks around you: about 4 BlueMap 3D tiles to download, roughly 3.8 MB, not saved (server is not sending gzip \u2014 downloads will be larger).",
+            guess(Config.TerrainFillSource.DETAILED_3D, gzipped = false),
+        )
+        assertEquals("Fill 60 blocks around you: about 4 3D tiles + 0 horizon tiles, roughly 3.8 MB.", guess(Config.TerrainFillSource.HYBRID))
+        assertEquals("Fill 6000 blocks around you: about 97,969 3D tiles + 28,101 horizon tiles, roughly 92.9 GB.", guess(Config.TerrainFillSource.HYBRID, 6_000))
+        assertEquals("Fill the whole rendered BlueMap map: about 99,225 BlueMap 3D tiles to download, roughly 92.4 GB, not saved. " + Ui.text("skysmapexposer.fill.full_fallback_note", 5_000), guess(Config.TerrainFillSource.DETAILED_3D, 0))
+    }
+
+    @Test
+    fun `without flat tiles all 3D tiles count, and without settings there is no guess`() {
+        settings(flat = null)
+        assertEquals("Fill 60 blocks around you: about 25 BlueMap 3D tiles to download, roughly 23.8 MB, not saved.", guess(Config.TerrainFillSource.DETAILED_3D))
+        assertEquals("Fill 60 blocks around you: unknown download size.", guess(Config.TerrainFillSource.SURFACE))
+        for (source in Config.TerrainFillSource.entries) assertEquals("Fill 60 blocks around you: unknown download size.", guess(source, map = "other"))
+    }
+
+    // ---- live sync's tiles ----
+
+    private fun sync(): Pair<LiveSyncJob, LiveSyncTiles> {
+        val job = LiveSyncJob(
+            game.session, OVERWORLD, "world", Config.TerrainFillSource.HYBRID, game.target, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
+            MIN_Y, HEIGHT, false, game.level, emptyList(), emptyList(), emptyList(), true,
+        )
+        // Not all of the map: which tiles there are is looked up as it starts.
+        LiveSync.syncRadius = 60
+        return job to LiveSyncTiles(job, LiveSyncTools(job))
+    }
+
+    private fun times(path: String) = asked.count { it == path }
+
+    @Test
+    fun `a flat tile is downloaded once, and one that is not there is not asked for again`() {
+        val (job, tiles) = sync()
+        flat(0, 0, 20)
+        val first = tiles.fetchSurfaceTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit
+        assertSame(first.value, (tiles.fetchSurfaceTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value)
+        assertSame(first.value, tiles.fetchFlat(0, 0))
+        assertEquals(1, times(flatPath(0, 0)))
+        assertTrue(tiles.fetchSurfaceTile(0, 0, forceNetwork = true, ifModifiedSince = null) is FetchResult.Hit)
+        assertEquals(2, times(flatPath(0, 0)))
+        repeat(2) { assertSame(FetchResult.Empty, tiles.fetchSurfaceTile(1, 0, forceNetwork = false, ifModifiedSince = null)) }
+        assertEquals(1, times(flatPath(1, 0)))
+        answers[flatPath(0, 0)] = 304
+        assertSame(FetchResult.NotModified, tiles.fetchSurfaceTile(0, 0, forceNetwork = true, ifModifiedSince = "Thu, 24 Dec 2026 10:00:00 GMT"))
+        assertEquals(0, job.surfaceRetry.waiting)
+        assertNull(job.error)
+    }
+
+    @Test
+    fun `a flat tile that fails is tried again later, but not one looked at for the record`() {
+        val (job, tiles) = sync()
+        answers[flatPath(0, 0)] = 500
+        answers[flatPath(1, 0)] = 500
+        tiles.checkedOnce = true
+        assertSame(FetchResult.Failed, tiles.fetchSurfaceTile(0, 0, forceNetwork = true, ifModifiedSince = null))
+        assertEquals(0, job.surfaceRetry.waiting, "BlueMap told of it: it has its own way of coming back")
+        assertSame(FetchResult.Failed, tiles.fetchSurfaceTile(0, 0, forceNetwork = false, ifModifiedSince = null))
+        assertEquals(1, job.surfaceRetry.waiting)
+        assertTrue(tiles.checkedOnce)
+        assertNotNull(job.error)
+        assertTrue(tiles.nextRetryAt > System.currentTimeMillis())
+
+        assertNull(tiles.fetchFlat(1, 0))
+        assertEquals(1, job.surfaceRetry.waiting)
+        assertFalse(tiles.checkedOnce)
+        flat(0, 0, 20)
+        assertNotNull(tiles.fetchFlat(0, 0))
+        assertEquals(1, job.surfaceRetry.waiting, "the record's look says nothing of the other")
+        assertNull(job.error)
+        assertTrue(tiles.fetchSurfaceTile(0, 0, forceNetwork = true, ifModifiedSince = null) is FetchResult.Hit)
+        assertEquals(0, job.surfaceRetry.waiting)
+    }
+
+    @Test
+    fun `a flat tile from the map on screen is used, but not used up by the record`() {
+        val (job, tiles) = sync()
+        flat(0, 0, 20)
+        val shown = DecodedSurface(BlueMapPicture.decode(0, 0, 40, answers[flatPath(0, 0)] as ByteArray), 0L)
+        job.shared.add(0 to 0, shown)
+        val own = tiles.fetchFlat(0, 0)
+        assertTrue(own != null && own !== shown)
+        synchronized(tiles.tileCache) { tiles.tileCache.clear() }
+        assertSame(shown, (tiles.fetchSurfaceTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value)
+        assertEquals(1, times(flatPath(0, 0)))
+        // Nothing there is no answer the record keeps.
+        repeat(2) { assertNull(tiles.fetchFlat(1, 1)) }
+        assertEquals(2, times(flatPath(1, 1)))
+        assertFalse(synchronized(tiles.tileCache) { (1 to 1) in tiles.tileCache })
+    }
+
+    @Test
+    fun `a 3D tile not changed is the one kept`() {
+        val (job, tiles) = sync()
+        hires(0, 0, 20)
+        val first = (tiles.fetchHiresTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value
+        assertEquals(true, job.hiresUndated)
+        assertEquals(VoxySyncIndex.bytesHash24(answers[hiresPath(0, 0)] as ByteArray), first.hash24)
+        assertSame(first, (tiles.fetchHiresTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value)
+        assertEquals(1, times(hiresPath(0, 0)))
+        answers[hiresPath(0, 0)] = 304
+        val since = "Thu, 24 Dec 2026 10:00:00 GMT"
+        assertSame(first, (tiles.fetchHiresTile(0, 0, forceNetwork = true, ifModifiedSince = since) as FetchResult.Hit).value)
+        answers[hiresPath(1, 0)] = 304
+        assertSame(FetchResult.NotModified, tiles.fetchHiresTile(1, 0, forceNetwork = false, ifModifiedSince = since))
+        repeat(2) { assertSame(FetchResult.Empty, tiles.fetchHiresTile(2, 0, forceNetwork = false, ifModifiedSince = null)) }
+        assertEquals(1, times(hiresPath(2, 0)))
+        answers[hiresPath(3, 0)] = byteArrayOf(1, 6, 1, 0, 0, 0, 0, 0, 0)
+        assertSame(FetchResult.Failed, tiles.fetchHiresTile(3, 0, forceNetwork = false, ifModifiedSince = null))
+        assertEquals(1, job.hiresRetry.waiting)
+        assertEquals(0, job.surfaceRetry.waiting)
+        job.stopped = true
+        assertSame(FetchResult.Empty, tiles.fetchHiresTile(3, 0, forceNetwork = false, ifModifiedSince = null))
+    }
+}

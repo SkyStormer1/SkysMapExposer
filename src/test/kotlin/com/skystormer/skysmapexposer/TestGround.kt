@@ -30,7 +30,10 @@ internal object TestGround {
 
     fun top(x: Int, y: Int, z: Int, texture: String, sky: Int = 15) = Face(x, y, z, 0, 1, 0, texture, sky)
 
-    fun tile(faces: List<Face>): HiresTile {
+    fun tile(faces: List<Face>): HiresTile = HiresTile.read(tileBytes(faces))
+
+    /** The same as BlueMap sends it. */
+    fun tileBytes(faces: List<Face>): ByteArray {
         val corners = faces.size * 6
         val buffer = ByteBuffer.allocate(256 + corners * 21 + faces.size * 12).order(ByteOrder.LITTLE_ENDIAN)
         fun u24(v: Int) { buffer.put(v.toByte()).put((v shr 8).toByte()).put((v shr 16).toByte()) }
@@ -63,7 +66,7 @@ internal object TestGround {
         while (buffer.position() % 4 != 0) buffer.put(0)
         faces.forEachIndexed { i, f -> buffer.putInt(NAMES.indexOf("minecraft:block/${f.texture}").also { check(it >= 0) }).putInt(i * 6).putInt(6) }
         buffer.putInt(-1)
-        return HiresTile.read(buffer.array().copyOf(buffer.position()))
+        return buffer.array().copyOf(buffer.position())
     }
 
     val NAMES = listOf("grass_block_top", "grass_block_side", "dirt", "stone", "oak_planks", "water_still").map { "minecraft:block/$it" }

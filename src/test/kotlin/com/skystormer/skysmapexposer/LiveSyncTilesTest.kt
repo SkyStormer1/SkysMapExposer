@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.Looked
 import com.skystormer.skysmapexposer.terrain.LiveSyncSurface.syncSurfaceTile
+import com.skystormer.skysmapexposer.terrain.LiveSyncTools
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.terrain.SurfaceChunkBuilder
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
@@ -76,7 +77,8 @@ class LiveSyncTilesTest {
 
         fun sync(x: Int = 0, z: Int = 0, live: Boolean = false, check: Boolean = false, changedAfter: (ChunkPos) -> Long = { 0L }): Looked {
             val rebuilder = ChunkRebuilder(TestGround.blocks, BiomePicker.build(TestGround.registries, OVERWORLD), factory, MIN_Y, HEIGHT)
-            return syncHiresTile(job, BlueMap.HiresLayout(32, offset, offset), ChunkRebuilder.Textures(TestGround.NAMES), x, z, live, check, rebuilder, air,
+            val detailed = LiveSyncTools.Detailed(BlueMap.HiresLayout(32, offset, offset), ChunkRebuilder.Textures(TestGround.NAMES), rebuilder)
+            return syncHiresTile(job, detailed, x, z, live, check, air,
                 { tx, tz, _, _ -> asked += tx to tz; tiles[tx to tz] ?: FetchResult.Empty }, {}, changedAfter).also { game.settle() }
         }
     }

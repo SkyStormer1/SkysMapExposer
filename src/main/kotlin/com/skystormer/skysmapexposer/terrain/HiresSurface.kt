@@ -146,13 +146,7 @@ internal object HiresSurface {
             val daylight = maxOf(tile.sunlight(t), blockLight) / 15f
             val brightness = (0.62f + 0.38f * daylight) * (0.82f + 0.18f * up)
             val rawTint = tile.color(t)
-            val shortName = TextureBlocks.short(texture.path)
-            val kind: Byte = when {
-                texture.plainWater -> 3
-                shortName in GRASS_TINTS -> 1
-                shortName in FOLIAGE_TINTS -> 2
-                else -> 0
-            }
+            val kind = if (texture.plainWater) TextureBlocks.TINT_WATER else TextureBlocks.tintOf(texture.path)
             val layer = if (texture.plainWater || alpha < 255) overlay else solid
             for (sz in minZ until maxZ) for (sx in minX until maxX) {
                 val dx = sx * 0.5f + 0.25f - x0
@@ -252,6 +246,4 @@ internal object HiresSurface {
     private const val EPSILON = 0.0001f
     private const val WATER_DARK_DEPTH = 10f
     private const val MAX_SAMPLES = 16_000_000
-    private val GRASS_TINTS = setOf("grass_block_top", "short_grass", "tall_grass_top", "tall_grass_bottom", "fern", "large_fern_top")
-    private val FOLIAGE_TINTS = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
 }

@@ -9,119 +9,102 @@ import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillEstimate.checkedHere
 
 /**
- * Pure piece-based tile and byte progress tracker for [TerrainFill], kept free of Minecraft
- * classes so it can be unit-tested directly.
+ * How far a fill is with one kind of tile, 3D or flat. [pieces] has the tiles each piece needs, and [seedAverage] is how big a
+ * tile is taken to be until one came. [changed] is called after each step.
  */
-internal class FillTransferTracker(
-    hiresPieceTiles: List<Set<Pair<Int, Int>>>,
-    surfacePieceTiles: List<Set<Pair<Int, Int>>>,
-    private val seedHiresAvg: Long,
-    private val seedSurfaceAvg: Long,
-) {
-    private val remainingHires = HashMap<Pair<Int, Int>, Int>()
-    private val remainingSurface = HashMap<Pair<Int, Int>, Int>()
+internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val seedAverage: Long, private val changed: () -> Unit) {
+    /** How many pieces still need each tile. */
+    private val remaining = HashMap<Pair<Int, Int>, Int>()
 
     init {
-        for (tiles in hiresPieceTiles) for (t in tiles) remainingHires.merge(t, 1, Int::plus)
-        for (tiles in surfacePieceTiles) for (t in tiles) remainingSurface.merge(t, 1, Int::plus)
+        for (tiles in pieces) for (t in tiles) remaining.merge(t, 1, Int::plus)
     }
 
-    val plannedHires: Set<Pair<Int, Int>> = remainingHires.keys.toSet()
-    val plannedSurface: Set<Pair<Int, Int>> = remainingSurface.keys.toSet()
+    private val planned: Set<Pair<Int, Int>> = remaining.keys.toSet()
+    private val completed = HashSet<Pair<Int, Int>>()
+    private val seen = HashSet<Pair<Int, Int>>()
+    private var fetched = 0
 
-    private val completedHires = HashSet<Pair<Int, Int>>()
-    private val completedSurface = HashSet<Pair<Int, Int>>()
-    private val seenHires = HashSet<Pair<Int, Int>>()
-    private val seenSurface = HashSet<Pair<Int, Int>>()
+    val totalPieces: Int = pieces.size
+    val totalTiles: Int = planned.size
 
-    val totalPieces: Int = hiresPieceTiles.size + surfacePieceTiles.size
-    var donePieces: Int = 0
+    var donePieces = 0
+        @Synchronized get
         private set
 
-    private var fetchedHires = 0
-    private var hiresBytes = 0L
-    private var fetchedSurface = 0
-    private var surfaceBytes = 0L
-
-    val totalTiles: Int = plannedHires.size + plannedSurface.size
-
     val doneTiles: Int
-        @Synchronized get() = completedHires.size + completedSurface.size
+        @Synchronized get() = completed.size
 
-    val downloadedBytes: Long
-        @Synchronized get() = hiresBytes + surfaceBytes
+    var bytes = 0L
+        @Synchronized get
+        private set
 
     val estimatedTotalBytes: Long
-        @Synchronized get() {
-            val accountedHires = (completedHires.size + seenHires.count { it !in completedHires })
-                .coerceAtMost(plannedHires.size)
-            val accountedSurface = (completedSurface.size + seenSurface.count { it !in completedSurface })
-                .coerceAtMost(plannedSurface.size)
-            return ProgressBossBar.estimateTotalBytes(
-                doneHires = accountedHires,
-                totalHires = plannedHires.size,
-                fetchedHires = fetchedHires,
-                hiresBytes = hiresBytes,
-                seedHiresAvg = seedHiresAvg,
-                doneSurface = accountedSurface,
-                totalSurface = plannedSurface.size,
-                fetchedSurface = fetchedSurface,
-                surfaceBytes = surfaceBytes,
-                seedSurfaceAvg = seedSurfaceAvg,
-            )
-        }
+        @Synchronized get() = ProgressBossBar.estimateSingleTypeTotalBytes(
+            doneTiles = completed.size + seen.count { it !in completed },
+            totalTiles = totalTiles,
+            fetchedTiles = fetched,
+            downloadedBytes = bytes,
+            seedAvgBytes = seedAverage,
+        )
 
-    val progress: Float
-        @Synchronized get() = if (totalPieces > 0) (donePieces.toFloat() / totalPieces).coerceIn(0f, 1f) else 0f
-
-    @Synchronized
-    fun recordHires(coord: Pair<Int, Int>, bytes: Long) {
-        if (bytes > 0L) {
-            fetchedHires++
-            hiresBytes += bytes
+    /** Tile [coord] was asked for, and came as [size] bytes; 0 if there is none. */
+    fun record(coord: Pair<Int, Int>, size: Long) {
+        synchronized(this) {
+            if (size > 0L) {
+                fetched++
+                bytes += size
+            }
+            if (coord in planned) seen.add(coord)
         }
-        if (coord in plannedHires) seenHires.add(coord)
+        changed()
     }
 
-    @Synchronized
-    fun recordSurface(coord: Pair<Int, Int>, bytes: Long) {
-        if (bytes > 0L) {
-            fetchedSurface++
-            surfaceBytes += bytes
-        }
-        if (coord in plannedSurface) seenSurface.add(coord)
-    }
-
-    @Synchronized
-    fun finishHiresPiece(coords: Set<Pair<Int, Int>>) {
-        if (donePieces < totalPieces) donePieces++
-        for (c in coords) {
-            val rem = remainingHires[c] ?: continue
-            if (rem <= 1) {
-                remainingHires.remove(c)
-                completedHires.add(c)
-            } else {
-                remainingHires[c] = rem - 1
+    /** A piece that needed the tiles [coords] is over. A tile is done with once all its pieces are. */
+    fun finishPiece(coords: Set<Pair<Int, Int>>) {
+        synchronized(this) {
+            if (donePieces < totalPieces) donePieces++
+            for (c in coords) {
+                val left = remaining[c] ?: continue
+                if (left <= 1) {
+                    remaining.remove(c)
+                    completed.add(c)
+                } else {
+                    remaining[c] = left - 1
+                }
             }
         }
-    }
-
-    @Synchronized
-    fun finishSurfacePiece(coords: Set<Pair<Int, Int>>) {
-        if (donePieces < totalPieces) donePieces++
-        for (c in coords) {
-            val rem = remainingSurface[c] ?: continue
-            if (rem <= 1) {
-                remainingSurface.remove(c)
-                completedSurface.add(c)
-            } else {
-                remainingSurface[c] = rem - 1
-            }
-        }
+        changed()
     }
 }
 
-/** How far a fill is, and how much it has downloaded, for the bar at the top ([TransferTracker]). */
+/**
+ * How far a fill is with both kinds of tile together. Free of Minecraft classes, so it can be tested by itself.
+ * [changed] is called after each step, one at a time.
+ */
+internal class TransferTracker(
+    hiresPieceTiles: Collection<Set<Pair<Int, Int>>>,
+    surfacePieceTiles: Collection<Set<Pair<Int, Int>>>,
+    seedHiresAvg: Long,
+    seedSurfaceAvg: Long,
+    private val changed: (TransferTracker) -> Unit = {},
+) {
+    val hires = TileProgress(hiresPieceTiles, seedHiresAvg, ::tell)
+    val surface = TileProgress(surfacePieceTiles, seedSurfaceAvg, ::tell)
+
+    private val totalPieces = hires.totalPieces + surface.totalPieces
+    val totalTiles: Int = hires.totalTiles + surface.totalTiles
+    val doneTiles: Int get() = hires.doneTiles + surface.doneTiles
+    val downloadedBytes: Long get() = hires.bytes + surface.bytes
+    val estimatedTotalBytes: Long get() = hires.estimatedTotalBytes + surface.estimatedTotalBytes
+    val progress: Float
+        get() = if (totalPieces > 0) ((hires.donePieces + surface.donePieces).toFloat() / totalPieces).coerceIn(0f, 1f) else 0f
+
+    @Synchronized
+    private fun tell() = changed(this)
+}
+
+/** How far a fill is, and how much it has downloaded, for the bar at the top ([trackerFor]). */
 internal object FillTracker {
 
     internal fun updateFillMessage(job: FillJob) {
@@ -132,72 +115,39 @@ internal object FillTracker {
 
     internal class Counts(var built: Int = 0, var empty: Int = 0, var asked: Int = 0, var found: Int = 0)
 
-    internal class TransferTracker(
-        private val job: FillJob,
-        hiresPieceTiles: List<Set<Pair<Int, Int>>>,
-        surfacePieceTiles: List<Set<Pair<Int, Int>>>,
-        seedHiresAvg: Long,
-        seedSurfaceAvg: Long,
-    ) {
-        private val delegate = FillTransferTracker(hiresPieceTiles, surfacePieceTiles, seedHiresAvg, seedSurfaceAvg)
-
-        init {
-            job.totalTiles = delegate.totalTiles
-            sync()
-            job.finding = false
+    /** Follows how far [job] is with these tiles, for its bar and its message. */
+    internal fun trackerFor(job: FillJob, hiresPieceTiles: Collection<Set<Pair<Int, Int>>>, surfacePieceTiles: Collection<Set<Pair<Int, Int>>>): TransferTracker {
+        fun show(tracker: TransferTracker) {
+            job.doneTiles.set(tracker.doneTiles)
+            job.downloadedBytes.set(tracker.downloadedBytes)
+            job.estimatedTotalBytes = tracker.estimatedTotalBytes
+            job.progressValue = tracker.progress
         }
-
-        fun recordHires(coord: Pair<Int, Int>, bytes: Long) {
-            delegate.recordHires(coord, bytes)
-            sync()
-        }
-
-        fun recordSurface(coord: Pair<Int, Int>, bytes: Long) {
-            delegate.recordSurface(coord, bytes)
-            sync()
-        }
-
-        fun finishHiresPiece(coords: Set<Pair<Int, Int>>) {
-            delegate.finishHiresPiece(coords)
-            sync()
-        }
-
-        fun finishSurfacePiece(coords: Set<Pair<Int, Int>>) {
-            delegate.finishSurfacePiece(coords)
-            sync()
-        }
-
-        private fun sync() {
-            synchronized(delegate) {
-                job.doneTiles.set(delegate.doneTiles)
-                job.downloadedBytes.set(delegate.downloadedBytes)
-                job.estimatedTotalBytes = delegate.estimatedTotalBytes
-                job.progressValue = delegate.progress
-            }
-        }
-    }
-
-    internal fun seedAverages(job: FillJob): Pair<Long, Long> {
         val known = checkedHere(job.session)
-        val hiresAvg = known["${job.map}:${job.source.name}"]?.typicalBytes?.takeIf { it > 0L } ?: DEFAULT_HIRES_BYTES
-        val surfaceAvg = known["${job.map}:${Config.TerrainFillSource.SURFACE.name}"]?.typicalBytes?.takeIf { it > 0L } ?: DEFAULT_SURFACE_BYTES
-        return hiresAvg to surfaceAvg
+        fun typical(source: Config.TerrainFillSource, otherwise: Long) = known["${job.map}:${source.name}"]?.typicalBytes?.takeIf { it > 0L } ?: otherwise
+        val tracker = TransferTracker(
+            hiresPieceTiles, surfacePieceTiles, typical(job.source, DEFAULT_HIRES_BYTES), typical(Config.TerrainFillSource.SURFACE, DEFAULT_SURFACE_BYTES), ::show,
+        )
+        job.totalTiles = tracker.totalTiles
+        show(tracker)
+        job.finding = false
+        return tracker
     }
 
-    internal fun finishMessage(job: FillJob, built: Int, empty: Int, asked: Int, found: Int, is3d: Boolean) {
+    internal fun finishMessage(job: FillJob, counts: Counts, is3d: Boolean) {
         val progress = job.progress
         job.message = if (!job.cancelled && progress.active.isEmpty()) {
             job.failed = true
             Ui.text("skysmapexposer.fill.stopped_no_mod_can", summary(job), progress.afterword())
-        } else if (!job.cancelled && asked > 0 && found == 0 && progress.unreadable == 0) {
+        } else if (!job.cancelled && counts.asked > 0 && counts.found == 0 && progress.unreadable == 0) {
             val key = if (is3d) "skysmapexposer.fill.nothing_build_bluemap_map" else "skysmapexposer.fill.nothing_build_bluemap_surface"
             Ui.text(key, job.map, job.targets.joinToString(", ") { it.name })
         } else {
             Ui.text(if (job.cancelled) "skysmapexposer.fill.stopped" else "skysmapexposer.fill.done", summary(job)) +
-                (if (empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
+                (if (counts.empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", counts.empty) else "") + progress.afterword()
         }
         if (job.leftToServer) job.message += " " + Ui.text("skysmapexposer.fill.left_to_server")
-        Log.info("Terrain fill ({}): {} chunks built in {} s; {}; {} of {} BlueMap tiles found for map '{}'", job.source, built, (System.nanoTime() - job.startedAt) / 1_000_000_000L, summary(job), found, asked, job.map)
+        Log.info("Terrain fill ({}): {} chunks built in {} s; {}; {} of {} BlueMap tiles found for map '{}'", job.source, counts.built, (System.nanoTime() - job.startedAt) / 1_000_000_000L, summary(job), counts.found, counts.asked, job.map)
     }
 
     internal fun summary(job: FillJob): String = synchronized(job.sent) {
