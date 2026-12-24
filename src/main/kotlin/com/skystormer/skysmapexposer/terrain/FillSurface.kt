@@ -22,7 +22,6 @@ import com.skystormer.skysmapexposer.terrain.FillHires.FlatBefore
 import com.skystormer.skysmapexposer.terrain.TerrainFill.LOGGED_FAILURES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.PIECE_WAIT_MINUTES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.RETRY_WAITS_MS
-import com.skystormer.skysmapexposer.terrain.FillTracker.TransferTracker
 import com.skystormer.skysmapexposer.terrain.FillJobs.beforePiece
 import com.skystormer.skysmapexposer.terrain.FillJobs.checkBatch
 import com.skystormer.skysmapexposer.terrain.FillDelivery.collectPieceChunks
@@ -48,7 +47,7 @@ internal object FillSurface {
         pieces: List<Pair<Int, Int>>,
         pieceTilesList: List<Set<Pair<Int, Int>>>,
         counts: Counts,
-        tracker: TransferTracker,
+        tracker: TileProgress,
         flatBefore: FlatBefore,
     ) {
         val tileSize = layout.tileSize
@@ -69,12 +68,12 @@ internal object FillSurface {
             }
             val reply = job.outage.ask(packXZ(tx, tz)) { blueMap.fetchTile(job.map, 1, tx, tz) }
             if (reply is BlueMap.TileReply.Image) {
-                tracker.recordSurface(tx to tz, reply.bytes.size.toLong())
+                tracker.record(tx to tz, reply.bytes.size.toLong())
                 val decoded = BlueMapPicture.decode(tx, tz, tileSize, reply.bytes)
                 synchronized(tileCache) { tileCache[tx to tz] = CachedSurface(decoded, reply.modifiedAtMs) }
                 decoded
             } else {
-                tracker.recordSurface(tx to tz, 0L)
+                tracker.record(tx to tz, 0L)
                 synchronized(tileCache) { tileCache[tx to tz] = null }
                 null
             }
@@ -88,7 +87,7 @@ internal object FillSurface {
         fun settle(piece: Pair<Int, Int>, missed: Boolean) {
             if (!missed || !retries.failed(piece, System.currentTimeMillis())) {
                 retries.done(piece)
-                tracker.finishSurfacePiece(tilesOf.getValue(piece))
+                tracker.finishPiece(tilesOf.getValue(piece))
             }
             updateFillMessage(job)
         }
@@ -129,11 +128,11 @@ internal object FillSurface {
                 Triple(tx to tz, ims != null, downloads.submit<CachedSurface?> {
                     when (val reply = job.outage.ask(packXZ(tx, tz)) { blueMap.fetchTile(job.map, 1, tx, tz, lastModified = ims) }) {
                         is BlueMap.TileReply.Image -> {
-                            tracker.recordSurface(tx to tz, reply.bytes.size.toLong())
+                            tracker.record(tx to tz, reply.bytes.size.toLong())
                             CachedSurface(BlueMapPicture.decode(tx, tz, tileSize, reply.bytes), reply.modifiedAtMs)
                         }
                         else -> {
-                            tracker.recordSurface(tx to tz, 0L)
+                            tracker.record(tx to tz, 0L)
                             null
                         }
                     }

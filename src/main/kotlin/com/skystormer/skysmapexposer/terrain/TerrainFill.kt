@@ -4,7 +4,6 @@ import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillHires.FlatBefore
-import com.skystormer.skysmapexposer.terrain.FillTracker.TransferTracker
 import com.skystormer.skysmapexposer.terrain.FillPieces.buildHiresPieces
 import com.skystormer.skysmapexposer.terrain.FillPieces.buildPiecesFromTiles
 import com.skystormer.skysmapexposer.terrain.FillPieces.discoverSurfaceTiles
@@ -13,8 +12,8 @@ import com.skystormer.skysmapexposer.terrain.FillPieces.pieceHiresTiles
 import com.skystormer.skysmapexposer.terrain.FillPieces.pieceSurfaceTiles
 import com.skystormer.skysmapexposer.terrain.FillHires.runHiresPieces
 import com.skystormer.skysmapexposer.terrain.FillSurface.runSurfacePieces
-import com.skystormer.skysmapexposer.terrain.FillTracker.seedAverages
 import com.skystormer.skysmapexposer.terrain.FillTracker.summary
+import com.skystormer.skysmapexposer.terrain.FillTracker.trackerFor
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -315,10 +314,9 @@ object TerrainFill {
         val discovery = discoverSurfaceTiles(blueMap, job.map, layout, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, job.radiusChunks * 16) { job.cancelled }
         val pieces = buildPiecesFromTiles(discovery.tiles, layout.tileSize, job.centre, job.radiusChunks)
         val pieceTiles = pieces.map { pieceSurfaceTiles(it, layout.tileSize, discovery.tiles, job.centre, job.radiusChunks).toSet() }
-        val (_, seedSurface) = seedAverages(job)
-        val tracker = TransferTracker(job, emptyList(), pieceTiles, 0L, seedSurface)
+        val tracker = trackerFor(job, emptyList(), pieceTiles)
         val counts = Counts()
-        runSurfacePieces(job, blueMap, downloads, layout, discovery.tiles, pieces, pieceTiles, counts, tracker, FlatBefore(job, blueMap, layout.tileSize, discovery.tiles))
+        runSurfacePieces(job, blueMap, downloads, layout, discovery.tiles, pieces, pieceTiles, counts, tracker.surface, FlatBefore(job, blueMap, layout.tileSize, discovery.tiles))
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = false)
     }
 
@@ -330,10 +328,9 @@ object TerrainFill {
         val flatBefore = if (lowres != null && discovery != null) FlatBefore(job, blueMap, lowres.tileSize, discovery.tiles) else null
         val pieces = buildHiresPieces(hires, lowres, discovery?.tiles, job.centre, job.radiusChunks)
         val pieceTiles = pieces.map { pieceHiresTiles(it, hires, job.centre, job.radiusChunks).toSet() }
-        val (seedHires, _) = seedAverages(job)
-        val tracker = TransferTracker(job, pieceTiles, emptyList(), seedHires, 0L)
+        val tracker = trackerFor(job, pieceTiles, emptyList())
         val counts = Counts()
-        runHiresPieces(job, blueMap, downloads, builders, hires, textures, pieces, pieceTiles, counts, tracker, flatBefore, chunkCap = Int.MAX_VALUE)
+        runHiresPieces(job, blueMap, downloads, builders, hires, textures, pieces, pieceTiles, counts, tracker.hires, flatBefore, chunkCap = Int.MAX_VALUE)
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = true)
     }
 
@@ -354,15 +351,14 @@ object TerrainFill {
         } else emptyList()
         val hiresPieceTiles = hiresPieces.map { pieceHiresTiles(it, hires, job.centre, radius3dChunks).toSet() }
         val surfacePieceTiles = surfacePieces.map { pieceSurfaceTiles(it, lowres.tileSize, discovery.tiles, job.centre, job.radiusChunks).toSet() }
-        val (seedHires, seedSurface) = seedAverages(job)
-        val tracker = TransferTracker(job, hiresPieceTiles, surfacePieceTiles, seedHires, seedSurface)
+        val tracker = trackerFor(job, hiresPieceTiles, surfacePieceTiles)
         val counts = Counts()
         runHiresPieces(
-            job, blueMap, downloads, builders, hires, textures, hiresPieces, hiresPieceTiles, counts, tracker, flatBefore,
+            job, blueMap, downloads, builders, hires, textures, hiresPieces, hiresPieceTiles, counts, tracker.hires, flatBefore,
             chunkCap = HybridCore.MOST_CHUNKS,
         )
         if (!job.cancelled && job.progress.active.isNotEmpty() && surfacePieces.isNotEmpty()) {
-            runSurfacePieces(job, blueMap, downloads, lowres, discovery.tiles, surfacePieces, surfacePieceTiles, counts, tracker, flatBefore)
+            runSurfacePieces(job, blueMap, downloads, lowres, discovery.tiles, surfacePieces, surfacePieceTiles, counts, tracker.surface, flatBefore)
         }
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = hiresPieces.isNotEmpty())
     }

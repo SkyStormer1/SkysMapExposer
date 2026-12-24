@@ -23,7 +23,7 @@ import com.skystormer.skysmapexposer.terrain.FillPieces.pieceSurfaceTiles
 import com.skystormer.skysmapexposer.terrain.FillSurface.runSurfacePieces
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
-import com.skystormer.skysmapexposer.terrain.FillTracker.TransferTracker
+import com.skystormer.skysmapexposer.terrain.FillTracker.trackerFor
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
@@ -228,7 +228,7 @@ class FillPiecesTest {
         val under = pieces.map { pieceSurfaceTiles(it, 40, tiles, job.centre, job.radiusChunks).toSet() }
         val downloads = Executors.newFixedThreadPool(2)
         try {
-            runSurfacePieces(job, game.session.blueMap, downloads, BlueMap.MapLayout(40, 5, 1), tiles, pieces, under, counts, TransferTracker(job, emptyList(), under, 0, 0), FlatBefore(job, game.session.blueMap, 40, tiles))
+            runSurfacePieces(job, game.session.blueMap, downloads, BlueMap.MapLayout(40, 5, 1), tiles, pieces, under, counts, trackerFor(job, emptyList(), under).surface, FlatBefore(job, game.session.blueMap, 40, tiles))
         } finally {
             downloads.shutdownNow()
         }

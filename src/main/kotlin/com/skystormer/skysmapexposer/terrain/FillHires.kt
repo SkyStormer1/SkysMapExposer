@@ -28,7 +28,6 @@ import com.skystormer.skysmapexposer.terrain.TerrainFill.LOGGED_FAILURES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.PIECE_WAIT_MINUTES
 import com.skystormer.skysmapexposer.terrain.FillDelivery.PiecePlan
 import com.skystormer.skysmapexposer.terrain.TerrainFill.RETRY_WAITS_MS
-import com.skystormer.skysmapexposer.terrain.FillTracker.TransferTracker
 import com.skystormer.skysmapexposer.terrain.FillJobs.beforePiece
 import com.skystormer.skysmapexposer.terrain.FillJobs.checkBatch
 import com.skystormer.skysmapexposer.terrain.FillDelivery.collectPieceChunks
@@ -137,7 +136,7 @@ internal object FillHires {
         private val blueMap: BlueMap,
         private val layout: BlueMap.HiresLayout,
         private val downloads: ExecutorService,
-        private val tracker: TransferTracker,
+        private val progress: TileProgress,
         pieces: List<Set<Pair<Int, Int>>>,
     ) {
         private val shared = SharedTiles<HiresTileEntry?>(KEPT_TILES)
@@ -169,7 +168,7 @@ internal object FillHires {
                 modifiedAt = it.modifiedAtMs
                 it.bytes
             }
-            if (saved == null) tracker.recordHires(tx to tz, bytes?.size?.toLong() ?: 0L)
+            if (saved == null) progress.record(tx to tz, bytes?.size?.toLong() ?: 0L)
             // Read first, so a tile that does not read is never kept to be read again.
             val faces = bytes?.let { HiresTile.read(BlueMap.gunzipIfNeeded(it, MAX_TILE_BYTES)) }
             if ((later[key] ?: 0) > 0) {
@@ -208,7 +207,7 @@ internal object FillHires {
         pieces: List<Pair<Int, Int>>,
         pieceTilesList: List<Set<Pair<Int, Int>>>,
         counts: Counts,
-        tracker: TransferTracker,
+        tracker: TileProgress,
         flatBefore: FlatBefore?,
         chunkCap: Int,
     ) {
@@ -244,7 +243,7 @@ internal object FillHires {
             deliverChunks(job, built.chunks, piece.plan, emptySection, is3d = true, prepared = built.prepared) { pos -> built.hashes[pos] ?: 1 }
             counts.built += built.chunks.size
             progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
-            if (!again) tracker.finishHiresPiece(piece.pieceTiles)
+            if (!again) tracker.finishPiece(piece.pieceTiles)
             updateFillMessage(job)
         }
 
@@ -270,7 +269,7 @@ internal object FillHires {
             if (plan.chunks.isEmpty()) {
                 tiles.lastUsed(done)
                 retries.done(piece)
-                tracker.finishHiresPiece(pieceTiles)
+                tracker.finishPiece(pieceTiles)
                 updateFillMessage(job)
                 continue
             }
