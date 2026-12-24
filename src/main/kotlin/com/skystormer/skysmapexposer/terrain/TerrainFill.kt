@@ -66,7 +66,6 @@ object TerrainFill {
 
     /** How long leaving waits for a fill to stop, as for live sync. */
     private const val NOTED_WAIT_MS = 500L
-    internal const val LOGGED_FAILURES = 5
     internal const val DEFAULT_SURFACE_BYTES = 64_000L
     internal const val PIECE_WAIT_MINUTES = 10L
 

@@ -1,29 +1,43 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunkSection
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import com.skystormer.skysmapexposer.terrain.TerrainFill.BATCH
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
+import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.TerrainFill.loadedForFill
 import com.skystormer.skysmapexposer.terrain.TerrainFill.nowIn
 
-/** Handing rebuilt chunks to the mods: which chunks of a piece each still wants ([collectPieceChunks]), and giving them ([deliverChunks]). */
+/** Handing rebuilt chunks to the mods: which chunks of a piece each still wants ([collectPieceChunks]), and giving them ([handOver]). */
 internal object FillDelivery {
 
     /** What each of [targets] makes of [chunk] ([FillTarget.prepare]), or the failure to, thrown when it is handed over. */
     internal fun prepare(chunk: BuiltChunk, targets: List<FillTarget>): Map<FillTarget, Any?> =
         targets.associateWith { target -> try { target.prepare(chunk) } catch (e: Exception) { e } }
 
-    internal fun deliverChunks(
+    /** Gives the mods [chunks], built from [plan] with [hashes] of what they are made from ([PiecePlan.hashes]), and counts them. [prepared] is what each mod made of them already. */
+    internal fun handOver(
+        job: FillJob, plan: PiecePlan, chunks: List<BuiltChunk>, hashes: Map<ChunkPos, Int>, counts: Counts, emptySection: LevelChunkSection, is3d: Boolean,
+        prepared: Map<ChunkPos, Map<FillTarget, Any?>>? = null,
+    ) {
+        deliverChunks(job, chunks, plan, emptySection, is3d, prepared, hashes)
+        counts.built += chunks.size
+        job.progress.active.toList().forEach { target -> job.progress.use(target, nowIn()) { target.afterBatch() } }
+    }
+
+    private fun deliverChunks(
         job: FillJob,
         chunks: List<BuiltChunk>,
         plan: PiecePlan,
         emptySection: LevelChunkSection,
         is3d: Boolean,
-        prepared: Map<ChunkPos, Map<FillTarget, Any?>>? = null,
-        hashFor: (ChunkPos) -> Int,
+        prepared: Map<ChunkPos, Map<FillTarget, Any?>>?,
+        hashes: Map<ChunkPos, Int>,
     ) {
         val progress = job.progress
         for (chunk in chunks) {
@@ -37,9 +51,10 @@ internal object FillDelivery {
                 if (target !in progress.active || serverSends(job, target, chunk.pos.x(), chunk.pos.z())) continue
                 if (target is VoxyTarget) {
                     val planned = plan.voxy[chunk.pos] ?: continue
+                    val hash = hashes[chunk.pos] ?: continue
                     // Record index ownership only when Voxy accepted every section.
                     val accepted = progress.use(target, nowIn()) {
-                        target.deliver(job.session, job.dimension, chunk, planned, hashFor(chunk.pos), is3d, emptySection,
+                        target.deliver(job.session, job.dimension, chunk, planned, hash, is3d, emptySection,
                             canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
                     } == true
@@ -141,5 +156,45 @@ internal object FillDelivery {
         val wanted: HashMap<ChunkPos, MutableList<FillTarget>> = HashMap(),
         /** Those of [chunks] that are for Voxy, and what may be done there. */
         val voxy: HashMap<ChunkPos, VoxyChunk> = HashMap(),
-    )
+    ) {
+        /**
+         * Leaves out the chunks under the [failed] tiles, as [tilesOver] says which those are. They wait for the next try or, after
+         * the last, for the next fill: built with a hole in it, a chunk would count as there.
+         */
+        fun leaveOut(failed: Set<Pair<Int, Int>>, tilesOver: (ChunkPos) -> List<Pair<Int, Int>>) {
+            if (failed.isNotEmpty()) chunks.removeAll { pos -> tilesOver(pos).any { it in failed } }
+        }
+
+        /** What BlueMap has for each chunk that is for Voxy, by [hashOf]. One that gives null is not for Voxy after all. */
+        fun hashes(hashOf: (VoxyChunk) -> Int?): Map<ChunkPos, Int> {
+            val hashes = HashMap<ChunkPos, Int>()
+            for (pos in chunks) {
+                val targets = wanted[pos] ?: continue
+                if (targets.none { it is VoxyTarget }) continue
+                val hash = hashOf(voxy[pos] ?: continue)
+                if (hash == null) targets.removeAll { it is VoxyTarget } else hashes[pos] = hash
+            }
+            return hashes
+        }
+
+        /** The chunks some mod still wants. */
+        fun toBuild(): List<ChunkPos> = chunks.filter { !wanted[it].isNullOrEmpty() }
+    }
+
+    /** The tiles of one fill that could not be had. Only the first few go in the log, as [what] they are. Any thread. */
+    internal class FailedTiles(private val what: String) {
+        private val logged = AtomicInteger()
+
+        /** Tile [coord] failed with [e]: why, without what other threads put around it. */
+        fun note(coord: Pair<Int, Int>, e: Exception, lastTry: Boolean): Throwable {
+            val cause = (e as? ExecutionException)?.cause ?: e
+            if (cause is OutOfMemoryError) MemoryGuard.game.ranOut()
+            if (logged.incrementAndGet() <= LOGGED_FAILURES) {
+                Log.warn("Terrain fill: {} BlueMap {} tile {}: {}", if (lastTry) "skipped" else "will try again", what, coord, cause.toString())
+            }
+            return cause
+        }
+    }
+
+    private const val LOGGED_FAILURES = 5
 }

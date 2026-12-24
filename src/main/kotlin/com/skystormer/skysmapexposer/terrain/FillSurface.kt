@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.LowresSource
@@ -12,23 +11,20 @@ import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunkSection
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillHires.FlatBefore
-import com.skystormer.skysmapexposer.terrain.TerrainFill.LOGGED_FAILURES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.PIECE_WAIT_MINUTES
 import com.skystormer.skysmapexposer.terrain.TerrainFill.RETRY_WAITS_MS
 import com.skystormer.skysmapexposer.terrain.FillJobs.beforePiece
 import com.skystormer.skysmapexposer.terrain.FillJobs.checkBatch
+import com.skystormer.skysmapexposer.terrain.FillDelivery.FailedTiles
 import com.skystormer.skysmapexposer.terrain.FillDelivery.collectPieceChunks
-import com.skystormer.skysmapexposer.terrain.FillDelivery.deliverChunks
+import com.skystormer.skysmapexposer.terrain.FillDelivery.handOver
 import com.skystormer.skysmapexposer.terrain.FillDelivery.ifModifiedSinceForTile
 import com.skystormer.skysmapexposer.terrain.FillJobs.nextPiece
-import com.skystormer.skysmapexposer.terrain.TerrainFill.nowIn
 import com.skystormer.skysmapexposer.terrain.FillTracker.updateFillMessage
 import com.skystormer.skysmapexposer.terrain.FillJobs.waitForRetries
 import com.skystormer.skysmapexposer.terrain.FillJobs.waitWhileBusy
@@ -55,7 +51,7 @@ internal object FillSurface {
         val builder = SurfaceChunkBuilder(guesser, guide, job.factory, job.registries, tileSize, job.minY, job.height, job.standingBiome)
         val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
         val progress = job.progress
-        val loggedFailures = AtomicInteger()
+        val failures = FailedTiles("surface")
 
         val tileCache = lruMap<Pair<Int, Int>, CachedSurface?>(MAX_DECODED_LOWRES)
         // The tiles this piece could not get: nothing is built under them, and the next piece asks again.
@@ -150,34 +146,24 @@ internal object FillSurface {
                     }
                 } catch (e: Exception) {
                     if (job.cancelled) return
-                    val cause = (e as? ExecutionException)?.cause ?: e
-                    if (cause is OutOfMemoryError) MemoryGuard.game.ranOut()
+                    val cause = failures.note(coord, e, lastTry)
                     if (cause !is OutOfMemoryError || lastTry) errors += cause.toString()
                     failedHere += coord
-                    if (loggedFailures.incrementAndGet() <= LOGGED_FAILURES) {
-                        Log.warn("Terrain fill: {} BlueMap surface tile {}: {}", if (lastTry) "skipped" else "will try again", coord, cause.toString())
-                    }
                 }
             }
             if (job.cancelled) break
             checkBatch(job, fetches.size, errors, again = !lastTry) { Ui.text("skysmapexposer.fill.every_bluemap_surface_tile", it) }
-            if (failedHere.isNotEmpty()) {
-                plan.chunks.removeAll { pos -> BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize).any { it in failedHere } }
-            }
+            fun tilesOver(pos: ChunkPos) = BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize)
+            plan.leaveOut(failedHere, ::tilesOver)
 
             val stage2Now = System.currentTimeMillis()
-            val surfaceHashes = HashMap<ChunkPos, Int>()
-            for (pos in plan.chunks) {
-                val planned = plan.voxy[pos] ?: continue
-                val targets = plan.wanted[pos] ?: continue
-                if (targets.none { it is VoxyTarget }) continue
-                val overlappingCoords = BlueMapPicture.tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ, tileSize)
-                val overlappingCached = synchronized(tileCache) { overlappingCoords.mapNotNull { tileCache[it] } }
-                val tiles = overlappingCoords.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
-                val hash = if (overlappingCached.isEmpty()) null else planned.hashFromFlat(tiles, overlappingCached.minOf { it.modifiedAtMs }, stage2Now)
-                if (hash == null) targets.removeAll { it is VoxyTarget } else surfaceHashes[pos] = hash
+            val hashes = plan.hashes { planned ->
+                val over = tilesOver(planned.pos)
+                val cached = synchronized(tileCache) { over.mapNotNull { tileCache[it] } }
+                val tiles = over.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
+                if (cached.isEmpty()) null else planned.hashFromFlat(tiles, cached.minOf { it.modifiedAtMs }, stage2Now)
             }
-            val buildChunks = plan.chunks.filter { !plan.wanted[it].isNullOrEmpty() }
+            val buildChunks = plan.toBuild()
             if (buildChunks.isEmpty()) {
                 settle(piece, missed = failedHere.isNotEmpty())
                 continue
@@ -193,11 +179,7 @@ internal object FillSurface {
             }
             counts.empty += buildChunks.size - done.size
             flatBefore.use(done.map { it.pos }) { x, z -> lowresSource.tile(x, z)?.tile }
-            deliverChunks(job, done, plan, emptySection, is3d = false) { pos ->
-                surfaceHashes.getValue(pos)
-            }
-            counts.built += done.size
-            progress.active.toList().forEach { target -> progress.use(target, nowIn()) { target.afterBatch() } }
+            handOver(job, plan, done, hashes, counts, emptySection, is3d = false)
             settle(piece, missed = failedHere.isNotEmpty())
         }
         waitWhileBusy(job)
