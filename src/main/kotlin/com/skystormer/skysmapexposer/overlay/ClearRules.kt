@@ -11,12 +11,17 @@ import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.VisitedLand
+import com.skystormer.skysmapexposer.blockArguments
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.eachBackUp
+import com.skystormer.skysmapexposer.int
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.string
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.ArgumentBuilder
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
@@ -166,48 +171,41 @@ object ClearRules {
      */
     fun command(): LiteralArgumentBuilder<FabricClientCommandSource> {
         fun box(context: CommandContext<FabricClientCommandSource>, centred: Boolean) = MapBorder.Box(
-            IntegerArgumentType.getInteger(context, "radius"),
-            if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
-            if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
+            context.int("radius"),
+            if (centred) context.int("centerX") else 0,
+            if (centred) context.int("centerZ") else 0,
         )
         fun show(context: CommandContext<FabricClientCommandSource>, kind: Kind, box: MapBorder.Box?): Int {
             preview(kind, box) { context.source.sendFeedback(it) }
             return 1
         }
         // Another backup than the preview had, by its buttons: the preview again, with that.
-        fun withNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) = ClientCommands.literal("with").also { node ->
-            for (what in Config.BackUp.entries) node.then(ClientCommands.literal(what.word)
-                .executes { preview(kind, box(it), what = what) { line -> it.source.sendFeedback(line) }; 1 }
-                .then(ClientCommands.argument("dimension", StringArgumentType.string()).executes {
-                    preview(kind, box(it), StringArgumentType.getString(it, "dimension"), what) { line -> it.source.sendFeedback(line) }
-                    1
-                }))
+        fun withNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) = ClientCommands.literal("with").eachBackUp { what ->
+            fun show(context: CommandContext<FabricClientCommandSource>, dimension: String?): Int {
+                preview(kind, box(context), dimension, what) { context.source.sendFeedback(it) }
+                return 1
+            }
+            executes { show(it, null) }.then(ClientCommands.argument("dimension", StringArgumentType.string()).executes { show(it, it.string("dimension")) })
         }
         fun confirmNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) =
             ClientCommands.literal("confirm")
                 .executes { Ui.reply(it, confirm(kind, box(it), null)) }
                 .then(ClientCommands.argument("dimension", StringArgumentType.string())
                     .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).also { node ->
-                        fun previewed(it: CommandContext<FabricClientCommandSource>) = StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer")
+                        fun previewed(it: CommandContext<FabricClientCommandSource>) = it.string("dimension") to it.int("layer")
                         node.executes { Ui.reply(it, confirm(kind, box(it), previewed(it))) }
-                        for (what in Config.BackUp.entries) node.then(ClientCommands.literal(what.word).executes { Ui.reply(it, confirm(kind, box(it), previewed(it), what)) })
+                            .eachBackUp { what -> executes { Ui.reply(it, confirm(kind, box(it), previewed(it), what)) } }
                     }))
+        // What it would take off, and `confirm` and `with` after it.
+        fun <T : ArgumentBuilder<FabricClientCommandSource, T>> T.clears(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?): T =
+            executes { show(it, kind, box(it)) }.then(confirmNode(kind, box)).then(withNode(kind, box))
         val clear = ClientCommands.literal("clear")
         for (kind in Kind.entries) {
-            val node = ClientCommands.literal(kind.word)
-                .executes { show(it, kind, null) }
-                .then(confirmNode(kind) { null })
-                .then(withNode(kind) { null })
+            val node = ClientCommands.literal(kind.word).clears(kind) { null }
             if (kind == Kind.BORDER) {
                 node.then(ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-                    .executes { show(it, kind, box(it, false)) }
-                    .then(confirmNode(kind) { box(it, false) })
-                    .then(withNode(kind) { box(it, false) })
-                    .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                            .executes { show(it, kind, box(it, true)) }
-                            .then(confirmNode(kind) { box(it, true) })
-                            .then(withNode(kind) { box(it, true) }))))
+                    .clears(kind) { box(it, false) }
+                    .then(blockArguments("centerX", "centerZ") { clears(kind) { box(it, true) } }))
             }
             clear.then(node)
         }

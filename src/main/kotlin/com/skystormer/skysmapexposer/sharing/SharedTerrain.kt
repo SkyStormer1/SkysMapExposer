@@ -8,17 +8,19 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.areaArguments
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.UnreadableRegion
+import com.skystormer.skysmapexposer.int
+import com.skystormer.skysmapexposer.orConfirmed
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.sharing.ShareFormat.unzigzag
 import com.skystormer.skysmapexposer.sharing.ShareFormat.varint
-import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
@@ -219,21 +221,14 @@ object SharedTerrain {
             reply(context, save(if (whole) null else areaOf(context), confirmed))
         return ClientCommands.literal("terrain")
             .then(ClientCommands.literal("save")
-                .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                    .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                            .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                                .executes { run(it, whole = false, confirmed = false) }
-                                .then(ClientCommands.literal("confirm").executes { run(it, whole = false, confirmed = true) })))))
-                .then(ClientCommands.literal("all")
-                    .executes { run(it, whole = true, confirmed = false) }
-                    .then(ClientCommands.literal("confirm").executes { run(it, whole = true, confirmed = true) })))
+                .then(areaArguments { orConfirmed { it, confirmed -> run(it, whole = false, confirmed) } })
+                .then(ClientCommands.literal("all").orConfirmed { it, confirmed -> run(it, whole = true, confirmed) }))
             .then(ClientCommands.literal("cancel").executes { Ui.reply(it, TerrainSave.cancel()) })
     }
 
     /** The chunks between block positions x1, z1 and x2, z2 of a command, inclusive. */
     fun areaOf(context: CommandContext<FabricClientCommandSource>): ShareFormat.Area {
-        fun chunk(name: String) = Math.floorDiv(IntegerArgumentType.getInteger(context, name), 16)
+        fun chunk(name: String) = Math.floorDiv(context.int(name), 16)
         return ShareFormat.Area(minOf(chunk("x1"), chunk("x2")), minOf(chunk("z1"), chunk("z2")), maxOf(chunk("x1"), chunk("x2")), maxOf(chunk("z1"), chunk("z2")))
     }
 
