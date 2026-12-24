@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.terrain.FillPieces.tilesUnder
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.serverdata.ServerData
@@ -11,9 +10,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedHires
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.Looked
-import com.skystormer.skysmapexposer.terrain.LiveSync.MAX_INGEST_QUEUE
 import com.skystormer.skysmapexposer.terrain.LiveSync.RECHECK_VISITED_MS
-import com.skystormer.skysmapexposer.terrain.LiveSync.gameBusy
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isInDimension
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX

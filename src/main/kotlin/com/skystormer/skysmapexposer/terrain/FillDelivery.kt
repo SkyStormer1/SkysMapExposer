@@ -75,6 +75,7 @@ internal object FillDelivery {
         val c = job.centre
         val progress = job.progress
         val visits = job.session.visits
+
         val inPiece = ArrayList<ChunkPos>(BATCH * BATCH)
         for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
             for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {

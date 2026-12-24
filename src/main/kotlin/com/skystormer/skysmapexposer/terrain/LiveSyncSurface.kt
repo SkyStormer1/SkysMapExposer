@@ -21,11 +21,8 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.Looked
-import com.skystormer.skysmapexposer.terrain.LiveSync.MAX_INGEST_QUEUE
 import com.skystormer.skysmapexposer.terrain.LiveSync.RECHECK_VISITED_MS
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.changedAfterOver
-import com.skystormer.skysmapexposer.terrain.LiveSync.gameBusy
-import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isInDimension
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isShownNow
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
@@ -59,10 +56,6 @@ internal object LiveSyncSurface {
         val minCz = Math.floorDiv(originZ, 16)
         val maxCz = Math.floorDiv(originZ + tileSize - 1, 16)
 
-        val index = job.session.voxySyncIndex
-        val wmIndex = job.session.worldMapSyncIndex
-        val visits = job.session.visits
-        val coverBeforeMs = job.session.server.coverBefore[job.dimension] ?: 0L
         val radiusChunks = if (syncRadius == 0) Int.MAX_VALUE else syncRadius / 16
         val cxCentre = playerChunkX
         val czCentre = playerChunkZ
@@ -87,7 +80,7 @@ internal object LiveSyncSurface {
 
         // With no room left for more 3D ground, land near you is filled from the flat map rather than left empty.
         val over3dCap = job.source == Config.TerrainFillSource.HYBRID &&
-            index.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+            job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
         val voxyTarget = job.target
         val voxyWantsTile = job.voxyEnabled && voxyTarget != null && builder != null && emptySection != null && (
             job.source == Config.TerrainFillSource.SURFACE ||
@@ -113,32 +106,7 @@ internal object LiveSyncSurface {
         val planned = plan.chunks
         val againAt = plan.againAt
 
-        val wmPlanned = ArrayList<PlannedWorldMapChunk>(if (job.worldMapEnabled) candidates.size else 0)
-        if (job.worldMapEnabled) {
-            val preferBlueMap = Config.liveSyncPreferBlueMap
-            for (pos in candidates) {
-                val cx = pos.x()
-                val cz = pos.z()
-                if (isShownNow(cx, cz) || ServerData.covers(MapLand.NAME, job.dimension, cx, cz)) continue
-                val synced = wmIndex.get(job.dimension, cx, cz)
-                val isExternal = wmIndex.isExternal(job.dimension, cx, cz)
-                val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
-                val action = WorldMapSyncPolicy.planChunk(
-                    isLoadedNow = false,
-                    syncedPacked = synced,
-                    isExternal = isExternal,
-                    isBlueMaps = DownloadedGround.isBlueMaps(job.session, job.dimension, cx, cz),
-                    visitSeenMs = seenMs,
-                    coverBeforeMs = coverBeforeMs,
-                    preferBlueMap = preferBlueMap,
-                    isLiveSse = forceNetwork,
-                    checkContentHash = checkContentHash,
-                    nowMs = nowMs,
-                    isServers = ServerGround.isServers(job.session.records, job.dimension, cx, cz),
-                )
-                if (action != WorldMapSyncPolicy.ChunkAction.SKIP) wmPlanned += PlannedWorldMapChunk(pos, action, synced)
-            }
-        }
+        val wmPlanned = if (job.worldMapEnabled) planMap(job, candidates, forceNetwork, checkContentHash, nowMs) else emptyList()
 
         if (planned.isEmpty() && wmPlanned.isEmpty()) return Looked(!skipped, againAt = againAt)
 
@@ -149,10 +117,7 @@ internal object LiveSyncSurface {
             if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return Looked(true)
         }
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
-            val minSeenMs = buildList {
-                planned.forEach { add(it.seenMs) }
-            }.minOrNull() ?: 0L
-            VoxySyncPolicy.ifModifiedSinceHeader(minSeenMs, job.blueMap.serverClockOffsetMs)
+            VoxySyncPolicy.ifModifiedSinceHeader(planned.minOfOrNull { it.seenMs } ?: 0L, job.blueMap.serverClockOffsetMs)
         } else null
 
         // For ground you explored, no tile kept from before you had been gone long enough.
@@ -213,69 +178,117 @@ internal object LiveSyncSurface {
         }
 
         if (wmPlanned.isNotEmpty()) {
-            // BlueMap's 500-block tiles often split a 16-block game chunk. Hash and write
-            // that chunk from the same complete collection of source tiles, whichever tile
-            // triggered this update. A temporarily missing tile cannot replace old terrain.
-            val byRegion = HashMap<Pair<Int, Int>, ArrayList<Triple<ChunkPos, WorldMapSyncPolicy.WriteMode, Int>>>()
             val overServer = newerThanServer(job, fetched, tx, tz, tileSize, wmPlanned)
-            for (item in wmPlanned) {
-                if (item.action == WorldMapSyncPolicy.ChunkAction.REPLACE_IF_NEWER && item.pos !in overServer) continue
-                val tiles = BlueMapPicture.tilesOver(item.pos.minBlockX, item.pos.minBlockZ, item.pos.maxBlockX, item.pos.maxBlockZ, tileSize)
-                val complete = tiles.mapNotNull { (x, z) -> snapshot(x, z) }
-                if (complete.size != tiles.size) continue
-                val hash24 = VoxySyncIndex.chunkHash24(complete.map { it.tile }, item.pos.x(), item.pos.z())
-                val mode = WorldMapSyncPolicy.resolveWrite(
-                    action = item.action,
-                    syncedPacked = item.syncedPacked,
-                    tileHash24 = hash24,
-                ) ?: continue
-                val regionKey = (item.pos.x() shr 5) to (item.pos.z() shr 5)
-                byRegion.getOrPut(regionKey) { ArrayList() }.add(Triple(item.pos, mode, hash24))
-            }
-            for ((regionCoord, items) in byRegion) {
-                if (job.stopped) return Looked(false)
-                val (rx, rz) = regionCoord
-                val picture = BlueMapPicture.RegionPicture(rx, rz)
-                val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
-                val replace = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
-                val hashes = IntArray(WorldMapLivePatch.CHUNKS_PER_REGION)
-                val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
-                val servers = HashMap<Int, Int>()
-                for ((pos, mode, hash24) in items) {
-                    val minX = pos.minBlockX - 1
-                    val maxX = pos.maxBlockX
-                    val minZ = pos.minBlockZ - 1
-                    val maxZ = pos.maxBlockZ
-                    for ((ntx, ntz) in BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, tileSize)) {
-                        val tile = snapshot(ntx, ntz)?.tile ?: continue
-                        picture.fill(tile, minX, minZ, maxX, maxZ)
-                        if (minX < picture.originX || minZ < picture.originZ) picture.fillRim(tile)
-                    }
-                    val idx = (pos.z() and 31) * 32 + (pos.x() and 31)
-                    if (picture.countInChunk(idx and 31, idx shr 5) != 256) continue
-                    if (mode == WorldMapSyncPolicy.WriteMode.REPLACE) replace.set(idx) else fillEmpty.set(idx)
-                    hashes[idx] = hash24
-                    overServer[pos]?.let { servers[idx] = it }
-                    if (MapMods.adapter?.liveSyncWantsGround == true) WorldMapLivePatch.keepGround(ground, pos.x(), pos.z(), tileSize) { x, z -> snapshot(x, z)?.tile }
-                }
-                if (replace.isEmpty && fillEmpty.isEmpty) continue
-                if (guide != null) {
-                    val rKey = packXZ(rx, rz)
-                    picture.guess = synchronized(worldMapGuesses) {
-                        if (worldMapGuesses.containsKey(rKey)) worldMapGuesses[rKey]
-                        else runCatching { guide.guess(source, rx, rz) }.getOrNull().also { worldMapGuesses[rKey] = it }
-                    }
-                }
-                if (MapMods.adapter?.enqueueLiveSync(
-                    WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes, ground, servers),
-                ) == true) anyApplied = true
-            }
+            if (writeMap(job, wmPlanned, overServer, tileSize, source, guide, worldMapGuesses, ::snapshot) ?: return Looked(false)) anyApplied = true
         }
 
         if (!anyApplied && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] = stage2Now }
         }
         return Looked(settled && !failed, failed, againAt)
+    }
+
+    /** What may be done with [candidates] on your map, those left alone not included. */
+    private fun planMap(job: LiveSyncJob, candidates: List<ChunkPos>, forceNetwork: Boolean, checkContentHash: Boolean, nowMs: Long): List<PlannedWorldMapChunk> {
+        val wmIndex = job.session.worldMapSyncIndex
+        val visits = job.session.visits
+        val coverBeforeMs = job.session.server.coverBefore[job.dimension] ?: 0L
+        val planned = ArrayList<PlannedWorldMapChunk>(candidates.size)
+        val preferBlueMap = Config.liveSyncPreferBlueMap
+        for (pos in candidates) {
+            val cx = pos.x()
+            val cz = pos.z()
+            if (isShownNow(cx, cz) || ServerData.covers(MapLand.NAME, job.dimension, cx, cz)) continue
+            val synced = wmIndex.get(job.dimension, cx, cz)
+            val isExternal = wmIndex.isExternal(job.dimension, cx, cz)
+            val seenMs = visits.lastSeenMillis(job.dimension, cx, cz)
+            val action = WorldMapSyncPolicy.planChunk(
+                isLoadedNow = false,
+                syncedPacked = synced,
+                isExternal = isExternal,
+                isBlueMaps = DownloadedGround.isBlueMaps(job.session, job.dimension, cx, cz),
+                visitSeenMs = seenMs,
+                coverBeforeMs = coverBeforeMs,
+                preferBlueMap = preferBlueMap,
+                isLiveSse = forceNetwork,
+                checkContentHash = checkContentHash,
+                nowMs = nowMs,
+                isServers = ServerGround.isServers(job.session.records, job.dimension, cx, cz),
+            )
+            if (action != WorldMapSyncPolicy.ChunkAction.SKIP) planned += PlannedWorldMapChunk(pos, action, synced)
+        }
+        return planned
+    }
+
+    /** Hands [planned] to your map mod, a region at a time; whether any was taken, or null if the job was stopped before the end. [snapshot] gives a flat tile as it is now. */
+    private fun writeMap(
+        job: LiveSyncJob,
+        planned: List<PlannedWorldMapChunk>,
+        overServer: Map<ChunkPos, Int>,
+        tileSize: Int,
+        source: LowresSource,
+        guide: BiomeGuide?,
+        worldMapGuesses: MutableMap<Long, BiomeGuide.Guess?>,
+        snapshot: (Int, Int) -> DecodedSurface?,
+    ): Boolean? {
+        var any = false
+        // BlueMap's 500-block tiles often split a 16-block game chunk. Hash and write
+        // that chunk from the same complete collection of source tiles, whichever tile
+        // triggered this update. A temporarily missing tile cannot replace old terrain.
+        val byRegion = HashMap<Pair<Int, Int>, ArrayList<Triple<ChunkPos, WorldMapSyncPolicy.WriteMode, Int>>>()
+        for (item in planned) {
+            if (item.action == WorldMapSyncPolicy.ChunkAction.REPLACE_IF_NEWER && item.pos !in overServer) continue
+            val tiles = BlueMapPicture.tilesOver(item.pos.minBlockX, item.pos.minBlockZ, item.pos.maxBlockX, item.pos.maxBlockZ, tileSize)
+            val complete = tiles.mapNotNull { (x, z) -> snapshot(x, z) }
+            if (complete.size != tiles.size) continue
+            val hash24 = VoxySyncIndex.chunkHash24(complete.map { it.tile }, item.pos.x(), item.pos.z())
+            val mode = WorldMapSyncPolicy.resolveWrite(
+                action = item.action,
+                syncedPacked = item.syncedPacked,
+                tileHash24 = hash24,
+            ) ?: continue
+            val regionKey = (item.pos.x() shr 5) to (item.pos.z() shr 5)
+            byRegion.getOrPut(regionKey) { ArrayList() }.add(Triple(item.pos, mode, hash24))
+        }
+        for ((regionCoord, items) in byRegion) {
+            if (job.stopped) return null
+            val (rx, rz) = regionCoord
+            val picture = BlueMapPicture.RegionPicture(rx, rz)
+            val fillEmpty = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+            val replace = BitSet(WorldMapLivePatch.CHUNKS_PER_REGION)
+            val hashes = IntArray(WorldMapLivePatch.CHUNKS_PER_REGION)
+            val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
+            val servers = HashMap<Int, Int>()
+            for ((pos, mode, hash24) in items) {
+                val minX = pos.minBlockX - 1
+                val maxX = pos.maxBlockX
+                val minZ = pos.minBlockZ - 1
+                val maxZ = pos.maxBlockZ
+                for ((ntx, ntz) in BlueMapPicture.tilesOver(minX, minZ, maxX, maxZ, tileSize)) {
+                    val tile = snapshot(ntx, ntz)?.tile ?: continue
+                    picture.fill(tile, minX, minZ, maxX, maxZ)
+                    if (minX < picture.originX || minZ < picture.originZ) picture.fillRim(tile)
+                }
+                val idx = (pos.z() and 31) * 32 + (pos.x() and 31)
+                if (picture.countInChunk(idx and 31, idx shr 5) != 256) continue
+                if (mode == WorldMapSyncPolicy.WriteMode.REPLACE) replace.set(idx) else fillEmpty.set(idx)
+                hashes[idx] = hash24
+                overServer[pos]?.let { servers[idx] = it }
+                if (MapMods.adapter?.liveSyncWantsGround == true) WorldMapLivePatch.keepGround(ground, pos.x(), pos.z(), tileSize) { x, z -> snapshot(x, z)?.tile }
+            }
+            if (replace.isEmpty && fillEmpty.isEmpty) continue
+            if (guide != null) {
+                val rKey = packXZ(rx, rz)
+                picture.guess = synchronized(worldMapGuesses) {
+                    if (worldMapGuesses.containsKey(rKey)) worldMapGuesses[rKey]
+                    else runCatching { guide.guess(source, rx, rz) }.getOrNull().also { worldMapGuesses[rKey] = it }
+                }
+            }
+            if (MapMods.adapter?.enqueueLiveSync(
+                WorldMapLivePatch(job.session, job.dimension, rx, rz, picture, fillEmpty, replace, hashes, ground, servers),
+            ) == true) any = true
+        }
+        return any
     }
 
     /**
