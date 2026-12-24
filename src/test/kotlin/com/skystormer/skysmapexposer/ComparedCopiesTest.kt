@@ -12,6 +12,7 @@ import com.skystormer.skysmapexposer.serverdata.Rules
 import com.skystormer.skysmapexposer.serverdata.ServerGround
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
+import com.skystormer.skysmapexposer.terrain.TextureBlocks
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -199,5 +200,11 @@ class ComparedCopiesTest {
         assertEquals("a download", UnfinishedUndo.read(root)!!.what)
         UnfinishedUndo.forget(root)
         assertNull(UnfinishedUndo.read(root))
+    }
+
+    @Test
+    fun `Flowing water carries the biome's water colour, as still water does`() {
+        for (texture in listOf(TextureBlocks.WATER, TextureBlocks.WATER_FLOW)) assertEquals(TextureBlocks.TINT_WATER, TextureBlocks.tintOf(texture))
+        assertEquals(0.toByte(), TextureBlocks.tintOf("minecraft:block/stone"))
     }
 }

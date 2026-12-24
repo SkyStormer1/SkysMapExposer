@@ -85,7 +85,7 @@ class TextureBlocks internal constructor(
             return when {
                 name in GRASS_TINTED -> TINT_GRASS
                 name in FOLIAGE_TINTED -> TINT_FOLIAGE
-                texture == WATER -> TINT_WATER
+                texture == WATER || texture == WATER_FLOW -> TINT_WATER
                 else -> 0
             }
         }

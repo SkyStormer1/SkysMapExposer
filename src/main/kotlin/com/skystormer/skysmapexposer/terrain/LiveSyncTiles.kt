@@ -69,8 +69,8 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
             if (at in cache) cache[at]?.let { FetchResult.Hit(it) } ?: FetchResult.Empty else null
         }
 
-        /** Asks BlueMap, and keeps the tile that comes. [answered] is called before it is read. Null once live sync has stopped. */
-        fun download(at: Pair<Int, Int>, since: String?, revalidate: Boolean, answered: () -> Unit = {}): FetchResult<T>? {
+        /** Asks BlueMap, and keeps the tile that comes. Null once live sync has stopped. */
+        fun download(at: Pair<Int, Int>, since: String?, revalidate: Boolean): FetchResult<T>? {
             val wait = lastFetchAt + gapMs - System.currentTimeMillis()
             if (wait > 0) Thread.sleep(wait)
             if (job.stopped) return null
@@ -79,7 +79,6 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
                 val askedAt = System.currentTimeMillis()
                 val reply = ask(x, z, since, revalidate || checkContentOnSpiral || looking)
                 lastFetchAt = System.currentTimeMillis()
-                answered()
                 val result = when (reply) {
                     is BlueMap.TileReply.Image -> FetchResult.Hit(read(x, z, reply, askedAt).also { synchronized(cache) { cache[at] = it } })
                     is BlueMap.TileReply.NotModified -> FetchResult.NotModified
@@ -137,7 +136,7 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
     fun fetchFlat(tx: Int, tz: Int): DecodedSurface? {
         val at = tx to tz
         (surface.known(at) as? FetchResult.Hit)?.let { return it.value }
-        val result = surface.download(at, since = null, revalidate = false, answered = ::recordTileSuccess)
+        val result = surface.download(at, since = null, revalidate = false)
         if (result is FetchResult.Failed) checkedOnce = false // looked at in another check
         return (result as? FetchResult.Hit)?.value
     }

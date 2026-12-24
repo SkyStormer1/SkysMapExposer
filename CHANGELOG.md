@@ -32,6 +32,8 @@ One section per version, newest first, written from the commits when the version
 - Shares and pings from before no longer carry over when a network moves you to another of its servers.
 - An error in one part of this mod's work each tick is logged and no longer closes the game.
 - Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
+- Live sync no longer asks for a damaged tile every two seconds, but waits longer each time.
+- Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Putting a new address first for a server no longer makes its undo history and tiles look gone.
 - On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.
 - **Backups take far less room.** Only regions with land you were in, or that a friend explored, are copied before something changes them. A region with only land from BlueMap, the server or Bobby is not: undoing clears what was added there, so you can download it again, and says how many regions are put back and how many cleared. Land you visited since is never cleared. Land from a map file that your friend had not explored, or from an older file, is not copied: you are told before something goes over it, and by the undo, that you have to add the file again.
