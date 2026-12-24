@@ -446,7 +446,7 @@ object AutoTest {
                     // Explored chunks: with no picture on a map, or still down as drawn by this mod.
                     val real = java.util.TreeMap<String, Int>()
                     val blank = ArrayList<String>()
-                    val server = com.skystormer.skysmapexposer.download.journeymap.Session.folderHere() ?: return
+                    val server = Session.folderHere() ?: return
                     for (rz in z1.toInt()..z2.toInt()) for (rx in x1.toInt()..x2.toInt()) {
                         val file = com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache.file(folder.resolve("chunk_cache"), rx, rz)
                         val maps = com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
