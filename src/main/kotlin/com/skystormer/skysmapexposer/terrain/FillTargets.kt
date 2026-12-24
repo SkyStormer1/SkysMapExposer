@@ -43,6 +43,9 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.chunk.UpgradeData
 import net.minecraft.world.ticks.LevelChunkTicks
 import java.nio.file.Path
+import java.util.Optional
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 import com.seibel.distanthorizons.core.config.Config as DhConfig
@@ -120,6 +123,15 @@ interface FillTarget {
             if (isInstalled("distanthorizons")) add("Distant Horizons")
         }
 
+        /** Has [create] open a mod; one of a version this does not fit is no more than one that can't be opened. */
+        internal inline fun <T> opening(create: () -> Result<T>): Result<T> = try {
+            create()
+        } catch (e: Exception) {
+            Result.failure(e)
+        } catch (e: LinkageError) {
+            Result.failure(e)
+        }
+
         /**
          * The targets ready in [level] right now, with a note for each installed one that is not.
          * Call on the client thread. Each mod is asked itself whether it already has a chunk.
@@ -128,9 +140,9 @@ interface FillTarget {
             val targets = ArrayList<FillTarget>()
             val notes = ArrayList<String>()
             val chosen = chosen()
-            if ("Bobby" in chosen) BobbyTarget.create(level, factory).fold({ targets += it }, { notes += "Bobby: ${it.message}" })
-            if ("Voxy" in chosen) VoxyTarget.create(level).fold({ targets += it }, { notes += "Voxy: ${it.message}" })
-            if ("Distant Horizons" in chosen) DhTarget.create(level).fold({ targets += it }, { notes += "Distant Horizons: ${it.message}" })
+            if ("Bobby" in chosen) opening { BobbyTarget.create(level, factory) }.fold({ targets += it }, { notes += "Bobby: ${it.message}" })
+            if ("Voxy" in chosen) opening { VoxyTarget.create(level) }.fold({ targets += it }, { notes += "Voxy: ${it.message}" })
+            if ("Distant Horizons" in chosen) opening { DhTarget.create(level) }.fold({ targets += it }, { notes += "Distant Horizons: ${it.message}" })
             return targets to notes
         }
     }
@@ -173,8 +185,22 @@ class BobbyTarget private constructor(
     override fun wanted(positions: List<ChunkPos>): Set<ChunkPos> {
         val version = SharedConstants.getCurrentVersion().dataVersion().version()
         val asked = positions.map { it to storage.read(it) }
-        return asked.filter { (_, saved) -> mayFill(saved.get(30, TimeUnit.SECONDS).orElse(null), version) }.mapTo(HashSet()) { it.first }
+        return asked.filter { (_, saved) -> saved.savedCopy().let { it.read && mayFill(it.tag, version) } }.mapTo(HashSet()) { it.first }
     }
+
+    /** What Bobby has of a chunk: [tag], null for nothing; or not [read], as its file is damaged there. That is not nothing, so the chunk is left alone. */
+    private class Copy(val tag: CompoundTag?, val read: Boolean = true)
+
+    /** Waited for. A damaged chunk costs only itself; Bobby not answering at all is thrown. */
+    private fun CompletableFuture<Optional<CompoundTag>>.savedCopy(): Copy = try {
+        Copy(get(30, TimeUnit.SECONDS).orElse(null))
+    } catch (e: ExecutionException) {
+        if (!saidUnreadable) Log.warn("Bobby could not read a chunk of its own, so it is left alone: {}", (e.cause ?: e).toString())
+        saidUnreadable = true
+        Copy(null, read = false)
+    }
+
+    @Volatile private var saidUnreadable = false
 
     override fun prepare(chunk: BuiltChunk): Any = tag(chunk)
 
@@ -204,13 +230,13 @@ class BobbyTarget private constructor(
     override fun ours(positions: List<ChunkPos>): Set<ChunkPos> {
         val visits = checkNotNull(session).visits
         val asked = positions.filterNot { visits.seenJustNow(dimension, it.x(), it.z()) }.map { it to storage.read(it) }
-        return asked.filter { (_, tag) -> tag.get(30, TimeUnit.SECONDS).map(::isOurs).orElse(false) }.mapTo(HashSet()) { it.first }
+        return asked.filter { (_, tag) -> tag.savedCopy().tag?.let(::isOurs) == true }.mapTo(HashSet()) { it.first }
     }
 
     override fun servers(positions: List<ChunkPos>): Map<ChunkPos, Long> {
         val visits = checkNotNull(session).visits
         val asked = positions.filterNot { visits.seenJustNow(dimension, it.x(), it.z()) }.map { it to storage.read(it) }
-        return asked.mapNotNull { (pos, tag) -> serversFrom(tag.get(30, TimeUnit.SECONDS).orElse(null))?.let { pos to it } }.toMap()
+        return asked.mapNotNull { (pos, tag) -> serversFrom(tag.savedCopy().tag)?.let { pos to it } }.toMap()
     }
 
     /** The second the server's copy in [saved] is from, or null if there is something else. */
@@ -219,7 +245,7 @@ class BobbyTarget private constructor(
     override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
         val visits = checkNotNull(session).visits
         val seen = visits.lastSeenMillis(dimension, chunk.pos.x(), chunk.pos.z())
-        val saved = storage.read(chunk.pos).get(30, TimeUnit.SECONDS).orElse(null)
+        val saved = storage.read(chunk.pos).savedCopy().tag
         if (saved == null || (!isOurs(saved) && !Rules.blueMapIsNewer(serversFrom(saved) ?: 0L, oldUntil))) return LiveCopy.Written.NOT_OURS
         val tag = tag(chunk)
         if (saved == tag) return LiveCopy.Written.SAME

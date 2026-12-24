@@ -73,12 +73,13 @@ class DhGround(private val folder: Path, private val io: Executor) {
         for (dimension in changed.toList()) {
             val copy = Long2ObjectOpenHashMap(entriesIn(dimension))
             val path = fileFor(dimension)
+            changed.remove(dimension)
             try {
-                io.execute { write(path, copy) }
+                io.execute { if (!write(path, copy)) synchronized(this) { changed.add(dimension) } } // a full drive: still to be written
             } catch (_: RejectedExecutionException) {
+                changed.add(dimension)
                 return // the session has ended: still to be written, if by another thread
             }
-            changed.remove(dimension)
         }
     }
 

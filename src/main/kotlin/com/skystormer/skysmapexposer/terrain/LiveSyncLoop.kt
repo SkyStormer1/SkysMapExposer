@@ -197,6 +197,11 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         }
     }
 
+    /** How far from you Voxy gets 3D ground, 0 for no limit: in Hybrid only near you. */
+    private val hiresRadius: Int
+        get() = if (job.source != Config.TerrainFillSource.HYBRID) syncRadius
+        else if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
+
     /** A 3D tile BlueMap said has changed. */
     private fun changedHires(now: Long): Boolean {
         val liveHires = if (hiresLayout != null && rebuilder != null && hiresTextures != null && (!job.voxy3d || emptySection != null)) {
@@ -206,13 +211,10 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             val saidAt = job.liveHiresQueue.polledSaidAt
             job.hiresInWork = liveHires to saidAt
             var left = job.voxy3d
-            val effectiveLimit = if (job.source == Config.TerrainFillSource.HYBRID) {
-                if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
-            } else syncRadius
             // Kept from before this change.
             synchronized(tiles.hiresCache) { tiles.hiresCache[liveHires]?.let { if (it.fetchedAt <= saidAt) tiles.hiresCache.remove(liveHires) } }
             var copiesLeft = job.copies.isNotEmpty()
-            if (job.voxy3d && hiresTileInRadius(liveHires.first, liveHires.second, hiresLayout!!, playerChunkX, playerChunkZ, effectiveLimit)) {
+            if (job.voxy3d && hiresTileInRadius(liveHires.first, liveHires.second, hiresLayout!!, playerChunkX, playerChunkZ, hiresRadius)) {
                 // Downloaded since, as a neighbour of another: it has the change already.
                 var kept = synchronized(tiles.hiresCache) { tiles.hiresCache[liveHires] }
                 val looked = checks.syncHires(
@@ -300,7 +302,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             job.hiresRetry.next(now)
         } else null
         if (hiresAgain != null) {
-            if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, hiresLayout!!, playerChunkX, playerChunkZ, syncRadius)) {
+            if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, hiresLayout!!, playerChunkX, playerChunkZ, hiresRadius)) {
                 checks.syncHires(hiresAgain.first, hiresAgain.second, forceNetwork = false, checkContentHash = true)
             } else job.hiresRetry.done(hiresAgain)
             return true

@@ -18,6 +18,11 @@ One section per version, newest first, written from the commits when the version
 - Many areas saved at once by JourneyMap no longer make the game stutter while this mod waits for them.
 - On a network with several worlds, live sync and saving a terrain file on Xaero's map stop at once when Xaero turns to another world's map. Live sync could go on into the wrong world's map, and a file could have some of each.
 - Xaero no longer keeps regions in memory, and saves them again for nothing, that live sync looked at but did not need.
+- What this mod remembers of your map is saved again the next time if a full or locked drive kept it from being saved.
+- A far terrain mod of a version this one does not fit no longer closes the game from the settings, and one chunk Bobby can't read no longer ends its part of a fill.
+- Markers show on a BlueMap that keeps its live data in another place, and stay when it does not answer for a moment.
+- Players you locked on to are not forgotten when their file can't be read: it is copied aside.
+- The marker list no longer starts its tooltips again each second as you walk, and the mouse wheel turns the pages of **Edit menu**.
 - Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
 - Putting a new address first for a server no longer makes its undo history and tiles look gone.
 - On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.

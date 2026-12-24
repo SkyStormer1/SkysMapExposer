@@ -23,6 +23,9 @@ class Locks(private val file: Path, private val io: ExecutorService) {
 
     private val locked = LinkedHashSet<UUID>()
 
+    /** The file did not read, and there is no copy of it yet: not to be written over ([SafeFiles.keepAside]). */
+    @Volatile private var unread = false
+
     init {
         load()
     }
@@ -52,6 +55,7 @@ class Locks(private val file: Path, private val io: ExecutorService) {
             }
         } catch (e: Exception) {
             Log.warn("Could not read {}; no players are locked: {}", file, e.toString())
+            unread = true
         }
     }
 
@@ -59,6 +63,10 @@ class Locks(private val file: Path, private val io: ExecutorService) {
         val snapshot = locked.toList()
         io.execute {
             try {
+                if (unread) {
+                    Log.warn("Kept what could not be read in {}", SafeFiles.keepAside(file))
+                    unread = false
+                }
                 val array = JsonArray()
                 snapshot.forEach { array.add(it.toString()) }
                 SafeFiles.writeString(file, array.toString())

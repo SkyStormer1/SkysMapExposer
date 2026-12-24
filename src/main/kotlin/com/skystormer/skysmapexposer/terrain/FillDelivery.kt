@@ -27,6 +27,7 @@ internal object FillDelivery {
     ) {
         val progress = job.progress
         for (chunk in chunks) {
+            FillJobs.waitForWorld(job)
             if (job.cancelled) return
             val targets = plan.wanted[chunk.pos] ?: continue
             // Re-check live dimension, loaded state, visit grace, and index right before delivery.

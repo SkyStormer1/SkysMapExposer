@@ -2,7 +2,6 @@ package com.skystormer.skysmapexposer.mixin.xaero;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
-import com.skystormer.skysmapexposer.Log;
 import com.skystormer.skysmapexposer.xaero.XaeroAdapter;
 import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes;
 import com.skystormer.skysmapexposer.HookErrors;
@@ -383,7 +382,7 @@ public abstract class GuiMapMixin implements XaeroCamera {
                             screen.width / 2, skysmapexposer$topLineY, -1, 0f, 0f, 0f, 0.4f);
                 }
             } catch (Throwable e) {
-                Log.INSTANCE.warn("Could not name the guessed biome on Xaero's map: {}", e.toString());
+                HookErrors.skipped("guessed biome on Xaero's map", e);
             }
         }
         if (extras != null && skysmapexposer$topLineY >= 0 && !HookErrors.isOff(HookErrors.OTHER_DIMENSION)) {
@@ -402,7 +401,7 @@ public abstract class GuiMapMixin implements XaeroCamera {
         try {
             XaeroAdapter.drawStatusLine((Screen) (Object) this, graphics);
         } catch (Throwable e) {
-            Log.INSTANCE.warn("Could not draw the status line on Xaero's map: {}", e.toString());
+            HookErrors.skipped("status line on Xaero's map", e);
         }
         graphics.nextStratum();
     }

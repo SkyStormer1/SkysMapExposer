@@ -141,7 +141,7 @@ object SettingsScreen {
 
         /** Looks up [saidNo] on another thread, as it is a file for each server. */
         private fun lookWhoSaidNo() {
-            val folders = Config.servers.filter { it.addresses.isNotEmpty() }.associateWith { Session.folderFor(it.addresses.first()) }
+            val folders = Config.servers.filter { it.addresses.isNotEmpty() }.associateWith(Session::folderOf)
             background("SkysMapExposer server notes") {
                 val no = folders.filterValues(ServerData::saidNoMaps).keys
                 minecraft.execute { saidNo = no }

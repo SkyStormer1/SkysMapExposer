@@ -103,7 +103,7 @@ object LiveSync {
         // Starting takes memory of its own: not while there is none to spare.
         if (MemoryGuard.game.low) return
 
-        val target = if (wantVoxy) VoxyTarget.create(level).getOrNull() else null
+        val target = if (wantVoxy) FillTarget.opening { VoxyTarget.create(level) }.getOrNull() else null
         val effectiveVoxy = target != null
         if (!effectiveVoxy && !wantWorldMap && wantCopies.isEmpty()) return
         val made = wantCopies.map { copyOf(it, level) }
@@ -135,12 +135,8 @@ object LiveSync {
         if (try { DhTarget.serverSendsTerrain() } catch (_: LinkageError) { false }) session.dhGround.forgetAll(dimension)
     }
 
-    private fun copyOf(name: String, level: ClientLevel): Result<LiveCopy> = try {
+    private fun copyOf(name: String, level: ClientLevel): Result<LiveCopy> = FillTarget.opening {
         if (name == "Bobby") BobbyTarget.create(level, PalettedContainerFactory.create(level.registryAccess())) else DhTarget.live(level)
-    } catch (e: Exception) {
-        Result.failure(e)
-    } catch (e: LinkageError) {
-        Result.failure(e)
     }
 
     /**
@@ -159,7 +155,7 @@ object LiveSync {
     private fun voxyCameUp(current: LiveSyncJob, level: ClientLevel): Boolean {
         if (!current.wantVoxy || current.voxyEnabled || System.nanoTime() - current.voxyTriedAt < VOXY_RETRY_NS) return false
         current.voxyTriedAt = System.nanoTime()
-        val target = VoxyTarget.create(level).getOrNull() ?: return false
+        val target = FillTarget.opening { VoxyTarget.create(level) }.getOrNull() ?: return false
         target.close()
         return true
     }

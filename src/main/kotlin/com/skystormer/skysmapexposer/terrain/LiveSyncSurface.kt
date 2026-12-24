@@ -23,6 +23,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.Looked
 import com.skystormer.skysmapexposer.terrain.LiveSync.RECHECK_VISITED_MS
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.changedAfterOver
+import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isInDimension
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isShownNow
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
@@ -73,7 +74,11 @@ internal object LiveSyncSurface {
                 if (changedAfter(ChunkPos(cx, cz)) > 0L) skipped = true
                 continue
             }
-            if (loadedForSync(job.dimension, cx, cz)) continue
+            // Loaded, the game keeps it up to date; but in another dimension by now, nothing was looked at.
+            if (loadedForSync(job.dimension, cx, cz)) {
+                if (!isInDimension(job.dimension)) skipped = true
+                continue
+            }
             candidates += ChunkPos(cx, cz)
         }
         if (candidates.isEmpty()) return Looked(!skipped)

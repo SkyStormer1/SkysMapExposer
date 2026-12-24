@@ -189,12 +189,13 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
             val known = timesIn(dimension)
             val copy = tilesIn(dimension).long2ObjectEntrySet().map { Triple(it.longKey, it.value.clone(), known.get(it.longKey).clone()) }
             val path = fileFor(dimension)
+            changed.remove(dimension)
             try {
-                io.execute { write(path, copy) }
+                io.execute { if (!write(path, copy)) synchronized(this) { changed.add(dimension) } } // a full drive: still to be written
             } catch (_: RejectedExecutionException) {
+                changed.add(dimension)
                 return // the session has ended: still to be written, if by another thread
             }
-            changed.remove(dimension)
         }
     }
 

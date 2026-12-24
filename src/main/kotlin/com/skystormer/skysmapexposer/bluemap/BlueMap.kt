@@ -459,21 +459,23 @@ class BlueMap(
         }
     }
 
-    /** A map's live markers, `maps/<map>/live/markers.json`, or null if it has none. Blocking. */
+    /** A map's live markers, `maps/<map>/live/markers.json`, or null if BlueMap does not share them. Blocking. */
     @Throws(IOException::class)
     fun markers(map: String): JsonObject? {
-        val path = "maps/${checkMapId(map)}/live/markers.json"
-        val response = getBytes(path, JSON_LIMIT)
-        if (response.statusCode() != 200) return null
-        return json(response.body(), path)
+        return live(map, "markers")
     }
 
     /** Who is where, `maps/<map>/live/players.json`, or null if BlueMap does not share it. Blocking. */
     @Throws(IOException::class)
     fun players(map: String): JsonObject? {
-        val path = "${checkMapId(map)}/live/players.json"
+        return live(map, "players", "Cache-Control" to "no-cache")
+    }
+
+    /** A map's live [file], from wherever BlueMap's settings say it keeps those. */
+    private fun live(map: String, file: String, vararg headers: Pair<String, String>): JsonObject? {
+        val path = "${checkMapId(map)}/live/$file.json"
         val root = cachedDataRoot("liveDataRoot") ?: URI.create(base).resolve("maps/")
-        val response = getBytes(root.resolve(path), JSON_LIMIT, listOf("Cache-Control" to "no-cache"))
+        val response = getBytes(root.resolve(path), JSON_LIMIT, headers.toList())
         return when (response.statusCode()) {
             200 -> json(response.body(), path)
             204, 404, 410 -> null

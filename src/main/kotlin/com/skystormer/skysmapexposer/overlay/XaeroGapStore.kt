@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.BitSet
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
 /**
@@ -26,6 +27,9 @@ class XaeroGapStore(private val folder: Path, private val io: Executor) {
 
     /** What each record held when last read or written, so an unchanged one is not written again. */
     private val saved = HashMap<String, LongOpenHashSet>()
+
+    /** Records that could not be written, as on a full drive: written again at the next save, changed or not. */
+    private val notWritten: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
         // Before each cave layer had its own, cave gaps went into the dimension's one record, now the
@@ -60,11 +64,11 @@ class XaeroGapStore(private val folder: Path, private val io: Executor) {
     /** Writes every record changed since it was read or last written, off the client thread. */
     fun save() {
         for ((record, gaps) in byRecord) {
-            if (gaps == saved[record]) continue
+            if (gaps == saved[record] && !notWritten.remove(record)) continue
             val copy = LongOpenHashSet(gaps)
             saved[record] = copy
             val path = fileFor(record)
-            io.execute { write(path, copy) }
+            io.execute { if (!write(path, copy)) notWritten.add(record) }
         }
     }
 

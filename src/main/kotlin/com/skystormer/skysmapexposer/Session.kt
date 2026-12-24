@@ -401,6 +401,9 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             if (server != null) current = Session(server, records)
         }
 
+        /** This mod's folder of [server], which has at least one address. Client thread. */
+        fun folderOf(server: Config.Server): Path = checkNotNull(recordsFolder(null, server, ::folderFor))
+
         /**
          * Where what is known of the chunks at [address] is kept, or null for nowhere: in the folder of [server], its
          * settings, once it has a BlueMap set up, and before that in the one those settings would give it. A world on

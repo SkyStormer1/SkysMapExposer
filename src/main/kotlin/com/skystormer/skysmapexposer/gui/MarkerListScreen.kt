@@ -49,6 +49,7 @@ class MarkerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /** The widgets of the list itself, replaced on every change without touching the search box. */
     private val rowWidgets = ArrayList<AbstractWidget>()
+    private val rowTexts = ArrayList<ListRowWidget>()
     private var rowsTop = 0
     private var rows = 0
     private var shown: List<Any?> = emptyList()
@@ -149,8 +150,12 @@ class MarkerListScreen(private val parent: Screen?) : Screen(Component.translata
         val dimensions = dimensions()
         val all = dimensions.flatMap(::rowsOf).sortedWith(sort.order)
         val visible = pages.of(all, rows)
-        val signature = visible.flatMap { listOf(it.item, it.count, it.distance?.toInt()) } + listOf(pages.page, pages.count, all.size, MarkerFilter.rules)
-        if (onlyIfChanged && signature == shown) return
+        val signature = visible.flatMap { listOf(it.item, it.count) } + listOf(pages.page, pages.count, all.size, MarkerFilter.rules)
+        if (onlyIfChanged && signature == shown) {
+            // As you walk only the distances change: written into the rows as they are, or a tooltip would start again and the keyboard's place be lost each second.
+            for ((index, row) in rowTexts.withIndex()) row.cells = cells(visible[index])
+            return
+        }
         shown = signature
 
         heading.message = Component.translatable(
@@ -158,6 +163,7 @@ class MarkerListScreen(private val parent: Screen?) : Screen(Component.translata
         )
         rowWidgets.forEach(::removeWidget)
         rowWidgets.clear()
+        rowTexts.clear()
         pageLabel.message = Component.literal("${pages.page + 1} / ${pages.count}")
         previous.active = pages.hasPrevious
         next.active = pages.hasNext
@@ -183,6 +189,7 @@ class MarkerListScreen(private val parent: Screen?) : Screen(Component.translata
             )
             text.setTooltip(SafeTooltip.of(FindPanel.describe(item)))
             row(text)
+            rowTexts.add(text)
             var x = left + textWidth
             rowButton("skysmapexposer.screen.go", "skysmapexposer.find.go_tip", x, y) { goTo(item) }
             x += BUTTON + GAP

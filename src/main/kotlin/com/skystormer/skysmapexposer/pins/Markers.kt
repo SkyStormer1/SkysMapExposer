@@ -78,6 +78,8 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     private val byMap = ConcurrentHashMap<String, Snapshot>()
     private val askedAt = HashMap<String, Long>()
+    /** Maps whose markers are being read: a slow BlueMap is not asked again meanwhile, which would take all threads. */
+    private val markerRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private class PlayerSnapshot(val players: List<Player>, val readAt: Long = System.nanoTime())
     private val playersByMap = ConcurrentHashMap<String, PlayerSnapshot>()
     private val playersAskedAt = HashMap<String, Long>()
@@ -104,9 +106,15 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     fun of(map: String): Snapshot? {
         val now = System.currentTimeMillis()
         val asked = askedAt[map]
-        if (asked == null || now - asked > Config.markerRefreshSeconds * 1000L) {
+        if ((asked == null || now - asked > Config.markerRefreshSeconds * 1000L) && markerRequests.add(map)) {
             askedAt[map] = now
-            workers.execute { read(map) }
+            workers.execute {
+                try {
+                    read(map)
+                } finally {
+                    markerRequests.remove(map)
+                }
+            }
         }
         return byMap[map]
     }
@@ -285,7 +293,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                 }
             }
             byMap[map] = Snapshot(points, outlines)
-            if (skipped > 0 && warned.add(map)) Log.warn("Left out {} BlueMap marker(s) on {} that could not be read", skipped, map)
+            if (skipped > 0 && warned.add("skipped:$map")) Log.warn("Left out {} BlueMap marker(s) on {} that could not be read", skipped, map)
         } catch (e: Exception) {
             // Said once per map, not on every refresh; the markers already shown stay. Not on leaving.
             if (!closed && warned.add(map)) Log.warn("Could not read BlueMap's markers for {}: {}", map, e.toString())

@@ -220,6 +220,12 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         else -> Ui.text("skysmapexposer.screen.coords")
     }
 
+    override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
+        if (!pages.scroll(scrollY)) return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
+        rebuildWidgets()
+        return true
+    }
+
     override fun onClose() {
         Ui.open(parent)
     }

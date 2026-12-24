@@ -80,7 +80,7 @@ object TerrainFill {
     internal const val DEFAULT_SURFACE_BYTES = 64_000L
     internal const val PIECE_WAIT_MINUTES = 10L
 
-    /** How long a piece with a tile that failed waits before each new try; after the last it is built without the tile. */
+    /** How long a piece with a tile that failed waits before each new try; after the last its ground is left for the next fill. */
     internal val RETRY_WAITS_MS = listOf(30_000L, 60_000L, 120_000L)
 
     @Volatile private var job: FillJob? = null

@@ -86,8 +86,8 @@ class RegionAges(private val io: Executor, private val names: Names = XAERO) {
             Files.newDirectoryStream(folder, names.glob).use { files ->
                 for (file in files) {
                     val coordinates = names.pattern.matchEntire(file.fileName.toString()) ?: continue
-                    val regionX = coordinates.groupValues[1].toInt()
-                    val regionZ = coordinates.groupValues[2].toInt()
+                    val regionX = coordinates.groupValues[1].toIntOrNull() ?: continue
+                    val regionZ = coordinates.groupValues[2].toIntOrNull() ?: continue
                     minutes.put(key(regionX, regionZ), Clock.minutesOf(Files.getLastModifiedTime(file).toMillis()))
                 }
             }

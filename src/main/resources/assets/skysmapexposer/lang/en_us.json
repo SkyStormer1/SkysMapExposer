@@ -485,6 +485,7 @@
   "skysmapexposer.chat.setup_expired": "This BlueMap setup offer has expired",
   "skysmapexposer.chat.setup_save_failed": "Could not save your BlueMap setup choice",
   "skysmapexposer.chat.settings_save_failed": "Could not save the settings file: your changes work until the game is closed. The log says why.",
+  "skysmapexposer.chat.menu_save_failed": "Your right-click menu layout could not be saved, so it will be gone the next time you start the game. The log says why.",
   "skysmapexposer.chat.set_up": "[Set up]",
   "skysmapexposer.chat.opens_settings_on_new": "Opens the settings on a new entry for %s: type its BlueMap address and the maps are found.",
   "skysmapexposer.chat.not_this_server": "[Not this server]",

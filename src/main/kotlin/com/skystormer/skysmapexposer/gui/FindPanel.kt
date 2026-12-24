@@ -66,7 +66,7 @@ class FindPanel(screen: Screen) : SearchPanel(
         Chip(kind.label, kind.tip, kind in rules.kinds) { change(rules.copy(kinds = MarkerFilter.toggled(rules.kinds, kind))) }
     }
 
-    private fun more(): List<Chip> = listOf(
+    private fun more(): List<Chip> = listOfNotNull(
         Chip(distanceLabel(), Ui.text("skysmapexposer.find.distance_tip"), rules.within > 0) {
             val distances = MarkerFilter.DISTANCES
             change(rules.copy(within = distances[(distances.indexOf(rules.within) + 1) % distances.size]))
@@ -79,7 +79,9 @@ class FindPanel(screen: Screen) : SearchPanel(
             showSets = !showSets
             scrollOffset = 0
         },
-        Chip(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.find.minimap_tip"), Config.filterMinimap) {
+        // Only with a minimap to leave them off, as in the bar.
+        if (MapMods.adapter?.tintsMinimap != true) null
+        else Chip(Ui.text("skysmapexposer.bar.minimap"), Ui.text("skysmapexposer.find.minimap_tip"), Config.filterMinimap) {
             Config.filterMinimap = !Config.filterMinimap
             Config.save()
         },
