@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.BobbyCopies
 import com.skystormer.skysmapexposer.backups.LiveCopies
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.NotCopied
 import com.skystormer.skysmapexposer.backups.RecordsThen
 import com.skystormer.skysmapexposer.backups.UndoHistory
@@ -270,7 +271,7 @@ class BackupRulesTest {
 
     // --- Undo without a copy ---
 
-    private fun preview(batch: Path) = Backups.preview(root, batch.fileName.toString(), false, "here", null).first!!
+    private fun preview(batch: Path) = Backups.preview(root, batch.fileName.toString(), false, "here", null, MapHome(map.parent, "xaero/world-map") { null }).first!!
 
     private fun undoBatch(created: Long): Path {
         val batch = Files.createDirectories(root.resolve("2026-01-05_10-00-00-Overworld"))
@@ -646,6 +647,10 @@ class BackupRulesTest {
         assertEquals(true, BobbyCopies.isOfWorld(origin, batch, store))
         assertEquals(false, BobbyCopies.isOfWorld(origin, batch, folder.resolve("bobby/999/overworld")))
         assertNull(BobbyCopies.isOfWorld(origin, batch, null))
+        val old = Backups.Origin(world, SURFACE, folder.resolve("first/.bobby/here/12345/overworld"), "here")
+        assertEquals(true, BobbyCopies.isOfWorld(old, batch, folder.resolve("copied/.bobby/here/12345/overworld")), "the game folder was copied")
+        assertEquals(false, BobbyCopies.isOfWorld(old, batch, folder.resolve("copied/.bobby/here/999/overworld")))
+        assertNull(BobbyCopies.isOfWorld(Backups.Origin(world, SURFACE, folder.resolve("first").resolve(batch.fileName), "here"), batch, store))
         assertNotEquals(batch, live.batchForBobby(world, folder.resolve("bobby/999/overworld")), "another world has a batch of its own")
         assertEquals(1, BackupLimit.batches(root).count { !it.old }, "counted in the limit")
         Files.write(batch.resolve(BobbyCopies.FILE), byteArrayOf(0, 0, 0, 7, 0, 0, 0, 7, 0, 0), StandardOpenOption.APPEND)

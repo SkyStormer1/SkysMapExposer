@@ -123,11 +123,11 @@ internal class PutBackWatch(
     }
 
     /** Notes it in [root], for the next time you join. */
-    fun write() {
+    fun write(game: Path? = NotedFolder.game()) {
         val json = JsonObject()
         json.addProperty("dimension", target.dimensionId)
         json.addProperty("layer", target.layer)
-        json.addProperty("folder", target.folder.toAbsolutePath().toString())
+        NotedFolder.write(json, target.folder, game)
         json.addProperty("batch", batch.fileName.toString())
         before?.let { json.addProperty("before", it.fileName.toString()) }
         json.addProperty("since", since)
@@ -156,20 +156,25 @@ internal class PutBackWatch(
             emptyList()
         }
 
-        /** The one the game closed on, in [root], of the map with region files ending [extension]; null if there is none, or its note can't be read. */
-        fun read(root: Path, extension: String): PutBackWatch? = try {
+        /**
+         * The one the game closed on, in [root], of the map with region files ending [extension]; null if there is none, its note can't be
+         * read, or its map is not in [home], the map you are playing with: then it is another game folder's to finish.
+         */
+        fun read(root: Path, extension: String, home: MapHome?, game: Path? = NotedFolder.game()): PutBackWatch? = try {
             val file = root.resolve(NOTE)
             if (Files.notExists(file)) null
             else {
                 val json = JsonParser.parseString(Files.readString(file)).asJsonObject
-                val target = Backups.Target(json.get("dimension").asString, json.get("layer").asInt, Path.of(json.get("folder").asString))
+                val dimension = json.get("dimension").asString
+                val folder = home?.find(dimension, NotedFolder.read(json, game), NotedFolder.written(json))?.folder
                 val regions = json.getAsJsonArray("regions").map { it.asString }.filter { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) != null }
                 val batch = root.resolve(json.get("batch").asString)
                 val before = json.get("before")?.asString?.let(root::resolve)
                 // A name is one of ours or it is nothing, as for a copy asked for by name.
                 if (listOfNotNull(batch, before).any { it.normalize().parent != root.normalize() }) null
                 else if (regions.any { !it.removeSuffix(Backups.ABSENT).endsWith(extension) }) null
-                else PutBackWatch(root, target, batch, regions, json.get("since").asLong, json.get("until").asLong, before)
+                else if (folder == null) null.also { Log.warn("The undo that was not finished is of {}, which is not the map you are playing with, so it is left alone", NotedFolder.written(json)) }
+                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before)
             }
         } catch (e: Exception) {
             Log.warn("Could not read the note of an undo that was not finished: {}", e.toString())

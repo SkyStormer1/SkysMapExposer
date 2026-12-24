@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.MapHome
+import com.skystormer.skysmapexposer.backups.NotedFolder
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FarWorlds
@@ -94,7 +96,14 @@ class ServerRecords(val folder: Path) {
     private val written = ConcurrentHashMap<String, VisitLog>()
 
     /** The one of [written] for the map whose region files are in [map]. */
-    fun writtenIn(map: Path): VisitLog = mapKey(map).let { key -> written.computeIfAbsent(key) { VisitLog(folder, io, "land-in-$it") } }
+    fun writtenIn(map: Path): VisitLog = writtenIn(map, mapKey(map))
+
+    internal fun writtenIn(map: Path, key: String): VisitLog = written.computeIfAbsent(key) {
+        // It was named by the full path at first.
+        val before = fullKey(map).takeIf { it != key }?.let { VisitLog(folder, io, "land-in-$it") }
+        VisitLog(folder, io, "land-in-$key", startFrom = before)
+    }
+
     val flatRecord = FlatRecord(folder, io)
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
     val dhFlat = FlatRecord(folder, io, "dh-flat")
@@ -285,9 +294,19 @@ class ServerRecords(val folder: Path) {
         /** Whether a value of [givenLand] says the land is a friend's. */
         fun isFriends(given: Int): Boolean = given != 0 && given != LAND_BEFORE && given != LAND_SHOWN
 
-        /** A short name for the map with its region files in [map]. */
-        internal fun mapKey(map: Path): String =
-            MessageDigest.getInstance("SHA-256").digest(map.toAbsolutePath().normalize().toString().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+        /** Asked for every chunk that is written. */
+        private val keys = ConcurrentHashMap<Path, String>()
+
+        /** A short name for the map with its region files in [map]. The same in a copy of the game folder, whose records are copied too. */
+        internal fun mapKey(map: Path): String = keys[map] ?: NotedFolder.game().let { game -> mapKey(map, game).also { if (game != null) keys[map] = it } }
+
+        internal fun mapKey(map: Path, game: Path?): String =
+            game?.let { MapHome.below(map, it) }?.let { shortName("in the game folder: " + it.joinToString("/")) } ?: fullKey(map)
+
+        private fun fullKey(map: Path): String = shortName(map.toAbsolutePath().normalize().toString())
+
+        private fun shortName(text: String): String =
+            MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
         /** How long leaving or starting again waits for the last saves. */
         private const val SAVE_WAIT_S = 2L

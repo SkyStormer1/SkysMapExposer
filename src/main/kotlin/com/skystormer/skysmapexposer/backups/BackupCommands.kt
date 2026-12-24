@@ -148,7 +148,7 @@ object BackupCommands {
             return 1
         }
         adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
-        val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
+        val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget(), adapter.home()) { Ui.dimensionName(it) ?: it }
         if (preview == null) {
             context.source.sendError(Component.literal(why!!))
             return 0
@@ -379,7 +379,7 @@ object BackupCommands {
         val step = if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension)
         val name = if (redo) step?.redo else step?.batch
         if (step == null || name == null) return cannot(Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups"), error = false)
-        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget()) { Ui.dimensionName(it) ?: it }
+        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.dimensionName(it) ?: it }
         if (preview == null) return cannot(why!!)
         // Every copy in the history says which map it is of; one that no longer does is damaged, and
         // never goes into whatever map is on screen. `restore` by name can still, with its warning.

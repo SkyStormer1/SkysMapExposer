@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.LandPatch
@@ -201,6 +202,9 @@ interface MapAdapter {
 
     /** The map on screen, where a copy that does not say where it came from goes ([Backups]); null if none. */
     fun backupTarget(): Backups.Target? = null
+
+    /** Where this map keeps the map you are playing with, the only place a copy goes back to; null if that can't be told. Client thread. */
+    fun home(): MapHome? = null
 
     /**
      * The folder of your map's region files for the surface of [dimensionId], one file per region

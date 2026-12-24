@@ -9,6 +9,8 @@ import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.MapHome
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -32,6 +34,14 @@ object JourneyMapBackups {
     fun backupTarget(): Backups.Target? {
         val dimension = JourneyMapAdapter.shownDimension() ?: return null
         return Backups.Target(dimension, MapLayers.SURFACE, JourneyMapFiles.dayFolder(dimension) ?: return null)
+    }
+
+    /** Where JourneyMap keeps the map you are playing with ([MapHome]); null before it has a folder for it. */
+    fun home(): MapHome? {
+        // `journeymap/data/mp/<server>`, or `sp/<world>` in single player.
+        val data = JourneyMapFiles.worldFolder()?.parent?.parent ?: return null
+        val single = MapExposerClient.addressOf(Minecraft.getInstance()) == MapExposerClient.SINGLE_PLAYER
+        return MapHome(data, "journeymap/data", otherWorlds = !single, JourneyMapFiles::dimensionFolder)
     }
 
     /**
@@ -131,7 +141,7 @@ object JourneyMapBackups {
         // Still going back, or being seen to: that goes on.
         if (settling != null || Backups.restoring) return
         val going = watch?.takeIf { it.root == root && !it.over }
-        val watch = going ?: PutBackWatch.read(root, ".png")?.takeIf { it.before != null } ?: return
+        val watch = going ?: PutBackWatch.read(root, ".png", home())?.takeIf { it.before != null } ?: return
         this.watch = watch
         watch.cameBack()
         if (going == null) start(watch)

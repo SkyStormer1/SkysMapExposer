@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.overlay.ClearRules
@@ -29,6 +30,7 @@ class RestoreTest {
         val backups: Path = Files.createDirectories(root.resolve("backups"))
         val overworld: Path = Files.createDirectories(root.resolve("map/overworld"))
         val nether: Path = Files.createDirectories(root.resolve("map/nether/caves/80"))
+        val home = MapHome(root.resolve("map"), "xaero/world-map") { null }
     }
 
     private fun file(folder: Path, name: String, text: String, date: Long? = null): Path =
@@ -79,7 +81,7 @@ class RestoreTest {
         batch(world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "explored")
         val shown = Backups.Target(nether, 80, world.nether)
 
-        val (preview, why) = Backups.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, shown)
+        val (preview, why) = Backups.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, shown, world.home)
         assertNull(why)
         assertEquals(overworld, preview!!.target.dimensionId)
         Backups.putBack(world.backups, preview, server)
@@ -99,13 +101,13 @@ class RestoreTest {
         )
         val before = contents(world.overworld)
 
-        val preview = Backups.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, null).first!!
+        val preview = Backups.preview(world.backups, "2026-10-20_14-03-11-Overworld", false, server, null, world.home).first!!
         val restored = Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 10, 20, 15, 0, 0))
         assertEquals("2026-10-20_15-00-00-before-restore-Overworld", restored.before)
         assertEquals(mapOf("0_0.zip" to "explored"), contents(world.overworld))
         assertNotNull(Backups.Origin.read(world.backups.resolve(restored.before)))
 
-        val undo = Backups.preview(world.backups, restored.before, false, server, null).first!!
+        val undo = Backups.preview(world.backups, restored.before, false, server, null, world.home).first!!
         val again = Backups.putBack(world.backups, undo, server, LocalDateTime.of(2026, 10, 20, 15, 1, 0))
         assertEquals(before, contents(world.overworld))
         assertEquals("2026-10-20_15-01-00-before-restore-Overworld", again.before) // not before-restore twice
@@ -134,7 +136,7 @@ class RestoreTest {
         val world = World(root)
         file(world.overworld, "0_0.zip", "downloaded")
         batch(world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "explored")
-        val (preview, _) = Backups.preview(world.backups, Backups.names(world.backups).first(), true, server, null)
+        val (preview, _) = Backups.preview(world.backups, Backups.names(world.backups).first(), true, server, null, world.home)
         assertNotNull(preview)
         assertEquals(mapOf("0_0.zip" to "downloaded"), contents(world.overworld))
         assertEquals(listOf("2026-10-20_14-03-11-Overworld"), Backups.names(world.backups))
@@ -147,11 +149,11 @@ class RestoreTest {
         batch(world, "2026-10-01_10-00-00-Nether", null, "0_0.zip" to "old nether")
         val shown = Backups.Target(nether, 80, world.nether)
 
-        val (plain, why) = Backups.preview(world.backups, "2026-10-01_10-00-00-Nether", true, server, shown)
+        val (plain, why) = Backups.preview(world.backups, "2026-10-01_10-00-00-Nether", true, server, shown, world.home)
         assertNull(plain)
         assertTrue("before Sky's Map Exposer 1.9.2" in why!!, why)
 
-        val named = Backups.preview(world.backups, "2026-10-01_10-00-00-Nether", false, server, shown).first!!
+        val named = Backups.preview(world.backups, "2026-10-01_10-00-00-Nether", false, server, shown, world.home).first!!
         assertNull(named.origin)
         assertEquals(world.nether, named.target.folder)
         assertEquals("2026-10-01 10:00", named.created)
@@ -161,10 +163,10 @@ class RestoreTest {
     fun `a copy of another server, or of a folder that is gone, is refused`(@TempDir root: Path) {
         val world = World(root)
         batch(world, "a", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, "other.server"), "0_0.zip" to "x")
-        batch(world, "b", Backups.Origin(overworld, XaeroWriter.SURFACE, root.resolve("gone"), server), "0_0.zip" to "x")
-        assertTrue("another server" in Backups.preview(world.backups, "a", false, server, null).second!!)
-        assertTrue("is gone" in Backups.preview(world.backups, "b", false, server, null).second!!)
-        assertNull(Backups.preview(world.backups, "../map", false, server, null).first)
+        batch(world, "b", Backups.Origin(overworld, XaeroWriter.SURFACE, root.resolve("map/gone"), server), "0_0.zip" to "x")
+        assertTrue("another server" in Backups.preview(world.backups, "a", false, server, null, world.home).second!!)
+        assertTrue("is gone" in Backups.preview(world.backups, "b", false, server, null, world.home).second!!)
+        assertNull(Backups.preview(world.backups, "../map", false, server, null, world.home).first)
     }
 
     @Test
@@ -174,7 +176,7 @@ class RestoreTest {
         file(world.overworld, "0_0.zip", "downloaded")
         val batch = batch(world, "2026-10-20_14-03-11-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server))
         file(batch, "0_0.zip", "explored", date)
-        Backups.putBack(world.backups, Backups.preview(world.backups, batch.fileName.toString(), false, server, null).first!!, server)
+        Backups.putBack(world.backups, Backups.preview(world.backups, batch.fileName.toString(), false, server, null, world.home).first!!, server)
         assertEquals(date, Files.getLastModifiedTime(world.overworld.resolve("0_0.zip")).toMillis())
     }
 
@@ -278,7 +280,7 @@ class RestoreTest {
     fun `a restore is noted for undo from its first region on, not only at its end`(@TempDir root: Path) {
         val world = World(root)
         batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, Int.MAX_VALUE, world.overworld, server), "0_0.zip" to "old", "1_0.zip" to "old")
-        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null, world.home).first!!
         val noted = ArrayList<String>()
         preview.started = { noted += it }
         var put = 0
@@ -304,7 +306,7 @@ class RestoreTest {
             "0_0.zip" to "a then", "1_0.zip" to "b then", "2_0.zip" to "c then",
         )
         val before = contents(world.overworld)
-        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null, world.home).first!!
         val restored = Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 12, 18, 11, 0, 0)) { batch, target, entry ->
             if (entry == "1_0.zip") throw java.io.IOException("in use")
             Backups.putBackFile(batch, target, entry)
@@ -315,7 +317,7 @@ class RestoreTest {
         assertEquals("a then", Files.readString(world.overworld.resolve("0_0.zip")))
         assertEquals("b now", Files.readString(world.overworld.resolve("1_0.zip")))
 
-        val undo = Backups.preview(world.backups, restored.before, false, server, null).first!!
+        val undo = Backups.preview(world.backups, restored.before, false, server, null, world.home).first!!
         Backups.putBack(world.backups, undo, server, LocalDateTime.of(2026, 12, 18, 11, 1, 0))
         assertEquals(before, contents(world.overworld))
     }
@@ -325,7 +327,7 @@ class RestoreTest {
         val world = World(root)
         file(world.overworld, "0_0.zip", "now")
         batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "then")
-        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null, world.home).first!!
         assertThrows(java.io.IOException::class.java) {
             Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 12, 18, 11, 0, 0)) { _, _, _ -> throw java.io.IOException("in use") }
         }
@@ -338,7 +340,7 @@ class RestoreTest {
         val world = World(root)
         file(world.overworld, "0_0.zip", "now")
         batch(world, "2026-12-18_10-00-00-Overworld", Backups.Origin(overworld, XaeroWriter.SURFACE, world.overworld, server), "0_0.zip" to "then")
-        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null).first!!
+        val preview = Backups.preview(world.backups, "2026-12-18_10-00-00-Overworld", false, server, null, world.home).first!!
         com.skystormer.skysmapexposer.download.DownloadCheck.pretendFree = 0L
         try {
             assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server, LocalDateTime.of(2026, 12, 18, 11, 0, 0)) }
