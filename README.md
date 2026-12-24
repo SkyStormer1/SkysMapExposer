@@ -76,7 +76,8 @@ A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server'
   with an **[Undo]** button in chat, and `/mapexposer undo` and `/mapexposer redo` step back and
   forward through them one at a time, as in any editor. See [Backups](#downloading-into-your-own-map).
 
-Until you download, your own map is never changed. Remove the mod and Xaero's map is exactly as it
+Your own map is only changed when you download into it, turn on **Worldmap live sync**, or play on a server that
+sends its own land (**Land from the server**, on by default). If none of that happened, remove the mod and Xaero's map is exactly as it
 was, and wherever you go, Xaero maps the area again and your own map takes over from BlueMap.
 
 <p align="center"><img src="docs/backfill.png" width="560" alt="One island on Xaero's World Map, labelled: the top part, where Xaero's map is blank or old, is BlueMap's backfill, and the bottom part, inside a red line, is Xaero's own render"></p>
@@ -625,7 +626,9 @@ can be switched between dimensions.
 ## Privacy
 
 Everything stays on your computer. The mod only downloads from the BlueMap address you enter, and
-sends nothing to the Minecraft server or anywhere else. The one exception is sharing: when you
+sends nothing to the Minecraft server or anywhere else, with two exceptions. On a server that runs
+Voxy Server Side (LOD Server Support), the mod greets the server, also with **Land from the server**
+off, and with it on it asks for the land you do not have yet. The other is sharing: when you
 share waypoints with a player or ping a spot, it goes to that player as private messages through
 the server. Waypoints shared with you are only taken from a private message sent by the player they
 name; on servers whose chat plugin delivers `/msg` as a server message, the game cannot check who
