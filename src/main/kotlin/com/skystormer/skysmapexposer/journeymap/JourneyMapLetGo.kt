@@ -4,7 +4,7 @@ package com.skystormer.skysmapexposer.journeymap
  * Which regions JourneyMap let go of and may not have saved yet, by any key. It saves one some time after, on whatever
  * thread next tidies its cache. Until that is over the file is old, or not there yet. Client thread.
  */
-internal class LetGo<K> {
+internal class JourneyMapLetGo<K> {
     private var held: Set<K> = emptySet()
 
     /** Those it no longer holds, with when its cache was first tidied after that; 0 if it was not yet. */

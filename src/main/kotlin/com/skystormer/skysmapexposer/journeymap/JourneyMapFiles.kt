@@ -101,7 +101,7 @@ internal object JourneyMapFiles {
     /** Whether JourneyMap holds region ([regionX], [regionZ]) of the dimension folder [dimensionFolder] in memory. Client thread. */
     fun held(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean = heldSet(dimensionFolder, regionX, regionZ) != null
 
-    private val letGo = LetGo<Pair<Path, Long>>()
+    private val letGo = JourneyMapLetGo<Pair<Path, Long>>()
     private var lookedAt = 0L
 
     /** Every tick, so [isInFile] knows which regions JourneyMap let go of. Client thread. */
