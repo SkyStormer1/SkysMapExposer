@@ -31,17 +31,14 @@ internal object FillDelivery {
             val targets = plan.wanted[chunk.pos] ?: continue
             // Re-check live dimension, loaded state, visit grace, and index right before delivery.
             if (loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
-            val plannedSeenMs = plan.voxySeenMs[chunk.pos] ?: 0L
             val made = prepared?.get(chunk.pos) ?: prepare(chunk, targets.filter { it !is VoxyTarget })
             for (target in targets) {
                 if (target !in progress.active || serverSends(job, target, chunk.pos.x(), chunk.pos.z())) continue
                 if (target is VoxyTarget) {
-                    val action = plan.voxyActions[chunk.pos] ?: continue
-                    val plannedPacked = plan.voxySynced[chunk.pos] ?: 0
+                    val planned = plan.voxy[chunk.pos] ?: continue
                     // Record index ownership only when Voxy accepted every section.
                     val accepted = progress.use(target, nowIn()) {
-                        target.deliver(job.session, job.dimension, chunk, action, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
-                            plan.oldMax[chunk.pos], emptySection,
+                        target.deliver(job.session, job.dimension, chunk, planned, hashFor(chunk.pos), is3d, emptySection,
                             canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
                     } == true
@@ -76,7 +73,6 @@ internal object FillDelivery {
         val plan = PiecePlan()
         val r = job.radiusChunks
         val c = job.centre
-        val minSectionY = Math.floorDiv(job.minY, 16)
         val progress = job.progress
         val index = job.session.voxySyncIndex
         val visits = job.session.visits
@@ -111,10 +107,7 @@ internal object FillDelivery {
                         if (action != VoxySyncPolicy.ChunkAction.SKIP) {
                             plan.chunks += pos
                             plan.wanted[pos] = mutableListOf(voxyOnly)
-                            plan.voxyActions[pos] = action
-                            plan.voxySeenMs[pos] = seenMs
-                            plan.voxySynced[pos] = synced
-                            if (synced > 0) plan.oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
+                            plan.voxy[pos] = VoxyChunk(pos, action, synced, seenMs)
                         }
                     }
                 }
@@ -158,10 +151,7 @@ internal object FillDelivery {
                     )
                     if (action != VoxySyncPolicy.ChunkAction.SKIP) {
                         wanting += target
-                        plan.voxyActions[pos] = action
-                        plan.voxySeenMs[pos] = seenMs
-                        plan.voxySynced[pos] = synced
-                        if (synced > 0) plan.oldMax[pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(synced)
+                        plan.voxy[pos] = VoxyChunk(pos, action, synced, seenMs)
                     }
                 } else {
                     if (pos !in others[target].orEmpty()) continue
@@ -185,8 +175,8 @@ internal object FillDelivery {
 
     internal fun ifModifiedSinceForTile(overlapping: List<ChunkPos>, plan: PiecePlan, clockOffsetMs: Long?): String? {
         if (overlapping.isEmpty()) return null
-        if (overlapping.any { plan.voxyActions[it] != VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }) return null
-        val minSeen = overlapping.minOf { plan.voxySeenMs[it] ?: 0L }
+        if (overlapping.any { plan.voxy[it]?.action != VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }) return null
+        val minSeen = overlapping.minOf { plan.voxy[it]?.seenMs ?: 0L }
         return VoxySyncPolicy.ifModifiedSinceHeader(minSeen, clockOffsetMs)
     }
 
@@ -195,9 +185,7 @@ internal object FillDelivery {
         val at: Long = System.currentTimeMillis(),
         val chunks: ArrayList<ChunkPos> = ArrayList(BATCH * BATCH),
         val wanted: HashMap<ChunkPos, MutableList<FillTarget>> = HashMap(),
-        val voxyActions: HashMap<ChunkPos, VoxySyncPolicy.ChunkAction> = HashMap(),
-        val voxySeenMs: HashMap<ChunkPos, Long> = HashMap(),
-        val voxySynced: HashMap<ChunkPos, Int> = HashMap(),
-        val oldMax: HashMap<ChunkPos, Int> = HashMap(),
+        /** Those of [chunks] that are for Voxy, and what may be done there. */
+        val voxy: HashMap<ChunkPos, VoxyChunk> = HashMap(),
     )
 }

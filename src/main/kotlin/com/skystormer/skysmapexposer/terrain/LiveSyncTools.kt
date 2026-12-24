@@ -36,5 +36,4 @@ internal class LiveSyncTools(job: LiveSyncJob) {
     val emptySection = if (job.voxyEnabled && job.factory != null) {
         LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
     } else null
-    val minSectionY = Math.floorDiv(job.minY, 16)
 }

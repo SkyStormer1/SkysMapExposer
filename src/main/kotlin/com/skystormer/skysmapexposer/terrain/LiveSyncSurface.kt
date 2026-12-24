@@ -22,7 +22,6 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.Looked
 import com.skystormer.skysmapexposer.terrain.LiveSync.MAX_INGEST_QUEUE
-import com.skystormer.skysmapexposer.terrain.LiveSyncHires.PlannedChunk
 import com.skystormer.skysmapexposer.terrain.LiveSync.RECHECK_VISITED_MS
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.changedAfterOver
 import com.skystormer.skysmapexposer.terrain.LiveSync.gameBusy
@@ -45,7 +44,6 @@ internal object LiveSyncSurface {
         tileSize: Int,
         forceNetwork: Boolean,
         checkContentHash: Boolean,
-        minSectionY: Int,
         builder: SurfaceChunkBuilder?,
         source: LowresSource,
         emptySection: LevelChunkSection?,
@@ -101,7 +99,7 @@ internal object LiveSyncSurface {
                         abs(originZ + tileSize / 2 - centreBz) > TerrainFill.HYBRID_3D_RADIUS))
             )
         var againAt = 0L
-        val planned = ArrayList<PlannedChunk>(if (voxyWantsTile) candidates.size else 0)
+        val planned = ArrayList<VoxyChunk>(if (voxyWantsTile) candidates.size else 0)
         if (voxyWantsTile) {
             for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
                 var mask = -1
@@ -148,7 +146,7 @@ internal object LiveSyncSurface {
                         nowMs = nowMs,
                     )
                     if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(seenMs, changedAfter(pos), nowMs))
-                    if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += PlannedChunk(pos, action, synced, seenMs)
+                    if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += VoxyChunk(pos, action, synced, seenMs)
                 }
             }
         }
@@ -243,64 +241,27 @@ internal object LiveSyncSurface {
             }
 
         if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
-            for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
-                if (job.stopped) return Looked(false)
-                while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
-                if (job.stopped) return Looked(false)
-
-                val hashes = HashMap<ChunkPos, Int>(group.size)
-                val oldMax = HashMap<ChunkPos, Int>(group.size)
-                val actions = HashMap<ChunkPos, VoxySyncPolicy.ChunkAction>(group.size)
-                val seenMap = HashMap<ChunkPos, Long>(group.size)
-                val packedMap = HashMap<ChunkPos, Int>(group.size)
-                val toBuild = ArrayList<ChunkPos>(group.size)
-                for (item in group) {
-                    val decoded = surfaceTiles(item.pos)
-                    val tiles = decoded.map { it.tile }
-                    if (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY &&
-                        !VoxySyncIndex.hasCompleteSurface(tiles, item.pos.x(), item.pos.z())) continue
-                    val hash24 = VoxySyncIndex.chunkHash24(tiles, item.pos.x(), item.pos.z())
-                    if (VoxySyncPolicy.shouldApplyTile(
-                            action = item.action,
-                            syncedPacked = item.syncedPacked,
-                            targetHires3d = false,
-                            visitSeenMs = item.seenMs,
-                            tileModifiedMs = decoded.minOfOrNull { it.modifiedAtMs } ?: 0L,
-                            tileHash24 = hash24,
-                            isLiveSse = forceNetwork,
-                            changedAfterMs = if (decoded.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L,
-                            nowMs = stage2Now,
-                        )
-                    ) {
-                        hashes[item.pos] = hash24
-                        if (item.syncedPacked > 0) oldMax[item.pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(item.syncedPacked)
-                        actions[item.pos] = item.action
-                        seenMap[item.pos] = item.seenMs
-                        packedMap[item.pos] = item.syncedPacked
-                        toBuild += item.pos
-                    }
+            val written = LiveSyncVoxy.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
+                val decoded = surfaceTiles(item.pos)
+                val tiles = decoded.map { it.tile }
+                if (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && !VoxySyncIndex.hasCompleteSurface(tiles, item.pos.x(), item.pos.z())) return@write null
+                val hash24 = VoxySyncIndex.chunkHash24(tiles, item.pos.x(), item.pos.z())
+                hash24.takeIf {
+                    VoxySyncPolicy.shouldApplyTile(
+                        action = item.action,
+                        syncedPacked = item.synced,
+                        targetHires3d = false,
+                        visitSeenMs = item.seenMs,
+                        tileModifiedMs = decoded.minOfOrNull { it.modifiedAtMs } ?: 0L,
+                        tileHash24 = hash24,
+                        isLiveSse = forceNetwork,
+                        changedAfterMs = if (decoded.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L,
+                        nowMs = stage2Now,
+                    )
                 }
-                if (toBuild.isEmpty()) continue
-                anyApplied = true
-                val built = builder.build(toBuild, source)
-                for (chunk in built) {
-                    if (job.stopped) return Looked(false)
-                    // You may have come there since this was planned, so it is looked at once more right before writing.
-                    if (loadedForSync(job.dimension, chunk.pos.x(), chunk.pos.z())) {
-                        if (!isInDimension(job.dimension)) settled = false
-                        continue
-                    }
-                    val plannedSeen = seenMap[chunk.pos] ?: 0L
-                    val action = actions[chunk.pos] ?: continue
-                    // Noted only once Voxy took every section, or a chunk it refused would never be tried again.
-                    if (voxyTarget.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
-                            hashes.getValue(chunk.pos), false, oldMax[chunk.pos], emptySection,
-                            canStillIngest = { !job.stopped && !loadedForSync(job.dimension, chunk.pos.x(), chunk.pos.z()) && !ServerData.covers("Voxy", job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                        )) {
-                        job.syncedNow.incrementAndGet()
-                    } else settled = false
-                }
-            }
+            }) { builder.build(it, source) } ?: return Looked(false)
+            if (written.any) anyApplied = true
+            if (!written.settled) settled = false
         }
 
         if (wmPlanned.isNotEmpty()) {

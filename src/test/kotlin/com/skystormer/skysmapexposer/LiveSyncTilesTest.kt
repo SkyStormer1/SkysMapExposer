@@ -76,7 +76,7 @@ class LiveSyncTilesTest {
 
         fun sync(x: Int = 0, z: Int = 0, live: Boolean = false, check: Boolean = false, changedAfter: (ChunkPos) -> Long = { 0L }): Looked {
             val rebuilder = ChunkRebuilder(TestGround.blocks, BiomePicker.build(TestGround.registries, OVERWORLD), factory, MIN_Y, HEIGHT)
-            return syncHiresTile(job, BlueMap.HiresLayout(32, offset, offset), ChunkRebuilder.Textures(TestGround.NAMES), x, z, live, check, Math.floorDiv(MIN_Y, 16), rebuilder, air,
+            return syncHiresTile(job, BlueMap.HiresLayout(32, offset, offset), ChunkRebuilder.Textures(TestGround.NAMES), x, z, live, check, rebuilder, air,
                 { tx, tz, _, _ -> asked += tx to tz; tiles[tx to tz] ?: FetchResult.Empty }, {}, changedAfter).also { game.settle() }
         }
     }
@@ -225,7 +225,7 @@ class LiveSyncTilesTest {
         fun sync(x: Int = 0, z: Int = 0, live: Boolean = false, check: Boolean = false): Looked {
             val source = LowresSource(40, hasSea = true) { tx, tz -> (tiles[tx to tz] as? FetchResult.Hit)?.value?.tile }
             val builder = SurfaceChunkBuilder(BlockGuesser(TestGround.registries, OVERWORLD) { 0x7F7F7F }, null, factory, TestGround.registries, 40, MIN_Y, HEIGHT, plains)
-            return syncSurfaceTile(job, x, z, 40, live, check, Math.floorDiv(MIN_Y, 16), builder.takeIf { job.voxyEnabled }, source, air, null, HashMap(),
+            return syncSurfaceTile(job, x, z, 40, live, check, builder.takeIf { job.voxyEnabled }, source, air, null, HashMap(),
                 { tx, tz, _, _ -> asked += tx to tz; tiles[tx to tz] ?: FetchResult.Empty }).also { game.settle() }
         }
     }

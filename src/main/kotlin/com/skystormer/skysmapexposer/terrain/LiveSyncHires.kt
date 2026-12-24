@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.terrain.FillPieces.tilesUnder
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.serverdata.ServerData
@@ -22,8 +23,6 @@ import com.skystormer.skysmapexposer.terrain.LiveSync.syncRadius
 /** Writing one of BlueMap's 3D tiles into Voxy ([syncHiresTile]). */
 internal object LiveSyncHires {
 
-    internal class PlannedChunk(val pos: ChunkPos, val action: VoxySyncPolicy.ChunkAction, val syncedPacked: Int, val seenMs: Long)
-
     /** [changedAfter] says for a chunk when the tile is known to have changed after, or 0 ([VoxySyncPolicy.isNewer]). */
     internal fun syncHiresTile(
         job: LiveSyncJob,
@@ -33,7 +32,6 @@ internal object LiveSyncHires {
         hz: Int,
         forceNetwork: Boolean,
         checkContentHash: Boolean,
-        minSectionY: Int,
         rebuilder: ChunkRebuilder,
         emptySection: LevelChunkSection,
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires>,
@@ -79,7 +77,7 @@ internal object LiveSyncHires {
 
         val target = job.target ?: return Looked(false)
         var againAt = 0L
-        val planned = ArrayList<PlannedChunk>(candidates.size)
+        val planned = ArrayList<VoxyChunk>(candidates.size)
         for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
             var mask = -1
             for (pos in group) {
@@ -113,7 +111,7 @@ internal object LiveSyncHires {
                     nowMs = nowMs,
                 )
                 if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(seenMs, changedAfter(pos), nowMs))
-                if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += PlannedChunk(pos, action, synced, seenMs)
+                if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += VoxyChunk(pos, action, synced, seenMs)
             }
         }
         fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else againAt)
@@ -174,72 +172,28 @@ internal object LiveSyncHires {
         val allTiles = loaded.values.map { it.tile }
 
         val stage2Now = System.currentTimeMillis()
-        var anyApplied = false
-        for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
-            if (job.stopped) return looked(false)
-            while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
-            if (job.stopped) return looked(false)
-
-            val hashes = HashMap<ChunkPos, Int>(group.size)
-            val oldMax = HashMap<ChunkPos, Int>(group.size)
-            val actions = HashMap<ChunkPos, VoxySyncPolicy.ChunkAction>(group.size)
-            val seenMap = HashMap<ChunkPos, Long>(group.size)
-            val packedMap = HashMap<ChunkPos, Int>(group.size)
-            val toBuild = ArrayList<ChunkPos>(group.size)
-            for (item in group) {
-                val overlapping = ArrayList<Pair<Int, Int>>(4)
-                for (tx in layout.tileX(item.pos.minBlockX)..layout.tileX(item.pos.maxBlockX)) {
-                    for (tz in layout.tileZ(item.pos.minBlockZ)..layout.tileZ(item.pos.maxBlockZ)) overlapping += tx to tz
-                }
-                // With one of its 3D tiles missing, a chunk that is there would get a hole.
-                val present = overlapping.mapNotNull { loaded[it] }
-                if (present.isEmpty() || (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && present.size != overlapping.size)) continue
-                // Always the same hash for the same tiles, whichever of them came first.
-                val sortedHashes = overlapping.sortedWith(compareBy({ it.first }, { it.second })).mapNotNull { loaded[it]?.hash24 }.toIntArray()
-                val combinedHash = VoxySyncIndex.combineHashes24(sortedHashes)
-                val maxModMs = present.maxOf { it.modifiedAtMs }
-                if (VoxySyncPolicy.shouldApplyTile(
-                        action = item.action,
-                        syncedPacked = item.syncedPacked,
-                        targetHires3d = true,
-                        visitSeenMs = item.seenMs,
-                        tileModifiedMs = maxModMs,
-                        tileHash24 = combinedHash,
-                        isLiveSse = forceNetwork,
-                        changedAfterMs = if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L,
-                        nowMs = stage2Now,
-                    )
-                ) {
-                    hashes[item.pos] = combinedHash
-                    if (item.syncedPacked > 0) oldMax[item.pos] = minSectionY + VoxySyncIndex.maxSectionOffsetOf(item.syncedPacked)
-                    actions[item.pos] = item.action
-                    seenMap[item.pos] = item.seenMs
-                    packedMap[item.pos] = item.syncedPacked
-                    toBuild += item.pos
-                }
+        val written = LiveSyncVoxy.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
+            val overlapping = tilesUnder(item.pos, layout)
+            // With one of its 3D tiles missing, a chunk that is there would get a hole.
+            val present = overlapping.mapNotNull { loaded[it] }
+            if (present.isEmpty() || (item.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && present.size != overlapping.size)) return@write null
+            val combinedHash = VoxySyncIndex.combineHashes24(present.map { it.hash24 }.toIntArray())
+            combinedHash.takeIf {
+                VoxySyncPolicy.shouldApplyTile(
+                    action = item.action,
+                    syncedPacked = item.synced,
+                    targetHires3d = true,
+                    visitSeenMs = item.seenMs,
+                    tileModifiedMs = present.maxOf { it.modifiedAtMs },
+                    tileHash24 = combinedHash,
+                    isLiveSse = forceNetwork,
+                    changedAfterMs = if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L,
+                    nowMs = stage2Now,
+                )
             }
-            if (toBuild.isEmpty()) continue
-            anyApplied = true
-            val built = rebuilder.build(toBuild, allTiles, textures)
-            for (chunk in built) {
-                if (job.stopped) return looked(false)
-                // You may have come there since this was planned, so it is looked at once more right before writing.
-                if (loadedForSync(job.dimension, chunk.pos.x(), chunk.pos.z())) {
-                    settled = false
-                    continue
-                }
-                val plannedSeen = seenMap[chunk.pos] ?: 0L
-                val action = actions[chunk.pos] ?: continue
-                // Noted only once Voxy took every section, or a chunk it refused would never be tried again.
-                if (target.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
-                        hashes.getValue(chunk.pos), true, oldMax[chunk.pos], emptySection,
-                        canStillIngest = { !job.stopped && !loadedForSync(job.dimension, chunk.pos.x(), chunk.pos.z()) && !ServerData.covers("Voxy", job.dimension, chunk.pos.x(), chunk.pos.z()) },
-                    )) {
-                    job.syncedNow.incrementAndGet()
-                } else settled = false
-            }
-        }
-        if (!anyApplied && !forceNetwork && !checkContentHash && allTileNewer) {
+        }) { rebuilder.build(it, allTiles, textures) } ?: return looked(false)
+        if (!written.settled) settled = false
+        if (!written.any && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] = stage2Now }
         }
         return looked(settled, failed)

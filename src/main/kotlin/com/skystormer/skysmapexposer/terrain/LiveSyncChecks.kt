@@ -37,12 +37,11 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
     private val hiresTextures = tools.hiresTextures
     private val rebuilder = tools.rebuilder
     private val emptySection = tools.emptySection
-    private val minSectionY = tools.minSectionY
 
     /** [syncSurfaceTile] for flat tile ([tx], [tz]). */
     fun syncSurface(tx: Int, tz: Int, forceNetwork: Boolean, checkContentHash: Boolean, changedAfter: (ChunkPos) -> Long = { 0L }): Looked = syncSurfaceTile(
         job, tx, tz, tileSize, forceNetwork, checkContentHash,
-        minSectionY, surfaceBuilder, tiles.lowresSource, emptySection, guide, worldMapGuesses, tiles::fetchSurfaceTile, changedAfter,
+        surfaceBuilder, tiles.lowresSource, emptySection, guide, worldMapGuesses, tiles::fetchSurfaceTile, changedAfter,
     )
 
     /** [syncHiresTile] for 3D tile ([hx], [hz]); nothing to do where there is no 3D ground to make. */
@@ -51,7 +50,7 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires> = tiles::fetchHiresTile, beforeFetch: () -> Unit = {}, changedAfter: (ChunkPos) -> Long = { 0L },
     ): Looked {
         if (hiresLayout == null || hiresTextures == null || rebuilder == null || emptySection == null) return Looked(true)
-        return syncHiresTile(job, hiresLayout, hiresTextures, hx, hz, forceNetwork, checkContentHash, minSectionY, rebuilder, emptySection, fetchTile, beforeFetch, changedAfter)
+        return syncHiresTile(job, hiresLayout, hiresTextures, hx, hz, forceNetwork, checkContentHash, rebuilder, emptySection, fetchTile, beforeFetch, changedAfter)
     }
 
     // Tried once each between checks, so a flat tile that cannot be read never holds up the 3D ones.

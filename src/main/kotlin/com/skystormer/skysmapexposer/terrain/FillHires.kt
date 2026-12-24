@@ -341,22 +341,22 @@ internal object FillHires {
         for (pos in plan.chunks) {
             val targets = plan.wanted[pos] ?: continue
             if (targets.none { it is VoxyTarget }) continue
-            val action = plan.voxyActions[pos] ?: continue
+            val planned = plan.voxy[pos] ?: continue
             val overlapping = tilesUnder(pos, layout)
             // Never replace an existing chunk if any 3D tile over it failed or is missing.
             val missingOverlap = overlapping.any { it in failedCoords }
             val present = overlapping.mapNotNull { loaded[it] }
-            if (present.isEmpty() || (action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && (missingOverlap || present.size < overlapping.size))) {
+            if (present.isEmpty() || (planned.action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && (missingOverlap || present.size < overlapping.size))) {
                 targets.removeAll { it is VoxyTarget }
                 continue
             }
             val sortedHashes = overlapping.sortedWith(compareBy({ it.first }, { it.second })).mapNotNull { loaded[it]?.hash24 }.toIntArray()
             val combinedHash = VoxySyncIndex.combineHashes24(sortedHashes)
             val apply = VoxySyncPolicy.shouldApplyTile(
-                action = action,
-                syncedPacked = plan.voxySynced[pos] ?: 0,
+                action = planned.action,
+                syncedPacked = planned.synced,
                 targetHires3d = true,
-                visitSeenMs = plan.voxySeenMs[pos] ?: 0L,
+                visitSeenMs = planned.seenMs,
                 tileModifiedMs = present.maxOf { it.modifiedAtMs },
                 tileHash24 = combinedHash,
                 isLiveSse = false,
