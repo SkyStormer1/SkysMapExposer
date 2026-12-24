@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.download
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -67,12 +68,14 @@ open class RegionJob<T>(
         val undo: ClearRules.Undo? = null,
         /** What it says when it asks something first ([ask]). */
         val words: Words = Words.CLEAR,
+        /** For a clear you asked for: whether chunk (x, z) goes. */
+        val cleared: ((Int, Int) -> Boolean)? = null,
     ) {
         companion object {
             fun download() = writing(Ui.text("skysmapexposer.download.download_from_bluemap"), Ui.text("skysmapexposer.download.bluemap"), Words.DOWNLOAD)
             /** A terrain file [from] shared. */
             fun adding(from: String) = writing(Ui.text("skysmapexposer.download.adding_map", from), Ui.text("skysmapexposer.download.map", from), Words.ADD)
-            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo, words = if (rule.undo == null) Words.CLEAR else Words.PUT_BACK)
+            fun clearing(rule: ClearRules.Rule) = Kind(Ui.text("skysmapexposer.edit.clearing", rule.what), rule.nothing, clears = true, undo = rule.undo, words = if (rule.undo == null) Words.CLEAR else Words.PUT_BACK, cleared = if (rule.undo == null) rule.clears else null)
             private fun writing(title: String, source: String, words: Words) = Kind(title, Ui.text("skysmapexposer.download.had_nothing_new_there", source), words = words)
         }
     }
@@ -136,6 +139,8 @@ open class RegionJob<T>(
     /** Region ([x], [z]) is as the job makes it, for [ClearRules.Undo]. Client thread. */
     fun regionDone(x: Int, z: Int) {
         kind.undo?.done?.invoke(x, z)
+        val goes = kind.cleared ?: return
+        if (sure) records?.let { DownloadedGround.friendsCleared(it, dimensionId, x, z, goes) }
     }
 
     val name: String = Ui.dimensionName(dimensionId) ?: dimensionId
@@ -359,7 +364,7 @@ open class RegionJob<T>(
      * map than was looked at — and waits for `/mapexposer download go` or `cancel`. Null to go on,
      * else why it stops ([cancelled] when you said no), for [refuse]. Finding thread.
      */
-    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality): String? {
+    fun checkBeforeWriting(found: Found, area: BlockArea?, folders: List<Path>, mapKind: String, perRegion: Long, quality: Config.DownloadQuality, unexploredOnly: Boolean): String? {
         // Detailed quality writes more a region than standard: measured apart.
         val kind = when (quality) {
             Config.DownloadQuality.STANDARD -> mapKind
@@ -387,8 +392,9 @@ open class RegionJob<T>(
             title, estimate.regions, estimate.newRegions, SharedTerrain.size(estimate.bytes), SharedTerrain.size(estimate.perRegion),
             free?.let(SharedTerrain::size) ?: "unknown", if (area != null) "an area" else border?.from ?: "none", found.limited, verdict,
         )
+        val friends = friendsLine(found.regions, folders.first(), unexploredOnly, area)
         when (verdict) {
-            DownloadCheck.Verdict.GO -> return checkCopies(found.regions, folders.first())
+            DownloadCheck.Verdict.GO -> return checkCopies(found.regions, folders.first(), friends)
             DownloadCheck.Verdict.NO_ROOM -> return Ui.text("skysmapexposer.download.no_room", sizeText)
             DownloadCheck.Verdict.ASK -> {}
         }
@@ -397,6 +403,7 @@ open class RegionJob<T>(
             if (found.limited) add(Ui.text("skysmapexposer.download.more_than_looked_at", Ui.number(estimate.regions)))
             if (estimate.bytes >= DownloadCheck.ASK_BYTES) add(Ui.text("skysmapexposer.download.big", SharedTerrain.size(DownloadCheck.ASK_BYTES)))
             if (free != null && DownloadCheck.leavesLittle(estimate.bytes, free)) add(Ui.text("skysmapexposer.download.leaves_little", SharedTerrain.size(free - estimate.bytes)))
+            friends?.let(::add)
         }
         val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
         for (line in why) message.append("\n" + line)
@@ -404,16 +411,29 @@ open class RegionJob<T>(
     }
 
     /**
-     * Before anything of [regions] is changed: whether the copies of land you were in there may be more than the limit on
-     * their size, so that the job can't be fully undone. Then it asks in chat, as [checkBeforeWriting] does. [folder] has
-     * your map's region files. Null to go on, else why it stops. Finding thread.
+     * That undo can't bring back land from a friend's map in [regions] that this may go over ([VisitedLand.friendsNotCopied]),
+     * for its question or a line in chat; null if there is none. A clear says so before its button. Finding thread.
      */
-    fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path): String? {
+    fun friendsLine(regions: Collection<Pair<Int, Int>>, folder: Path, unexploredOnly: Boolean, area: BlockArea? = null): String? {
+        if (unexploredOnly || clears) return null
+        val n = VisitedLand.friendsNotCopied(records, dimensionId, regions, folder, sure) { x, z ->
+            area == null || (x * 16 <= area.maxX && x * 16 + 15 >= area.minX && z * 16 <= area.maxZ && z * 16 + 15 >= area.minZ)
+        }
+        return if (n == 0) null else Ui.plural("skysmapexposer.backup.friends_ask", n)
+    }
+
+    /**
+     * Before anything of [regions] is changed: whether the copies of land you or a friend explored there may be more than the limit on
+     * their size, so that the job can't be fully undone. Then it asks in chat, as [checkBeforeWriting] does. [folder] has
+     * your map's region files. [friends] is said too, if it was not yet ([friendsLine]). Null to go on, else why it stops. Finding thread.
+     */
+    fun checkCopies(regions: Collection<Pair<Int, Int>>, folder: Path, friends: String? = null): String? {
         if (isUndo) {
             // What it said before you confirmed it: past the limit it goes on without copies.
             Backups.partOnly = true
             return null
         }
+        friends?.let(Ui::tell)
         val limit = BackupLimit.bytes ?: return null
         val room = (Backups.backupRoot() ?: return null).let { BackupLimit.room(it, limit) } ?: return null
         val between = if (extension == ".zip") "_" else ","

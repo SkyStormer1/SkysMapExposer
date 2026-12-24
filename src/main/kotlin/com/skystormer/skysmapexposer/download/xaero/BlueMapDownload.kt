@@ -198,7 +198,8 @@ object BlueMapDownload {
         MapBackup.forget()
         job = started.also { RegionJob.last = it }
         started.findOff("SkysMapExposer map copies") {
-            started.checkCopies(regions.map { (rx, rz, _) -> rx to rz }, started.folder)?.let { why -> return@findOff started.refuse(why) }
+            val asked = regions.map { (rx, rz, _) -> rx to rz }
+            started.checkCopies(asked, started.folder, started.friendsLine(asked, started.folder, unexploredOnly))?.let { why -> return@findOff started.refuse(why) }
             for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
             started.total = regions.size
         }
@@ -224,7 +225,7 @@ object BlueMapDownload {
         val found = job.findOnBlueMap(blueMap, map, job.area) ?: return@findOff
         val detailed = job.detailed(blueMap, map, job.quality)
         job.total = found.regions.size
-        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality)?.let { why -> return@findOff job.refuse(why) }
+        job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality, job.unexploredOnly)?.let { why -> return@findOff job.refuse(why) }
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
         val asked = ArrayDeque<Probe>()

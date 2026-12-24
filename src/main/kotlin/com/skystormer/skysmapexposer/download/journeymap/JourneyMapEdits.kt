@@ -179,7 +179,7 @@ internal object JourneyMapEdits {
         val blueMap = job.blueMap!!
         val found = job.findOnBlueMap(blueMap, mapId, blocks) ?: return
         val (kind, typical) = if (cacheFolder != null) "journeymap" to DownloadCheck.JOURNEYMAP_REGION else "journeymap-picture" to DownloadCheck.JOURNEYMAP_PICTURE
-        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality)?.let { why -> return job.refuse(why) }
+        job.checkBeforeWriting(found, blocks, listOfNotNull(job.folder, cacheFolder), kind, typical, quality, unexploredOnly)?.let { why -> return job.refuse(why) }
         val detailed = job.detailed(blueMap, mapId, quality)?.also { it.natural = look == Config.DetailedLook.NATURAL }
         // In the Explored look JourneyMap paints the day map from the blocks itself.
         val painter = if (look == Config.DetailedLook.EXPLORED) JourneyMapPainter.of(job.dimensionId) else null
@@ -542,7 +542,7 @@ internal object JourneyMapEdits {
     private fun findShared(job: Job, file: SharedTerrain.Opened, unexploredOnly: Boolean, biomes: Path?, age: MapAge?, server: Path?) {
         val session = Session.current
         val entries = file.entries.associateBy { it.regionX to it.regionZ }
-        job.checkCopies(entries.keys, job.folder)?.let { why -> return job.refuse(why) }
+        job.checkCopies(entries.keys, job.folder, job.friendsLine(entries.keys, job.folder, unexploredOnly))?.let { why -> return job.refuse(why) }
         job.total = entries.size
         job.finding = false
         for ((rx, rz) in job.nearestFirst(entries.keys)) {
@@ -898,17 +898,14 @@ internal object JourneyMapEdits {
         val size = if (Files.exists(file)) Files.size(file) else 0L
         // One with no file is noted as such by [copy].
         val nothing = Files.notExists(file) && was.none { it ushr 24 != 0 }
-        fun copyWithRecords() {
-            copy()
-            visited.then?.write(job.backups, region)
-        }
         when {
-            nothing -> copyWithRecords()
+            nothing -> copy()
             !job.isUndo && !visited.worthCopying(JourneyMapFiles.landIn(was)) ->
                 NotCopied.write(job.backups, region, if (job.clears) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
             Backups.withoutRoom(size) -> NotCopied.write(job.backups, region, NotCopied.Why.NO_ROOM)
-            else -> copyWithRecords()
+            else -> copy()
         }
+        visited.then?.write(job.backups, region)
     }
 
     /** On the writer thread: [copy] made; null once it is, else why the region is skipped, as on Xaero's map. */

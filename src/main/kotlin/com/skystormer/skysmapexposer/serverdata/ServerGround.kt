@@ -122,7 +122,7 @@ object ServerGround {
         val known = known(records, dimension, x, z)
         if (known.blueMaps || known.served != 0L || known.mapped || records.visits.lastSeen(dimension, x, z) != 0) return
         if (records.givenLand.lastSeen(dimension, x, z) != 0) return
-        records.givenLand.note(dimension, x, z, -now)
+        records.givenLand.note(dimension, x, z, ServerRecords.LAND_SHOWN)
         noteWritten(records, dimension, x, z, map, now)
     }
 

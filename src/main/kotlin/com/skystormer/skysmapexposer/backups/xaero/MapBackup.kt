@@ -75,6 +75,7 @@ object MapBackup {
         }
         if (!always && !(isWorth(id, origin, x, z, records, sure) ?: return Kept.Wait)) {
             return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
+                if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder).write(into, file)
                 NotCopied.write(into, file, if (takesOff) NotCopied.Why.TAKEN_OFF else NotCopied.Why.NOT_VISITED)
                 copied(into.fileName.toString())
                 Kept.Noted
@@ -87,11 +88,8 @@ object MapBackup {
             // Before the copy, as you may come there while it is made.
             val then = if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder) else null
             val size = origin.folder.resolve(file).let { if (Files.isRegularFile(it)) Files.size(it) else 0L }
-            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM)
-            else {
-                Backups.copyAside(origin.folder, into, file)
-                then?.write(into, file)
-            }
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            then?.write(into, file)
             copied(into.fileName.toString())
             Kept.Yes
         }

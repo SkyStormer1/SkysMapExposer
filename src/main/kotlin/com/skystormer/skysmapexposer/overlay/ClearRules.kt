@@ -5,7 +5,10 @@ import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Seasons
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.download.MapBorder
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.mojang.brigadier.arguments.IntegerArgumentType
@@ -101,7 +104,12 @@ object ClearRules {
         if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
         // The button is for this map: a map that clears only the one it shows refuses it there once it shows another ([mismatch]).
         val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"${plan.target.dimensionId}\" ${plan.target.layer}"
+        val target = plan.target
+        val friends = VisitedLand.friendsNotCopied(
+            ServerRecords.current, target.dimensionId, plan.regions, target.folder ?: map.mappedFolder(target.dimensionId), Backups.isSure(target.dimensionId, target.layer), rule.clears,
+        )
         return Component.literal(Ui.plural("skysmapexposer.edit.clear_up_regions_are", plan.regions.size, rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: ""))
+            .append(if (friends == 0) "" else Ui.plural("skysmapexposer.backup.friends_ask", friends) + "  ")
             .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
     }
 

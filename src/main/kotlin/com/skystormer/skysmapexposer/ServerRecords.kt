@@ -73,8 +73,8 @@ class ServerRecords(val folder: Path) {
     /**
      * The land on your map that neither you nor a download put there: the minute it came. From a friend's map file it is
      * positive where they had been there themselves, which counts like land you were in ([com.skystormer.skysmapexposer.backups.VisitedLand]),
-     * and negative where not. Negative too where Bobby showed your map land from BlueMap, and [LAND_BEFORE] where your
-     * map had land of its own before Bobby showed it the server's.
+     * and negative where not, or where the file doesn't say. [LAND_SHOWN] where Bobby showed your map land from BlueMap, and
+     * [LAND_BEFORE] where your map had land of its own before Bobby showed it the server's.
      */
     val givenLand = VisitLog(folder, io, "given-land")
     val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
@@ -271,6 +271,12 @@ class ServerRecords(val folder: Path) {
 
         /** In [givenLand]: there was land on your map already that nothing says whose it is, so it counts as yours. */
         const val LAND_BEFORE = 1
+
+        /** In [givenLand]: BlueMap's land that Bobby showed your map. */
+        const val LAND_SHOWN = -1
+
+        /** Whether a value of [givenLand] says the land is a friend's. */
+        fun isFriends(given: Int): Boolean = given != 0 && given != LAND_BEFORE && given != LAND_SHOWN
 
         /** A short name for the map with its region files in [map]. */
         internal fun mapKey(map: Path): String =

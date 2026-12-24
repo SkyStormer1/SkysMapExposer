@@ -12,7 +12,8 @@ import java.util.zip.GZIPInputStream
  * What this mod's records said about the land of one region when it was copied, kept beside the copy. Putting the copy back
  * brings back the land of that moment, and with this also whose it was: BlueMap's, the server's or a friend's
  * ([com.skystormer.skysmapexposer.download.DownloadedGround.restored]). A copy without it, from an older version or of a map
- * the records can't be trusted about ([Backups.isSure]), only has the records of what was written since forgotten.
+ * the records can't be trusted about ([Backups.isSure]), only has the records of what was written since forgotten. It is also kept beside the note of a region that was not copied
+ * ([NotCopied]), to tell which land there was a friend's ([UndoPlan]).
  */
 class RecordsThen private constructor(
     /** When, in milliseconds. */
@@ -31,6 +32,9 @@ class RecordsThen private constructor(
 
     /** Whether [chunk] had a guessed biome. */
     fun wasGuessed(chunk: Int): Boolean = value(Kind.GUESSED, chunk) != 0
+
+    /** What [ServerRecords.givenLand] said of [chunk]. */
+    fun given(chunk: Int): Int = value(Kind.GIVEN, chunk)
 
     /** Makes [records] say of [chunk], which is ([x], [z]) on the map with its region files in [map], what they said then. Never of your visits. */
     fun putBack(records: ServerRecords, dimension: String, x: Int, z: Int, chunk: Int, map: Path) {

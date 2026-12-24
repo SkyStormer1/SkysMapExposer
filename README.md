@@ -425,10 +425,14 @@ plain placeholder). It looks like BlueMap, but the blocks are stand-ins: hoverin
 may name a block that is not really there. Where BlueMap has nothing, nothing is written, and
 anything of yours that already looks like BlueMap is left exactly as it was.
 
-**Backups.** Each region of your map (512 × 512 blocks) with land you were in is copied just before a
+**Backups.** Each region of your map (512 × 512 blocks) with land you were in, or that a friend
+explored, is copied just before a
 download first changes it, into `skysmapexposer/<server>/backups/` in your game folder, one folder
 per download. A region with only downloaded land, or land from the server, is not copied: undoing
-clears what was added there, and you can download it again. Land you were in is never cleared. Land
+clears what was added there, and you can download it again. Land from a friend's map file that your
+friend had not explored, or from an older file that doesn't say, is not copied either: you are told
+before a download, clear or another file goes over it, as undo can't bring it back and you would have
+to add the file again. Land you were in is never cleared. Land
 that nothing is known of may be from before you had this mod, so it counts as yours. Each folder
 remembers which dimension, layer and map folder it came from, and goes back there whatever the
 world map is showing. Downloads, clears and map files end with an **[Undo]** button. To undo:
@@ -447,8 +451,8 @@ world map is showing. Downloads, clears and map files end with an **[Undo]** but
 done, the oldest copies go until the rest fits, a whole folder at a time, and that can be the newest
 undo too. Copies from before there was a limit only go once you said so in chat. If a download's own copies may be
 more than the limit, you are asked before it starts, as it can't be fully undone then. Live sync and
-land from the server also copy land you explored before they change it. Once those copies reach the
-limit, they leave land you explored alone until you join again.
+land from the server also copy land you or a friend explored before they change it. Once those copies
+reach the limit, they leave that land alone until you join again.
 
 Before land from the server first changes a chunk you visited in **Bobby**, that chunk is kept too,
 in one folder for each dimension and day. `/mapexposer backups` lists it and `/mapexposer restore
@@ -589,7 +593,7 @@ before** in the settings, and the other dimensions' cover your map the same way.
   `/mapexposer clear border <radius> [<centerX> <centerZ>]`.
 
 Each says in chat what it would take off and waits for you to click **[Clear]**. Every region
-with land you were in is backed up just before it is changed, and an **[Undo]** button at the end puts
+with land you were in, or that a friend explored, is backed up just before it is changed, and an **[Undo]** button at the end puts
 those back. Land that was only downloaded you can download again. Zoomed
 out, a cleared region may look blank until you zoom in on it once.
 

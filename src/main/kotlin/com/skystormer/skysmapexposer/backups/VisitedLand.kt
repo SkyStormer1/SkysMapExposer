@@ -90,6 +90,23 @@ class VisitedLand(
         fun mayTakeOff(records: ServerRecords, dimension: String, x: Int, z: Int): Boolean =
             (records.visits.lastSeen(dimension, x, z) == 0 || (records.neverDrawn.lastSeen(dimension, x, z) != 0 && records.downloadedGround.lastSeen(dimension, x, z) != 0)) && records.givenLand.lastSeen(dimension, x, z) != ServerRecords.LAND_BEFORE
 
+        /**
+         * How many of [regions] have land from a friend's map that is not copied before something goes over it, as your friend
+         * had not explored it or the file doesn't say. Not those copied for other land in them. Only chunks that [goes] are
+         * looked at. [map] has the map's region files; null if not known.
+         */
+        fun friendsNotCopied(
+            records: ServerRecords?, dimension: String, regions: Collection<Pair<Int, Int>>, map: Path?, sure: Boolean, goes: (x: Int, z: Int) -> Boolean = { _, _ -> true },
+        ): Int {
+            if (records == null || !sure) return 0
+            val written = map?.let(records::writtenIn)
+            val there = records.givenLand.regionsWith(dimension) { x, z, given ->
+                given < 0 && ServerRecords.isFriends(given) && written?.lastSeen(dimension, x, z) != 0 && goes(x, z)
+            }
+            if (there.isEmpty()) return 0
+            return regions.toSet().count { it in there && (map == null || of(records, dimension, it.first, it.second, map).yours.isEmpty) }
+        }
+
         /** Whether region ([rx], [rz]) has a chunk an undo must leave alone ([mayTakeOff]). */
         fun hasYourOwn(records: ServerRecords, dimension: String, rx: Int, rz: Int): Boolean =
             (0 until CHUNKS).any { !mayTakeOff(records, dimension, rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
