@@ -236,9 +236,15 @@ class FillPiecesTest {
     }
 
     @Test
-    fun `under a flat tile that can't be read nothing is built, and it waits to be tried again`() {
+    fun `under a flat tile that can't be read nothing is built, and it waits to be tried again`() = failing(byteArrayOf(1, 2, 3))
+
+    /** An answer like that is no outage to wait out: the ground under the other tiles is built meanwhile. */
+    @Test
+    fun `a flat tile BlueMap refuses does not hold the fill up`() = failing(403)
+
+    private fun failing(answer: Any) {
         for ((x, z) in square) field(x, z, 20)
-        answers[3 to 3] = byteArrayOf(1, 2, 3)
+        answers[3 to 3] = answer
         val mod = Mod("Distant Horizons")
         val job = job(mod)
         val fill = thread { run(job, square) }
