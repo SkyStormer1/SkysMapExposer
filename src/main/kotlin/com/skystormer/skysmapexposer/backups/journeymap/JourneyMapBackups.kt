@@ -92,6 +92,8 @@ object JourneyMapBackups {
      * are left out.
      */
     private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>): Map<String, IntArray> {
+        // What it let go of but did not save yet is in neither its memory nor the file.
+        JourneyMapFiles.saveLetGo()
         val held = HashMap<String, IntArray>()
         for ((name, region) in regions) {
             val (rx, rz) = region

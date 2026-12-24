@@ -69,7 +69,7 @@ internal object JourneyMapLiveSync {
     private val writing = AtomicInteger()
     /** Patches off the queue, painted by JourneyMap where it can ([LivePatch.painted]). */
     private val painted = ConcurrentLinkedQueue<LivePatch>()
-    /** A patch for a region JourneyMap holds, waiting for that region's copy to be made. */
+    /** A patch that waits for its region: for its copy to be made, or for JourneyMap to save what it let go of. It goes first after that. */
     private var afterCopy: LivePatch? = null
     /** What came of the copy [patch] waited for: the chunks to leave alone after all, or why it could not be made. */
     private class Copied(val patch: LivePatch, val leave: BitSet, val failed: Exception?)
@@ -148,7 +148,7 @@ internal object JourneyMapLiveSync {
         val rx = patch.regionX
         val rz = patch.regionZ
         if (JourneyMapFiles.held(folder.parent, rx, rz)) {
-            val holder = JourneyMapFiles.heldDay(folder.parent, patch.dimension, rx, rz)
+            val holder = JourneyMapFiles.heldToChange(folder.parent, patch.dimension, rx, rz)
             if (holder != null) {
                 val pixels = JourneyMapFiles.pixelsOf(holder)
                 if (pixels != null) {
@@ -178,6 +178,13 @@ internal object JourneyMapLiveSync {
                 // A disk-only edit here could overwrite terrain it holds and is about to save.
                 return patch.putBack(failed = true)
             }
+        }
+
+        // JourneyMap may only just have let go of it, with new land that is not in the file yet: this one goes first once it is.
+        // It may well hold the region, but not its day picture.
+        if (!JourneyMapFiles.held(folder.parent, rx, rz) && !JourneyMapFiles.isInFile(folder.parent, rx, rz)) {
+            afterCopy = patch
+            return
         }
 
         writing.incrementAndGet()
@@ -300,7 +307,7 @@ internal object JourneyMapLiveSync {
         if (pixels != null) {
             val rx = done.patch.regionX
             val rz = done.patch.regionZ
-            JourneyMapFiles.heldDay(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
+            JourneyMapFiles.heldToChange(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
                 val now = JourneyMapFiles.pixelsOf(holder)
                 val before = done.before
                 if (now == null || before == null) {

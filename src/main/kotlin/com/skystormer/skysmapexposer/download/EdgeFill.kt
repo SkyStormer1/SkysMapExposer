@@ -40,7 +40,8 @@ internal object EdgeFill {
 
     private fun mayFill(level: ClientLevel): Boolean = mayFill(
         liveSync = LiveSync.keepsMap(MapExposerClient.dimensionOf(level)),
-        serverLand = MapLand.current != null && ServerData.onMaps && !ServerData.paused,
+        // Not on a server that sends none: then nothing is to change your map by itself.
+        serverLand = MapLand.current != null && ServerData.range != null && ServerData.onMaps && !ServerData.paused,
         mapTakesLand = MapMods.adapter?.takesServerLand(level) == true,
         mapsAllowed = ServerData.mayFillMaps,
     )
