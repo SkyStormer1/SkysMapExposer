@@ -27,7 +27,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSync.RECHECK_VISITED_MS
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.changedAfterOver
 import com.skystormer.skysmapexposer.terrain.LiveSync.gameBusy
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isInDimension
-import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isLoadedNow
+import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isShownNow
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkZ
@@ -82,7 +82,7 @@ internal object LiveSyncSurface {
                 if (changedAfter(ChunkPos(cx, cz)) > 0L) skipped = true
                 continue
             }
-            if (isLoadedNow(job.dimension, cx, cz)) continue
+            if (loadedForSync(job.dimension, cx, cz)) continue
             candidates += ChunkPos(cx, cz)
         }
         if (candidates.isEmpty()) return Looked(!skipped)
@@ -286,7 +286,7 @@ internal object LiveSyncSurface {
                 for (chunk in built) {
                     if (job.stopped) return Looked(false)
                     // You may have come there since this was planned, so it is looked at once more right before writing.
-                    if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) {
+                    if (loadedForSync(job.dimension, chunk.pos.x(), chunk.pos.z())) {
                         if (!isInDimension(job.dimension)) settled = false
                         continue
                     }
@@ -295,7 +295,7 @@ internal object LiveSyncSurface {
                     // Noted only once Voxy took every section, or a chunk it refused would never be tried again.
                     if (voxyTarget.deliver(job.session, job.dimension, chunk, action, packedMap.getValue(chunk.pos), plannedSeen,
                             hashes.getValue(chunk.pos), false, oldMax[chunk.pos], emptySection,
-                            canStillIngest = { !job.stopped && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) && !ServerData.covers("Voxy", job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                            canStillIngest = { !job.stopped && !loadedForSync(job.dimension, chunk.pos.x(), chunk.pos.z()) && !ServerData.covers("Voxy", job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )) {
                         job.syncedNow.incrementAndGet()
                     } else settled = false

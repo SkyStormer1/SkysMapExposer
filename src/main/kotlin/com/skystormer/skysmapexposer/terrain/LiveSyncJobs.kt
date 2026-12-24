@@ -16,7 +16,7 @@ import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.util.concurrent.atomic.AtomicInteger
-import com.skystormer.skysmapexposer.terrain.LiveSyncArea.isLoadedNow
+import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 
 /** Live sync at work in one dimension ([LiveSyncJob]), and what it hands around: tiles as read, what came of a fetch, and of a look at a tile. */
 internal object LiveSyncJobs {
@@ -74,7 +74,7 @@ internal object LiveSyncJobs {
         val voxyEnabled: Boolean get() = target != null
         /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
         val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
-        val copySync = CopySync(dimension, copies, here = ::isHere, covered = { copy, at -> ServerData.covers(copy.name, dimension, at.x(), at.z()) }) { isLoadedNow(dimension, it.x(), it.z()) }
+        val copySync = CopySync(dimension, copies, here = ::isHere, covered = { copy, at -> ServerData.covers(copy.name, dimension, at.x(), at.z()) }) { loadedForSync(dimension, it.x(), it.z()) }
 
         /** The mods kept in sync, by the names [ServerRange] knows them by. */
         val farMods = listOfNotNull("Voxy".takeIf { voxyEnabled }) + copies.map { it.name }

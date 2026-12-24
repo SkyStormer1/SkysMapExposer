@@ -108,9 +108,9 @@ object TerrainFill {
 
     /**
      * Whether you have chunk ([cx], [cz]) of [dimension] loaded from the server; yes when that cannot be told. In
-     * another dimension none of it is: the fill goes on there with the mods that still take chunks.
+     * another dimension none of it is: the fill goes on there with the mods that still take chunks. Live sync does not ([LiveSyncArea.loadedForSync]).
      */
-    internal fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
+    internal fun loadedForFill(dimension: String, cx: Int, cz: Int): Boolean {
         val here = liveDimension ?: return true
         if (here != dimension) return false
         return runCatching {

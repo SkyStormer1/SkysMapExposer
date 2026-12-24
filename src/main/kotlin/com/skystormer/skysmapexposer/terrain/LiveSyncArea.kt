@@ -11,7 +11,11 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 /** What is around you for live sync: which tiles are within its radius, nearest first, and what is known of the ground under them. */
 internal object LiveSyncArea {
 
-    internal fun isLoadedNow(dimension: String, cx: Int, cz: Int): Boolean {
+    /**
+     * Whether live sync has to leave chunk ([cx], [cz]) of [dimension] alone, as you have it loaded from the server; yes when that
+     * cannot be told, and for all of a dimension you are not in: it works around you only. A fill goes on there ([TerrainFill.loadedForFill]).
+     */
+    internal fun loadedForSync(dimension: String, cx: Int, cz: Int): Boolean {
         val level = Minecraft.getInstance().level ?: return true
         if (level.dimension().identifier().toString() != dimension) return true
         return runCatching { MapExposerClient.hasServersChunk(level, cx, cz) }.getOrDefault(true)
@@ -50,7 +54,7 @@ internal object LiveSyncArea {
         val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
         for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) {
             if (job.session.voxySyncIndex.get(job.dimension, cx, cz) > 0) continue
-            if (job.session.seenInVoxyMillis(job.dimension, cx, cz) in 1L..until && !isLoadedNow(job.dimension, cx, cz)) return true
+            if (job.session.seenInVoxyMillis(job.dimension, cx, cz) in 1L..until && !loadedForSync(job.dimension, cx, cz)) return true
         }
         return false
     }

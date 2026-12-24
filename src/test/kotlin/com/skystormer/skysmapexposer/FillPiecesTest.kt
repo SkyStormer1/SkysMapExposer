@@ -166,11 +166,11 @@ class FillPiecesTest {
     @Test
     fun `a fill goes on while you are in another dimension, and live sync does not`() {
         game.loaded += ChunkPos(0, 0)
-        assertTrue(TerrainFill.isLoadedNow(OVERWORLD, 0, 0) && LiveSyncArea.isLoadedNow(OVERWORLD, 0, 0))
+        assertTrue(TerrainFill.loadedForFill(OVERWORLD, 0, 0) && LiveSyncArea.loadedForSync(OVERWORLD, 0, 0))
         TerrainFill.liveDimension = "minecraft:the_nether"
         // Nothing of the overworld is loaded then, for a fill of it; live sync works in the dimension you are in only.
-        assertFalse(TerrainFill.isLoadedNow(OVERWORLD, 0, 0))
-        assertTrue(LiveSyncArea.isLoadedNow("minecraft:the_nether", 5, 5))
+        assertFalse(TerrainFill.loadedForFill(OVERWORLD, 0, 0))
+        assertTrue(LiveSyncArea.loadedForSync("minecraft:the_nether", 5, 5))
         assertEquals(16, plan(job(Mod("Bobby"))).chunks.size)
         // Left altogether: neither writes.
         TerrainFill.liveDimension = null

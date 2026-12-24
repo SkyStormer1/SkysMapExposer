@@ -6,7 +6,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection
 import kotlin.math.abs
 import com.skystormer.skysmapexposer.terrain.TerrainFill.BATCH
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
-import com.skystormer.skysmapexposer.terrain.TerrainFill.isLoadedNow
+import com.skystormer.skysmapexposer.terrain.TerrainFill.loadedForFill
 import com.skystormer.skysmapexposer.terrain.TerrainFill.nowIn
 
 /** Handing rebuilt chunks to the mods: which chunks of a piece each still wants ([collectPieceChunks]), and giving them ([deliverChunks]). */
@@ -30,7 +30,7 @@ internal object FillDelivery {
             if (job.cancelled) return
             val targets = plan.wanted[chunk.pos] ?: continue
             // Re-check live dimension, loaded state, visit grace, and index right before delivery.
-            if (isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
+            if (loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z())) continue
             val plannedSeenMs = plan.voxySeenMs[chunk.pos] ?: 0L
             val made = prepared?.get(chunk.pos) ?: prepare(chunk, targets.filter { it !is VoxyTarget })
             for (target in targets) {
@@ -42,7 +42,7 @@ internal object FillDelivery {
                     val accepted = progress.use(target, nowIn()) {
                         target.deliver(job.session, job.dimension, chunk, action, plannedPacked, plannedSeenMs, hashFor(chunk.pos), is3d,
                             plan.oldMax[chunk.pos], emptySection,
-                            canStillIngest = { !job.cancelled && !isLoadedNow(job.dimension, chunk.pos.x(), chunk.pos.z()) },
+                            canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
                     } == true
                     if (accepted) {
@@ -57,7 +57,7 @@ internal object FillDelivery {
                         val (x, z) = chunk.pos.x() to chunk.pos.z()
                         FillTarget.giveUnlessSeen(
                             visits, { target.askFirst(chunk, form) },
-                            { visits.seenSince(job.dimension, x, z, plan.at) || isLoadedNow(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
+                            { visits.seenSince(job.dimension, x, z, plan.at) || loadedForFill(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
                         ) { target.accept(chunk, form) }
                     } == true
                     if (ok) synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
@@ -91,7 +91,7 @@ internal object FillDelivery {
                         val cx = sx * 2 + dx
                         val cz = sz * 2 + dz
                         if (r > 0 && (abs(cx - c.x()) > r || abs(cz - c.z()) > r)) continue
-                        if (isLoadedNow(job.dimension, cx, cz) || serverSends(job, voxyOnly, cx, cz)) continue
+                        if (loadedForFill(job.dimension, cx, cz) || serverSends(job, voxyOnly, cx, cz)) continue
                         val pos = ChunkPos(cx, cz)
                         val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
                         val synced = index.get(job.dimension, cx, cz)
@@ -126,7 +126,7 @@ internal object FillDelivery {
         for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
             for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
                 if (r > 0 && (abs(x - c.x()) > r || abs(z - c.z()) > r)) continue
-                if (!isLoadedNow(job.dimension, x, z)) inPiece += ChunkPos(x, z)
+                if (!loadedForFill(job.dimension, x, z)) inPiece += ChunkPos(x, z)
             }
         }
         val others = HashMap<FillTarget, Set<ChunkPos>>()
