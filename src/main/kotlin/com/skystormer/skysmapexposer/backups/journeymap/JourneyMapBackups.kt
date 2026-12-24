@@ -173,6 +173,8 @@ object JourneyMapBackups {
      * are left out.
      */
     private fun heldPixels(dimensionFolder: Path, dimension: String, regions: List<Pair<String, Pair<Int, Int>>>, layer: Int = MapLayers.SURFACE): Map<String, IntArray> {
+        // What it let go of but did not save yet is in neither its memory nor the file.
+        JourneyMapFiles.saveLetGo()
         val held = HashMap<String, IntArray>()
         for ((name, region) in regions) {
             val (rx, rz) = region
@@ -327,7 +329,7 @@ object JourneyMapBackups {
         val was = pictureOf(before, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy of before can't be read")
         val copy = pictureOf(batch, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy can't be read")
         return onClient {
-            val holder = JourneyMapFiles.heldLayer(folder.parent, target.dimensionId, target.layer, rx, rz) ?: return@onClient null
+            val holder = JourneyMapFiles.heldToChange(folder.parent, target.dimensionId, target.layer, rx, rz) ?: return@onClient null
             val now = JourneyMapFiles.pixelsOf(holder) ?: return@onClient null
             val right = JourneyMapFiles.mergeSince(now, was, copy)
             if (right.contentEquals(now)) return@onClient true

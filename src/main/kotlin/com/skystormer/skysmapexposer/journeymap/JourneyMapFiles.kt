@@ -14,6 +14,7 @@ import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import journeymap.api.v2.common.Context
+import journeymap.client.data.DataCache
 import journeymap.client.io.FileHandler
 import journeymap.client.model.map.MapType
 import journeymap.client.model.region.ImageHolder
@@ -37,7 +38,8 @@ import javax.imageio.ImageIO
  * itself ([FileHandler]); file names only ever from region numbers.
  *
  * JourneyMap keeps the regions near you and on screen in memory and writes them back over the
- * file, so a region it holds ([held]) is never written: what was meant for it waits until it lets go.
+ * file, so a region it holds ([held]) is never written: what was meant for it waits until it lets go, and until it
+ * has saved it ([isInFile]).
  */
 internal object JourneyMapFiles {
 
@@ -99,6 +101,48 @@ internal object JourneyMapFiles {
     /** Whether JourneyMap holds region ([regionX], [regionZ]) of the dimension folder [dimensionFolder] in memory. Client thread. */
     fun held(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean = heldSet(dimensionFolder, regionX, regionZ) != null
 
+    private val letGo = LetGo<Pair<Path, Long>>()
+    private var lookedAt = 0L
+
+    /** Every tick, so [isInFile] knows which regions JourneyMap let go of. Client thread. */
+    fun look() {
+        val now = System.currentTimeMillis()
+        if (now - lookedAt in 0 until LOOK_EVERY_MS) return
+        lookedAt = now
+        lookNow()
+    }
+
+    private fun lookNow() = try {
+        letGo.look(RegionImageCache.INSTANCE.regionImageSets.mapNotNullTo(HashSet()) { set -> set.regionCoord?.let { it.dimDir to packXZ(it.regionX, it.regionZ) } })
+    } catch (_: LinkageError) {
+        // Said by [heldRegions].
+    }
+
+    /**
+     * Whether the file of region ([regionX], [regionZ]) has all that JourneyMap drew there, so it can be changed. Not while
+     * JourneyMap holds the region, nor right after. It lets go of a region 30 seconds after it last used it, and from
+     * then on it no longer lists it. But it only saves it once something has it tidy its cache ([saveLetGo]).
+     * Until then new land is not in the file, or there is no file at all, and what is written there instead would be
+     * all that is left. Client thread.
+     */
+    fun isInFile(dimensionFolder: Path, regionX: Int, regionZ: Int): Boolean {
+        lookNow()
+        saveLetGo()
+        return !held(dimensionFolder, regionX, regionZ) && letGo.isSaved(dimensionFolder to packXZ(regionX, regionZ))
+    }
+
+    /** Has JourneyMap save the regions it let go of, which it otherwise does some time later. Client thread. */
+    fun saveLetGo() = try {
+        DataCache.INSTANCE.regionImageSets.cleanUp()
+        letGo.tidied(System.currentTimeMillis())
+    } catch (e: LinkageError) {
+        if (!warnedLetGo) Log.warn("This JourneyMap can't be told to save the regions it let go of: {}", e.toString())
+        warnedLetGo = true
+    }
+
+    private var warnedLetGo = false
+    private const val LOOK_EVERY_MS = 250L
+
     /** The regions JourneyMap holds in memory just now, and draws, of the dimension whose folder is [dimensionFolder], by region key. Client thread. */
     fun heldRegions(dimensionFolder: Path): Map<Long, RegionImageSet> {
         return try {
@@ -120,6 +164,8 @@ internal object JourneyMapFiles {
      * but has not saved yet, which has no file for its first minute. Client thread.
      */
     fun regions(dimension: String, folder: Path): List<Pair<Int, Int>> {
+        // Else one it let go of but did not save yet would be in neither.
+        saveLetGo()
         val held = heldRegions(folder.parent)
         return Backups.regionsAnd(folder, held.values.map { it.regionCoord.regionX to it.regionCoord.regionZ }) { (x, z) ->
             heldDay(folder.parent, dimension, x, z)?.let(::pixelsOf)?.any { it ushr 24 != 0 } == true
@@ -144,6 +190,15 @@ internal object JourneyMapFiles {
     /** The same for [layer]. */
     fun heldLayer(dimensionFolder: Path, dimension: String, layer: Int, regionX: Int, regionZ: Int): ImageHolder? =
         heldSet(dimensionFolder, regionX, regionZ)?.getExistingHolder(mapType(dimension, layer))
+
+    /**
+     * As [heldLayer], for a picture about to be changed ([replaceHeld]). It counts as used just now: JourneyMap lets go of a
+     * region 30 seconds after it last used it, and then drops a picture changed in the last 10 without saving it.
+     */
+    fun heldToChange(dimensionFolder: Path, dimension: String, layer: Int, regionX: Int, regionZ: Int): ImageHolder? {
+        val coord = heldSet(dimensionFolder, regionX, regionZ)?.regionCoord ?: return null
+        return DataCache.INSTANCE.regionImageSets.getIfPresent(RegionImageSet.Key.from(coord))?.getExistingHolder(mapType(dimension, layer))
+    }
 
     /** [holder]'s picture, `REGION` square, ARGB; null if it has none to read. Client thread. */
     fun pixelsOf(holder: ImageHolder): IntArray? {

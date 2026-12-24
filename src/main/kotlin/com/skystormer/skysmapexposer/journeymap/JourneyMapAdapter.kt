@@ -188,6 +188,7 @@ object JourneyMapAdapter : MapAdapter {
             tidyAfter = 0L
             JourneyMapWaypoints.tidy(api)
         }
+        JourneyMapFiles.look()
         JourneyMapEdits.tick()
         JourneyMapLiveSync.tick()
         JourneyMapPins.tick(api, shownDimension(), MapExposerClient.dimensionOf(level))
