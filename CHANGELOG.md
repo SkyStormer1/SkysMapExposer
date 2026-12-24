@@ -11,7 +11,7 @@ Fixes only: nothing new, and no settings changed.
 - Leaving the server right after an undo on Xaero's map no longer brings part of the undone download back. If you close the game that quickly, it is put right when you join again. Anything you explored after the undo is left alone.
 - Undoing a big change on Xaero's map is much faster: about two minutes less for 2,000 regions.
 - Undo on JourneyMap's map holds now when JourneyMap saves the undone picture over it, and keeps what you explored meanwhile. If it can't be made to hold, you are told.
-- An undo on JourneyMap's map is saved right away. The undone download could be back if the game crashed within a minute of it.
+- An undo on JourneyMap's map is saved right away, and holds if you leave or close the game right after it: what JourneyMap saved over it is put right, at the latest when you join again. Anything you explored since stays.
 - Undo finds a download you left the server during.
 - If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
 - If the game crashes during a download, clear, friend's map, restore, undo or redo, undo takes back that one, not the change before it.

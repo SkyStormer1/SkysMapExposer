@@ -138,6 +138,7 @@ object JourneyMapAdapter : MapAdapter {
 
     // JourneyMap starts its plugins with itself, so by the time a world opens it has, or never will.
     override fun join() {
+        JourneyMapBackups.join()
         tidyAfter = System.currentTimeMillis() + TIDY_DELAY_MS
         if (api == null && !missingSaid) {
             missingSaid = true
@@ -146,6 +147,7 @@ object JourneyMapAdapter : MapAdapter {
     }
 
     override fun leave() {
+        JourneyMapBackups.leave()
         JourneyMapEdits.forget()
         JourneyMapLiveSync.forget()
         api?.let(JourneyMapWaypoints::forget)
