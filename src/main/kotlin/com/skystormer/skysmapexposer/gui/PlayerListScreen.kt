@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.PlayerSwitches
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import net.minecraft.client.gui.components.Button
@@ -121,8 +122,8 @@ class PlayerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         // Who, in what order, on which page, and every state a button or tooltip shows.
         val signature = visible.joinToString("|") {
             val uuid = it.player.uuid
-            "$uuid/${it.dimension}/${LockedPlayers.isLocked(uuid)}${PlayerPings.isTrusted(uuid)}" +
-                "${PlayerPings.isPingedTo(uuid)}${PlayerPings.trustsMe(uuid)}"
+            val switches = PlayerSwitches(uuid)
+            "$uuid/${it.dimension}/${switches.locked}${switches.trusted}${switches.pinged}${PlayerPings.trustsMe(uuid)}"
         } + "/${pages.count}/${pages.page}/$mapDimension/${LockedPlayers.count()}/${if (players.isEmpty()) emptyText() else ""}"
         if (!force && signature == shown) {
             if (players.isEmpty()) return
@@ -146,11 +147,11 @@ class PlayerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         val columns = columns(texts)
         for ((index, entry) in visible.withIndex()) {
             val player = entry.player
-            val locked = LockedPlayers.isLocked(player.uuid)
+            val switches = PlayerSwitches(player.uuid)
             val cells = texts.getValue(entry)
             rowText(
                 index, { graphics, x, top, size -> PinDrawing.face(graphics, player.uuid, x, top, size) }, player.label, cells,
-                columns, twoLines = wanted > listWidth, rowTip(entry, cells), if (locked) LOCKED else NAME,
+                columns, twoLines = wanted > listWidth, rowTip(entry, cells), if (switches.locked) LOCKED else NAME,
             )
 
             rowButton(
@@ -159,32 +160,30 @@ class PlayerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
                 else Ui.text("skysmapexposer.screen.switch_world_map_zoom", Ui.nameOf(entry.dimension), player.label)),
             ) { onShow[index].let { goTo(it.dimension, it.player.blockX, it.player.blockZ, it.player.label, it.player.uuid) } }
 
-            val trusted = PlayerPings.isTrusted(player.uuid)
             stateButton(
-                index, 1, if (trusted) Ui.text("skysmapexposer.screen.untrust") else Ui.text("skysmapexposer.screen.trust"),
-                if (trusted) Ui.text("skysmapexposer.screen.stop_taking_pings_from", player.label)
+                index, 1, switches.trustLabel,
+                if (switches.trusted) Ui.text("skysmapexposer.screen.stop_taking_pings_from", player.label)
                 else Ui.text("skysmapexposer.screen.take_pings_from_ping", player.label),
-            ) { PlayerPings.setTrusted(player.uuid, !trusted) }
+            ) { switches.flipTrust() }
 
-            val pinged = PlayerPings.isPingedTo(player.uuid)
             stateButton(
-                index, 2, if (pinged) Ui.text("skysmapexposer.screen.unping") else Ui.text("skysmapexposer.screen.ping"),
+                index, 2, switches.pingLabel,
                 when {
-                    !trusted -> Ui.text("skysmapexposer.screen.trust_first_send_them", player.label)
-                    pinged && !PlayerPings.trustsMe(player.uuid) -> Ui.text("skysmapexposer.screen.pings_wait_until_they_trust", player.label)
-                    pinged -> Ui.text("skysmapexposer.screen.stop_sending_your_pings", player.label)
+                    !switches.trusted -> Ui.text("skysmapexposer.screen.trust_first_send_them", player.label)
+                    switches.pinged && !PlayerPings.trustsMe(player.uuid) -> Ui.text("skysmapexposer.screen.pings_wait_until_they_trust", player.label)
+                    switches.pinged -> Ui.text("skysmapexposer.screen.stop_sending_your_pings", player.label)
                     else -> Ui.text("skysmapexposer.screen.send_your_pings_by", player.label)
                 },
-                active = trusted,
-            ) { PlayerPings.setPingedTo(player.uuid, !pinged) }
+                active = switches.trusted,
+            ) { switches.flipPing() }
 
             stateButton(
-                index, 3, if (locked) Ui.text("skysmapexposer.screen.unlock") else Ui.text("skysmapexposer.screen.lock"),
-                if (locked) Ui.text("skysmapexposer.screen.stop_following", player.label)
+                index, 3, if (switches.locked) Ui.text("skysmapexposer.screen.unlock") else Ui.text("skysmapexposer.screen.lock"),
+                if (switches.locked) Ui.text("skysmapexposer.screen.stop_following", player.label)
                 else Ui.text("skysmapexposer.screen.follow_their_pin_keeps", player.label),
                 // To the very end of the list.
                 width = BUTTON + GAP,
-            ) { LockedPlayers.set(onShow[index].player, !locked) }
+            ) { switches.flipLock(onShow[index].player) }
         }
     }
 

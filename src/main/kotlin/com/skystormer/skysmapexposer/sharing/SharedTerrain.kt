@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
+import com.skystormer.skysmapexposer.Offers
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
@@ -18,7 +19,6 @@ import com.skystormer.skysmapexposer.download.UnreadableRegion
 import com.skystormer.skysmapexposer.int
 import com.skystormer.skysmapexposer.orConfirmed
 import com.skystormer.skysmapexposer.packXZ
-import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.sharing.ShareFormat.unzigzag
 import com.skystormer.skysmapexposer.sharing.ShareFormat.varint
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
@@ -56,7 +56,6 @@ import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.BitSet
-import java.util.concurrent.ThreadLocalRandom
 
 /**
  * Terrain shared by file (`.smemap`, in the game folder's `shared maps` folder), for either map:
@@ -425,13 +424,13 @@ object SharedTerrain {
 
     // ---- opening ----
 
-    private val opened = LinkedHashMap<Int, Opened>()
+    private val opened = Offers<Opened>(KEEP_OPENED)
 
     /** File [id] opened lately, or null once it has been let go of. */
     fun opened(id: Int): Opened? = opened[id]
 
     /** The id of the map file opened last, if any is still open. */
-    fun lastOpened(): Int? = opened.keys.lastOrNull()
+    fun lastOpened(): Int? = opened.newest
 
     /**
      * Files dropped onto the game window: opens every `.smemap` one, and nothing else (a drive or
@@ -481,9 +480,7 @@ object SharedTerrain {
     /** Keeps opened [file] and offers to add it in chat. Client thread. */
     private fun offer(path: Path, file: Opened) {
         val player = Minecraft.getInstance().player ?: return
-        val id = ThreadLocalRandom.current().nextInt(1 shl 30)
-        opened[id] = file
-        opened.trimTo(KEEP_OPENED, emptyList())
+        val id = opened.add(file)
         val name = Ui.nameOf(file.dimensionId)
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
@@ -506,9 +503,10 @@ object SharedTerrain {
         Ui.tell(
             line
                 .append("\n").append(BackUpChoice.line(file.backUp ?: Config.backUpBefore, sizes) { "/mapexposer shared $id with ${it.word}" }).append("\n")
-                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
-                .append(Component.literal(" "))
-                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))
+                .append(ChatButton.row(
+                    ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")),
+                    ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")),
+                ))
         )
     }
 

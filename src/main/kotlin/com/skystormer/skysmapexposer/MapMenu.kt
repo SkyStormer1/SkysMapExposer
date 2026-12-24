@@ -9,11 +9,11 @@ import com.skystormer.skysmapexposer.gui.ShareScreen
 import com.skystormer.skysmapexposer.gui.WaypointShareScreen
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.overlay.ClearRules
-import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.pins.MapShapes
 import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.PlayerSwitches
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -146,14 +146,10 @@ object MapMenu {
         val map = MapMods.adapter ?: return emptyList()
         val entries = ArrayList<Entry>()
         if (pin is Markers.Player) {
-            val locked = LockedPlayers.isLocked(pin.uuid)
-            entries += Entry("lock", Ui.text(if (locked) "skysmapexposer.pin.unlock" else "skysmapexposer.pin.lock_on", pin.label)) { LockedPlayers.set(pin, !locked) }
-            val trusted = PlayerPings.isTrusted(pin.uuid)
-            entries += Entry("trust", Ui.text(if (trusted) "skysmapexposer.screen.untrust" else "skysmapexposer.screen.trust")) { PlayerPings.setTrusted(pin.uuid, !trusted) }
-            if (trusted) {
-                val pinged = PlayerPings.isPingedTo(pin.uuid)
-                entries += Entry("pingto", Ui.text(if (pinged) "skysmapexposer.screen.unping" else "skysmapexposer.screen.ping")) { PlayerPings.setPingedTo(pin.uuid, !pinged) }
-            }
+            val switches = PlayerSwitches(pin.uuid)
+            entries += Entry("lock", Ui.text(if (switches.locked) "skysmapexposer.pin.unlock" else "skysmapexposer.pin.lock_on", pin.label)) { switches.flipLock(pin) }
+            entries += Entry("trust", switches.trustLabel) { switches.flipTrust() }
+            if (switches.trusted) entries += Entry("pingto", switches.pingLabel) { switches.flipPing() }
         }
         if (dimension != null) {
             // Into the pin's own dimension's waypoints, wherever you are, as shared waypoints and Go to's are.

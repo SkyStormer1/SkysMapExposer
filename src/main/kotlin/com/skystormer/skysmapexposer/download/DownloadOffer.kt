@@ -49,23 +49,22 @@ object DownloadOffer {
 
     private fun ask(x: Int, z: Int, picked: ShareFormat.Area?, dimension: String?, region: String, what: Config.BackUp) {
         val download = "/mapexposer download with ${what.word}" + (dimension?.let { " in \"$it\"" } ?: "")
-        val here = if (picked != null) {
+        // Where your map has nothing only, and over your own map too.
+        val (unexplored, all) = if (picked != null) {
             val blocks = "${picked.left * 16} ${picked.top * 16} ${picked.right * 16 + 15} ${picked.bottom * 16 + 15}"
             val size = Ui.text("skysmapexposer.chat.chunks_you_picked", picked.width, picked.height)
-            ChatButton.of(Ui.text("skysmapexposer.chat.picked_area_unexplored"), "$download area $blocks", Ui.text("skysmapexposer.chat.only_where_your_map", size))
-                .copy().append(" ")
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.picked_area"), "$download area $blocks all", Ui.text("skysmapexposer.chat.all_over_your_own", size)))
+            ChatButton.of(Ui.text("skysmapexposer.chat.picked_area_unexplored"), "$download area $blocks", Ui.text("skysmapexposer.chat.only_where_your_map", size)) to
+                ChatButton.of(Ui.text("skysmapexposer.chat.picked_area"), "$download area $blocks all", Ui.text("skysmapexposer.chat.all_over_your_own", size))
         } else {
-            ChatButton.of(Ui.text("skysmapexposer.chat.this_region_unexplored"), "$download region $x $z", Ui.text("skysmapexposer.chat.only_where_your_map", region))
-                .copy().append(" ")
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.this_region"), "$download region $x $z all", Ui.text("skysmapexposer.chat.all_over_your_own", region)))
+            ChatButton.of(Ui.text("skysmapexposer.chat.this_region_unexplored"), "$download region $x $z", Ui.text("skysmapexposer.chat.only_where_your_map", region)) to
+                ChatButton.of(Ui.text("skysmapexposer.chat.this_region"), "$download region $x $z all", Ui.text("skysmapexposer.chat.all_over_your_own", region))
         }
         val message = Component.translatable("skysmapexposer.chat.download_bluemap_into_your")
-            .append(here)
-            .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "$download unexplored", everythingTip("skysmapexposer.chat.download_unexplored_tip")))
-            .append(" ")
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "$download all", everythingTip("skysmapexposer.chat.everywhere_bluemap_has_map")))
+            .append(ChatButton.row(
+                unexplored, all,
+                ChatButton.of(Ui.text("skysmapexposer.chat.everything_unexplored"), "$download unexplored", everythingTip("skysmapexposer.chat.download_unexplored_tip")),
+                ChatButton.of(Ui.text("skysmapexposer.chat.everything"), "$download all", everythingTip("skysmapexposer.chat.everywhere_bluemap_has_map")),
+            ))
             // How much room it takes is only known once one of them is chosen.
             .append("\n").append(BackUpChoice.line(what, null) { "/mapexposer download offer ${it.word}" })
         Ui.tell(message)
