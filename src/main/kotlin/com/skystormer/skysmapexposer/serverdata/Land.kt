@@ -346,9 +346,10 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
                         when (val end = result) {
                             Saved.LATER -> wanted.notSaved(at)
                             Saved.FAILED -> wanted.saved(at, null)
-                            Saved.UNREAD -> wanted.notRead(at)
+                            Saved.UNREAD -> if (wanted.notRead(at)) cantReadAt[at]?.let { sayCantRead(it, x, z) }
                             is Saved.At -> wanted.saved(at, end.time)
                         }
+                        cantReadAt.remove(at)
                     }
                     done(result is Saved.At)
                 }
@@ -363,9 +364,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
             when (e) {
                 is LinkageError -> drop(target, e, broke = true)
                 is IllegalStateException -> drop(target, e, broke = false)
-                is CantRead -> if (cantRead.add(target.name)) {
-                    Log.warn("{} can't say what it has at chunk {}, {}, where you were: places like it stay as they are, and are tried again later", target.name, chunk.pos.x(), chunk.pos.z())
-                }
+                is CantRead -> cantReadAt[at] = target.name
                 else -> say("Could not save chunk {}, {}: {}", chunk.pos, e)
             }
         }
@@ -375,8 +374,16 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         return result
     }
 
-    /** The mods that could not say what they have somewhere, each said once. */
+    /** The mod that just could not say what it has at a chunk. */
+    private val cantReadAt = ConcurrentHashMap<Long, String>()
+
+    /** The mods that never could say what they have somewhere, each said once. */
     private val cantRead = ConcurrentHashMap.newKeySet<String>()
+
+    /** Not after the first try: Distant Horizons can't say it either while it still takes in the land around you. */
+    private fun sayCantRead(name: String, x: Int, z: Int) {
+        if (cantRead.add(name)) Log.warn("{} can't say what it has at chunk {}, {}, where you were: places like it stay as they are until the server has something newer", name, x, z)
+    }
 
     private fun say(message: String, pos: ChunkPos, e: Throwable) {
         if (!closed && failed.incrementAndGet() <= MAX_SAID) Log.warn(message, pos.x(), pos.z(), e.toString())
