@@ -9,8 +9,57 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunkSection
 
-/** What live sync does the same with a 3D tile and a flat one: writing the chunks planned under it into Voxy ([write]). */
+/** What live sync does the same with a 3D tile and a flat one: planning what may be done with the chunks under it ([plan]), and writing them into Voxy ([write]). */
 internal object LiveSyncVoxy {
+
+    /** The chunks something may be done with, and when to look again at those you were in too recently ([VoxySyncPolicy.lookAgainAt]), or 0. */
+    internal class Planned(val chunks: List<VoxyChunk>, val againAt: Long)
+
+    /**
+     * Plans [candidates], none of them loaded. Voxy is only asked about those with no record, and what it has without one is
+     * noted as not ours, so it is not asked again; a fill asks about them all ([FillDelivery.collectPieceChunks]). [leaveOut] says, by
+     * its sync record too, which not to look at; [downgrade] where flat ground may take the place of 3D.
+     */
+    internal fun plan(
+        job: LiveSyncJob,
+        target: VoxyTarget,
+        candidates: List<ChunkPos>,
+        hires3d: Boolean,
+        live: Boolean,
+        checkContent: Boolean,
+        nowMs: Long,
+        changedAfter: (ChunkPos) -> Long,
+        leaveOut: (ChunkPos, Int) -> Boolean,
+        downgrade: (ChunkPos) -> Boolean,
+    ): Planned {
+        val index = job.session.voxySyncIndex
+        var againAt = 0L
+        val planned = ArrayList<VoxyChunk>(candidates.size)
+        for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
+            var mask = -1
+            for (pos in group) {
+                var synced = index.get(job.dimension, pos.x(), pos.z())
+                if (leaveOut(pos, synced)) continue
+                val emptyInVoxy = when {
+                    synced > 0 -> false
+                    index.isExternal(job.dimension, pos.x(), pos.z()) -> false
+                    else -> {
+                        if (mask == -1) mask = target.wantsSectionColumn(section.first, section.second)
+                        val isAir = VoxyTarget.isEmptyIn(mask, pos)
+                        if (!isAir) {
+                            index.markExternal(job.dimension, pos.x(), pos.z())
+                            synced = index.get(job.dimension, pos.x(), pos.z())
+                        }
+                        isAir
+                    }
+                }
+                val chunk = VoxyChunk.plan(job.session, job.dimension, pos, synced, emptyInVoxy, hires3d, downgrade(pos), nowMs, live, checkContent)
+                if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(chunk.seenMs, changedAfter(pos), nowMs))
+                if (chunk.action != VoxySyncPolicy.ChunkAction.SKIP) planned += chunk
+            }
+        }
+        return Planned(planned, againAt)
+    }
 
     /** Whether every chunk that was to be written was, and whether there was any to write. */
     internal class Written(val settled: Boolean, val any: Boolean)

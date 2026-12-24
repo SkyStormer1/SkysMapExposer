@@ -48,8 +48,6 @@ internal object LiveSyncHires {
         val maxCz = Math.floorDiv(maxBz, 16)
 
         val index = job.session.voxySyncIndex
-        val visits = job.session.visits
-        val coverBeforeMs = job.session.server.coverBefore[job.dimension] ?: 0L
         val radiusChunks = if (syncRadius == 0) Int.MAX_VALUE else syncRadius / 16
         val cxCentre = playerChunkX
         val czCentre = playerChunkZ
@@ -76,45 +74,12 @@ internal object LiveSyncHires {
         if (candidates.isEmpty()) return Looked(!skipped)
 
         val target = job.target ?: return Looked(false)
-        var againAt = 0L
-        val planned = ArrayList<VoxyChunk>(candidates.size)
-        for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
-            var mask = -1
-            for (pos in group) {
-                var synced = index.get(job.dimension, pos.x(), pos.z())
-                if (over3dCap && !VoxySyncIndex.isHires3d(synced)) continue
-                val emptyInVoxy = when {
-                    synced > 0 -> false
-                    index.isExternal(job.dimension, pos.x(), pos.z()) -> false
-                    else -> {
-                        if (mask == -1) mask = target.wantsSectionColumn(section.first, section.second)
-                        val bit = ((pos.z() and 1) shl 1) or (pos.x() and 1)
-                        val isAir = (mask and (1 shl bit)) != 0
-                        if (!isAir) {
-                            index.markExternal(job.dimension, pos.x(), pos.z())
-                            synced = index.get(job.dimension, pos.x(), pos.z())
-                        }
-                        isAir
-                    }
-                }
-                val seenMs = job.session.seenInVoxyMillis(job.dimension, pos.x(), pos.z())
-                val action = VoxySyncPolicy.planChunk(
-                    isLoadedNow = false,
-                    emptyInVoxy = emptyInVoxy,
-                    syncedPacked = synced,
-                    visitSeenMs = seenMs,
-                    coverBeforeMs = coverBeforeMs,
-                    targetHires3d = true,
-                    allowQualityDowngrade = false,
-                    isLiveSse = forceNetwork,
-                    checkContentHash = checkContentHash,
-                    nowMs = nowMs,
-                )
-                if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(seenMs, changedAfter(pos), nowMs))
-                if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += VoxyChunk(pos, action, synced, seenMs)
-            }
-        }
-        fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else againAt)
+        val plan = LiveSyncVoxy.plan(
+            job, target, candidates, hires3d = true, forceNetwork, checkContentHash, nowMs, changedAfter,
+            leaveOut = { _, synced -> over3dCap && !VoxySyncIndex.isHires3d(synced) }, downgrade = { false },
+        )
+        val planned = plan.chunks
+        fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else plan.againAt)
         if (planned.isEmpty()) return looked(!skipped)
 
         val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }

@@ -98,58 +98,20 @@ internal object LiveSyncSurface {
                     (abs(originX + tileSize / 2 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
                         abs(originZ + tileSize / 2 - centreBz) > TerrainFill.HYBRID_3D_RADIUS))
             )
-        var againAt = 0L
-        val planned = ArrayList<VoxyChunk>(if (voxyWantsTile) candidates.size else 0)
-        if (voxyWantsTile) {
-            for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
-                var mask = -1
-                for (pos in group) {
-                    val cx = pos.x()
-                    val cz = pos.z()
-                    if (ServerData.covers("Voxy", job.dimension, cx, cz)) {
-                        if (changedAfter(pos) > 0L) skipped = true
-                        continue
-                    }
-                    var synced = index.get(job.dimension, cx, cz)
-                    val emptyInVoxy = when {
-                        synced > 0 -> false
-                        index.isExternal(job.dimension, cx, cz) -> false
-                        else -> {
-                            if (mask == -1) mask = voxyTarget.wantsSectionColumn(section.first, section.second)
-                            val bit = ((cz and 1) shl 1) or (cx and 1)
-                            val isAir = (mask and (1 shl bit)) != 0
-                            if (!isAir) {
-                                index.markExternal(job.dimension, cx, cz)
-                                synced = index.get(job.dimension, cx, cz)
-                            }
-                            isAir
-                        }
-                    }
-                    val allowDowngrade = when (job.source) {
-                        Config.TerrainFillSource.SURFACE -> true
-                        Config.TerrainFillSource.DETAILED_3D -> false
-                        Config.TerrainFillSource.HYBRID ->
-                            abs(cx * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
-                                abs(cz * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
-                    }
-                    val seenMs = job.session.seenInVoxyMillis(job.dimension, cx, cz)
-                    val action = VoxySyncPolicy.planChunk(
-                        isLoadedNow = false,
-                        emptyInVoxy = emptyInVoxy,
-                        syncedPacked = synced,
-                        visitSeenMs = seenMs,
-                        coverBeforeMs = coverBeforeMs,
-                        targetHires3d = false,
-                        allowQualityDowngrade = allowDowngrade,
-                        isLiveSse = forceNetwork,
-                        checkContentHash = checkContentHash,
-                        nowMs = nowMs,
-                    )
-                    if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(seenMs, changedAfter(pos), nowMs))
-                    if (action != VoxySyncPolicy.ChunkAction.SKIP) planned += VoxyChunk(pos, action, synced, seenMs)
+        val plan = if (voxyWantsTile) LiveSyncVoxy.plan(
+            job, voxyTarget, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
+            leaveOut = { pos, _ -> ServerData.covers("Voxy", job.dimension, pos.x(), pos.z()).also { if (it && changedAfter(pos) > 0L) skipped = true } },
+            downgrade = { pos ->
+                when (job.source) {
+                    Config.TerrainFillSource.SURFACE -> true
+                    Config.TerrainFillSource.DETAILED_3D -> false
+                    Config.TerrainFillSource.HYBRID ->
+                        abs(pos.x() * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS || abs(pos.z() * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
                 }
-            }
-        }
+            },
+        ) else LiveSyncVoxy.Planned(emptyList(), 0L)
+        val planned = plan.chunks
+        val againAt = plan.againAt
 
         val wmPlanned = ArrayList<PlannedWorldMapChunk>(if (job.worldMapEnabled) candidates.size else 0)
         if (job.worldMapEnabled) {

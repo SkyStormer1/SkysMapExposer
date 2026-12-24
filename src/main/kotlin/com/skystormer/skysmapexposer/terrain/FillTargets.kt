@@ -320,8 +320,7 @@ class VoxyTarget private constructor(
 
     override fun wants(pos: ChunkPos): Boolean {
         if (closed) return false
-        val bit = ((pos.z() and 1) shl 1) or (pos.x() and 1)
-        return (wantsSectionColumn(pos.x() shr 1, pos.z() shr 1) and (1 shl bit)) != 0
+        return isEmptyIn(wantsSectionColumn(pos.x() shr 1, pos.z() shr 1), pos)
     }
 
     /**
@@ -420,7 +419,7 @@ class VoxyTarget private constructor(
         val masks = HashMap<Pair<Int, Int>, Int>()
         return positions.map {
             val mask = masks.getOrPut((it.x() shr 1) to (it.z() shr 1)) { wantsSectionColumn(it.x() shr 1, it.z() shr 1) }
-            mask and (1 shl (((it.z() and 1) shl 1) or (it.x() and 1))) != 0
+            isEmptyIn(mask, it)
         }
     }
 
@@ -454,6 +453,9 @@ class VoxyTarget private constructor(
         private const val ALL_FOUR = 0b1111
         private val EMPTY_BLOCK_LIGHT = DataLayer()
         private val FULL_SKY_LIGHT = DataLayer(ByteArray(2048) { 0xFF.toByte() })
+
+        /** Whether chunk [pos] is one of the empty ones in [mask], what [wantsSectionColumn] said of its section column. */
+        internal fun isEmptyIn(mask: Int, pos: ChunkPos): Boolean = mask and (1 shl (((pos.z() and 1) shl 1) or (pos.x() and 1))) != 0
 
         /** As [ingestQueueSize], but never "none" when Voxy is not running. */
         fun queued(): Int = VoxyCommon.getInstance()?.ingestService?.taskCount ?: Int.MAX_VALUE

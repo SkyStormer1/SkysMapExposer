@@ -74,47 +74,7 @@ internal object FillDelivery {
         val r = job.radiusChunks
         val c = job.centre
         val progress = job.progress
-        val index = job.session.voxySyncIndex
         val visits = job.session.visits
-        val coverBeforeMs = job.session.server.coverBefore[job.dimension] ?: 0L
-        val voxyOnly = progress.active.singleOrNull() as? VoxyTarget
-
-        if (voxyOnly != null) {
-            for (sz in piece.second * 2 until piece.second * 2 + 2) {
-                for (sx in piece.first * 2 until piece.first * 2 + 2) {
-                    val mask = progress.use(voxyOnly, nowIn()) { voxyOnly.wantsSectionColumn(sx, sz) } ?: continue
-                    for (dz in 0..1) for (dx in 0..1) {
-                        val cx = sx * 2 + dx
-                        val cz = sz * 2 + dz
-                        if (r > 0 && (abs(cx - c.x()) > r || abs(cz - c.z()) > r)) continue
-                        if (loadedForFill(job.dimension, cx, cz) || serverSends(job, voxyOnly, cx, cz)) continue
-                        val pos = ChunkPos(cx, cz)
-                        val emptyInVoxy = (mask and (1 shl ((dz shl 1) or dx))) != 0
-                        val synced = index.get(job.dimension, cx, cz)
-                        val seenMs = job.session.seenInVoxyMillis(job.dimension, cx, cz)
-                        val action = VoxySyncPolicy.planChunk(
-                            isLoadedNow = false,
-                            emptyInVoxy = emptyInVoxy,
-                            syncedPacked = synced,
-                            visitSeenMs = seenMs,
-                            coverBeforeMs = coverBeforeMs,
-                            targetHires3d = targetHires3d,
-                            allowQualityDowngrade = allowQualityDowngrade,
-                            isLiveSse = false,
-                            checkContentHash = false,
-                            nowMs = nowMs,
-                        )
-                        if (action != VoxySyncPolicy.ChunkAction.SKIP) {
-                            plan.chunks += pos
-                            plan.wanted[pos] = mutableListOf(voxyOnly)
-                            plan.voxy[pos] = VoxyChunk(pos, action, synced, seenMs)
-                        }
-                    }
-                }
-            }
-            return plan
-        }
-
         val inPiece = ArrayList<ChunkPos>(BATCH * BATCH)
         for (x in piece.first * BATCH until piece.first * BATCH + BATCH) {
             for (z in piece.second * BATCH until piece.second * BATCH + BATCH) {
@@ -127,6 +87,7 @@ internal object FillDelivery {
             if (target is VoxyTarget) continue
             others[target] = progress.use(target, nowIn()) { target.wanted(inPiece.filterNot { serverSends(job, target, it.x(), it.z()) }) } ?: continue
         }
+        val columns = HashMap<Pair<Int, Int>, Int>()
         for (pos in inPiece) {
             val x = pos.x()
             val z = pos.z()
@@ -134,24 +95,15 @@ internal object FillDelivery {
             for (target in progress.active.toList()) {
                 if (target is VoxyTarget) {
                     if (serverSends(job, target, x, z)) continue
-                    val emptyInVoxy = progress.use(target, nowIn()) { target.wants(pos) } ?: continue
-                    val synced = index.get(job.dimension, x, z)
-                    val seenMs = job.session.seenInVoxyMillis(job.dimension, x, z)
-                    val action = VoxySyncPolicy.planChunk(
-                        isLoadedNow = false,
-                        emptyInVoxy = emptyInVoxy,
-                        syncedPacked = synced,
-                        visitSeenMs = seenMs,
-                        coverBeforeMs = coverBeforeMs,
-                        targetHires3d = targetHires3d,
-                        allowQualityDowngrade = allowQualityDowngrade,
-                        isLiveSse = false,
-                        checkContentHash = false,
-                        nowMs = nowMs,
-                    )
-                    if (action != VoxySyncPolicy.ChunkAction.SKIP) {
+                    // Voxy is asked about four chunks at once.
+                    val column = (x shr 1) to (z shr 1)
+                    val mask = columns[column] ?: progress.use(target, nowIn()) { target.wantsSectionColumn(column.first, column.second) } ?: continue
+                    columns[column] = mask
+                    val synced = job.session.voxySyncIndex.get(job.dimension, x, z)
+                    val planned = VoxyChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade, nowMs)
+                    if (planned.action != VoxySyncPolicy.ChunkAction.SKIP) {
                         wanting += target
-                        plan.voxy[pos] = VoxyChunk(pos, action, synced, seenMs)
+                        plan.voxy[pos] = planned
                     }
                 } else {
                     if (pos !in others[target].orEmpty()) continue

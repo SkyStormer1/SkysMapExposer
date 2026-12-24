@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.FillPieces.tilesUnder
@@ -42,6 +43,32 @@ internal class VoxyChunk(val pos: ChunkPos, val action: VoxySyncPolicy.ChunkActi
         changedAfterMs = changedAfterMs,
         nowMs = nowMs,
     )
+
+    companion object {
+        /**
+         * What may be done with chunk [pos], given its sync record [synced] and whether Voxy has nothing there ([VoxySyncPolicy.planChunk]).
+         * Not asked for chunks you have loaded: those are nobody's but the game's.
+         */
+        fun plan(
+            session: Session, dimension: String, pos: ChunkPos, synced: Int, emptyInVoxy: Boolean, hires3d: Boolean, downgrade: Boolean, nowMs: Long,
+            live: Boolean = false, checkContent: Boolean = false,
+        ): VoxyChunk {
+            val seenMs = session.seenInVoxyMillis(dimension, pos.x(), pos.z())
+            val action = VoxySyncPolicy.planChunk(
+                isLoadedNow = false,
+                emptyInVoxy = emptyInVoxy,
+                syncedPacked = synced,
+                visitSeenMs = seenMs,
+                coverBeforeMs = session.server.coverBefore[dimension] ?: 0L,
+                targetHires3d = hires3d,
+                allowQualityDowngrade = downgrade,
+                isLiveSse = live,
+                checkContentHash = checkContent,
+                nowMs = nowMs,
+            )
+            return VoxyChunk(pos, action, synced, seenMs)
+        }
+    }
 }
 
 /** A 3D tile as read: its hash, and when BlueMap last changed it, or 0. */
