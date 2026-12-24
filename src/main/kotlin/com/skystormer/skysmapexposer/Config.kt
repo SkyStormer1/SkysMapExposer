@@ -67,6 +67,22 @@ object Config {
     private fun finite(value: Double): Double = value.also { require(it.isFinite()) { "not a number: $it" } }
     private fun string(default: String) = setting(default, { it.asString }, ::JsonPrimitive)
 
+    /** 0 (or anything below), or a number from [min] to [max]. */
+    private fun zeroOr(default: Int, min: Int, max: Int) = setting(default, { it.asInt.let { n -> if (n <= 0) 0 else n.coerceIn(min, max) } }, ::JsonPrimitive)
+
+    /** One of an enum's, kept by its name; [read] finds it by that. */
+    private inline fun <reified T : Enum<T>> choice(default: T, noinline read: (String) -> T = { enumValueOf<T>(it) }) =
+        setting(default, { read(it.asString) }, { JsonPrimitive(it.name) })
+
+    /** One of the things a setting can be, as the settings screen lists them. */
+    interface Choice {
+        /** Its name in the language file. */
+        val key: String
+
+        /** Looked up each time it is shown, as the enums are made before the game's language is loaded. */
+        val label: String get() = Ui.text(key)
+    }
+
     private fun settingOf(name: String): Setting<*> = settings.firstOrNull { it.key == name } ?: error("No setting called $name")
 
     /**
@@ -123,30 +139,22 @@ object Config {
     var guessBiomes by bool(true)
 
     /** Which BlueMap data is used for permanent downloads into a map mod's own files. */
-    var downloadQuality by setting(DownloadQuality.STANDARD,
-        { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+    var downloadQuality by choice(DownloadQuality.STANDARD)
 
     /** How a download looks on JourneyMap, which keeps finished pictures; Xaero's map draws its own. */
-    var detailedLook by setting(DetailedLook.EXPLORED,
-        { element -> DetailedLook.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+    var detailedLook by choice(DetailedLook.EXPLORED)
 
-    enum class DetailedLook(private val key: String) {
+    enum class DetailedLook(override val key: String) : Choice {
         EXPLORED("skysmapexposer.settings.detailed_look_explored"),
         NATURAL("skysmapexposer.settings.detailed_look_natural"),
         ORIGINAL("skysmapexposer.settings.detailed_look_original"),
-        ;
-
-        val label: String get() = Ui.text(key)
     }
 
-    enum class DownloadQuality(private val key: String) {
+    enum class DownloadQuality(override val key: String) : Choice {
         STANDARD("skysmapexposer.settings.download_quality_standard"),
         /** The 3D tiles for water alone; land is Standard's. */
         WATER("skysmapexposer.settings.download_quality_water"),
         DETAILED("skysmapexposer.settings.download_quality_detailed"),
-        ;
-
-        val label: String get() = Ui.text(key)
     }
 
     /**
@@ -163,19 +171,12 @@ object Config {
     var otherDimensionArrow by bool(true)
 
     /** Which of BlueMap's players ([showPlayers]) the minimap shows too. */
-    var minimapPlayers by setting(MinimapPlayers.ALWAYS, { element ->
-        val saved = element.asString
-        if (saved == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(saved)
-    }, { JsonPrimitive(it.name) })
+    var minimapPlayers by choice(MinimapPlayers.ALWAYS) { if (it == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(it) }
 
     /** Whether the minimap mirrors BlueMap's players. */
-    enum class MinimapPlayers(private val key: String) {
+    enum class MinimapPlayers(override val key: String) : Choice {
         OFF("skysmapexposer.settings.minimap_players_off"),
         ALWAYS("skysmapexposer.settings.minimap_players_all"),
-        ;
-
-        /** Looked up each time it is shown, as the enum is made before the game's language is loaded. */
-        val label: String get() = Ui.text(key)
     }
 
     /**
@@ -255,20 +256,13 @@ object Config {
     val farTerrain: MutableSet<String> = LinkedHashSet(FAR_MODS)
 
     /** Which BlueMap source fills far-terrain mods (Bobby, Voxy, Distant Horizons). */
-    enum class TerrainFillSource(val key: String) {
+    enum class TerrainFillSource(override val key: String) : Choice {
         HYBRID("skysmapexposer.settings.fill_source_hybrid"),
         SURFACE("skysmapexposer.settings.fill_source_surface"),
         DETAILED_3D("skysmapexposer.settings.fill_source_3d"),
-        ;
-
-        val label: String get() = Ui.text(key)
     }
 
-    var terrainFillSource by setting(
-        TerrainFillSource.HYBRID,
-        { element -> TerrainFillSource.valueOf(element.asString) },
-        { JsonPrimitive(it.name) },
-    )
+    var terrainFillSource by choice(TerrainFillSource.HYBRID)
 
     /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`LiveSync`, `CopySync`). */
     var farLiveSync by bool(false)
@@ -301,11 +295,7 @@ object Config {
     var liveSyncPreferBlueMap by bool(false)
 
     /** Radius in blocks around the player for every live sync (`0` = Full BlueMap). */
-    var voxySyncRadius by setting(
-        4000,
-        { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },
-        ::JsonPrimitive,
-    )
+    var voxySyncRadius by zeroOr(4000, MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS)
 
     /** Servers, by address as [normalise] writes it, whose "not set up" line ([SetupPrompt]) you turned off. */
     val setupDeclined: MutableSet<String> = HashSet()
@@ -317,9 +307,9 @@ object Config {
     var seaFloorHires by bool(false)
 
     /** How far players' heads move on the maps between the positions that come in. */
-    var headMotion by setting(HeadMotion.EXACT, { HeadMotion.valueOf(it.asString) }, { JsonPrimitive(it.name) })
+    var headMotion by choice(HeadMotion.EXACT)
 
-    enum class HeadMotion(private val key: String) {
+    enum class HeadMotion(override val key: String) : Choice {
         /** Along the path they really took, a couple of seconds behind. */
         EXACT("skysmapexposer.settings.far_heads_exact"),
 
@@ -328,10 +318,6 @@ object Config {
 
         /** Each position exactly as it comes in. */
         NONE("skysmapexposer.settings.far_heads_none"),
-        ;
-
-        /** Looked up each time it is shown, as the enum is made before the game's language is loaded. */
-        val label: String get() = Ui.text(key)
     }
 
     /**
@@ -381,7 +367,7 @@ object Config {
      * (in hours, 4 to a week, or 0 for never; each tile a little later than that, so they spread out).
      */
     var tileCheckMinutes by int(15, 1, 24 * 60)
-    var fullDownloadHours by setting(72, { it.asInt.let { hours -> if (hours <= 0) 0 else hours.coerceIn(4, 24 * 7) } }, ::JsonPrimitive)
+    var fullDownloadHours by zeroOr(72, 4, 24 * 7)
 
     /** What the settings offer for [fullDownloadHours]; 0 is off. */
     val FULL_DOWNLOAD_CHOICES = listOf(4, 8, 12, 24, 48, 72, 120, 168, 0)
@@ -399,9 +385,9 @@ object Config {
     var backupLimitMb by int(1024, 0)
 
     /** What is copied before a download, clear or friend's file changes your map ([com.skystormer.skysmapexposer.backups.BackUpChoice]). */
-    var backUpBefore by setting(BackUp.EXPLORED, { BackUp.valueOf(it.asString) }, { JsonPrimitive(it.name) })
+    var backUpBefore by choice(BackUp.EXPLORED)
 
-    enum class BackUp(private val key: String) {
+    enum class BackUp(override val key: String) : Choice {
         /** Regions with land you were in, or that a friend explored. */
         EXPLORED("skysmapexposer.settings.back_up_explored"),
 
@@ -409,8 +395,6 @@ object Config {
         ALL("skysmapexposer.settings.back_up_all"),
         NONE("skysmapexposer.settings.back_up_none"),
         ;
-
-        val label: String get() = Ui.text(key)
 
         /** In commands. */
         val word: String get() = name.lowercase()
@@ -583,21 +567,26 @@ object Config {
     }
 
     private fun server(entry: JsonObject) = Server(
-        addresses = entry.getAsJsonArray("addresses")?.map { it.asString }
+        addresses = entry.get("addresses")?.let(::names)
             ?: listOfNotNull(entry.get("address")?.asString),
         url = entry.get("url").asString,
         maps = entry.getAsJsonObject("maps")?.entrySet()
             ?.associate { (dimension, map) -> dimension to map.asString }
             ?: emptyMap(),
-        off = entry.getAsJsonArray("off")?.map { it.asString }?.toSet() ?: emptySet(),
+        off = entry.get("off")?.let(::names)?.toSet() ?: emptySet(),
         coverBefore = entry.getAsJsonObject("coverBefore")?.entrySet()
             ?.associate { (dimension, time) -> dimension to time.asLong }
             ?: emptyMap(),
     )
 
     /** A list of names, as [farTerrain] and [setupDeclined] are saved. */
+    private fun names(element: JsonElement): List<String> = element.asJsonArray.map { it.asString }
+
+    private fun namesJson(names: Iterable<String>) = JsonArray().also { list -> names.forEach(list::add) }
+
+    /** Reads [names] in place of what is in [into], unless they can't be read. */
     private fun readNames(element: JsonElement, into: MutableSet<String>) {
-        val names = element.asJsonArray.map { it.asString }
+        val names = names(element)
         into.clear()
         into.addAll(names)
     }
@@ -613,7 +602,7 @@ object Config {
 
     private fun playersJson(lists: Map<String, Set<UUID>>) = JsonObject().also { servers ->
         lists.forEach { (server, players) ->
-            servers.add(server, JsonArray().also { list -> players.forEach { list.add(it.toString()) } })
+            servers.add(server, namesJson(players.map { it.toString() }))
         }
     }
 
@@ -669,22 +658,18 @@ object Config {
         // Left out while empty, so a settings file only grows them once pings have been used.
         if (trustsMe.isNotEmpty()) json.add("trustsMe", playersJson(trustsMe))
         if (toldTrust.isNotEmpty()) json.add("toldTrust", playersJson(toldTrust))
-        json.add("farTerrain", JsonArray().also { list -> farTerrain.sorted().forEach(list::add) })
-        json.add("serverMapsOff", JsonArray().also { list -> serverMapsOff.sorted().forEach(list::add) })
-        json.add("setupDeclined", JsonArray().also { list -> setupDeclined.sorted().forEach(list::add) })
+        json.add("farTerrain", namesJson(farTerrain.sorted()))
+        json.add("serverMapsOff", namesJson(serverMapsOff.sorted()))
+        json.add("setupDeclined", namesJson(setupDeclined.sorted()))
         val array = JsonArray()
         for (server in servers) {
             val entry = JsonObject()
-            val addresses = JsonArray()
-            server.addresses.forEach(addresses::add)
-            entry.add("addresses", addresses)
+            entry.add("addresses", namesJson(server.addresses))
             entry.addProperty("url", server.url)
             val maps = JsonObject()
             server.maps.forEach { (dimension, map) -> maps.addProperty(dimension, map) }
             entry.add("maps", maps)
-            val off = JsonArray()
-            server.off.forEach(off::add)
-            entry.add("off", off)
+            entry.add("off", namesJson(server.off))
             val cover = JsonObject()
             server.coverBefore.forEach { (dimension, time) -> cover.addProperty(dimension, time) }
             entry.add("coverBefore", cover)
