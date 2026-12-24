@@ -10,12 +10,13 @@ Fixes only: nothing new, and no settings changed.
 - Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
 - Leaving the server right after an undo on Xaero's map no longer brings part of the undone download back. If you close the game that quickly, it is put right when you join again. Anything you explored after the undo is left alone.
 - Undoing a big change on Xaero's map is much faster: about two minutes less for 2,000 regions.
+- Undo on JourneyMap's map holds now when JourneyMap saves the undone picture over it, and keeps what you explored meanwhile. If it can't be made to hold, you are told.
 - Undo finds a download you left the server during.
 - If the game crashes during a download, clear, friend's map, restore, undo or redo, undo takes back that one, not the change before it.
 - `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
 - Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
 - When Xaero can't save a region (a full drive, a file in use), a download or clear no longer says it is done: it names that region as not saved, and live sync tries it again. A copy is never taken of a file that is missing your newest exploring.
-- On networks with several worlds behind one address, putting a copy back on Xaero's map no longer mixes one world's map into another's.
+- On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
 - JourneyMap: leaving no longer deletes the waypoints you saved from markers, or that were shared with you.
 - JourneyMap on 26.3 and 26.4: blocks read from its cache are no longer taken for air, which left saved terrain files empty.

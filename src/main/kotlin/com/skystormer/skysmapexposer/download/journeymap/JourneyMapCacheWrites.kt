@@ -170,10 +170,12 @@ internal object JourneyMapCacheWrites {
      * Takes back the chunks an undone job wrote (listed in its [ledger]) from [dimension]'s cache:
      * each still as written becomes an empty marked one; any explored since is left alone. With
      * [only], just those regions' chunks (a restore that stopped part way put back no others), and
-     * the rest stay in the ledger for a later restore. Off the client thread; how many were taken back.
+     * the rest stay in the ledger for a later restore. Nothing is taken back while you are in another
+     * world of the network than the one [dimensionFolder] is of. Off the client thread; how many were taken back.
      */
-    fun withdraw(dimension: String, ledger: Path, only: Set<Pair<Int, Int>>? = null): Int {
+    fun withdraw(dimension: String, dimensionFolder: Path, ledger: Path, only: Set<Pair<Int, Int>>? = null): Int {
         if (!working || !Files.isRegularFile(ledger)) return 0
+        if (!JourneyMapFiles.sameFolder(JourneyMapFiles.dimensionFolder(dimension), dimensionFolder)) return 0
         val target = Target.of(dimension) ?: return 0
         var taken = 0
         try {

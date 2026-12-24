@@ -45,6 +45,11 @@ internal object JourneyMapFiles {
      */
     fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
 
+    /** Whether [folder] is the day map folder of [dimension] in the world you are in now, and not in another of the same network. Client thread. */
+    fun isShown(dimension: String, folder: Path): Boolean = sameFolder(dayFolder(dimension), folder)
+
+    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
+
     /** How JourneyMap names its region pictures ([regionFile]), to date them by ([RegionAges]). */
     val REGION_NAMES = RegionAges.Names("*.png", Regex("(-?\\d+),(-?\\d+)\\.png"))
 
@@ -75,15 +80,17 @@ internal object JourneyMapFiles {
      * but has not saved yet, which has no file for its first minute. Client thread.
      */
     fun regions(dimension: String, folder: Path): List<Pair<Int, Int>> {
-        val held = try {
-            RegionImageCache.INSTANCE.regionImageSets.mapNotNull { set -> set.regionCoord?.takeIf { it.dimDir == folder.parent }?.let { it.regionX to it.regionZ } }
-        } catch (e: LinkageError) {
-            Log.warn("This JourneyMap keeps its map differently; land it has not saved yet is not looked for: {}", e.toString())
-            emptyList()
-        }
-        return Backups.regionsAnd(folder, held) { (x, z) ->
+        return Backups.regionsAnd(folder, heldRegions(folder.parent)) { (x, z) ->
             heldDay(folder.parent, dimension, x, z)?.let(::pixelsOf)?.any { it ushr 24 != 0 } == true
         }
+    }
+
+    /** The regions JourneyMap holds of the dimension folder [dimensionFolder] in memory. Client thread. */
+    fun heldRegions(dimensionFolder: Path): List<Pair<Int, Int>> = try {
+        RegionImageCache.INSTANCE.regionImageSets.mapNotNull { set -> set.regionCoord?.takeIf { it.dimDir == dimensionFolder }?.let { it.regionX to it.regionZ } }
+    } catch (e: LinkageError) {
+        Log.warn("This JourneyMap keeps its map differently; land it has not saved yet is not looked for: {}", e.toString())
+        emptyList()
     }
 
     private fun heldSet(dimensionFolder: Path, regionX: Int, regionZ: Int) =
