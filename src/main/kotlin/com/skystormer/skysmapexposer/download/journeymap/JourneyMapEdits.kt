@@ -71,6 +71,8 @@ internal object JourneyMapEdits {
         val regionZ: Int,
         val cache: ((IntArray) -> Unit)? = null,
         val prepare: (() -> Unit)? = null,
+        /** The chunk cache has it already, so it goes on after a cancel too. */
+        val begun: Boolean = false,
         /** Told on the game thread once the region is as [apply] made it. */
         val wrote: (() -> Unit)? = null,
         val apply: (IntArray, Path) -> ChunkCount,
@@ -100,6 +102,8 @@ internal object JourneyMapEdits {
         /** Edits for regions JourneyMap held when their turn came, by region, and since when. */
         val waiting = LinkedHashMap<Pair<Int, Int>, Pair<Edit, Long>>()
         var retriedAt = 0L
+        /** The edit whose turn it is, while JourneyMap still saves what it had of its region. */
+        var next: Edit? = null
 
         /**
          * Region files are read, changed and written here, one at a time, so a 512 × 512 picture's
@@ -538,6 +542,7 @@ internal object JourneyMapEdits {
     private fun drain(running: Job) {
         running.ready.clear()
         running.waiting.clear()
+        running.next = null
         // Looked at first: a result is added before the count drops, so none is left behind.
         val idle = running.writing.get() == 0
         while (true) {
@@ -559,24 +564,32 @@ internal object JourneyMapEdits {
             // It stops after what the writer has, as Xaero's map stops after the region it is on:
             // regions handed over but not begun, and those waiting for JourneyMap, are let go.
             running.ready.clear()
-            running.waiting.clear()
+            running.waiting.values.removeIf { (edit) -> !edit.begun }
+            running.next = null
         } else {
-            if (running.writing.get() < MAX_WRITING) running.ready.poll()?.let { change(running, it) }
-            if (running.waiting.isNotEmpty() && now - running.retriedAt > RETRY_MS) {
-                running.retriedAt = now
-                for ((at, waited) in running.waiting.entries.toList()) {
-                    val (edit, since) = waited
-                    if (!JourneyMapFiles.held(running.folder.parent, edit.regionX, edit.regionZ)) {
-                        running.waiting.remove(at)
-                        write(running, edit)
-                    } else if (now - since > WAIT_MS) {
-                        running.waiting.remove(at)
-                        running.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
-                    }
+            if (running.writing.get() < MAX_WRITING) (running.next ?: running.ready.poll())?.let { edit ->
+                // New land it only just let go of is not in the file yet, nor in the copy that would be made of it.
+                running.next = edit.takeIf { !JourneyMapFiles.isInFile(running.folder.parent, it.regionX, it.regionZ) && !JourneyMapFiles.held(running.folder.parent, it.regionX, it.regionZ) }
+                if (running.next == null) change(running, edit)
+            }
+        }
+        if (running.waiting.isNotEmpty() && now - running.retriedAt > RETRY_MS) {
+            running.retriedAt = now
+            for ((at, waited) in running.waiting.entries.toList()) {
+                val (edit, since) = waited
+                if (JourneyMapFiles.isInFile(running.folder.parent, edit.regionX, edit.regionZ)) {
+                    running.waiting.remove(at)
+                    write(running, edit)
+                } else if (JourneyMapFiles.held(running.folder.parent, edit.regionX, edit.regionZ) && writeHeld(running, edit)) {
+                    // Opened again since.
+                    running.waiting.remove(at)
+                } else if (now - since > WAIT_MS) {
+                    running.waiting.remove(at)
+                    running.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
                 }
             }
         }
-        val handedAll = running.found && running.ready.isEmpty() && running.writing.get() == 0 && running.written.isEmpty()
+        val handedAll = running.found && running.ready.isEmpty() && running.next == null && running.writing.get() == 0 && running.written.isEmpty()
         if (handedAll && running.waiting.isEmpty()) return finish(running)
         // Only regions JourneyMap holds are left: the edit isn't over until it lets go.
         running.waitingFor = if (handedAll) Ui.plural("skysmapexposer.edit.waiting_for_journeymap_let", running.waiting.size, running.title) else null
@@ -662,7 +675,7 @@ internal object JourneyMapEdits {
         // there since ([JourneyMapFiles.handOver]). If it will not take it,
         // the region is named as written but kept open, as it may yet be saved over; its copy stays
         // for an undo. The rest is told of the file either way, so it matches what is on the drive.
-        val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
         if (holder != null && !JourneyMapFiles.handOver(holder, done.was ?: pixels, pixels)) job.skipped.add(edit.regionX, edit.regionZ, WRITTEN_KEPT_OPEN)
         else {
             job.counted(done.changed)
@@ -679,7 +692,7 @@ internal object JourneyMapEdits {
      */
     private fun writeHeld(job: Job, edit: Edit): Boolean {
         // Held, but not its day picture: nothing of JourneyMap's would be written over the file.
-        val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
             ?: return true.also { write(job, edit) }
         if (!JourneyMapFiles.canReplace(holder)) return false
         val before = JourneyMapFiles.pixelsOf(holder) ?: return false
@@ -709,12 +722,16 @@ internal object JourneyMapEdits {
     /**
      * Client thread: a held region's change ([pixels], made from [before]; [native] the same as the game
      * holds pictures) handed to JourneyMap, only where JourneyMap has drawn nothing since. If it let
-     * go of the region meanwhile, its file is changed instead.
+     * go of the region meanwhile, its file is changed instead, once that has what it drew ([JourneyMapFiles.isInFile]).
      */
     private fun afterHeld(job: Job, edit: Edit, before: IntArray, pixels: IntArray, native: IntArray?, changed: ChunkCount) {
-        val holder = JourneyMapFiles.heldDay(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
+        val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, edit.regionX, edit.regionZ)
         // Its columns are in the chunk cache already.
-        if (holder == null || JourneyMapFiles.pixelsOf(holder) == null) return write(job, Edit(edit.regionX, edit.regionZ, wrote = edit.wrote, apply = edit.apply))
+        if (holder == null || JourneyMapFiles.pixelsOf(holder) == null) {
+            // Not before JourneyMap has saved what it drew there last.
+            job.waiting[edit.regionX to edit.regionZ] = Edit(edit.regionX, edit.regionZ, begun = true, wrote = edit.wrote, apply = edit.apply) to System.currentTimeMillis()
+            return
+        }
         val replaced = JourneyMapFiles.handOver(holder, before, pixels, native)
         // JourneyMap would not take it: listed as kept open, never dropped without a word. Its
         // backup stays, and a later download fills it in once JourneyMap lets the region go.

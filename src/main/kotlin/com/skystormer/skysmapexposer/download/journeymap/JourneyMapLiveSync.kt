@@ -98,7 +98,7 @@ internal object JourneyMapLiveSync {
         val rx = patch.regionX
         val rz = patch.regionZ
         if (JourneyMapFiles.held(folder.parent, rx, rz)) {
-            val holder = JourneyMapFiles.heldDay(folder.parent, patch.dimension, rx, rz)
+            val holder = JourneyMapFiles.heldToChange(folder.parent, patch.dimension, rx, rz)
             if (holder != null) {
                 val pixels = JourneyMapFiles.pixelsOf(holder)
                 if (pixels != null) {
@@ -130,6 +130,13 @@ internal object JourneyMapLiveSync {
                 // A disk-only edit here could overwrite terrain it holds and is about to save.
                 return
             }
+        }
+
+        // JourneyMap may only just have let go of it, with new land that is not in the file yet: this one goes first once it is.
+        // It may well hold the region, but not its day picture.
+        if (!JourneyMapFiles.held(folder.parent, rx, rz) && !JourneyMapFiles.isInFile(folder.parent, rx, rz)) {
+            afterCopy = patch
+            return
         }
 
         writing.incrementAndGet()
@@ -204,7 +211,7 @@ internal object JourneyMapLiveSync {
         if (pixels != null) {
             val rx = done.patch.regionX
             val rz = done.patch.regionZ
-            JourneyMapFiles.heldDay(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
+            JourneyMapFiles.heldToChange(done.folder.parent, done.patch.dimension, rx, rz)?.let { holder ->
                 val now = JourneyMapFiles.pixelsOf(holder)
                 val before = done.before
                 if (now == null || before == null) {
