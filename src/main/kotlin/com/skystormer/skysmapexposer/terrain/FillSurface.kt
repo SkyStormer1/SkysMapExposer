@@ -44,8 +44,7 @@ internal object FillSurface {
         downloads: ExecutorService,
         layout: BlueMap.MapLayout,
         renderedTiles: Set<Pair<Int, Int>>,
-        pieces: List<Pair<Int, Int>>,
-        pieceTilesList: List<Set<Pair<Int, Int>>>,
+        pieces: Map<Pair<Int, Int>, Set<Pair<Int, Int>>>,
         counts: Counts,
         tracker: TileProgress,
         flatBefore: FlatBefore,
@@ -79,15 +78,14 @@ internal object FillSurface {
             }
         }
 
-        val tilesOf = pieces.zip(pieceTilesList).toMap()
-        val left = PiecesLeft(pieces, job.aroundX, job.aroundZ) { some, x, z -> orderSurfacePiecesByTile(some, tileSize, x, z) }
+        val left = PiecesLeft(pieces.keys.toList(), job.aroundX, job.aroundZ) { some, x, z -> orderSurfacePiecesByTile(some, tileSize, x, z) }
         val retries = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
 
         // [piece] is over: done with, unless [missed] some of it that gets another try.
         fun settle(piece: Pair<Int, Int>, missed: Boolean) {
             if (!missed || !retries.failed(piece, System.currentTimeMillis())) {
                 retries.done(piece)
-                tracker.finishPiece(tilesOf.getValue(piece))
+                tracker.finishPiece(pieces.getValue(piece))
             }
             updateFillMessage(job)
         }

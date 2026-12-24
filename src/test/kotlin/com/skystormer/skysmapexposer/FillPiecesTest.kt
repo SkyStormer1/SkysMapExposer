@@ -225,10 +225,10 @@ class FillPiecesTest {
     private fun run(job: FillJob, tiles: Set<Pair<Int, Int>>): Counts {
         val counts = Counts()
         val pieces = buildPiecesFromTiles(tiles, 40, job.centre, job.radiusChunks)
-        val under = pieces.map { pieceSurfaceTiles(it, 40, tiles, job.centre, job.radiusChunks).toSet() }
+        val under = pieces.associateWith { pieceSurfaceTiles(it, 40, tiles, job.centre, job.radiusChunks).toSet() }
         val downloads = Executors.newFixedThreadPool(2)
         try {
-            runSurfacePieces(job, game.session.blueMap, downloads, BlueMap.MapLayout(40, 5, 1), tiles, pieces, under, counts, trackerFor(job, emptyList(), under).surface, FlatBefore(job, game.session.blueMap, 40, tiles))
+            runSurfacePieces(job, game.session.blueMap, downloads, BlueMap.MapLayout(40, 5, 1), tiles, under, counts, trackerFor(job, emptyList(), under.values).surface, FlatBefore(job, game.session.blueMap, 40, tiles))
         } finally {
             downloads.shutdownNow()
         }

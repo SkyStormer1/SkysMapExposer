@@ -162,7 +162,7 @@ internal object FillEstimate {
      * What the size guesses of the three sources share, for [blocks] around [x], [z] (0: the whole map). BlueMap is only asked
      * for what the guess needs, and once.
      */
-    private class EstimateParts(
+    internal class EstimateParts(
         private val session: Session,
         private val map: String,
         private val x: Int,

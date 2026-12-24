@@ -3,13 +3,7 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
-import com.skystormer.skysmapexposer.terrain.FillHires.FlatBefore
-import com.skystormer.skysmapexposer.terrain.FillPieces.buildHiresPieces
-import com.skystormer.skysmapexposer.terrain.FillPieces.buildPiecesFromTiles
-import com.skystormer.skysmapexposer.terrain.FillPieces.discoverSurfaceTiles
 import com.skystormer.skysmapexposer.terrain.FillTracker.finishMessage
-import com.skystormer.skysmapexposer.terrain.FillPieces.pieceHiresTiles
-import com.skystormer.skysmapexposer.terrain.FillPieces.pieceSurfaceTiles
 import com.skystormer.skysmapexposer.terrain.FillHires.runHiresPieces
 import com.skystormer.skysmapexposer.terrain.FillSurface.runSurfacePieces
 import com.skystormer.skysmapexposer.terrain.FillTracker.summary
@@ -30,7 +24,6 @@ import java.nio.file.Path
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /**
  * Fills Bobby, Voxy and Distant Horizons with terrain rebuilt from BlueMap, around
@@ -237,7 +230,8 @@ object TerrainFill {
         return Ui.text("skysmapexposer.fill.started", targets.joinToString(", ") { it.name }, areaLabel)
     }
 
-    private fun work(job: FillJob) {
+    /** The whole of a fill, on its own thread. */
+    internal fun work(job: FillJob) {
         val blueMap = BlueMap(job.session.server.url)
         job.blueMap = blueMap
         val downloads = Executors.newFixedThreadPool(DOWNLOADERS, daemonThreads("SkysMapExposer terrain tiles"))
@@ -245,11 +239,7 @@ object TerrainFill {
             Thread(task, "SkysMapExposer terrain rebuild").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
         }
         try {
-            when (job.source) {
-                Config.TerrainFillSource.SURFACE -> workSurface(job, blueMap, downloads)
-                Config.TerrainFillSource.DETAILED_3D -> workDetailed3D(job, blueMap, downloads, builders)
-                Config.TerrainFillSource.HYBRID -> workHybrid(job, blueMap, downloads, builders)
-            }
+            workThrough(job, blueMap, downloads, builders)
             if (!job.cancelled) job.progressValue = 1f
         } catch (e: Throwable) {
             if (job.cancelled) {
@@ -309,58 +299,21 @@ object TerrainFill {
         runCatching { SafeFiles.deleteTree(folder, skipFailures = true) }
     }
 
-    private fun workSurface(job: FillJob, blueMap: BlueMap, downloads: ExecutorService) {
-        val layout = blueMap.layout(job.map)
-        val discovery = discoverSurfaceTiles(blueMap, job.map, layout, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, job.radiusChunks * 16) { job.cancelled }
-        val pieces = buildPiecesFromTiles(discovery.tiles, layout.tileSize, job.centre, job.radiusChunks)
-        val pieceTiles = pieces.map { pieceSurfaceTiles(it, layout.tileSize, discovery.tiles, job.centre, job.radiusChunks).toSet() }
-        val tracker = trackerFor(job, emptyList(), pieceTiles)
+    private fun workThrough(job: FillJob, blueMap: BlueMap, downloads: ExecutorService, builders: ExecutorService) {
+        val plan = FillPlan(job, blueMap)
+        val tracker = trackerFor(job, plan.hiresPieces.values, plan.surfacePieces.values)
         val counts = Counts()
-        runSurfacePieces(job, blueMap, downloads, layout, discovery.tiles, pieces, pieceTiles, counts, tracker.surface, FlatBefore(job, blueMap, layout.tileSize, discovery.tiles))
-        finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = false)
-    }
-
-    private fun workDetailed3D(job: FillJob, blueMap: BlueMap, downloads: ExecutorService, builders: ExecutorService) {
-        val hires = blueMap.hiresLayout(job.map)
-        val textures = ChunkRebuilder.Textures(blueMap.textures(job.map))
-        val lowres = runCatching { blueMap.layout(job.map) }.getOrNull()
-        val discovery = lowres?.let { discoverSurfaceTiles(blueMap, job.map, it, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, job.radiusChunks * 16) { job.cancelled } }
-        val flatBefore = if (lowres != null && discovery != null) FlatBefore(job, blueMap, lowres.tileSize, discovery.tiles) else null
-        val pieces = buildHiresPieces(hires, lowres, discovery?.tiles, job.centre, job.radiusChunks)
-        val pieceTiles = pieces.map { pieceHiresTiles(it, hires, job.centre, job.radiusChunks).toSet() }
-        val tracker = trackerFor(job, pieceTiles, emptyList())
-        val counts = Counts()
-        runHiresPieces(job, blueMap, downloads, builders, hires, textures, pieces, pieceTiles, counts, tracker.hires, flatBefore, chunkCap = Int.MAX_VALUE)
-        finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = true)
-    }
-
-    private fun workHybrid(job: FillJob, blueMap: BlueMap, downloads: ExecutorService, builders: ExecutorService) {
-        val hires = blueMap.hiresLayout(job.map)
-        val textures = ChunkRebuilder.Textures(blueMap.textures(job.map))
-        val lowres = blueMap.layout(job.map)
-        val radiusBlocks = job.radiusChunks * 16
-        val discovery = discoverSurfaceTiles(blueMap, job.map, lowres, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, radiusBlocks) { job.cancelled }
-        val flatBefore = FlatBefore(job, blueMap, lowres.tileSize, discovery.tiles)
-        val radius3dChunks = HybridCore.within(radiusBlocks) / 16
-        val hiresPieces = buildHiresPieces(hires, lowres, discovery.tiles, job.centre, radius3dChunks)
-        val surfacePieces = if (HybridCore.hasMore(radiusBlocks)) {
-            buildPiecesFromTiles(discovery.tiles, lowres.tileSize, job.centre, job.radiusChunks).filter { (bx, bz) ->
-                abs(bx * BATCH + BATCH / 2 - job.centre.x()) > radius3dChunks ||
-                    abs(bz * BATCH + BATCH / 2 - job.centre.z()) > radius3dChunks
-            }
-        } else emptyList()
-        val hiresPieceTiles = hiresPieces.map { pieceHiresTiles(it, hires, job.centre, radius3dChunks).toSet() }
-        val surfacePieceTiles = surfacePieces.map { pieceSurfaceTiles(it, lowres.tileSize, discovery.tiles, job.centre, job.radiusChunks).toSet() }
-        val tracker = trackerFor(job, hiresPieceTiles, surfacePieceTiles)
-        val counts = Counts()
-        runHiresPieces(
-            job, blueMap, downloads, builders, hires, textures, hiresPieces, hiresPieceTiles, counts, tracker.hires, flatBefore,
-            chunkCap = HybridCore.MOST_CHUNKS,
-        )
-        if (!job.cancelled && job.progress.active.isNotEmpty() && surfacePieces.isNotEmpty()) {
-            runSurfacePieces(job, blueMap, downloads, lowres, discovery.tiles, surfacePieces, surfacePieceTiles, counts, tracker.surface, flatBefore)
+        plan.detailed?.let {
+            runHiresPieces(
+                job, blueMap, downloads, builders, it.layout, it.textures, plan.hiresPieces, counts, tracker.hires, plan.flat?.before,
+                chunkCap = if (job.source == Config.TerrainFillSource.HYBRID) HybridCore.MOST_CHUNKS else Int.MAX_VALUE,
+            )
         }
-        finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = hiresPieces.isNotEmpty())
+        val more = plan.detailed == null || (!job.cancelled && job.progress.active.isNotEmpty() && plan.surfacePieces.isNotEmpty())
+        if (plan.flat != null && more) {
+            runSurfacePieces(job, blueMap, downloads, plan.flat.layout, plan.flat.rendered, plan.surfacePieces, counts, tracker.surface, plan.flat.before)
+        }
+        finishMessage(job, counts, is3d = plan.hiresPieces.isNotEmpty())
     }
 
     internal fun nowIn(): String? = MapExposerClient.here()?.let(Ui::dimensionName)

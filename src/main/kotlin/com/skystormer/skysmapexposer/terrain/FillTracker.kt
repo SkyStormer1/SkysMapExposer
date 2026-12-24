@@ -12,7 +12,7 @@ import com.skystormer.skysmapexposer.terrain.FillEstimate.checkedHere
  * How far a fill is with one kind of tile, 3D or flat. [pieces] has the tiles each piece needs, and [seedAverage] is how big a
  * tile is taken to be until one came. [changed] is called after each step.
  */
-internal class TileProgress(pieces: List<Set<Pair<Int, Int>>>, private val seedAverage: Long, private val changed: () -> Unit) {
+internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val seedAverage: Long, private val changed: () -> Unit) {
     /** How many pieces still need each tile. */
     private val remaining = HashMap<Pair<Int, Int>, Int>()
 
@@ -83,8 +83,8 @@ internal class TileProgress(pieces: List<Set<Pair<Int, Int>>>, private val seedA
  * [changed] is called after each step, one at a time.
  */
 internal class TransferTracker(
-    hiresPieceTiles: List<Set<Pair<Int, Int>>>,
-    surfacePieceTiles: List<Set<Pair<Int, Int>>>,
+    hiresPieceTiles: Collection<Set<Pair<Int, Int>>>,
+    surfacePieceTiles: Collection<Set<Pair<Int, Int>>>,
     seedHiresAvg: Long,
     seedSurfaceAvg: Long,
     private val changed: (TransferTracker) -> Unit = {},
@@ -116,7 +116,7 @@ internal object FillTracker {
     internal class Counts(var built: Int = 0, var empty: Int = 0, var asked: Int = 0, var found: Int = 0)
 
     /** Follows how far [job] is with these tiles, for its bar and its message. */
-    internal fun trackerFor(job: FillJob, hiresPieceTiles: List<Set<Pair<Int, Int>>>, surfacePieceTiles: List<Set<Pair<Int, Int>>>): TransferTracker {
+    internal fun trackerFor(job: FillJob, hiresPieceTiles: Collection<Set<Pair<Int, Int>>>, surfacePieceTiles: Collection<Set<Pair<Int, Int>>>): TransferTracker {
         fun show(tracker: TransferTracker) {
             job.doneTiles.set(tracker.doneTiles)
             job.downloadedBytes.set(tracker.downloadedBytes)
@@ -134,20 +134,20 @@ internal object FillTracker {
         return tracker
     }
 
-    internal fun finishMessage(job: FillJob, built: Int, empty: Int, asked: Int, found: Int, is3d: Boolean) {
+    internal fun finishMessage(job: FillJob, counts: Counts, is3d: Boolean) {
         val progress = job.progress
         job.message = if (!job.cancelled && progress.active.isEmpty()) {
             job.failed = true
             Ui.text("skysmapexposer.fill.stopped_no_mod_can", summary(job), progress.afterword())
-        } else if (!job.cancelled && asked > 0 && found == 0 && progress.unreadable == 0) {
+        } else if (!job.cancelled && counts.asked > 0 && counts.found == 0 && progress.unreadable == 0) {
             val key = if (is3d) "skysmapexposer.fill.nothing_build_bluemap_map" else "skysmapexposer.fill.nothing_build_bluemap_surface"
             Ui.text(key, job.map, job.targets.joinToString(", ") { it.name })
         } else {
             Ui.text(if (job.cancelled) "skysmapexposer.fill.stopped" else "skysmapexposer.fill.done", summary(job)) +
-                (if (empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", empty) else "") + progress.afterword()
+                (if (counts.empty > 0) Ui.plural("skysmapexposer.fill.chunks_bluemap_never_drew", counts.empty) else "") + progress.afterword()
         }
         if (job.leftToServer) job.message += " " + Ui.text("skysmapexposer.fill.left_to_server")
-        Log.info("Terrain fill ({}): {} chunks built in {} s; {}; {} of {} BlueMap tiles found for map '{}'", job.source, built, (System.nanoTime() - job.startedAt) / 1_000_000_000L, summary(job), found, asked, job.map)
+        Log.info("Terrain fill ({}): {} chunks built in {} s; {}; {} of {} BlueMap tiles found for map '{}'", job.source, counts.built, (System.nanoTime() - job.startedAt) / 1_000_000_000L, summary(job), counts.found, counts.asked, job.map)
     }
 
     internal fun summary(job: FillJob): String = synchronized(job.sent) {

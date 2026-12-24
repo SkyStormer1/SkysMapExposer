@@ -137,7 +137,7 @@ internal object FillHires {
         private val layout: BlueMap.HiresLayout,
         private val downloads: ExecutorService,
         private val progress: TileProgress,
-        pieces: List<Set<Pair<Int, Int>>>,
+        pieces: Collection<Set<Pair<Int, Int>>>,
     ) {
         private val shared = SharedTiles<HiresTileEntry?>(KEPT_TILES)
         private val spare = sparesOf(job.session)
@@ -204,8 +204,7 @@ internal object FillHires {
         builders: ExecutorService,
         layout: BlueMap.HiresLayout,
         textures: ChunkRebuilder.Textures,
-        pieces: List<Pair<Int, Int>>,
-        pieceTilesList: List<Set<Pair<Int, Int>>>,
+        pieces: Map<Pair<Int, Int>, Set<Pair<Int, Int>>>,
         counts: Counts,
         tracker: TileProgress,
         flatBefore: FlatBefore?,
@@ -217,11 +216,10 @@ internal object FillHires {
         val rebuilders = ThreadLocal.withInitial { ChunkRebuilder(tb, biomes, job.factory, job.minY, job.height, filterDeepCaves = true) }
         val emptySection = LevelChunkSection(job.factory.createForBlockStates(), job.factory.createForBiomes())
         val progress = job.progress
-        val tiles = HiresTiles(job, blueMap, layout, downloads, tracker, pieceTilesList)
+        val tiles = HiresTiles(job, blueMap, layout, downloads, tracker, pieces.values)
         val loggedFailures = AtomicInteger()
         val pending = ArrayDeque<Pending>()
-        val tilesOf = pieces.zip(pieceTilesList).toMap()
-        val left = PiecesLeft(pieces, job.aroundX, job.aroundZ, ::orderPiecesByDistance)
+        val left = PiecesLeft(pieces.keys.toList(), job.aroundX, job.aroundZ, ::orderPiecesByDistance)
         val retries = RetryLater<Pair<Int, Int>>(RETRY_WAITS_MS)
 
         // Hands a rebuilt piece to the mods, in order, here on the fill's own thread.
@@ -262,7 +260,7 @@ internal object FillHires {
                 if (pending.isNotEmpty()) finish(pending.removeFirst()) else if (!waitForRetries(job, retries)) break
                 continue
             }
-            val pieceTiles = tilesOf.getValue(piece)
+            val pieceTiles = pieces.getValue(piece)
             val lastTry = retries.lastTry(piece)
             val done = if (retries.again(piece)) emptyList() else tiles.starting(pieceTiles)
             val plan = collectPieceChunks(piece, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = System.currentTimeMillis())
