@@ -54,7 +54,7 @@ internal object XaeroLiveSync {
         var tileChunkPos = 0
         var writtenAt = 0L
         val since = System.currentTimeMillis()
-        var loadSince = since
+        val opening = XaeroOpening(folder, patch.layer, patch.regionX, patch.regionZ, LOAD_WAIT, since)
         val tally = XaeroWriter.Tally()
         val synced = BitSet(LivePatch.CHUNKS_PER_REGION)
         val external = BitSet(LivePatch.CHUNKS_PER_REGION)
@@ -109,10 +109,10 @@ internal object XaeroLiveSync {
     private val queue = WorldMapPatchQueue(MAX_QUEUE)
     private var active: Active? = null
     private val turns = PatchTurns()
-    private class Saving(val save: XaeroWriter.Save, val active: Active) {
-        val region: MapRegion get() = save.region
-    }
-    private val saving = ArrayList<Saving>()
+    private val saves = XaeroSaves<Active>(
+        SAVE_WAIT, "Worldmap live sync: Xaero had not saved region {}_{} after {} s; continuing", ::saved,
+        // Not in the file: tried again later, never noted as up to date.
+    ) { _, active -> if (active.patch.isCurrent) active.patch.putBack(failed = true) }
     private var palette: XaeroPalette? = null
     private var paletteSession: Session? = null
     private var paletteDimension: String? = null
@@ -121,7 +121,7 @@ internal object XaeroLiveSync {
 
     /** Whether region ([x], [z]) is the one being brought up to date, or is still being saved. */
     fun isAt(x: Int, z: Int): Boolean =
-        active?.patch?.let { it.regionX == x && it.regionZ == z } == true || saving.any { it.region.regionX == x && it.region.regionZ == z }
+        active?.patch?.let { it.regionX == x && it.regionZ == z } == true || saves.isAt(x, z)
 
     fun enqueue(patch: WorldMapLivePatch): Boolean {
         if (Minecraft.getInstance().hasSingleplayerServer()) return false
@@ -132,7 +132,7 @@ internal object XaeroLiveSync {
     /** Drops what is not written yet. The server's land goes back in line, and is still noted once saved, as it goes on after a change of settings. */
     fun forget() {
         stop(putBack = active?.patch?.isCurrent == true)
-        saving.removeAll { !it.active.patch.isCurrent }
+        saves.drop { !it.patch.isCurrent }
         queue.clear()
         palette = null
         paletteSession = null
@@ -145,33 +145,24 @@ internal object XaeroLiveSync {
 
     /** Whatever caused it is not tried without end. */
     private fun afterError() {
-        val asked = saving.map { it.active.patch }
-        saving.clear()
+        val asked = saves.takeAll().map { it.patch }
         (asked + listOfNotNull(active?.patch)).forEach { if (it.isCurrent) it.putBack(failed = true) }
         releaseUntouched(active.also { active = null })
         forget()
     }
 
+    /** Xaero has saved what was written for [written]: noted as up to date, but for the chunks you have been at since. */
+    private fun saved(written: Active) {
+        val patch = written.patch
+        if (!patch.isCurrent) return
+        val visits = patch.records?.visits
+        patch.dropSeen(written.synced, written.external) { x, z -> (visits?.lastSeenMillis(patch.dimension, x, z) ?: 0L) >= written.since }
+        patch.recordOutcome(written.synced, written.external)
+    }
+
     private fun tickInner() {
         val now = System.currentTimeMillis()
-        saving.removeAll { pending ->
-            val state = pending.save.state()
-            val saved = state == XaeroWriter.SaveState.SAVED
-            if (saved && pending.active.patch.isCurrent) {
-                val patch = pending.active.patch
-                val visits = patch.records?.visits
-                val synced = pending.active.synced
-                val external = pending.active.external
-                patch.dropSeen(synced, external) { x, z -> (visits?.lastSeenMillis(patch.dimension, x, z) ?: 0L) >= pending.active.since }
-                patch.recordOutcome(synced, external)
-            }
-            val late = !saved && now - pending.save.asked > SAVE_WAIT
-            if (late) Log.warn("Worldmap live sync: Xaero had not saved region {}_{} after {} s; continuing", pending.region.regionX, pending.region.regionZ, SAVE_WAIT / 1000)
-            // Not in the file: tried again later, never noted as up to date.
-            val failed = late || state == XaeroWriter.SaveState.FAILED
-            if (failed && pending.active.patch.isCurrent) pending.active.patch.putBack(failed = true)
-            saved || failed
-        }
+        saves.look(now)
 
         val minecraft = Minecraft.getInstance()
         val owner = LiveCopies.owner()
@@ -187,12 +178,12 @@ internal object XaeroLiveSync {
         // None chosen yet.
         if (dimension.currentMultiworld == null) return
 
-        if (active == null && saving.size < MAX_SAVING) {
+        if (active == null && saves.size < MAX_SAVING) {
             val next = turns.next { if (Config.worldMapLiveSync) queue.poll() else null }
             if (next != null) {
                 if (!next.isCurrent) return
                 // Another dimension's map is on screen, or this region is still being saved.
-                if (next.dimension != currentDimId || saving.any { it.region.regionX == next.regionX && it.region.regionZ == next.regionZ }) {
+                if (next.dimension != currentDimId || saves.isAt(next.regionX, next.regionZ)) {
                     next.putBack(failed = false)
                     return
                 }
@@ -220,7 +211,7 @@ internal object XaeroLiveSync {
         val land = pixelsOf(current.patch, level, deadline) ?: return
 
         if (current.region == null && current.patch.replace.isEmpty) {
-            val existing = processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)
+            val existing = current.opening.held(processor)
             if (existing != null && existing.isLoaded && allFillEmptyAlreadyMapped(processor, current)) {
                 return nothingToFill(current)
             }
@@ -247,13 +238,13 @@ internal object XaeroLiveSync {
                 }
             }
             // Loading the region is timed from here, not from the start of the copy.
-            current.loadSince = now
+            current.opening.startAgain(now)
         }
 
-        val region = current.region ?: XaeroWriter.loaded(processor, current.folder, current.patch.regionX, current.patch.regionZ, current.patch.layer)
+        val region = current.region ?: current.opening.loaded(processor)
         if (region == null) {
-            current.asked = processor.getLeafMapRegion(current.patch.layer, current.patch.regionX, current.patch.regionZ, false)
-            if (now - current.loadSince > LOAD_WAIT) {
+            current.asked = current.opening.held(processor)
+            if (current.opening.late(now)) {
                 Log.warn("Worldmap live sync: Xaero did not load region {}_{} within {} s", current.patch.regionX, current.patch.regionZ, LOAD_WAIT / 1000)
                 stop(putBack = true, failed = true)
             }
@@ -310,12 +301,8 @@ internal object XaeroLiveSync {
         }
     }
 
-    /** Has Xaero save [region], written for [current], and looks after that until it has ([saving]). */
-    private fun save(current: Active, region: MapRegion) {
-        val save = XaeroWriter.Save(region, current.folder)
-        XaeroWriter.finishLive(region)
-        saving.add(Saving(save, current))
-    }
+    /** Has Xaero save [region], written for [current], and looks after that until it has ([saves]). */
+    private fun save(current: Active, region: MapRegion) = saves.ask(region, current.folder, current) { XaeroWriter.finishLive(region) }
 
     /** What to write for [patch], as Xaero's blocks. Null until the colours it needs have been worked out. */
     private fun pixelsOf(patch: LivePatch, level: ClientLevel, deadline: Long): XaeroWriter.Pixels? {

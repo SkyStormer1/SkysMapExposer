@@ -1,9 +1,11 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.xaero.XaeroOpening
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 
 /** When something that failed or was asked is tried again. */
 class RetryTest {
@@ -64,5 +66,15 @@ class RetryTest {
         pause.failed()
         now += 2 * second
         assertTrue(pause.mayTry(), "it starts over")
+    }
+
+    @Test
+    fun xaeroIsGivenItsTimeToLoadARegionAgainFromWhenItIsToldTo() {
+        val opening = XaeroOpening(Path.of("map"), 0, 1, 2, wait = 30, since = 100)
+        assertFalse(opening.late(130))
+        assertTrue(opening.late(131))
+        opening.startAgain(120)
+        assertFalse(opening.late(150))
+        assertTrue(opening.late(151))
     }
 }
