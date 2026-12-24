@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import java.util.concurrent.atomic.AtomicInteger
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.download.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.construct
@@ -59,6 +60,9 @@ internal object JourneyMapCacheWrites {
     internal val ADDED = intArrayOf(15, 9, 4, 12)
     internal val WITHDRAWN = intArrayOf(15, 9, 4, 11)
 
+    /** So many errors go in the log, not one for each region of a big download. */
+    private const val MOST_TOLD = 20
+
     /** False once JourneyMap's classes turned out not to be as expected; nothing more is tried. */
     @Volatile
     var working = true
@@ -68,6 +72,14 @@ internal object JourneyMapCacheWrites {
         if (!working) return
         working = false
         Log.warn("Downloaded and shared areas will not be kept in JourneyMap's chunk cache ({}): {}", why, e.toString())
+    }
+
+    private val troubles = AtomicInteger()
+
+    /** An error while [why]: only one in JourneyMap's own classes ends it all. A file in use or a full drive may be over the next time. */
+    private fun trouble(why: String, e: Throwable) {
+        if (e is LinkageError || e is ReflectiveOperationException || e is ClassCastException) stop(why, e)
+        else if (troubles.incrementAndGet() <= MOST_TOLD) Log.warn("Not kept in JourneyMap's chunk cache ({}): {}", why, e.toString())
     }
 
     /** Which kind chunk [chunk] of [JourneyMapChunkCache] is, read with its light. */
@@ -165,7 +177,7 @@ internal object JourneyMapCacheWrites {
     private fun failed(regionX: Int, regionZ: Int, e: Throwable) {
         if (e is NotOpened) {
             if (toldNotOpened.add(e.folder)) Log.warn("Not keeping downloaded and shared areas in JourneyMap's chunk cache, from region {}, {} on: {}", regionX, regionZ, e.message)
-        } else stop(Ui.text("skysmapexposer.jm.writing_region", regionX, regionZ), e)
+        } else trouble(Ui.text("skysmapexposer.jm.writing_region", regionX, regionZ), e)
     }
 
     /**
@@ -389,7 +401,7 @@ internal object JourneyMapCacheWrites {
         } catch (e: NotOpened) {
             Log.warn("Could not take what was undone back out of JourneyMap's chunk cache: {}", e.message)
         } catch (e: Throwable) {
-            stop(Ui.text("skysmapexposer.jm.taking_back_undone_jobs"), e)
+            trouble(Ui.text("skysmapexposer.jm.taking_back_undone_jobs"), e)
         }
         return taken to put
     }

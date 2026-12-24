@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.backups.Backups
@@ -117,7 +118,22 @@ internal object JourneyMapLiveSync {
         patch.recordOutcome(synced, external)
     }
 
+    /** The patch this tick works on, to go back in line if it hits an error. */
+    private var inHand: LivePatch? = null
+
     fun tick() {
+        TickGuard.run("Worldmap live sync", { afterError() }) { tickInner() }
+    }
+
+    private fun afterError() {
+        val asked = listOfNotNull(inHand, afterCopy)
+        inHand = null
+        afterCopy = null
+        asked.forEach { if (it.isCurrent) it.putBack(failed = true) }
+    }
+
+    private fun tickInner() {
+        inHand = null
         while (true) {
             val done = written.poll() ?: break
             afterWrite(done)
@@ -130,6 +146,7 @@ internal object JourneyMapLiveSync {
 
         val patch = afterCopy ?: painted.poll() ?: return paintNext()
         afterCopy = null
+        inHand = patch
         if (!patch.isCurrent) return
         if (!patch.switchedOn) return patch.putBack(failed = false)
 
