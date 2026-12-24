@@ -41,6 +41,8 @@ class SkippedRegions {
     companion object {
         const val SHOWN = 5
         val NOT_LOADED get() = Ui.text("skysmapexposer.skipped.xaero_did_not_load")
+        /** Written into Xaero's map, but Xaero could not save it, or not in time: it may be gone after a restart. */
+        val NOT_SAVED get() = Ui.text("skysmapexposer.skipped.xaero_did_not_save")
         val ADVICE get() = Ui.text("skysmapexposer.skipped.advice")
 
         /** A region of a terrain file that could not be read, on every map ([UnreadableRegion]). */

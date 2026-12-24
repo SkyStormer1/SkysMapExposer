@@ -532,6 +532,23 @@ object Backups {
         return Restored(restored, before)
     }
 
+    /** When [file] was last written, or null if there is none. */
+    fun dateOf(file: Path): Long? = try {
+        Files.getLastModifiedTime(file).toMillis()
+    } catch (e: IOException) {
+        null
+    }
+
+    /**
+     * Whether a map that says it is done saving [file], asked to at [asked], really wrote it: it is newer than that, or
+     * dated otherwise than [before], for a drive with a clock of its own. With no file, only if there was no land to
+     * save ([hadLand]): a map takes an empty region's file away.
+     */
+    fun wasSaved(file: Path, asked: Long, before: Long?, hadLand: Boolean): Boolean {
+        val now = dateOf(file) ?: return !hadLand
+        return now >= asked - DATES_APART_MS || now != before
+    }
+
     /**
      * Whether [entry] of [batch] is in [target] as [putBackFile] put it there: the same file, by its size and date, or none
      * for an [ABSENT] one. Two drives may keep a date to the second or two only ([DATES_APART_MS]).

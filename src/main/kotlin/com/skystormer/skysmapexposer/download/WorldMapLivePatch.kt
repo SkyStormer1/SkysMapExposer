@@ -75,6 +75,10 @@ class WorldMapLivePatch(
     val replace: BitSet,
     val hashes: IntArray,
 ) {
+    /** How often it could not be saved, and when it may be tried again ([WorldMapPatchQueue.tryAgain]). */
+    internal var tries = 0
+    internal var notBefore = 0L
+
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
     fun recordOutcome(synced: BitSet, external: BitSet) {
         val index = session?.worldMapSyncIndex ?: return
@@ -135,6 +139,10 @@ class WorldMapLivePatch(
 
     companion object {
         const val CHUNKS_PER_REGION = 1024
+
+        /** How often a patch that can't be saved is tried, and how long it waits after each time. */
+        const val MAX_TRIES = 5
+        const val TRY_AGAIN_MS = 5_000L
     }
 }
 
@@ -151,12 +159,21 @@ class WorldMapPatchQueue(private val maxQueued: Int = 8) {
         else entries[key] = patch
     }
 
+    /** [patch] could not be saved: back in line, last, unless that failed too often. What came for its region meanwhile is newer, and goes over it. */
     @Synchronized
-    fun poll(): WorldMapLivePatch? {
-        val iter = entries.entries.iterator()
-        if (!iter.hasNext()) return null
-        val patch = iter.next().value
-        iter.remove()
+    fun tryAgain(patch: WorldMapLivePatch) {
+        if (++patch.tries >= WorldMapLivePatch.MAX_TRIES) return
+        patch.notBefore = System.currentTimeMillis() + WorldMapLivePatch.TRY_AGAIN_MS * patch.tries
+        val key = Triple(patch.dimension, patch.regionX, patch.regionZ)
+        entries.remove(key)?.let(patch::mergeFrom)
+        entries[key] = patch
+    }
+
+    /** The next one in line that is not waiting to be tried again. */
+    @Synchronized
+    fun poll(now: Long = System.currentTimeMillis()): WorldMapLivePatch? {
+        val patch = entries.values.firstOrNull { it.notBefore <= now } ?: return null
+        entries.values.remove(patch)
         return patch
     }
 

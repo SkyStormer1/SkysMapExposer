@@ -12,6 +12,7 @@ Fixes only: nothing new, and no settings changed.
 - If the game crashes during a download, clear, friend's map, restore, undo or redo, undo takes back that one, not the change before it.
 - `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
 - Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
+- When Xaero can't save a region (a full drive, a file in use), a download or clear no longer says it is done: it names that region as not saved, and live sync tries it again. A copy is never taken of a file that is missing your newest exploring.
 - On networks with several worlds behind one address, putting a copy back on Xaero's map no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
 - JourneyMap: leaving no longer deletes the waypoints you saved from markers, or that were shared with you.

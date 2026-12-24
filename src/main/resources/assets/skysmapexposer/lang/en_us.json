@@ -936,6 +936,7 @@
   "skysmapexposer.waypoint.nether_roof_tip": "At %s, on the Nether roof. It shows when you are in the Nether.",
   "skysmapexposer.waypoint.height_unknown_tip": "At %s, height unknown. It shows when you are in the Overworld.",
   "skysmapexposer.skipped.xaero_did_not_load": "Xaero did not load it",
+  "skysmapexposer.skipped.xaero_did_not_save": "Xaero could not save it (is the drive full?), so it may be gone after a restart",
   "skysmapexposer.skipped.advice": "Each one says why. Run it again for those regions (having the map show them first helps); one that keeps failing may have a damaged file",
   "skysmapexposer.skipped.regions_skipped.one": "%s region skipped: %s",
   "skysmapexposer.skipped.regions_skipped.other": "%s regions skipped: %s",
