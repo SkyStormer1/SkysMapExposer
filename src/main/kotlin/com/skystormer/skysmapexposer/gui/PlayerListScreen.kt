@@ -259,7 +259,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
                 if (locked) Ui.text("skysmapexposer.screen.unlock") else Ui.text("skysmapexposer.screen.lock"), x, y, listWidth - (x - left),
                 if (locked) Ui.text("skysmapexposer.screen.stop_following", player.label)
                 else Ui.text("skysmapexposer.screen.follow_their_pin_keeps", player.label),
-                active = Session.current != null,
+                active = true,
             ) { LockedPlayers.set(onShow[index].player, !locked) }
             y += ROW + GAP
         }
@@ -267,7 +267,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /** What the list says when it has nobody to show, and why. */
     private fun emptyText(): String = when {
-        Session.current == null -> Ui.text("skysmapexposer.common.no_bluemap")
+        Session.current == null && !FarPlayers.fromServer -> Ui.text("skysmapexposer.common.no_bluemap")
         !Config.showPlayers -> Ui.text("skysmapexposer.screen.players_are_switched_off")
         query.isNotBlank() -> Ui.text("skysmapexposer.screen.nobody_here_matches", query)
         allDimensions -> Ui.text("skysmapexposer.screen.bluemap_not_reporting_anybody")

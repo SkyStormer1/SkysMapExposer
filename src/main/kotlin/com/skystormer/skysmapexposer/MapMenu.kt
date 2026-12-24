@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -99,9 +100,9 @@ object MapMenu {
         }
         if (BiomePicks.any) entries += Entry("clearhighlights", Ui.text("skysmapexposer.menu.clear_biome_highlights")) { BiomePicks.clear() }
         val busy = RegionJob.busy()
-        // The list and downloads read BlueMap, and the season is set per BlueMap server, so they are only worth offering on a server that has one.
+        // The server can send players without a BlueMap. Downloads read BlueMap, and the season is set per BlueMap server, so those are only worth offering on a server that has one.
+        if (Session.current != null || FarPlayers.fromServer) entries += Entry("players", Ui.text("skysmapexposer.menu.players_item")) { parent -> Ui.open(PlayerListScreen(parent)) }
         if (Session.current != null) {
-            entries += Entry("players", Ui.text("skysmapexposer.menu.players_item")) { parent -> Ui.open(PlayerListScreen(parent)) }
             val what = click.picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region")
             entries += Entry("download", Ui.text("skysmapexposer.menu.download_bluemap_item"), Ui.text("skysmapexposer.menu.download_tip", what), busy) {
                 DownloadOffer.offer(x, z, click.picked, where)

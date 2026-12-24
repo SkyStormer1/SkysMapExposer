@@ -407,7 +407,8 @@ class Session private constructor(server: Config.Server, val records: ServerReco
          * this computer has none without a BlueMap: nothing is sent or filled there that could need it.
          */
         internal fun recordsFolder(address: String?, server: Config.Server?, folderFor: (String) -> Path): Path? = when {
-            server != null -> folderFor(server.addresses.first())
+            // The first that is there: with a new address put before it, a server is still the one it was.
+            server != null -> server.addresses.map(folderFor).let { all -> all.firstOrNull(Files::isDirectory) ?: all.first() }
             address == null || Config.normalise(address) == MapExposerClient.SINGLE_PLAYER -> null
             else -> folderFor(address)
         }
