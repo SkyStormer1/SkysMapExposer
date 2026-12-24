@@ -15,13 +15,12 @@ import net.minecraft.network.chat.Component
  * groups, or hidden under More, which is laid out the same way. Every change is saved at once and
  * shows the next time the menu opens.
  */
-class MenuEditScreen(private val parent: Screen?, private val map: String) : Screen(Component.translatable("skysmapexposer.screen.edit_menu")) {
+class MenuEditScreen(parent: Screen?, private val map: String) : PagedScreen(parent, Component.translatable("skysmapexposer.screen.edit_menu")) {
 
     private var layout = withAll(MenuLayout.get(map))
 
     /** Which list is shown: the menu, or More. */
     private var showingMore = false
-    private val pages = Pages()
 
     private sealed interface Line {
         class Item(val id: String, val group: Entry.Group?, val index: Int, val count: Int) : Line
@@ -75,8 +74,8 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         // Pages, reset and done, along the bottom.
         val bottom = this.height - ROW - GAP
         val quarter = (width - GAP * 3) / 4
-        addRenderableWidget(Button.builder(Component.literal("<")) { pages.page--; rebuildWidgets() }.bounds(left, bottom - ROW - GAP, quarter / 2 - 2, ROW).build()).active = pages.hasPrevious
-        addRenderableWidget(Button.builder(Component.literal(">")) { pages.page++; rebuildWidgets() }.bounds(left + quarter / 2 + 2, bottom - ROW - GAP, quarter / 2 - 2, ROW).build()).active = pages.hasNext
+        arrow(-1, left, bottom - ROW - GAP, quarter / 2 - 2, ROW).active = pages.hasPrevious
+        arrow(1, left + quarter / 2 + 2, bottom - ROW - GAP, quarter / 2 - 2, ROW).active = pages.hasNext
         addRenderableWidget(StringWidget(left + quarter + GAP, bottom - ROW - GAP + 6, width - quarter - GAP, font.lineHeight,
             Component.translatable("skysmapexposer.screen.page_changes_show_next", pages.page + 1, pages.count), font))
         addRenderableWidget(Button.builder(Component.translatable("skysmapexposer.screen.reset_default")) {
@@ -220,15 +219,7 @@ class MenuEditScreen(private val parent: Screen?, private val map: String) : Scr
         else -> Ui.text("skysmapexposer.screen.coords")
     }
 
-    override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
-        if (!pages.scroll(scrollY)) return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
-        rebuildWidgets()
-        return true
-    }
-
-    override fun onClose() {
-        Ui.open(parent)
-    }
+    override fun showPage() = rebuildWidgets()
 
     private companion object {
         const val WIDTH = 380
