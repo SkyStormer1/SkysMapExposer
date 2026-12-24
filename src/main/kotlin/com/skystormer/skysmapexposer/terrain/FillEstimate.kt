@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.said
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
@@ -15,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import com.skystormer.skysmapexposer.terrain.TerrainFill.DEFAULT_SURFACE_BYTES
-import com.skystormer.skysmapexposer.terrain.TerrainFill.HYBRID_3D_RADIUS
 import com.skystormer.skysmapexposer.terrain.FillPieces.discoverSurfaceTiles
 import com.skystormer.skysmapexposer.terrain.TerrainFill.noneChosen
 import com.skystormer.skysmapexposer.terrain.TerrainFill.radius
@@ -39,7 +40,7 @@ internal object FillEstimate {
             return none
         }
         Log.info("Terrain fill: could not ask BlueMap about map '{}': {}", map, e.toString())
-        return Checked(Ui.text("skysmapexposer.fill.could_not_ask", map, e.message ?: e.javaClass.simpleName), 0, keep = false)
+        return Checked(Ui.text("skysmapexposer.fill.could_not_ask", map, e.said), 0, keep = false)
     }
 
     private val checked = ConcurrentHashMap<String, Checked>()
@@ -56,7 +57,7 @@ internal object FillEstimate {
     fun knownProblem(source: Config.TerrainFillSource = Config.terrainFillSource): String? {
         val session = Session.current ?: return null
         val level = Minecraft.getInstance().level ?: return null
-        val map = session.server.markersFor(level.dimension().identifier().toString()) ?: return null
+        val map = session.server.markersFor(MapExposerClient.dimensionOf(level)) ?: return null
         return checkedHere(session)["$map:${source.name}"]?.problem
     }
 
@@ -68,7 +69,7 @@ internal object FillEstimate {
         val level = minecraft.level ?: return done(Ui.text("skysmapexposer.fill.join_world_first"), null)
         val player = minecraft.player ?: return done(Ui.text("skysmapexposer.fill.join_world_first"), null)
         val session = Session.current ?: return done(Ui.text("skysmapexposer.common.no_bluemap"), null)
-        val map = session.server.markersFor(level.dimension().identifier().toString())
+        val map = session.server.markersFor(MapExposerClient.dimensionOf(level))
             ?: return done(Ui.text("skysmapexposer.fill.no_bluemap_map_set"), null)
         noneChosen()?.let { return done(it, null) }
         val chosen = FillTarget.chosen()
@@ -125,7 +126,7 @@ internal object FillEstimate {
         return try {
             val layout = session.blueMap.hiresLayout(map)
             val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
-            val sampleRadius = if (blocks == 0) HYBRID_3D_RADIUS else blocks
+            val sampleRadius = if (blocks == 0) HybridCore.BLOCKS else blocks
             val surfaceSample = lowres?.let { discoverSurfaceTiles(session.blueMap, map, it, x, z, sampleRadius) }?.tiles
             val candidates = ArrayList<Pair<Int, Int>>()
             if (!surfaceSample.isNullOrEmpty()) {
@@ -182,7 +183,7 @@ internal object FillEstimate {
 
     private fun fallbackNote(discovery: SurfaceDiscovery?): String = when {
         discovery == null -> ""
-        discovery.usedFallbackRadius -> " " + Ui.text("skysmapexposer.fill.full_fallback_note", HYBRID_3D_RADIUS)
+        discovery.usedFallbackRadius -> " " + Ui.text("skysmapexposer.fill.full_fallback_note", HybridCore.BLOCKS)
         discovery.limited -> " " + Ui.text("skysmapexposer.fill.scan_limited_note")
         else -> ""
     }
@@ -217,21 +218,7 @@ internal object FillEstimate {
         coarsest: ((Int, Int) -> BitSet?)?,
     ): Int {
         if (lowres != null && renderedTiles != null) {
-            val coveredHires = HashSet<Pair<Int, Int>>()
-            val minBx = if (blocks == 0) Int.MIN_VALUE else x - blocks
-            val maxBx = if (blocks == 0) Int.MAX_VALUE else x + blocks
-            val minBz = if (blocks == 0) Int.MIN_VALUE else z - blocks
-            val maxBz = if (blocks == 0) Int.MAX_VALUE else z + blocks
-            for ((lx, lz) in renderedTiles) {
-                val tx0 = maxOf(lx * lowres.tileSize, minBx)
-                val tx1 = minOf((lx + 1) * lowres.tileSize - 1, maxBx)
-                val tz0 = maxOf(lz * lowres.tileSize, minBz)
-                val tz1 = minOf((lz + 1) * lowres.tileSize - 1, maxBz)
-                if (tx0 > tx1 || tz0 > tz1) continue
-                for (hx in hires.tileX(tx0)..hires.tileX(tx1)) {
-                    for (hz in hires.tileZ(tz0)..hires.tileZ(tz1)) coveredHires.add(hx to hz)
-                }
-            }
+            val coveredHires = Reach(x, z, blocks).hiresUnder(renderedTiles, lowres.tileSize, hires)
             // Only 3D tiles over land BlueMap drew, off its coarsest pixels (about 25 blocks each), not all of any
             // 500-block tile with land in it. Everything counts if that would take too many downloads or fails.
             if (blocks == 0 || coarsest == null) return coveredHires.size
@@ -245,7 +232,7 @@ internal object FillEstimate {
                 drawn.any(left, top, left + edge - 1, top + edge - 1)
             }
         }
-        val span = if (blocks == 0) HYBRID_3D_RADIUS else blocks
+        val span = if (blocks == 0) HybridCore.BLOCKS else blocks
         return (hires.tileX(x + span) - hires.tileX(x - span) + 1) * (hires.tileZ(z + span) - hires.tileZ(z - span) + 1)
     }
 
@@ -288,13 +275,10 @@ internal object FillEstimate {
         val lowres = runCatching { session.blueMap.layout(map) }.getOrNull()
         val coarsest = lowres?.let { coarsestOnce(session, map, it) }
         val discovery = discoverForEstimate(session, map, lowres, x, z, blocks, coarsest)
-        val radius3d = if (blocks == 0) HYBRID_3D_RADIUS else minOf(blocks, HYBRID_3D_RADIUS)
+        val radius3d = HybridCore.within(blocks)
         val count3d = countHiresTiles(hires, lowres, discovery?.tiles, x, z, radius3d, coarsest)
-        val outerSurface = if (lowres != null && discovery != null && (blocks == 0 || blocks > HYBRID_3D_RADIUS)) {
-            discovery.tiles.count { (lx, lz) ->
-                abs(lx * lowres.tileSize + lowres.tileSize / 2 - x) > HYBRID_3D_RADIUS ||
-                    abs(lz * lowres.tileSize + lowres.tileSize / 2 - z) > HYBRID_3D_RADIUS
-            }
+        val outerSurface = if (lowres != null && discovery != null && HybridCore.hasMore(blocks)) {
+            discovery.tiles.count { (lx, lz) -> HybridCore.isTilePast(lx, lz, lowres.tileSize, x, z) }
         } else 0
         val size = count3d * typicalHiresBytes + outerSurface * DEFAULT_SURFACE_BYTES
         val gzipNote = if (gzipped) "" else Ui.text("skysmapexposer.fill.uncompressed_note")

@@ -205,7 +205,7 @@ class MarkerListScreen(private val parent: Screen?) : Screen(Component.translata
     private fun cells(entry: Row) = ListRowWidget.Cells(
         FindPanel.coordinates(entry.item),
         entry.distance?.let { Ui.number(it.toInt()) + Ui.text("skysmapexposer.screen.metres_away") }.orEmpty(),
-        if (allDimensions) Ui.dimensionName(entry.item.dimension) ?: entry.item.dimension else "",
+        if (allDimensions) Ui.nameOf(entry.item.dimension) else "",
     )
 
     private fun rowButton(key: String, tipKey: String, x: Int, y: Int, active: Boolean = true, onPress: () -> Unit) {

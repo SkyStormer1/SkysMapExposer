@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.sharing
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import java.io.BufferedOutputStream
@@ -48,7 +49,7 @@ class TerrainSave private constructor(private val regions: Int, private val file
             close(keep = true) ?: return
         } catch (e: Exception) {
             Log.error("Could not save terrain to $part", e)
-            return stopped(e.message ?: e.javaClass.simpleName)
+            return stopped(e.said)
         }
         if (size < 0) return tell(SharedTerrain.nothingSaved(oldLeftOut, notLoaded))
         Log.info("Saved the terrain of {} chunks ({} bytes, {} old-season chunks left out) to {}", chunks, size, oldLeftOut, file)
@@ -66,7 +67,7 @@ class TerrainSave private constructor(private val regions: Int, private val file
     fun fail(e: Throwable) {
         if (ended) return
         Log.error("Could not save terrain to $part", e)
-        fail(e.message ?: e.javaClass.simpleName)
+        fail(e.said)
     }
 
     private fun stopped(why: String) {
@@ -151,7 +152,7 @@ class TerrainSave private constructor(private val regions: Int, private val file
 
         private fun couldNotStart(e: Exception): SharedTerrain.Answer {
             Log.error("Could not start saving terrain to a file", e)
-            return SharedTerrain.Answer(Ui.text("skysmapexposer.edit.could_not_save_shared", e.message ?: e.javaClass.simpleName))
+            return SharedTerrain.Answer(Ui.text("skysmapexposer.edit.could_not_save_shared", e.said))
         }
 
         /** Stop saving, from the menu or `terrain cancel`: nothing of the file is kept. The one line to say. */

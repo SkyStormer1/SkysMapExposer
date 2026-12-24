@@ -229,7 +229,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
             rowButton(
                 Ui.text("skysmapexposer.screen.go"), x, y, BUTTON,
                 Ui.text("skysmapexposer.screen.their_head_gets_rainbow", if (entry.dimension == mapDimension) Ui.text("skysmapexposer.screen.zoom_world_map_in", player.label)
-                else Ui.text("skysmapexposer.screen.switch_world_map_zoom", Ui.dimensionName(entry.dimension) ?: entry.dimension, player.label)),
+                else Ui.text("skysmapexposer.screen.switch_world_map_zoom", Ui.nameOf(entry.dimension), player.label)),
                 refresh = false,
             ) { goTo(onShow[index]) }
             x += BUTTON + GAP
@@ -287,7 +287,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
 
     /** A row's tooltip: who, where, in which dimension, and whether you are locked on to them. */
     private fun rowTip(entry: Row, cells: ListRowWidget.Cells) = SafeTooltip.of(
-        Ui.text("skysmapexposer.screen.player_tip", entry.player.label, cells.coordinates, Ui.dimensionName(entry.dimension) ?: entry.dimension) +
+        Ui.text("skysmapexposer.screen.player_tip", entry.player.label, cells.coordinates, Ui.nameOf(entry.dimension)) +
             if (LockedPlayers.isLocked(entry.player.uuid)) Ui.text("skysmapexposer.screen.locked_on_their_head") else Ui.text("skysmapexposer.screen.not_locked_on")
     )
 
@@ -323,7 +323,7 @@ class PlayerListScreen(private val parent: Screen?) : Screen(Component.translata
         // The block they are in, as the map's hover text and a waypoint saved from them say.
         val coordinates = "${player.blockX}, ${player.blockY}, ${player.blockZ}"
         val distance = distanceTo(entry)?.let { it.toInt().toString() + Ui.text("skysmapexposer.screen.metres_away") }.orEmpty()
-        val dimension = if (allDimensions) Ui.dimensionName(entry.dimension) ?: entry.dimension else ""
+        val dimension = if (allDimensions) Ui.nameOf(entry.dimension) else ""
         return ListRowWidget.Cells(coordinates, distance, dimension)
     }
 

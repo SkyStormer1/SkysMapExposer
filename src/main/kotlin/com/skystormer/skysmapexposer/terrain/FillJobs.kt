@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
@@ -64,7 +65,7 @@ internal object FillJobs {
         var aroundX = centre.x()
         var aroundZ = centre.z()
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
-        val progress = FillProgress(targets, Ui.dimensionName(dimension) ?: dimension)
+        val progress = FillProgress(targets, Ui.nameOf(dimension))
         @Volatile var endedAt = 0L
         @Volatile var thread: Thread? = null
         /** Once what it wrote is on the session's records, and those are handed over to be saved. */
@@ -99,7 +100,7 @@ internal object FillJobs {
                     if (mine == 0L) mine = now
                     val since = failingSince.get()
                     if (since != 0L && now - since > OUTAGE_NS && failing.size >= OUTAGE_TILES) {
-                        if (job.blueMapGone == null) job.blueMapGone = e.message ?: e.javaClass.simpleName
+                        if (job.blueMapGone == null) job.blueMapGone = e.said
                         throw e
                     }
                     if (now - mine > OUTAGE_NS) throw e

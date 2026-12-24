@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.backups.xaero
 
+import com.skystormer.skysmapexposer.sizeOrZero
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.backups.MapHome
@@ -95,7 +97,7 @@ object XaeroBackups {
         return submit(id, x, z, Backups.batchFolder(label, origin)) { into ->
             // Before the copy, as you may come there while it is made.
             val then = if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder) else null
-            val size = origin.folder.resolve(file).let { if (Files.isRegularFile(it)) Files.size(it) else 0L }
+            val size = origin.folder.resolve(file).sizeOrZero()
             if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
             then?.write(into, file)
             copied(into.fileName.toString())
@@ -347,7 +349,7 @@ object XaeroBackups {
         val target = preview.target
         val regions = preview.regions.mapNotNull { Backups.regionOf(it.removeSuffix(Backups.ABSENT)) }
         val origin = Origin(target.dimensionId, target.layer, target.folder, Backups.server())
-        afterSaving(origin, regions, { e -> done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName)) }) { saved ->
+        afterSaving(origin, regions, { e -> done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.said)) }) { saved ->
             XaeroRegionReturn.putBack(preview, regions, saved.unsaved, done)
         }
         return null

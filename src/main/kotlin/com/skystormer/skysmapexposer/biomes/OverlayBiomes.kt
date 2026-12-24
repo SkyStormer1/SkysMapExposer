@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.biomes
 
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
@@ -207,7 +209,7 @@ object OverlayBiomes {
      */
     fun isStale(from: Map<String, String>?, madeAt: Long, stored: (Int, Int) -> String?): Boolean {
         if (madeAt == 0L) return true
-        for (tile in holesIn(from)) if (!stored((tile shr 32).toInt(), tile.toInt()).isNullOrEmpty()) return true
+        for (tile in holesIn(from)) if (!stored(xOf(tile), zOf(tile)).isNullOrEmpty()) return true
         return false
     }
 
@@ -228,8 +230,7 @@ object OverlayBiomes {
         val file = fromFile(path)
         if (!Files.exists(file)) return null
         return try {
-            val properties = Properties()
-            Files.newInputStream(file).use(properties::load)
+            val properties = SafeFiles.readProperties(file)
             properties.stringPropertyNames().associateWith { properties.getProperty(it) }
         } catch (e: Exception) {
             null
@@ -388,7 +389,7 @@ object OverlayBiomes {
         val inside = regions.filterTo(HashSet(), limits::inside)
         val unmapped = inside.filter { it !in limits.mapped }
         val ordered = unmapped.sortedBy {
-            Squares.distance((it shr 32).toInt(), it.toInt(), BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
+            Squares.distance(xOf(it), zOf(it), BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
         }
         val index = LongOpenHashSet(finest.size).apply { for ((x, z) in finest) add(packXZ(x, z)) }
         // The edge of BlueMap's map, where it may have been part way through rendering, or render more:
@@ -599,8 +600,8 @@ object OverlayBiomes {
         // Saved again meanwhile: waits until it is quiet.
         if (!settling.remove(ready.key, ready.value)) return true
         val limits = borders[folder] ?: return true
-        val tileX = (tile shr 32).toInt()
-        val tileZ = tile.toInt()
+        val tileX = xOf(tile)
+        val tileZ = zOf(tile)
         var ok = true
         var edge = false
         // The held tiles let go of once for the new picture, not once per region under it, which
@@ -780,23 +781,23 @@ object OverlayBiomes {
         if (!guesses(job.source.dimensionId)) return false.also { wanted.compareAndSet(job, null) }
         for (region in job.regions) {
             if (wanted.get() !== job) return true
-            keptOf(job.source, file(job.source.folder, (region shr 32).toInt(), region.toInt()))
+            keptOf(job.source, file(job.source.folder, xOf(region), zOf(region)))
         }
         for (region in job.far) {
             if (wanted.get() !== job) return true
-            readFar(file(job.source.folder, (region shr 32).toInt(), region.toInt()))
+            readFar(file(job.source.folder, xOf(region), zOf(region)))
         }
         announce()
         val now = System.currentTimeMillis()
         val next = job.regions.firstOrNull {
-            val path = file(job.source.folder, (it shr 32).toInt(), it.toInt())
+            val path = file(job.source.folder, xOf(it), zOf(it))
             needsGuess(keptOf(job.source, path), path, now) && mayGuess(job.source, it, path, now)
         }
         if (next == null) {
             wanted.compareAndSet(job, null)
             return false
         }
-        if (guess(job.source, (next shr 32).toInt(), next.toInt(), keep = true)) madeOnScreen++
+        if (guess(job.source, xOf(next), zOf(next), keep = true)) madeOnScreen++
         return true
     }
 
@@ -811,7 +812,7 @@ object OverlayBiomes {
         val tiled = withTiles[source.folder] ?: return true
         if (region in tiled) return true
         if (now - (emptyAt[path] ?: 0L) < RETRY_MS) return false
-        val held = BlueMapPicture.tilesInRegion((region shr 32).toInt(), region.toInt(), source.tileSize).any { (tx, tz) ->
+        val held = BlueMapPicture.tilesInRegion(xOf(region), zOf(region), source.tileSize).any { (tx, tz) ->
             !source.tiles.storedHash(TileStore.Key(source.mapId, 1, tx, tz)).isNullOrEmpty()
         }
         val allowed = held && borders[source.folder]?.inside(region) != false
@@ -849,8 +850,8 @@ object OverlayBiomes {
         while (swept < job.regions.size) {
             if (wanted.get() != null || sweeping !== job) return true
             val region = job.regions[swept]
-            val x = (region shr 32).toInt()
-            val z = region.toInt()
+            val x = xOf(region)
+            val z = zOf(region)
             val path = file(job.source.folder, x, z)
             val known = kept[path]
             val needed = if (known != null) needsGuess(known, path, now) else stale(job.source, path, BiomeGrids.fileTime(path))

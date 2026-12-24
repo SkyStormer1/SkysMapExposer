@@ -30,27 +30,15 @@ public class MouseHandlerMixin {
     @Inject(method = "onDrop", at = @At("HEAD"), cancellable = true, require = 0)
     //? if >=26.4 {
     /*private void skysmapexposer$onDrop(List<String> paths, CallbackInfo ci) {
-        try {
-            if (MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.droppedText(paths)) ci.cancel();
-        } catch (Throwable e) {
-            HookErrors.skipped("hook for files dropped on the window", e);
-        }
+        if (HookErrors.handled("hook for files dropped on the window", () -> MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.droppedText(paths))) ci.cancel();
     }
     *///?} else if >=26.3 {
     private void skysmapexposer$onDrop(long window, List<String> paths, CallbackInfo ci) {
-        try {
-            if (MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.droppedText(paths)) ci.cancel();
-        } catch (Throwable e) {
-            HookErrors.skipped("hook for files dropped on the window", e);
-        }
+        if (HookErrors.handled("hook for files dropped on the window", () -> MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.droppedText(paths))) ci.cancel();
     }
     //?} else {
     /*private void skysmapexposer$onDrop(long window, List<Path> paths, int failed, CallbackInfo ci) {
-        try {
-            if (MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.dropped(paths)) ci.cancel();
-        } catch (Throwable e) {
-            HookErrors.skipped("hook for files dropped on the window", e);
-        }
+        if (HookErrors.handled("hook for files dropped on the window", () -> MapMods.INSTANCE.getAny() && SharedTerrain.INSTANCE.dropped(paths))) ci.cancel();
     }
     *///?}
 }

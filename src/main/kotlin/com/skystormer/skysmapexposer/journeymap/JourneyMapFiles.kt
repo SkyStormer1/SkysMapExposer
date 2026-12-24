@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.isSameFolder
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.levelKey
@@ -64,9 +65,7 @@ internal object JourneyMapFiles {
     fun mapFolder(dimensionFolder: Path, slice: Int?): Path = dimensionFolder.resolve(slice?.toString() ?: "day")
 
     /** Whether [folder] is that of [layer] of [dimension] in the world you are in now, and not in another of the same network. Client thread. */
-    fun isShown(dimension: String, layer: Int, folder: Path): Boolean = sameFolder(layerFolder(dimension, layer), folder)
-
-    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
+    fun isShown(dimension: String, layer: Int, folder: Path): Boolean = isSameFolder(layerFolder(dimension, layer), folder)
 
     /** How JourneyMap names its region pictures ([regionFile]), to date them by ([RegionAges]). */
     val REGION_NAMES = RegionAges.Names("*.png", Regex("(-?\\d+),(-?\\d+)\\.png"))

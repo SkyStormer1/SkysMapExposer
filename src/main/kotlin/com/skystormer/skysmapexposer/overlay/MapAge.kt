@@ -1,11 +1,13 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.packXZ
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.BitSet
 
 /**
  * Whether what your map shows of a chunk is from before the season began: before its dimension's
@@ -49,11 +51,19 @@ class MapAge private constructor(
         val region = regionMinute(regionX, regionZ)
         if (region == 0) return false
         if (region < seasonStart) return true
-        for (i in 0 until 32 * 32) {
-            val seen = visits.lastSeen(dimensionId, regionX * 32 + i / 32, regionZ * 32 + i % 32)
+        for (i in 0 until InRegion.CHUNKS) {
+            val seen = visits.lastSeen(dimensionId, InRegion.x(regionX, i), InRegion.z(regionZ, i))
             if (seen != 0 && seen < seasonStart) return true
         }
         return false
+    }
+
+    /** The chunks of region ([regionX], [regionZ]) from before [seasonStart], by number ([InRegion]), of [among] if given; null for none. */
+    fun oldIn(regionX: Int, regionZ: Int, among: BitSet? = null): BitSet? {
+        if (among?.isEmpty == true || !mayHoldOld(regionX, regionZ)) return null
+        val old = BitSet(InRegion.CHUNKS)
+        for (i in 0 until InRegion.CHUNKS) if (among?.get(i) != false && isOld(InRegion.x(regionX, i), InRegion.z(regionZ, i))) old.set(i)
+        return old.takeUnless { it.isEmpty }
     }
 
     /** The minute the map's file for the region was last written, or 0 if there is none. */

@@ -68,7 +68,7 @@ class FlatRecordTest {
         for (cell in 0 until FlatRecord.cells(size)) {
             val (xs, zs) = FlatRecord.blocks(-1, 2, size, cell)
             for (z in zs) for (x in xs) seen[(z - 1000) * size + x + 500]++
-            hires += FlatRecord.hiresOver(xs, zs, layout)
+            hires += layout.tilesOver(xs.first, zs.first, xs.last, zs.last)
         }
         assertTrue(seen.all { it == 1 })
         val all = HashSet<Pair<Int, Int>>()

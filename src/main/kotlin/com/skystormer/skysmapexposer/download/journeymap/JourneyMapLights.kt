@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
@@ -140,7 +141,7 @@ internal object JourneyMapLights {
         for (chunk in relit) for (dz in -NEAR..NEAR) for (dx in -NEAR..NEAR) {
             val x = (chunk and 31) + dx
             val z = (chunk shr 5) + dz
-            near.getOrPut(rx + (x shr 5) to rz + (z shr 5)) { HashSet() } += (z and 31) * 32 + (x and 31)
+            near.getOrPut(rx + (x shr 5) to rz + (z shr 5)) { HashSet() } += InRegion.index(x, z)
         }
         for ((at, reached) in near) {
             val here = at == rx to rz

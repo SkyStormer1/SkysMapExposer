@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
@@ -140,7 +141,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
         val patch = Patch(line, batch, drawn)
         for (index in 0 until MapQueue.CHUNKS) {
             val seen = batch[index] ?: continue
-            val (x, z) = batch.regionX * 32 + (index and 31) to batch.regionZ * 32 + (index shr 5)
+            val (x, z) = InRegion.x(batch.regionX, index) to InRegion.z(batch.regionZ, index)
             if (isRealNow(level, x, z)) continue
             if (mayReplace(patch.drawn, x, z, seen.time)) patch.replace.set(index)
             else if (patch.isCave || !records.worldMapSyncIndex.isExternal(dimension, x, z)) patch.fillEmpty.set(index)
@@ -206,7 +207,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
         /** The map turned out to name no older biome in [chunks] after all. Client thread. */
         fun biomesAreRight(chunks: BitSet) = chunks.stream().forEach { index ->
             val seen = batch[index] ?: return@forEach
-            val (x, z) = regionX * 32 + (index and 31) to regionZ * 32 + (index shr 5)
+            val (x, z) = InRegion.x(regionX, index) to InRegion.z(regionZ, index)
             // Not if something else was written there since.
             if (seen.biomesKnown && records.mapServed.lastSeen(dimension, x, z) == -seen.time.toInt()) ServerGround.note(records, dimension, x, z, seen.time, biomesKnown = true, map)
         }
@@ -216,7 +217,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
             val left = ArrayList<Int>()
             for (index in 0 until MapQueue.CHUNKS) {
                 if (!replace.get(index) && !fillEmpty.get(index)) continue
-                val (x, z) = regionX * 32 + (index and 31) to regionZ * 32 + (index shr 5)
+                val (x, z) = InRegion.x(regionX, index) to InRegion.z(regionZ, index)
                 when {
                     // Noted in [wrote].
                     synced.get(index) -> Unit

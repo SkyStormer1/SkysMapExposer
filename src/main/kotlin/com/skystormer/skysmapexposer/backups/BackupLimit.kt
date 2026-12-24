@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.plain
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -38,12 +39,12 @@ object BackupLimit {
     /** Keeps [batch] from being deleted until [letGo] is called as often as this was. */
     @Synchronized
     fun hold(batch: Path) {
-        held.merge(plain(batch), 1, Int::plus)
+        held.merge(batch.plain(), 1, Int::plus)
     }
 
     @Synchronized
     fun letGo(batch: Path) {
-        held.computeIfPresent(plain(batch)) { _, times -> (times - 1).takeIf { it > 0 } }
+        held.computeIfPresent(batch.plain()) { _, times -> (times - 1).takeIf { it > 0 } }
     }
 
     /**
@@ -51,8 +52,8 @@ object BackupLimit {
      * since you joined. Without those in [except]. Not on the client thread.
      */
     fun heldBytes(root: Path, except: Collection<Path> = emptyList()): Long {
-        val here = plain(root)
-        val left = except.mapTo(HashSet(), ::plain)
+        val here = root.plain()
+        val left = except.mapTo(HashSet(), Path::plain)
         val inUse = synchronized(this) { held.keys.filterTo(HashSet()) { it.parent == here } }
         PutBackWatch.batchesIn(root).mapTo(inUse, here::resolve)
         return inUse.filter { it !in left }.sumOf(::sizeOf)
@@ -68,7 +69,7 @@ object BackupLimit {
      */
     @Synchronized
     private fun claim(batch: Path): Path? {
-        if (plain(batch) in held) return null
+        if (batch.plain() in held) return null
         val away = batch.resolveSibling(DELETING + batch.fileName)
         return try {
             Files.move(batch, away)
@@ -78,8 +79,6 @@ object BackupLimit {
             null
         }
     }
-
-    private fun plain(path: Path) = path.toAbsolutePath().normalize()
 
     // ---- what is there, and what has to go ----
 
@@ -134,7 +133,7 @@ object BackupLimit {
         val batches = batches(root)
         // Only this mod's own. Something else you keep in the folder must not push them out.
         val total = batches.sumOf { it.size }
-        val inUse = synchronized(this) { batches.filterTo(ArrayList()) { plain(root.resolve(it.name)) in held }.mapTo(HashSet()) { it.name } }
+        val inUse = synchronized(this) { batches.filterTo(ArrayList()) { root.resolve(it.name).plain() in held }.mapTo(HashSet()) { it.name } }
         inUse.addAll(PutBackWatch.batchesIn(root))
         val plan = plan(batches, total, limit, inUse, Files.exists(root.resolve(AGREED)))
         val sizes = batches.associate { it.name to it.size }

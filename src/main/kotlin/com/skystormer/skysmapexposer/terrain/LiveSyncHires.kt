@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import net.minecraft.world.level.ChunkPos
@@ -48,8 +47,7 @@ internal object LiveSyncHires {
         val radiusChunks = if (syncRadius == 0) Int.MAX_VALUE else syncRadius / 16
         val cxCentre = playerChunkX
         val czCentre = playerChunkZ
-        val over3dCap = job.source == Config.TerrainFillSource.HYBRID &&
-            index.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+        val over3dCap = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
         val nowMs = System.currentTimeMillis()
         val coord = hx to hz
         if (forceNetwork) synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires.remove(coord) }
@@ -117,11 +115,7 @@ internal object LiveSyncHires {
         }
 
         val loaded = HashMap<Pair<Int, Int>, DecodedHires>(4).apply { put(hx to hz, primary) }
-        val minTx = layout.tileX(minCx * 16)
-        val maxTx = layout.tileX(maxCx * 16 + 15)
-        val minTz = layout.tileZ(minCz * 16)
-        val maxTz = layout.tileZ(maxCz * 16 + 15)
-        for (tx in minTx..maxTx) for (tz in minTz..maxTz) {
+        for ((tx, tz) in layout.tilesOver(minCx * 16, minCz * 16, maxCx * 16 + 15, maxCz * 16 + 15)) {
             if (tx == hx && tz == hz) continue
             when (val extra = fetchRecent(tx, tz, false, null)) {
                 is FetchResult.Hit -> loaded[tx to tz] = extra.value

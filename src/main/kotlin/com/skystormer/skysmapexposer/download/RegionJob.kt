@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
@@ -151,7 +152,7 @@ open class RegionJob<T>(
         if (sure) records?.let { DownloadedGround.friendsCleared(it, dimensionId, x, z, goes) }
     }
 
-    val name: String = Ui.dimensionName(dimensionId) ?: dimensionId
+    val name: String = Ui.nameOf(dimensionId)
     /** Names its batch of copies. */
     val label = Backups.label(name, layer)
     val startedAt = System.currentTimeMillis()
@@ -243,7 +244,7 @@ open class RegionJob<T>(
             if (cancelled) Log.info("{} stopped part way: {}", title, e.toString())
             else {
                 Log.error("$title failed", e)
-                val why = Ui.text("skysmapexposer.chat.stopped_log_says_more", title, e.message ?: e.javaClass.simpleName)
+                val why = Ui.text("skysmapexposer.chat.stopped_log_says_more", title, e.said)
                 if (finding) refuse(why) else error = why
             }
         } finally {

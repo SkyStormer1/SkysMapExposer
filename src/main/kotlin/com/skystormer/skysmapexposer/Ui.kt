@@ -114,6 +114,9 @@ object Ui {
         Minecraft.getInstance().gui.setScreen(screen)
     }
 
+    /** [dimensionName] for one that is known. */
+    fun nameOf(dimension: String): String = checkNotNull(dimensionName(dimension))
+
     /** "Overworld", "Nether", "End", or the id without `minecraft:` for any other dimension. */
     fun dimensionName(dimension: String?): String? = when (dimension) {
         null -> null

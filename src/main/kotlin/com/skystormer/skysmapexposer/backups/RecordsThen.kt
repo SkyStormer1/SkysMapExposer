@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.ServerRecords
@@ -71,8 +72,8 @@ class RecordsThen private constructor(
             val written = records.writtenIn(map)
             val values = Array(Kind.entries.size) { IntArray(VisitedLand.CHUNKS) }
             for (i in 0 until VisitedLand.CHUNKS) {
-                val x = rx * 32 + (i and 31)
-                val z = rz * 32 + (i shr 5)
+                val x = InRegion.x(rx, i)
+                val z = InRegion.z(rz, i)
                 for (kind in Kind.entries) values[kind.ordinal][i] = when (kind) {
                     Kind.VISITS -> records.visits.lastSeen(dimension, x, z)
                     Kind.DOWNLOADED -> records.downloadedGround.lastSeen(dimension, x, z)

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -162,7 +163,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
                 } catch (e: LinkageError) {
                     Result.failure(e)
                 }
-                opened.onFailure { notes[mod] = it.message ?: it.javaClass.simpleName }.getOrNull()
+                opened.onFailure { notes[mod] = it.said }.getOrNull()
             }
         }
         problems = notes
@@ -202,7 +203,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
 
     /** Stops using [target] for now ([open] tries it again), or for good if it [broke]. Any thread. */
     private fun drop(target: LandTarget, why: Throwable, broke: Boolean) {
-        val said = why.message ?: why.javaClass.simpleName
+        val said = why.said
         if (broke && broken.putIfAbsent(target.name, said) == null) Log.warn("{} can't be given the server's land any more: {}", target.name, why.toString())
         onClient {
             if (target !in targets) return@onClient

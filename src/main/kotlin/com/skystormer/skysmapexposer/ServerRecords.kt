@@ -11,7 +11,6 @@ import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.seenByYou
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Properties
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -117,7 +116,7 @@ class ServerRecords(val folder: Path) {
         val file = folder.resolve(MAPS)
         synchronized(since) {
             try {
-                val known = Properties().also { if (Files.exists(file)) SafeFiles.whenFree { Files.newInputStream(file) }.use(it::load) }
+                val known = SafeFiles.readProperties(file)
                 known.getProperty(key)?.toIntOrNull() ?: (if (hasRegions(map)) 0 else Clock.nowMinutes()).also {
                     known.setProperty(key, it.toString())
                     SafeFiles.writeProperties(file, known, "When each map of this server was first seen, empty; 0: it had land already")

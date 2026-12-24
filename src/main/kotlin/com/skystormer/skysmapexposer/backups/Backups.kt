@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.sizeOrZero
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
@@ -302,7 +304,7 @@ object Backups {
      * told in chat; returns what to say now.
      */
     fun copyWholeMap(origin: Origin, regions: List<String>, pictures: Map<String, IntArray> = emptyMap(), writePicture: (Path, IntArray) -> Unit = { _, _ -> }): String {
-        val shown = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
+        val shown = Ui.nameOf(origin.dimensionId)
         val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         val name = stamp(root) + "-full-" + SafeFiles.name(label(shown, origin.layer))
         val into = root.resolve(name)
@@ -355,7 +357,7 @@ object Backups {
 
     /** The bytes of the files of [regions] in [folder]. */
     internal fun sizeOf(folder: Path, regions: Collection<String>): Long =
-        regions.sumOf { region -> folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+        regions.sumOf { region -> folder.resolve(region).sizeOrZero() }
 
     /** Why a copy of [size] bytes is not worth making: it is more than the limit, and would be deleted at once. Null if it is. */
     internal fun overLimit(size: Long, root: Path, limit: Long? = BackupLimit.bytes): String? {
@@ -609,7 +611,7 @@ object Backups {
                         done(null, e.message)
                     } else {
                         Log.error("Could not put the copy '${preview.name}' back", e)
-                        done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName))
+                        done(null, Ui.text("skysmapexposer.edit.could_not_put_back", e.said))
                     }
                 }
             }
@@ -694,7 +696,7 @@ object Backups {
                     runCatching { SafeFiles.deleteTree(aside) }
                     throw e
                 }
-                return Restored(restored, before, e.message ?: e.javaClass.simpleName, preview.regions.size)
+                return Restored(restored, before, e.said, preview.regions.size)
             }
             regionOf(entry.removeSuffix(ABSENT))?.let(restored::add)
             if (restored.size == 1) preview.started?.invoke(before)

@@ -19,10 +19,6 @@ public abstract class MinimapWaypointsMixin {
 
     @Inject(method = "isHidden(Lxaero/common/minimap/waypoints/Waypoint;Lxaero/hud/minimap/waypoint/render/WaypointMapRenderContext;)Z", at = @At("HEAD"), cancellable = true)
     private void skysmapexposer$filterWaypoints(Waypoint waypoint, WaypointMapRenderContext context, CallbackInfoReturnable<Boolean> info) {
-        try {
-            if (XaeroWaypointFilter.hidesOnMinimap(waypoint)) info.setReturnValue(true);
-        } catch (Throwable e) {
-            HookErrors.skipped("Xaero waypoint filter", e);
-        }
+        if (HookErrors.handled("Xaero waypoint filter", () -> XaeroWaypointFilter.hidesOnMinimap(waypoint))) info.setReturnValue(true);
     }
 }

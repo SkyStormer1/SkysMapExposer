@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
@@ -675,7 +676,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         /** Whether [dimensionId] has a roof over it: the game's word for the dimension you are in, else the Nether's. */
         fun hasCeiling(dimensionId: String): Boolean {
             val level = Minecraft.getInstance().level
-            if (level != null && level.dimension().identifier().toString() == dimensionId) return level.dimensionType().hasCeiling()
+            if (level != null && MapExposerClient.dimensionOf(level) == dimensionId) return level.dimensionType().hasCeiling()
             return dimensionId == Config.NETHER
         }
 

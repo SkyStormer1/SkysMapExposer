@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
@@ -68,8 +69,8 @@ object DownloadedGround {
     /** The chunks of region ([rx], [rz]) that [goes] were cleared: no friend's land is there any more. Client thread. */
     fun friendsCleared(records: ServerRecords, dimension: String, rx: Int, rz: Int, goes: (Int, Int) -> Boolean) {
         for (i in 0 until 1024) {
-            val x = rx * 32 + (i and 31)
-            val z = rz * 32 + (i shr 5)
+            val x = InRegion.x(rx, i)
+            val z = InRegion.z(rz, i)
             if (ServerRecords.isFriends(records.givenLand.lastSeen(dimension, x, z)) && goes(x, z)) records.givenLand.forget(dimension, x, z)
         }
     }
@@ -116,7 +117,7 @@ object DownloadedGround {
         records.landChanged()
         restored(records.downloadedGround, records.worldMapSyncIndex, dimension, regions, copiedAt) { x, z, since ->
             val was = then[(x shr 5) to (z shr 5)]
-            val chunk = (z and 31) * 32 + (x and 31)
+            val chunk = InRegion.index(x, z)
             if (was != null && !was.visitedSince(records, dimension, x, z, chunk)) {
                 val guessed = records.guessedBiomes.lastSeen(dimension, x, z) != 0
                 if (guessed && !was.wasGuessed(chunk)) guesses += x to z
@@ -144,8 +145,8 @@ object DownloadedGround {
         val gone = ArrayList<Pair<Int, Int>>()
         val back = ArrayList<Pair<Int, Int>>()
         for ((region, was) in before) for (i in 0 until 1024) {
-            val x = region.first * 32 + (i and 31)
-            val z = region.second * 32 + (i shr 5)
+            val x = InRegion.x(region.first, i)
+            val z = InRegion.z(region.second, i)
             val guessed = records.guessedBiomes.lastSeen(dimension, x, z) != 0
             if (was.wasGuessed(i) && !guessed) gone += x to z
             if (!was.wasGuessed(i) && guessed) back += x to z
@@ -162,8 +163,8 @@ object DownloadedGround {
     ) {
         val since = copiedAt?.let(Clock::minutesOf) ?: 0
         for ((regionX, regionZ) in regions) for (i in 0 until 1024) {
-            val chunkX = regionX * 32 + (i and 31)
-            val chunkZ = regionZ * 32 + (i shr 5)
+            val chunkX = InRegion.x(regionX, i)
+            val chunkZ = InRegion.z(regionZ, i)
             synced.remove(dimension, chunkX, chunkZ)
             if (ground.lastSeen(dimension, chunkX, chunkZ) >= since) ground.forget(dimension, chunkX, chunkZ)
             servers(chunkX, chunkZ, since)

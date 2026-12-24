@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
@@ -106,7 +107,7 @@ internal class LayerLand(
             Files.deleteIfExists(file)
             used -= size
             for (i in 0 until 1024) {
-                val (x, z) = region.first * 32 + (i and 31) to region.second * 32 + (i shr 5)
+                val (x, z) = InRegion.x(region.first, i) to InRegion.z(region.second, i)
                 val time = records.layerLand.lastSeen(name, x, z)
                 if (time > 0) records.layerLand.note(name, x, z, -time)
             }

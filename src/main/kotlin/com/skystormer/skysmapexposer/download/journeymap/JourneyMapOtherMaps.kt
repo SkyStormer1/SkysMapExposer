@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.mojang.blaze3d.platform.NativeImage
@@ -121,7 +123,7 @@ internal object JourneyMapOtherMaps {
             }
             // The dimension the map shows, yours or one toggled to ([JourneyMapOtherWorld]).
             val here = JourneyMapDimension.of(state) ?: continue
-            if (here != level.dimension().identifier().toString() && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
+            if (here != MapExposerClient.dimensionOf(level) && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
             val drawnFolder = drawnFolder(server, here)
             val screen = Squares(JourneyMapMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
             val now = System.currentTimeMillis()
@@ -224,7 +226,7 @@ internal object JourneyMapOtherMaps {
         if (minecraft.level !== level) return false
         val place = JourneyMapCacheFiles.placeOf(job.dimension) ?: return false
         // A dimension you are not in is drawn as that dimension ([JourneyMapOtherWorld]), read from its own cache files.
-        val otherType = if (level.dimension().identifier().toString() == job.dimension) null
+        val otherType = if (MapExposerClient.dimensionOf(level) == job.dimension) null
         else JourneyMapOtherWorld.typeOf(job.dimension, level.registryAccess()) ?: return true
         val kinds = JourneyMapCacheWrites.kindsIn(place, job.regionX, job.regionZ) ?: return false
         val drawnFile = drawnFile(job.drawnFolder, job.regionX, job.regionZ)
@@ -259,7 +261,7 @@ internal object JourneyMapOtherMaps {
             val day = MapType.day(key)
             val snapshots = arrayOfNulls<JMChunkSnapshot>(CHUNKS)
             val wanted = toDraw + toWipe
-            fun posOf(i: Int) = ChunkPos(job.regionX * 32 + (i and 31), job.regionZ * 32 + (i shr 5))
+            fun posOf(i: Int) = ChunkPos(InRegion.x(job.regionX, i), InRegion.z(job.regionZ, i))
             if (otherType == null) {
                 // Read through JourneyMap's cache, which loads off its own threads: all asked for at once, then waited for.
                 val loaded = CountDownLatch(wanted.size)

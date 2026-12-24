@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.InRegion
 import kotlin.math.abs
 
 /**
@@ -126,7 +127,7 @@ internal class MapQueue<T : Any>(private val most: Int) {
             batch.notBefore = now + TRY_AGAIN_MS * batch.tries
         }
         if (batch.tries >= MAX_TRIES) {
-            for (index in 0 until CHUNKS) if (batch[index] != null) dropped += Protocol.pack(batch.regionX * 32 + (index and 31), batch.regionZ * 32 + (index shr 5))
+            for (index in 0 until CHUNKS) if (batch[index] != null) dropped += Protocol.pack(InRegion.x(batch.regionX, index), InRegion.z(batch.regionZ, index))
             size -= batch.count
             newer?.let { waiting[key] = it }
             return
@@ -162,6 +163,6 @@ internal class MapQueue<T : Any>(private val most: Int) {
         const val MAX_TRIES = 4
         const val TRY_AGAIN_MS = 10_000L
 
-        fun indexOf(chunkX: Int, chunkZ: Int): Int = (chunkZ and 31) * 32 + (chunkX and 31)
+        fun indexOf(chunkX: Int, chunkZ: Int): Int = InRegion.index(chunkX, chunkZ)
     }
 }

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.bluemap
 import com.skystormer.skysmapexposer.SettingsCheck
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
+import net.minecraft.world.level.ChunkPos
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -365,6 +366,14 @@ class BlueMap(
 
         /** Tile z [tile]'s first (north) block. */
         fun blockZ(tile: Int): Int = tile * tileSize + offsetZ
+
+        /** The tiles a block rectangle overlaps. */
+        fun tilesOver(minX: Int, minZ: Int, maxX: Int, maxZ: Int): List<Pair<Int, Int>> = buildList {
+            for (tx in tileX(minX)..tileX(maxX)) for (tz in tileZ(minZ)..tileZ(maxZ)) add(tx to tz)
+        }
+
+        /** Those over a chunk. */
+        fun tilesOver(pos: ChunkPos): List<Pair<Int, Int>> = tilesOver(pos.minBlockX, pos.minBlockZ, pos.maxBlockX, pos.maxBlockZ)
     }
 
     /**

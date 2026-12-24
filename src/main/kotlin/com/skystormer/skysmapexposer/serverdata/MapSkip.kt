@@ -61,7 +61,7 @@ object MapSkip {
         if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
         val records = ServerRecords.current ?: return false
         if (note == null) return false
-        val dimension = chunk.level.dimension().identifier().toString()
+        val dimension = MapExposerClient.dimensionOf(chunk.level)
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.
         if (!note.servers && ServerGround.isServers(records, dimension, x, z)) return true
@@ -127,7 +127,7 @@ object MapSkip {
         if (real.gone) real.records?.drawnLate(dimensionOf(chunk), x, z)
     }
 
-    private fun dimensionOf(chunk: LevelChunk) = chunk.level.dimension().identifier().toString()
+    private fun dimensionOf(chunk: LevelChunk) = MapExposerClient.dimensionOf(chunk.level)
 
     /** Which map draws [level] now, by the folder of its region files. */
     private class Shown(val level: Any, val folder: Path)

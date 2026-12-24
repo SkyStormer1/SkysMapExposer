@@ -149,7 +149,7 @@ internal class CopySync(
 
         val got = HashMap<Pair<Int, Int>, Got>()
         val whole = ours.flatMapTo(LinkedHashSet()) { it.second }.filter { pos ->
-            val over = tilesOver(pos, layout).map { at -> got.getOrPut(at) { tileAt(at.first, at.second) } }
+            val over = layout.tilesOver(pos).map { at -> got.getOrPut(at) { tileAt(at.first, at.second) } }
             if (over.any { it.failed }) failed = true
             over.all { it.tile != null }
         }
@@ -211,11 +211,9 @@ internal class CopySync(
             return chunksOver(x, z)
         }
 
-        private fun chunksOver(x: IntRange, z: IntRange): List<ChunkPos> = buildList {
+        /** The chunks with some of blocks [x], [z] in them. */
+        fun chunksOver(x: IntRange, z: IntRange): List<ChunkPos> = buildList {
             for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) add(ChunkPos(cx, cz))
         }
-
-        private fun tilesOver(pos: ChunkPos, layout: BlueMap.HiresLayout): List<Pair<Int, Int>> =
-            FlatRecord.hiresOver(pos.minBlockX..pos.maxBlockX, pos.minBlockZ..pos.maxBlockZ, layout)
     }
 }

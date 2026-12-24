@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.packXZ
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
 import com.skystormer.skysmapexposer.serverdata.lss.FarPlayerWire
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
@@ -227,7 +230,7 @@ object Protocol {
     }
 
     /** A chunk's position as these messages have it. The game itself packs them the other way round. */
-    fun pack(x: Int, z: Int): Long = (x.toLong() shl 32) or (z.toLong() and 0xFFFFFFFFL)
-    fun x(packed: Long): Int = (packed shr 32).toInt()
-    fun z(packed: Long): Int = packed.toInt()
+    fun pack(x: Int, z: Int): Long = packXZ(x, z)
+    fun x(packed: Long): Int = xOf(packed)
+    fun z(packed: Long): Int = zOf(packed)
 }

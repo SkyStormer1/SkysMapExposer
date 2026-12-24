@@ -368,7 +368,7 @@ object PlayerPings {
             minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f, Config.pingVolume / 100f))
             //?}
         }
-        val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
+        val name = Ui.nameOf(ping.dimensionId)
         val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         val id = ChatShare.offerWaypoints(
             ping.from, ping.dimensionId,

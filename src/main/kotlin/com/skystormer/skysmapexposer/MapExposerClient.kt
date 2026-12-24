@@ -39,6 +39,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.world.level.Level
 import net.minecraft.resources.Identifier
 
 object MapExposerClient : ClientModInitializer {
@@ -315,7 +316,10 @@ object MapExposerClient : ClientModInitializer {
     /** What every world on this computer is called, to the config and [addressOf]. */
     const val SINGLE_PLAYER = "singleplayer"
 
-    fun dimensionOf(level: ClientLevel): String = level.dimension().identifier().toString()
+    fun dimensionOf(level: Level): String = level.dimension().identifier().toString()
+
+    /** The dimension you are in; null outside a world. */
+    fun here(): String? = Minecraft.getInstance().level?.let(::dimensionOf)
 
     /** Whether [chunk] is one Bobby put back from its store rather than one the server sent. Bobby is optional, so by name. */
     fun isBobbyChunk(chunk: Any): Boolean = chunk.javaClass.name.startsWith("de.johni0702.minecraft.bobby.")

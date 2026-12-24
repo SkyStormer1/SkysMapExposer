@@ -42,21 +42,13 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         if (!job.voxy3d || hl == null || rebuilder == null || hiresTextures == null) {
             return emptyList<Pair<Int, Int>>() to surface
         }
-        val hiresRadius = if (job.source == Config.TerrainFillSource.HYBRID) {
-            if (radiusBlocks == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(radiusBlocks, TerrainFill.HYBRID_3D_RADIUS)
-        } else radiusBlocks
+        val hiresRadius = HybridCore.within(job.source, radiusBlocks)
         val hires = buildHiresSpiral(tiles.rendered, tileSize, hl, centreCx, centreCz, hiresRadius)
-        val overCap = job.source == Config.TerrainFillSource.HYBRID &&
-            job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+        val overCap = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
         val outerSurface = if (job.worldMapEnabled || overCap) {
             surface
-        } else if (job.source == Config.TerrainFillSource.HYBRID && (radiusBlocks == 0 || radiusBlocks > TerrainFill.HYBRID_3D_RADIUS)) {
-            surface.filter { (tx, tz) ->
-                val bx = centreCx * 16 + 8
-                val bz = centreCz * 16 + 8
-                abs(tx * tileSize + tileSize / 2 - bx) > TerrainFill.HYBRID_3D_RADIUS ||
-                    abs(tz * tileSize + tileSize / 2 - bz) > TerrainFill.HYBRID_3D_RADIUS
-            }
+        } else if (job.source == Config.TerrainFillSource.HYBRID && HybridCore.hasMore(radiusBlocks)) {
+            surface.filter { (tx, tz) -> HybridCore.isTilePast(tx, tz, tileSize, centreCx * 16 + 8, centreCz * 16 + 8) }
         } else emptyList()
         return hires to outerSurface
     }
@@ -84,7 +76,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     private var surfaceQueue = emptyList<Pair<Int, Int>>()
     private var hiresIndex = 0
     private var surfaceIndex = 0
-    private var budgetFull = job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+    private var budgetFull = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
     // Checked soon after you join, for what changed while you were away; not again each time you change dimension.
     private val startedAt = System.currentTimeMillis()
     private var lastRevalidatedAt = FlatRecord.countFrom(startedAt, job.session.flatRecord.checkedAt[job.dimension])
@@ -199,8 +191,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     /** How far from you Voxy gets 3D ground, 0 for no limit: in Hybrid only near you. */
     private val hiresRadius: Int
-        get() = if (job.source != Config.TerrainFillSource.HYBRID) syncRadius
-        else if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
+        get() = HybridCore.within(job.source, syncRadius)
 
     /** A 3D tile BlueMap said has changed. */
     private fun changedHires(now: Long): Boolean {
@@ -331,7 +322,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             val (x, z) = FlatRecord.blocks(cell.tx, cell.tz, tileSize, cell.cell)
             var looked = Looked(true)
             tiles.looking = true
-            for ((hx, hz) in FlatRecord.hiresOver(x, z, hiresLayout)) {
+            for ((hx, hz) in hiresLayout.tilesOver(x.first, z.first, x.last, z.last)) {
                 looked += checks.syncHires(hx, hz, forceNetwork = false, checkContentHash = true) { pos ->
                     // The square changed, not all that its 3D tiles cover.
                     if (pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last) cell.changedAfter else 0L
@@ -354,7 +345,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             val (x, z) = FlatRecord.blocks(copyCell.tx, copyCell.tz, tileSize, copyCell.cell)
             var settled = true
             var again = false
-            for ((hx, hz) in FlatRecord.hiresOver(x, z, hiresLayout)) {
+            for ((hx, hz) in hiresLayout.tilesOver(x.first, z.first, x.last, z.last)) {
                 val looked = checks.syncCopies(listOf(copyCell.copy), hx, hz, seenAt = copyCell.seenAt, oldUntil = copyCell.oldUntil)
                 settled = looked.settled && settled
                 again = again || looked.failed || looked.later
@@ -387,8 +378,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     /** Starts over from where you are, once you have moved on, the radius changed, or there is as much 3D ground as there may be. */
     private fun followYou() {
-        val reachedBudget = job.source == Config.TerrainFillSource.HYBRID && !budgetFull &&
-            job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+        val reachedBudget = !budgetFull && HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
         if (reachedBudget || abs(playerChunkX - spiralCenterX) >= REORDER_CHUNKS || abs(playerChunkZ - spiralCenterZ) >= REORDER_CHUNKS || spiralRadius != syncRadius) {
             if (reachedBudget) budgetFull = true
             spiralCenterX = playerChunkX

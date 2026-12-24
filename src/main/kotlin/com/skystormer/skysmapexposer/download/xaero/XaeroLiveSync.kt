@@ -1,5 +1,9 @@
 package com.skystormer.skysmapexposer.download.xaero
 
+import com.skystormer.skysmapexposer.isSameFolder
+import com.skystormer.skysmapexposer.each
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
@@ -158,16 +162,7 @@ internal object XaeroLiveSync {
                 val visits = patch.records?.visits
                 val synced = pending.active.synced
                 val external = pending.active.external
-                val touched = (synced.clone() as BitSet).apply { or(external) }
-                var i = touched.nextSetBit(0)
-                while (i >= 0) {
-                    val seen = visits?.lastSeenMillis(patch.dimension, patch.regionX * 32 + (i and 31), patch.regionZ * 32 + (i shr 5)) ?: 0L
-                    if (seen >= pending.active.since) {
-                        synced.clear(i)
-                        external.clear(i)
-                    }
-                    i = touched.nextSetBit(i + 1)
-                }
+                patch.dropSeen(synced, external) { x, z -> (visits?.lastSeenMillis(patch.dimension, x, z) ?: 0L) >= pending.active.since }
                 patch.recordOutcome(synced, external)
             }
             val late = !saved && now - pending.save.asked > SAVE_WAIT
@@ -205,7 +200,7 @@ internal object XaeroLiveSync {
                 if (tileChunks.isEmpty()) return
                 val folder = XaeroWriter.folderNow(dimension, next.layer) ?: return next.putBack(failed = false)
                 // Xaero turned to another of the server's worlds since.
-                if (next.drawn?.let { !XaeroWriter.sameFolder(it.folder, folder) } == true) return next.putBack(failed = false)
+                if (next.drawn?.let { !isSameFolder(it.folder, folder) } == true) return next.putBack(failed = false)
                 next.map = folder
                 active = Active(next, folder, tileChunks, XaeroBackups.age(next.dimension, folder))
             }
@@ -214,7 +209,7 @@ internal object XaeroLiveSync {
         val current = active ?: return
         val level = minecraft.level ?: return
         // Others can go on meanwhile.
-        if (current.patch.dimension != currentDimId || level.dimension().identifier().toString() != current.patch.dimension) {
+        if (current.patch.dimension != currentDimId || MapExposerClient.dimensionOf(level) != current.patch.dimension) {
             return stop(putBack = true, failed = false)
         }
         // Xaero turned to another of the server's worlds since it was picked: its regions are that one's now, and the copy
@@ -353,15 +348,11 @@ internal object XaeroLiveSync {
 
     private fun allFillEmptyAlreadyMapped(processor: MapProcessor, current: Active): Boolean {
         val patch = current.patch
-        val baseCx = patch.regionX * 32
-        val baseCz = patch.regionZ * 32
-        var idx = patch.fillEmpty.nextSetBit(0)
-        while (idx >= 0) {
-            val cx = baseCx + (idx and 31)
-            val cz = baseCz + (idx shr 5)
+        patch.fillEmpty.each {
+            val cx = InRegion.x(patch.regionX, it)
+            val cz = InRegion.z(patch.regionZ, it)
             // Ground from before your "Cover map before" date is written over as if it were empty.
             if (XaeroTerrainPlan.xaeroHasNothing(processor, cx, cz, patch.layer) != false || current.age?.isOld(cx, cz) == true) return false
-            idx = patch.fillEmpty.nextSetBit(idx + 1)
         }
         return true
     }

@@ -133,7 +133,7 @@ object XaeroAdapter : MapAdapter {
         val level = client.level ?: return
         val player = client.player ?: return
         val mapProcessor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
-        val dimension = level.dimension().identifier().toString()
+        val dimension = MapExposerClient.dimensionOf(level)
         // Only while Xaero is mapping the dimension you are in: its open regions are around you.
         val mapped = mapProcessor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() ?: return
         if (mapped != dimension) return
@@ -318,7 +318,7 @@ object XaeroAdapter : MapAdapter {
      */
     override fun showSurface(dimension: String): String {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return Ui.text("skysmapexposer.map.xaero_not_started")
-        val name = Ui.dimensionName(dimension) ?: dimension
+        val name = Ui.nameOf(dimension)
         val mapDimension = try {
             processor.mapWorld?.getDimension(levelKey(dimension))
         } catch (e: Exception) {
@@ -351,7 +351,7 @@ object XaeroAdapter : MapAdapter {
 
     override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync
 
-    override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? = XaeroWriter.drawn(level.dimension().identifier().toString())
+    override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? = XaeroWriter.drawn(MapExposerClient.dimensionOf(level))
 
     override fun liveSyncQueueFull(): Boolean = XaeroLiveSync.queueFull()
 

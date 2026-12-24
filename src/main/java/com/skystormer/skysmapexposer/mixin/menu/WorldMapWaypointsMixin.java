@@ -18,10 +18,6 @@ public abstract class WorldMapWaypointsMixin {
 
     @Inject(method = "isHidden(Lxaero/map/mods/gui/Waypoint;Lxaero/map/mods/gui/WaypointRenderContext;)Z", at = @At("HEAD"), cancellable = true)
     private void skysmapexposer$filterWaypoints(Waypoint waypoint, WaypointRenderContext context, CallbackInfoReturnable<Boolean> info) {
-        try {
-            if (XaeroWaypointFilter.hidesOnMap(waypoint)) info.setReturnValue(true);
-        } catch (Throwable e) {
-            HookErrors.skipped("Xaero waypoint filter", e);
-        }
+        if (HookErrors.handled("Xaero waypoint filter", () -> XaeroWaypointFilter.hidesOnMap(waypoint))) info.setReturnValue(true);
     }
 }

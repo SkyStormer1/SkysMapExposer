@@ -437,7 +437,7 @@ object ChatShare {
             "Received {} waypoints of the {} from {} ({}), share {}", waypoints.size, received.dimensionId, received.from,
             if (received.verified) "verified" else "unverified", received.shareId,
         )
-        val name = Ui.dimensionName(received.dimensionId) ?: received.dimensionId
+        val name = Ui.nameOf(received.dimensionId)
         val list = waypoints.take(15).joinToString("\n") { "${it.name}  ${it.x}, ${if (it.yIncluded) "${it.y}, " else ""}${it.z}" } +
             if (waypoints.size > 15) Ui.text("skysmapexposer.chat.more", waypoints.size - 15) else ""
         val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.unverified")

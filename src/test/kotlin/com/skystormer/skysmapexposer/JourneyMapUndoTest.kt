@@ -85,8 +85,8 @@ class JourneyMapUndoTest {
     @Test
     fun `another world of the same network is not the one the copy is of`(@TempDir root: Path) {
         val survival = root.resolve("survival/overworld/day")
-        assertTrue(JourneyMapFiles.sameFolder(root.resolve("survival/./overworld/day"), survival))
-        assertFalse(JourneyMapFiles.sameFolder(root.resolve("creative/overworld/day"), survival))
-        assertFalse(JourneyMapFiles.sameFolder(null, survival))
+        assertTrue(isSameFolder(root.resolve("survival/./overworld/day"), survival))
+        assertFalse(isSameFolder(root.resolve("creative/overworld/day"), survival))
+        assertFalse(isSameFolder(null, survival))
     }
 }

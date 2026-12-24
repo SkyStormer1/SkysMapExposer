@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
@@ -84,8 +85,7 @@ internal object LiveSyncSurface {
         if (candidates.isEmpty()) return Looked(!skipped)
 
         // With no room left for more 3D ground, land near you is filled from the flat map rather than left empty.
-        val over3dCap = job.source == Config.TerrainFillSource.HYBRID &&
-            job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+        val over3dCap = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
         val voxyTarget = job.target
         val voxyWantsTile = job.voxyEnabled && voxyTarget != null && builder != null && emptySection != null && (
             job.source == Config.TerrainFillSource.SURFACE ||
@@ -93,8 +93,7 @@ internal object LiveSyncSurface {
                 forceNetwork ||
                 checkContentHash ||
                 (job.source == Config.TerrainFillSource.HYBRID &&
-                    (abs(originX + tileSize / 2 - centreBx) > TerrainFill.HYBRID_3D_RADIUS ||
-                        abs(originZ + tileSize / 2 - centreBz) > TerrainFill.HYBRID_3D_RADIUS))
+                    HybridCore.isTilePast(tx, tz, tileSize, centreBx, centreBz))
             )
         val plan = if (voxyWantsTile) LiveSyncVoxy.plan(
             job, voxyTarget, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
@@ -104,7 +103,7 @@ internal object LiveSyncSurface {
                     Config.TerrainFillSource.SURFACE -> true
                     Config.TerrainFillSource.DETAILED_3D -> false
                     Config.TerrainFillSource.HYBRID ->
-                        abs(pos.x() * 16 + 8 - centreBx) > TerrainFill.HYBRID_3D_RADIUS || abs(pos.z() * 16 + 8 - centreBz) > TerrainFill.HYBRID_3D_RADIUS
+                        HybridCore.isPast(pos.x() * 16 + 8, pos.z() * 16 + 8, centreBx, centreBz)
                 }
             },
         ) else LiveSyncVoxy.Planned(emptyList(), 0L)
@@ -275,7 +274,7 @@ internal object LiveSyncSurface {
                     picture.fill(tile, minX, minZ, maxX, maxZ)
                     if (minX < picture.originX || minZ < picture.originZ) picture.fillRim(tile)
                 }
-                val idx = (pos.z() and 31) * 32 + (pos.x() and 31)
+                val idx = InRegion.index(pos.x(), pos.z())
                 if (picture.countInChunk(idx and 31, idx shr 5) != 256) continue
                 if (mode == WorldMapSyncPolicy.WriteMode.REPLACE) replace.set(idx) else fillEmpty.set(idx)
                 hashes[idx] = hash24

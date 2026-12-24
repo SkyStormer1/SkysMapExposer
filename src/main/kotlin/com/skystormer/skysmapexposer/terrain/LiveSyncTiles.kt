@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedHires
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
@@ -49,7 +50,7 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
         if (job.stopped) return
         backoffMs = if (backoffMs == 0L) FIRST_BACKOFF_MS else minOf(backoffMs * 2, MAX_BACKOFF_MS)
         nextRetryAt = System.currentTimeMillis() + backoffMs
-        job.error = e.message ?: e.javaClass.simpleName
+        job.error = e.said
         Log.warn("Live sync: temporary error for {} (retrying after {}s): {}", what, backoffMs / 1000, e.toString())
     }
 

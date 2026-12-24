@@ -109,8 +109,7 @@ object DownloadCheck {
     private fun learned(): Map<String, Pair<Long, Int>> {
         if (!Files.isRegularFile(LEARNED)) return emptyMap()
         return try {
-            val properties = java.util.Properties()
-            Files.newInputStream(LEARNED).use(properties::load)
+            val properties = SafeFiles.readProperties(LEARNED)
             properties.stringPropertyNames().mapNotNull { k ->
                 val parts = properties.getProperty(k).trim().split(" ")
                 val mean = parts.getOrNull(0)?.toLongOrNull()

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.Grid
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.Area
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.gridOf
@@ -427,8 +429,8 @@ internal object JourneyMapBiomes {
             fun gridOfCell(cellX: Int, cellZ: Int): Grid? = grids[Area(dimension, Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS), layer)]
             // By the game's rule, as the tint is drawn, where the cell it picks has been read; else the block's own cell.
             val picked = pickedCell(BiomeZoom.seed(), x, z, sliceY(layer), ::gridOfCell)
-            var cellX = (picked shr 32).toInt()
-            var cellZ = picked.toInt()
+            var cellX = xOf(picked)
+            var cellZ = zOf(picked)
             var biome = gridOfCell(cellX, cellZ)?.biomes?.at(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS))
             if (biome == null) {
                 cellX = x shr 2
@@ -618,8 +620,8 @@ internal object JourneyMapBiomes {
             val blockZ = square.z * square.span + pz * perPixel + perPixel / 2
             if (!shows(blockX, blockZ)) continue
             val picked = pickedCell(seed, blockX, blockZ, sliceY, ::gridOfCell)
-            val cellX = (picked shr 32).toInt()
-            val cellZ = picked.toInt()
+            val cellX = xOf(picked)
+            val cellZ = zOf(picked)
             val grid = gridOfCell(cellX, cellZ)
             // 0 for none, else 1 + the biome's place in the grid's list: a colour list with none first.
             val cell = grid?.biomes?.index(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS)) ?: 0

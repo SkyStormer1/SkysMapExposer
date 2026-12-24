@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.ServerRecords
 import java.nio.file.Path
 import java.util.BitSet
@@ -46,8 +47,8 @@ class VisitedLand(
             val notKnown = BitSet(CHUNKS)
             val minutes = IntArray(CHUNKS)
             for (i in 0 until CHUNKS) {
-                val x = rx * 32 + (i and 31)
-                val z = rz * 32 + (i shr 5)
+                val x = InRegion.x(rx, i)
+                val z = InRegion.z(rz, i)
                 val visited = records?.visits?.lastSeen(dimension, x, z) ?: 0
                 val given = records?.givenLand?.lastSeen(dimension, x, z) ?: 0
                 when {
@@ -76,8 +77,8 @@ class VisitedLand(
             val found = BitSet(CHUNKS)
             val written = map?.let(records::writtenIn)
             for (i in 0 until CHUNKS) {
-                val x = rx * 32 + (i and 31)
-                val z = rz * 32 + (i shr 5)
+                val x = InRegion.x(rx, i)
+                val z = InRegion.z(rz, i)
                 if (mayTakeOff(records, dimension, x, z) && (written?.lastSeen(dimension, x, z) ?: writtenAt(records, dimension, x, z)) >= minute) found.set(i)
             }
             return found
@@ -109,11 +110,11 @@ class VisitedLand(
 
         /** Whether region ([rx], [rz]) has a chunk an undo must leave alone ([mayTakeOff]). */
         fun hasYourOwn(records: ServerRecords, dimension: String, rx: Int, rz: Int): Boolean =
-            (0 until CHUNKS).any { !mayTakeOff(records, dimension, rx * 32 + (it and 31), rz * 32 + (it shr 5)) }
+            (0 until CHUNKS).any { !mayTakeOff(records, dimension, InRegion.x(rx, it), InRegion.z(rz, it)) }
 
         /** Whether you were in region ([rx], [rz]) at [minute] or after, on whichever layer. */
         fun visitedSince(records: ServerRecords, dimension: String, rx: Int, rz: Int, minute: Int): Boolean =
-            (0 until CHUNKS).any { records.visits.lastSeen(dimension, rx * 32 + (it and 31), rz * 32 + (it shr 5)) >= minute }
+            (0 until CHUNKS).any { records.visits.lastSeen(dimension, InRegion.x(rx, it), InRegion.z(rz, it)) >= minute }
 
         private fun writtenAt(records: ServerRecords, dimension: String, x: Int, z: Int): Int = maxOf(
             records.downloadedGround.lastSeen(dimension, x, z),

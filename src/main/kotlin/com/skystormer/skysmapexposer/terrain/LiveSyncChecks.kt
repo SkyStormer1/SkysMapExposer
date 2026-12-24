@@ -15,7 +15,6 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncArea.serverHasAll
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.serverHasSome
 import com.skystormer.skysmapexposer.terrain.LiveSyncSurface.syncSurfaceTile
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.tileInRadius
-import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkZ
@@ -89,15 +88,13 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
     /** Whether what live sync may write there is 3D ground, not made from the flat tiles. */
     fun in3dRange(tx: Int, tz: Int): Boolean {
         if (hiresLayout == null || rebuilder == null || hiresTextures == null || !job.voxy3d) return false
-        val radius = if (job.source != Config.TerrainFillSource.HYBRID) syncRadius
-        else if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
+        val radius = HybridCore.within(job.source, syncRadius)
         return tileInRadius(tx, tz, tileSize, playerChunkX, playerChunkZ, radius)
     }
 
     /** Whether the 3D tiles may write over ground you explored there: past the most 3D ground, the flat ones do. */
     fun exploredIn3d(tx: Int, tz: Int): Boolean = in3dRange(tx, tz) && !(
-        job.source == Config.TerrainFillSource.HYBRID &&
-            job.session.voxySyncIndex.countHires3d(job.dimension) >= TerrainFill.HYBRID_3D_CHUNK_CAP
+        HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
         )
 
     // How often in a row the ground of a copy under a flat tile could not be brought up to date.
@@ -190,8 +187,7 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
     /** The flat tiles over 3D ground, the nearest first. */
     fun flatOver3d(): List<Pair<Int, Int>> {
         if (rebuilder == null || hiresTextures == null) return emptyList()
-        val radius = if (job.source != Config.TerrainFillSource.HYBRID || job.copies.isNotEmpty()) syncRadius
-        else if (syncRadius == 0) TerrainFill.HYBRID_3D_RADIUS else minOf(syncRadius, TerrainFill.HYBRID_3D_RADIUS)
+        val radius = if (job.copies.isNotEmpty()) syncRadius else HybridCore.within(job.source, syncRadius)
         return buildSurfaceSpiral(tiles.rendered, tileSize, playerChunkX, playerChunkZ, radius)
     }
 }

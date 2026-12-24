@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.Holder
 import net.minecraft.core.RegistryAccess
@@ -87,7 +88,7 @@ class BiomePicker private constructor(
         private const val WRONG_TINT = 1200
 
         fun build(level: ClientLevel, standing: Holder<Biome>): BiomePicker =
-            build(level.registryAccess(), level.dimension().identifier().toString(), standing)
+            build(level.registryAccess(), MapExposerClient.dimensionOf(level), standing)
 
         fun build(registries: RegistryAccess, dimensionId: String, fallback: Holder<Biome>? = null): BiomePicker {
             val registry = registries.lookupOrThrow(Registries.BIOME)

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.sizeOrZero
+import com.skystormer.skysmapexposer.each
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrain
@@ -111,11 +113,7 @@ internal object JourneyMapRegionJob {
      */
     internal fun oldChunks(job: Job, age: MapAge?, rx: Int, rz: Int): java.util.BitSet? {
         age ?: return null
-        val asked = Minecraft.getInstance().submit(java.util.function.Supplier {
-            if (!age.mayHoldOld(rx, rz)) java.util.BitSet()
-            else java.util.BitSet(1024).also { old -> for (i in 0 until 1024) if (age.isOld(rx * 32 + (i and 31), rz * 32 + (i shr 5))) old.set(i) }
-        })
-        return job.await(asked)?.takeUnless { it.isEmpty }
+        return job.await(Minecraft.getInstance().submit(java.util.function.Supplier { age.oldIn(rx, rz) ?: java.util.BitSet() }))?.takeUnless { it.isEmpty }
     }
 
     /**
@@ -178,11 +176,7 @@ internal object JourneyMapRegionJob {
         }
         // Each chunk changed, and whether your map had nothing of it before (or only from before the season).
         if (wrote != null) {
-            var chunk = changed.nextSetBit(0)
-            while (chunk >= 0) {
-                wrote(chunk, !had.get(chunk) || old?.get(chunk) == true)
-                chunk = changed.nextSetBit(chunk + 1)
-            }
+            changed.each { chunk -> wrote(chunk, !had.get(chunk) || old?.get(chunk) == true) }
         }
         val updated = changed.clone() as java.util.BitSet
         updated.and(had)
@@ -393,7 +387,7 @@ internal object JourneyMapRegionJob {
     private fun seeTo(job: Job, file: Path, was: IntArray, visited: VisitedLand, copy: () -> Unit) {
         val region = file.fileName.toString()
         if (Backups.isSeenTo(job.backups, region)) return
-        val size = if (Files.exists(file)) Files.size(file) else 0L
+        val size = file.sizeOrZero()
         // One with no file is noted as such by [copy].
         val nothing = Files.notExists(file) && was.none { it ushr 24 != 0 }
         val why = NotCopied.why(job.copies, nothing || visited.worthCopying(JourneyMapFiles.landIn(was)), job.clears)

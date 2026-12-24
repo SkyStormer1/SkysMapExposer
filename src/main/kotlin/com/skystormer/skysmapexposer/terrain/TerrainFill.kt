@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillHires.FlatBefore
@@ -67,9 +68,6 @@ object TerrainFill {
     const val DEFAULT_RADIUS = 2000
     var radius = DEFAULT_RADIUS
 
-    /** Radius and chunk budget for the 3D core in [Config.TerrainFillSource.HYBRID] mode. */
-    const val HYBRID_3D_RADIUS = 5_000
-    const val HYBRID_3D_CHUNK_CAP = 400_000
     internal const val BATCH = 4
     private const val DOWNLOADERS = 3
     internal val BUILDERS = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 3)
@@ -101,7 +99,7 @@ object TerrainFill {
             liveDimension = null
             return
         }
-        liveDimension = level.dimension().identifier().toString()
+        liveDimension = MapExposerClient.dimensionOf(level)
         livePlayerChunkX = player.chunkPosition().x()
         livePlayerChunkZ = player.chunkPosition().z()
     }
@@ -115,7 +113,7 @@ object TerrainFill {
         if (here != dimension) return false
         return runCatching {
             val level = Minecraft.getInstance().level ?: return true
-            level.dimension().identifier().toString() != dimension || MapExposerClient.hasServersChunk(level, cx, cz)
+            MapExposerClient.dimensionOf(level) != dimension || MapExposerClient.hasServersChunk(level, cx, cz)
         }.getOrDefault(true)
     }
 
@@ -135,7 +133,7 @@ object TerrainFill {
     fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
         val current = job ?: return null
         val active = !current.finished && !current.cancelled
-        val dim = Ui.dimensionName(current.dimension) ?: current.dimension
+        val dim = Ui.nameOf(current.dimension)
         val pct = (current.progressValue.coerceIn(0f, 1f) * 100).toInt()
         val title = when {
             !active -> current.message
@@ -186,7 +184,7 @@ object TerrainFill {
         if (running) return Ui.text("skysmapexposer.fill.terrain_fill_already_running")
         val level = Minecraft.getInstance().level ?: return Ui.text("skysmapexposer.fill.join_world_first")
         val session = Session.current ?: return Ui.text("skysmapexposer.common.no_bluemap")
-        session.server.markersFor(level.dimension().identifier().toString())
+        session.server.markersFor(MapExposerClient.dimensionOf(level))
             ?: return Ui.text("skysmapexposer.fill.no_bluemap_map_set")
         return noneChosen()
     }
@@ -211,7 +209,7 @@ object TerrainFill {
         val level = minecraft.level!!
         val player = minecraft.player!!
         val session = Session.current!!
-        val dimension = level.dimension().identifier().toString()
+        val dimension = MapExposerClient.dimensionOf(level)
         val map = session.server.markersFor(dimension)!!
         val factory = PalettedContainerFactory.create(level.registryAccess())
         val (targets, notes) = FillTarget.ready(level, factory)
@@ -261,7 +259,7 @@ object TerrainFill {
                 Log.info("Terrain fill stopped on leaving: {}", summary(job))
             } else {
                 job.failed = true
-                val why = job.blueMapGone?.let { Ui.text("skysmapexposer.fill.bluemap_stopped_answering", it) } ?: e.message ?: e.javaClass.simpleName
+                val why = job.blueMapGone?.let { Ui.text("skysmapexposer.fill.bluemap_stopped_answering", it) } ?: e.said
                 job.message = Ui.text("skysmapexposer.fill.failed", why)
                 Log.error("Terrain fill failed", e)
             }
@@ -346,9 +344,9 @@ object TerrainFill {
         val radiusBlocks = job.radiusChunks * 16
         val discovery = discoverSurfaceTiles(blueMap, job.map, lowres, job.centre.minBlockX + 8, job.centre.minBlockZ + 8, radiusBlocks) { job.cancelled }
         val flatBefore = FlatBefore(job, blueMap, lowres.tileSize, discovery.tiles)
-        val radius3dChunks = if (job.radiusChunks == 0) HYBRID_3D_RADIUS / 16 else minOf(job.radiusChunks, HYBRID_3D_RADIUS / 16)
+        val radius3dChunks = HybridCore.within(radiusBlocks) / 16
         val hiresPieces = buildHiresPieces(hires, lowres, discovery.tiles, job.centre, radius3dChunks)
-        val surfacePieces = if (job.radiusChunks == 0 || radiusBlocks > HYBRID_3D_RADIUS) {
+        val surfacePieces = if (HybridCore.hasMore(radiusBlocks)) {
             buildPiecesFromTiles(discovery.tiles, lowres.tileSize, job.centre, job.radiusChunks).filter { (bx, bz) ->
                 abs(bx * BATCH + BATCH / 2 - job.centre.x()) > radius3dChunks ||
                     abs(bz * BATCH + BATCH / 2 - job.centre.z()) > radius3dChunks
@@ -361,7 +359,7 @@ object TerrainFill {
         val counts = Counts()
         runHiresPieces(
             job, blueMap, downloads, builders, hires, textures, hiresPieces, hiresPieceTiles, counts, tracker, flatBefore,
-            chunkCap = HYBRID_3D_CHUNK_CAP,
+            chunkCap = HybridCore.MOST_CHUNKS,
         )
         if (!job.cancelled && job.progress.active.isNotEmpty() && surfacePieces.isNotEmpty()) {
             runSurfacePieces(job, blueMap, downloads, lowres, discovery.tiles, surfacePieces, surfacePieceTiles, counts, tracker, flatBefore)
@@ -369,5 +367,5 @@ object TerrainFill {
         finishMessage(job, counts.built, counts.empty, counts.asked, counts.found, is3d = hiresPieces.isNotEmpty())
     }
 
-    internal fun nowIn(): String? = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()?.let(Ui::dimensionName)
+    internal fun nowIn(): String? = MapExposerClient.here()?.let(Ui::dimensionName)
 }

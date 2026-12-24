@@ -115,7 +115,7 @@ object ChatCoords {
      */
     private fun shown(position: Position): Component {
         val id = remember(position)
-        val dimension = Ui.dimensionName(position.dimension) ?: position.dimension
+        val dimension = Ui.nameOf(position.dimension)
         val colour = when (position.dimension) {
             Config.NETHER -> ChatFormatting.RED
             Config.END -> ChatFormatting.LIGHT_PURPLE
@@ -197,7 +197,7 @@ object ChatCoords {
         val name = position.name ?: "${position.x}, ${position.z}"
         val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y ?: WaypointRules.UNKNOWN_Y, position.z, position.y != null, 0)
         val result = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
-        val where = Ui.dimensionName(position.dimension) ?: position.dimension
+        val where = Ui.nameOf(position.dimension)
         val added = result.added ?: return result.said
         return if (added > 0) Ui.text("skysmapexposer.chat.saved_as_waypoint_in", name, where) else Ui.text("skysmapexposer.chat.you_already_have_as", name, where)
     }
@@ -241,7 +241,7 @@ object ChatCoords {
             "the_nether", "the-nether" -> Config.NETHER
             "the_end", "the-end" -> Config.END
             else -> where.replace('$', ':').takeIf { ':' in it }
-        } ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
+        } ?: MapExposerClient.here() ?: return null
         return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
     }
 
@@ -260,7 +260,7 @@ object ChatCoords {
         val z = values["z"]?.toIntOrNull() ?: return null
         val y = values["y"]?.toIntOrNull()
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
-            ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
+            ?: MapExposerClient.here() ?: return null
         val name = values["name"]?.trim('"', '\'')?.takeIf { it.isNotBlank() }
         return Position(name, x, y, z, if (':' in dimension) dimension else "minecraft:$dimension")
     }

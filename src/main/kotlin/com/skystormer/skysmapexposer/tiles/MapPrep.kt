@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.tiles
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
@@ -246,7 +247,7 @@ object MapPrep {
             // Left for being in cave mode: once more, and left out if they still are.
             for (target in later) {
                 if (job.cancelled) return
-                if (!prepare(job, target)) job.left.add(Ui.dimensionName(target.first) ?: target.first)
+                if (!prepare(job, target)) job.left.add(Ui.nameOf(target.first))
             }
             if (job.cancelled) return
             // Not one map's settings: BlueMap is not answering, not missing a map. Said as a stop.
@@ -263,7 +264,7 @@ object MapPrep {
             Log.warn("Map preparation stopped: {}", e.toString())
             job.failed = true
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
-            end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
+            end(job, Ui.text(key, e.said))
         } finally {
             // Preparing waited for this refresh: it carries on, unless another refresh started since
             // (cancelled and run again), which it waits for in turn.
@@ -301,7 +302,7 @@ object MapPrep {
             if (job.cancelled) throw e
             Log.warn("Preparing BlueMap map '{}' left out: {}", map, e.toString())
             job.failedMaps.add(map)
-            if (job.failedWhy == null) job.failedWhy = e.message ?: e.javaClass.simpleName
+            if (job.failedWhy == null) job.failedWhy = e.said
             return true
         }
         val (startX, startZ) = runCatching { blueMap.startPosition(map) }.getOrNull() ?: (0 to 0)

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 
@@ -11,7 +12,7 @@ object TickGuard {
         } catch (e: Throwable) {
             Log.error("$what hit an error and stopped", e)
             try {
-                stop(Ui.text("skysmapexposer.skipped.stopped_after_error", what, e.message ?: e.javaClass.simpleName))
+                stop(Ui.text("skysmapexposer.skipped.stopped_after_error", what, e.said))
             } catch (again: Throwable) {
                 Log.error("Could not stop $what cleanly", again)
             }

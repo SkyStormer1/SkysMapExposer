@@ -4,7 +4,6 @@ import com.mojang.serialization.Lifecycle
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Kind
-import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.VisitLog
@@ -214,9 +213,9 @@ class NothingLostTest {
     @Test
     fun `a copy goes back into the world it came from only`(@TempDir folder: Path) {
         val dimension = folder.resolve("null")
-        assertTrue(XaeroWriter.sameFolder(dimension.resolve("mw1"), dimension.resolve("x").resolve("..").resolve("mw1")))
-        assertFalse(XaeroWriter.sameFolder(dimension.resolve("mw2"), dimension.resolve("mw1")))
-        assertFalse(XaeroWriter.sameFolder(null, dimension.resolve("mw1")))
+        assertTrue(isSameFolder(dimension.resolve("mw1"), dimension.resolve("x").resolve("..").resolve("mw1")))
+        assertFalse(isSameFolder(dimension.resolve("mw2"), dimension.resolve("mw1")))
+        assertFalse(isSameFolder(null, dimension.resolve("mw1")))
     }
 
     // ---- what others send ----

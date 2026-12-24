@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.terrain.FillEstimate
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
@@ -189,7 +190,7 @@ object SettingsScreen {
 
             /** Each dimension's BlueMap map, and whether its terrain is used (a new entry: blank until Find maps fills it, the Nether's off). */
             private val maps: Map<String, Pair<StringListEntry, BooleanListEntry>> = Config.DIMENSIONS.associateWith { dimension ->
-                val name = Ui.dimensionName(dimension) ?: dimension
+                val name = Ui.nameOf(dimension)
                 val map = server?.maps?.get(dimension) ?: ""
                 val off = server?.off?.contains(dimension) ?: (dimension in Config.Server.OFF_AT_FIRST)
                 entries.startStrField(Component.translatable("skysmapexposer.settings.map_of", name), map)
@@ -348,7 +349,7 @@ object SettingsScreen {
                             val moved = if (found != asked) Ui.text("skysmapexposer.settings.no_bluemap_at_so", asked) else ""
                             note = Ui.text("skysmapexposer.settings.maps_here", moved, list.joinToString(", ") { (id, name) -> "$id ($name)" })
                         }
-                        result.onFailure { note = Ui.text("skysmapexposer.settings.could_not_reach_bluemap", asked, it.message ?: it.javaClass.simpleName) }
+                        result.onFailure { note = Ui.text("skysmapexposer.settings.could_not_reach_bluemap", asked, it.said) }
                     }
                 }
             }
@@ -798,7 +799,7 @@ object SettingsScreen {
                     if (session == null) Ui.text("skysmapexposer.settings.tile_cache_all_servers", all)
                     else Ui.text("skysmapexposer.settings.tile_cache_here_for", TileCache.measure(session.folder.resolve("tiles")), all)
                 } catch (e: Exception) {
-                    Ui.text("skysmapexposer.settings.tile_cache_could_not", e.message ?: e.javaClass.simpleName)
+                    Ui.text("skysmapexposer.settings.tile_cache_could_not", e.said)
                 }
                 minecraft.execute { if (asked == clears) cacheLine = line }
             }

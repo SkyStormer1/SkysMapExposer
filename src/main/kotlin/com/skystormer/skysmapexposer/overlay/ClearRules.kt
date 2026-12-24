@@ -87,7 +87,7 @@ object ClearRules {
     private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter, dimension: String?, layer: Int? = null): Pair<Plan?, String?> {
         val (target, notShown) = map.clearTarget(dimension, layer)
         target ?: return null to notShown
-        val name = Ui.dimensionName(target.dimensionId) ?: target.dimensionId
+        val name = Ui.nameOf(target.dimensionId)
         val (rule, why) = of(kind, box, target.dimensionId, name, target.age)
         rule ?: return null to why
         val all = target.regions()
@@ -137,7 +137,7 @@ object ClearRules {
         plan ?: return why!!
         val target = plan.target
         if (previewed != null) {
-            mismatch(previewed.first, previewed.second, target.dimensionId, target.layer) { Ui.dimensionName(it) ?: it }?.let { return it }
+            mismatch(previewed.first, previewed.second, target.dimensionId, target.layer) { Ui.nameOf(it) }?.let { return it }
         }
         if (plan.regions.isEmpty()) return plan.rule.nothing
         // Not seen in a preview, then.

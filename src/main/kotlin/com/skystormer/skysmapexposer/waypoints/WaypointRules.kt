@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.waypoints
 
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
@@ -160,7 +161,7 @@ object WaypointRules {
         action()
     } catch (e: Throwable) {
         Log.error("Could not $what", e)
-        Ui.text("skysmapexposer.waypoint.could_not", what, e.message ?: e.javaClass.simpleName)
+        Ui.text("skysmapexposer.waypoint.could_not", what, e.said)
     }
 
     /**

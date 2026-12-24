@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.waypoints.journeymap
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
@@ -36,7 +37,7 @@ internal class JourneyMapWaypoints(private val api: IClientAPI) : WaypointStore 
     /** The waypoints of [dimension]. */
     private inner class Dimension(private val dimension: String) : WaypointStore.Place {
 
-        override val into: String get() = Ui.text("skysmapexposer.waypoint.into_group", Ui.dimensionName(dimension) ?: dimension, GROUP)
+        override val into: String get() = Ui.text("skysmapexposer.waypoint.into_group", Ui.nameOf(dimension), GROUP)
 
         /**
          * JourneyMap hands waypoints back converted to the dimension you are in, so they are read at
@@ -80,7 +81,7 @@ internal class JourneyMapWaypoints(private val api: IClientAPI) : WaypointStore 
     /** Your waypoints of the dimension you are in, but not this mod's temporary ones, with the group each is in, to share. */
     override fun mine(dimension: String?): Pair<String, List<ShareableWaypoint>>? {
         val level = Minecraft.getInstance().level ?: return null
-        val wanted = dimension ?: level.dimension().identifier().toString()
+        val wanted = dimension ?: MapExposerClient.dimensionOf(level)
         val waypoints = api.getAllWaypoints(levelKey(wanted)).filter { !isTemporary(it) }
         return wanted to waypoints.map { w ->
             val group = w.groupId?.let { api.getWaypointGroup(it)?.name } ?: Ui.text("skysmapexposer.screen.journeymap")

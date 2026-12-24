@@ -148,7 +148,7 @@ object BackupCommands {
             return 1
         }
         adapter ?: return Ui.reply(context, Ui.text("skysmapexposer.common.no_map_mod"))
-        val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget(), adapter.home()) { Ui.dimensionName(it) ?: it }
+        val (preview, why) = preview(root, name, plain, server(), adapter.backupTarget(), adapter.home()) { Ui.nameOf(it) }
         if (preview == null) {
             context.source.sendError(Component.literal(why!!))
             return 0
@@ -158,7 +158,7 @@ object BackupCommands {
             return 0
         }
         val target = preview.target
-        val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_of", target.layer), Ui.dimensionName(target.dimensionId) ?: target.dimensionId)
+        val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_of", target.layer), Ui.nameOf(target.dimensionId))
         if (!confirmed) {
             val notes = buildString {
                 if (preview.origin == null) append(Ui.text("skysmapexposer.backup.ethis_copy_from_before"))
@@ -263,7 +263,7 @@ object BackupCommands {
         }
         val records = ServerRecords.current
         if (plan.clear.isEmpty() || records == null) return putBack()
-        val label = Backups.label(Ui.dimensionName(target.dimensionId) ?: target.dimensionId, target.layer)
+        val label = Backups.label(Ui.nameOf(target.dimensionId), target.layer)
         val rule = plan.rule(records) { why ->
             if (why != null) return@rule ended(null, Ui.text("skysmapexposer.backup.clear_stopped", why))
             cleared = Backups.batchName(label)?.let(root::resolve)?.also(BackupLimit::hold)
@@ -382,7 +382,7 @@ object BackupCommands {
         val step = if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension)
         val name = if (redo) step?.redo else step?.batch
         if (step == null || name == null) return cannot(Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups"), error = false)
-        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.dimensionName(it) ?: it }
+        val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.nameOf(it) }
         if (preview == null) return cannot(why!!)
         // Every copy in the history says which map it is of; one that no longer does is damaged, and
         // never goes into whatever map is on screen. `restore` by name can still, with its warning.
@@ -417,7 +417,7 @@ object BackupCommands {
         val adapter = MapMods.adapter ?: return
         val (history, step, preview, plan) = next
         val root = preview.batch.parent
-        val where = Ui.dimensionName(preview.target.dimensionId) ?: preview.target.dimensionId
+        val where = Ui.nameOf(preview.target.dimensionId)
         if (!confirmed) {
             val title = Ui.text(if (redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")
             context.source.sendFeedback(

@@ -33,7 +33,7 @@ internal object XaeroTerrainAdd {
     fun add(file: SharedTerrain.Opened, id: Int, unexploredOnly: Boolean, confirmed: Boolean = false): String? {
         val shown = XaeroWriter.shown().first
         if (!confirmed && shown != null && shown.dimensionId == file.dimensionId && shown.layer != file.layer) {
-            val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
+            val name = Ui.nameOf(file.dimensionId)
             val command = "/mapexposer shared $id ${if (unexploredOnly) "blank" else "all"} confirm"
             Ui.tell(
                 Component.translatable("skysmapexposer.edit.layer_mismatch", SharedTerrain.layerName(file.layer), name, SharedTerrain.layerName(shown.layer), SharedTerrain.layerName(file.layer))

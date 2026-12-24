@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainAdd
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
@@ -80,7 +81,7 @@ internal object JourneyMapImportedBiomes {
     fun remove(folder: Path, chunks: Collection<Pair<Int, Int>>) {
         for ((region, inIt) in chunks.groupBy { (x, z) -> (x shr 5) to (z shr 5) }) {
             val path = file(folder, region.first, region.second)
-            val grid = BiomeGrids.without(gridAt(path), inIt.mapTo(HashSet()) { (x, z) -> (z and 31) * 32 + (x and 31) }) ?: continue
+            val grid = BiomeGrids.without(gridAt(path), inIt.mapTo(HashSet()) { (x, z) -> InRegion.index(x, z) }) ?: continue
             BiomeGrids.write(path, grid)
             cache[path] = grid
         }

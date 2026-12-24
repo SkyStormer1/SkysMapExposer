@@ -45,7 +45,7 @@ class WaypointShareScreen(
         val count = Pages.rowsThatFit(height, fixed, ROW, GAP, ROWS)
         var y = Pages.top(height, fixed, count, ROW, GAP)
         val sets = entries.map { it.set }.distinct().size
-        val name = Ui.dimensionName(dimensionId) ?: dimensionId
+        val name = Ui.nameOf(dimensionId)
 
         addRenderableWidget(StringWidget(left, y, width, font.lineHeight, title, font))
         y += font.lineHeight + GAP

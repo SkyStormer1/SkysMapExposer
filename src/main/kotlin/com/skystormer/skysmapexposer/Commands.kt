@@ -235,7 +235,7 @@ object Commands {
         } else {
             val level = Minecraft.getInstance().level
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0
-            val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.dimensionName(dimension) ?: dimension}: $map" }
+            val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.nameOf(dimension)}: $map" }
             source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, maps))
             source.sendFeedback(
                 Component.translatable("skysmapexposer.cmd.chunks_recorded_here_tiles", visited, session.tiles.size, session.tiles.countIn(TileStore.State.FAILED))
@@ -265,7 +265,7 @@ object Commands {
     /** The season start of the dimension the map shows, or else the one you are in; not while the map is being written. */
     private fun setSeason(text: String?): String = Seasons.set(
         text,
-        MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf),
+        MapMods.adapter?.shownDimension() ?: MapExposerClient.here(),
         busy = RegionJob.busy() != null,
     )
 

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.plain
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.MARK_AT
 import com.skystormer.skysmapexposer.Session
@@ -112,9 +114,9 @@ internal object JourneyMapCacheFiles {
      */
     fun placeOf(dimension: String, dimensionFolder: Path? = null): Place? {
         val level = Minecraft.getInstance().level ?: return null
-        val here = JourneyMapFiles.chunkCacheFolder(dimension)?.let(::plain)
-        val folder = dimensionFolder?.let { plain(JourneyMapFiles.chunkCacheIn(it)) } ?: here ?: return null
-        val heights = if (folder == here && level.dimension().identifier().toString() == dimension) level.minY to level.maxY + 1 else null
+        val here = JourneyMapFiles.chunkCacheFolder(dimension)?.plain()
+        val folder = dimensionFolder?.let { JourneyMapFiles.chunkCacheIn(it).plain() } ?: here ?: return null
+        val heights = if (folder == here && MapExposerClient.dimensionOf(level) == dimension) level.minY to level.maxY + 1 else null
         return Place(dimension, Session.folderHere(), folder, level.registryAccess(), heights)
     }
 
@@ -145,10 +147,7 @@ internal object JourneyMapCacheFiles {
     private val folderField by lazy { JMChunkStorage::class.java.getDeclaredField("folderPath").apply { isAccessible = true } }
 
     /** The storage JourneyMap has open, and its folder. */
-    internal fun opened(): Pair<Any, Path>? = storageField.get(JMChunkCache.INSTANCE)?.let { it to plain(folderField.get(it) as Path) }
-
-    /** [folder] written one way, to be compared. */
-    private fun plain(folder: Path): Path = folder.toAbsolutePath().normalize()
+    internal fun opened(): Pair<Any, Path>? = storageField.get(JMChunkCache.INSTANCE)?.let { it to (folderField.get(it) as Path).plain() }
 
     /** Your dimension's cache folder, and what it was asked for: the level, and JourneyMap's id for the world. */
     private class Here(level: Any, val world: String?, val folder: Path?, val at: Long) {
@@ -166,7 +165,7 @@ internal object JourneyMapCacheFiles {
         val now = System.nanoTime()
         hereNow?.let { if (it.isOf(level) && now - it.at < HERE_NS) return it.folder }
         val world = JourneymapClient.getInstance().currentWorldId
-        val folder = JourneyMapFiles.chunkCacheFolder(MapExposerClient.dimensionOf(level))?.let(::plain)
+        val folder = JourneyMapFiles.chunkCacheFolder(MapExposerClient.dimensionOf(level))?.plain()
         hereNow = Here(level, world, folder, now)
         return folder
     }
@@ -250,7 +249,7 @@ internal object JourneyMapCacheFiles {
         fun kinds(rx: Int, rz: Int): Array<Kind> {
             val kinds = kindsInFile(rx, rz)
             whileOpen(folder) {
-                for (i in kinds.indices) JMChunkCache.INSTANCE.getMemOnly(ChunkPos(rx * 32 + (i and 31), rz * 32 + (i shr 5)))?.let { kinds[i] = kindOf(it) }
+                for (i in kinds.indices) JMChunkCache.INSTANCE.getMemOnly(ChunkPos(InRegion.x(rx, i), InRegion.z(rz, i)))?.let { kinds[i] = kindOf(it) }
             }
             return kinds
         }
@@ -283,7 +282,7 @@ internal object JourneyMapCacheFiles {
             val built = builder.build(base, added, keep, evenIfEmpty = mark === WITHDRAWN, forDayMap) ?: return null
             val bottom = built.light[0] ?: DataLayer().also { built.light[0] = it }
             for (m in MARK_AT.indices) bottom.set(MARK_AT[m][0], 0, MARK_AT[m][1], mark[m])
-            return make.newInstance(ChunkPos(rx * 32 + (index and 31), rz * 32 + (index shr 5)), built.sections, minBuild shr 4, minBuild, maxBuild, heightsOf(built.surface), built.light)
+            return make.newInstance(ChunkPos(InRegion.x(rx, index), InRegion.z(rz, index)), built.sections, minBuild shr 4, minBuild, maxBuild, heightsOf(built.surface), built.light)
         }
 
         /** Chunk ([chunkX], [chunkZ]) of the world with all of its blocks. Only to be drawn, so it has no mark. */
@@ -376,7 +375,7 @@ internal object JourneyMapCacheFiles {
 
         private fun byRegion(chunks: Collection<JMChunkSnapshot>) = chunks.groupBy { it.chunkPos.let { at -> (at.x shr 5) to (at.z shr 5) } }
 
-        private fun indexOf(chunk: JMChunkSnapshot): Int = (chunk.chunkPos.z and 31) * 32 + (chunk.chunkPos.x and 31)
+        private fun indexOf(chunk: JMChunkSnapshot): Int = InRegion.index(chunk.chunkPos.x, chunk.chunkPos.z)
 
         /** Waits while JourneyMap is about to open the folder: true once it has, false if it is not going to. */
         private fun awaitOpening(): Boolean {

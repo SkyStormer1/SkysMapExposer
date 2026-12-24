@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.isSameFolder
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -101,12 +103,7 @@ internal object JourneyMapLiveSync {
 
     /** Puts the [synced] chunks on record, but not those you have [seen] since they were looked at: they count as yours. */
     internal fun noteLate(patch: LivePatch, synced: BitSet, external: BitSet, fresh: BitSet, seen: (Int, Int) -> Boolean) {
-        for (index in 0 until LivePatch.CHUNKS_PER_REGION) {
-            if (!synced.get(index) && !external.get(index)) continue
-            if (!seen(patch.regionX * 32 + (index and 31), patch.regionZ * 32 + (index shr 5))) continue
-            synced.clear(index)
-            external.clear(index)
-        }
+        patch.dropSeen(synced, external, seen)
         if (patch is MapLand.Patch && !patch.isCave) patch.oldBiomes = withGuess(patch, synced)
         noteChunks(patch, synced, fresh)
         patch.recordOutcome(synced, external)
@@ -148,7 +145,7 @@ internal object JourneyMapLiveSync {
         val level = Minecraft.getInstance().level ?: return patch.putBack(failed = false)
         val folder = JourneyMapFiles.layerFolder(patch.dimension, patch.layer) ?: return patch.putBack(failed = true)
         // JourneyMap turned to another of the server's worlds since.
-        if (patch.drawn?.let { !JourneyMapFiles.sameFolder(it.folder, folder) } == true) return patch.putBack(failed = false)
+        if (patch.drawn?.let { !isSameFolder(it.folder, folder) } == true) return patch.putBack(failed = false)
         val biomes = JourneyMapImportedBiomes.folder(patch.dimension)
         val origin = Backups.Origin(patch.dimension, patch.layer, folder, Backups.server())
         val sure = Backups.isSure(patch.dimension, patch.layer)
@@ -371,7 +368,7 @@ internal object JourneyMapLiveSync {
     }
 
     private fun noteChunks(patch: LivePatch, synced: BitSet, fresh: BitSet) {
-        fun chunks(of: BitSet) = of.stream().toArray().map { patch.regionX * 32 + (it and 31) to patch.regionZ * 32 + (it shr 5) }
+        fun chunks(of: BitSet) = InRegion.chunks(patch.regionX, patch.regionZ, of)
         patch.wrote(chunks(synced), chunks((fresh.clone() as BitSet).apply { and(synced) }))
     }
 
@@ -421,7 +418,7 @@ internal object JourneyMapLiveSync {
     /** The [synced] chunks where a guessed biome was written before. */
     private fun withGuess(patch: MapLand.Patch, synced: BitSet): BitSet = BitSet().also { found ->
         synced.stream().forEach {
-            if (patch.records.guessedBiomes.lastSeen(patch.dimension, patch.regionX * 32 + (it and 31), patch.regionZ * 32 + (it shr 5)) != 0) found.set(it)
+            if (patch.records.guessedBiomes.lastSeen(patch.dimension, InRegion.x(patch.regionX, it), InRegion.z(patch.regionZ, it)) != 0) found.set(it)
         }
     }
 
@@ -477,7 +474,7 @@ internal object JourneyMapLiveSync {
         val skip = BitSet(LivePatch.CHUNKS_PER_REGION)
         for (i in 0 until LivePatch.CHUNKS_PER_REGION) {
             if (!patch.fillEmpty.get(i) && !patch.replace.get(i)) continue
-            if (patch.leaveAlone(level, patch.regionX * 32 + (i and 31), patch.regionZ * 32 + (i shr 5))) skip.set(i)
+            if (patch.leaveAlone(level, InRegion.x(patch.regionX, i), InRegion.z(patch.regionZ, i))) skip.set(i)
         }
         return skip.takeUnless { it.isEmpty }
     }
@@ -485,16 +482,7 @@ internal object JourneyMapLiveSync {
     private fun computeOldChunks(patch: LivePatch, folder: Path): BitSet? {
         if (patch.fillEmpty.isEmpty) return null
         val age = MapAge.of(patch.dimension) { x, z -> JourneyMapFiles.regionFile(folder, x, z) } ?: return null
-        if (!age.mayHoldOld(patch.regionX, patch.regionZ)) return null
-        val old = BitSet(LivePatch.CHUNKS_PER_REGION)
-        val baseCx = patch.regionX * 32
-        val baseCz = patch.regionZ * 32
-        var i = patch.fillEmpty.nextSetBit(0)
-        while (i >= 0) {
-            if (age.isOld(baseCx + (i and 31), baseCz + (i shr 5))) old.set(i)
-            i = patch.fillEmpty.nextSetBit(i + 1)
-        }
-        return old.takeUnless { it.isEmpty }
+        return age.oldIn(patch.regionX, patch.regionZ, patch.fillEmpty)
     }
 
     internal fun mergePatch(

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.said
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.Config
@@ -73,7 +75,7 @@ object LiveSync {
         playerChunkZ = player.chunkPosition().z()
         syncRadius = Config.voxySyncRadius
 
-        val dimension = level.dimension().identifier().toString()
+        val dimension = MapExposerClient.dimensionOf(level)
         val map = session.server.mapFor(dimension)
         if (map == null || session.missingMaps.missing(map) || (SeaFloor.hasCeiling(dimension) && session.view(map) != MapLayers.View.ROOF)) {
             if (job != null) forget()
@@ -328,7 +330,7 @@ object LiveSync {
             // Stopped cleanly.
         } catch (e: Exception) {
             if (!job.stopped) {
-                job.error = e.message ?: e.javaClass.simpleName
+                job.error = e.said
                 restarts.failed(System.nanoTime())
                 job.failed = true
                 Log.warn("Live sync stopped: {}", e.toString())

@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.each
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Session
@@ -134,6 +137,13 @@ abstract class LivePatch(
     /** The chunks it may write over land in. [withEmpty]: also those it only fills, as land from an old season counts as none. */
     fun touched(withEmpty: Boolean): BitSet = (replace.clone() as BitSet).apply { if (withEmpty) or(fillEmpty) }
 
+    /** Takes the chunks you have [seen] since the write began off [synced] and [external]: they count as yours. */
+    fun dropSeen(synced: BitSet, external: BitSet, seen: (Int, Int) -> Boolean) = (synced.clone() as BitSet).apply { or(external) }.each {
+        if (!seen(InRegion.x(regionX, it), InRegion.z(regionZ, it))) return@each
+        synced.clear(it)
+        external.clear(it)
+    }
+
     /** Leaves [chunks] as they are on your map. Client thread. */
     fun leaveOut(chunks: BitSet) {
         replace.andNot(chunks)
@@ -143,18 +153,7 @@ abstract class LivePatch(
     /** Sorted Xaero 64-block tile chunk indices (`0..63`, `tileChunkX * 8 + tileChunkZ`) touched by this patch. */
     fun targetTileChunks(): IntArray {
         var mask = 0L
-        var i = fillEmpty.nextSetBit(0)
-        while (i >= 0) {
-            val tc = ((i and 31) shr 2) * 8 + ((i shr 5) shr 2)
-            mask = mask or (1L shl tc)
-            i = fillEmpty.nextSetBit(i + 1)
-        }
-        var j = replace.nextSetBit(0)
-        while (j >= 0) {
-            val tc = ((j and 31) shr 2) * 8 + ((j shr 5) shr 2)
-            mask = mask or (1L shl tc)
-            j = replace.nextSetBit(j + 1)
-        }
+        touched(withEmpty = true).each { mask = mask or (1L shl ((it and 31) shr 2) * 8 + ((it shr 5) shr 2)) }
         val out = IntArray(java.lang.Long.bitCount(mask))
         var k = 0
         for (tc in 0 until 64) {
@@ -196,7 +195,7 @@ abstract class LandPatch(
 
     /** [look] for every chunk that may be written. Off the client thread. */
     fun lookAtAll() = touched(withEmpty = true).stream().forEach { index ->
-        sectionsAt(regionX * 32 + (index and 31), regionZ * 32 + (index shr 5))?.let { look(index, it) }
+        sectionsAt(InRegion.x(regionX, index), InRegion.z(regionZ, index))?.let { look(index, it) }
     }
 
     /** What is beside the region and also on its way. */
@@ -262,10 +261,10 @@ class WorldMapLivePatch(
 
     /** Your own chunk is there now, or was a moment ago, or the server's land came in the meantime. */
     override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int): Boolean {
-        if (level != null && level.dimension().identifier().toString() != dimension) return false
+        if (level != null && MapExposerClient.dimensionOf(level) != dimension) return false
         if (level?.chunkSource?.hasChunk(chunkX, chunkZ) == true) return true
         val served = records?.mapServed?.lastSeen(dimension, chunkX, chunkZ) ?: 0
-        if (served != 0 && overServer[(chunkZ and 31) * 32 + (chunkX and 31)] != served) return true
+        if (served != 0 && overServer[InRegion.index(chunkX, chunkZ)] != served) return true
         val seen = session?.visits?.lastSeenMillis(dimension, chunkX, chunkZ) ?: 0L
         return seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
     }
@@ -289,18 +288,8 @@ class WorldMapLivePatch(
     /** Records which chunks were written from BlueMap vs kept as existing player-explored terrain. */
     override fun recordOutcome(synced: BitSet, external: BitSet) {
         val index = session?.worldMapSyncIndex ?: return
-        val baseCx = regionX * 32
-        val baseCz = regionZ * 32
-        var i = synced.nextSetBit(0)
-        while (i >= 0) {
-            index.put(dimension, baseCx + (i and 31), baseCz + (i shr 5), hashes[i], 0, hires3d = false)
-            i = synced.nextSetBit(i + 1)
-        }
-        var j = external.nextSetBit(0)
-        while (j >= 0) {
-            if (!synced.get(j)) index.markExternal(dimension, baseCx + (j and 31), baseCz + (j shr 5))
-            j = external.nextSetBit(j + 1)
-        }
+        synced.each { index.put(dimension, InRegion.x(regionX, it), InRegion.z(regionZ, it), hashes[it], 0, hires3d = false) }
+        external.each { if (!synced.get(it)) index.markExternal(dimension, InRegion.x(regionX, it), InRegion.z(regionZ, it)) }
     }
 
     /** Coalesces [other] (for the same region) into this patch without losing replace flags or pixels. */

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
@@ -231,7 +232,7 @@ internal object JourneyMapTerrain {
 
         // Around you JourneyMap is mapping as you go.
         val player = Minecraft.getInstance().player
-        val near = player != null && player.level().dimension().identifier().toString() == dimension
+        val near = player != null && MapExposerClient.dimensionOf(player.level()) == dimension
         val playerRegionX = player?.let { Math.floorDiv(it.blockX, REGION) } ?: 0
         val playerRegionZ = player?.let { Math.floorDiv(it.blockZ, REGION) } ?: 0
         fun isNear(regionX: Int, regionZ: Int) = near && Math.abs(regionX - playerRegionX) <= 1 && Math.abs(regionZ - playerRegionZ) <= 1

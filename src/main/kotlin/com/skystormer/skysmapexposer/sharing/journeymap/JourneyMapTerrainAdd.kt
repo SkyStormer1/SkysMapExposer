@@ -39,7 +39,7 @@ internal object JourneyMapTerrainAdd {
      * only where JourneyMap has nothing. What to tell you.
      */
     fun add(file: SharedTerrain.Opened, unexploredOnly: Boolean): String {
-        val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
+        val name = Ui.nameOf(file.dimensionId)
         // JourneyMap's day map is the surface; Xaero's cave layers have no place in it.
         if (file.layer != MapLayers.SURFACE) {
             return Ui.text("skysmapexposer.edit.this_map_journeymaps_day", SharedTerrain.layerName(file.layer), name)

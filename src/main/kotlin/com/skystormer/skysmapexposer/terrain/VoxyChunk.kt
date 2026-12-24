@@ -3,7 +3,6 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
-import com.skystormer.skysmapexposer.terrain.FillPieces.tilesUnder
 import net.minecraft.world.level.ChunkPos
 
 /** What may be done with BlueMap's version of a chunk in Voxy, and what was known of it when that was planned: its sync record ([VoxySyncIndex]) and when you last saw it, or 0. */
@@ -17,7 +16,7 @@ internal class VoxyChunk(val pos: ChunkPos, val action: VoxySyncPolicy.ChunkActi
      * that could be had. For [live] and [changedAfterMs] see [VoxySyncPolicy.shouldApplyTile].
      */
     fun hashFrom3d(layout: BlueMap.HiresLayout, nowMs: Long, live: Boolean = false, changedAfterMs: Long = 0L, tile: (Pair<Int, Int>) -> Tile3d?): Int? {
-        val over = tilesUnder(pos, layout)
+        val over = layout.tilesOver(pos)
         val present = over.mapNotNull(tile)
         // With one of its 3D tiles missing, a chunk that is there would get a hole.
         if (present.isEmpty() || (action != VoxySyncPolicy.ChunkAction.FILL_EMPTY && present.size != over.size)) return null

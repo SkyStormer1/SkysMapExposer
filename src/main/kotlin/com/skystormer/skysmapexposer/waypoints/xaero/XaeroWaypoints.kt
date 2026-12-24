@@ -34,7 +34,7 @@ object XaeroWaypoints : WaypointStore {
     override fun open(dimension: String): Pair<WaypointStore.Place?, String?> {
         val session = BuiltInHudModules.MINIMAP.currentSession ?: return null to Ui.text("skysmapexposer.xaero.xaeros_minimap_not_running")
         session.worldManager.currentWorld ?: return null to Ui.text("skysmapexposer.xaero.minimap_no_world_open")
-        val name = Ui.dimensionName(dimension) ?: dimension
+        val name = Ui.nameOf(dimension)
         val world = worldFor(levelKey(dimension)) ?: return null to Ui.text("skysmapexposer.xaero.minimap_no_waypoints_go_there", name)
         val set = world.currentWaypointSet ?: return null to Ui.text("skysmapexposer.xaero.minimap_no_set_for", name)
         return SelectedSet(session, world, set, dimension, Ui.text("skysmapexposer.waypoint.into_set", name, setName(set.name))) to null

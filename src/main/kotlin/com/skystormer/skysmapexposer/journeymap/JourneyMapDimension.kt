@@ -61,7 +61,7 @@ object JourneyMapDimension {
     @JvmStatic
     fun arrowScale(): Double? {
         val shown = chosen ?: return null
-        return WaypointRules.arrowScale(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf), shown.identifier().toString())
+        return WaypointRules.arrowScale(MapExposerClient.here(), shown.identifier().toString())
     }
 
     /** How deep the render thread is in JourneyMap's work for the full-screen map: drawing it, its Chat Position key. */

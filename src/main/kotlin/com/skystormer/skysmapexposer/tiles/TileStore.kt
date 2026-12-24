@@ -1120,11 +1120,7 @@ class TileStore(
         }
     }
 
-    private fun readMeta(file: Path): Properties {
-        val meta = Properties()
-        if (Files.exists(file)) Files.newInputStream(file).use(meta::load)
-        return meta
-    }
+    private fun readMeta(file: Path): Properties = SafeFiles.readProperties(file)
 
     private fun writeMeta(file: Path, meta: Properties) = SafeFiles.writeProperties(file, meta)
 

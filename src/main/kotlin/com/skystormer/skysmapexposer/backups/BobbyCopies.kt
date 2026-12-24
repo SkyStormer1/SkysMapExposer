@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.isSameFolder
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -111,10 +113,9 @@ class BobbyCopies(
         internal fun isOfWorld(origin: Origin, batch: Path, store: Path?): Boolean? {
             // Only a batch has a name like that, whichever game folder it was made in.
             if (store == null || origin.folder.fileName == batch.fileName) return null
-            fun plain(path: Path) = path.toAbsolutePath().normalize()
             // In a copied game folder: the server, the world and the dimension are what comes after Bobby's own folder.
             fun inBobby(path: String) = path.replace('\\', '/').substringAfterLast("/.bobby/", "")
-            return plain(origin.folder) == plain(store) || inBobby(origin.written).let { it.isNotEmpty() && it == inBobby(store.toString()) }
+            return isSameFolder(origin.folder, store) || inBobby(origin.written).let { it.isNotEmpty() && it == inBobby(store.toString()) }
         }
 
         /** `/mapexposer restore` of [batch]: says what it would do, with a button; [confirmed], does it. */
@@ -124,7 +125,7 @@ class BobbyCopies(
             if (origin.server != Backups.server()) return no(Ui.text("skysmapexposer.backup.that_copy_another_server", origin.server))
             if (!MapMods.bobby) return no(Ui.text("skysmapexposer.backup.bobby_missing"))
             val level = Minecraft.getInstance().level ?: return
-            val name = Ui.dimensionName(origin.dimensionId) ?: origin.dimensionId
+            val name = Ui.nameOf(origin.dimensionId)
             if (MapExposerClient.dimensionOf(level) != origin.dimensionId) return no(Ui.text("skysmapexposer.backup.bobby_go_there", name))
             val ofWorld = isOfWorld(origin, batch, BobbyTarget.folderNow(level))
             if (ofWorld == false) return no(Ui.text("skysmapexposer.backup.bobby_other_world"))
@@ -142,7 +143,7 @@ class BobbyCopies(
                     }
                 } catch (e: Throwable) {
                     Log.error("Could not put Bobby's chunks in $batch back", e)
-                    Ui.tell(Ui.text("skysmapexposer.edit.could_not_put_back", e.message ?: e.javaClass.simpleName))
+                    Ui.tell(Ui.text("skysmapexposer.edit.could_not_put_back", e.said))
                 } finally {
                     BackupLimit.letGo(batch)
                 }

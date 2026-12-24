@@ -154,6 +154,9 @@ object SafeFiles {
     fun writeProperties(path: Path, properties: Properties, comment: String? = null) =
         writeString(path, StringWriter().also { properties.store(it, comment) }.toString())
 
+    /** What [writeProperties] wrote, as it wrote it; nothing if there is no such file. */
+    fun readProperties(path: Path): Properties = Properties().also { if (Files.exists(path)) whenFree { Files.newBufferedReader(path) }.use(it::load) }
+
     /**
      * Reads a small record file of this mod's ([writeRecord]): [magic], a format number, then what
      * [body] reads. A missing file reads as nothing. One that does not read is not nothing: it is logged,
@@ -245,3 +248,12 @@ object SafeFiles {
         write(path, bytes.toByteArray())
     }
 }
+
+/** This path written out whole, for telling whether two are the same. */
+fun Path.plain(): Path = toAbsolutePath().normalize()
+
+/** Whether [a] is folder [b]; not if there is none. */
+fun isSameFolder(a: Path?, b: Path): Boolean = a != null && a.plain() == b.plain()
+
+/** How big this file is, 0 if there is none. */
+fun Path.sizeOrZero(): Long = if (Files.isRegularFile(this)) Files.size(this) else 0L

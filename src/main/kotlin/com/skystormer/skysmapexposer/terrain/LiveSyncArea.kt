@@ -17,12 +17,12 @@ internal object LiveSyncArea {
      */
     internal fun loadedForSync(dimension: String, cx: Int, cz: Int): Boolean {
         val level = Minecraft.getInstance().level ?: return true
-        if (level.dimension().identifier().toString() != dimension) return true
+        if (MapExposerClient.dimensionOf(level) != dimension) return true
         return runCatching { MapExposerClient.hasServersChunk(level, cx, cz) }.getOrDefault(true)
     }
 
     internal fun isInDimension(dimension: String): Boolean =
-        Minecraft.getInstance().level?.dimension()?.identifier()?.toString() == dimension
+        MapExposerClient.here() == dimension
 
     /** Whether the game shows a chunk there, the server's or Bobby's: your map draws those itself, and live sync's writers leave them out. */
     internal fun isShownNow(cx: Int, cz: Int): Boolean =
@@ -43,20 +43,16 @@ internal object LiveSyncArea {
     /** Whether Voxy has a chunk from BlueMap's 3D tiles in square [cell] of flat tile ([tx], [tz]). */
     internal fun has3dGround(job: LiveSyncJob, tx: Int, tz: Int, tileSize: Int, cell: Int): Boolean {
         val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
-        for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) {
-            if (VoxySyncIndex.isHires3d(job.session.voxySyncIndex.get(job.dimension, cx, cz))) return true
-        }
-        return false
+        return CopySync.chunksOver(x, z).any { VoxySyncIndex.isHires3d(job.session.voxySyncIndex.get(job.dimension, it.x(), it.z())) }
     }
 
     /** Whether you were in a chunk under a flat tile's square, not loaded now, by [until] at the latest and not since. */
     internal fun hasOlderVisit(job: LiveSyncJob, tx: Int, tz: Int, tileSize: Int, cell: Int, until: Long): Boolean {
         val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
-        for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) {
-            if (job.session.voxySyncIndex.get(job.dimension, cx, cz) > 0) continue
-            if (job.session.seenInVoxyMillis(job.dimension, cx, cz) in 1L..until && !loadedForSync(job.dimension, cx, cz)) return true
+        return CopySync.chunksOver(x, z).any {
+            job.session.voxySyncIndex.get(job.dimension, it.x(), it.z()) <= 0 &&
+                job.session.seenInVoxyMillis(job.dimension, it.x(), it.z()) in 1L..until && !loadedForSync(job.dimension, it.x(), it.z())
         }
-        return false
     }
 
     /** The latest of the times in [cells], by square of a flat tile, whose square has some of chunk [pos]; 0 for none. */
@@ -92,43 +88,12 @@ internal object LiveSyncArea {
         val bz = centreChunkZ * 16 + 8
         val midHx = hires.tileX(bx)
         val midHz = hires.tileZ(bz)
-        val set = HashSet<Pair<Int, Int>>()
-        val minBx = if (radiusBlocks == 0) Int.MIN_VALUE else bx - radiusBlocks
-        val maxBx = if (radiusBlocks == 0) Int.MAX_VALUE else bx + radiusBlocks
-        val minBz = if (radiusBlocks == 0) Int.MIN_VALUE else bz - radiusBlocks
-        val maxBz = if (radiusBlocks == 0) Int.MAX_VALUE else bz + radiusBlocks
-        for ((lx, lz) in rendered) {
-            val x0 = maxOf(lx * lowresTileSize, minBx)
-            val x1 = minOf((lx + 1) * lowresTileSize - 1, maxBx)
-            val z0 = maxOf(lz * lowresTileSize, minBz)
-            val z1 = minOf((lz + 1) * lowresTileSize - 1, maxBz)
-            if (x0 > x1 || z0 > z1) continue
-            for (hx in hires.tileX(x0)..hires.tileX(x1)) {
-                for (hz in hires.tileZ(z0)..hires.tileZ(z1)) set += hx to hz
-            }
-        }
-        return MapPrep.order(set, midHx, midHz)
+        return MapPrep.order(Reach(bx, bz, radiusBlocks).hiresUnder(rendered, lowresTileSize, hires), midHx, midHz)
     }
 
-    internal fun tileInRadius(tx: Int, tz: Int, tileSize: Int, centreChunkX: Int, centreChunkZ: Int, radiusBlocks: Int): Boolean {
-        if (radiusBlocks == 0) return true
-        val bx = centreChunkX * 16 + 8
-        val bz = centreChunkZ * 16 + 8
-        val minX = tx * tileSize
-        val maxX = minX + tileSize - 1
-        val minZ = tz * tileSize
-        val maxZ = minZ + tileSize - 1
-        return maxX >= bx - radiusBlocks && minX <= bx + radiusBlocks && maxZ >= bz - radiusBlocks && minZ <= bz + radiusBlocks
-    }
+    internal fun tileInRadius(tx: Int, tz: Int, tileSize: Int, centreChunkX: Int, centreChunkZ: Int, radiusBlocks: Int): Boolean =
+        Reach.aroundChunk(centreChunkX, centreChunkZ, radiusBlocks).overlaps(tx * tileSize, tz * tileSize, tileSize)
 
-    internal fun hiresTileInRadius(hx: Int, hz: Int, hires: BlueMap.HiresLayout, centreChunkX: Int, centreChunkZ: Int, radiusBlocks: Int): Boolean {
-        if (radiusBlocks == 0) return true
-        val bx = centreChunkX * 16 + 8
-        val bz = centreChunkZ * 16 + 8
-        val minX = hires.blockX(hx)
-        val maxX = minX + hires.tileSize - 1
-        val minZ = hires.blockZ(hz)
-        val maxZ = minZ + hires.tileSize - 1
-        return maxX >= bx - radiusBlocks && minX <= bx + radiusBlocks && maxZ >= bz - radiusBlocks && minZ <= bz + radiusBlocks
-    }
+    internal fun hiresTileInRadius(hx: Int, hz: Int, hires: BlueMap.HiresLayout, centreChunkX: Int, centreChunkZ: Int, radiusBlocks: Int): Boolean =
+        Reach.aroundChunk(centreChunkX, centreChunkZ, radiusBlocks).overlaps(hires.blockX(hx), hires.blockZ(hz), hires.tileSize)
 }

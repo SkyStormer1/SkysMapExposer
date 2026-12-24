@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.sizeOrZero
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
@@ -7,7 +9,6 @@ import com.skystormer.skysmapexposer.backups.Backups.ABSENT
 import com.skystormer.skysmapexposer.backups.Backups.Preview
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.overlay.ClearRules
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.BitSet
 import kotlin.math.abs
@@ -75,12 +76,12 @@ class UndoPlan(
     /** Clears [clear] as a job of the map in use, then tells [ended] why it stopped too early, or null. Client thread. */
     fun rule(records: ServerRecords, ended: (String?) -> Unit): ClearRules.Rule {
         val dimension = preview.target.dimensionId
-        fun chunks(x: Int, z: Int) = clear[x to z]?.stream()?.toArray()?.map { x * 32 + (it and 31) to z * 32 + (it shr 5) }.orEmpty()
+        fun chunks(x: Int, z: Int) = clear[x to z]?.stream()?.toArray()?.map { InRegion.x(x, it) to InRegion.z(z, it) }.orEmpty()
         return ClearRules.Rule(
             Ui.text("skysmapexposer.backup.what_was_added"),
             { x, z -> x to z in clear },
             // Asked once more as it is cleared: you may have come there since.
-            { x, z -> clear[(x shr 5) to (z shr 5)]?.get((z and 31) * 32 + (x and 31)) == true && VisitedLand.mayTakeOff(records, dimension, x, z) },
+            { x, z -> clear[(x shr 5) to (z shr 5)]?.get(InRegion.index(x, z)) == true && VisitedLand.mayTakeOff(records, dimension, x, z) },
             undo = ClearRules.Undo(
                 // Nobody's any more, so a download or live sync fills it again.
                 { x, z -> DownloadedGround.clear(records, dimension, chunks(x, z).filter { (cx, cz) -> VisitedLand.mayTakeOff(records, dimension, cx, cz) }, preview.target.folder) },
@@ -109,7 +110,7 @@ class UndoPlan(
             var friendsGone = 0
             var notWanted = 0
             val created = preview.origin?.created
-            fun given(region: Pair<Int, Int>, chunk: Int) = records?.givenLand?.lastSeen(dimension, region.first * 32 + (chunk and 31), region.second * 32 + (chunk shr 5)) ?: 0
+            fun given(region: Pair<Int, Int>, chunk: Int) = records?.givenLand?.lastSeen(dimension, InRegion.x(region.first, chunk), InRegion.z(region.second, chunk)) ?: 0
             fun hasFriends(region: Pair<Int, Int>, chunks: BitSet?) =
                 (0 until VisitedLand.CHUNKS).any { (chunks == null || chunks[it]) && ServerRecords.isFriends(given(region, it)) }
             fun wasThereSince(region: Pair<Int, Int>) =
@@ -187,7 +188,7 @@ class UndoPlan(
             // What it clears chunks in is copied too.
             val touched = files.map { it.removeSuffix(ABSENT) } +
                 (preview.regions.map { it.removeSuffix(ABSENT) } + preview.notCopied.map { it.region }).filter { Backups.regionOf(it) in clear }
-            val size = touched.distinct().sumOf { region -> preview.target.folder.resolve(region).let { if (Files.isRegularFile(it)) Files.size(it) else 0L } }
+            val size = touched.distinct().sumOf { region -> preview.target.folder.resolve(region).sizeOrZero() }
             return UndoPlan(preview, files, clear, back, cleared, lost, noRoom, size, BackupLimit.room(preview.batch.parent, except = listOf(preview.batch)), stays, newer, BackupLimit.sizeOf(preview.batch), friendsOff, friendsGone, notWanted)
         }
     }

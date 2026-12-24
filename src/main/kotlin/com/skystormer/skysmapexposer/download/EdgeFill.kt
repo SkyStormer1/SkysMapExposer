@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.serverdata.ShownLayer
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -162,7 +163,7 @@ internal object EdgeFill {
         override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) = chunks.forEach { (x, z) -> ring.done(x, z) }
 
         override fun recordOutcome(synced: BitSet, external: BitSet) {
-            external.stream().forEach { ring.done(regionX * 32 + (it and 31), regionZ * 32 + (it shr 5)) }
+            external.stream().forEach { ring.done(InRegion.x(regionX, it), InRegion.z(regionZ, it)) }
             ring.done(batch)
         }
 

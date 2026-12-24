@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
@@ -32,8 +33,8 @@ internal object DownloadStart {
     ): BitSet {
         val gaps = BitSet(REGION_CHUNKS)
         for (i in 0 until REGION_CHUNKS) {
-            val cx = regionX * 32 + (i and 31)
-            val cz = regionZ * 32 + (i shr 5)
+            val cx = InRegion.x(regionX, i)
+            val cz = InRegion.z(regionZ, i)
             if (area != null && !(area.contains(cx * 16, cz * 16) && area.contains(cx * 16 + 15, cz * 16 + 15))) continue
             if (isOld(i, cx, cz) || isEmpty(i)) gaps.set(i)
         }

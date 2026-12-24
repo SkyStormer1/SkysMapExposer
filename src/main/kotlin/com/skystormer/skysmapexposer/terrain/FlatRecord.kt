@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.SafeFiles
-import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.packXZ
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
@@ -279,11 +278,6 @@ class FlatRecord(private val folder: Path, private val io: Executor, private val
             }
             for (i in hashes.indices) if (hashes[i] == UNKNOWN || hashes[i] == AGAIN) hashes[i] = 1
             return hashes
-        }
-
-        /** The 3D tiles over the blocks [x], [z]. */
-        fun hiresOver(x: IntRange, z: IntRange, layout: BlueMap.HiresLayout): List<Pair<Int, Int>> = buildList {
-            for (tx in layout.tileX(x.first)..layout.tileX(x.last)) for (tz in layout.tileZ(z.first)..layout.tileZ(z.last)) add(tx to tz)
         }
 
         /**

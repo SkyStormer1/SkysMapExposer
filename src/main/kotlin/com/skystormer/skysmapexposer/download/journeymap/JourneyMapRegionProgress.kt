@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
 import com.skystormer.skysmapexposer.packXZ
 import java.util.concurrent.ConcurrentHashMap
 
@@ -65,6 +67,6 @@ internal class JourneyMapRegionProgress(private val maxTries: Int, private val r
     companion object {
         /** Whether region ([x], [z]) is one of [busy] ([packXZ]) or touches one, corners too. */
         fun isBeside(busy: Collection<Long>, x: Int, z: Int): Boolean =
-            busy.any { kotlin.math.abs((it shr 32).toInt() - x) <= 1 && kotlin.math.abs(it.toInt() - z) <= 1 }
+            busy.any { kotlin.math.abs(xOf(it) - x) <= 1 && kotlin.math.abs(zOf(it) - z) <= 1 }
     }
 }

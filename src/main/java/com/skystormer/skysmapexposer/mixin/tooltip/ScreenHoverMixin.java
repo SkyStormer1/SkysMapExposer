@@ -28,14 +28,7 @@ public class ScreenHoverMixin {
     )
     private void skysmapexposer$noHoverUnderPanels(Renderable renderable, GuiGraphicsExtractor graphics, Operation<Void> original) {
         Screen screen = (Screen) (Object) this;
-        boolean hidden = false;
-        if (screen.getClass().getName().equals("xaero.map.gui.GuiMap")) {
-            try {
-                hidden = XaeroPanelClicks.hidesHover(screen, renderable, graphics.mouseX(), graphics.mouseY());
-            } catch (Throwable e) {
-                HookErrors.skipped("hover under the map bar's panels", e);
-            }
-        }
+        boolean hidden = screen.getClass().getName().equals("xaero.map.gui.GuiMap") && HookErrors.handled("hover under the map bar's panels", () -> XaeroPanelClicks.hidesHover(screen, renderable, graphics.mouseX(), graphics.mouseY()));
         if (hidden) {
             graphics.extractWithoutMouse(() -> original.call(renderable, graphics));
         } else {
@@ -49,14 +42,7 @@ public class ScreenHoverMixin {
     )
     private void skysmapexposer$noHoverUnderPanels(Renderable renderable, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, Operation<Void> original) {
         Screen screen = (Screen) (Object) this;
-        boolean hidden = false;
-        if (screen.getClass().getName().equals("xaero.map.gui.GuiMap")) {
-            try {
-                hidden = XaeroPanelClicks.hidesHover(screen, renderable, mouseX, mouseY);
-            } catch (Throwable e) {
-                HookErrors.skipped("hover under the map bar's panels", e);
-            }
-        }
+        boolean hidden = screen.getClass().getName().equals("xaero.map.gui.GuiMap") && HookErrors.handled("hover under the map bar's panels", () -> XaeroPanelClicks.hidesHover(screen, renderable, mouseX, mouseY));
         if (hidden) {
             original.call(renderable, graphics, -10_000, -10_000, partialTick);
         } else {

@@ -228,30 +228,18 @@ public abstract class GuiMapMixin implements XaeroCamera {
 
     @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$scrollBar(double mouseX, double mouseY, double scrollX, double scrollY, CallbackInfoReturnable<Boolean> cir) {
-        try {
-            if (MapPanels.scrolled(mouseX, mouseY, scrollY)) cir.setReturnValue(true);
-        } catch (Throwable e) {
-            HookErrors.skipped("mouse wheel hook on Xaero's map", e);
-        }
+        if (HookErrors.handled("mouse wheel hook on Xaero's map", () -> MapPanels.scrolled(mouseX, mouseY, scrollY))) cir.setReturnValue(true);
     }
 
     /** Panels before Xaero's buttons ({@link XaeroPanelClicks}): a click over one is its alone. */
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$panelsFirst(MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
-        try {
-            if (XaeroPanelClicks.clicked((Screen) (Object) this, event, doubleClick)) cir.setReturnValue(true);
-        } catch (Throwable e) {
-            HookErrors.skipped("click hook on Xaero's map", e);
-        }
+        if (HookErrors.handled("click hook on Xaero's map", () -> XaeroPanelClicks.clicked((Screen) (Object) this, event, doubleClick))) cir.setReturnValue(true);
     }
 
     @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true, require = 0)
     private void skysmapexposer$panelsLetGo(MouseButtonEvent event, CallbackInfoReturnable<Boolean> cir) {
-        try {
-            if (XaeroPanelClicks.released((Screen) (Object) this, event)) cir.setReturnValue(true);
-        } catch (Throwable e) {
-            HookErrors.skipped("mouse release hook on Xaero's map", e);
-        }
+        if (HookErrors.handled("mouse release hook on Xaero's map", () -> XaeroPanelClicks.released((Screen) (Object) this, event))) cir.setReturnValue(true);
     }
 
     /**

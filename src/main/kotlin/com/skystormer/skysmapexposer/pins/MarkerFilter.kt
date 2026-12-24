@@ -278,7 +278,7 @@ object MarkerFilter {
 
     // ---- places ----
 
-    private fun here(): String? = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf)
+    private fun here(): String? = MapExposerClient.here()
 
     /** Where you are in [dimension]'s coordinates: at the Nether's scale from the Overworld and back; null for a dimension yours has no place in. */
     fun you(dimension: String): Pair<Double, Double>? {

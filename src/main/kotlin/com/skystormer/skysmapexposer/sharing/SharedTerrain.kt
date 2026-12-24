@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.sharing
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -488,7 +489,7 @@ object SharedTerrain {
         val id = ThreadLocalRandom.current().nextInt(1 shl 30)
         opened[id] = file
         opened.trimTo(KEEP_OPENED, emptyList())
-        val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
+        val name = Ui.nameOf(file.dimensionId)
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
         val line = Component.literal(Ui.plural("skysmapexposer.shared.someones_terrain", file.chunks, file.from, name, layer, file.area.x, file.area.z))
@@ -500,7 +501,7 @@ object SharedTerrain {
     fun backUp(id: Int, what: Config.BackUp): Boolean {
         val file = opened[id] ?: return false
         file.backUp = what
-        val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
+        val name = Ui.nameOf(file.dimensionId)
         ask(id, file, Component.literal(Ui.text("skysmapexposer.backup.file_again", file.from, name)))
         return true
     }
@@ -657,11 +658,11 @@ object SharedTerrain {
                 }
             }
             val region = into.getOrPut((cx shr 5) to (cz shr 5)) { Region(cx shr 5, cz shr 5) }
-            region.chunks[(cz and 31) * 32 + (cx and 31)] = chunk
+            region.chunks[InRegion.index(cx, cz)] = chunk
             read += cx to cz
         }
         val marks = readMarks(input, count)
-        read.forEachIndexed { i, (cx, cz) -> into.getValue((cx shr 5) to (cz shr 5)).explored.set((cz and 31) * 32 + (cx and 31), marks[i]) }
+        read.forEachIndexed { i, (cx, cz) -> into.getValue((cx shr 5) to (cz shr 5)).explored.set(InRegion.index(cx, cz), marks[i]) }
     }
 
     /** Entry [index] of a list read from the file, or "the file is damaged" if there is no such entry. */

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.chunkKey
@@ -56,7 +57,7 @@ class XaeroGapStore(private val folder: Path, private val io: Executor) {
     fun learnRegion(record: String, regionX: Int, regionZ: Int, empty: BitSet) {
         val gaps = gapsIn(record)
         for (i in 0 until 1024) {
-            val key = chunkKey(regionX * 32 + (i and 31), regionZ * 32 + (i shr 5))
+            val key = chunkKey(InRegion.x(regionX, i), InRegion.z(regionZ, i))
             if (empty.get(i)) gaps.add(key) else gaps.remove(key)
         }
     }

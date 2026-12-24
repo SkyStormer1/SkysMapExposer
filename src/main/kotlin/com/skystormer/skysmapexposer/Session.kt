@@ -96,7 +96,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     /** Maps set for this server that its BlueMap does not have. */
     val missingMaps = MissingMaps(blueMap::othersIfLacking, { map, others -> insteadOf(this.server, map, others) }, ::work, { map, now ->
         val dimension = this.server.maps.entries.firstOrNull { it.value == map }?.key
-        Ui.notice(Ui.text("skysmapexposer.chat.bluemap_map_renamed", map, Ui.dimensionName(dimension) ?: dimension ?: "?", now))
+        Ui.notice(Ui.text("skysmapexposer.chat.bluemap_map_renamed", map, Ui.dimensionName(dimension) ?: "?", now))
     })
     val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
 
@@ -178,7 +178,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
                 Ui.text("skysmapexposer.cache.cleared") to true
             } catch (e: Exception) {
                 Log.warn("Could not clear the tile cache: {}", e.toString())
-                Ui.text("skysmapexposer.cache.could_not_clear", e.message ?: e.javaClass.simpleName) to false
+                Ui.text("skysmapexposer.cache.could_not_clear", e.said) to false
             }
             Minecraft.getInstance().execute {
                 // This session, or the one that took its place on a restart (same server, same folder):
@@ -256,12 +256,8 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
     init {
         try {
-            if (Files.exists(viewsFile)) {
-                val saved = Properties().apply { Files.newBufferedReader(viewsFile).use(::load) }
-                for (map in saved.stringPropertyNames()) {
-                    runCatching { MapLayers.View.valueOf(saved.getProperty(map)) }.getOrNull()?.let { views[map] = it }
-                }
-            }
+            val saved = SafeFiles.readProperties(viewsFile)
+            for (map in saved.stringPropertyNames()) runCatching { MapLayers.View.valueOf(saved.getProperty(map)) }.getOrNull()?.let { views[map] = it }
         } catch (e: Exception) {
             Log.warn("Could not read {}: {}", viewsFile, e.toString())
         }

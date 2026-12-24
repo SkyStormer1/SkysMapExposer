@@ -11,7 +11,6 @@ import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.common.waypoint.Waypoint
 import journeymap.client.waypoint.ClientWaypointImpl
-import net.minecraft.client.Minecraft
 
 /**
  * JourneyMap's waypoints for the marker filter ([MarkerFilter]): read for its list, and left off
@@ -43,7 +42,7 @@ object JourneyMapWaypointFilter {
     fun shown(waypoints: Collection<ClientWaypointImpl>, minimap: Boolean): Collection<ClientWaypointImpl> {
         if (!MarkerFilter.active || MapMods.adapter !== JourneyMapAdapter) return waypoints
         val api = JourneyMapAdapter.api ?: return waypoints
-        val here = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf)
+        val here = MapExposerClient.here()
         val dimension = (if (minimap) here else JourneyMapDimension.shown()?.identifier()?.toString()) ?: return waypoints
         return waypoints.filterNot { waypoint -> MarkerFilter.hidesWaypoint(waypoint, minimap) { itemOf(api, it, dimension) } }
     }

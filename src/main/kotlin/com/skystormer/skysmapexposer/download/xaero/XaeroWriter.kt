@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.xaero
 
+import com.skystormer.skysmapexposer.isSameFolder
 import com.skystormer.skysmapexposer.download.DownloadStart
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
@@ -92,7 +93,7 @@ object XaeroWriter {
         val dimension = processor.mapWorld?.currentDimension ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")
         val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")
         if (wanted != null && wanted != dimensionId) {
-            val name = Ui.dimensionName(wanted) ?: wanted
+            val name = Ui.nameOf(wanted)
             return null to Ui.text("skysmapexposer.download.that_map_switch_world", name, name)
         }
         val multiworld = dimension.currentMultiworld ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
@@ -260,7 +261,7 @@ object XaeroWriter {
         dimension.currentMultiworld?.let { dimension.mainFolderPath?.resolve(it) }?.let { layerFolder(it, layer) }
 
     /** Whether [folder] is that of [layer] of the map Xaero has of [dimension] just now ([folderNow]). */
-    fun isFolderNow(dimension: MapDimension, layer: Int, folder: Path): Boolean = sameFolder(folderNow(dimension, layer), folder)
+    fun isFolderNow(dimension: MapDimension, layer: Int, folder: Path): Boolean = isSameFolder(folderNow(dimension, layer), folder)
 
     /**
      * Whether Xaero still has open the map [folder] is of: that of cave [layer] of [dimensionId], in the same world. On a
@@ -270,8 +271,6 @@ object XaeroWriter {
         val dimension = processor.mapWorld?.currentDimension ?: return false
         return dimension.dimId?.identifier()?.toString() == dimensionId && isFolderNow(dimension, layer, folder)
     }
-
-    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
 
     /**
      * Writes Xaero's 64-block tile chunks [from] until [until] (numbered `x * 8 + z` within the

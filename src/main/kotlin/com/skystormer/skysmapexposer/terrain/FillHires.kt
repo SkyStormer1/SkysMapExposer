@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
@@ -37,7 +39,6 @@ import com.skystormer.skysmapexposer.terrain.FillJobs.nextPiece
 import com.skystormer.skysmapexposer.terrain.TerrainFill.nowIn
 import com.skystormer.skysmapexposer.terrain.FillDelivery.prepare
 import com.skystormer.skysmapexposer.terrain.TerrainFill.sparesOf
-import com.skystormer.skysmapexposer.terrain.FillPieces.tilesUnder
 import com.skystormer.skysmapexposer.terrain.FillTracker.updateFillMessage
 import com.skystormer.skysmapexposer.terrain.FillJobs.waitForRetries
 import com.skystormer.skysmapexposer.terrain.FillJobs.waitWhileBusy
@@ -153,7 +154,7 @@ internal object FillHires {
             deleteFolder(spare)
         }
 
-        private fun file(key: Long): Path = spare.resolve("${(key shr 32).toInt()}_${key.toInt()}.prbm")
+        private fun file(key: Long): Path = spare.resolve("${xOf(key)}_${zOf(key)}.prbm")
 
         fun get(tx: Int, tz: Int): CompletableFuture<HiresTileEntry?> {
             val key = packXZ(tx, tz)
@@ -275,7 +276,7 @@ internal object FillHires {
             }
             flatBefore?.download(plan.chunks)
             val needed = LinkedHashSet<Pair<Int, Int>>()
-            for (pos in plan.chunks) needed += tilesUnder(pos, layout)
+            for (pos in plan.chunks) needed += layout.tilesOver(pos)
             val fetches = needed.map { it to tiles.get(it.first, it.second) }
             tiles.lastUsed(done)
             // Rebuilt on a rebuilding thread once its tiles are in; the mods' own forms made there too.
@@ -334,7 +335,7 @@ internal object FillHires {
             }
         }
         // What a failed tile covers is left for the next try or, after the last, for the next fill: built with a hole in it, it would count as there.
-        if (failedCoords.isNotEmpty()) plan.chunks.removeAll { pos -> tilesUnder(pos, layout).any { it in failedCoords } }
+        if (failedCoords.isNotEmpty()) plan.chunks.removeAll { pos -> layout.tilesOver(pos).any { it in failedCoords } }
 
         val now = System.currentTimeMillis()
         val hashes = HashMap<ChunkPos, Int>(plan.chunks.size)

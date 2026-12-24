@@ -151,7 +151,7 @@ object XaeroDimension {
      */
     @JvmStatic
     fun hideArrow(): Boolean = viewingAnotherDimension() &&
-        WaypointRules.arrowScale(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf), XaeroPins.worldMapDimension()) == null
+        WaypointRules.arrowScale(MapExposerClient.here(), XaeroPins.worldMapDimension()) == null
 
     /** For `RadarRendererMixin`: hide Xaero's entity radar on the world map. */
     @JvmStatic
@@ -175,7 +175,7 @@ object XaeroDimension {
     @JvmStatic
     fun viewingAnotherDimension(): Boolean {
         val viewed = XaeroPins.worldMapDimension() ?: return false
-        val here = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return false
+        val here = MapExposerClient.here() ?: return false
         return viewed != here
     }
 

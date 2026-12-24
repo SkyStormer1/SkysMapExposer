@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import net.minecraft.network.chat.Component
+import java.util.function.BooleanSupplier
 
 /**
  * The hooks into the maps' drawing (Xaero's and JourneyMap's) run every frame, the minimap's all
@@ -42,6 +43,15 @@ object HookErrors {
         Ui.notice(
             Component.translatable("skysmapexposer.chat.hook_error", label(feature))
         )
+    }
+
+    /** What [part], a hook's yes or no about one event, says; no if it hits an error ([skipped]). */
+    @JvmStatic
+    fun handled(hook: String, part: BooleanSupplier): Boolean = try {
+        part.asBoolean
+    } catch (e: Throwable) {
+        skipped(hook, e)
+        false
     }
 
     /** What is switched off, for `/mapexposer`; empty when nothing is. */

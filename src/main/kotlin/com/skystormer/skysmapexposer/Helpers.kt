@@ -19,6 +19,15 @@ import net.minecraft.world.level.block.state.BlockState
  */
 fun packXZ(x: Int, z: Int): Long = (x.toLong() shl 32) or (z.toLong() and 0xFFFFFFFFL)
 
+/** The x of [packXZ]. */
+fun xOf(packed: Long): Int = (packed shr 32).toInt()
+
+/** The z of [packXZ]. */
+fun zOf(packed: Long): Int = packed.toInt()
+
+/** What went wrong, in as few words as there are. */
+val Throwable.said: String get() = message ?: javaClass.simpleName
+
 /**
  * A chunk as this mod saves it in its records ([VisitLog], [XaeroGapStore]): [chunkX] in the low half and
  * [chunkZ] in the high, the other way round from [packXZ]. Saved files depend on it, so it stays.

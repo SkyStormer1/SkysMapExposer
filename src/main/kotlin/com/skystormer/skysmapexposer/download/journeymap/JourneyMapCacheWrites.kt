@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.journeymap
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.download.InOrder
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheFiles.construct
@@ -403,7 +404,7 @@ internal object JourneyMapCacheWrites {
         if (!working || construct == null) return null
         val target = placeOf(dimension)?.let { Target.of(it) } ?: return null
         return Snapshots({ x, z, chunk ->
-            target.build(x shr 5, z shr 5, (z and 31) * 32 + (x and 31), null, chunk, { true }, ADDED, forDayMap = true)
+            target.build(x shr 5, z shr 5, InRegion.index(x, z), null, chunk, { true }, ADDED, forDayMap = true)
         }, target::whole)
     }
 
@@ -426,7 +427,7 @@ internal object JourneyMapCacheWrites {
 
     /** [chunks] of [region] as a ledger's lines: [listed] the other way. */
     internal fun lines(region: Pair<Int, Int>, chunks: BitSet): String =
-        chunks.stream().toArray().joinToString("") { "${region.first * 32 + (it and 31)} ${region.second * 32 + (it shr 5)}\n" }
+        chunks.stream().toArray().joinToString("") { "${InRegion.x(region.first, it)} ${InRegion.z(region.second, it)}\n" }
 
     /**
      * Whether JourneyMap now holds a chunk of its own at ([cx], [cz]) in memory of the cache at

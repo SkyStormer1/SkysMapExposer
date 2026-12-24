@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.each
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
@@ -215,11 +217,7 @@ internal class DetailedBlueMap(
         fun wantedColumns(lowres: BlueMapPicture.RegionPicture, gaps: BitSet?): Int {
             if (gaps == null) return lowres.count
             var count = 0
-            var chunk = gaps.nextSetBit(0)
-            while (chunk in 0 until 1024) {
-                count += lowres.countInChunk(chunk and 31, chunk shr 5)
-                chunk = gaps.nextSetBit(chunk + 1)
-            }
+            gaps.each { if (it < InRegion.CHUNKS) count += lowres.countInChunk(it and 31, it shr 5) }
             return count
         }
 

@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.sizeOrZero
+import com.skystormer.skysmapexposer.plain
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
@@ -82,7 +84,7 @@ class LiveCopies(
     @Synchronized
     fun needed(origin: Origin, region: String, visited: VisitedLand, land: BitSet?, touched: BitSet): Boolean =
         wanted(visited, land).let { wanted ->
-            !wanted.isEmpty && (lastCopy(plain(origin.folder.resolve(region)), region) == null || !uncovered(origin, region, visited, land, touched, wanted).isEmpty)
+            !wanted.isEmpty && (lastCopy(origin.folder.resolve(region).plain(), region) == null || !uncovered(origin, region, visited, land, touched, wanted).isEmpty)
         }
 
     /** The chunks to be backed up: those that count as yours, or everything there is. */
@@ -95,7 +97,7 @@ class LiveCopies(
     /** The chunks of [touched] that are [wanted], those that count as yours at first, and are in no copy as they are now. */
     private fun uncovered(origin: Origin, region: String, visited: VisitedLand, land: BitSet?, touched: BitSet, wanted: BitSet = visited.counted(land)): BitSet {
         val open = (wanted.clone() as BitSet).apply { and(touched) }
-        val last = lastCopy(plain(origin.folder.resolve(region)), region) ?: return open
+        val last = lastCopy(origin.folder.resolve(region).plain(), region) ?: return open
         val yours = visited.counted(land)
         // When other land was last changed is not known, so only a copy from this time counts.
         open.stream().toArray().forEach { if (last.covers.has(it, visited) && (yours[it] || last.now)) open.clear(it) }
@@ -110,11 +112,11 @@ class LiveCopies(
     @Synchronized
     fun before(
         origin: Origin, region: String, visited: VisitedLand, land: BitSet?, touched: BitSet, minute: Int,
-        size: Long = sizeOf(origin.folder.resolve(region)), copy: (into: Path) -> Unit = { copyOnce(origin.folder, it, region) },
+        size: Long = origin.folder.resolve(region).sizeOrZero(), copy: (into: Path) -> Unit = { copyOnce(origin.folder, it, region) },
     ): BitSet {
         if (!needed(origin, region, visited, land, touched)) return BitSet()
         if (!take(size)) return uncovered(origin, region, visited, land, touched)
-        val file = plain(origin.folder.resolve(region))
+        val file = origin.folder.resolve(region).plain()
         val into = batchFor(origin, region)
         try {
             ready(into, origin)
@@ -147,11 +149,11 @@ class LiveCopies(
 
     /** The batch with the newest copy of [region] of map folder [folder], or null if there is none. */
     @Synchronized
-    fun batchOf(folder: Path, region: String): Path? = lastCopy(plain(folder.resolve(region)), region)?.batch
+    fun batchOf(folder: Path, region: String): Path? = lastCopy(folder.resolve(region).plain(), region)?.batch
 
     /** The batch a map's copies go into, or a new one if that already has a copy of [region]. */
     private fun batchFor(origin: Origin, region: String): Path {
-        val folder = plain(origin.folder)
+        val folder = origin.folder.plain()
         batches[folder]?.takeIf { !Backups.hasFirstCopy(it, region) }?.let { return it }
         return newBatch(NAME + SafeFiles.name(Backups.label(origin.dimensionId, origin.layer))).also { batches[folder] = it }
     }
@@ -180,7 +182,7 @@ class LiveCopies(
      */
     @Synchronized
     private fun forget(folder: Path, regions: Collection<String>) {
-        for (region in regions) copies.remove(plain(folder.resolve(region)))
+        for (region in regions) copies.remove(folder.resolve(region).plain())
     }
 
     private val holds = ArrayList<Path>()
@@ -217,7 +219,7 @@ class LiveCopies(
                 Files.newDirectoryStream(batch, "*$NOTE").use { notes ->
                     for (note in notes) {
                         val region = note.fileName.toString().removeSuffix(NOTE)
-                        copies[plain(origin.folder.resolve(region))] = Copy(batch, Covers.read(note) ?: continue, now = false)
+                        copies[origin.folder.resolve(region).plain()] = Copy(batch, Covers.read(note) ?: continue, now = false)
                     }
                 }
             } catch (e: Exception) {
@@ -225,8 +227,6 @@ class LiveCopies(
             }
         }
     }
-
-    private fun plain(path: Path) = path.toAbsolutePath().normalize()
 
     companion object {
         /** Beside a region's copy: what it [Covers]. */
@@ -263,7 +263,7 @@ class LiveCopies(
          * no longer count as having what is there ([LiveCopies.forget]), now or the next time you play. The copies stay.
          */
         fun putBack(root: Path, folder: Path, regions: Collection<String>, live: LiveCopies? = synchronized(this) { current }) {
-            val here = folder.toAbsolutePath().normalize()
+            val here = folder.plain()
             for (name in Backups.names(root)) {
                 val batch = root.resolve(name)
                 if (NAME !in name || Origin.read(batch)?.folder?.toAbsolutePath()?.normalize() != here) continue
@@ -278,7 +278,5 @@ class LiveCopies(
             Backups.roomFor(into, from, listOf(region))?.let { throw Backups.NoRoom(it) }
             Backups.copyAside(from, into, region)
         }
-
-        private fun sizeOf(file: Path): Long = if (Files.isRegularFile(file)) Files.size(file) else 0L
     }
 }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download.xaero
 
+import com.skystormer.skysmapexposer.isSameFolder
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
 import com.skystormer.skysmapexposer.Ui
@@ -149,7 +150,7 @@ object XaeroRegionJob {
         RegionJob.busy()?.let { return it }
         val (shown, why) = XaeroWriter.shown(dimensionId)
         shown ?: return why!!
-        if (folder != null && !XaeroWriter.sameFolder(folder, XaeroWriter.layerFolder(shown.base, layer))) return Ui.text("skysmapexposer.backup.other_world")
+        if (folder != null && !isSameFolder(folder, XaeroWriter.layerFolder(shown.base, layer))) return Ui.text("skysmapexposer.backup.other_world")
         val started = Job(
             null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
             kind = kind, capacity = Int.MAX_VALUE, layer = layer,
