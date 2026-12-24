@@ -130,7 +130,7 @@ internal object XaeroRegionReturn {
         this.putting = putting
         for (entry in entries) {
             val (x, z) = Backups.regionOf(entry.removeSuffix(Backups.ABSENT)) ?: continue
-            toLetGo += JourneyMapLetGo(dimension, x, z, batch, entry, putting)
+            toLetGo += LetGo(dimension, x, z, batch, entry, putting)
         }
         letGoSince = System.currentTimeMillis()
         letGoLast = letGoSince
@@ -209,7 +209,7 @@ internal object XaeroRegionReturn {
     }
 
     /** A region put back that Xaero is still to let go of ([XaeroWriter.letGo]). */
-    private class JourneyMapLetGo(val dimension: MapDimension, val x: Int, val z: Int, val batch: Path, val entry: String, val putting: Putting) {
+    private class LetGo(val dimension: MapDimension, val x: Int, val z: Int, val batch: Path, val entry: String, val putting: Putting) {
         val layer: Int = putting.target.layer
         val folder: Path = putting.target.folder
         val file: Path = folder.resolve(XaeroBackups.regionFile(x, z))
@@ -224,7 +224,7 @@ internal object XaeroRegionReturn {
         var rightSince = 0L
     }
 
-    private val toLetGo = ArrayDeque<JourneyMapLetGo>()
+    private val toLetGo = ArrayDeque<LetGo>()
     private var letGoSince = 0L
     private var letGoLast = 0L
     private var notStayed = 0
@@ -306,10 +306,10 @@ internal object XaeroRegionReturn {
      * Its picture is marked as made under other settings besides, which is Xaero's own cue to reload one.
      *
      * A region looked at while it had no file (a download undone) Xaero has let go of by itself, and
-     * it only looks for files as you join: it is told that this one has its [JourneyMapLetGo.file] again.
+     * it only looks for files as you join: it is told that this one has its [LetGo.file] again.
      * False if it is to be asked again.
      */
-    private fun JourneyMapLetGo.reread(): Boolean {
+    private fun LetGo.reread(): Boolean {
         val now = System.currentTimeMillis()
         if (now < notBefore) return false
         val tries = triesLeft
@@ -326,7 +326,7 @@ internal object XaeroRegionReturn {
         }
     }
 
-    private fun JourneyMapLetGo.readAgain(now: Long): Boolean {
+    private fun LetGo.readAgain(now: Long): Boolean {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor
         val region = dimension.layeredMapRegions.getLeaf(layer, x, z)
         // Xaero's map is on its way out: what is left is looked after once you have left ([leave]).
@@ -340,13 +340,13 @@ internal object XaeroRegionReturn {
     }
 
     /** Whether the file has been right for a while: Xaero saves a world it has just left a moment later. */
-    private fun JourneyMapLetGo.settled(now: Long): Boolean {
+    private fun LetGo.settled(now: Long): Boolean {
         if (rightSince == 0L) rightSince = now
         return triesLeft < 0 || now - rightSince >= SETTLED_MS
     }
 
     /** Whether this is done with: the region's file is the copy's, or no tries are left. Put back once more if not. */
-    private fun JourneyMapLetGo.putBackAgain(now: Long): Boolean {
+    private fun LetGo.putBackAgain(now: Long): Boolean {
         if (Backups.isPutBack(batch, folder, entry)) return true
         rightSince = 0L
         if (triesLeft-- <= 0) {
