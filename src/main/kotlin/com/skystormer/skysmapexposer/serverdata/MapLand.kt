@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.isSameFolder
 import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -90,6 +91,21 @@ internal class MapLand(private val dimension: String, private val records: Serve
 
     /** Whether the map turned to another of the server's worlds since the chunks here were kept. Client thread. */
     fun isOfAnotherMap(): Boolean = kept != null && MapMods.adapter?.mappedFolder(dimension)?.let(ServerRecords::mapKey).let { it != null && it != kept.map }
+
+    /** The map [held] last answered for; null while it did not say which it is. Client thread. */
+    private var answeredFor: Path? = MapMods.adapter?.mappedFolder(dimension)
+
+    /**
+     * Whether the map has turned to another of the server's worlds since, or only now says which it shows: what it has is to be
+     * looked up again then, or that world stays black. True once for each. With layers it is opened anew ([isOfAnotherMap]). Client thread.
+     */
+    fun turned(): Boolean {
+        val now = (if (kept == null) MapMods.adapter?.mappedFolder(dimension) else null) ?: return false
+        if (isSameFolder(answeredFor, now)) return false
+        answeredFor = now
+        map = now
+        return true
+    }
 
     override fun close() {
         if (current === this) current = null

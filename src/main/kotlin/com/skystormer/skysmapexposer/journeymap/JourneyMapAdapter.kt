@@ -31,9 +31,7 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.MapLayers
-import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.pins.MarkerFilter
-import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -47,7 +45,6 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
-import java.util.UUID
 
 /**
  * JourneyMap for the rest of the mod ([MapAdapter]), through its API. Only reached through
@@ -202,12 +199,6 @@ object JourneyMapAdapter : MapAdapter {
         JourneyMapGuessMap.tick(api)
         JourneyMapOtherMaps.tick(api)
     }
-
-    /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
-    @JvmStatic
-    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: UUID): Boolean =
-        api != null && MapMods.adapter === this &&
-            MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
 
     /** As its biome map paints them, your changes to its colours included; null (the game's own) if this JourneyMap keeps them elsewhere. */
     override fun biomeColours(biome: ResourceKey<Biome>): BiomeColours? = try {

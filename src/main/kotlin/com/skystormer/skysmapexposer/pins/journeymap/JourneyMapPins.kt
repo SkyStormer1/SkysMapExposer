@@ -9,6 +9,8 @@ import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.MarkerFilter
@@ -41,6 +43,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import java.awt.geom.Point2D
+import java.util.UUID
 import kotlin.math.abs
 
 /**
@@ -172,6 +175,12 @@ internal object JourneyMapPins {
     /** The exact position to draw [overlay] at, if it is a player's head; else null (its block). Render thread. */
     @JvmStatic
     fun exactPoint(overlay: Any?): DoubleArray? = heads[overlay]
+
+    /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
+    @JvmStatic
+    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: UUID): Boolean =
+        JourneyMapAdapter.api != null && MapMods.adapter === JourneyMapAdapter &&
+            MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
 
     /**
      * Takes everything this mod has drawn off JourneyMap. Kind by kind: JourneyMap's removal of all

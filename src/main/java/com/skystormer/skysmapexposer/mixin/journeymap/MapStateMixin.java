@@ -4,7 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.skystormer.skysmapexposer.HookErrors;
-import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter;
+import com.skystormer.skysmapexposer.pins.journeymap.JourneyMapPins;
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension;
 import com.skystormer.skysmapexposer.waypoints.journeymap.JourneyMapWaypointFilter;
 import journeymap.client.model.entity.EntityDTO;
@@ -105,7 +105,7 @@ public abstract class MapStateMixin {
             for (int i = 0; i < entities.size(); i++) {
                 var entity = entities.get(i).getEntityRef().get();
                 boolean drawn = entity instanceof Player && entity != client.player
-                    && JourneyMapAdapter.drawsPlayer(client, !fullscreen, entity.getUUID());
+                    && JourneyMapPins.drawsPlayer(client, !fullscreen, entity.getUUID());
                 if (drawn && remaining == null) remaining = new ArrayList<>(entities.subList(0, i));
                 else if (!drawn && remaining != null) remaining.add(entities.get(i));
             }

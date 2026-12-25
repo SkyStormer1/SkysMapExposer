@@ -136,6 +136,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         }
         // Its kept land is of one map only. It is opened again for the other.
         if (ticks % SETTLE_TICKS == 0) targets.firstOrNull { it is MapLand && it.isOfAnotherMap() }?.let { drop(it, IllegalStateException(Ui.text("skysmapexposer.serverdata.map_not_open")), broke = false) }
+        if (ticks % SETTLE_TICKS == 0 && targets.any { it is MapLand && it.turned() }) lookAgain()
         targets.forEach { it.tick() }
         if (ticks % SETTLE_TICKS == 0 && settling.compareAndSet(false, true)) {
             WORKERS.execute {
