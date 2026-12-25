@@ -2,9 +2,11 @@ package com.skystormer.skysmapexposer.gui
 
 import me.shedaniel.clothconfig2.api.AbstractConfigEntry
 import me.shedaniel.clothconfig2.gui.entries.TooltipListEntry
+import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
+import net.minecraft.client.gui.components.Checkbox
 import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.narration.NarratableEntry
 //? if >=26.4 {
@@ -13,10 +15,11 @@ import net.minecraft.client.gui.narration.NarratableEntry
 import net.minecraft.network.chat.Component
 import net.minecraft.util.FormattedCharSequence
 import java.util.Optional
+import java.util.function.Supplier
 
 /**
- * One button of a [ButtonsEntry]. What it says, its tooltip and whether it can be pressed are read
- * every frame, so a Start turns into Stop while what it started runs.
+ * One button of a [ButtonsEntry]. Whether it can be pressed is read every frame, and what it says and
+ * its tooltip a few times a second ([CachedText]), so a Start turns into Stop while what it started runs.
  */
 class RowButton(
     val text: () -> String,
@@ -36,6 +39,9 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
     constructor(label: Component, vararg buttons: RowButton) : this({ label }, buttons.toList())
 
     private val widgets: List<Button> = buttons.map { row -> Button.builder(Component.empty()) { row.press() }.bounds(0, 0, SettingsColumn.FULL, ROW).build() }
+
+    private val said = buttons.map { CachedText(it.text) }
+    private val tipSaid = buttons.map { row -> CachedText({ row.tip() ?: "" }) }
 
     /** The tooltip each button has, so it is only made again when it changes. */
     private val tips = arrayOfNulls<String>(buttons.size)
@@ -65,7 +71,7 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
         val minecraft = Minecraft.getInstance()
         val font = minecraft.font
         val name = displayedFieldName
-        val texts = buttons.map { it.text() }
+        val texts = said.map { it.get() }
         // Where Cloth Config puts a switch and its Reset button; narrower on a small screen, down to what
         // the buttons need, rather than over a long name. Mirrored for a right-to-left language.
         val needs = texts.sumOf { font.width(it) + PAD } + GAP * (widgets.size - 1)
@@ -82,7 +88,7 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
             val row = buttons[i]
             widget.message = Component.literal(texts[i])
             widget.active = isEditable && row.active()
-            val tip = row.tip()
+            val tip = tipSaid[i].get().ifEmpty { null }
             if (tip != tips[i]) {
                 tips[i] = tip
                 widget.setTooltip(tip?.let(SafeTooltip::of))
@@ -112,6 +118,102 @@ class ButtonsEntry(private val label: () -> Component, private val buttons: List
         const val ROW = 20
         const val GAP = 2
         const val PAD = 8
+    }
+}
+
+/**
+ * A few tick boxes in one row, under one name. On a small screen, where they don't fit beside the
+ * name, they go below it. A mod that is not installed is grey and says so, and is not in the value.
+ */
+class TicksEntry(name: Component, tip: Array<Component>, private val ticks: List<Tick>) :
+    TooltipListEntry<Set<String>>(name, Supplier { Optional.of(tip) }) {
+
+    class Tick(val name: String, val installed: Boolean, val on: Boolean)
+
+    /** Where a box goes: [row] 0 is beside the name. */
+    data class Place(val x: Int, val row: Int)
+
+    private val boxes: List<Checkbox> = ticks.map { tick ->
+        val label = if (tick.installed) Component.literal(tick.name)
+        else Component.translatable("skysmapexposer.settings.not_installed", tick.name).withStyle(ChatFormatting.DARK_GRAY)
+        Checkbox.builder(label, Minecraft.getInstance().font).selected(tick.installed && tick.on).build().also { it.active = tick.installed }
+    }
+    private val before = value
+    private var rows = 1
+
+    override fun getValue(): Set<String> = ticks.indices.filter { ticks[it].installed && boxes[it].selected() }.map { ticks[it].name }.toSet()
+
+    override fun getDefaultValue(): Optional<Set<String>> = Optional.of(ticks.filter { it.installed }.map { it.name }.toSet())
+
+    override fun isEdited(): Boolean = value != before
+
+    override fun getItemHeight(): Int = rows * ROW + PAD
+
+    //? if >=26.4 {
+    /*// Cloth Config 26.4 leaves the mouse and partial tick to the graphics, as Minecraft does.
+    override fun extractRenderState(
+        graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int, isHovered: Boolean,
+    ) {
+        super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, isHovered)
+    *///?} else {
+    override fun extractRenderState(
+        graphics: GuiGraphicsExtractor, index: Int, y: Int, x: Int, entryWidth: Int, entryHeight: Int,
+        mouseX: Int, mouseY: Int, isHovered: Boolean, delta: Float,
+    ) {
+        super.extractRenderState(graphics, index, y, x, entryWidth, entryHeight, mouseX, mouseY, isHovered, delta)
+    //?}
+        val minecraft = Minecraft.getInstance()
+        val font = minecraft.font
+        val name = displayedFieldName
+        val mirrored = font.isBidirectional
+        graphics.text(font, name, if (mirrored) minecraft.window.guiScaledWidth - x - font.width(name) else x, y + 6, preferredTextColor)
+        val places = places(font.width(name), boxes.map { it.width }, entryWidth)
+        rows = places.maxOf { it.row } + 1
+        boxes.forEachIndexed { i, box ->
+            val (left, row) = places[i]
+            box.x = x + if (mirrored) entryWidth - left - box.width else left
+            box.y = y + row * ROW + (ROW - box.height) / 2
+            box.active = isEditable && ticks[i].installed
+            //? if >=26.4 {
+            /*box.extractRenderState(graphics)
+            *///?} else {
+            box.extractRenderState(graphics, mouseX, mouseY, delta)
+            //?}
+        }
+    }
+
+    override fun children(): List<GuiEventListener> = boxes
+
+    //? if >=26.4 {
+    /*// 26.4 asks every entry this; Cloth Config's own rows (26.4.162 to 26.4.173) still leave it unanswered.
+    override fun narrationPriority(trigger: NarrationTrigger): NarratableEntry.NarrationPriority =
+        boxes.maxOfOrNull { it.narrationPriority(trigger) } ?: NarratableEntry.NarrationPriority.NONE
+    *///?}
+
+    override fun narratables(): List<NarratableEntry> = boxes
+
+    companion object {
+        private const val ROW = 20
+        private const val PAD = 4
+        private const val GAP = 8
+
+        /** Where boxes [widths] wide go in a row [entryWidth] wide whose name is [name] wide: at the right end, or below the name if they don't fit. */
+        internal fun places(name: Int, widths: List<Int>, entryWidth: Int): List<Place> {
+            val all = widths.sum() + GAP * (widths.size - 1)
+            var x = 0
+            var row = 1
+            if (name + GAP + all <= entryWidth) {
+                x = entryWidth - all
+                row = 0
+            }
+            return widths.map { width ->
+                if (x > 0 && x + width > entryWidth) {
+                    x = 0
+                    row++
+                }
+                Place(x, row).also { x += width + GAP }
+            }
+        }
     }
 }
 

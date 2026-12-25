@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.pins.journeymap
 
+import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
 import com.skystormer.skysmapexposer.MapMenu
@@ -9,9 +10,13 @@ import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ModTexture
 import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
+import com.skystormer.skysmapexposer.pins.MinimapMarkers
 import com.skystormer.skysmapexposer.pins.PinDrawing
 import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
@@ -39,6 +44,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import java.awt.geom.Point2D
+import java.util.UUID
 import kotlin.math.abs
 
 /**
@@ -57,7 +63,10 @@ import kotlin.math.abs
 internal object JourneyMapPins {
 
     /** An overlay shown; a player's or ring's with the newest report of the [player], for [movePlayers]. */
-    private class Shown(val overlay: Overlay, var player: Markers.Player? = null, var look: Look? = null)
+    private class Shown(val overlay: Overlay, var player: Markers.Player? = null, var look: Look? = null) {
+        /** The ping this is the beam of ([beam]). */
+        var beamOf: Markers.Ping? = null
+    }
 
     /**
      * What a marker overlay is dressed in: its picture, or the [placeholder] colour's square while
@@ -90,6 +99,10 @@ internal object JourneyMapPins {
         val markerScale: Float,
         val worldScale: Float,
         val minimapScale: Float,
+        val minimapMarkerScale: Float,
+        val minimapReach: Int,
+        /** Roughly where you are: which markers the minimap has, and how big, goes by how near they are ([MinimapMarkers]). */
+        val near: Pair<Int, Int>?,
         val goneTo: java.util.UUID?,
     )
 
@@ -107,15 +120,25 @@ internal object JourneyMapPins {
         val minimapHeads = Config.minimapPlayers == Config.MinimapPlayers.ALWAYS && api.getUIState(Context.UI.Minimap)?.active == true
         val same = minimapDimension == worldDimension
         val world = Input(worldDimension, MapPins.pinsFor(worldDimension, mapHeads || same && minimapHeads), MapPins.outlinesFor(worldDimension))
-        val minimap = if (same) world
-        else Input(minimapDimension, MapPins.pinsFor(minimapDimension, minimapHeads), MapPins.outlinesFor(minimapDimension))
-        val style = Style(Config.minimapPlayers, Config.worldMapMarkerScale, Config.playerHeadScale, Config.minimapHeadScale, MapPins.goneTo)
+        // A minimap the marker filter is kept off shows more than the map does, even of the same dimension.
+        val alone = MarkerFilter.active && !Config.filterMinimap
+        val minimap = if (same && !alone) world
+        else Input(minimapDimension, MapPins.pinsFor(minimapDimension, minimapHeads || same && mapHeads, filtered = !alone), MapPins.outlinesFor(minimapDimension))
+        val style = Style(Config.minimapPlayers, Config.worldMapMarkerScale, Config.playerHeadScale, Config.minimapHeadScale, Config.minimapMarkerScale, Config.minimapShrinkChunks,
+            Minecraft.getInstance().player?.let { (it.blockX shr NEAR_SHIFT) to (it.blockZ shr NEAR_SHIFT) }, MapPins.goneTo)
         if (!world.matches(lastWorld) || !minimap.matches(lastMinimap) || style != lastStyle) {
             val wanted = HashSet<String>()
-            update(api, wanted, world, if (minimap === world) BOTH else FULLSCREEN)
-            if (minimap !== world) update(api, wanted, minimap, MINIMAP)
+            when {
+                minimap === world -> update(api, wanted, world, BOTH)
+                // One overlay per pin: both maps' where the full-screen map has it too, else the minimap's alone.
+                same -> update(api, wanted, minimap, BOTH, onMap = world.pins.mapTo(HashSet()) { pinKey(minimapDimension, it) })
+                else -> {
+                    update(api, wanted, world, FULLSCREEN)
+                    update(api, wanted, minimap, MINIMAP)
+                }
+            }
             for (old in shown.keys - wanted) {
-                shown.remove(old)?.let { api.remove(it.overlay); heads.remove(it.overlay) }
+                shown.remove(old)?.let { api.remove(it.overlay); heads.remove(it.overlay); JourneyMapEdge.remove(it.overlay) }
                 awaitingIcon.remove(old)
             }
             lastWorld = world
@@ -123,6 +146,7 @@ internal object JourneyMapPins {
             lastStyle = style
         }
         movePlayers()
+        if (PlayerPings.showing) flashBeams()
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
         if (MapPins.goneTo != null && shown.keys.any { it.startsWith(RING_KIND) }) paintRing()
     }
@@ -157,6 +181,12 @@ internal object JourneyMapPins {
     @JvmStatic
     fun exactPoint(overlay: Any?): DoubleArray? = heads[overlay]
 
+    /** Whether a head is drawn for the player [uuid], so JourneyMap's radar leaves them off ([MapPins.drawsPlayer]). */
+    @JvmStatic
+    fun drawsPlayer(client: Minecraft, minimap: Boolean, uuid: UUID): Boolean =
+        JourneyMapAdapter.api != null && MapMods.adapter === JourneyMapAdapter &&
+            MapPins.drawsPlayer(client.level?.let(MapExposerClient::dimensionOf), minimap, uuid)
+
     /**
      * Takes everything this mod has drawn off JourneyMap. Kind by kind: JourneyMap's removal of all
      * that is a mod's takes the waypoints it saved for you too, out of JourneyMap's file as well.
@@ -169,6 +199,7 @@ internal object JourneyMapPins {
     fun forget() {
         shown.clear()
         heads.clear()
+        JourneyMapEdge.clear()
         awaitingIcon.clear()
         lastWorld = null
         lastMinimap = null
@@ -188,7 +219,8 @@ internal object JourneyMapPins {
         ).joinToString()
     }
 
-    private fun update(api: IClientAPI, wanted: MutableSet<String>, input: Input, uis: Array<Context.UI>) {
+    /** Shows [input] on [uis]; with [onMap], the pins not in it (by [pinKey]) only on the minimap. */
+    private fun update(api: IClientAPI, wanted: MutableSet<String>, input: Input, uis: Array<Context.UI>, onMap: Set<String>? = null) {
         val dimension = input.dimension ?: return
         val key = runCatching { levelKey(dimension) }.getOrNull() ?: return
         input.outlines?.forEach { outline -> keep(api, wanted, outlineKey(dimension, outline), uis) { outlineOverlay(key, outline) } }
@@ -200,14 +232,62 @@ internal object JourneyMapPins {
                         player(api, wanted, dimension, key, pin, Context.UI.Minimap)
                     }
                 }
-                else -> {
+                is Markers.Point -> {
+                    // One for each map, as each has its own size; the minimap's only near you.
+                    val pinKey = pinKey(dimension, pin)
+                    if (Context.UI.Fullscreen in uis && (onMap == null || pinKey in onMap)) point(api, wanted, pinKey, dimension, key, pin, Context.UI.Fullscreen)
+                    if (Context.UI.Minimap in uis && MinimapMarkers.inRange(pin)) point(api, wanted, "$pinKey|${Context.UI.Minimap}", dimension, key, pin, Context.UI.Minimap)
+                }
+                is Markers.Ping -> {
                     val pinKey = pinKey(dimension, pin)
                     val look = lookOf(pin, sizeOf(pin, Context.UI.Fullscreen))
-                    keep(api, wanted, pinKey, uis, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
-                    if (pin is Markers.Point && look.picture == null && pin.icon?.endsWith(".png", ignoreCase = true) == true) awaitingIcon[pinKey] = pin
+                    keep(api, wanted, pinKey, if (onMap == null || pinKey in onMap) uis else MINIMAP, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
+                    shown[pinKey]?.let { JourneyMapEdge.keep(it.overlay, pin, look.size) }
+                    if (Context.UI.Fullscreen in uis && (onMap == null || pinKey in onMap)) beam(api, wanted, dimension, key, pin, Context.UI.Fullscreen)
+                    if (Context.UI.Minimap in uis) beam(api, wanted, dimension, key, pin, Context.UI.Minimap)
                 }
             }
         }
+    }
+
+    /**
+     * The beam that rises from the head of [ping], as on Xaero's maps ([PinDrawing.beam]): a marker of its own right above it, one
+     * for each map, as the minimap's is shorter. All share one picture; how lit it is goes by JourneyMap's opacity ([flashBeams]).
+     */
+    private fun beam(api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>, ping: Markers.Ping, ui: Context.UI) {
+        val head = sizeOf(ping, Context.UI.Fullscreen)
+        val height = if (ui == Context.UI.Minimap) MINIMAP_BEAM else BEAM
+        // The size is in the key: JourneyMap keeps the picture it was first shown with.
+        val key = "$BEAM_KIND$dimensionId|${ping.uuid}|${ping.startedAt}|$ui|$head"
+        keep(api, wanted, key, arrayOf(ui)) {
+            val image = MapImage(beamTexture, 1, PinDrawing.BEAM_STEPS).setDisplayWidth(BEAM_WIDTH).setDisplayHeight(height)
+                .setAnchorX(BEAM_WIDTH / 2).setAnchorY(height + head / 2).setOpacity(PlayerPings.brightness(ping))
+            MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(ping), image).also {
+                it.setDimension(dimension)
+                it.setDisplayOrder(PING_ORDER - 1)
+            }
+        }
+        shown[key]?.let {
+            it.beamOf = ping
+            JourneyMapEdge.keep(it.overlay, ping, head)
+        }
+    }
+
+    /** Client thread, every tick: each beam as lit as its ping is now. */
+    private fun flashBeams() {
+        for (entry in shown.values) {
+            val ping = entry.beamOf ?: continue
+            (entry.overlay as? MarkerOverlay)?.icon?.setOpacity(PlayerPings.brightness(ping))
+            entry.overlay.flagForRerender()
+        }
+    }
+
+    private fun point(
+        api: IClientAPI, wanted: MutableSet<String>, key: String, dimensionId: String, dimension: ResourceKey<Level>, pin: Markers.Point, ui: Context.UI,
+    ) {
+        val look = lookOf(pin, sizeOf(pin, ui))
+        keep(api, wanted, key, arrayOf(ui), look) { pinOverlay(dimensionId, dimension, pin, imageOf(look)) }
+        if (look.picture == null && pin.icon?.endsWith(".png", ignoreCase = true) == true) awaitingIcon[key] = pin
     }
 
     /**
@@ -269,6 +349,7 @@ internal object JourneyMapPins {
         // Their name shows by the head only while you are locked on to them.
         val look = lookOf(player, size, label = if (LockedPlayers.isLocked(player.uuid)) player.label else "")
         keep(api, wanted, key, arrayOf(ui), look, player) { playerOverlay(key, dimensionId, dimension, player, imageOf(look)) }
+        if (ui == Context.UI.Minimap) shown[key]?.let { JourneyMapEdge.keep(it.overlay, player, size) }
         if (ui == Context.UI.Fullscreen && player.uuid == MapPins.goneTo) ring(api, wanted, dimensionId, dimension, player, size)
     }
 
@@ -366,10 +447,12 @@ internal object JourneyMapPins {
             .setDisplayWidth(look.size).setDisplayHeight(look.size).centerAnchors()
 
     /**
-     * How big [pin] is drawn on [ui], in JourneyMap's units: a marker by the world map's marker size,
-     * a head by that map's head size, a ping by the world map's head size.
+     * How big [pin] is drawn on [ui], in JourneyMap's units: a marker by that map's marker size, and on the minimap
+     * smaller with distance, as big beside a head there as on Xaero's (in half units, as each change is a new picture); a head by that map's head size, a ping by the world map's head size.
      */
     private fun sizeOf(pin: Markers.Pin, ui: Context.UI): Double = when {
+        pin is Markers.Point && ui == Context.UI.Minimap ->
+            Math.round(2 * MARKER_SIZE * MinimapMarkers.scaleFor(pin) / MinimapMarkers.NEAREST * Config.minimapMarkerScale) / 2.0
         pin is Markers.Point -> MARKER_SIZE * Config.worldMapMarkerScale
         pin is Markers.Player && ui == Context.UI.Minimap -> HEAD_SIZE * Config.minimapHeadScale
         else -> HEAD_SIZE * Config.playerHeadScale
@@ -448,6 +531,15 @@ internal object JourneyMapPins {
         location
     }
 
+    /** A beam's colour, paler towards the top ([PinDrawing.beamShare]); a pixel for each step. */
+    private val beamTexture: Identifier by lazy {
+        val image = NativeImage(1, PinDrawing.BEAM_STEPS, false)
+        for (step in 0 until PinDrawing.BEAM_STEPS) image.setPixel(0, PinDrawing.BEAM_STEPS - 1 - step, PinDrawing.beamColour(PinDrawing.beamShare(step)))
+        val location = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_ping_beam")
+        ModTexture("skysmapexposer ping beam", image).register(location)
+        location
+    }
+
     // ---- keys and places ----
 
     // Keys: kind, dimension, then what is shown.
@@ -474,8 +566,16 @@ internal object JourneyMapPins {
     private const val RING_EDGE = 3
     private const val RING_KIND = "ring|"
     private val RING_ID: Identifier = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_go_to_ring")
+    private const val BEAM_KIND = "beam|"
+
+    /** How far a ping's beam rises above its head on each map, and how wide it is: as much beside a head as on Xaero's. */
+    private const val BEAM = 58.0
+    private const val MINIMAP_BEAM = 40.0
+    private const val BEAM_WIDTH = 5.0
     private const val MARKER_SIZE = 16.0
     private const val HEAD_SIZE = 16.0
+    /** Markers on the minimap are looked at again each time you have gone 32 blocks. */
+    private const val NEAR_SHIFT = 5
     /** Moved less than this since the last tick (blocks): not drawn again. */
     private const val HEAD_STILL_BLOCKS = 0.02
     /** Between the top of a player's head and the middle of their name above it. */

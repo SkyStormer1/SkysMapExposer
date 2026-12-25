@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements
 //? if <26.4 {
@@ -119,7 +120,7 @@ object PlayerBeacon : HudElement {
 
         if (!Config.showPlayers) return
         if (LockedPlayers.count() == 0) return
-        val players = MapSyncPlayers.orBlueMap(Session.current, dimension)
+        val players = FarPlayers.players(Session.current, dimension)
         for (player in players) {
             if (!LockedPlayers.isLocked(player.uuid)) continue
             val entity = LockedPlayers.loaded(player.uuid)

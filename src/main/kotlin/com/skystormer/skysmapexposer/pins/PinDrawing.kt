@@ -33,9 +33,12 @@ object PinDrawing {
         val step = height / BEAM_STEPS
         for (i in 0 until BEAM_STEPS) {
             val bottom = -from - i * step
-            fill(-BEAM_HALF, bottom - step, BEAM_HALF, bottom, beamColour(lit * (BEAM_STEPS * 2 - i) / (BEAM_STEPS * 2)))
+            fill(-BEAM_HALF, bottom - step, BEAM_HALF, bottom, beamColour(lit * beamShare(i)))
         }
     }
+
+    /** How bright a beam is at its [step]th part from the bottom up, against its foot. */
+    fun beamShare(step: Int): Float = (BEAM_STEPS * 2 - step) / (BEAM_STEPS * 2f)
 
     const val BEAM_STEPS = 8
     const val BEAM_HALF = 3

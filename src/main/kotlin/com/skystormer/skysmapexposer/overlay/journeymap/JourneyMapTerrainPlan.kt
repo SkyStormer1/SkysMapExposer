@@ -11,7 +11,7 @@ import java.util.BitSet
  * made from ([Job]), which of its cells show BlueMap ([wanted]) and their pixels ([paint]).
  * [JourneyMapTerrain] decides which squares to build and when, and puts the pictures up.
  */
-internal object TerrainPicture {
+internal object JourneyMapTerrainPlan {
     /** What a picture shows: its cells showing BlueMap, its scale, and the versions of its tiles. */
     class Made(val wanted: BitSet, val scale: Int, val versions: LongArray) {
         fun matches(other: Made): Boolean =

@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.overlay.xaero
 
-import com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight
+import com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.HookErrors
 //? if >=26.3 {
@@ -27,7 +27,7 @@ import java.util.function.Consumer
  * coordinates relative to the player's floored position, with a pose matrix already set up for
  * the minimap's zoom and rotation.
  */
-object MinimapOverlay {
+object XaeroMinimap {
 
     @JvmStatic
     fun draw(
@@ -56,14 +56,14 @@ object MinimapOverlay {
 
             // The biome tint and the outlines first in the code, but into the overlay buffer, which the
             // minimap draws after its terrain; the tint first, so the outlines lie over it.
-            BiomeHighlight.drawMinimap(mapProcessor, overlayBuffer, matrix, blocksPerUnit, originX, originZ, minX, maxX, minZ, maxZ)
+            XaeroBiomes.drawMinimap(mapProcessor, overlayBuffer, matrix, blocksPerUnit, originX, originZ, minX, maxX, minZ, maxZ)
             Outlines.drawFor(mapProcessor, overlayBuffer, matrix, originX, originZ, blocksPerUnit, minX, maxX, minZ, maxZ)
 
             // Why nothing is drawn is the world map's to say (`/mapexposer`); the minimap just leaves it out.
-            val target = Backfill.target(mapProcessor) ?: return
-            val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
+            val target = XaeroTerrainPlan.target(mapProcessor) ?: return
+            val factor = XaeroTerrainPlan.factorFor(target.layout.tileSize, blocksPerUnit)
 
-            val plan = Backfill.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, FrameBudget(FrameBudget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))
+            val plan = XaeroTerrainPlan.plan(target, mapProcessor, originX.toDouble(), originZ.toDouble(), minX, maxX, minZ, maxZ, factor, FrameBudget(FrameBudget.MINIMAP_SLICE_NS, maxUploads = 4, maxMasks = 4))
                 ?: return
 
             var renderer: MultiTextureRenderTypeRenderer? = null

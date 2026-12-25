@@ -51,12 +51,13 @@ object CaveNotice {
         val player = client.player ?: return
         told = true
         if (!Config.caveNotice) return
-        val name = Ui.dimensionName(dimension) ?: dimension
+        val name = Ui.nameOf(dimension)
         Ui.notice(
             Component.translatable("skysmapexposer.chat.cave_notice", name)
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.show_surface"), "/mapexposer surface $dimension", Ui.text("skysmapexposer.chat.switches_full_screen_maps", name)))
-                .append(Component.literal(" "))
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.dont_tell_me_again"), "/mapexposer cavenotice off", Ui.text("skysmapexposer.chat.line_at_top_map")))
+                .append(ChatButton.row(
+                    ChatButton.of(Ui.text("skysmapexposer.chat.show_surface"), "/mapexposer surface $dimension", Ui.text("skysmapexposer.chat.switches_full_screen_maps", name)),
+                    ChatButton.of(Ui.text("skysmapexposer.chat.dont_tell_me_again"), "/mapexposer cavenotice off", Ui.text("skysmapexposer.chat.line_at_top_map")),
+                ))
         )
     }
 

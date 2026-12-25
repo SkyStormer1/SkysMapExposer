@@ -1,7 +1,8 @@
 package com.skystormer.skysmapexposer.overlay.xaero
 
+import com.skystormer.skysmapexposer.overlay.Spinner
 import com.skystormer.skysmapexposer.biomes.xaero.MapViewport
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Config
@@ -18,16 +19,14 @@ import xaero.map.graphics.CustomRenderTypes
 import xaero.map.graphics.renderer.multitexture.MultiTextureRenderTypeRenderer
 import xaero.map.graphics.renderer.multitexture.MultiTextureRenderTypeRendererProvider
 import xaero.map.gui.GuiMap
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The world map screen: BlueMap's terrain where [Backfill] says so, then BlueMap's outlines (world
- * border, zones) on top of all terrain. Markers are drawn separately, by [MarkerElements], through
+ * The world map screen: BlueMap's terrain where [XaeroTerrainPlan] says so, then BlueMap's outlines (world
+ * border, zones) on top of all terrain. Markers are drawn separately, by [XaeroPins], through
  * Xaero's own element system so that they can be hovered and right-clicked.
  */
-object Overlay {
+object XaeroTerrain {
 
     /** Set by `/mapexposer debug regions`: the next frame writes what Xaero has of each region in view to the log. */
     @Volatile
@@ -63,7 +62,7 @@ object Overlay {
             Outlines.drawFor(mapProcessor, XaeroLib.INSTANCE.client.bufferProvider.getBuffer(CustomRenderTypes.MAP_COLOR_OVERLAY),
                 matrix, flooredCameraX, flooredCameraZ, blocksPerUnit, minX, maxX, minZ, maxZ)
 
-            val target = Backfill.target(mapProcessor, ::standDown) ?: return
+            val target = XaeroTerrainPlan.target(mapProcessor, ::standDown) ?: return
             val now = System.currentTimeMillis()
             if (debugRegions || now - regionsWatchedAt >= 1000L) {
                 regionsWatchedAt = now
@@ -73,12 +72,12 @@ object Overlay {
                 // for is one it cannot show. Only what is really on screen: the area drawn above
                 // reaches past the edges, and Xaero leaves regions out there unloaded.
                 val seen = MapViewport.onScreen(matrix, cameraX, cameraZ)
-                Backfill.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
-                GapFinder.look(target, seen.minX, seen.maxX, seen.minZ, seen.maxZ)
+                XaeroTerrainPlan.watchRegions(target, mapProcessor, seen.minX, seen.maxX, seen.minZ, seen.maxZ, closeUp = blocksPerUnit <= 1f, debug = debug)
+                XaeroGapFinder.look(target, seen.minX, seen.maxX, seen.minZ, seen.maxZ)
                 if (debug) Ui.tell(Component.translatable("skysmapexposer.xaero.wrote_regions_to_log"))
             }
-            val factor = Backfill.factorFor(target.layout.tileSize, blocksPerUnit)
-            val plan = Backfill.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true,
+            val factor = XaeroTerrainPlan.factorFor(target.layout.tileSize, blocksPerUnit)
+            val plan = XaeroTerrainPlan.plan(target, mapProcessor, cameraX, cameraZ, minX, maxX, minZ, maxZ, factor, FrameBudget(), seaFloor = true,
                 onScreen = { MapViewport.onScreen(matrix, cameraX, cameraZ) })
                 ?: return standDown(Ui.text("skysmapexposer.xaero.zoomed_out_too_far"))
 
@@ -109,7 +108,21 @@ object Overlay {
             }
             if (plan.loading.isNotEmpty()) {
                 val buffer = XaeroLib.INSTANCE.client.bufferProvider.getBuffer(CustomRenderTypes.MAP_COLOR_OVERLAY)
-                Spinner.draw(buffer, matrix, plan.loading, target.layout.tileSize, flooredCameraX, flooredCameraZ, cameraX, cameraZ, blocksPerUnit)
+                val window = Minecraft.getInstance().window
+                val halfWidth = window.guiScaledWidth * 0.5 * blocksPerUnit
+                val halfHeight = window.guiScaledHeight * 0.5 * blocksPerUnit
+                Spinner.dots(
+                    plan.loading, target.layout.tileSize, blocksPerUnit.toDouble(), cameraX - halfWidth, cameraZ - halfHeight, cameraX + halfWidth, cameraZ + halfHeight,
+                ) { x, z, half, bright ->
+                    val west = (x - half - flooredCameraX).toFloat()
+                    val north = (z - half - flooredCameraZ).toFloat()
+                    val east = (x + half - flooredCameraX).toFloat()
+                    val south = (z + half - flooredCameraZ).toFloat()
+                    buffer.addVertex(matrix, west, north, 0f).setColor(1f, 1f, 1f, bright)
+                    buffer.addVertex(matrix, west, south, 0f).setColor(1f, 1f, 1f, bright)
+                    buffer.addVertex(matrix, east, south, 0f).setColor(1f, 1f, 1f, bright)
+                    buffer.addVertex(matrix, east, north, 0f).setColor(1f, 1f, 1f, bright)
+                }
             }
 
             if (now - summarisedAt < SUMMARY_MS) return@guard
@@ -121,61 +134,17 @@ object Overlay {
         }
     }
 
+    /** Another server's map was drawn last, if any. */
+    fun forget() {
+        lastSummary = Ui.text("skysmapexposer.xaero.world_map_has_not")
+        summarisedAt = 0L
+    }
+
     private fun standDown(reason: String) {
         lastSummary = Ui.text("skysmapexposer.xaero.not_drawing", reason)
     }
 
     private const val SUMMARY_MS = 1_000L
-}
-
-/**
- * A turning ring of dots over each BlueMap tile still on its way, in the middle of the part of it
- * on screen: eight small squares, the brightest going round. Kept to a few screen units across, and
- * left out where a tile is too small on screen to hold one.
- */
-object Spinner {
-
-    private const val RADIUS = 6f
-    private const val DOTS = 8
-
-    fun draw(
-        buffer: VertexConsumer, matrix: Matrix4f, origins: IntArray, tileSize: Int,
-        originX: Int, originZ: Int, cameraX: Double, cameraZ: Double, blocksPerUnit: Float,
-    ) {
-        val window = Minecraft.getInstance().window
-        val halfWidth = window.guiScaledWidth * 0.5 * blocksPerUnit
-        val halfHeight = window.guiScaledHeight * 0.5 * blocksPerUnit
-        val tileOnScreen = tileSize / blocksPerUnit
-        val radius = minOf(RADIUS, tileOnScreen / 4f)
-        if (radius < 2.5f) return
-        val r = radius * blocksPerUnit
-        val dot = r * 0.32f
-        val lead = ((System.currentTimeMillis() / 90) % DOTS).toInt()
-        var i = 0
-        while (i < origins.size) {
-            // The middle of the part of the tile that is on screen.
-            val left = maxOf(origins[i].toDouble(), cameraX - halfWidth)
-            val right = minOf(origins[i] + tileSize.toDouble(), cameraX + halfWidth)
-            val top = maxOf(origins[i + 1].toDouble(), cameraZ - halfHeight)
-            val bottom = minOf(origins[i + 1] + tileSize.toDouble(), cameraZ + halfHeight)
-            i += 2
-            if (right - left < r * 3 || bottom - top < r * 3) continue
-            val cx = ((left + right) / 2 - originX).toFloat()
-            val cz = ((top + bottom) / 2 - originZ).toFloat()
-            for (d in 0 until DOTS) {
-                val angle = d * (2 * Math.PI / DOTS)
-                val x = cx + (cos(angle) * r).toFloat()
-                val z = cz + (sin(angle) * r).toFloat()
-                val age = (lead - d + DOTS) % DOTS
-                val a = 0.95f - age * 0.1f
-                val half = dot * (if (age == 0) 0.6f else 0.5f)
-                buffer.addVertex(matrix, x - half, z - half, 0f).setColor(1f, 1f, 1f, a)
-                buffer.addVertex(matrix, x - half, z + half, 0f).setColor(1f, 1f, 1f, a)
-                buffer.addVertex(matrix, x + half, z + half, 0f).setColor(1f, 1f, 1f, a)
-                buffer.addVertex(matrix, x + half, z - half, 0f).setColor(1f, 1f, 1f, a)
-            }
-        }
-    }
 }
 
 /**

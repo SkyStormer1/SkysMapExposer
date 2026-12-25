@@ -1,12 +1,15 @@
 package com.skystormer.skysmapexposer.xaero
 
+import xaero.map.gui.GuiMap
+import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.MapExposerClient
-import com.skystormer.skysmapexposer.pins.xaero.MarkerElements
+import com.skystormer.skysmapexposer.pins.xaero.XaeroPins
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.HeldMove
 import com.skystormer.skysmapexposer.MapAdapter
-import com.skystormer.skysmapexposer.MapCamera
+import com.skystormer.skysmapexposer.XaeroCamera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.ResourceKey
@@ -30,25 +33,12 @@ import xaero.map.WorldMapSession
  * the screen closing: opening the player list closes the map screen for a moment, and that must not
  * count as leaving it.
  */
-object MapView {
+object XaeroDimension {
 
-    /**
-     * Where to send the camera once the map is showing [dimension]. [toPlayer] means "back onto
-     * you", which is what returning to your own dimension wants.
-     */
-    private class Move(
-        val dimension: String,
-        val x: Int,
-        val z: Int,
-        val toPlayer: Boolean = false,
-        val fromGoTo: Boolean = false,
-    )
-
-    private var move: Move? = null
-    private var waited = 0
+    private var move: HeldMove? = null
 
     /** Whether a move is still waiting for the map ([XaeroAdapter.goToUnderWay]). */
-    val moving: Boolean get() = move != null
+    val goingTo: Boolean get() = move != null
 
     /** What the map was set to before this mod switched it, and whether it owes a switch back. */
     private var restoreTo: ResourceKey<Level>? = null
@@ -63,17 +53,58 @@ object MapView {
      * map is moved rather than a second one opened. Returns whether anything could be done.
      */
     fun goTo(dimension: String, x: Int, z: Int, screen: Screen?): Boolean {
-        if (dimension == MarkerElements.worldMapDimension()) {
+        if (dimension == XaeroPins.worldMapDimension()) {
             move = null
-            return MapMenus.goTo(screen, x, z)
+            return moveTo(screen, x, z)
         }
         if (!switchTo(dimension)) return false
         // The map may not be open yet, and will not be showing the new dimension for a frame or
         // two either way, so the move waits for both.
-        move = Move(dimension, x, z, fromGoTo = true)
-        waited = 0
-        if (screen !is MapCamera) MapMenus.openMap()
+        move = HeldMove(dimension, x, z)
+        if (screen !is XaeroCamera) openMap()
         return true
+    }
+
+    /**
+     * Moves Xaero's world map to ([x], [z]): the open map if [screen] is it, otherwise a new one,
+     * opened at that spot the way Xaero's own map key would open it. Returns whether it worked.
+     */
+    private fun moveTo(screen: Screen?, x: Int, z: Int): Boolean {
+        if (screen is XaeroCamera) {
+            screen.skysmapexposerCentreOn(x, z)
+            screen.skysmapexposerZoomIn(MapAdapter.GO_TO_ZOOM)
+            return true
+        }
+        return try {
+            val map = newMap() ?: return false.also { Log.warn("Go to: Xaero's world map has no session yet") }
+            val camera = map as Any as? XaeroCamera
+            if (camera == null) {
+                Log.warn("Go to: the world map hook is missing, so the map cannot be moved")
+                return false
+            }
+            camera.skysmapexposerCentreOn(x, z)
+            camera.skysmapexposerZoomIn(MapAdapter.GO_TO_ZOOM)
+            Ui.open(map)
+            true
+        } catch (e: Throwable) {
+            Log.error("Could not open the world map at $x, $z", e)
+            false
+        }
+    }
+
+    /** Opens Xaero's world map, the way its own key does. Returns whether it opened. */
+    private fun openMap(): Boolean = try {
+        newMap()?.also(Ui::open) != null
+    } catch (e: Throwable) {
+        Log.error("Could not open the world map", e)
+        false
+    }
+
+    /** A new world map screen, as Xaero's own key makes one; null before you are in a world with it. */
+    private fun newMap(): GuiMap? {
+        val player = Minecraft.getInstance().player ?: return null
+        val session = WorldMapSession.getCurrentSession() ?: return null
+        return GuiMap(null, null, session.mapProcessor, player)
     }
 
     /** Client thread, every tick: finishes a held move, and puts the dimension back when due. */
@@ -93,7 +124,7 @@ object MapView {
      * starts at the origin, near the world's spawn, and coming back to your own goes to you.
      */
     private fun watchDimension(minecraft: Minecraft) {
-        val viewed = MarkerElements.worldMapDimension()
+        val viewed = XaeroPins.worldMapDimension()
         val changed = viewed != null && lastViewed != null && viewed != lastViewed
         lastViewed = viewed
         if (!changed) return
@@ -104,14 +135,13 @@ object MapView {
         if (move?.fromGoTo == true) return
         // Only while you are looking at the map. Putting the dimension back when you leave it also
         // counts as a change, and that must not queue a jump for the next time it is opened.
-        if (minecraft.gui.screen() !is MapCamera) return
+        if (minecraft.gui.screen() !is XaeroCamera) return
         // Both directions need handling, and for the same reason: Xaero's shift leaves the camera
         // at a translated position that means nothing in the dimension now being shown. Coming back
         // to your own dimension goes to you; going elsewhere goes to the origin. Both ride the same
         // held move, so that they survive that shift.
         val here = minecraft.level?.let(MapExposerClient::dimensionOf)
-        move = Move(viewed, 0, 0, toPlayer = viewed == here)
-        waited = 0
+        move = HeldMove(viewed, 0, 0, toPlayer = viewed == here, fromGoTo = false)
     }
 
     /**
@@ -121,7 +151,7 @@ object MapView {
      */
     @JvmStatic
     fun hideArrow(): Boolean = viewingAnotherDimension() &&
-        WaypointRules.arrowScale(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf), MarkerElements.worldMapDimension()) == null
+        WaypointRules.arrowScale(MapExposerClient.here(), XaeroPins.worldMapDimension()) == null
 
     /** For `RadarRendererMixin`: hide Xaero's entity radar on the world map. */
     @JvmStatic
@@ -144,8 +174,8 @@ object MapView {
      */
     @JvmStatic
     fun viewingAnotherDimension(): Boolean {
-        val viewed = MarkerElements.worldMapDimension() ?: return false
-        val here = Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return false
+        val viewed = XaeroPins.worldMapDimension() ?: return false
+        val here = MapExposerClient.here() ?: return false
         return viewed != here
     }
 
@@ -159,15 +189,15 @@ object MapView {
 
     private fun finishMove(minecraft: Minecraft) {
         val wanted = move ?: return
-        if (++waited > MapAdapter.GIVE_UP_TICKS) {
+        if (wanted.waitedTooLong()) {
             move = null
             Log.warn("The world map did not switch to {} in time, so it was not moved", wanted.dimension)
             return
         }
         val screen = minecraft.gui.screen()
         // Still in the player list, or the map is not up yet: keep waiting.
-        if (screen !is MapCamera) return
-        if (MarkerElements.worldMapDimension() != wanted.dimension) return
+        if (screen !is XaeroCamera) return
+        if (XaeroPins.worldMapDimension() != wanted.dimension) return
         // Jumped, not glided: Xaero's glide is a slowing animation, and over the tens of thousands
         // of blocks between two dimensions' coordinates it crawls. Once is enough: the jump also
         // tells Xaero the camera is already in this dimension, so it does not shift it afterwards

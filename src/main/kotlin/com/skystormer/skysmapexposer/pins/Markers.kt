@@ -1,8 +1,9 @@
 package com.skystormer.skysmapexposer.pins
 
+import com.skystormer.skysmapexposer.AskAgain
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ModTexture
+import com.skystormer.skysmapexposer.Once
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import net.minecraft.resources.Identifier
 import com.google.gson.JsonObject
@@ -56,9 +57,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     /**
      * A player on the map: one BlueMap reports in this map's dimension, [map] being the BlueMap map
-     * that did; or a friend Sky's Map Sync shares ([MapSyncPlayers]), with no [map].
+     * that did; or one the server itself sends ([fromServer]); or a friend Sky's Map Sync shares
+     * ([MapSyncPlayers]), with neither.
      */
-    class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val map: String? = null) : Pin(label, x, y, z)
+    class Player(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val map: String? = null, val fromServer: Boolean = false) : Pin(label, x, y, z)
 
     /** A spot a trusted player pinged ([PlayerPings]): their face under a flashing beam. */
     class Ping(val uuid: UUID, label: String, x: Double, y: Double, z: Double, val startedAt: Long) : Pin(label, x, y, z) {
@@ -76,11 +78,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
     class Snapshot(val points: List<Point>, val outlines: List<Outline>)
 
     private val byMap = ConcurrentHashMap<String, Snapshot>()
-    private val askedAt = HashMap<String, Long>()
+    private val markerReads = Reads({ Config.markerRefreshSeconds * 1000L }, ::read)
     private class PlayerSnapshot(val players: List<Player>, val readAt: Long = System.nanoTime())
     private val playersByMap = ConcurrentHashMap<String, PlayerSnapshot>()
-    private val playersAskedAt = HashMap<String, Long>()
-    private val playerRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val playerReads = Reads({ PlayerMotion.BLUEMAP_EVERY_MS }, ::readPlayers)
     private val icons = ConcurrentHashMap<String, IconSlot>()
     /** By player alone: the same face is the same picture on every BlueMap map. */
     private val heads = ConcurrentHashMap<UUID, IconSlot>()
@@ -99,14 +100,31 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         var retryAt = Long.MAX_VALUE
     }
 
+    /** Something [read] of each map again and again, [every] so many milliseconds. */
+    private inner class Reads(every: () -> Long, private val read: (map: String) -> Unit) {
+        private val asked = AskAgain<String>(wait = every)
+
+        /** Maps being read: a slow BlueMap is not asked again meanwhile, which would take all threads. */
+        private val reading: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Has [map] read again, on another thread, if that is due. Client thread. */
+        fun ask(map: String) {
+            val now = System.currentTimeMillis()
+            if (!asked.due(map, now) || !reading.add(map)) return
+            asked.note(map, now)
+            workers.execute {
+                try {
+                    read(map)
+                } finally {
+                    reading.remove(map)
+                }
+            }
+        }
+    }
+
     /** The markers of [map], as last read. Asks again when due. Client thread. */
     fun of(map: String): Snapshot? {
-        val now = System.currentTimeMillis()
-        val asked = askedAt[map]
-        if (asked == null || now - asked > Config.markerRefreshSeconds * 1000L) {
-            askedAt[map] = now
-            workers.execute { read(map) }
-        }
+        markerReads.ask(map)
         return byMap[map]
     }
 
@@ -117,18 +135,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
      * player who stops is overrun by less. Client thread.
      */
     fun players(map: String): List<Player> {
-        val now = System.currentTimeMillis()
-        val asked = playersAskedAt[map]
-        if ((asked == null || now - asked > PlayerMotion.BLUEMAP_EVERY_MS) && playerRequests.add(map)) {
-            playersAskedAt[map] = now
-            workers.execute {
-                try {
-                    readPlayers(map)
-                } finally {
-                    playerRequests.remove(map)
-                }
-            }
-        }
+        playerReads.ask(map)
         return playersByMap[map]?.takeIf { System.nanoTime() - it.readAt < PLAYER_EXPIRY_NS }?.players.orEmpty()
     }
 
@@ -162,20 +169,19 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         } catch (e: Exception) {
             // Asked every second, so said once per map; the last players known stay. Not on
             // leaving, when the session's threads are stopped part way through a reply.
-            if (!closed && warned.add("players:$map")) Log.warn("Could not read BlueMap's players for {}: {}", map, e.toString())
+            if (!closed) warnings.warn("players:$map", "Could not read BlueMap's players for {}: {}", map, e.toString())
         }
     }
 
     /**
      * BlueMap's icon [path], or null if it is not loaded (yet) or cannot be (BlueMap's default icon
-     * is an SVG, which Minecraft cannot draw). Client thread.
+     * is an SVG, which Minecraft cannot draw). Tried again a while after a failed download. Client thread.
      */
     fun icon(path: String?): MapPins.Picture? {
         if (path == null || !path.endsWith(".png", ignoreCase = true)) return null
         if (!icons.containsKey(path) && icons.size >= MAX_ICONS) return null
-        val slot = icons.getOrPut(path) {
-            IconSlot().also { slot -> workers.execute { loadIcon(path, slot) } }
-        }
+        val slot = icons.getOrPut(path) { IconSlot().apply { retryAt = 0 } }
+        download(slot) { blueMap.file(path) }
         return upload(slot, path)
     }
 
@@ -205,18 +211,22 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
             if (map == null || heads.size >= MAX_ICONS) return null
             heads.getOrPut(player.uuid) { IconSlot().apply { retryAt = 0 } }
         }
-        if (map != null && System.currentTimeMillis() >= slot.retryAt) {
-            slot.retryAt = Long.MAX_VALUE
-            workers.execute {
-                try {
-                    val bytes = blueMap.playerHead(map, player.uuid) ?: throw IllegalStateException("no player head")
-                    loadIcon(bytes, slot)
-                } catch (_: Exception) {
-                    slot.retryAt = System.currentTimeMillis() + HEAD_RETRY_MS
-                }
+        if (map != null) download(slot) { blueMap.playerHead(map, player.uuid) ?: throw IllegalStateException("no player head") }
+        return upload(slot, player.uuid.toString())
+    }
+
+    /** Has [slot]'s picture downloaded by [read] on another thread, if that is due: once, and again a while after an error. Null is no picture, and no error. */
+    private fun download(slot: IconSlot, read: () -> ByteArray?) {
+        if (System.currentTimeMillis() < slot.retryAt) return
+        slot.retryAt = Long.MAX_VALUE
+        workers.execute {
+            try {
+                read()?.let { loadIcon(it, slot) }
+            } catch (_: Exception) {
+                // Meanwhile a marker keeps its placeholder.
+                slot.retryAt = System.currentTimeMillis() + ICON_RETRY_MS
             }
         }
-        return upload(slot, player.uuid.toString())
     }
 
     /** Numbers the icons' texture names; client thread only. */
@@ -235,14 +245,6 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         }
         icons.clear()
         heads.clear()
-    }
-
-    private fun loadIcon(path: String, slot: IconSlot) {
-        try {
-            blueMap.file(path)?.let { loadIcon(it, slot) }
-        } catch (_: Exception) {
-            // The marker keeps its placeholder when its icon is unavailable.
-        }
     }
 
     private fun loadIcon(bytes: ByteArray, slot: IconSlot) {
@@ -284,10 +286,10 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
                 }
             }
             byMap[map] = Snapshot(points, outlines)
-            if (skipped > 0 && warned.add(map)) Log.warn("Left out {} BlueMap marker(s) on {} that could not be read", skipped, map)
+            if (skipped > 0) warnings.warn("skipped:$map", "Left out {} BlueMap marker(s) on {} that could not be read", skipped, map)
         } catch (e: Exception) {
             // Said once per map, not on every refresh; the markers already shown stay. Not on leaving.
-            if (!closed && warned.add(map)) Log.warn("Could not read BlueMap's markers for {}: {}", map, e.toString())
+            if (!closed) warnings.warn(map, "Could not read BlueMap's markers for {}: {}", map, e.toString())
         }
     }
 
@@ -333,7 +335,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     private companion object {
         const val PLAYER_EXPIRY_NS = 10_000_000_000L
-        const val HEAD_RETRY_MS = 60_000L
+        const val ICON_RETRY_MS = 60_000L
         const val STEVE = "assets/steve.png"
 
         // Far more than any real server has; a reply beyond them is cut short, not trusted.
@@ -350,8 +352,8 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         fun JsonObject.string(name: String): String? = get(name)?.takeIf { !it.isJsonNull }?.asString
     }
 
-    /** Maps whose markers could not be read, so it is said once rather than every refresh. */
-    private val warned: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** What could not be read of each map's markers and players, said once rather than every refresh. */
+    private val warnings = Once<String>()
 
     /**
      * Marker text as a person would read it: BlueMap labels may carry HTML, and some servers' labels

@@ -1,14 +1,12 @@
 package com.skystormer.skysmapexposer.overlay
 
-import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.ChunkRecord
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 
 /**
  * When you last had each chunk loaded, per dimension, for one server. The same record, under
@@ -26,20 +24,29 @@ import java.util.concurrent.RejectedExecutionException
  * A dimension with no file of its own yet starts as a copy of what [startFrom] has of it, once.
  */
 class VisitLog(
-    private val folder: Path, private val io: Executor, private val prefix: String = "visits", private val startFrom: VisitLog? = null,
-) {
+    folder: Path, io: Executor, prefix: String = "visits", private val startFrom: VisitLog? = null,
+) : ChunkRecord(folder, io, prefix, MAGIC, "visit") {
 
-    private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
-    private val changed = HashSet<String>()
 
     @Synchronized
     fun record(dimension: String, chunkX: Int, chunkZ: Int, minute: Int, nowMs: Long = System.currentTimeMillis()) {
         val key = chunkKey(chunkX, chunkZ)
-        val visits = visitsIn(dimension)
-        if (visits.put(key, minute) != minute) changed.add(dimension)
+        val visits = valuesIn(dimension)
+        if (visits.put(key, minute) != minute) changed(dimension, key, minute)
         recentMillis.getOrPut(dimension) { Long2LongOpenHashMap().also { it.defaultReturnValue(0L) } }.put(key, nowMs)
     }
+
+    /** Only notes [value] for the chunk, for a record whose numbers are not the minute something happened just now. */
+    @Synchronized
+    fun note(dimension: String, chunkX: Int, chunkZ: Int, value: Int) {
+        val key = chunkKey(chunkX, chunkZ)
+        if (valuesIn(dimension).put(key, value) != value) changed(dimension, key, value)
+    }
+
+    /** [note], or [forget] where [value] is 0. */
+    fun set(dimension: String, chunkX: Int, chunkZ: Int, value: Int) =
+        if (value == 0) forget(dimension, chunkX, chunkZ) else note(dimension, chunkX, chunkZ, value)
 
     /** Exact millisecond timestamp if seen this session, else `lastSeen * 60_000L`, else `0L`. */
     @Synchronized
@@ -47,8 +54,14 @@ class VisitLog(
         val key = chunkKey(chunkX, chunkZ)
         val exact = recentMillis[dimension]?.get(key) ?: 0L
         if (exact > 0L) return exact
-        val minute = visitsIn(dimension).get(key)
+        val minute = valuesIn(dimension).get(key)
         return if (minute > 0) minute.toLong() * 60_000L else 0L
+    }
+
+    /** Whether you were there within [VoxySyncPolicy.SELF_VOXEL_GRACE_MS]: other mods may still be saving the real chunk. */
+    fun seenJustNow(dimension: String, chunkX: Int, chunkZ: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val seen = lastSeenMillis(dimension, chunkX, chunkZ)
+        return seen > 0L && nowMs - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
     }
 
     /** Whether you were there after [atMs], or so shortly before it that other mods may not have had the real chunk saved by then. */
@@ -58,61 +71,34 @@ class VisitLog(
     /** Takes the chunk off the record, as if never seen. */
     @Synchronized
     fun forget(dimension: String, chunkX: Int, chunkZ: Int) {
-        if (visitsIn(dimension).remove(chunkKey(chunkX, chunkZ)) != 0) changed.add(dimension)
+        val key = chunkKey(chunkX, chunkZ)
+        if (valuesIn(dimension).remove(key) != 0) changed(dimension, key, 0)
     }
 
     /** The minute the chunk was last loaded, or 0 if this mod has never seen it. */
     @Synchronized
     fun lastSeen(dimension: String, chunkX: Int, chunkZ: Int): Int =
-        visitsIn(dimension).get(chunkKey(chunkX, chunkZ))
+        valuesIn(dimension).get(chunkKey(chunkX, chunkZ))
 
-    @Synchronized
-    fun count(dimension: String): Int = visitsIn(dimension).size
-
-    /** Writes every dimension that has changed, off the client thread. */
-    @Synchronized
-    fun save() {
-        for (dimension in changed.toList()) {
-            val copy = Long2IntOpenHashMap(visitsIn(dimension))
-            val path = fileFor(dimension)
-            try {
-                io.execute { write(path, copy) }
-            } catch (_: RejectedExecutionException) {
-                return // the session has ended: nothing more is saved of it
-            }
-            changed.remove(dimension)
-        }
+    /** The regions (x, z) with a chunk whose value [fits]. */
+    fun regionsWith(dimension: String, fits: (chunkX: Int, chunkZ: Int, value: Int) -> Boolean): Set<Pair<Int, Int>> {
+        val found = HashSet<Pair<Int, Int>>()
+        forEach(dimension) { x, z, value -> if (fits(x, z, value)) found += (x shr 5) to (z shr 5) }
+        return found
     }
 
-    private fun visitsIn(dimension: String): Long2IntOpenHashMap =
-        byDimension.getOrPut(dimension) {
-            val file = fileFor(dimension)
-            if (startFrom == null || Files.exists(file)) read(file)
-            // Saved even if empty, so it is never started from the other again.
-            else startFrom.copyOf(dimension).also { changed.add(dimension) }
-        }
+    /** Every chunk on the record, as it is now. */
+    fun forEach(dimension: String, what: (chunkX: Int, chunkZ: Int, value: Int) -> Unit) {
+        for ((key, value) in synchronized(this) { Long2IntOpenHashMap(valuesIn(dimension)) }) what(key.toInt(), (key shr 32).toInt(), value)
+    }
 
     @Synchronized
-    private fun copyOf(dimension: String): Long2IntOpenHashMap = Long2IntOpenHashMap(visitsIn(dimension)).also { it.defaultReturnValue(0) }
+    fun count(dimension: String): Int = valuesIn(dimension).size
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
+    override fun startOf(dimension: String): Long2IntOpenHashMap? = startFrom?.copyOf(dimension)
 
-    private fun read(path: Path): Long2IntOpenHashMap {
-        val visits = Long2IntOpenHashMap()
-        visits.defaultReturnValue(0)
-        SafeFiles.readRecord(path, MAGIC, "visit") { input -> repeat(input.readInt()) { visits.put(input.readLong(), input.readInt()) } }
-        return visits
-    }
-
-    private fun write(path: Path, visits: Long2IntOpenHashMap) = SafeFiles.writeRecord(path, MAGIC) { output ->
-        output.writeInt(visits.size)
-        val entries = visits.long2IntEntrySet().fastIterator()
-        while (entries.hasNext()) {
-            val entry = entries.next()
-            output.writeLong(entry.longKey)
-            output.writeInt(entry.intValue)
-        }
-    }
+    @Synchronized
+    private fun copyOf(dimension: String): Long2IntOpenHashMap = Long2IntOpenHashMap(valuesIn(dimension))
 
     private companion object {
         const val MAGIC = 0x4D425631 // "MBV1"

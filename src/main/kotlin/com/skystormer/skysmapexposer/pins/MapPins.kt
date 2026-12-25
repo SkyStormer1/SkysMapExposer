@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.resources.Identifier
@@ -57,7 +58,7 @@ object MapPins {
     fun drawsPlayer(dimension: String?, minimap: Boolean, uuid: UUID): Boolean {
         if (!Config.showPlayers || minimap && Config.minimapPlayers != Config.MinimapPlayers.ALWAYS) return false
         pinsFor(dimension)
-        return byDimension[(dimension ?: return false) to true]?.playerIds?.contains(uuid) == true
+        return byDimension[Kept(dimension ?: return false, withPlayers = true, filtered = true)]?.playerIds?.contains(uuid) == true
     }
 
     /**
@@ -68,29 +69,32 @@ object MapPins {
      * Asked for every frame, so the list is kept and only rebuilt when what it is made from
      * changes. Markers and players are each replaced by a new list when read again, so comparing
      * them by identity is enough; another dimension or a switch turned off gives another list or none.
+     *
+     * Markers go through the filter ([MarkerFilter]) unless not [filtered], for a minimap told to
+     * leave it alone ([Config.filterMinimap]).
      */
-    fun pinsFor(dimension: String?, withPlayers: Boolean = true): List<Markers.Pin> {
+    fun pinsFor(dimension: String?, withPlayers: Boolean = true, filtered: Boolean = true): List<Markers.Pin> {
         if (dimension == null) return emptyList()
         val session = Session.current
         // Pings need no BlueMap, so a server without one still gets them.
-        val map = session?.server?.markersFor(dimension)
-        val snapshot = if (map != null && Config.showMarkers) session.markers.of(map) else null
-        // BlueMap's players where it has them; elsewhere friends from Sky's Map Sync.
+        val snapshot = snapshot(dimension)
+        val filter = if (filtered && snapshot != null) MarkerFilter.stamp(dimension) else null
+        // The server's players, then BlueMap's, then friends from Sky's Map Sync.
         val players = if (!Config.showPlayers || !withPlayers) null
-            else MapSyncPlayers.orBlueMap(session, dimension).takeIf { it.isNotEmpty() }
+            else FarPlayers.players(session, dimension).takeIf { it.isNotEmpty() }
         val pings = PlayerPings.pinsIn(dimension)
         val me = Minecraft.getInstance().player?.uuid
-        val key = dimension to withPlayers
+        val key = Kept(dimension, withPlayers, filtered)
         val previous = byDimension[key]
         if (previous != null && snapshot === previous.snapshot && players === previous.players &&
-            pings === previous.pings && me == previous.me
+            pings === previous.pings && me == previous.me && filter == previous.filter
         ) return previous.pins
         val built = ArrayList<Markers.Pin>()
-        snapshot?.let { built.addAll(it.points) }
+        snapshot?.let { built.addAll(if (filter == null) it.points else MarkerFilter.filter(it.points, dimension)) }
         players?.filterTo(built) { it.uuid != me }
         built.addAll(pings)
         val playerIds = built.mapNotNullTo(HashSet()) { (it as? Markers.Player)?.uuid }
-        byDimension[key] = CachedPins(snapshot, players, pings, me, built, playerIds)
+        byDimension[key] = CachedPins(snapshot, players, pings, me, filter, built, playerIds)
         return built
     }
 
@@ -99,12 +103,22 @@ object MapPins {
         val players: List<Markers.Player>?,
         val pings: List<Markers.Ping>,
         val me: UUID?,
+        val filter: MarkerFilter.Stamp?,
         val pins: List<Markers.Pin>,
         val playerIds: Set<UUID>,
     )
 
-    /** By dimension, and whether with players: a map without them does not undo the one with them each frame. */
-    private val byDimension = HashMap<Pair<String, Boolean>, CachedPins>()
+    /** BlueMap's markers and outlines for [dimension], if markers are shown; null if none. */
+    fun snapshot(dimension: String): Markers.Snapshot? {
+        if (!Config.showMarkers) return null
+        val session = Session.current ?: return null
+        return session.markers.of(session.server.markersFor(dimension) ?: return null)
+    }
+
+    /** Which list: by dimension, with players or not, filtered or not, so a map asking for one does not undo another's each frame. */
+    private data class Kept(val dimension: String, val withPlayers: Boolean, val filtered: Boolean)
+
+    private val byDimension = HashMap<Kept, CachedPins>()
 
     /**
      * A picture a pin is drawn with, whichever map draws it: the [width]×[height] patch at ([x], [y])

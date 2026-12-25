@@ -1,15 +1,27 @@
 package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.ChatButton
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Seasons
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.backups.BackUpChoice
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.VisitedLand
+import com.skystormer.skysmapexposer.blockArguments
 import com.skystormer.skysmapexposer.download.MapBorder
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.eachBackUp
+import com.skystormer.skysmapexposer.int
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.string
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.ArgumentBuilder
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
@@ -35,7 +47,12 @@ object ClearRules {
         val nothing: String = Ui.text("skysmapexposer.chat.nothing_clear_you_have", what),
         /** For a border, which shape is used and how big it is, so the preview shows what it goes by. */
         val shape: String? = null,
+        /** Set where this is part of an undo. */
+        val undo: Undo? = null,
     )
+
+    /** For an undo: [done] is told each region (x, z) once its chunks are off, and [ended] why it stopped too early, or null. Client thread. */
+    class Undo(val done: (Int, Int) -> Unit, val ended: (String?) -> Unit)
 
     /**
      * The rule for clearing [kind] off the map of [dimensionId] ([name]), whose season dates come
@@ -63,15 +80,19 @@ object ClearRules {
      * The map a clear works on, as the map gives it ([MapAdapter.clearTarget]): the dimension and
      * layer it shows, its [regions], those not saved to a file yet too, and the dates of its chunks ([age]).
      */
-    class Target(val dimensionId: String, val layer: Int, val regions: () -> List<Pair<Int, Int>>, val age: () -> MapAge?)
+    class Target(val dimensionId: String, val layer: Int, val regions: () -> List<Pair<Int, Int>>,
+        /** The map folder it has to be, null for whichever is shown: a network can have several worlds with the same dimensions. */
+        val folder: java.nio.file.Path? = null,
+        val age: () -> MapAge?,
+    )
 
     private class Plan(val target: Target, val rule: Rule, val regions: List<Pair<Int, Int>>)
 
     /** What clearing [kind] takes off [dimension]'s map (null: the one shown), and the regions that may hold any; or why not. */
-    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter, dimension: String?): Pair<Plan?, String?> {
-        val (target, notShown) = map.clearTarget(dimension)
+    private fun plan(kind: Kind, box: MapBorder.Box?, map: MapAdapter, dimension: String?, layer: Int? = null): Pair<Plan?, String?> {
+        val (target, notShown) = map.clearTarget(dimension, layer)
         target ?: return null to notShown
-        val name = Ui.dimensionName(target.dimensionId) ?: target.dimensionId
+        val name = Ui.nameOf(target.dimensionId)
         val (rule, why) = of(kind, box, target.dimensionId, name, target.age)
         rule ?: return null to why
         val all = target.regions()
@@ -82,18 +103,31 @@ object ClearRules {
 
     /**
      * What clearing [kind] would take off [dimension]'s map (null: the one shown), with a button to
-     * go ahead for that map; or why it can't. The same on every map.
+     * go ahead for that map; or why it can't. With what is backed up first ([what]), and buttons to choose otherwise. The
+     * same on every map. [say] is told, on the client thread, once it is known how much that takes.
      */
-    fun preview(kind: Kind, box: MapBorder.Box? = null, dimension: String? = null): Component {
-        val map = MapMods.adapter ?: return Component.translatable("skysmapexposer.common.no_map_mod")
+    fun preview(kind: Kind, box: MapBorder.Box? = null, dimension: String? = null, what: Config.BackUp = Config.backUpBefore, say: (Component) -> Unit) {
+        val map = MapMods.adapter ?: return say(Component.translatable("skysmapexposer.common.no_map_mod"))
         val (plan, why) = plan(kind, box, map, dimension)
-        plan ?: return Component.literal(why!!)
+        plan ?: return say(Component.literal(why!!))
         val rule = plan.rule
-        if (plan.regions.isEmpty()) return Component.literal(rule.nothing)
+        if (plan.regions.isEmpty()) return say(Component.literal(rule.nothing))
         // The button is for this map: a map that clears only the one it shows refuses it there once it shows another ([mismatch]).
-        val command = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""} confirm \"${plan.target.dimensionId}\" ${plan.target.layer}"
-        return Component.literal(Ui.plural("skysmapexposer.edit.clear_up_regions_are", plan.regions.size, rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: ""))
-            .append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
+        val clear = "/mapexposer clear ${kind.word}${box?.let { " " + it.words } ?: ""}"
+        val command = "$clear confirm \"${plan.target.dimensionId}\" ${plan.target.layer} ${what.word}"
+        val target = plan.target
+        val friends = if (what != Config.BackUp.EXPLORED) 0 else VisitedLand.friendsNotCopied(
+            ServerRecords.current, target.dimensionId, plan.regions, target.folder ?: map.mappedFolder(target.dimensionId), Backups.isSure(target.dimensionId, target.layer), rule.clears,
+        )
+        BackUpChoice.measure(target.dimensionId, target.layer, plan.regions, target.folder) { sizes ->
+            say(
+                Component.literal(Ui.plural("skysmapexposer.edit.clear_up_regions_are", plan.regions.size, rule.what, rule.shape?.let { Ui.text("skysmapexposer.edit.border_used", it) } ?: ""))
+                    .append(if (target.layer == MapLayers.SURFACE && !SeaFloor.hasCeiling(target.dimensionId)) "" else "\n" + Ui.text("skysmapexposer.edit.clear_only_layer", SharedTerrain.layerName(target.layer)))
+                    .append(if (friends == 0) "" else "\n" + Ui.plural("skysmapexposer.backup.friends_ask", friends))
+                    .append("\n").append(BackUpChoice.line(what, sizes) { "$clear with ${it.word} \"${target.dimensionId}\"" })
+                    .append("\n").append(ChatButton.of(Ui.text("skysmapexposer.edit.clear"), command, Ui.text("skysmapexposer.edit.takes_off_your_map")))
+            )
+        }
     }
 
     /**
@@ -102,16 +136,18 @@ object ClearRules {
      * map can only clear the one it shows, and that is another now, nothing is. What to tell you.
      * The same on every map.
      */
-    fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?): String {
+    fun confirm(kind: Kind, box: MapBorder.Box?, previewed: Pair<String, Int>?, what: Config.BackUp = Config.backUpBefore): String {
         val map = MapMods.adapter ?: return Ui.text("skysmapexposer.common.no_map_mod")
-        val (plan, why) = plan(kind, box, map, previewed?.first)
+        val (plan, why) = plan(kind, box, map, previewed?.first, previewed?.second)
         plan ?: return why!!
         val target = plan.target
         if (previewed != null) {
-            mismatch(previewed.first, previewed.second, target.dimensionId, target.layer) { Ui.dimensionName(it) ?: it }?.let { return it }
+            mismatch(previewed.first, previewed.second, target.dimensionId, target.layer) { Ui.nameOf(it) }?.let { return it }
         }
         if (plan.regions.isEmpty()) return plan.rule.nothing
-        map.startClear(target, plan.rule, plan.regions)?.let { return it }
+        // Not seen in a preview, then.
+        if (previewed == null && what == Config.BackUp.NONE) Ui.tell(BackUpChoice.says(what, null))
+        RegionJob.with(what) { map.startClear(target, plan.rule, plan.regions) }?.let { return it }
         return Ui.text("skysmapexposer.edit.clearing_started", plan.rule.what)
     }
 
@@ -135,35 +171,41 @@ object ClearRules {
      */
     fun command(): LiteralArgumentBuilder<FabricClientCommandSource> {
         fun box(context: CommandContext<FabricClientCommandSource>, centred: Boolean) = MapBorder.Box(
-            IntegerArgumentType.getInteger(context, "radius"),
-            if (centred) IntegerArgumentType.getInteger(context, "centerX") else 0,
-            if (centred) IntegerArgumentType.getInteger(context, "centerZ") else 0,
+            context.int("radius"),
+            if (centred) context.int("centerX") else 0,
+            if (centred) context.int("centerZ") else 0,
         )
         fun show(context: CommandContext<FabricClientCommandSource>, kind: Kind, box: MapBorder.Box?): Int {
-            context.source.sendFeedback(preview(kind, box))
+            preview(kind, box) { context.source.sendFeedback(it) }
             return 1
+        }
+        // Another backup than the preview had, by its buttons: the preview again, with that.
+        fun withNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) = ClientCommands.literal("with").eachBackUp { what ->
+            fun show(context: CommandContext<FabricClientCommandSource>, dimension: String?): Int {
+                preview(kind, box(context), dimension, what) { context.source.sendFeedback(it) }
+                return 1
+            }
+            executes { show(it, null) }.then(ClientCommands.argument("dimension", StringArgumentType.string()).executes { show(it, it.string("dimension")) })
         }
         fun confirmNode(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?) =
             ClientCommands.literal("confirm")
                 .executes { Ui.reply(it, confirm(kind, box(it), null)) }
                 .then(ClientCommands.argument("dimension", StringArgumentType.string())
-                    .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).executes {
-                        val previewed = StringArgumentType.getString(it, "dimension") to IntegerArgumentType.getInteger(it, "layer")
-                        Ui.reply(it, confirm(kind, box(it), previewed))
+                    .then(ClientCommands.argument("layer", IntegerArgumentType.integer()).also { node ->
+                        fun previewed(it: CommandContext<FabricClientCommandSource>) = it.string("dimension") to it.int("layer")
+                        node.executes { Ui.reply(it, confirm(kind, box(it), previewed(it))) }
+                            .eachBackUp { what -> executes { Ui.reply(it, confirm(kind, box(it), previewed(it), what)) } }
                     }))
+        // What it would take off, and `confirm` and `with` after it.
+        fun <T : ArgumentBuilder<FabricClientCommandSource, T>> T.clears(kind: Kind, box: (CommandContext<FabricClientCommandSource>) -> MapBorder.Box?): T =
+            executes { show(it, kind, box(it)) }.then(confirmNode(kind, box)).then(withNode(kind, box))
         val clear = ClientCommands.literal("clear")
         for (kind in Kind.entries) {
-            val node = ClientCommands.literal(kind.word)
-                .executes { show(it, kind, null) }
-                .then(confirmNode(kind) { null })
+            val node = ClientCommands.literal(kind.word).clears(kind) { null }
             if (kind == Kind.BORDER) {
                 node.then(ClientCommands.argument("radius", IntegerArgumentType.integer(1))
-                    .executes { show(it, kind, box(it, false)) }
-                    .then(confirmNode(kind) { box(it, false) })
-                    .then(ClientCommands.argument("centerX", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("centerZ", IntegerArgumentType.integer())
-                            .executes { show(it, kind, box(it, true)) }
-                            .then(confirmNode(kind) { box(it, true) }))))
+                    .clears(kind) { box(it, false) }
+                    .then(blockArguments("centerX", "centerZ") { clears(kind) { box(it, true) } }))
             }
             clear.then(node)
         }

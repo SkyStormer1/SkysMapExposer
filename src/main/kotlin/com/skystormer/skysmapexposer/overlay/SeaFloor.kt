@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.overlay
 
+import com.skystormer.skysmapexposer.AskAgain
+import com.skystormer.skysmapexposer.FirstFew
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
@@ -27,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Experimental, "Sea floor: high res": the bed under the water, from BlueMap's 3D tiles, where the
+ * "Sea floor: High res": the bed under the water, from BlueMap's 3D tiles, where the
  * world map shows BlueMap's picture. BlueMap's flat pictures have one colour and one height per
  * block, the water's surface, so open sea comes out one flat blue; the 3D tiles have the bed.
  *
@@ -92,7 +95,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer sea floor"))
     private val sources = ConcurrentHashMap<String, Source>()
-    private val sourceFailedAt = ConcurrentHashMap<String, Long>()
+    private val sourceFailed = AskAgain<String> { SOURCE_RETRY_MS }
     private val builds = HashMap<TileStore.Key, Build>()
 
     /**
@@ -122,8 +125,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      */
     private val fetching: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
 
-    /** 3D tiles whose download failed, and when they may be asked for again; let go of once that is past ([want]). */
-    private val hiresRetryAt = ConcurrentHashMap<Hires, Long>()
+    /** 3D tiles whose download failed, not asked for again for a while; let go of once that is past ([want]). */
+    private val hiresFailed = AskAgain<Hires> { FETCH_RETRY_MS }
 
     /**
      * 3D tiles over the size limit ([BlueMap.ReplyTooBig]): never asked for again this session (each
@@ -135,7 +138,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     @Volatile private var closed = false
     @Volatile private var centreX = 0.0
     @Volatile private var centreZ = 0.0
-    private val failures = AtomicInteger()
+    private val warnings = FirstFew(LOGGED_FAILURES)
 
     /** Downloaded since joining, for the status line: 3D tiles and bytes. */
     val downloaded = AtomicInteger()
@@ -220,7 +223,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 }
             }
             // Failed 3D tiles past their wait: asked for again like any other, so nothing is kept of them.
-            hiresRetryAt.values.removeIf { it <= now }
+            hiresFailed.forgetDue(now)
         }
     }
 
@@ -288,7 +291,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             build.listed = true
             done = true
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
+            warnings.warn("Sea floor: could not start on BlueMap tile {}: {}", build.tile.key, e.toString())
         } finally {
             // Not started: started again once it is next drawn, after a while, not left without its floor for good.
             if (!done) {
@@ -329,12 +332,16 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 build.waiting.remove(hires)
                 continue
             }
-            if (hires in fetching || !onScreen(hires, view) || (hiresRetryAt[hires] ?: 0L) > now) continue
-            queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
+            if (hires in fetching || !onScreen(hires, view) || !hiresFailed.due(hires, now)) continue
+            // In one step, so a downloader dropping it ([nearestWanted]) cannot drop this build with it.
+            queued.compute(hires) { _, waiting -> (waiting ?: ConcurrentHashMap.newKeySet()).apply { add(build) } }
             added = true
         }
         if (added) work.ring()
     }
+
+    /** Whether [build] is still drawn, with [hires] on its screen: not scrolled away from, nor the world map closed. */
+    private fun stillWanted(hires: Hires, build: Build, now: Long): Boolean = now - build.wantedAt < STALE_MS && onScreen(hires, build.view)
 
     private fun onScreen(hires: Hires, view: DoubleArray): Boolean {
         val layout = sources[hires.map]?.layout ?: return false
@@ -349,29 +356,27 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             val hires = work.next(::nearest) ?: return
             val waiting = queued.remove(hires) ?: continue
             val now = System.currentTimeMillis()
-            // Scrolled away from, or the world map closed: left for when it is back on screen.
-            val still = waiting.filter { now - it.wantedAt < STALE_MS && onScreen(hires, it.view) }
-            if (still.isEmpty()) continue
+            if (waiting.none { stillWanted(hires, it, now) }) continue
             // Null: unchanged, or it could not be had this time; what is on disk stays.
             if (!fetching.add(hires)) continue
             var failed = false
             val columns = try {
-                fetch(hires).also { hiresRetryAt.remove(hires) }
+                fetch(hires).also { hiresFailed.forget(hires) }
             } catch (e: Exception) {
                 // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
                 // not a failure, so it neither warns nor uses up one of the few failures that are logged.
-                val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
+                val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException || it is BlueMap.Closed }
                 val huge = generateSequence<Throwable>(e) { it.cause }.any { it is BlueMap.ReplyTooBig }
                 if (huge) {
                     // Too big is too big every time: given up on for this session, said once for this tile.
                     if (tooBig.add(hires)) Log.warn("Sea floor: BlueMap 3D tile {} is over the size limit; no sea floor there", hires)
-                } else if (!cancelled && failures.getAndIncrement() < LOGGED_FAILURES) {
-                    Log.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
+                } else if (!cancelled) {
+                    warnings.warn("Sea floor: could not download BlueMap 3D tile {}: {}", hires, e.toString())
                 }
                 // Failed (BlueMap out of reach a moment): still waited for, and asked again after a while ([queue]).
                 if (!cancelled && !huge) {
                     failed = true
-                    hiresRetryAt[hires] = System.currentTimeMillis() + FETCH_RETRY_MS
+                    hiresFailed.note(hires)
                 }
                 null
             }
@@ -391,16 +396,13 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     private fun nearest(): Hires? {
         val cx = centreX
         val cz = centreZ
-        var best: Hires? = null
-        var bestDistance = Double.MAX_VALUE
-        for (hires in queued.keys) {
-            val layout = sources[hires.map]?.layout ?: continue
+        val now = System.currentTimeMillis()
+        return nearestWanted(queued, { hires, build -> stillWanted(hires, build, now) }) { hires ->
+            val layout = sources[hires.map]?.layout ?: return@nearestWanted Double.MAX_VALUE
             val dx = layout.blockX(hires.x) + layout.tileSize / 2.0 - cx
             val dz = layout.blockZ(hires.z) + layout.tileSize / 2.0 - cz
-            val distance = dx * dx + dz * dz
-            if (distance < bestDistance) { best = hires; bestDistance = distance }
+            dx * dx + dz * dz
         }
-        return best
     }
 
     /**
@@ -468,7 +470,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             clearChanged(hires, askedAt)
         } catch (e: IOException) {
             same = false
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
+            warnings.warn("Sea floor: could not keep {} on disk: {}", hires, e.toString())
         }
         return if (same) null else if (columns.count == 0) NOTHING else columns
     }
@@ -520,7 +522,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             }
             if (changed.isNotEmpty()) restart.add(key)
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
+            warnings.warn("Sea floor: could not follow a change to BlueMap tile {}: {}", key, e.toString())
         }
     }
 
@@ -528,16 +530,14 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     fun invalidateHires(map: String, x: Int, z: Int) {
         afterwards {
             try {
-                if (sources[map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(map)))) return@afterwards
+                if (!keeps(map)) return@afterwards
                 val hires = Hires(map, x, z)
                 if (follows(hires)) {
                     SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
                     restartHires.add(hires)
                 }
             } catch (e: Exception) {
-                if (failures.getAndIncrement() < LOGGED_FAILURES) {
-                    Log.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
-                }
+                warnings.warn("Sea floor: could not follow a change to BlueMap 3D tile {} ({}, {}): {}", map, x, z, e.toString())
             }
         }
     }
@@ -584,13 +584,12 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
     private fun source(map: String): Source? {
         sources[map]?.let { return it }
-        val failedAt = sourceFailedAt[map]
-        if (failedAt != null && System.currentTimeMillis() - failedAt < SOURCE_RETRY_MS) return null
+        if (!sourceFailed.due(map)) return null
         return try {
             val (layout, textures) = FloorColumns.hiresOf(blueMap, map)
             Source(layout, textures).also { sources[map] = it }
         } catch (e: Exception) {
-            sourceFailedAt[map] = System.currentTimeMillis()
+            sourceFailed.note(map)
             Log.warn("Sea floor: BlueMap map '{}' has no usable 3D tiles: {}", map, e.toString())
             null
         }
@@ -607,37 +606,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             while (true) {
                 val (hires, columns) = build.arrived.poll() ?: break
                 val layout = sources[hires.map]?.layout ?: continue
-                val hiresX = layout.blockX(hires.x)
-                val hiresZ = layout.blockZ(hires.z)
-                if (columns.size == 0) {
-                    // No sea floor there any more: BlueMap's flat picture again.
-                    for (z in 0 until layout.tileSize) {
-                        val tz = hiresZ + z - build.originZ
-                        if (tz !in 0 until size) continue
-                        for (x in 0 until layout.tileSize) {
-                            val tx = hiresX + x - build.originX
-                            if (tx !in 0 until size) continue
-                            bedTop[tz * size + tx] = FloorColumns.NONE
-                            waterTop[tz * size + tx] = FloorColumns.NONE
-                        }
-                    }
-                    continue
-                }
-                for (z in 0 until columns.size) {
-                    val tz = hiresZ + z - build.originZ
-                    if (tz !in 0 until size) continue
-                    for (x in 0 until columns.size) {
-                        val tx = hiresX + x - build.originX
-                        if (tx !in 0 until size) continue
-                        val from = z * columns.size + x
-                        if (!columns.has(from)) continue
-                        val into = tz * size + tx
-                        bedTop[into] = columns.bedTop[from]
-                        bedColour[into] = columns.bedColour[from]
-                        waterTop[into] = columns.waterTop[from]
-                        waterColour[into] = columns.waterColour[from]
-                    }
-                }
+                lay(
+                    columns, layout.tileSize, layout.blockX(hires.x) - build.originX, layout.blockZ(hires.z) - build.originZ,
+                    size, bedTop, bedColour, waterTop, waterColour,
+                )
             }
             val floor = draw(size, bedTop, bedColour, waterTop, waterColour)
             // Switched off while this was drawn: left off. Checked and set under [clear]'s lock, so
@@ -656,7 +628,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 build.waterColour = null
             }
         } catch (e: Exception) {
-            if (failures.getAndIncrement() < LOGGED_FAILURES) Log.warn("Sea floor: could not draw BlueMap tile {}: {}", build.tile.key, e.toString())
+            warnings.warn("Sea floor: could not draw BlueMap tile {}: {}", build.tile.key, e.toString())
         } finally {
             build.composing = false
         }
@@ -666,7 +638,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         /** Whether [dimensionId] has a roof over it: the game's word for the dimension you are in, else the Nether's. */
         fun hasCeiling(dimensionId: String): Boolean {
             val level = Minecraft.getInstance().level
-            if (level != null && level.dimension().identifier().toString() == dimensionId) return level.dimensionType().hasCeiling()
+            if (level != null && MapExposerClient.dimensionOf(level) == dimensionId) return level.dimensionType().hasCeiling()
             return dimensionId == Config.NETHER
         }
 
@@ -741,8 +713,50 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             }
         }
 
+        /**
+         * The 3D tile of the download list [queued] at the least [distance] that one of its builds [wanted]
+         * still. Those none does go off the list on the way (they are put on it again when back on screen):
+         * one gone for each search, the whole list was searched over and over for tiles long off screen.
+         */
+        internal fun <T : Any, B> nearestWanted(queued: ConcurrentHashMap<T, MutableSet<B>>, wanted: (T, B) -> Boolean, distance: (T) -> Double): T? {
+            var best: T? = null
+            var bestDistance = Double.MAX_VALUE
+            for ((hires, builds) in queued) {
+                if (builds.none { wanted(hires, it) }) {
+                    queued.computeIfPresent(hires) { _, now -> if (now.none { wanted(hires, it) }) null else now }
+                    continue
+                }
+                val away = distance(hires)
+                if (away < bestDistance) { best = hires; bestDistance = away }
+            }
+            return best
+        }
+
         /** Nothing there: no 3D tile, or no water over a bed in it. */
         private val NOTHING = FloorColumns(0)
+
+        /**
+         * Lays [columns], of a 3D tile [side] blocks wide, over [size]-square tile data from pixel ([left], [top]) on. Where it has
+         * no sea floor there is none any more, whatever an older copy of it had there: BlueMap's flat picture again.
+         */
+        internal fun lay(
+            columns: FloorColumns, side: Int, left: Int, top: Int, size: Int,
+            bedTop: ShortArray, bedColour: IntArray, waterTop: ShortArray, waterColour: IntArray,
+        ) {
+            for (z in maxOf(0, -top) until minOf(side, size - top)) for (x in maxOf(0, -left) until minOf(side, size - left)) {
+                val into = (top + z) * size + left + x
+                val from = z * columns.size + x
+                if (columns.size == 0 || !columns.has(from)) {
+                    bedTop[into] = FloorColumns.NONE
+                    waterTop[into] = FloorColumns.NONE
+                    continue
+                }
+                bedTop[into] = columns.bedTop[from]
+                bedColour[into] = columns.bedColour[from]
+                waterTop[into] = columns.waterTop[from]
+                waterColour[into] = columns.waterColour[from]
+            }
+        }
 
         /** The sea floor over [size]-square tile data: Xaero's water where there is any, 0 elsewhere. */
         fun draw(size: Int, bedTop: ShortArray, bedColour: IntArray, waterTop: ShortArray, waterColour: IntArray): IntArray {
