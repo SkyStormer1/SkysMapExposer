@@ -24,7 +24,7 @@ object Seasons {
             ?: return Ui.text("skysmapexposer.season.server_not_set_up")
         if (server.coverBefore.isEmpty()) return Ui.text("skysmapexposer.season.none_set")
         return Ui.text("skysmapexposer.season.starts", server.coverBefore.entries.joinToString(", ") { (dimension, millis) ->
-            "${Ui.dimensionName(dimension) ?: dimension} ${format(Clock.minutesOf(millis))}"
+            "${Ui.nameOf(dimension)} ${format(Clock.minutesOf(millis))}"
         })
     }
 
@@ -38,7 +38,7 @@ object Seasons {
         val address = MapExposerClient.addressOf(Minecraft.getInstance())
         val server = Config.serverFor(address) ?: return Ui.text("skysmapexposer.season.server_not_set_up_add")
         dimension ?: return Ui.text("skysmapexposer.common.not_in_world")
-        val name = Ui.dimensionName(dimension) ?: dimension
+        val name = Ui.nameOf(dimension)
         val millis = text?.let { parse(it) ?: return Ui.text("skysmapexposer.season.time_format") }
         val cover = LinkedHashMap(server.coverBefore)
         if (millis == null) cover.remove(dimension) else cover[dimension] = millis

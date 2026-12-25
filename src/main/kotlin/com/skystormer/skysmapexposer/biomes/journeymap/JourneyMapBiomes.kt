@@ -1,19 +1,34 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.Grid
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.Area
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.gridOf
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.withImported
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.saved
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.loadSaved
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.save
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.cacheFile
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.fileTime
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.sliceY
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.SEA_LEVEL
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.CELLS
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapBiomeGrids.CHUNKS
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
-import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapMinimap
-import com.skystormer.skysmapexposer.overlay.journeymap.RegionPicture
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapRegionPicture
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapSquarePictures
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapSquarePictures.Square
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.PictureUploads
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.trimTo
@@ -23,7 +38,6 @@ import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.biomes.BiomeZoom
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
-import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
@@ -39,7 +53,7 @@ import java.util.concurrent.Executors
 
 /**
  * Tints JourneyMap's full-screen map and minimap wherever one of the picked biomes ([BiomePicks])
- * is, as Xaero's maps are tinted ([com.skystormer.skysmapexposer.biomes.xaero.BiomeHighlight]); the minimap
+ * is, as Xaero's maps are tinted ([com.skystormer.skysmapexposer.biomes.xaero.XaeroBiomes]); the minimap
  * by the same switch ([Config.minimapBiomes]).
  *
  * Xaero keeps the biome of every pixel of its map; JourneyMap does not, but it keeps the chunks it
@@ -56,47 +70,12 @@ import java.util.concurrent.Executors
  * rule ([BiomeZoom]), at the surface height kept with the grid, and the borders come out as on
  * Xaero's map rather than in 4-block steps.
  *
- * The tint is see-through pictures ([RegionPicture]) over BlueMap's terrain and under the grid,
- * outlines and pins: one per region close up, a pixel per block; zoomed out, one per square of
- * regions at a coarser pixel, so the whole screen is tinted at any zoom, as on Xaero's map. Pictures
- * are made off the client thread. Regions are read a few at a time, nearest first, and each grid is
+ * The tint is see-through pictures ([JourneyMapSquarePictures]) over BlueMap's terrain and under the grid,
+ * outlines and pins, so the whole screen is tinted at any zoom, as on Xaero's map. Regions are read a few at a time, nearest first, and each grid is
  * kept in a small file of this mod's ([saved]), so a region is read from JourneyMap's cache only
  * once for each time JourneyMap writes it.
  */
 internal object JourneyMapBiomes {
-
-    /** A region of a dimension, at the surface ([layer] null) or a cave slice. */
-    private data class Area(val dimension: String, val x: Int, val z: Int, val layer: Int?)
-
-    /**
-     * An area's [biomes], one cell per 4 blocks, as the overlay's guesses and shared map files keep
-     * them ([BiomeGrids]); on the surface, the height of each cell's middle column ([NO_HEIGHT] where
-     * unknown); and when JourneyMap last wrote the cache file they were read from. Coarse ([coarse])
-     * as its biomes are, for regions drawn only zoomed far out.
-     */
-    private class Grid(val biomes: BiomeGrids.Grid, val heights: ShortArray?, val fileTime: Long) {
-        /** The files' part of [fileTime] ([fileStamp]) and when the guesses in it were made, set as it is read. */
-        var filePart = 0L
-        var guessedAt = 0L
-
-        val shift: Int get() = biomes.shift
-
-        /** The height at cell ([cellX], [cellZ]), or null where unknown. */
-        fun height(cellX: Int, cellZ: Int): Int? =
-            heights?.get((cellZ shr shift) * (CELLS shr shift) + (cellX shr shift))?.toInt()?.takeIf { it != NO_HEIGHT.toInt() }
-
-        /** This grid with a cell per 16 blocks, each its middle fine cell ([BiomeGrids.coarseCells]): a sixteenth of the memory. */
-        fun coarse(): Grid {
-            if (shift == COARSE) return this
-            return Grid(biomes.coarse(), heights?.let(BiomeGrids::coarseCells), fileTime).also {
-                it.filePart = filePart
-                it.guessedAt = guessedAt
-            }
-        }
-
-        /** Whether every cell has a biome, worked out once: asked of every region on screen twice a second. */
-        val complete: Boolean by lazy(LazyThreadSafetyMode.NONE) { biomes.complete }
-    }
 
     /**
      * Grids read: at most [MAX_GRIDS] besides those on screen ([onScreen]), the longest read let go
@@ -172,7 +151,7 @@ internal object JourneyMapBiomes {
      */
     private fun foldersStamp(dimensions: Collection<String>): List<Any?> {
         val session = Session.current
-        return listOf(session, JourneyMapEdits.serverFolder(), Config.guessBiomes) + dimensions.sorted().map { session?.server?.mapFor(it) }
+        return listOf(session, Session.folderHere(), Config.guessBiomes) + dimensions.sorted().map { session?.server?.mapFor(it) }
     }
 
     /**
@@ -215,16 +194,8 @@ internal object JourneyMapBiomes {
     /** Each map's [Look], kept while its view is the same: worked out at every tick, it held the game up. */
     private val looks = HashMap<Context.UI, Look>()
 
-    /** [group] by [group] regions of a dimension from region (`x * group`, `z * group`): one picture's worth, [side] pixels across. */
-    private data class Square(val dimension: String, val x: Int, val z: Int, val layer: Int?, val group: Int, val side: Int) {
-        val span: Int get() = REGION * group
-    }
-
-    /**
-     * A square's tint on one of the maps, from grids of [stamp] with the picks of [version], made at
-     * [madeAt]; no [picture] where nothing picked is, or nothing could be read.
-     */
-    private class Tint(val stamp: Long, val version: Int, val picture: RegionPicture?, val madeAt: Long = System.currentTimeMillis())
+    /** The tint's pictures, each of grids of its stamp with the picks of its version ([BiomePicks.version]). */
+    private val pictures = JourneyMapSquarePictures("biomes", "biome tint", BUILDERS)
 
     /** Squares whose regions were read again since their picture was made, so it is made again. Client thread. */
     private val staleSquares = HashSet<Pair<Square, Context.UI>>()
@@ -235,17 +206,8 @@ internal object JourneyMapBiomes {
     /** How far through the regions on screen each map's look at JourneyMap's files has got ([filesToCheck]). */
     private val fileCursor = HashMap<Context.UI, Int>()
 
-    private val shown = HashMap<Pair<Square, Context.UI>, Tint>()
-
     /** Areas being read; a few at a time ([READERS]), nearest first, so panning gets what is on screen soon. */
     private val reading = HashSet<Area>()
-
-    /** Pictures being made off the client thread. */
-    private val building = HashSet<Pair<Square, Context.UI>>()
-
-    private val builder by lazy {
-        Executors.newFixedThreadPool(BUILDERS, daemonThreads("SkysMapExposer JourneyMap biome pictures", Thread.NORM_PRIORITY - 1))
-    }
 
     /** Bumped on leaving, so a grid read for the last world is thrown away when it arrives. */
     private var generation = 0
@@ -269,34 +231,34 @@ internal object JourneyMapBiomes {
         tickFor(api, Context.UI.Minimap)
     }
 
-    private var wantedAt = 0L
-
     /**
-     * Every half second while the full-screen map is open on the surface, asks for the biomes of
-     * the regions on screen to be guessed ([OverlayBiomes]), nearest the middle first, but not of a
-     * region whose biomes are all known already: they fill in where JourneyMap knows none, for the
-     * tint and the line under the mouse.
+     * Every half second while the full-screen map is open on the surface, or the minimap shows
+     * JourneyMap's biome map, asks for the biomes of the regions on screen to be guessed
+     * ([OverlayBiomes]), nearest the middle first, but not of a region whose biomes are all known
+     * already: they fill in where JourneyMap knows none, for the tint, the line under the mouse and
+     * its biome map ([JourneyMapGuessMap]).
      */
     private fun wantGuesses(api: IClientAPI) {
-        val now = System.currentTimeMillis()
-        if (now - wantedAt < WANT_MS) return
-        wantedAt = now
-        val state = api.getUIState(Context.UI.Fullscreen) ?: return
-        if (!state.active || layerOf(state) != null) return
+        if (!OverlayBiomes.mayLook()) return
+        // One map's at a time, as each asking takes the last one's place: the full screen's while it is open.
+        val ui = if (api.getUIState(Context.UI.Fullscreen)?.active == true) Context.UI.Fullscreen else Context.UI.Minimap
+        val state = api.getUIState(ui) ?: return
+        val biomeMap = JourneyMapGuessMap.showing(state)
+        if (!state.active || layerOf(state) != null || ui == Context.UI.Minimap && !biomeMap) return
         val dimension = JourneyMapDimension.of(state) ?: return
         val session = Session.current ?: return
         val mapId = session.server.mapFor(dimension) ?: return
         if (!OverlayBiomes.guesses(dimension)) return
-        val bounds = JourneyMapMenus.areaOf(Context.UI.Fullscreen, state) ?: return
-        val onScreen = Squares(bounds, REGION)
-        // At any zoom: guesses made before are read from disk, so they show zoomed out too. Only
-        // regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
-        // or, not read (nothing picked to draw), with no file of JourneyMap's when last swept.
-        val regions = onScreen.nearestFirst(OverlayBiomes.MAX_ON_SCREEN).filter { (x, z) ->
+        val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
+        // Only regions JourneyMap has gaps in: read, with gaps in its own biomes and the guesses so far;
+        // or, not read (nothing picked to draw), with no file of JourneyMap's when last swept. On its
+        // biome map, also those whose gaps the guesses made before fill, for them to be read; and
+        // zoomed far out, the rest of the screen's, only read.
+        val squares = Squares(bounds, REGION)
+        OverlayBiomes.wantOnScreen(session, dimension, mapId, squares, far = { if (biomeMap) JourneyMapGuessMap.gapsAmong(dimension, squares) else emptyList() }) { x, z ->
             val grid = grids[Area(dimension, x, z, null)]
-            if (grid != null) !grid.complete else OverlayBiomes.mapHasNoFile(session, mapId, x, z)
+            if (grid != null) !grid.complete || biomeMap && grid.guessedAt != 0L && JourneyMapGuessMap.hasGaps(dimension, x, z) else OverlayBiomes.mapHasNoFile(session, mapId, x, z)
         }
-        OverlayBiomes.want(session, dimension, mapId, regions)
     }
 
     /** Where the overlay's guesses for [dimension] are kept, if biomes are guessed there; null otherwise. Client thread. */
@@ -317,11 +279,12 @@ internal object JourneyMapBiomes {
         if (!wantedHere || state == null || !state.active) {
             if (fullscreen) note = if (BiomePicks.any) Ui.text("skysmapexposer.jm.full_screen_map_closed") else ""
             // Kept while the map is closed for a moment; let go once it has stayed closed, or nothing is wanted.
-            if (shown.keys.any { it.second == ui } && (!wantedHere || now - (lastActive[ui] ?: 0L) > KEEP_CLOSED_MS)) clear(ui)
+            if (pictures.anyOn(ui) && (!wantedHere || now - (lastActive[ui] ?: 0L) > KEEP_CLOSED_MS)) clear(ui)
             // With nothing picked, the open full-screen map's regions are still read, not drawn: for
             // the biomes in them the game does not know, which the map bar offers ([BiomePicks.noticed]),
-            // as Xaero's map finds them whatever is picked.
-            if (!fullscreen || state == null || !state.active) return
+            // as Xaero's map finds them whatever is picked; and either map's where its biome map shows
+            // guesses, for the regions with gaps to fill ([wantGuesses]).
+            if (!fullscreen && !JourneyMapGuessMap.showing(state) || state == null || !state.active) return
         }
         lastActive[ui] = now
         val registries = Minecraft.getInstance().level?.registryAccess() ?: return
@@ -331,29 +294,16 @@ internal object JourneyMapBiomes {
             return
         }
         val layer = layerOf(state)
-        val bounds = JourneyMapMenus.areaOf(ui, state) ?: return
+        val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
         val onScreen = Squares(bounds, REGION)
         val look = looks[ui]?.takeIf { it.dimension == dimension && it.layer == layer && it.bounds.contentEquals(bounds) }
             ?: lookAt(ui, onScreen, bounds, dimension, layer)
         val regions = look.regions
         if (fullscreen) note = if (onScreen.count > MAX_GRIDS + MAX_COARSE) Ui.text("skysmapexposer.jm.zoomed_too_far_out") else ""
-        // Pictures: a region each close up, more regions each the further out, so there are never more than MAX_SHOWN.
-        var group = 1
-        fun count(group: Int) = Squares(bounds, REGION * group).count
-        while (group < MAX_GROUP && count(group) > MAX_SHOWN) group *= 2
-        // A pixel per block close up, where blocks show; half that once more than a few pictures are up.
-        val side = if (group == 1 && count(1) <= FINE_SHOWN) REGION else REGION / 2
-        val wanted = Squares(bounds, REGION * group).nearestFirst().map { (x, z) -> Square(dimension, x, z, layer, group, side) }
-        val wantedSet = wanted.toHashSet()
-        // Another zoom's pictures stay until this zoom's over them are up, so zooming never blanks the tint.
-        // Up or never to be: a square none of whose regions is read, being too far out, is never made,
-        // and waiting for it left the last zoom's pictures up for good, their tint over this one's.
+        val wanted = pictures.squares(dimension, layer, bounds)
         val screen = this.onScreen[ui].orEmpty()
         val farScreen = farOnScreen[ui].orEmpty()
-        val allUp by lazy(LazyThreadSafetyMode.NONE) { wanted.all { shown[it to ui] != null || neverRead(it, screen, farScreen) } }
-        shown.keys.filter { (square, onUi) ->
-            onUi == ui && square !in wantedSet && (square.group == group || square.dimension != dimension || allUp)
-        }.forEach(::remove)
+        pictures.retire(ui, wanted) { neverRead(it, screen, farScreen) }
 
         // The guesses of the regions on screen, at once when new ones have arrived (in memory), and
         // JourneyMap's and shared map files' dates, a few regions a tick, all of them every RECHECK_MS.
@@ -379,14 +329,15 @@ internal object JourneyMapBiomes {
         if (!wantedHere) return
         // Squares whose regions were read again are made again, each at most every REBUILD_MS while they come in.
         val changed = changedFor.getOrPut(ui) { HashSet() }
+        val (_, _, _, _, group, side) = wanted.firstOrNull() ?: return
         for (area in changed) staleSquares.add(Square(area.dimension, Math.floorDiv(area.x, group), Math.floorDiv(area.z, group), area.layer, group, side) to ui)
         changed.clear()
         var built = 0
         for (square in wanted) {
             if (built >= PER_TICK) break
             val key = square to ui
-            if (key in building) continue
-            val old = shown[key]
+            if (pictures.isBuilding(square, ui)) continue
+            val old = pictures[square, ui]
             val picksSame = old != null && old.version == BiomePicks.version
             if (picksSame && key !in staleSquares) continue
             if (picksSame && old.picture != null && now - old.madeAt < REBUILD_MS) continue
@@ -397,7 +348,7 @@ internal object JourneyMapBiomes {
             build(square, ui, stamp)
             built++
         }
-        if (staleSquares.size > MAX_STALE) staleSquares.retainAll { it.first in wantedSet }
+        if (staleSquares.size > MAX_STALE) wanted.toHashSet().let { onScreenNow -> staleSquares.retainAll { it.first in onScreenNow } }
     }
 
     /** Works out the regions [ui] shows in [bounds], nearest first: the nearest read fine, the rest coarse, however far out. */
@@ -412,8 +363,8 @@ internal object JourneyMapBiomes {
 
     /** Whether none of [square]'s regions is among those read ([screen]): zoomed out too far for them. */
     private fun neverRead(square: Square, screen: Set<Area>, far: Set<Area>): Boolean {
-        for (z in 0 until square.group) for (x in 0 until square.group) {
-            val area = Area(square.dimension, square.x * square.group + x, square.z * square.group + z, square.layer)
+        square.forEachRegion { x, z ->
+            val area = Area(square.dimension, x, z, square.layer)
             if (area in screen || area in far) return false
         }
         return true
@@ -439,8 +390,8 @@ internal object JourneyMapBiomes {
     private fun gridsStamp(square: Square): Long {
         var stamp = 0L
         var any = false
-        for (z in 0 until square.group) for (x in 0 until square.group) {
-            val grid = gridAt(Area(square.dimension, square.x * square.group + x, square.z * square.group + z, square.layer))
+        square.forEachRegion { x, z ->
+            val grid = gridAt(Area(square.dimension, x, z, square.layer))
             stamp = stamp * 1_000_003L + (if (grid == null) 7 else System.identityHashCode(grid).toLong().also { any = true })
         }
         return if (any) stamp or 1L else 0L
@@ -492,8 +443,8 @@ internal object JourneyMapBiomes {
             fun gridOfCell(cellX: Int, cellZ: Int): Grid? = grids[Area(dimension, Math.floorDiv(cellX, CELLS), Math.floorDiv(cellZ, CELLS), layer)]
             // By the game's rule, as the tint is drawn, where the cell it picks has been read; else the block's own cell.
             val picked = pickedCell(BiomeZoom.seed(), x, z, sliceY(layer), ::gridOfCell)
-            var cellX = (picked shr 32).toInt()
-            var cellZ = picked.toInt()
+            var cellX = xOf(picked)
+            var cellZ = zOf(picked)
             var biome = gridOfCell(cellX, cellZ)?.biomes?.at(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS))
             if (biome == null) {
                 cellX = x shr 2
@@ -556,14 +507,6 @@ internal object JourneyMapBiomes {
         val guessed = if (guessFolder != null) OverlayBiomes.fileTime(guessFolder, area.x, area.z) else 0L
         return (fileTime(cacheFolder, area) * 31 + imported) * 31 + guessed
     }
-
-    private fun cacheFile(folder: Path, area: Area): Path = JourneyMapChunkCache.file(folder, area.x, area.z)
-
-    /** The height a cave slice is read at: its middle. */
-    private fun sliceY(layer: Int?): Int? = layer?.let { it * 16 + 8 }
-
-    /** When JourneyMap last wrote [area]'s cache file, or 0 if it has none. */
-    private fun fileTime(folder: Path, area: Area): Long = BiomeGrids.fileTime(cacheFile(folder, area))
 
     /**
      * The cell (world cells, packed) whose biome block ([x], [z]) shows: by the game's jitter
@@ -642,66 +585,11 @@ internal object JourneyMapBiomes {
         }
     }
 
-    private fun gridOf(chunks: Array<JourneyMapChunkCache.Chunk?>, layer: Int?, fileTime: Long): Grid {
-        val heights = if (layer == null) ShortArray(CELLS * CELLS) { NO_HEIGHT } else null
-        val y = sliceY(layer)
-        // Each cell read at its middle block, and on the surface that column's height kept beside it.
-        val biomes = BiomeGrids.merged(null, overKept = false) { x, z ->
-            val chunk = chunks[(z shr 4) * CHUNKS + (x shr 4)] ?: return@merged null
-            chunk.biomeAt(x and 15, z and 15, y)?.also {
-                chunk.surface?.let { surface -> heights?.set(cellIndex(x shr 2, z shr 2), (surface[(x and 15) + (z and 15) * 16] - 1).toShort()) }
-            }
-        }
-        return Grid(biomes ?: BiomeGrids.blank(), heights, fileTime)
-    }
-
-    /** [grid] with a shared map file's (or the overlay's) biomes where JourneyMap knows none. */
-    private fun withImported(grid: Grid, imported: BiomeGrids.Grid): Grid =
-        if (imported.isEmpty) grid else BiomeGrids.merged(grid.biomes, overKept = false) { x, z -> imported.atBlock(x, z) }?.let { Grid(it, grid.heights, grid.fileTime) } ?: grid
-
-    /** Where [area]'s grid is kept between games, in this mod's folder for the server; null outside one. Client thread. */
-    private fun saved(area: Area): Path? = JourneyMapEdits.serverFolder()?.resolve("journeymap-biome-grids")?.resolve(SafeFiles.name(area.dimension))
-        ?.resolve(area.layer?.let { "cave$it" } ?: "surface")?.resolve("${area.x},${area.z}.grid")
-
-    /**
-     * The grid kept in [file], if it was read from JourneyMap's files as they are now ([fileTime]);
-     * else null. "SMEG", format 2, then deflated: the file time, the biomes as [BiomeGrids] keeps them
-     * ([BiomeGrids.writeBody]), and on the surface each cell's height. Format 1 files are read again
-     * from JourneyMap's.
-     */
-    private fun loadSaved(file: Path?, fileTime: Long): Grid? {
-        if (file == null) return null
-        return try {
-            BiomeGrids.readFramed(file, SAVED_MAGIC, SAVED_FORMAT) { input ->
-                if (input.readLong() != fileTime) return@readFramed null
-                val biomes = BiomeGrids.readBody(input) ?: return@readFramed null
-                val heights = if (input.readBoolean()) ShortArray(CELLS * CELLS) { input.readShort() } else null
-                Grid(biomes, heights, fileTime)
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun save(file: Path, grid: Grid) {
-        try {
-            BiomeGrids.writeFramed(file, SAVED_MAGIC, SAVED_FORMAT) { out ->
-                out.writeLong(grid.fileTime)
-                BiomeGrids.writeBody(out, grid.biomes)
-                out.writeBoolean(grid.heights != null)
-                grid.heights?.forEach { out.writeShort(it.toInt()) }
-            }
-        } catch (e: Exception) {
-            Log.warn("Could not keep the biomes of {}: {}", file.fileName, e.toString())
-        }
-    }
-
     /**
      * Client thread: [square]'s tint on [ui] made off the client thread ([picture]) from the grids
      * read just now ([stamp]), then put up in place of the old one.
      */
     private fun build(square: Square, ui: Context.UI, stamp: Long) {
-        val key = square to ui
         // Its regions' grids and the ring around them, which the game's jitter reaches into at the edges.
         val near = HashMap<Long, Grid>()
         for (z in -1..square.group) for (x in -1..square.group) {
@@ -712,35 +600,18 @@ internal object JourneyMapBiomes {
         val colours = HashMap(BiomePicks.all)
         val version = BiomePicks.version
         val seed = BiomeZoom.seed()
-        val generation = generation
-        building.add(key)
-        builder.execute {
-            val image = try {
-                picture(square, near, colours, seed)
-            } catch (e: Exception) {
-                Log.warn("Could not make the biome tint of {}: {}", square, e.toString())
-                null
-            }
-            // Put up within the shared per-tick budget, as the terrain pictures are.
-            PictureUploads.add {
-                building.remove(key)
-                // Picks changed or a world left meanwhile: made again from the new ones next tick.
-                if (generation != this.generation || version != BiomePicks.version) {
-                    image?.close()
-                    return@add
-                }
-                remove(key)
-                shown[key] = Tint(stamp, version, image?.let { RegionPicture.show("biomes", square.x * square.span, square.z * square.span, square.span / square.side, it, ui) })
-            }
-        }
+        pictures.build(square, ui, stamp, version, { version == BiomePicks.version }) { picture(square, near, colours, seed) }
     }
 
     /**
      * Off the client thread: [square]'s tint, [Square.side] pixels across, each the biome its middle
      * block shows by the game's rule ([BiomeZoom], with the world's [seed]; without one, the cell it
-     * is in), coloured by [colours]; null where nothing picked is.
+     * is in), coloured by [colours], where [shows] says that block shows; null where nothing is coloured.
+     * Also the guesses' on JourneyMap's biome map ([JourneyMapGuessMap]).
      */
-    private fun picture(square: Square, near: Map<Long, Grid>, colours: Map<ResourceKey<Biome>, Int>, seed: Long?): NativeImage? {
+    fun picture(
+        square: Square, near: Map<Long, Grid>, colours: Map<ResourceKey<Biome>, Int>, seed: Long?, shows: (x: Int, z: Int) -> Boolean = { _, _ -> true },
+    ): NativeImage? {
         val side = square.side
         val perPixel = square.span / side
         val sliceY = sliceY(square.layer)
@@ -761,9 +632,10 @@ internal object JourneyMapBiomes {
         for (pz in 0 until side) for (px in 0 until side) {
             val blockX = square.x * square.span + px * perPixel + perPixel / 2
             val blockZ = square.z * square.span + pz * perPixel + perPixel / 2
+            if (!shows(blockX, blockZ)) continue
             val picked = pickedCell(seed, blockX, blockZ, sliceY, ::gridOfCell)
-            val cellX = (picked shr 32).toInt()
-            val cellZ = picked.toInt()
+            val cellX = xOf(picked)
+            val cellZ = zOf(picked)
             val grid = gridOfCell(cellX, cellZ)
             // 0 for none, else 1 + the biome's place in the grid's list: a colour list with none first.
             val cell = grid?.biomes?.index(Math.floorMod(cellX, CELLS), Math.floorMod(cellZ, CELLS)) ?: 0
@@ -781,13 +653,8 @@ internal object JourneyMapBiomes {
         return image
     }
 
-    private fun remove(key: Pair<Square, Context.UI>) {
-        val gone = shown.remove(key)?.picture ?: return
-        gone.remove()
-    }
-
     private fun clear(ui: Context.UI) {
-        shown.keys.filter { it.second == ui }.forEach(::remove)
+        pictures.clear(ui)
         onScreen.remove(ui)
         farOnScreen.remove(ui)
         looks.remove(ui)
@@ -796,15 +663,13 @@ internal object JourneyMapBiomes {
         fileCursor.remove(ui)
     }
 
-    /** [ui]'s tint of [dimension], for [JourneyMapMinimap] to draw. */
-    fun pictures(ui: Context.UI, dimension: String): List<RegionPicture> =
-        shown.mapNotNull { (key, tint) -> tint.picture.takeIf { key.second == ui && key.first.dimension == dimension } }
+    /** [ui]'s tint of [dimension], for [JourneyMapPictures] to draw. */
+    fun pictures(ui: Context.UI, dimension: String): List<JourneyMapRegionPicture> = pictures.on(ui, dimension)
 
     /** Leaving a world: JourneyMap drops our overlays ([JourneyMapAdapter.leave]); this frees the pictures and grids. */
     fun forget() {
         generation++
-        shown.values.forEach { it.picture?.release() }
-        shown.clear()
+        pictures.forget()
         grids.clear()
         coarseGrids.clear()
         published = emptyMap()
@@ -820,26 +685,19 @@ internal object JourneyMapBiomes {
         changedFor.clear()
         fileCursor.clear()
         reading.clear()
-        building.clear()
     }
 
     /** "tinting 2 biomes in 5 regions" for `/mapexposer`, or nothing while none is picked. */
     fun summary(): String? {
         if (!BiomePicks.any) return null
-        fun regionsOn(ui: Context.UI) = shown.entries.filter { it.key.second == ui && it.value.picture != null }.sumOf { it.key.first.group * it.key.first.group }
-        val regions = regionsOn(Context.UI.Fullscreen)
+        val regions = pictures.regionsOn(Context.UI.Fullscreen)
         val biomes = BiomePicks.all.size
         return Ui.plural("skysmapexposer.jm.tinting_biomes", biomes, Ui.plural("skysmapexposer.download.regions", regions)) +
-            (if (note.isEmpty()) "" else " ($note)") + Ui.text("skysmapexposer.jm.on_the_minimap", regionsOn(Context.UI.Minimap))
+            (if (note.isEmpty()) "" else " ($note)") + Ui.text("skysmapexposer.jm.on_the_minimap", pictures.regionsOn(Context.UI.Minimap))
     }
-
-    private fun cellIndex(x: Int, z: Int) = z * CELLS + x
 
     /** Every region with nothing to read (no cache file, shared biomes or guesses): one grid for all, no biome and no height. */
     private val NOTHING_HERE by lazy { Grid(BiomeGrids.blank(), null, 0L) }
-
-    private const val CHUNKS = REGION / 16
-    private const val CELLS = REGION / 4
 
     /**
      * As many regions on screen as the overlay's guesses are kept fine for. 32 KB each for the
@@ -848,12 +706,6 @@ internal object JourneyMapBiomes {
     private const val MAX_GRIDS = OverlayBiomes.MAX_ON_SCREEN
     /** Regions kept coarse beyond the nearest [MAX_GRIDS] ([coarseGrids]), as many as the overlay's far guesses: 4 KB each. */
     private const val MAX_COARSE = OverlayBiomes.MAX_FAR
-    /** A coarse grid's cell is this many fine ones across, as a shift: 16 blocks. */
-    private const val COARSE = BiomeGrids.COARSE
-    private const val MAX_SHOWN = 64
-    /** At most this many regions on screen get a pixel per block. */
-    private const val FINE_SHOWN = 16
-    private const val MAX_GROUP = 32
     private val READERS = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(3, 6)
     private const val BUILDERS = 2
     private const val PER_TICK = 8
@@ -862,16 +714,10 @@ internal object JourneyMapBiomes {
     /** A square whose regions keep being read again is made again at most this often. */
     private const val REBUILD_MS = 1_500L
     private const val MAX_STALE = 4096
-    private const val NO_HEIGHT: Short = Short.MIN_VALUE
-    /** The height a block of unknown height is taken at, for the game's jitter. */
-    private const val SEA_LEVEL = 63
-    private const val SAVED_MAGIC = 0x534D4547
-    private const val SAVED_FORMAT = 2
     /** How often, in ticks, [biomeAt]'s folders are worked out again: a setting or the world may have changed. */
     private const val FOLDERS_TICKS = 20
 
     /** How often the cache files of the regions on screen are looked at for changes. */
     private const val RECHECK_MS = 5_000L
-    private const val WANT_MS = 500L
     private const val KEEP_CLOSED_MS = 30_000L
 }

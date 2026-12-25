@@ -45,6 +45,7 @@ class ConfigFileTest {
           "matchWaypointsToDimension": false,
           "guessBiomes": false,
           "downloadQuality": "DETAILED",
+          "detailedLook": "ORIGINAL",
           "otherDimensionCoords": false,
           "otherDimensionArrow": false,
           "barOpen": false,
@@ -61,11 +62,24 @@ class ConfigFileTest {
           "pingVolume": 40,
           "trusted": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
           "pingTo": { "mc.example.com": ["00000000-0000-0000-0000-000000000001"] },
-          "fillOff": ["Bobby", "Voxy"],
+          "farTerrain": ["Bobby", "Voxy"],
+          "serverData": false,
+          "serverDataDistance": 128,
+          "serverMapsOff": ["play.example.com"],
           "setupDeclined": ["play.example.com"],
           "barScale": 1.5,
           "barExtra": 40,
           "barUnder": "skysstructuremap",
+          "filterMinimap": false,
+          "findOpen": true,
+          "findLeft": 9,
+          "findTop": 90,
+          "findLeftShare": 0.25,
+          "findTopShare": 0.5,
+          "findRows": 9,
+          "findScale": 1.5,
+          "findExtra": 12,
+          "findUnder": "skysmapexposer:bar",
           "panelMaxScale": 3.0,
           "staleDays": 2.5,
           "worldMapMarkerScale": 1.25,
@@ -78,6 +92,8 @@ class ConfigFileTest {
           "markerRefreshSeconds": 60,
           "textureBudgetMb": 512,
           "tileCacheMb": 4096,
+          "backupLimitMb": 5120,
+          "backUpBefore": "ALL",
           "prepareMap": false,
           "caveNotice": false,
           "chatPositions": false,
@@ -86,9 +102,10 @@ class ConfigFileTest {
           "progressBossBar": false,
           "updateCheck": false,
           "seaFloorHires": true,
-          "headsAhead": true,
+          "headMotion": "AHEAD",
+          "shareMyPosition": false,
           "terrainFillSource": "SURFACE",
-          "voxyLiveSync": true,
+          "farLiveSync": true,
           "worldMapLiveSync": true,
           "liveSyncPreferBlueMap": true,
           "voxySyncRadius": 2000,
@@ -126,6 +143,53 @@ class ConfigFileTest {
         assertEquals(Config.MinimapPlayers.OFF, Config.minimapPlayers)
     }
 
+    private fun carriedOver(file: Path, json: String): Pair<Set<String>, Boolean> {
+        Config.farTerrain.clear()
+        Config.farLiveSync = false
+        Files.writeString(file, json)
+        Config.load(file)
+        return Config.farTerrain.toSet() to Config.farLiveSync
+    }
+
+    @Test
+    fun `the old switches of the fill and live sync become one list of mods`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        val all = Config.FAR_MODS.toSet()
+        assertEquals(all to false, carriedOver(file, """{"fillOff":[],"voxyLiveSync":false}"""))
+        assertEquals(setOf("Distant Horizons") to false, carriedOver(file, """{"fillOff":["Bobby","Voxy"],"worldMapLiveSync":true}"""), "the map has its own switch")
+        assertEquals(setOf("Voxy", "Distant Horizons") to true, carriedOver(file, """{"fillOff":["Bobby","Voxy"],"voxyLiveSync":true,"bobbyLiveSync":false}"""))
+        assertEquals(emptySet<String>() to false, carriedOver(file, """{"fillOff":["Bobby","Voxy","Distant Horizons"]}"""))
+        assertEquals(setOf("Bobby") to false, carriedOver(file, """{"farTerrain":["Bobby"],"fillOff":["Bobby"],"farLiveSync":false,"dhLiveSync":true}"""), "the new one counts")
+        assertEquals(null, Config.takeLoadProblem())
+        carriedOver(file, """{"fillOff":"nonsense"}""")
+        assertEquals(all, Config.farTerrain.toSet())
+        assertEquals(true, Config.takeLoadProblem() != null)
+    }
+
+    @Test
+    fun `the old switch for far heads becomes one of three ways`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        fun motion(json: String): Config.HeadMotion {
+            Config.headMotion = Config.HeadMotion.EXACT
+            carriedOver(file, json)
+            return Config.headMotion
+        }
+        assertEquals(Config.HeadMotion.AHEAD, motion("{\"headsAhead\":true}"))
+        assertEquals(Config.HeadMotion.EXACT, motion("{\"headsAhead\":false}"))
+        assertEquals(Config.HeadMotion.NONE, motion("{\"headsAhead\":true,\"headMotion\":\"NONE\"}"))
+        assertEquals(Config.HeadMotion.EXACT, motion("{}"))
+    }
+
+    @Test
+    fun `your maps can be kept free of the land of one server, by any way to write its address`() {
+        Config.setServerDataOnMaps("Play.Example.com:25565", false)
+        assertEquals(false, Config.serverDataOnMaps("play.example.com"))
+        assertEquals(true, Config.serverDataOnMaps("other.example.com"))
+        assertEquals(true, Config.serverDataOnMaps(null))
+        Config.setServerDataOnMaps("play.example.com.", true)
+        assertEquals(true, Config.serverDataOnMaps("Play.Example.com:25565"))
+    }
+
     @Test
     fun `edits change nothing until applied, then only what they changed`() {
         Config.pings = true
@@ -159,5 +223,23 @@ class ConfigFileTest {
         assertEquals(5, Config.markerRefreshSeconds)
         assertEquals(20, Config.pingFlashes)
         assertEquals(100, Config.pingVolume)
+    }
+
+    @Test
+    fun `zero or less is off, and a choice nobody knows leaves the setting as it was`(@TempDir folder: Path) {
+        val file = folder.resolve("skysmapexposer.json")
+        Files.writeString(file, """{ "voxySyncRadius": -5, "fullDownloadHours": 0, "servers": [] }""")
+        Config.load(file)
+        assertEquals(0, Config.voxySyncRadius)
+        assertEquals(0, Config.fullDownloadHours)
+        Files.writeString(file, """{ "voxySyncRadius": 1, "servers": [] }""")
+        Config.load(file)
+        assertEquals(Config.MIN_VOXY_SYNC_RADIUS, Config.voxySyncRadius)
+        assertEquals(null, Config.takeLoadProblem())
+        Config.backUpBefore = Config.BackUp.ALL
+        Files.writeString(file, """{ "backUpBefore": "SOME", "servers": [] }""")
+        Config.load(file)
+        assertEquals(Config.BackUp.ALL, Config.backUpBefore)
+        assertEquals(true, Config.takeLoadProblem() != null)
     }
 }

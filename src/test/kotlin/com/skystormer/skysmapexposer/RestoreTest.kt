@@ -1,17 +1,13 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.MapHome
-import com.skystormer.skysmapexposer.backups.UndoHistory
-import com.skystormer.skysmapexposer.backups.UnfinishedUndo
 import com.skystormer.skysmapexposer.download.SkippedRegions
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -205,6 +201,17 @@ class RestoreTest {
     }
 
     @Test
+    fun `a clear previewed on another world's map of the same dimension is refused`() {
+        fun target(folder: Path) = ClearRules.Target(overworld, XaeroWriter.SURFACE, { emptyList() }, folder) { null }
+        val (first, second) = Path.of("maps", "mw\$first") to Path.of("maps", "mw\$second")
+        val previewed = ClearRules.Previewed(overworld, XaeroWriter.SURFACE, ClearRules.folderKey(first))
+        assertNull(ClearRules.mismatch(previewed, target(first)) { it })
+        assertEquals("This clear is for the map of another world of this server; go back there and click again.", ClearRules.mismatch(previewed, target(second)) { it })
+        assertNull(ClearRules.mismatch(ClearRules.Previewed(overworld, XaeroWriter.SURFACE), target(second)) { it }, "typed by hand")
+        assertTrue("Nether" in ClearRules.mismatch(ClearRules.Previewed("Nether", XaeroWriter.SURFACE), target(first)) { it }!!)
+    }
+
+    @Test
     fun `an error inside a write tick stops the job instead of escaping`() {
         val said = ArrayList<String>()
         TickGuard.run("Download from BlueMap", { said.add(it) }) { error("Xaero changed") }
@@ -297,40 +304,6 @@ class RestoreTest {
         noted.clear()
         assertThrows(java.io.IOException::class.java) { Backups.putBack(world.backups, preview, server) { _, _, _ -> throw java.io.IOException("in use") } }
         assertTrue(noted.isEmpty())
-    }
-
-    @Test
-    fun `an undo you left before it was done is known the next time, once`(@TempDir root: Path) {
-        assertNull(UnfinishedUndo.read(root))
-        UnfinishedUndo(".zip", "download from BlueMap at 10:00", redo = false).write(root)
-        val left = UnfinishedUndo.read(root)!!
-        assertEquals(listOf(".zip", "download from BlueMap at 10:00", false, false), listOf(left.map, left.what, left.redo, left.restore))
-        UnfinishedUndo.forget(root)
-        assertNull(UnfinishedUndo.read(root))
-        UnfinishedUndo(".png", "a copy", redo = false, restore = true).write(root)
-        assertTrue(UnfinishedUndo.read(root)!!.restore)
-        Files.writeString(root.resolve("undo-begun.json"), "??")
-        assertNull(UnfinishedUndo.read(root))
-    }
-
-    @Test
-    fun `an undo the game closes on can be undone itself`(@TempDir root: Path) {
-        val world = World(root)
-        val name = "2026-12-18_10-00-00-Overworld"
-        batch(world, name, Backups.Origin(overworld, Int.MAX_VALUE, world.overworld, server), "0_0.zip" to "before", "1_0.zip" to "before")
-        for (region in listOf("0_0.zip", "1_0.zip")) file(world.overworld, region, "after")
-        BackupCommands.changed(".zip", "a download", name, root = world.backups)
-        val undoing = Backups.preview(world.backups, name, false, server, null, world.home).first!!
-        undoing.started = BackupCommands.beginning(world.backups, ".zip", "a download", redo = false)
-        assertThrows(Error::class.java) {
-            Backups.putBack(world.backups, undoing, server) { from, into, entry ->
-                if (entry.startsWith("1")) throw Error("the game closes")
-                Backups.putBackFile(from, into, entry)
-            }
-        }
-        val newest = UndoHistory.fromJson(Files.readString(world.backups.resolve("history.json"))).toUndo(".zip")!!.batch
-        assertNotEquals(name, newest)
-        assertEquals("after", Files.readString(world.backups.resolve(newest).resolve("0_0.zip")))
     }
 
     @Test

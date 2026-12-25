@@ -1,21 +1,26 @@
 package com.skystormer.skysmapexposer.sharing
 
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.ChatButton
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
+import com.skystormer.skysmapexposer.Offers
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.areaArguments
 import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.download.UnreadableRegion
+import com.skystormer.skysmapexposer.int
+import com.skystormer.skysmapexposer.orConfirmed
 import com.skystormer.skysmapexposer.packXZ
-import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.sharing.ShareFormat.unzigzag
 import com.skystormer.skysmapexposer.sharing.ShareFormat.varint
-import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
@@ -33,6 +38,7 @@ import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
+import net.minecraft.network.chat.MutableComponent
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.biome.Biome
@@ -49,7 +55,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.ThreadLocalRandom
+import java.util.BitSet
 
 /**
  * Terrain shared by file (`.smemap`, in the game folder's `shared maps` folder), for either map:
@@ -60,6 +66,10 @@ import java.util.concurrent.ThreadLocalRandom
  * The file: [MAGIC], [VERSION], who saved it, the dimension, Xaero's cave layer it was read from
  * (version 2 on; version 1 files are the surface), the area and when; then one entry per region —
  * its position, chunk count and byte length, then the batch itself ([ShareFormat], checksummed).
+ * A batch ends with a mark for each chunk, whether whoever saved it was there or had it from BlueMap, the server or another
+ * friend ([MARKS]). It says nothing about when. Versions from before the marks stop reading at the last chunk and never
+ * see them, so [VERSION] is still the same.
+ *
  * Someone else's file is checked before anything of it is offered ([read]).
  */
 object SharedTerrain {
@@ -104,6 +114,9 @@ object SharedTerrain {
         val cutShort: Boolean = false,
     ) {
         val chunks get() = entries.sumOf { it.chunks }
+
+        /** What is backed up before it is added, by the buttons under it; null for what the settings say. Client thread. */
+        var backUp: Config.BackUp? = null
     }
 
     class SharedOverlay(val state: BlockState, val light: Byte, val glowing: Boolean, val opacity: Int)
@@ -117,11 +130,18 @@ object SharedTerrain {
         val light = ByteArray(256)
         val glowing = BooleanArray(256)
         val overlays = arrayOfNulls<List<SharedOverlay>>(256)
+        /** What [state] stands on where it can be seen through (a sea plant, a carpet, glass), for a download into JourneyMap; not kept in files. */
+        val bed = arrayOfNulls<BlockState>(256)
+        /** How many blocks under [height] the [bed] is; read only where there is one. */
+        val bedBelow = ShortArray(256) { 1 }
     }
 
     /** A region of shared terrain: its chunks, index `z * 32 + x` within it, null where the file has none. */
     class Region(val regionX: Int, val regionZ: Int) {
         val chunks = arrayOfNulls<SharedChunk>(32 * 32)
+
+        /** The chunks the sender said they were in themselves. None in a file from an older version, which does not say. */
+        val explored = BitSet(32 * 32)
     }
 
     // ---- writing ----
@@ -200,21 +220,14 @@ object SharedTerrain {
             reply(context, save(if (whole) null else areaOf(context), confirmed))
         return ClientCommands.literal("terrain")
             .then(ClientCommands.literal("save")
-                .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                    .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                        .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                            .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                                .executes { run(it, whole = false, confirmed = false) }
-                                .then(ClientCommands.literal("confirm").executes { run(it, whole = false, confirmed = true) })))))
-                .then(ClientCommands.literal("all")
-                    .executes { run(it, whole = true, confirmed = false) }
-                    .then(ClientCommands.literal("confirm").executes { run(it, whole = true, confirmed = true) })))
+                .then(areaArguments { orConfirmed { it, confirmed -> run(it, whole = false, confirmed) } })
+                .then(ClientCommands.literal("all").orConfirmed { it, confirmed -> run(it, whole = true, confirmed) }))
             .then(ClientCommands.literal("cancel").executes { Ui.reply(it, TerrainSave.cancel()) })
     }
 
     /** The chunks between block positions x1, z1 and x2, z2 of a command, inclusive. */
     fun areaOf(context: CommandContext<FabricClientCommandSource>): ShareFormat.Area {
-        fun chunk(name: String) = Math.floorDiv(IntegerArgumentType.getInteger(context, name), 16)
+        fun chunk(name: String) = Math.floorDiv(context.int(name), 16)
         return ShareFormat.Area(minOf(chunk("x1"), chunk("x2")), minOf(chunk("z1"), chunk("z2")), maxOf(chunk("x1"), chunk("x2")), maxOf(chunk("z1"), chunk("z2")))
     }
 
@@ -294,8 +307,8 @@ object SharedTerrain {
     /** [bytes] as KB, MB or GB. */
     fun size(bytes: Long): String = when {
         bytes < 1 shl 20 -> "${(bytes + 1023) / 1024} KB"
-        bytes < 1L shl 30 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
-        else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+        bytes < 1L shl 30 -> "%.1f MB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0))
+        else -> "%.1f GB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0 * 1024.0))
     }
 
     /**
@@ -310,6 +323,9 @@ object SharedTerrain {
 
     /** The note on a save's line for [notLoaded] regions Xaero did not load, which were left out; none for none. */
     fun notLoadedNote(notLoaded: Int): String = if (notLoaded > 0) Ui.plural("skysmapexposer.edit.regions_xaero_did_not", notLoaded) else ""
+
+    /** The same for [unread] chunks of JourneyMap's cache that could not be read. */
+    fun unreadNote(unread: Int): String = if (unread > 0) Ui.plural("skysmapexposer.edit.chunks_not_read", unread) else ""
 
     /** Starts a terrain file: everything before the regions. */
     fun startFile(out: DataOutputStream, from: String, dimensionId: String, layer: Int, area: ShareFormat.Area) {
@@ -342,8 +358,11 @@ object SharedTerrain {
         private val biomes = LinkedHashMap<ResourceKey<Biome>, Int>()
         private val body = ByteArrayOutputStream()
         private val data = DataOutputStream(body)
+        private val explored = BitSet()
 
-        fun chunk(cx: Int, cz: Int, chunk: SharedChunk) {
+        /** Adds chunk ([cx], [cz]); [explored]: you were there yourself. */
+        fun chunk(cx: Int, cz: Int, chunk: SharedChunk, explored: Boolean) {
+            this.explored.set(chunks, explored)
             data.writeInt(cx)
             data.writeInt(cz)
             for (i in 0 until 256) {
@@ -370,6 +389,10 @@ object SharedTerrain {
             varint(out, biomes.size)
             for (biome in biomes.keys) out.writeUTF(biome.identifier().toString())
             body.writeTo(out)
+            out.writeByte(MARKS)
+            val marks = explored.toByteArray().copyOf(markBytes(chunks))
+            varint(out, marks.size)
+            out.write(marks)
         }
 
         private fun stateIndex(state: BlockState?): Int = states.getOrPut(state ?: Blocks.AIR.defaultBlockState()) { states.size }
@@ -380,19 +403,37 @@ object SharedTerrain {
 
     private const val GLOWING = 16
 
+    /** Before the marks at the end of a batch: their length, then a bit for each chunk in the order they are in the batch. */
+    private const val MARKS = 1
+
+    private fun markBytes(chunks: Int) = (chunks + 7) / 8
+
+    /**
+     * The marks after the last of [count] chunks. None if there are none, or they are not as long as they have to be: the
+     * land is still good, and then counts as not explored.
+     */
+    private fun readMarks(input: DataInputStream, count: Int): BitSet = try {
+        val length = markBytes(count)
+        if (input.read() != MARKS || varint(input) != length) BitSet()
+        else BitSet.valueOf(ByteArray(length).also(input::readFully))
+    } catch (e: Exception) {
+        Log.warn("Could not read which chunks of a map file were explored: {}", e.toString())
+        BitSet()
+    }
+
     private fun lightOf(bits: Int): Byte = (bits and 15).toByte()
 
     private fun glowingOf(bits: Int): Boolean = bits and GLOWING != 0
 
     // ---- opening ----
 
-    private val opened = LinkedHashMap<Int, Opened>()
+    private val opened = Offers<Opened>(KEEP_OPENED)
 
     /** File [id] opened lately, or null once it has been let go of. */
     fun opened(id: Int): Opened? = opened[id]
 
     /** The id of the map file opened last, if any is still open. */
-    fun lastOpened(): Int? = opened.keys.lastOrNull()
+    fun lastOpened(): Int? = opened.newest
 
     /**
      * Files dropped onto the game window: opens every `.smemap` one, and nothing else (a drive or
@@ -442,19 +483,33 @@ object SharedTerrain {
     /** Keeps opened [file] and offers to add it in chat. Client thread. */
     private fun offer(path: Path, file: Opened) {
         val player = Minecraft.getInstance().player ?: return
-        val id = ThreadLocalRandom.current().nextInt(1 shl 30)
-        opened[id] = file
-        opened.trimTo(KEEP_OPENED, emptyList())
-        val name = Ui.dimensionName(file.dimensionId) ?: file.dimensionId
+        val id = opened.add(file)
+        val name = Ui.nameOf(file.dimensionId)
         Log.info("Opened {} as {}: {} chunks of the {} (cave layer {}) from {}", path, id, file.chunks, file.dimensionId, file.layer, file.from)
         val layer = if (file.layer == MapLayers.SURFACE) "" else " (${layerName(file.layer)})"
         val line = Component.literal(Ui.plural("skysmapexposer.shared.someones_terrain", file.chunks, file.from, name, layer, file.area.x, file.area.z))
         if (file.cutShort) line.append(Component.literal(Ui.plural("skysmapexposer.shared.cut_short_kept", file.entries.size)))
+        ask(id, file, line)
+    }
+
+    /** The buttons under map file [id] were pressed for another backup, for this file only: asked again with that. Client thread. */
+    fun backUp(id: Int, what: Config.BackUp): Boolean {
+        val file = opened[id] ?: return false
+        file.backUp = what
+        val name = Ui.nameOf(file.dimensionId)
+        ask(id, file, Component.literal(Ui.text("skysmapexposer.backup.file_again", file.from, name)))
+        return true
+    }
+
+    /** Offers to add [file], with what is backed up first, after [line]. Client thread. */
+    private fun ask(id: Int, file: Opened, line: MutableComponent) = BackUpChoice.measure(file.dimensionId, file.layer, file.entries.map { it.regionX to it.regionZ }, null) { sizes ->
         Ui.tell(
             line
-                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")))
-                .append(Component.literal(" "))
-                .append(ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")))
+                .append("\n").append(BackUpChoice.line(file.backUp ?: Config.backUpBefore, sizes) { "/mapexposer shared $id with ${it.word}" }).append("\n")
+                .append(ChatButton.row(
+                    ChatButton.of(Ui.text("skysmapexposer.shared.add_unexplored_only"), "/mapexposer shared $id blank", Ui.text("skysmapexposer.shared.only_fills_chunks_you")),
+                    ChatButton.of(Ui.text("skysmapexposer.shared.add_all"), "/mapexposer shared $id all", Ui.text("skysmapexposer.shared.also_replaces_your_own")),
+                ))
         )
     }
 
@@ -574,6 +629,7 @@ object SharedTerrain {
         val biomeCount = varint(input)
         if (biomeCount > 65536) error("$biomeCount biomes")
         val biomes = List(biomeCount) { ResourceKey.create(Registries.BIOME, Identifier.parse(input.readUTF())) }
+        val read = ArrayList<Pair<Int, Int>>(count)
         repeat(count) {
             val cx = input.readInt()
             val cz = input.readInt()
@@ -598,8 +654,11 @@ object SharedTerrain {
                 }
             }
             val region = into.getOrPut((cx shr 5) to (cz shr 5)) { Region(cx shr 5, cz shr 5) }
-            region.chunks[(cz and 31) * 32 + (cx and 31)] = chunk
+            region.chunks[InRegion.index(cx, cz)] = chunk
+            read += cx to cz
         }
+        val marks = readMarks(input, count)
+        read.forEachIndexed { i, (cx, cz) -> into.getValue((cx shr 5) to (cz shr 5)).explored.set(InRegion.index(cx, cz), marks[i]) }
     }
 
     /** Entry [index] of a list read from the file, or "the file is damaged" if there is no such entry. */

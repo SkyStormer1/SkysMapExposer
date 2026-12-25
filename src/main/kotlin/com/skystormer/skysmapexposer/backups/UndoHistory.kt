@@ -52,10 +52,19 @@ class UndoHistory(private val steps: MutableList<Step> = ArrayList()) {
         step.batch = batch
     }
 
+    /** [step] of a history read before, in this one, if it is still what `undo`, or a [redo], comes to; else null. */
+    fun still(step: Step, redo: Boolean): Step? = (if (redo) toRedo(step.map) else toUndo(step.map))?.takeIf { it.batch == step.batch && it.redo == step.redo }
+
     /** Leaves [step] out, its copy being gone: undo and redo go on past it. */
     fun drop(step: Step) {
         steps.remove(step)
     }
+
+    /**
+     * Leaves out every step that can't be undone or redone any more, as the copy it needs next is not [there]. The steps
+     * before it stay. Whether any went.
+     */
+    fun dropGone(there: (String) -> Boolean): Boolean = steps.removeAll { !there((if (it.undone) it.redo else it.batch) ?: return@removeAll true) }
 
     fun toJson(): String {
         val array = JsonArray()

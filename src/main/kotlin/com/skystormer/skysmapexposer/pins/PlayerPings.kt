@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.OnlinePlayers
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -161,14 +162,12 @@ object PlayerPings {
      * only once the note is sent, so one still waiting when you leave is sent next time.
      */
     private fun tellTrust() {
-        val minecraft = Minecraft.getInstance()
-        val me = minecraft.player?.uuid ?: return
-        for (info in minecraft.connection?.onlinePlayers.orEmpty()) {
-            val uuid = info.profile.id()
-            if (uuid == me) continue
+        if (Minecraft.getInstance().player == null) return
+        for (player in OnlinePlayers.others()) {
+            val uuid = player.id()
             val trusted = isTrusted(uuid)
             if (trusted == isIn(Config.toldTrust, uuid)) continue
-            ChatShare.trustNote(info.profile.name(), trusted) { setIn(Config.toldTrust, uuid, trusted) }
+            ChatShare.trustNote(player.name(), trusted) { setIn(Config.toldTrust, uuid, trusted) }
         }
     }
 
@@ -177,29 +176,17 @@ object PlayerPings {
         if (!on || isTrusted(uuid)) setIn(Config.pingTo, uuid, on)
     }
 
-    /** The names of everyone online, but you, that [wanted] picks. */
-    private fun onlineWhere(wanted: (UUID) -> Boolean): List<String> {
-        val minecraft = Minecraft.getInstance()
-        val me = minecraft.player?.uuid
-        return minecraft.connection?.onlinePlayers.orEmpty()
-            .filter { it.profile.id() != me && wanted(it.profile.id()) }
-            .map { it.profile.name() }
-            .sortedBy { it.lowercase() }
-    }
-
     /** The names of everyone trusted who is on the server now. */
-    fun trustedOnline(): List<String> = onlineWhere(::isTrusted)
+    fun trustedOnline(): List<String> = OnlinePlayers.names(::isTrusted)
 
     /** The names of those online who get your pings: picked, and trusting you too. */
-    fun recipients(): List<String> = onlineWhere { isPingedTo(it) && trustsMe(it) }
+    fun recipients(): List<String> = OnlinePlayers.names { isPingedTo(it) && trustsMe(it) }
 
     /** Those online you picked to ping who have not told you they trust you, so get no pings. */
-    fun pickedNotTrustingMe(): List<String> = onlineWhere { isPingedTo(it) && !trustsMe(it) }
+    fun pickedNotTrustingMe(): List<String> = OnlinePlayers.names { isPingedTo(it) && !trustsMe(it) }
 
     /** The player of that name on the server, for the trust commands. */
-    fun online(name: String): Pair<UUID, String>? = Minecraft.getInstance().connection?.onlinePlayers.orEmpty()
-        .firstOrNull { it.profile.name().equals(name, ignoreCase = true) }
-        ?.let { it.profile.id() to it.profile.name() }
+    fun online(name: String): Pair<UUID, String>? = OnlinePlayers.find(name)?.let { it.id() to it.name() }
 
     // ---- sending ----
 
@@ -368,19 +355,19 @@ object PlayerPings {
             minecraft.soundManager.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.5f, Config.pingVolume / 100f))
             //?}
         }
-        val name = Ui.dimensionName(ping.dimensionId) ?: ping.dimensionId
+        val name = Ui.nameOf(ping.dimensionId)
         val unverified = if (ping.verified) "" else Ui.text("skysmapexposer.chat.unverified")
         val id = ChatShare.offerWaypoints(
             ping.from, ping.dimensionId,
             listOf(ShareFormat.SharedWaypoint(Ui.text("skysmapexposer.chat.ping", ping.from).take(SHARE_NAME_LIMIT), ping.from.take(1), ping.x, ping.y + 1, ping.z, true, 0)),
         )
         Ui.tell(
-            Component.translatable("skysmapexposer.chat.player_pinged", ping.from, unverified, ping.x, ping.y, ping.z, name)
-                .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoint"), "/mapexposer shared $id waypoints", Ui.text("skysmapexposer.chat.keeps_this_spot_as")))
-                .append(" ")
-                .append(ChatCoords.temporaryButton(Ui.text("skysmapexposer.chat.ping", ping.from), ping.x, ping.y, ping.z, ping.dimensionId))
-                .append(" ")
-                .append(ChatCoords.goToButton(Ui.text("skysmapexposer.chat.ping", ping.from), ping.x, ping.y, ping.z, ping.dimensionId))
+            Component.translatable("skysmapexposer.chat.player_pinged", ping.from, unverified, ping.x, ping.y, ping.z, name).append(
+                ChatCoords.placeButtons(
+                    ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoint"), "/mapexposer shared $id waypoints", Ui.text("skysmapexposer.chat.keeps_this_spot_as")),
+                    Ui.text("skysmapexposer.chat.ping", ping.from), ping.x, ping.y + 1, ping.z, ping.dimensionId,
+                ),
+            ),
         )
     }
 }

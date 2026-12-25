@@ -1,0 +1,497 @@
+package com.skystormer.skysmapexposer.download.xaero
+
+import com.skystormer.skysmapexposer.isSameFolder
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
+import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.background
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.biomes.BiomeGuide
+import com.skystormer.skysmapexposer.download.BlockArea
+import com.skystormer.skysmapexposer.download.ChunkCount
+import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
+import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainFormat
+import com.skystormer.skysmapexposer.overlay.MapAge
+import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.MapLayers
+import com.skystormer.skysmapexposer.download.RegionJob
+import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.download.SkippedRegions
+import com.skystormer.skysmapexposer.download.TickGuard
+import com.skystormer.skysmapexposer.download.UnreadableRegion
+import net.minecraft.client.Minecraft
+import xaero.map.MapProcessor
+import xaero.map.WorldMapSession
+import xaero.map.region.MapRegion
+import java.nio.file.Path
+import java.util.BitSet
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/**
+ * Downloading BlueMap into Xaero's own map: for a rectangle picked on the world map, or for
+ * everything BlueMap has in the dimension the map is showing.
+ *
+ * In order:
+ * 1. BlueMap is asked what it has: every finest tile under the rectangle, or, for everything, the
+ *    tiles its coarsest level shows anything in.
+ * 2. Region by region, nearest to you first: BlueMap's tiles are read into a picture of the region
+ *    off the client thread. On the client thread, that region's file is copied aside
+ *    ([XaeroBackups.keep]) — and if the copy fails, the region is not touched — then Xaero loads the
+ *    region, [XaeroWriter] writes the picture a few tile chunks per tick, and Xaero saves it before
+ *    the next is written over. Each region is backed up just before it is replaced, rather than
+ *    the whole map up front.
+ *
+ * It runs on its own connection to BlueMap and on client ticks, so it carries on while you play,
+ * walk about and open and close screens; only leaving the server stops it.
+ *
+ * The map screen and the settings show how far it has got ([RegionJob.status]); `/mapexposer
+ * download cancel` or the settings' button stops it after the region it is on.
+ *
+ * A terrain file someone sent you ([XaeroTerrainSave]) is written the same way, region by region with
+ * a backup of each first ([startShared]); only where the pixels come from differs.
+ *
+ * Filling only unexplored chunks, each region is looked at on the client thread before BlueMap's
+ * tiles for it are fetched ([Probe]): one your map already has everywhere is skipped, and only the
+ * tiles over its gaps are fetched for the rest, so starting a cancelled download again does not
+ * fetch what it already wrote.
+ *
+ * What it shares with JourneyMap's edits (finding, ordering, handing over, skipped regions, how
+ * it ends and what it says) is [RegionJob]'s; what is here is how Xaero's regions are backed up,
+ * loaded, written and saved.
+ */
+object XaeroRegionJob {
+
+    /**
+     * One region to write, and how to make its pixels, from the job's palette when it has one
+     * ([Job.coloured]); null while they are still being made elsewhere (a shared map's, read off the
+     * client thread).
+     */
+    internal class Pending(val regionX: Int, val regionZ: Int, val pixels: (XaeroPalette?) -> XaeroWriter.Pixels?)
+
+    /**
+     * A region about to have BlueMap's tiles fetched for it, which the client thread looks at first:
+     * [answer] is its gaps ([XaeroWriter.gaps]), empty when your map has it all, or null when it
+     * could not be looked at, and everything is fetched.
+     */
+    internal class Probe(val regionX: Int, val regionZ: Int) {
+        val answer = CompletableFuture<BitSet?>()
+
+        /** Its region asked of Xaero, once it is looked at. */
+        lateinit var opening: XaeroOpening
+    }
+
+    internal class Active(job: Job, val pending: Pending) {
+        val opening = XaeroOpening(job.folder, job.layer, pending.regionX, pending.regionZ, LOAD_WAIT)
+        var pixels: XaeroWriter.Pixels? = null
+        var region: MapRegion? = null
+        var next = 0
+        /** How far it got, also if Xaero let go of the region since and it began again. */
+        var most = 0
+        var retried = false
+        /** Whether its file has been copied aside, which comes before anything is written to it. */
+        var backedUp = false
+        /** Not copied, as it had no land you were in. */
+        var noted = false
+        /** What has been written into it so far. */
+        var changed = ChunkCount()
+        /** When the last tile chunk was written for an incremental save waiting on cache preparation. */
+        var writtenAt = 0L
+    }
+
+    internal class Job(
+        /** Null for a shared map or a clear, which need no BlueMap. */
+        session: Session?,
+        dimensionId: String,
+        val mapId: String?,
+        /** The region folder of [layer]. */
+        val folder: Path,
+        val area: BlockArea?,
+        /** Only chunks you have never mapped are written; the rest of your map is left as it is. */
+        val unexploredOnly: Boolean,
+        kind: RegionJob.Kind = RegionJob.Kind.download(),
+        capacity: Int = 2,
+        /** Xaero's cave layer written into: the surface, except for a shared map read from a cave layer. */
+        layer: Int = MapLayers.SURFACE,
+        val quality: Config.DownloadQuality = Config.DownloadQuality.STANDARD,
+    ) : RegionJob<Pending>(kind, dimensionId, capacity, layer, ".zip", session) {
+        // Regions Xaero was slow to load, tried once more at the end.
+        val later = ArrayDeque<Active>()
+        /** Everything written, for the log. */
+        val tally = XaeroWriter.Tally()
+        var active: Active? = null
+
+        /** The regions written that Xaero is saving, with what was changed in each: counted once saved, else never said to be done but named at the end. */
+        val saves = XaeroSaves<ChunkCount>(SAVE_WAIT, "Download: Xaero had not saved region {}_{} after {} s", ::counted) { region, _ ->
+            skipped.add(region.regionX, region.regionZ, SkippedRegions.NOT_SAVED)
+        }
+        var palette: XaeroPalette? = null
+        /**
+         * Whether its pixels are coloured from Xaero's textures ([XaeroPalette]): a download's are; a
+         * shared map's come with their blocks, and a clear writes none, so neither waits for a palette.
+         */
+        val coloured: Boolean get() = mapId != null
+        val guide: BiomeGuide? by lazy { if (Config.guessBiomes) BiomeGuide.forDimension(dimensionId) else null }
+        /** Season dates: a chunk mapped before the season began is written over like one never mapped. */
+        val age: MapAge? = XaeroBackups.age(dimensionId, folder)
+        /** Regions waiting to be looked at before their tiles are fetched, and those being looked at. */
+        val probes = ConcurrentLinkedQueue<Probe>()
+        val probing = ArrayList<Probe>()
+        /** Where its copies come from and go back to. */
+        val origin = Backups.Origin(dimensionId, layer, folder, Backups.server())
+    }
+
+    @Volatile
+    internal var job: Job? = null
+
+    /**
+     * Writes [regions], whose pixels come from this computer rather than BlueMap — a shared map,
+     * or [XaeroClear]'s nothing — into [dimensionId]'s cave [layer], which the world map has to be
+     * showing. Null once it has started, else why not.
+     */
+    fun startLocal(regions: List<Triple<Int, Int, () -> XaeroWriter.Pixels?>>, dimensionId: String, layer: Int, unexploredOnly: Boolean, kind: RegionJob.Kind, folder: Path? = null): String? {
+        RegionJob.busy()?.let { return it }
+        val (shown, why) = XaeroWriter.shown(dimensionId)
+        shown ?: return why!!
+        if (folder != null && !isSameFolder(folder, XaeroWriter.layerFolder(shown.base, layer))) return Ui.text("skysmapexposer.backup.other_world")
+        val started = Job(
+            null, dimensionId, null, XaeroWriter.layerFolder(shown.base, layer), null, unexploredOnly,
+            kind = kind, capacity = Int.MAX_VALUE, layer = layer,
+        )
+        XaeroBackups.forget()
+        job = started.also { RegionJob.last = it }
+        started.findOff("SkysMapExposer map copies") {
+            val asked = regions.map { (rx, rz, _) -> rx to rz }
+            started.checkCopies(asked, started.folder, started.friendsLine(asked, started.folder, unexploredOnly))?.let { why -> return@findOff started.refuse(why) }
+            for ((rx, rz, pixels) in regions) started.ready.add(Pending(rx, rz) { pixels() })
+            started.total = regions.size
+        }
+        Log.info("{} in the {} (cave layer {}): {} regions{}", kind.title, started.name, layer, regions.size, if (unexploredOnly) " (unexplored chunks only)" else "")
+        return null
+    }
+
+    /** Leaving the server: nothing more can be written, and Xaero saves what it holds itself. */
+    fun forget() {
+        job?.let { left ->
+            left.cancel()
+            // As on JourneyMap's map: the region it was at has land of the download already, which would else count as yours.
+            val active = left.active?.takeIf { it.changed.any && it.writtenAt == 0L }
+            active?.pixels?.let { written ->
+                Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written, reached(active.most)) }
+                background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
+            }
+            Log.guarded("Could not note the download you left for undo", left.whenLeft())
+        }
+        job = null
+        RegionJob.last = null
+    }
+
+    /** Whether chunk (x, z) is in one of a region's first [tileChunks] tile chunks, in the order they are written. */
+    internal fun reached(tileChunks: Int): (Int, Int) -> Boolean = { x, z -> (x and 31) / 4 * 8 + (z and 31) / 4 < tileChunks }
+
+    /**
+     * Notes the chunks of a region just written that now have a download's guessed biomes, or a
+     * shared map file's, unconfirmed until you load them ([DownloadedGuesses]), and whose ground
+     * they now are ([DownloadedGround]). Of a clear, only those it [reached]. Client thread.
+     */
+    private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels, reached: (Int, Int) -> Boolean = { _, _ -> true }) {
+        // Those it began with: as you leave there are no others any more.
+        val session = job.session
+        when (pixels) {
+            is XaeroWriter.BlueMapPixels -> if (session != null) {
+                DownloadedGuesses.note(session.records, job.dimensionId, pixels.guessedChunks)
+                DownloadedGround.note(session, job.dimensionId, pixels.wholeChunks, job.folder)
+            }
+            is XaeroTerrainFormat.SharedRegion -> {
+                job.records?.let {
+                    // Cave layers have no record of their own: noted there, the surface would be taken for a guess, or for nobody's.
+                    if (job.layer == MapLayers.SURFACE) {
+                        DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
+                        DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
+                    } else {
+                        // Only of this very map: what was written into it before is gone.
+                        val written = it.writtenIn(job.folder)
+                        for ((x, z) in pixels.writtenChunks) written.forget(job.dimensionId, x, z)
+                    }
+                }
+            }
+            else -> job.regionDone(pixels.regionX, pixels.regionZ, reached)
+        }
+    }
+
+    // ---- the client thread ----
+
+    /**
+     * Each client tick: writes a little, and keeps an eye on what Xaero is saving. This reaches
+     * deep into Xaero, so an error stops the job rather than the game: what was written and saved
+     * before stays, and the end message offers the copies to put it all back.
+     */
+    fun tick() {
+        val job = job ?: return
+        // Still finding its regions (or asking you), or ended.
+        if (job.finding || job.endedAt != 0L) return
+        TickGuard.run(job.title, { why -> crashed(job, why) }) { tick(job) }
+    }
+
+    /**
+     * Stopped by an error, as JourneyMap's are ([RegionJob.stopOnError]), and ended at once: Xaero's
+     * internals may be what failed, so nothing more is written or waited for. A region asked of Xaero
+     * and not yet written into, loaded or still loading, is let go of; one written into part way
+     * stays marked, so Xaero saves what went in.
+     */
+    private fun crashed(job: Job, why: String) {
+        val unwritten = job.active?.takeIf { it.pixels == null }
+        val pendingSave = job.active?.takeIf { it.writtenAt != 0L }?.region
+        job.stopOnError(why)
+        // Nothing waits for these any more: Xaero saves them on its own time.
+        job.saves.takeAll().forEach(job::counted)
+        end(job)
+        if (pendingSave != null) {
+            XaeroWriter.finishLive(pendingSave)
+        } else if (unwritten != null) {
+            unwritten.region?.let(XaeroWriter::release) ?: unwritten.opening.letGo(WorldMapSession.getCurrentSession()?.mapProcessor)
+        }
+    }
+
+    private fun tick(job: Job) {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
+        val now = System.currentTimeMillis()
+
+        job.saves.look(now)
+
+        // A job cancelled between regions has nothing left to write, so it ends whatever the map shows.
+        if (!(job.cancelled && job.active == null)) {
+            pausedFor(job, processor)?.let { job.waitingFor = it; return }
+        }
+        probe(job, processor, now)
+
+        val active = job.active ?: run {
+            if (job.cancelled || job.saves.size >= MAX_SAVING) null
+            else job.ready.poll()?.let { pending -> begin(job, pending) }
+                ?: if (job.found) job.later.removeFirstOrNull()?.also { job.active = it } else null
+        }
+        if (active != null && backUp(job, active)) write(job, processor, active, now)
+
+        val finished = job.found && job.ready.isEmpty() && job.later.isEmpty() && job.active == null
+        job.waitingFor = when {
+            finished || (job.cancelled && job.active == null) ->
+                if (job.saves.size == 0) return end(job) else Ui.plural("skysmapexposer.download.waiting_for_xaero_save", job.saves.size, job.title)
+            job.active?.backedUp == false -> Ui.text("skysmapexposer.download.having_xaero_save_region", job.title, job.done.get() + 1, job.total)
+            else -> null
+        }
+    }
+
+    private fun begin(job: Job, pending: Pending): Active = Active(job, pending).also { job.active = it }
+
+    /**
+     * Looks at the regions the download thread is about to fetch tiles for ([Probe]), a few at a
+     * time: Xaero loads each, and its gaps go back. One Xaero does not load in time gets everything
+     * fetched, as before.
+     */
+    private fun probe(job: Job, processor: MapProcessor, now: Long) {
+        while (job.probing.size < PROBES_AT_ONCE) {
+            val probe = job.probes.poll() ?: break
+            probe.opening = XaeroOpening(job.folder, job.layer, probe.regionX, probe.regionZ, PROBE_WAIT, now)
+            job.probing.add(probe)
+        }
+        job.probing.removeAll { probe ->
+            if (job.cancelled) return@removeAll true.also { letGo(processor, probe) }
+            val region = probe.opening.loaded(processor)
+            when {
+                region != null -> {
+                    val gaps = synchronized(region) { XaeroWriter.gaps(region, job.area, job.age) }
+                    XaeroWriter.release(region)
+                    probe.answer.complete(gaps)
+                    true
+                }
+                probe.opening.late(now) -> true.also { letGo(processor, probe) }
+                else -> false
+            }
+        }
+    }
+
+    /** Done with [probe] without an answer: everything is fetched, and Xaero need not keep its region in full. */
+    private fun letGo(processor: MapProcessor?, probe: Probe) {
+        probe.answer.complete(null)
+        probe.opening.letGo(processor)
+    }
+
+    /** Why the job has to wait until the world map shows its map again, or null when it does. */
+    private fun pausedFor(job: Job, processor: MapProcessor): String? {
+        // By name: Xaero can make its dimensions anew while you play (on some servers, after a trip to the
+        // Nether and back), so the one the job started with may no longer be the one it shows.
+        val dimension = processor.mapWorld?.currentDimension
+        if (dimension == null || dimension.dimId?.identifier()?.toString() != job.dimensionId) {
+            return Ui.text("skysmapexposer.download.paused_switch_world_map", job.title, job.name)
+        }
+        // On a server with several worlds behind a proxy, Xaero can switch map folders (its
+        // multiworld) within the same dimension; the job's regions are in the folder it started in.
+        if (!XaeroWriter.isShowing(processor, job.dimensionId, job.layer, job.folder)) {
+            return Ui.text("skysmapexposer.download.paused_xaero_showing_another", job.title, job.name)
+        }
+        return null
+    }
+
+    /**
+     * Copies the region aside before anything is written to it, once Xaero has saved what it holds
+     * of it; without that copy, it is skipped. True once it may be written.
+     */
+    private fun backUp(job: Job, active: Active): Boolean {
+        if (active.backedUp) return true
+        val pending = active.pending
+        return when (val kept = XaeroBackups.keep(job.origin, job.label, pending.regionX, pending.regionZ, job.records, job.sure, job.clears, job.copies, job::copied)) {
+            XaeroBackups.Kept.Yes -> true.also { active.backedUp = true }
+            XaeroBackups.Kept.Noted -> true.also {
+                active.backedUp = true
+                active.noted = true
+            }
+            XaeroBackups.Kept.Wait, is XaeroBackups.Kept.Without -> false
+            is XaeroBackups.Kept.No -> false.also {
+                skip(job, pending, SkippedRegions.notBackedUp(kept.why))
+                Log.warn("Download: skipped region {}_{} because it could not be backed up first", pending.regionX, pending.regionZ)
+            }
+        }
+    }
+
+    /** Region [pending] left as it was, and named at the end. */
+    private fun skip(job: Job, pending: Pending, why: String) {
+        job.skipped.add(pending.regionX, pending.regionZ, why)
+        job.done.incrementAndGet()
+        job.active = null
+    }
+
+    private fun write(job: Job, processor: MapProcessor, active: Active, now: Long) {
+        val pending = active.pending
+        val region = active.region ?: active.opening.loaded(processor)
+        if (region == null) {
+            if (active.opening.late(now)) {
+                if (!active.retried) {
+                    // Once more at the end, when Xaero is less busy.
+                    job.later.addLast(Active(job, pending).also { it.retried = true; it.backedUp = active.backedUp; it.noted = active.noted })
+                    job.active = null
+                    Log.info("Download: Xaero has not loaded region {}_{} yet; trying it again at the end", pending.regionX, pending.regionZ)
+                    return
+                }
+                active.opening.letGo(processor)
+                skip(job, pending, Ui.text("skysmapexposer.download.in", SkippedRegions.NOT_LOADED, LOAD_WAIT / 1000))
+                Log.warn("Download: Xaero did not load region {}_{} within {} s; skipped it", pending.regionX, pending.regionZ, LOAD_WAIT / 1000)
+            }
+            return
+        }
+        active.region = region
+        // Made in one tick; its blocks' colours, read from Xaero's textures, in the next few: not all in one frame.
+        val palette = if (!job.coloured) null else job.palette ?: run {
+            Minecraft.getInstance().level?.let { job.palette = XaeroPalette(it, job.dimensionId) }
+            return
+        }
+        if (palette != null && !palette.prepare(System.nanoTime() + WRITE_BUDGET)) return
+        val pixels = active.pixels ?: try {
+            pending.pixels(palette)?.also { active.pixels = it } ?: return
+        } catch (e: UnreadableRegion) {
+            // Nothing written: Xaero need not save it, nor keep it in full.
+            XaeroWriter.release(region)
+            return skip(job, pending, SkippedRegions.UNREADABLE)
+        }
+        if (active.writtenAt != 0L) {
+            // Wait for Xaero to upload only the modified tile chunks before saving,
+            // so MapSaveLoad does not refresh all 64 tile chunks back to blank.
+            if (!XaeroWriter.liveCacheReady(region) && now - active.writtenAt < LIVE_CACHE_WAIT) return
+            save(job, active, region) { XaeroWriter.finishLive(region) }
+            job.done.incrementAndGet()
+            job.active = null
+            return
+        }
+        val tally = XaeroWriter.Tally()
+        val careful = if (!active.noted) pixels else XaeroWriter.NotOverYours(pixels) { x, z -> job.records?.visits?.lastSeen(job.dimensionId, x, z) != 0 }
+        // A tile chunk at a time, until this tick's share of time or of tile chunks is used up.
+        val deadline = System.nanoTime() + WRITE_BUDGET
+        val most = minOf(active.next + TILE_CHUNKS_PER_TICK, TILE_CHUNKS)
+        var next = active.next
+        var started = System.nanoTime()
+        while (true) {
+            val until = next + 1
+            next = XaeroWriter.write(processor, region, careful, next, until, tally, job.unexploredOnly, job.age)
+            // Not one more if it would likely run past: the first few, before Java has compiled Xaero's
+            // and this mod's code for them, take a few milliseconds each.
+            val at = System.nanoTime()
+            if (next != until || next >= most || at + (at - started) > deadline) break
+            started = at
+        }
+        active.most = maxOf(active.most, next)
+        job.tally.add(tally)
+        active.changed += ChunkCount(tally.newChunks, tally.replacedChunks, tally.cleared)
+        when {
+            next < 0 -> {
+                // Xaero let go of the region part way; load it again and go over it once more.
+                // Pixels already written now match and are left as they are.
+                active.region = null
+                active.next = 0
+            }
+            next >= TILE_CHUNKS -> {
+                noteBiomes(job, pixels)
+                Session.current?.let { XaeroWriter.rememberGaps(it, job.dimensionId, job.layer, region) }
+                if (active.changed.any) {
+                    if (job.coloured) {
+                        if (!XaeroWriter.liveCacheReady(region)) {
+                            active.writtenAt = now
+                            active.next = TILE_CHUNKS
+                            return
+                        }
+                        save(job, active, region) { XaeroWriter.finishLive(region) }
+                    } else {
+                        save(job, active, region) { XaeroWriter.finish(processor, region) }
+                    }
+                } else if (XaeroWriter.saveFailed(region)) {
+                    // It matches already, but only in Xaero's memory: a job before could not have it saved.
+                    save(job, active, region) { XaeroWriter.finishLive(region) }
+                } else {
+                    XaeroWriter.release(region)
+                }
+                job.done.incrementAndGet()
+                job.active = null
+            }
+            else -> active.next = next
+        }
+    }
+
+    /** Has Xaero save [active]'s region by [ask], and looks after that until it has ([Job.saves]). */
+    private fun save(job: Job, active: Active, region: MapRegion, ask: () -> Unit) = job.saves.ask(region, job.folder, active.changed, ask)
+
+    private fun end(job: Job) {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor
+        // The job stays for its status line; regions it never got to (a cancelled job's, read
+        // ahead from a file) would otherwise stay in memory with it until the next one.
+        job.ready.clear()
+        // Those Xaero was slow to load were asked of it already: let go of, as after a second wait.
+        job.later.forEach { it.opening.letGo(processor) }
+        job.later.clear()
+        job.active = null
+        job.probes.clear()
+        job.probing.forEach { letGo(processor, it) }
+        job.probing.clear()
+        val t = job.tally
+        job.end("; ${t.written} pixels written, ${t.kept} of yours kept as they matched, ${t.partialSkipped} unmapped chunks skipped for being only partly on BlueMap")
+    }
+
+    private const val TILE_CHUNKS = 64
+    /**
+     * In single player Xaero builds its map from the world's own save, and a region written here is
+     * dropped when it does, sometimes with what an earlier download put in it (measured: a region
+     * of 1,024 downloaded chunks saved as 4 after a second download into it). The overlay still
+     * draws BlueMap's terrain there; JourneyMap keeps downloads in single player too.
+     */
+    internal val SINGLE_PLAYER get() = Ui.text("skysmapexposer.download.downloads_shared_maps_go")
+    /** Regions looked at ahead of the one whose tiles are being fetched, and at once on the client thread. */
+    internal const val PROBE_AHEAD = 4
+    private const val PROBES_AT_ONCE = 2
+    private const val PROBE_WAIT = 30_000L
+    private const val TILE_CHUNKS_PER_TICK = 8
+    /** Time spent writing into your map per tick, so the game keeps its frame rate. */
+    private const val WRITE_BUDGET = 4_000_000L
+    private const val MAX_SAVING = 3
+    private const val LIVE_CACHE_WAIT = 1_500L
+    private const val LOAD_WAIT = 60_000L
+    private const val SAVE_WAIT = 120_000L
+}

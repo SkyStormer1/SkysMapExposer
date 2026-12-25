@@ -1,8 +1,10 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.LivePatch
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
 import com.skystormer.skysmapexposer.download.WorldMapPatchQueue
 import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import net.minecraft.client.multiplayer.ClientLevel
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -24,7 +27,7 @@ import java.util.BitSet
 class WorldMapLiveSyncTest {
 
     @Test
-    fun `a patch that could not be saved is tried again later, under anything newer`() {
+    fun `a patch that could not be written is tried again later, under anything newer`() {
         fun patch(hash: Int, vararg chunks: Int) = WorldMapLivePatch(
             null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0),
             BitSet(), BitSet().apply { chunks.forEach(::set) }, IntArray(1024) { hash },
@@ -33,21 +36,22 @@ class WorldMapLiveSyncTest {
         queue.enqueue(patch(1, 0, 1))
         val first = queue.poll()!!
         queue.enqueue(patch(2, 1, 2))
-        val start = System.currentTimeMillis()
-        queue.tryAgain(first)
+        // Something else had the map for a moment. That does not count against it.
+        first.putBack(failed = false)
         assertEquals(1, queue.size())
-        assertNull(queue.poll(start), "not at once")
-        val again = queue.poll(start + 3_600_000L)!!
+        val again = queue.poll()!!
         assertEquals(listOf(1, 2, 2), again.hashes.take(3), "the newer copy of a chunk goes over the older one")
         assertEquals(3, again.replace.cardinality())
 
-        queue.tryAgain(again)
-        var tries = 2
+        val start = System.currentTimeMillis()
+        again.putBack(failed = true)
+        assertNull(queue.poll(start), "not at once")
+        var tries = 1
         while (true) {
-            queue.tryAgain(queue.poll(start + 3_600_000L) ?: break)
+            queue.poll(start + 3_600_000L)?.putBack(failed = true) ?: break
             tries++
         }
-        assertEquals(WorldMapLivePatch.MAX_TRIES, tries, "a region that never works is given up")
+        assertEquals(LivePatch.MAX_TRIES, tries, "a region that never works is given up")
     }
 
     @Test
@@ -72,6 +76,33 @@ class WorldMapLiveSyncTest {
         for (z in 0 until 16) for (x in 16 until 32) assertEquals(picture.shaded(x, z), pixels[z * JourneyMapFiles.REGION + x])
         assertTrue(result.changed)
         assertEquals(original, pixels[2 * 16]) // The rest of the region was never requested.
+    }
+
+    @Test
+    fun `land written as you left is still noted, but not where you were meanwhile`() {
+        val noted = ArrayList<Pair<Int, Int>>()
+        val biomes = ArrayList<Pair<Int, Int>>()
+        val patch = object : LivePatch(Config.OVERWORLD, 1, 0, BitSet(), BitSet()) {
+            override val records = null
+            override val isCurrent = false
+            override val switchedOn = true
+            override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int) = 256
+            override fun flatColour(px: Int, pz: Int) = 0
+            override fun leaveAlone(level: ClientLevel?, chunkX: Int, chunkZ: Int) = false
+            override fun wrote(chunks: Collection<Pair<Int, Int>>, newBiomes: Collection<Pair<Int, Int>>) {
+                noted += chunks
+                biomes += newBiomes
+            }
+            override fun recordOutcome(synced: BitSet, external: BitSet) {
+                assertEquals(BitSet().apply { set(0); set(33) }, synced)
+                assertEquals(BitSet().apply { set(2) }, external)
+            }
+            override fun putBack(failed: Boolean) = Unit
+        }
+        val written = BitSet().apply { set(0); set(1); set(33) }
+        JourneyMapLiveSync.noteLate(patch, written, BitSet().apply { set(2) }, BitSet().apply { set(1); set(33) }) { x, z -> x == 33 && z == 0 }
+        assertEquals(listOf(32 to 0, 33 to 1), noted)
+        assertEquals(listOf(33 to 1), biomes)
     }
 
     @Test
@@ -196,9 +227,9 @@ class WorldMapLiveSyncTest {
         val map = Files.createDirectories(folder.resolve("map"))
         val copies = folder.resolve("copies")
         Files.writeString(map.resolve("0_0.zip"), "before")
-        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         Files.writeString(map.resolve("0_0.zip"), "after")
-        Backups.LiveCopies.copy(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
     }
 
@@ -219,5 +250,70 @@ class WorldMapLiveSyncTest {
         guesses.record(Config.OVERWORLD, 2, 2, minute = 200)
         assertEquals(0, ground().lastSeen(Config.OVERWORLD, 1, 1))
         assertEquals(0, ground().lastSeen(Config.OVERWORLD, 2, 2))
+    }
+
+    @Test
+    fun `a live patch JourneyMap painted is written as painted`() {
+        val size = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
+        val picture = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.RegionPicture(0, 0)
+        val tile = com.skystormer.skysmapexposer.bluemap.BlueMapPicture.Tile(0, 0, 16, IntArray(256) { 0xFF666666.toInt() }, ShortArray(256) { 63 }, ByteArray(256))
+        picture.fill(tile, 0, 0, 15, 15)
+        val all = java.util.BitSet().apply { set(0) }
+        val patch = com.skystormer.skysmapexposer.download.WorldMapLivePatch(null, "minecraft:overworld", 0, 0, picture, all, java.util.BitSet(), IntArray(1024))
+        // One pixel JourneyMap left out and one it has no colour for: BlueMap's own there.
+        patch.painted = IntArray(size * size) { 0xFF2255AA.toInt() }.also { it[0] = 0; it[1] = 0xFF000000.toInt() }
+        val pixels = IntArray(size * size)
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync.mergePatch(pixels, patch, null)
+        assertEquals(listOf(picture.shaded(0, 0), picture.shaded(1, 0), 0xFF2255AA.toInt()), pixels.take(3))
+        assertEquals(0, pixels[16], "outside the patch")
+    }
+
+    @Test
+    fun `water is left out of what JourneyMap painted`() {
+        val columns = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(0, 0)
+        val chunk = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk()
+        columns.chunks[32 + 2] = chunk // Pixels 32 to 47 across, 16 to 31 down.
+        chunk.overlays[3 * 16 + 5] = emptyList() // Water at 35, 21; the layer itself needs the game.
+        val painted = IntArray(JourneyMapFiles.REGION * JourneyMapFiles.REGION) { 0xFF2255AA.toInt() }
+        com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter.landOnly(painted, columns)
+        assertEquals(listOf(21 * JourneyMapFiles.REGION + 35), painted.indices.filter { painted[it] == 0 })
+    }
+
+    @Test
+    fun `patches for a region keep the newest ground around their chunks`() {
+        fun tile(x: Int, grey: Int) = BlueMapPicture.Tile(x, 0, 1, intArrayOf(grey), shortArrayOf(64), byteArrayOf(0))
+        fun patch(vararg tiles: BlueMapPicture.Tile) = WorldMapLivePatch(null, Config.OVERWORLD, 0, 0, BlueMapPicture.RegionPicture(0, 0), BitSet(), BitSet(), IntArray(1024),
+            tiles.associateByTo(HashMap()) { it.tileX to it.tileZ })
+        val (old, new, other) = listOf(tile(0, 1), tile(0, 2), tile(1, 3))
+        val merged = patch(old).also { it.mergeFrom(patch(new, other)) }
+        assertEquals(setOf(new, other), merged.ground.values.toSet())
+    }
+
+    @Test
+    fun `only the chunks touching a patch's are shaded by, past the region's edge too`() {
+        val region = com.skystormer.skysmapexposer.sharing.SharedTerrain.Region(-1, 0)
+        region.chunks[5 * 32] = com.skystormer.skysmapexposer.sharing.SharedTerrain.SharedChunk() // Chunk -32, 5.
+        val beside = (0..12).flatMap { z -> (-35..-28).map { x -> x to z } }
+            .filter { (x, z) -> com.skystormer.skysmapexposer.download.journeymap.JourneyMapPainter.besideAny(region, x, z) }
+        assertEquals((4..6).flatMap { z -> (-33..-31).map { x -> x to z } }, beside)
+    }
+
+    @Test
+    fun `a patch keeps the ground of its chunk and those beside it, out of whichever tiles it is in`() {
+        val size = 500
+        // Every column's colour and height tell where it is; BlueMap drew nothing at 480, 5.
+        fun tile(tx: Int, tz: Int) = BlueMapPicture.Tile(tx, tz, size,
+            IntArray(size * size) { if (tx * size + it % size == 480 && tz * size + it / size == 5) 0 else (tx * size + it % size) * 10_000 + tz * size + it / size },
+            ShortArray(size * size) { (tz * size + it / size).toShort() }, ByteArray(size * size))
+        val tiles = listOf(tile(0, 0), tile(1, 0), tile(0, -1)).associateBy { it.tileX to it.tileZ } // Not 1, -1.
+        val ground = HashMap<Pair<Int, Int>, BlueMapPicture.Tile>()
+        WorldMapLivePatch.keepGround(ground, 30, 0, size) { x, z -> tiles[x to z] }
+        // Chunk 31 is over tiles 0 and 1, so north of it one tile is missing.
+        assertEquals(setOf(29 to -1, 30 to -1, 29 to 0, 30 to 0, 31 to 0, 29 to 1, 30 to 1, 31 to 1), ground.keys)
+        for ((at, kept) in ground) for (z in 0 until 16) for (x in 0 until 16) {
+            val (wx, wz) = at.first * 16 + x to at.second * 16 + z
+            assertEquals(if (wx == 480 && wz == 5) 0 else wx * 10_000 + wz, kept.colour[z * 16 + x], "$wx, $wz")
+            assertEquals(wz, kept.height[z * 16 + x].toInt())
+        }
     }
 }

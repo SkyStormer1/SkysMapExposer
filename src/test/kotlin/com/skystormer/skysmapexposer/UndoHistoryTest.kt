@@ -1,12 +1,20 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.UndoHistory
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** Undo and redo in the order any editor has them, kept apart for each map. */
 class UndoHistoryTest {
+
+    @TempDir
+    lateinit var folder: Path
 
     /** Undoes on [map] as the command does: the copy put back, and the copy from before the undo. */
     private fun UndoHistory.undo(map: String, aside: String): String? {
@@ -97,5 +105,72 @@ class UndoHistoryTest {
         var undone = 0
         while (h.undo(".zip", "a$undone") != null) undone++
         assertEquals(UndoHistory.MAX_STEPS, undone)
+    }
+
+    @Test
+    fun `still matches only while the step remains next on its map`() {
+        val h = UndoHistory()
+        h.changed(".zip", "download A", "before-A")
+        h.changed(".zip", "download B", "before-B")
+        val undoStep = h.toUndo(".zip")!!
+
+        val unchanged = UndoHistory.fromJson(h.toJson())
+        assertEquals("before-B", unchanged.still(undoStep, redo = false)?.batch)
+        assertNull(unchanged.still(undoStep, redo = true))
+
+        // A change on the other map leaves this map's next step intact.
+        unchanged.changed(".png", "JourneyMap download", "jm-before")
+        assertEquals("before-B", unchanged.still(undoStep, redo = false)?.batch)
+
+        // A newer change on the same map (including an unfinished undo entry) invalidates it.
+        val newer = UndoHistory.fromJson(h.toJson())
+        newer.changed(".zip", "the unfinished undo of download B", "aside-B", keepRedo = true)
+        assertNull(newer.still(undoStep, redo = false))
+
+        // Redo matching across reload, invalidated by a new change or another undo.
+        h.undone(undoStep, "aside-B")
+        val redoStep = h.toRedo(".zip")!!
+        val redoUnchanged = UndoHistory.fromJson(h.toJson())
+        assertEquals("aside-B", redoUnchanged.still(redoStep, redo = true)?.redo)
+        redoUnchanged.changed(".png", "other map", "jm-2")
+        assertNotNull(redoUnchanged.still(redoStep, redo = true))
+
+        val redoReplaced = UndoHistory.fromJson(h.toJson())
+        redoReplaced.undone(redoReplaced.toUndo(".zip")!!, "aside-A")
+        assertNull(redoReplaced.still(redoStep, redo = true))
+
+        val redoDropped = UndoHistory.fromJson(h.toJson())
+        redoDropped.changed(".zip", "download C", "before-C")
+        assertNull(redoDropped.still(redoStep, redo = true))
+    }
+
+    @Test
+    fun `saving the history read before an undo or redo drops the temporary unfinished entry`() {
+        val file = folder.resolve("history.json")
+        BackupCommands.changed(".zip", "download A", "before-A", root = folder)
+        BackupCommands.changed(".zip", "download B", "before-B", root = folder)
+
+        // Undo B: beginning() writes an unfinished entry mid-restore; finishing saves the pre-undo history.
+        val beforeUndo = UndoHistory.fromJson(Files.readString(file))
+        val stepB = beforeUndo.toUndo(".zip")!!
+        BackupCommands.beginning(folder, ".zip", stepB.what, redo = false)("aside-B")
+        assertNull(UndoHistory.fromJson(Files.readString(file)).still(stepB, redo = false))
+
+        beforeUndo.undone(stepB, "aside-B")
+        Files.writeString(file, beforeUndo.toJson())
+
+        val afterUndo = UndoHistory.fromJson(Files.readString(file))
+        assertEquals("before-A", afterUndo.toUndo(".zip")?.batch)
+        assertEquals("aside-B", afterUndo.toRedo(".zip")?.redo)
+
+        // Redo B: beginning() writes an unfinished redo entry; finishing drops it and restores undo order.
+        val redoStep = afterUndo.toRedo(".zip")!!
+        BackupCommands.beginning(folder, ".zip", redoStep.what, redo = true)("aside-redo-B")
+        afterUndo.redone(redoStep, "aside-redo-B")
+        Files.writeString(file, afterUndo.toJson())
+
+        val afterRedo = UndoHistory.fromJson(Files.readString(file))
+        assertEquals("aside-redo-B", afterRedo.toUndo(".zip")?.batch)
+        assertNull(afterRedo.toRedo(".zip"))
     }
 }

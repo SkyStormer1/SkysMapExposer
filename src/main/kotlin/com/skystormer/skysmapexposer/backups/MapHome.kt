@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.plain
 import com.google.gson.JsonObject
 import net.minecraft.client.Minecraft
 import java.nio.file.Files
@@ -91,7 +92,7 @@ class MapHome(private val data: Path, private val marker: String, private val ot
         /** The path from [folder] down to [path], or null if it is not in there. By their names, or else by where links and drive letters lead. */
         internal fun below(path: Path, folder: Path): Path? {
             fun from(path: Path, folder: Path) = if (path != folder && path.startsWith(folder)) folder.relativize(path) else null
-            return from(plain(path), plain(folder)) ?: from(real(path), real(folder))
+            return from(path.plain(), folder.plain()) ?: from(real(path), real(folder))
         }
 
         /** [text] with `/` as a path that leads down from somewhere, or null if it is anything else. */
@@ -101,14 +102,12 @@ class MapHome(private val data: Path, private val marker: String, private val ot
             return runCatching { Path.of(names.first(), *names.drop(1).toTypedArray()) }.getOrNull()?.takeIf { !it.isAbsolute }
         }
 
-        private fun plain(path: Path): Path = path.toAbsolutePath().normalize()
-
         /** Where [path] really is, with the case the drive has it in. As far as it exists. */
         private fun real(path: Path): Path {
-            val plain = plain(path)
+            val plain = path.plain()
             var there: Path? = plain
             while (there != null) {
-                val found = runCatching { there!!.toRealPath() }.getOrNull()
+                val found = runCatching { there.toRealPath() }.getOrNull()
                 if (found != null) return found.resolve(there.relativize(plain)).normalize()
                 there = there.parent
             }

@@ -2,6 +2,138 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.13.0
+
+- A terrain fill no longer waits a minute for each flat tile BlueMap refuses, such as with a 403: it goes on and tries again later, as it already did for 3D tiles.
+- Far less often a crash in Voxy ("biome is null") during a far terrain fill, live sync or land from the server: Voxy can crash when several new biomes reach it at once, so it is told of them one at a time first.
+- A terrain fill no longer builds chunks with a hole where a 3D tile could not be had: they stay empty, so running the fill again fills them.
+- A terrain fill waits while you change server or world, instead of counting the land it could not look at as done.
+- A disk error no longer switches JourneyMap's chunk cache, or its night, topo and biome maps of downloaded land, off until you restart.
+- On JourneyMap, an error while a download or live sync writes (such as running out of memory) no longer leaves it stuck as busy until you leave the server: that area is skipped, or tried again.
+- `/mapexposer clear`, **Clear** on the right-click menu and `/mapexposer backup` on JourneyMap work on the layer its map shows, as on Xaero's: in the Nether's caves that is the caves, not the roof. The question says so. Undo works there too.
+- **Minimap marker size** and **Minimap marker range** work on JourneyMap's minimap: only markers near you, smaller with distance.
+- If you leave, or the game closes, during an undo on JourneyMap's map, its night, topo and biome maps, lamps and biomes are put right too the next time you join.
+- Biomes from a download or a friend's map stay off JourneyMap's map where the land itself was cancelled or skipped, and go with an undo on a server without a BlueMap too.
+- Many areas saved at once by JourneyMap no longer make the game stutter while this mod waits for them.
+- On a network with several worlds, live sync and saving a terrain file on Xaero's map stop at once when Xaero turns to another world's map. Live sync could go on into the wrong world's map, and a file could have some of each.
+- Xaero no longer keeps regions in memory, and saves them again for nothing, that live sync looked at but did not need.
+- What this mod remembers of your map is saved again the next time if a full or locked drive kept it from being saved.
+- A far terrain mod of a version this one does not fit no longer closes the game from the settings, and one chunk Bobby can't read no longer ends its part of a fill.
+- Markers show on a BlueMap that keeps its live data in another place, and stay when it does not answer for a moment.
+- Players you locked on to are not forgotten when their file can't be read: it is copied aside.
+- The marker list no longer starts its tooltips again each second as you walk, and the mouse wheel turns the pages of **Edit menu**.
+- **A tile BlueMap fails to send costs a download only its region.** It is tried again after the others, and named at the end if it still fails. It ended the whole download before.
+- Land from the server no longer stays black on a second map: after changing between Xaero's World Map and JourneyMap, or in another of a network's worlds.
+- Land from the server is kept up to date again on a server whose clock was ahead once.
+- If the game closes part way through an undo or a restore, you are told the next time you join, with a button that takes that part back.
+- The end of a big undo no longer freezes the game for a moment.
+- If you leave during a download into Xaero's map, the area it was at still counts as BlueMap's and is kept up to date.
+- Shares and pings from before no longer carry over when a network moves you to another of its servers.
+- An error in one part of this mod's work each tick is logged and no longer closes the game.
+- Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
+- Live sync no longer asks for a damaged tile every two seconds, but waits longer each time.
+- **Live sync pauses while less than 1 GB is free on your drive**, and carries on once more than 1.25 GB is. The warning about a full drive now also comes in single player and on servers that send no land.
+- An error in Voxy no longer stops live sync for your map, Bobby and Distant Horizons. Voxy is tried again, after a while longer each time, and gets what it missed.
+- A terrain fill waits for Distant Horizons should it fall far behind, as it throws chunks away when its line is full.
+- A **Hybrid (3D near + flat far)** fill keeps its 3D terrain at the edge, where it wrote flat terrain over a strip up to 64 blocks wide.
+- A **Hybrid (3D near + flat far)** fill no longer leaves the middle empty once there are 400,000 chunks of 3D terrain: the rest is filled from the flat map.
+- A 3D terrain fill no longer downloads tiles over land you explored if your BlueMap gives them no date, as it could not use them.
+- A download is no longer refused for want of room for backups you chose not to make.
+- In the Nether, land from the server no longer stays black on some layers where this mod had let go of its copy. It is asked for again when you are back there.
+- When the server refuses the message that tells a friend you trust them, as when you are muted, it is sent again later. It counted as sent, so their pings never came.
+- **Preparing the map stops at the tile cache's limit.** On a big map it deleted tiles and downloaded them again each time you joined.
+- A BlueMap that does not answer is asked for one tile now and then, not for every tile on screen each minute, and players stay on the map while its tiles are slow.
+- A live sync check downloads each flat tile once, not twice. And several changes in one place that fail for Bobby or Distant Horizons no longer make it wait an hour.
+- On JourneyMap, on a network with several worlds, one world's lamps, night, topo and biome maps are no longer mixed up with another's, nor its "(guessed)" biomes.
+- Biomes of 3D terrain are guessed from flowing water too, not only from still water.
+- Land you build over water no longer keeps the old sea floor on the map, with **Sea floor detail** on.
+- The sea floor's downloads use the processor less.
+- Xaero's full-screen map runs smoother over BlueMap's terrain: what is drawn where is worked out faster.
+- **On JourneyMap's minimap, players you have locked on to and pings are kept at the edge** while they are off it, as on Xaero's.
+- JourneyMap's own buttons no longer light up, or show their tooltip, under the bar and **Find markers**.
+- On a network with several worlds, an old **[Clear]** button in chat no longer clears another world's map, and choosing another backup keeps the cave layer the clear was for.
+- **On JourneyMap a ping has its flashing beam**, on the full-screen map and the minimap, as on Xaero's.
+- On JourneyMap's full-screen map a small turning ring shows where a BlueMap tile is still on its way, as on Xaero's.
+- In the Nether's caves on JourneyMap, land from the server goes onto the layer the minimap shows as you climb or go down. It stayed on the old one until you opened the full-screen map.
+- A chunk the server changes just after you left it is asked for again. It could stay as it was until you moved on.
+- Far terrain and live sync no longer guess a biome your version of Minecraft does not have.
+- A marker's icon that did not download is tried again after a minute, not only when you rejoin.
+- The marker list keeps its tooltips with your own waypoints on it too, and long distances are no longer cut off as you walk.
+- Saving a terrain file from JourneyMap says how many chunks could not be read. They were left out without a word.
+- On JourneyMap, the **Servers** tab of the settings says what is drawn, as with Xaero's map. On Xaero's, `/mapexposer` no longer shows the last server's line after you leave.
+- A settings file that can't be read is copied aside once, not at every start.
+- Putting a new address first for a server no longer makes its undo history and tiles look gone.
+- On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.
+- **Backups take far less room.** Only regions with land you were in, or that a friend explored, are copied before something changes them. A region with only land from BlueMap, the server or Bobby is not: undoing clears what was added there, so you can download it again, and says how many regions are put back and how many cleared. Land you visited since is never cleared. Land from a map file that your friend had not explored, or from an older file, is not copied: you are told before something goes over it, and by the undo, that you have to add the file again.
+- **Back up before edits** (Storage tab): **Explored land**, as described above, **All land** or **None**. Chat says what is backed up before a download, a clear or a friend's map file, and has buttons to choose otherwise for that one. With None it can't be undone. Live sync and land from the server always copy at least explored land.
+- **Backup size limit** (Storage tab), 1 GB for each server at first. The oldest copies go first, and nothing is kept back from that, not even the newest undo or a copy you made yourself. Copies you have from before this version are only deleted once you said so in chat. If a job's own copies may be more than the limit, it asks before it starts.
+- Around where you stood at a download, a ring of BlueMap's land no longer stays on your map when the server's land comes, and an undo takes off the parts of a download you only passed by before your map drew them.
+- When a clear or a friend's map asks before it goes over your limit for backups, the buttons and answers say what it does, no longer "Download".
+- `/mapexposer backups` and `/mapexposer restore` work without a map mod too, for the chunks kept from Bobby.
+- In the settings, the texts on the sliders are no longer cut off, in German too.
+- An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. Land from the server also goes over a download that was undone and redone. **[Undo]** and **[Redo]** only show when there is something to put back.
+- Live sync and land from the server copy a region again only if land you visited there changed since the last copy, not each time you join. Once their copies reach the limit, they leave land you or a friend explored alone until you join again, and say so.
+- Land you explored gets newer copies from the server in Distant Horizons right away, not only after you rejoin.
+- JourneyMap no longer keeps a dark outline where a BlueMap download ended once the server's land is there. Outlines from before go too.
+- On a server with several worlds behind one address, land you explored in Voxy and Distant Horizons is no longer replaced because the same place in another world was filled by this mod or the server. Not on 26.4, where worlds can't be told apart.
+- The black ring around the chunks the game has loaded is filled in on your map while you stand still, with **Sync world map files** on or while the server sends land for your maps.
+- After a crash of the game, the mod still knows which land you visited: it is noted every 20 seconds now, not every 5 minutes.
+- Before land from the server first changes a chunk you visited in **Bobby**, that chunk is kept. `/mapexposer backups` lists those copies, and `/mapexposer restore <name>` puts them back, only into the world they are from.
+- **Map files say which chunks were explored** and which came from BlueMap, the server or another friend. A file says when it was saved, but not when you were where. Land you were in counts as explored even if you downloaded over it later. Land your friend explored counts as explored for your backups too. Land this mod has no record of, such as what you explored before you had it, is marked as explored. Older versions of this mod still open these files, and files from older versions count as not explored.
+- **The settings have new tabs**: Servers, Live Map, Players, Downloads, Far Terrain, Storage and Chat. Every setting is now where you would look for it, and what you had set stays. The Experimental tab is gone: what is not finished yet says "(experimental)" after its name instead. Many tooltips are shorter.
+- New in the settings: **Target LOD mods**, one row with a tick for Bobby, Voxy and Distant Horizons; which source is in use right now for far terrain, your map, biomes and players, and why if it is not the server; **Use server data on my maps** for every server you have set up; and how much room your disk has left.
+- **Receive server terrain** (Far Terrain tab): on servers with Voxy Server Side (also called LOD Server Support), the server's real land goes into Bobby, Voxy and Distant Horizons, as far as the server sends it. You don't need that mod yourself. Land you explored is only updated by something newer, and ores and chests the server hides stay as you saw them. It warns you when your disk gets full, and stops below 1 GB. **Request distance** is a slider, and shows how far the server sends.
+- **Land from the server is on after you update**, and also goes on your map. Turn it off on the Far Terrain tab, or keep it off your maps for one server on the Servers tab.
+- Where a server does not want its land on maps, or you turned that off for the server, Xaero's World Map and JourneyMap leave out the land from the server that Bobby shows. Land the game itself loads around you is mapped as always.
+- Live sync into your map tries a region again if it could not be written the first time: because the map was busy with it, a copy could not be made, or a download was running. Those changes used to be lost until BlueMap changed there again.
+- The server's land goes onto your map too, on Xaero's World Map and JourneyMap, as far as the server sends it, on servers with or without a BlueMap and with or without a far terrain mod. Each region of your map is copied first, so it can be undone. Land you explored is only updated by a newer copy, a friend's land too, and BlueMap's land is replaced. Outside the Nether only the surface is written.
+- **In the Nether the server's land goes on the layer your map shows**, on Xaero's World Map and JourneyMap, drawn the way each map draws the caves you walk through. As you climb or pick another height, that layer is drawn too. The roof is only drawn while your map shows it. For this the server's chunks of the Nether are kept in this mod's folder: about 100 MB for 64 chunks around you, and never more than 256 MB, after which the furthest are deleted.
+- Where the server sends its land, BlueMap fills and live sync leave that area alone, and carry on a few chunks before it ends. If the server stops sending, BlueMap covers it again within a few minutes. It only updates land from the server where BlueMap has drawn something newer, and leaves it as it is where that can't be told.
+- **Players from the server**: on servers with Voxy Server Side, players in your dimension are shown where the server has them, as far as it sends them, also without a BlueMap. That goes for both maps and their minimaps, the player list and lock on. Everyone else still comes from BlueMap or Sky's Map Sync. Someone hidden on BlueMap may show if the server sends them. They also show where the server's land stays off your maps: that is only about land. If the server sends no players, BlueMap is used, and the settings say so.
+- New setting **Share my position** (Players tab), on at first: such a server may show others where you are. Turn it off to ask the server not to.
+- **Far player movement** has a third choice, **Jump**: each position is shown exactly as it comes in, with no gliding and no guessing ahead.
+- Where the server's land is on your map, its real biomes take the place of the guessed ones, and "(guessed)" goes away. An undo brings the mark back. A biome your version of Minecraft does not have is never named as another one: Xaero's map names none there, and what would be plains is marked "(guessed)".
+- **One tick for each far terrain mod.** The switches for Bobby, Voxy and Distant Horizons now go for everything this mod saves there: land from the server, the BlueMap fill and live sync. Live sync has one switch for all of them, **Sync far-terrain mods**. Your old choices carry over: a mod is ticked if you had its fill or its live sync on. So live sync may now start for more mods than before: if you had it on for one, it runs for every mod that is ticked. Untick a mod to stop that. `/mapexposer voxy on` says which mods it is on for.
+- **Live sync for Bobby and Distant Horizons**: the far terrain this mod filled in there is rebuilt when BlueMap redraws it, and changes made while you were offline are found when you come back. Ground you explored yourself is never touched, and nothing new is filled.
+- For Distant Horizons this works for ground filled from this version on. For older ground it can't be told whether it came from BlueMap or from you, so it is left alone. In Bobby, ground filled by an older version is updated from its next change on: what changed before you first turn this on is not looked for.
+- Land downloaded into JourneyMap looks like ground you explored, at every quality: JourneyMap paints the downloaded blocks itself, so the shading no longer changes where your own map ends. Water looks as before. Live sync into JourneyMap does the same. **JourneyMap style** (Downloads tab) can keep BlueMap's own shading instead (**BlueMap flat**), or for Detailed add cast shadows and warm lamplight at night (**BlueMap shaded**).
+- JourneyMap's **Topo** and **Biome** maps follow downloads, live sync, clears and undos of the day map. Topo no longer shows downloaded forests as the bottom of the world, and both end where BlueMap's land does.
+- JourneyMap's **Biome** map shows the biomes guessed from BlueMap's colours where it has nothing. They are never saved into JourneyMap's files, and give way to the real ones as you explore.
+- Biomes from a friend's map file are marked "(guessed)" until you go there, on both maps, on servers with a BlueMap.
+- Highlighted biomes have the colours of JourneyMap's Biome map, any you changed in JourneyMap included.
+- New download quality **Detailed water**: the 3D tiles for water only, and Standard for everything else. It reads only the 3D tiles that have water in them.
+- **Detailed** and **Detailed water** downloads show seagrass and kelp on the sea floor of Xaero's map. **Detailed** downloads use the 3D tiles' own grass, leaf and water colours to correct a wrongly guessed biome, which left yellow or pale patches in forests, on both maps.
+- **Find markers**, a panel under the bar on Xaero's and JourneyMap's full-screen maps: search BlueMap's markers and your waypoints by any part of a name, and show only some types (shops, banners, other markers, waypoints, temporary ones, deaths), colors, waypoint sets, those near you, or those you have not saved yet. The rest are left off the map, and off the minimap unless you turn that off. **List** shows what matches with **Go to**, **Save** and **Copy**.
+- The right-click menu of a marker has **Show only** for its color and for its type.
+- The bar's **Set** button is now called **Settings**.
+- Light blue and light gray banners keep their color when saved as waypoints on servers whose icons are named without an underscore.
+- **Voxy live sync** updates ground you explored too when it changes on BlueMap, also on servers whose BlueMap gives no dates (its own web server never does), and finds what changed while you were offline soon after you join. It waits ten minutes after your last visit, as BlueMap can be behind. Tiles the open map downloads are no longer left out when many come at once. What BlueMap can't show from above, such as a change under a roof made while you were offline, is not found.
+- Over ground you explored, only blocks BlueMap shows differently are changed in Voxy: caves, spawners, chests and all else out of sight stay as you saw them.
+- Voxy live sync no longer downloads all its 3D tiles again every 15 minutes, only those where the flat map changed.
+- With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
+- With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
+- Leaving while Voxy is still taking in far terrain no longer leaves holes there for good: what it had not taken in is given again next time.
+- Where you were is remembered on every server now, also those without a BlueMap, so setting one up later knows which land you explored.
+- An undo on JourneyMap's map takes back what it changed on its night, topo and biome maps only in the world the copy came from.
+- The game no longer waits for Distant Horizons' database during a far terrain fill.
+- Land written into JourneyMap just as you leave or change dimension is no longer taken for land you explored.
+- With little memory left, changing dimension no longer keeps the old world in memory.
+- Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
+- Live sync no longer starts over at every tick while Voxy is switched off.
+- **The settings are easier to find your way in**: each tab says what it is for, its settings are in groups, and many have clearer names. Their tooltips show under the row, not over its slider or switch.
+- **All of the settings are in German too.**
+- An undo that stops part way can be taken back whole: what it had cleared by then goes back too.
+- A copy of your map that failed no longer counts towards the size limit for backups.
+- A friend's cave map on Xaero's map no longer takes the notes off the surface above it.
+- On JourneyMap's map, a click where this mod's two panels overlap goes to the one in front.
+- Thank you to [SkyExit](https://github.com/SkyExit) for the last six, in [pull request #20](https://github.com/SkyStormer1/SkysMapExposer/pull/20).
+- On JourneyMap's map, the area you are in no longer keeps a dark patch after a download, undo or live sync until you rejoin.
+- On JourneyMap, picked biomes and the guesses on its biome map no longer go away for a moment as you zoom or drag past 16 regions on screen.
+- When BlueMap changes one spot, live sync for Bobby and Distant Horizons leaves the server's own land beside it alone.
+- The question before a big download says how much it takes with the backup you just chose.
+- Smaller faults: a flat tile Voxy would not take is looked at again; land Voxy still had in line is given again when a network moves you to another world; "Map ready" also counts the tiles BlueMap did not give when the cache is full; the marker list's total and a player's name are kept up to date; and players you lock are saved again after you deleted a damaged file of them.
+- Live sync for Bobby and Distant Horizons, and the land from the server on your map, are built on the live sync [SkyExit](https://github.com/SkyExit) made in [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8). Much of his code has moved to files of its own in this version; it is his all the same.
+
 ## 1.12.4
 
 Fixes only: nothing new, and no settings changed.
@@ -58,7 +190,7 @@ Fixes only: nothing new, and no settings changed.
 
 ## 1.12.1
 
-Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11–1.12 features as hybrids, and resolved all 11 findings from `review-1.11.md`.
+Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11–1.12 features as hybrids, and fixed all 11 bugs a review of the code found.
 
 **Merged from upstream (`clean-ups` / 1.11.0)**
 - New Cloth Config settings screen (`cloth-config` is now required) with six tabs, collapsible groups, search, per-setting Reset, validation, and unsaved-changes confirmation.
@@ -74,7 +206,7 @@ Merged upstream `clean-ups` (`ac88a39`, including 1.11.0) with the fork's 1.11�
 - **Networking & timestamps**: `Accept-Encoding: gzip` on `fetchHires`/`textureColours`, `Cache-Control: no-cache` revalidation support, `Last-Modified` server clock-offset tracking (`serverClockOffsetMs`), and `VisitLog.lastSeenMillis`.
 - **CI workflow**: Hybrid `.github/workflows/build.yml` keeping upstream SHA-pinned actions and `--prerelease` draft release detection while adding `workflow_dispatch` and flat `dist/*.jar` artifact staging.
 
-**Bug fixes from `review-1.11.md`**
+**Bug fixes from a review of the code**
 - P1 #1: `XaeroLiveSync` and `JourneyMapLiveSync` re-validate freshly explored/loaded chunks right before writing (`freshOrLoaded` / `skipChunks`).
 - P1 #2–#4: Fixed `VoxyLiveSync` SSE/index lifecycle, `VoxyTarget.accept(...)` checking every `VoxelIngestService.rawIngest` boolean including clearing sections, and clean `close()`/shutdown coordination.
 - P2 #5: Dedicated `playerLiveTiles` SSE subscription tracks player surroundings independently of the world map camera.
@@ -127,7 +259,7 @@ Thank you to [SkyExit](https://github.com/SkyExit) for [pull request #5](https:/
 - **Prefer BlueMap terrain** shows BlueMap over recently explored areas too, on both maps. Off by default.
 - **Download quality** for permanent downloads into Xaero and JourneyMap. **Standard** uses the flat tiles. **Detailed** also reads 3D tiles for surface colours, lighting and water depth where available, using more bandwidth and time. Areas with missing or unreadable 3D tiles use Standard.
 - `/mapexposer refresh all` refreshes the whole BlueMap overlay for the server in the background with the map preparation limits. `/mapexposer refresh cancel` stops it. Preparing the map waits while it runs and carries on afterwards; each has its own Stop.
-- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
+- Map Exposer checks GitHub for a newer stable release when Minecraft starts and shows a clickable link in chat when an update is available. **Tell me about updates** on the Chat tab turns it off.
 - On joining a server that isn't set up, one line in chat (once a game): **[Find it]** looks for the server's BlueMap, **[Set up]** opens the settings, **[Not this server]** stops the line. Find it tries the links the server sends for the pause menu, ports next to the game port, `map.` and `bluemap.` web addresses and `/map/` paths, then ports 8100 and 8123, and never an address on your own computer or home network unless the server is there too. **[Connect]** saves what it found, maps and all.
 - **Find it** also tries the ports beside the game port on the address the game is connected to, when the server's name only sends the game on (an SRV record) rather than leading there itself. Joined by IP address, it looks for `map.` and `bluemap.` beside the name the server's owner gave that address, when there is one that leads back to the same address and looks like a game server's name (`mc.`, `play.` ...); a hosting company's name for its machines is never used, so its site is never asked.
 - `/mapexposer setup` opens the settings after chat finishes closing.

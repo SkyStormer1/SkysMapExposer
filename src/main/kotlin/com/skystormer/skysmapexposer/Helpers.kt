@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import net.minecraft.core.registries.Registries
 import net.minecraft.resources.Identifier
@@ -19,11 +19,35 @@ import net.minecraft.world.level.block.state.BlockState
  */
 fun packXZ(x: Int, z: Int): Long = (x.toLong() shl 32) or (z.toLong() and 0xFFFFFFFFL)
 
+/** The x of [packXZ]. */
+fun xOf(packed: Long): Int = (packed shr 32).toInt()
+
+/** The z of [packXZ]. */
+fun zOf(packed: Long): Int = packed.toInt()
+
+/** What went wrong, in as few words as there are. */
+val Throwable.said: String get() = message ?: javaClass.simpleName
+
 /**
- * A chunk as this mod saves it in its records ([VisitLog], [GapStore]): [chunkX] in the low half and
+ * A chunk as this mod saves it in its records ([VisitLog], [XaeroGapStore]): [chunkX] in the low half and
  * [chunkZ] in the high, the other way round from [packXZ]. Saved files depend on it, so it stays.
  */
 fun chunkKey(chunkX: Int, chunkZ: Int): Long = (chunkX.toLong() and 0xFFFFFFFFL) or (chunkZ.toLong() shl 32)
+
+/** Gives each key the value [now] says it has, and tells whether any was another before. */
+fun <K> MutableMap<K, Int>.refresh(now: (K) -> Int): Boolean {
+    var changed = false
+    for (entry in entries) {
+        val value = now(entry.key)
+        if (value == entry.value) continue
+        entry.setValue(value)
+        changed = true
+    }
+    return changed
+}
+
+/** The checksum of [parts], one after another, kept in saved files to tell a damaged one. */
+fun crc(vararg parts: ByteArray): Int = java.util.zip.CRC32().apply { parts.forEach(::update) }.value.toInt()
 
 /** Daemon threads called [name] for a pool, at low priority unless told otherwise. */
 fun daemonThreads(name: String, priority: Int = Thread.MIN_PRIORITY): java.util.concurrent.ThreadFactory =

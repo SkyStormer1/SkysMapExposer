@@ -4,8 +4,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapDiscovery
 import com.skystormer.skysmapexposer.tiles.TileIndex
 import com.skystormer.skysmapexposer.tiles.TileStore
-import com.skystormer.skysmapexposer.terrain.FailurePause
-import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
 import com.sun.net.httpserver.HttpServer
 import net.fabricmc.loader.api.SemanticVersion
 import org.junit.jupiter.api.AfterEach
@@ -149,7 +148,7 @@ class AuditFollowUpTest {
         val old = TileStore.Mask(0, 1, FloatArray(4), 1, 0)
         val new = TileStore.Mask(0, 2, FloatArray(4), 1, 0)
         val textures = mapOf(1L to "old")
-        fun pick(texture: String?, drawn: TileStore.Mask?) = Backfill.withLastDrawn(new, texture, drawn) { textures[it] }
+        fun pick(texture: String?, drawn: TileStore.Mask?) = XaeroTerrainPlan.withLastDrawn(new, texture, drawn) { textures[it] }
 
         // The new texture is not up yet: the old one is drawn with its own plan.
         val kept = pick(null, old)!!
@@ -161,8 +160,8 @@ class AuditFollowUpTest {
         assertSame(new, fresh.second)
         // Never drawn before, or the old texture gone too: nothing (the stand-in's turn).
         assertNull(pick(null, null))
-        assertNull(Backfill.withLastDrawn(new, null, old) { null })
-        assertNull(Backfill.withLastDrawn(new, null, new) { "same version" })
+        assertNull(XaeroTerrainPlan.withLastDrawn(new, null, old) { null })
+        assertNull(XaeroTerrainPlan.withLastDrawn(new, null, new) { "same version" })
     }
 
     @Test

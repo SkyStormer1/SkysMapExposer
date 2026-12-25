@@ -4,8 +4,8 @@ import com.skystormer.skysmapexposer.tiles.TileStore
 
 /**
  * Whether BlueMap's picture is drawn over a chunk: one rule for Xaero's map
- * ([com.skystormer.skysmapexposer.overlay.xaero.Backfill]) and JourneyMap's
- * ([com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture]), so the two never disagree.
+ * ([com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan]) and JourneyMap's
+ * ([com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan]), so the two never disagree.
  * Each map says only what is its own to know: where it shows nothing, and its region files' dates.
  */
 object TerrainRules {

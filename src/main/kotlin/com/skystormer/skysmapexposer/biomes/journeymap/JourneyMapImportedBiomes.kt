@@ -1,7 +1,9 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.sharing.journeymap.JourneyMapTerrainAdd
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGrids.Grid
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
@@ -14,17 +16,18 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.biome.Biome
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The biomes of shared map files added to JourneyMap's map ([JourneyMapEdits.addShared]), and the
+ * The biomes of shared map files added to JourneyMap's map ([JourneyMapTerrainAdd.add]), and the
  * biomes guessed for a download of BlueMap into it, as a download into Xaero's map guesses them.
  *
  * JourneyMap's map is only pictures; the biome under the mouse, its own and this mod's biome
  * highlight ([JourneyMapBiomes]) come from its chunk cache, which only holds chunks JourneyMap
  * mapped itself. A shared file keeps every block's biome, so they are kept here, in this mod's
- * folder for the server ([JourneyMapEdits.serverFolder]), one small file per region of a
+ * folder for the server ([Session.folderHere]), one small file per region of a
  * dimension: a biome every 4 blocks, as the game keeps them. Wherever JourneyMap knows a biome
  * itself, its own is used; these fill in only where it knows none.
  * Each file is a [BiomeGrids] grid.
@@ -35,7 +38,7 @@ internal object JourneyMapImportedBiomes {
     private val cache = ConcurrentHashMap<Path, Grid>()
 
     /** This server's folder of [dimension]'s biomes; null outside a world. Client thread. */
-    fun folder(dimension: String): Path? = JourneyMapEdits.serverFolder()?.resolve("journeymap-biomes")?.resolve(SafeFiles.name(dimension))
+    fun folder(dimension: String): Path? = Session.folderHere()?.resolve("journeymap-biomes")?.resolve(SafeFiles.name(dimension))
 
     private fun file(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.biomes")
 
@@ -73,6 +76,32 @@ internal object JourneyMapImportedBiomes {
         val keyAt = BiomeGrids.keysOf(guess)
         keep(folder, regionX, regionZ, overKept = false) { x, z -> if (drawn(x, z)) keyAt(x, z) else null }
     }
+
+    /** Takes the biomes of [chunks] (x, z) back out, as an undo took the land they came with. Off the client thread. */
+    fun remove(folder: Path, chunks: Collection<Pair<Int, Int>>) {
+        for ((region, inIt) in chunks.groupBy { (x, z) -> (x shr 5) to (z shr 5) }) {
+            val path = file(folder, region.first, region.second)
+            val grid = BiomeGrids.without(gridAt(path), inIt.mapTo(HashSet()) { (x, z) -> InRegion.index(x, z) }) ?: continue
+            BiomeGrids.write(path, grid)
+            cache[path] = grid
+        }
+    }
+
+    /** Copies the biomes of the regions of [chunks] into [batch], before [remove] takes them out; what is there already is from before too. Off the client thread. */
+    fun copyInto(batch: Path, folder: Path, chunks: Collection<Pair<Int, Int>>) {
+        for ((x, z) in regionsOf(chunks)) if (Files.notExists(file(batch, x, z))) gridAt(file(folder, x, z)).takeIf { it.palette.isNotEmpty() }?.let { BiomeGrids.write(file(batch, x, z), it) }
+    }
+
+    /** Puts the biomes of [chunks] back that [copyInto] left in [batch], as a redo put back the land they came with. Never over others. Off the client thread. */
+    fun putBack(batch: Path, folder: Path, chunks: Collection<Pair<Int, Int>>) {
+        val wanted = chunks.toHashSet()
+        for ((rx, rz) in regionsOf(chunks)) {
+            val was = BiomeGrids.read(file(batch, rx, rz)).takeIf { it.palette.isNotEmpty() } ?: continue
+            keep(folder, rx, rz, overKept = false) { x, z -> if (rx * 32 + (x shr 4) to rz * 32 + (z shr 4) in wanted) was.atBlock(x, z) else null }
+        }
+    }
+
+    private fun regionsOf(chunks: Collection<Pair<Int, Int>>) = chunks.mapTo(HashSet()) { (x, z) -> (x shr 5) to (z shr 5) }
 
     /** Region ([regionX], [regionZ])'s grid, or null where no shared file left any biomes. Any thread; reads the file the first time. */
     fun read(folder: Path, regionX: Int, regionZ: Int): Grid? {

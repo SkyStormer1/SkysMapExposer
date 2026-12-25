@@ -5,8 +5,8 @@ import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.Offers
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import net.minecraft.ChatFormatting
@@ -16,7 +16,6 @@ import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
 import net.minecraft.network.chat.Style
 import java.util.Optional
-import java.util.concurrent.ThreadLocalRandom
 
 /**
  * Positions written in chat as JourneyMap's Chat Position writes them,
@@ -60,7 +59,7 @@ object ChatCoords {
     }
 
     /** Positions in chat lately, by the number their click asks for. Client thread. */
-    private val offered = lruMap<Int, Position>(KEEP)
+    private val offered = Offers<Position>(KEEP, byUse = true)
 
     /**
      * For `ChatComponentMixin`: [message] with each position in it clickable, when Xaero's map is the
@@ -114,8 +113,8 @@ object ChatCoords {
      * its coordinates and dimension, one click target, the details on hover.
      */
     private fun shown(position: Position): Component {
-        val id = remember(position)
-        val dimension = Ui.dimensionName(position.dimension) ?: position.dimension
+        val id = offered.add(position)
+        val dimension = Ui.nameOf(position.dimension)
         val colour = when (position.dimension) {
             Config.NETHER -> ChatFormatting.RED
             Config.END -> ChatFormatting.LIGHT_PURPLE
@@ -141,40 +140,27 @@ object ChatCoords {
     }
 
     /**
-     * A green [Go to] chat button for a ping or a shared waypoint: shows ([x], [z]) of [dimension]
-     * on the map, switching dimension if need be, as clicking a position in chat does. [name] is what
-     * its tip says is shown.
+     * The chat buttons for a ping or a shared waypoint at ([x], [y], [z]) of [dimension] ([y] null when not known),
+     * after [add], which keeps it. [name] is what their tips call it.
+     *
+     * - **[Temp waypoint]**, with [temporary]: a temporary waypoint there, called [name] where the map lets
+     *   it be named, in that dimension's waypoints wherever you are; gone when you leave.
+     * - **[Go to]**: shows it on the map, switching dimension if need be, as clicking a position in chat does.
      */
-    fun goToButton(name: String, x: Int, y: Int?, z: Int, dimension: String): Component =
-        ChatButton.of(
-            Ui.text("skysmapexposer.chat.go_to"),
-            "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension))}",
-            Ui.text("skysmapexposer.chat.shows_on_the_map", name),
+    fun placeButtons(add: Component, name: String, x: Int, y: Int?, z: Int, dimension: String, temporary: Boolean = true): Component {
+        val command = "/mapexposer chatpos ${offered.add(Position(name, x, y, z, dimension))}"
+        return ChatButton.row(
+            add,
+            if (temporary) ChatButton.of(Ui.text("skysmapexposer.chat.temp_waypoint"), "$command temp", Ui.text("skysmapexposer.chat.puts_temporary_waypoint_on", name)) else null,
+            ChatButton.of(Ui.text("skysmapexposer.chat.go_to"), command, Ui.text("skysmapexposer.chat.shows_on_the_map", name)),
         )
-
-    /**
-     * A green [Temp waypoint] chat button for a ping or a shared waypoint: a temporary waypoint on
-     * ([x], [y], [z]) of [dimension] ([y] null when not known), called [name] where the map lets it
-     * be named, in that dimension's waypoints wherever you are; gone when you leave.
-     */
-    fun temporaryButton(name: String, x: Int, y: Int?, z: Int, dimension: String): Component =
-        ChatButton.of(
-            Ui.text("skysmapexposer.chat.temp_waypoint"),
-            "/mapexposer chatpos ${remember(Position(name, x, y, z, dimension))} temp",
-            Ui.text("skysmapexposer.chat.puts_temporary_waypoint_on", name),
-        )
+    }
 
     /** `/mapexposer chatpos <id> temp`: a temporary waypoint on the position clicked. What to tell you. */
     fun temporary(id: Int): String {
         val position = offered[id] ?: return Ui.text("skysmapexposer.chat.that_position_from_earlier")
         val adapter = MapMods.adapter ?: return Ui.text("skysmapexposer.chat.no_map_mod_put")
         return adapter.setTemporary(position.dimension, position.name ?: "${position.x}, ${position.z}", position.x, position.y, position.z)
-    }
-
-    private fun remember(position: Position): Int {
-        val id = ThreadLocalRandom.current().nextInt(1 shl 30)
-        offered[id] = position
-        return id
     }
 
     /** A position clicked, to show on the map once the chat screen the click came from has had its way. */
@@ -197,7 +183,7 @@ object ChatCoords {
         val name = position.name ?: "${position.x}, ${position.z}"
         val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y ?: WaypointRules.UNKNOWN_Y, position.z, position.y != null, 0)
         val result = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
-        val where = Ui.dimensionName(position.dimension) ?: position.dimension
+        val where = Ui.nameOf(position.dimension)
         val added = result.added ?: return result.said
         return if (added > 0) Ui.text("skysmapexposer.chat.saved_as_waypoint_in", name, where) else Ui.text("skysmapexposer.chat.you_already_have_as", name, where)
     }
@@ -241,7 +227,7 @@ object ChatCoords {
             "the_nether", "the-nether" -> Config.NETHER
             "the_end", "the-end" -> Config.END
             else -> where.replace('$', ':').takeIf { ':' in it }
-        } ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
+        } ?: MapExposerClient.here() ?: return null
         return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
     }
 
@@ -260,7 +246,7 @@ object ChatCoords {
         val z = values["z"]?.toIntOrNull() ?: return null
         val y = values["y"]?.toIntOrNull()
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
-            ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf) ?: return null
+            ?: MapExposerClient.here() ?: return null
         val name = values["name"]?.trim('"', '\'')?.takeIf { it.isNotBlank() }
         return Position(name, x, y, z, if (':' in dimension) dimension else "minecraft:$dimension")
     }

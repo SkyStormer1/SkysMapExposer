@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.mixin.minimap;
 
-import com.skystormer.skysmapexposer.xaero.MapView;
-import com.skystormer.skysmapexposer.pins.xaero.MinimapMarkerElements;
+import com.skystormer.skysmapexposer.xaero.XaeroDimension;
+import com.skystormer.skysmapexposer.pins.xaero.XaeroMinimapPins;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -50,7 +50,7 @@ public abstract class PlayerTrackerRendererMixin {
             MinimapElementGraphics graphics, XaeroBufferProvider buffers,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        if (skysmapexposer$onAnotherDimensionsMap(info.location) || MinimapMarkerElements.drawsPlayerOn(info.location, element.getPlayerId())) {
+        if (skysmapexposer$onAnotherDimensionsMap(info.location) || XaeroMinimapPins.drawsPlayerOn(info.location, element.getPlayerId())) {
             cir.setReturnValue(false);
         }
     }
@@ -60,6 +60,6 @@ public abstract class PlayerTrackerRendererMixin {
                 && location != MinimapElementRenderLocation.WORLD_MAP_MENU) {
             return false;
         }
-        return MapView.hideTracker();
+        return XaeroDimension.hideTracker();
     }
 }

@@ -1,10 +1,13 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
-import com.skystormer.skysmapexposer.download.journeymap.JourneyMapEdits
+import com.skystormer.skysmapexposer.terrain.CopySync
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
-import com.skystormer.skysmapexposer.journeymap.JourneyMapMenus
+import com.skystormer.skysmapexposer.journeymap.JourneyMapMapMenus
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.overlay.CoverDates
 import com.skystormer.skysmapexposer.overlay.RegionAges
@@ -29,12 +32,11 @@ import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.REGION
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.common.Context
 import journeymap.client.model.map.MapType
-import journeymap.client.model.region.RegionImageCache
 import journeymap.client.model.region.RegionImageSet
 import net.minecraft.client.Minecraft
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Made
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Sources
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture.Job
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan.Made
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan.Sources
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan.Job
 import java.nio.file.Path
 import java.util.BitSet
 import java.util.concurrent.Executors
@@ -51,7 +53,7 @@ import java.util.concurrent.Executors
  * (the day map, or that cave slice's), as Xaero's map dates by the layer it shows.
  *
  * "Showing nothing" is read from the region pictures JourneyMap holds in memory, the very ones it
- * draws ([RegionImageCache]): a region it has not loaded yet is a gap on its map, and BlueMap fills
+ * draws ([JourneyMapFiles.heldRegions]): a region it has not loaded yet is a gap on its map, and BlueMap fills
  * it until JourneyMap has loaded it, as Xaero's map never shows a gap while it loads. Nothing is
  * asked of JourneyMap's one task thread, which it needs for loading its own map.
  *
@@ -93,7 +95,7 @@ internal object JourneyMapTerrain {
 
     /** A square on screen: its picture if it has one, and when and from what it was last decided. */
     private class State {
-        var picture: RegionPicture? = null
+        var picture: JourneyMapRegionPicture? = null
         var made: Made? = null
         var fingerprint = 0L
         var scale = 0
@@ -102,6 +104,8 @@ internal object JourneyMapTerrain {
         var refreshBefore = 0L
         var preferBlueMap = false
         var complete = false
+        /** The tiles still on their way under a gap in JourneyMap's map: each one's corner, x and z ([loadingOn]). */
+        var loading = NO_TILES
         /** Built or kept off the map: a square of the next zoom out made ahead, or one zoomed away from. */
         var hidden = false
         /** When it was last on screen (or built ahead), for letting the oldest kept ones go. */
@@ -117,7 +121,7 @@ internal object JourneyMapTerrain {
      * The pictures up on each map, by dimension: kept as they go up and come down ([unhide], [hide],
      * [remove]), so drawing them every frame ([pictures]) never looks through every square.
      */
-    private val shown = java.util.EnumMap<Context.UI, HashMap<String, LinkedHashSet<RegionPicture>>>(Context.UI::class.java)
+    private val shown = java.util.EnumMap<Context.UI, HashMap<String, LinkedHashSet<JourneyMapRegionPicture>>>(Context.UI::class.java)
 
     /** Pictures are worked out and built here rather than on the session's workers, so they never wait behind tile downloads. */
     private val builder = Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4), daemonThreads("SkysMapExposer JourneyMap terrain", Thread.NORM_PRIORITY - 1))
@@ -183,14 +187,14 @@ internal object JourneyMapTerrain {
         val layout = target.layout
         // What is on screen, worked out here: JourneyMap's own account of it lags a moved full-screen
         // map and is never kept up to date for the minimap.
-        val area = JourneyMapMenus.areaOf(ui, state)
+        val area = JourneyMapMapMenus.areaOf(ui, state)
             ?: return say(if (fullscreen) Ui.text("skysmapexposer.jm.not_said_what_on_screen") else Ui.text("skysmapexposer.jm.waiting_for_minimap_draw"))
         val (minX, minZ, maxX, maxZ) = area
 
         // The tile's own size for this zoom, as on Xaero's map ([TilePixels.factorsFor]); coarser
         // only while the pictures on screen would not fit the budget.
         val factors = TilePixels.factorsFor(layout.tileSize)
-        val pixelsPerBlock = if (fullscreen) JourneyMapMenus.pixelsPerBlock(state) else state.blockSize
+        val pixelsPerBlock = if (fullscreen) JourneyMapMapMenus.pixelsPerBlock(state) else state.blockSize
         val blocksPerPixel = if (pixelsPerBlock > 0) 1 / pixelsPerBlock else 1.0
         var step = factors.indexOfLast { it <= blocksPerPixel.coerceAtLeast(1.0) }.coerceAtLeast(0)
         fun bytesAt(scale: Int): Long {
@@ -228,11 +232,11 @@ internal object JourneyMapTerrain {
         // What JourneyMap holds of this map just now, by region: what it is drawing.
         val folder = Folder(dimension, state.mapType, if (state.mapType == Context.MapType.Underground) state.chunkY else null)
         val dimensionFolder = JourneyMapFiles.dimensionFolder(dimension) ?: return say(Ui.text("skysmapexposer.jm.journeymaps_map_folder_not"))
-        val holding = heldRegions(dimensionFolder)
+        val holding = JourneyMapFiles.heldRegions(dimensionFolder)
 
         // Around you JourneyMap is mapping as you go.
         val player = Minecraft.getInstance().player
-        val near = player != null && player.level().dimension().identifier().toString() == dimension
+        val near = player != null && MapExposerClient.dimensionOf(player.level()) == dimension
         val playerRegionX = player?.let { Math.floorDiv(it.blockX, REGION) } ?: 0
         val playerRegionZ = player?.let { Math.floorDiv(it.blockZ, REGION) } ?: 0
         fun isNear(regionX: Int, regionZ: Int) = near && Math.abs(regionX - playerRegionX) <= 1 && Math.abs(regionZ - playerRegionZ) <= 1
@@ -309,6 +313,7 @@ internal object JourneyMapTerrain {
         held.refreshBefore = pass.refresh?.before ?: 0L
         held.preferBlueMap = pass.preferBlueMap
         var complete = true
+        val coming = ArrayList<Pair<Int, Int>>()
         var fingerprint = scale.toLong()
         fun mix(value: Long) { fingerprint = fingerprint * 1_000_003L + value }
         mix(if (pass.preferBlueMap) 1 else 0)
@@ -351,6 +356,7 @@ internal object JourneyMapTerrain {
                 }
                 TileStore.State.LOADING -> {
                     complete = false
+                    coming += tileX * size to tileZ * size
                     if (layout.lodCount > 1) {
                         val index = TileIndex.over(session, layout, pass.map, tileX, tileZ, pass.refresh)
                         if (index.state == TileStore.State.READY) {
@@ -387,6 +393,14 @@ internal object JourneyMapTerrain {
                 regionMinutes?.set(z * group + x, regionAges.minuteOf(pass.regionFolder, regionX, regionZ))
             }
         }
+
+        // Only where JourneyMap has nothing, as on Xaero's map: over what you have explored nothing seems to be missing.
+        held.loading = if (coming.isEmpty()) NO_TILES else coming.filter { (x, z) ->
+            CopySync.chunksOver(maxOf(x, square.westX)..minOf(x + size, square.westX + square.span) - 1, maxOf(z, square.northZ)..minOf(z + size, square.northZ + square.span) - 1).any {
+                val at = ((it.z() shr 5) - square.z * group) * group + (it.x() shr 5) - square.x * group
+                !regions[at].get(InRegion.index(it.x(), it.z()))
+            }
+        }.flatMap { (x, z) -> listOf(x, z) }.toIntArray()
 
         // Nothing changed since it was last decided, and not due for the date rules: it stands.
         val timeDue = now - held.decidedAt > (if (nearYou) RECHECK_MS else FAR_RECHECK_MS)
@@ -456,24 +470,6 @@ internal object JourneyMapTerrain {
         return Seen(minutes, pass.now).also { seen[region] = it }
     }
 
-    /** JourneyMap's region pictures it holds just now of the dimension whose folder is [dimensionFolder], by region key. */
-    private fun heldRegions(dimensionFolder: Path): Map<Long, RegionImageSet> {
-        return try {
-            val found = HashMap<Long, RegionImageSet>()
-            for (set in RegionImageCache.INSTANCE.regionImageSets) {
-                val coord = set.regionCoord ?: continue
-                if (coord.dimDir == dimensionFolder) found[packXZ(coord.regionX, coord.regionZ)] = set
-            }
-            found
-        } catch (e: LinkageError) {
-            if (!warnedMemory) Log.warn("This JourneyMap keeps its map differently; BlueMap's terrain shows wherever BlueMap has something: {}", e.toString())
-            warnedMemory = true
-            emptyMap()
-        }
-    }
-
-    private var warnedMemory = false
-
     /** JourneyMap's own name for [folder]'s map, to find its pictures by; null if this JourneyMap has none. */
     private fun mapTypeOf(folder: Folder): MapType? = try {
         val key = levelKey(folder.dimension)
@@ -483,7 +479,7 @@ internal object JourneyMapTerrain {
     }
 
     /**
-     * Region ([regionX], [regionZ]) of [dimension] was just written into ([JourneyMapEdits]): its
+     * Region ([regionX], [regionZ]) of [dimension] was just written into ([JourneyMapRegionJob]): its
      * squares are decided again at once.
      */
     fun changed(dimension: String, regionX: Int, regionZ: Int) {
@@ -512,19 +508,19 @@ internal object JourneyMapTerrain {
     }
 
     /** Puts [square]'s [picture] on the map, and among those [pictures] draws. */
-    private fun unhide(square: Square, picture: RegionPicture) {
+    private fun unhide(square: Square, picture: JourneyMapRegionPicture) {
         picture.unhide()
         shown.getOrPut(square.ui) { HashMap() }.getOrPut(square.dimension) { LinkedHashSet() }.add(picture)
     }
 
     /** Takes [square]'s [picture] off the map, keeping its texture. */
-    private fun hide(square: Square, picture: RegionPicture) {
+    private fun hide(square: Square, picture: JourneyMapRegionPicture) {
         picture.hide()
         shown[square.ui]?.get(square.dimension)?.remove(picture)
     }
 
     /** Takes [square]'s [picture] off the map and frees it. */
-    private fun remove(square: Square, picture: RegionPicture) {
+    private fun remove(square: Square, picture: JourneyMapRegionPicture) {
         picture.remove()
         shown[square.ui]?.get(square.dimension)?.remove(picture)
     }
@@ -603,13 +599,13 @@ internal object JourneyMapTerrain {
         // Anything thrown, out of memory for the picture included, still finishes the job: one left
         // in [building] would keep the square "filling in" and stop building ahead until you zoom.
         try {
-            val wanted = TerrainPicture.wanted(job)
+            val wanted = JourneyMapTerrainPlan.wanted(job)
             val made = Made(wanted, job.scale, job.sources.versions)
             if (wanted.isEmpty || job.old?.matches(made) == true) {
                 Minecraft.getInstance().execute { settle(job, made, keep = !wanted.isEmpty) }
                 return
             }
-            val image = TerrainPicture.paint(job, wanted, session.tiles)
+            val image = JourneyMapTerrainPlan.paint(job, wanted, session.tiles)
             PictureUploads.add { show(job, image, made) }
         } catch (e: Throwable) {
             Minecraft.getInstance().execute { finish(job) }
@@ -645,12 +641,26 @@ internal object JourneyMapTerrain {
             return
         }
         val square = job.square
-        val picture = RegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = false)
+        val picture = JourneyMapRegionPicture.show("terrain", square.westX, square.northZ, job.scale, image, square.ui, visible = false)
         if (!held.hidden) unhide(square, picture)
         held.picture?.let { remove(square, it) }
         held.picture = picture
         held.made = made
     }
+
+    /** The tiles on their way that the full-screen map of [dimension] has a gap for: each one's corner, x and z, and how big they are. Null for none. */
+    fun loadingOn(dimension: String): Pair<IntArray, Int>? {
+        if (note.isEmpty()) return null
+        val tiles = LinkedHashSet<Pair<Int, Int>>()
+        for ((square, held) in squares) {
+            if (square.ui != Context.UI.Fullscreen || square.dimension != dimension || held.hidden || held.complete) continue
+            for (i in held.loading.indices step 2) tiles += held.loading[i] to held.loading[i + 1]
+        }
+        val size = Session.current?.let { it.server.mapFor(dimension)?.let(it::layout) }?.tileSize ?: return null
+        return if (tiles.isEmpty()) null else tiles.flatMap { (x, z) -> listOf(x, z) }.toIntArray() to size
+    }
+
+    private val NO_TILES = IntArray(0)
 
     /** Why nothing is being drawn just now, if anything stops it, on the full-screen map and the minimap. */
     private var note = ""
@@ -664,8 +674,8 @@ internal object JourneyMapTerrain {
             Ui.text("skysmapexposer.jm.on_the_minimap", mini) + (if (minimapNote.isEmpty()) "" else " ($minimapNote)")
     }
 
-    /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapMinimap] to draw every frame: kept, not gathered. */
-    fun pictures(ui: Context.UI, dimension: String): Collection<RegionPicture> = shown[ui]?.get(dimension) ?: emptySet()
+    /** [ui]'s pictures of [dimension] on the map just now, for [JourneyMapPictures] to draw every frame: kept, not gathered. */
+    fun pictures(ui: Context.UI, dimension: String): Collection<JourneyMapRegionPicture> = shown[ui]?.get(dimension) ?: emptySet()
 
     /**
      * Regions a picture covers along each side at [scale] blocks a pixel: about half as many as

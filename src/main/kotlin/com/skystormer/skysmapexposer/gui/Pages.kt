@@ -7,8 +7,8 @@ import net.minecraft.network.chat.Component
 
 /**
  * Where a list shown a page at a time is: which page, out of how many, kept within them as the
- * list changes, and the mouse wheel turning them. The player list, both share pickers and the
- * menu editor page the same way.
+ * list changes, and the mouse wheel turning them. Every such list ([PagedScreen]) pages the
+ * same way.
  */
 internal class Pages {
     var page = 0

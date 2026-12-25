@@ -95,6 +95,19 @@ object BiomeGrids {
         return if (any) Grid(palette, cells) else null
     }
 
+    /** [old] with nothing in [chunks] (`z * 32 + x` in the region) any more. Null if it had nothing there. */
+    fun without(old: Grid, chunks: Set<Int>): Grid? {
+        if (old.cells.isEmpty()) return null
+        val cells = old.cells.copyOf()
+        var any = false
+        for (i in cells.indices) {
+            if (cells[i] == 0.toShort() || (i / CELLS shr 2) * 32 + (i % CELLS shr 2) !in chunks) continue
+            cells[i] = 0
+            any = true
+        }
+        return if (any) Grid(old.palette, cells) else null
+    }
+
     /** A biome's key from its name ("minecraft:plains"), or null if it is not a name. */
     fun keyOf(name: String): ResourceKey<Biome>? = runCatching { ResourceKey.create(Registries.BIOME, Identifier.parse(name)) }.getOrNull()
 

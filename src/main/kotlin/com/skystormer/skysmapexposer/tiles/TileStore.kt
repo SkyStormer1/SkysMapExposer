@@ -2,8 +2,9 @@ package com.skystormer.skysmapexposer.tiles
 
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ModTexture
+import com.skystormer.skysmapexposer.FailurePause
+import com.skystormer.skysmapexposer.Once
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
@@ -132,6 +133,10 @@ class TileStore(
         @Volatile
         var hardAt: Long = 0
 
+        /** Not checked before this: it was due, but BlueMap is not answering ([NotAnswering]). */
+        @Volatile
+        var checkAgainAt: Long = 0
+
         @Volatile
         var refreshing: Boolean = false
 
@@ -149,7 +154,7 @@ class TileStore(
         @Volatile
         var liveAt: Long = 0
 
-        /** The drawing plan for this tile; rebuilt by [Backfill] from time to time. */
+        /** The drawing plan for this tile; rebuilt by [XaeroTerrainPlan] from time to time. */
         var mask: Mask? = null
 
         /** The plan last drawn with a texture, drawn on until a changed picture's texture is up. */
@@ -181,6 +186,32 @@ class TileStore(
 
         fun hasDataAt(pixelX: Int, pixelZ: Int): Boolean =
             present?.get(pixelZ * imageSize + pixelX) ?: false
+
+        /** Which chunks of the picture [present] have something at every pixel: 0 not looked at, 1 not all, 2 all. */
+        private class Chunks(val present: BitSet, val across: Int) {
+            val known = ByteArray(across * across)
+        }
+
+        private var chunks: Chunks? = null
+
+        /**
+         * Whether there is something at every pixel of a chunk of this finest tile, or of as much of one
+         * as is in it: from ([minX], [minZ]) up to, not at, ([maxX], [maxZ]). Looked at once for each
+         * picture, as Xaero's map asks for every chunk again and again. Client thread.
+         */
+        fun hasWholeChunk(minX: Int, minZ: Int, maxX: Int, maxZ: Int): Boolean {
+            val present = present ?: return false
+            val chunks = chunks?.takeIf { it.present === present } ?: Chunks(present, tileSize / 16 + 2).also { chunks = it }
+            // Rounded up: the first may start before the tile, and be cut off at 0.
+            val slot = (minZ + 15) / 16 * chunks.across + (minX + 15) / 16
+            if (chunks.known[slot] == 0.toByte()) chunks.known[slot] = if (allPresent(minX, minZ, maxX, maxZ)) 2 else 1
+            return chunks.known[slot] == 2.toByte()
+        }
+
+        private fun allPresent(minX: Int, minZ: Int, maxX: Int, maxZ: Int): Boolean {
+            for (z in minZ until maxZ) for (x in minX until maxX) if (!hasDataAt(x, z)) return false
+            return true
+        }
 
         /** Its file was lit again at the edges, the picture otherwise the same ([relight]): its textures are made again. */
         internal fun repainted() = synchronized(this) { if (state == State.READY) redraw() }
@@ -375,13 +406,13 @@ class TileStore(
     var coarser: Int = 0
         private set
 
-    /** Tiles whose failure has been logged, so each is logged once. */
-    private val logged: MutableSet<Key> = ConcurrentHashMap.newKeySet()
+    /** Tiles that failed, each logged once. */
+    private val warnings = Once<Key>()
 
     /** Not while leaving the world, which stops the work still going: that is no fault of the tile. */
     private fun warnOnce(key: Key, message: String, error: Throwable) {
-        if (Thread.currentThread().isInterrupted) return
-        if (logged.add(key)) Log.warn("{} {}: {} (said once per tile)", message, key, error.toString())
+        if (Thread.currentThread().isInterrupted || error is NotAnswering) return
+        warnings.warn(key, "{} {}: {} (said once per tile)", message, key, error.toString())
     }
 
     /** A finest tile ([get]) for any map drawn at [factor] blocks a pixel: zoomed out past 4, too many are on screen to check with the server. */
@@ -410,7 +441,7 @@ class TileStore(
         } else if ((tile.state == State.READY || tile.state == State.EMPTY) && !tile.refreshing) {
             val revalidate = manual || live && liveSlot(now)
             val repair = tile.state == State.READY && tile.failedAt > 0L && now - tile.failedAt >= RETRY_MS
-            val due = if (revalidate || repair) Schedule.Due.DOWNLOAD else if (mayCheck || key.lod > 1) {
+            val due = if (revalidate || repair) Schedule.Due.DOWNLOAD else if ((mayCheck || key.lod > 1) && now >= tile.checkAgainAt) {
                 Schedule.due(tile.checkedAt, tile.hardAt, now, Schedule.spread(key))
             } else Schedule.Due.NO
             if (due != Schedule.Due.NO) queueCheck(tile, due == Schedule.Due.DOWNLOAD, revalidate, if (manual) refreshBefore else 0)
@@ -686,8 +717,40 @@ class TileStore(
      * given. A 404 counts as "nothing there" only while the map's settings still load
      * ([BlueMap.fetchTile]): otherwise the address or the server is wrong, and it is an error.
      */
-    private fun fetch(key: Key, etag: String? = null, lastModified: String? = null, revalidate: Boolean = false): BlueMap.TileReply =
-        blueMap.fetchTile(key.map, key.lod, key.x, key.z, etag, lastModified, revalidate)
+    private fun fetch(key: Key, etag: String? = null, lastModified: String? = null, revalidate: Boolean = false): BlueMap.TileReply {
+        val alone = synchronized(failing) {
+            if (trying || !failing.mayTry()) throw NotAnswering()
+            failing.isPaused.also { trying = it }
+        }
+        try {
+            val reply = blueMap.fetchTile(key.map, key.lod, key.x, key.z, etag, lastModified, revalidate)
+            synchronized(failing) { failing.succeeded() }
+            return reply
+        } catch (e: IOException) {
+            synchronized(failing) {
+                when {
+                    // An answer, if not the one hoped for: that is this tile's trouble alone.
+                    e is BlueMap.ReplyTooBig || e is BlueMap.HttpStatus && e.status < 500 -> failing.succeeded()
+                    e !is BlueMap.Closed && !Thread.currentThread().isInterrupted -> failing.failed()
+                }
+            }
+            throw e
+        } finally {
+            if (alone) synchronized(failing) { trying = false }
+        }
+    }
+
+    /** Not asked for, as BlueMap has not been answering ([fetch]). */
+    class NotAnswering : IOException(Ui.text("skysmapexposer.bluemap.stopped_answering"))
+
+    /**
+     * After some failures in a row nothing is asked for a while, then one tile alone, to see whether BlueMap is back.
+     * Else each tile on screen would wait out its own timeout, every minute. Also the lock for [trying].
+     */
+    private val failing = FailurePause(FAILURES_BEFORE_PAUSE, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, System::nanoTime)
+
+    /** Whether that one tile is under way. */
+    private var trying = false
 
     /**
      * The finest picture of tile ([x], [z]) of [map] as BlueMap has it now, or null where it has
@@ -716,7 +779,8 @@ class TileStore(
         } catch (e: Exception) {
             if (refreshBefore != 0L) tile.visibleAttempt = refreshBefore
             finishInvalidation(key, event, success = false)
-            tile.failedAt = System.currentTimeMillis()
+            // Not even asked for: looked at again sooner, as that costs nothing until BlueMap is back.
+            tile.failedAt = System.currentTimeMillis() - if (e is NotAnswering) RETRY_MS - NOT_ASKED_RETRY_MS else 0L
             tile.state = State.FAILED
             warnOnce(key, "Could not load BlueMap tile; trying again in a minute", e)
         }
@@ -790,7 +854,10 @@ class TileStore(
         val colours = TilePixels.decode(source, tile.tileSize, tile.blocksPerPixel, rim)
         val imageSize = tile.tileSize + 1
         val edges = TilePixels.Edges.of(source, tile.tileSize, tile.blocksPerPixel)
-        SafeFiles.write(tileFile(key), TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), lit, edges))
+        val file = tileFile(key)
+        val isNew = !Files.exists(file)
+        SafeFiles.write(file, TileFile.encode(hash, colours, imageSize, tile.tileSize, TilePixels.factorsFor(tile.tileSize), lit, edges))
+        if (isNew) runCatching { added.addAndGet(Files.size(file)) }
         tile.imageSize = imageSize
         ready(tile, TilePixels.presence(colours), contentMinute)
         relightAround(key, tile.tileSize to lit)
@@ -919,7 +986,8 @@ class TileStore(
      * Asks the server whether a tile has changed: only asks, when the server gave something to ask
      * by and no whole download is due; otherwise downloads it and compares. A change replaces the
      * picture at once. A tile BlueMap now has nothing for loses its picture on the second check
-     * that says so; an empty tile that has something now gets it. Every way out counts as checked.
+     * that says so; an empty tile that has something now gets it. Every way out counts as checked,
+     * but for one that was not asked about, as BlueMap is not answering: that is tried again soon.
      * Whether BlueMap sent a picture.
      */
     private fun refresh(
@@ -928,6 +996,7 @@ class TileStore(
     ): Boolean {
         val key = tile.key
         val now = System.currentTimeMillis()
+        var asked = true
         try {
             val meta = readMeta(metaOf(key))
             val etag = meta.getProperty("etag")
@@ -942,15 +1011,19 @@ class TileStore(
             if (reply is BlueMap.TileReply.Image) onBytes(reply.bytes.size.toLong())
             return reply is BlueMap.TileReply.Image
         } catch (e: Exception) {
+            if (e is NotAnswering) {
+                asked = false
+                tile.checkAgainAt = now + NOT_ASKED_RETRY_MS
+            }
             if (tile.failedAt != 0L) tile.failedAt = now
             finishInvalidation(key, event, success = false)
             if (reportFailure) throw e
             warnOnce(key, "Could not check BlueMap tile for changes", e)
             return false
         } finally {
-            tile.checkedAt = now
+            if (asked) tile.checkedAt = now
             // A scheduled hard refresh failing should not queue again every frame.
-            if (hard && !revalidate) tile.hardAt = now
+            if (asked && hard && !revalidate) tile.hardAt = now
         }
     }
 
@@ -982,6 +1055,12 @@ class TileStore(
         }
         return true
     }
+
+    /** The bytes of the tiles new on disk since this was made. */
+    val added = AtomicLong()
+
+    /** Whether [key] was ever fetched and is still kept. Any thread but the client's. */
+    fun isOnDisk(key: Key): Boolean = Files.exists(metaOf(key))
 
     /** What [prepare] did. */
     enum class Prepared { NOT_ASKED, ASKED, FAILED }
@@ -1120,11 +1199,7 @@ class TileStore(
         }
     }
 
-    private fun readMeta(file: Path): Properties {
-        val meta = Properties()
-        if (Files.exists(file)) Files.newInputStream(file).use(meta::load)
-        return meta
-    }
+    private fun readMeta(file: Path): Properties = SafeFiles.readProperties(file)
 
     private fun writeMeta(file: Path, meta: Properties) = SafeFiles.writeProperties(file, meta)
 
@@ -1182,6 +1257,10 @@ class TileStore(
         /** Live re-downloads started a second at most, over all tiles, however many changed at once. */
         private const val MAX_LIVE_PER_SECOND = 8
         private const val RETRY_MS = 60_000L
+        private const val NOT_ASKED_RETRY_MS = 5_000L
+        private const val FAILURES_BEFORE_PAUSE = 5
+        private const val FIRST_PAUSE_NS = 10_000_000_000L
+        private const val LONGEST_PAUSE_NS = 60_000_000_000L
 
         /** The tiles whose edges are lit with a tile's ground ([relightAround]): itself, east, south and south-east. */
         private val AROUND = listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1)

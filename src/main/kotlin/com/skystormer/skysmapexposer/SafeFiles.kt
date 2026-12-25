@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.overlay.GapStore
+import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -36,9 +36,11 @@ object SafeFiles {
     /**
      * A copy of [path], a file that could not be fully read, beside it as `<name>.broken-<time>`,
      * before anything saves over it, so nothing a player set up is lost without a copy. Throws if it
-     * cannot be copied: then nothing may save over the file.
+     * cannot be copied: then nothing may save over the file. If there is such a copy already, of the
+     * file just as it is, that one will do: a broken file read at every start is not copied each time.
      */
     fun keepAside(path: Path): Path {
+        copiesAside(path).firstOrNull { copy -> runCatching { Files.mismatch(path, copy) == -1L }.getOrDefault(false) }?.let { return it }
         val copy = path.resolveSibling("${path.fileName}.broken-${LocalDateTime.now().format(BROKEN_STAMP)}")
         Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
         return copy
@@ -60,7 +62,7 @@ object SafeFiles {
     private val RECORD_UNSAFE = Regex("[^a-zA-Z0-9._-]")
 
     /**
-     * One dimension's record file in [folder], `<prefix>-<dimension>.bin` ([VisitLog], [GapStore]).
+     * One dimension's record file in [folder], `<prefix>-<dimension>.bin` ([VisitLog], [XaeroGapStore]).
      * Unlike [name] it keeps dots, as the files already saved do.
      */
     fun recordFile(folder: Path, prefix: String, dimension: String): Path =
@@ -154,6 +156,9 @@ object SafeFiles {
     fun writeProperties(path: Path, properties: Properties, comment: String? = null) =
         writeString(path, StringWriter().also { properties.store(it, comment) }.toString())
 
+    /** What [writeProperties] wrote, as it wrote it; nothing if there is no such file. */
+    fun readProperties(path: Path): Properties = Properties().also { if (Files.exists(path)) whenFree { Files.newBufferedReader(path) }.use(it::load) }
+
     /**
      * Reads a small record file of this mod's ([writeRecord]): [magic], a format number, then what
      * [body] reads. A missing file reads as nothing. One that does not read is not nothing: it is logged,
@@ -162,7 +167,7 @@ object SafeFiles {
     fun readRecord(path: Path, magic: Int, what: String, body: (DataInputStream) -> Unit) {
         if (Files.notExists(path)) return
         try {
-            DataInputStream(BufferedInputStream(GZIPInputStream(whenFree { Files.newInputStream(path) }))).use { input ->
+            gzipIn(path).use { input ->
                 check(input.readInt() == magic) { Ui.text("skysmapexposer.core.not_file", what) }
                 input.readInt() // format version, 1 so far
                 body(input)
@@ -192,9 +197,22 @@ object SafeFiles {
 
     /** Whether [path] as it is now was kept aside before: one that never changes is read again on every join. */
     private fun hasCopyAside(path: Path): Boolean =
-        Files.newDirectoryStream(path.parent) { it.fileName.toString().startsWith("${path.fileName}.broken-") }.use { copies ->
-            copies.any { Files.size(it) == Files.size(path) && Files.getLastModifiedTime(it) == Files.getLastModifiedTime(path) }
+        copiesAside(path).any { Files.size(it) == Files.size(path) && Files.getLastModifiedTime(it) == Files.getLastModifiedTime(path) }
+
+    /** Every copy of [path] made by [keepAside]. */
+    private fun copiesAside(path: Path): List<Path> =
+        Files.newDirectoryStream(path.toAbsolutePath().parent) { it.fileName.toString().startsWith("${path.fileName}.broken-") }.use { it.toList() }
+
+    /** What the packed file [path] holds, opened [whenFree]. Closed again if it is not one: Windows would let nobody write over it. */
+    fun gzipIn(path: Path): DataInputStream {
+        val file = whenFree { Files.newInputStream(path) }
+        try {
+            return DataInputStream(BufferedInputStream(GZIPInputStream(file)))
+        } catch (e: Throwable) {
+            file.close()
+            throw e
         }
+    }
 
     /** [open], tried again a few times, a little apart: on Windows a file another program has open for a moment can't be read. */
     fun <T> whenFree(open: () -> T): T {
@@ -211,17 +229,19 @@ object SafeFiles {
         }
     }
 
-    /** Writes a record file for [readRecord]: [magic], format 1, then what [body] writes; a failure is logged. */
-    fun writeRecord(path: Path, magic: Int, body: (DataOutputStream) -> Unit) {
-        if (!keepUnread(path)) return
+    /** Writes a record file for [readRecord]: [magic], format 1, then what [body] writes; a failure is logged. Whether it worked. */
+    fun writeRecord(path: Path, magic: Int, body: (DataOutputStream) -> Unit): Boolean {
+        if (!keepUnread(path)) return false
         try {
             writeGzip(path) { output ->
                 output.writeInt(magic)
                 output.writeInt(1)
                 body(output)
             }
+            return true
         } catch (e: Exception) {
             Log.error("Could not save $path", e)
+            return false
         }
     }
 
@@ -232,3 +252,12 @@ object SafeFiles {
         write(path, bytes.toByteArray())
     }
 }
+
+/** This path written out whole, for telling whether two are the same. */
+fun Path.plain(): Path = toAbsolutePath().normalize()
+
+/** Whether [a] is folder [b]; not if there is none. */
+fun isSameFolder(a: Path?, b: Path): Boolean = a != null && a.plain() == b.plain()
+
+/** How big this file is, 0 if there is none. */
+fun Path.sizeOrZero(): Long = if (Files.isRegularFile(this)) Files.size(this) else 0L

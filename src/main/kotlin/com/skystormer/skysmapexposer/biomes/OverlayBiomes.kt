@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer.biomes
 
+import com.skystormer.skysmapexposer.AskAgain
+import com.skystormer.skysmapexposer.zOf
+import com.skystormer.skysmapexposer.xOf
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
@@ -84,7 +87,7 @@ object OverlayBiomes {
 
     /** The far regions last asked about ([want]): kept when room is made. */
     @Volatile private var askedFar: Set<Path> = emptySet()
-    private val failedAt = ConcurrentHashMap<Path, Long>()
+    private val failed = AskAgain<Path> { RETRY_MS }
 
     private val wanted = AtomicReference<Wanted?>()
     @Volatile private var sweeping: Wanted? = null
@@ -98,7 +101,7 @@ object OverlayBiomes {
     private val withTiles = ConcurrentHashMap<Path, MutableSet<Long>>()
 
     /** Regions on screen found to have nothing under them ([mayGuess]), and when: not asked about again for [RETRY_MS]. */
-    private val emptyAt = ConcurrentHashMap<Path, Long>()
+    private val empty = AskAgain<Path> { RETRY_MS }
     private val running = AtomicBoolean()
     private val worker = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer overlay biomes"))
 
@@ -207,7 +210,7 @@ object OverlayBiomes {
      */
     fun isStale(from: Map<String, String>?, madeAt: Long, stored: (Int, Int) -> String?): Boolean {
         if (madeAt == 0L) return true
-        for (tile in holesIn(from)) if (!stored((tile shr 32).toInt(), tile.toInt()).isNullOrEmpty()) return true
+        for (tile in holesIn(from)) if (!stored(xOf(tile), zOf(tile)).isNullOrEmpty()) return true
         return false
     }
 
@@ -228,8 +231,7 @@ object OverlayBiomes {
         val file = fromFile(path)
         if (!Files.exists(file)) return null
         return try {
-            val properties = Properties()
-            Files.newInputStream(file).use(properties::load)
+            val properties = SafeFiles.readProperties(file)
             properties.stringPropertyNames().associateWith { properties.getProperty(it) }
         } catch (e: Exception) {
             null
@@ -300,7 +302,33 @@ object OverlayBiomes {
         Source(folder(session, mapId), session.blueMap, session.tiles, mapId, dimensionId, tileSize)
 
     private fun needsGuess(known: Kept, path: Path, now: Long): Boolean =
-        (known.madeAt == 0L || known.stale) && now - (failedAt[path] ?: 0L) >= RETRY_MS
+        (known.madeAt == 0L || known.stale) && failed.due(path, now)
+
+    private var lookedAt = 0L
+
+    /** Whether to look at what is on screen again, for [wantOnScreen]: every [LOOK_MS]. Client thread. */
+    fun mayLook(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lookedAt < LOOK_MS) return false
+        lookedAt = now
+        return true
+    }
+
+    /**
+     * Asks for guesses ([want]) for what a map has [onScreen], the regions nearest its middle first: for
+     * the nearest [MAX_ON_SCREEN] those the map [hasGaps] in, and of the rest the [far] ones, asked
+     * only when there are more than that.
+     *
+     * At any zoom: guesses made before are read from disk, so they show zoomed out too.
+     */
+    internal fun wantOnScreen(
+        session: Session, dimensionId: String, mapId: String, onScreen: Squares, far: () -> List<Pair<Int, Int>>, hasGaps: (x: Int, z: Int) -> Boolean,
+    ) {
+        val nearest = onScreen.nearestFirst(MAX_ON_SCREEN)
+        val near = nearest.filter { (x, z) -> hasGaps(x, z) }
+        val beyond = if (onScreen.count <= MAX_ON_SCREEN) emptyList() else nearest.toHashSet().let { seen -> far().filter { it !in seen } }
+        want(session, dimensionId, mapId, near, beyond)
+    }
 
     /**
      * Has [regions] ((x, z) pairs, nearest first) of [dimensionId] read, or guessed from
@@ -320,7 +348,7 @@ object OverlayBiomes {
         val left = near.filter { (x, z) ->
             val path = file(folder, x, z)
             val known = kept[path]
-            known == null || (needsGuess(known, path, now) && now - (emptyAt[path] ?: 0L) >= RETRY_MS)
+            known == null || (needsGuess(known, path, now) && empty.due(path, now))
         }.map { (x, z) -> packXZ(x, z) }.toList()
         val farAsked = farRegions.asSequence().take(MAX_FAR)
         askedFar = farAsked.mapTo(HashSet()) { (x, z) -> file(folder, x, z) }
@@ -364,7 +392,7 @@ object OverlayBiomes {
         val inside = regions.filterTo(HashSet(), limits::inside)
         val unmapped = inside.filter { it !in limits.mapped }
         val ordered = unmapped.sortedBy {
-            Squares.distance((it shr 32).toInt(), it.toInt(), BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
+            Squares.distance(xOf(it), zOf(it), BlueMapPicture.REGION, centreX.toDouble(), centreZ.toDouble())
         }
         val index = LongOpenHashSet(finest.size).apply { for ((x, z) in finest) add(packXZ(x, z)) }
         // The edge of BlueMap's map, where it may have been part way through rendering, or render more:
@@ -575,8 +603,8 @@ object OverlayBiomes {
         // Saved again meanwhile: waits until it is quiet.
         if (!settling.remove(ready.key, ready.value)) return true
         val limits = borders[folder] ?: return true
-        val tileX = (tile shr 32).toInt()
-        val tileZ = tile.toInt()
+        val tileX = xOf(tile)
+        val tileZ = zOf(tile)
         var ok = true
         var edge = false
         // The held tiles let go of once for the new picture, not once per region under it, which
@@ -587,8 +615,8 @@ object OverlayBiomes {
             if (!limits.inside(region) || limits.mapped?.contains(region) != false) continue
             withTiles[folder]?.add(region)
             val path = file(folder, x, z)
-            emptyAt.remove(path)
-            failedAt.remove(path)
+            empty.forget(path)
+            failed.forget(path)
             revalidate = tile
             val grid = try {
                 if (guess(source, x, z, keep = false)) lastGuessed else null
@@ -756,23 +784,23 @@ object OverlayBiomes {
         if (!guesses(job.source.dimensionId)) return false.also { wanted.compareAndSet(job, null) }
         for (region in job.regions) {
             if (wanted.get() !== job) return true
-            keptOf(job.source, file(job.source.folder, (region shr 32).toInt(), region.toInt()))
+            keptOf(job.source, file(job.source.folder, xOf(region), zOf(region)))
         }
         for (region in job.far) {
             if (wanted.get() !== job) return true
-            readFar(file(job.source.folder, (region shr 32).toInt(), region.toInt()))
+            readFar(file(job.source.folder, xOf(region), zOf(region)))
         }
         announce()
         val now = System.currentTimeMillis()
         val next = job.regions.firstOrNull {
-            val path = file(job.source.folder, (it shr 32).toInt(), it.toInt())
+            val path = file(job.source.folder, xOf(it), zOf(it))
             needsGuess(keptOf(job.source, path), path, now) && mayGuess(job.source, it, path, now)
         }
         if (next == null) {
             wanted.compareAndSet(job, null)
             return false
         }
-        if (guess(job.source, (next shr 32).toInt(), next.toInt(), keep = true)) madeOnScreen++
+        if (guess(job.source, xOf(next), zOf(next), keep = true)) madeOnScreen++
         return true
     }
 
@@ -786,8 +814,8 @@ object OverlayBiomes {
     private fun mayGuess(source: Source, region: Long, path: Path, now: Long): Boolean {
         val tiled = withTiles[source.folder] ?: return true
         if (region in tiled) return true
-        if (now - (emptyAt[path] ?: 0L) < RETRY_MS) return false
-        val held = BlueMapPicture.tilesInRegion((region shr 32).toInt(), region.toInt(), source.tileSize).any { (tx, tz) ->
+        if (!empty.due(path, now)) return false
+        val held = BlueMapPicture.tilesInRegion(xOf(region), zOf(region), source.tileSize).any { (tx, tz) ->
             !source.tiles.storedHash(TileStore.Key(source.mapId, 1, tx, tz)).isNullOrEmpty()
         }
         val allowed = held && borders[source.folder]?.inside(region) != false
@@ -795,8 +823,8 @@ object OverlayBiomes {
             tiled.add(region)
         } else {
             // Nothing to guess from, or past the world border. Grows as the map is panned: the expired let go of now and then.
-            if (emptyAt.size >= MAX_EMPTY) emptyAt.values.removeIf { now - it >= RETRY_MS }
-            emptyAt[path] = now
+            if (empty.size >= MAX_EMPTY) empty.forgetDue(now)
+            empty.note(path, now)
         }
         return allowed
     }
@@ -825,8 +853,8 @@ object OverlayBiomes {
         while (swept < job.regions.size) {
             if (wanted.get() != null || sweeping !== job) return true
             val region = job.regions[swept]
-            val x = (region shr 32).toInt()
-            val z = region.toInt()
+            val x = xOf(region)
+            val z = zOf(region)
             val path = file(job.source.folder, x, z)
             val known = kept[path]
             val needed = if (known != null) needsGuess(known, path, now) else stale(job.source, path, BiomeGrids.fileTime(path))
@@ -864,12 +892,12 @@ object OverlayBiomes {
             // No guide (it could not be read): never asked again, as [guesses] says no from now on,
             // and this region waits like one that failed, so nothing asks for it over and over.
             val guide = BiomeGuide.forDimension(job.dimensionId) ?: run {
-                failedAt[path] = System.currentTimeMillis()
+                failed.note(path)
                 return false
             }
             // Outside a world (between servers on a network) nothing can be told: tried again later, nothing written.
             val inThisGame = BiomeGrids.inThisGame() ?: run {
-                failedAt[path] = System.currentTimeMillis()
+                failed.note(path)
                 return false
             }
             // The tile cache's pictures as the guess starts, to tell a change during it; before the
@@ -926,15 +954,15 @@ object OverlayBiomes {
                 kept[path] = Kept(grid, BiomeGrids.fileTime(path).takeIf { it != 0L } ?: System.currentTimeMillis(), arrivedMeanwhile, holesIn(noted))
                 version++
             }
-            failedAt.remove(path)
+            failed.forget(path)
             true
         } catch (e: Exception) {
             // BlueMap out of reach, most likely: asked again a while later.
-            failedAt[path] = System.currentTimeMillis()
+            failed.note(path)
             source = null
             loadedPictures.clear()
-            // Left while regions were still in line: each would be a warning of its own.
-            if (e !is BlueMap.Closed) Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
+            // Left while regions were still in line, or BlueMap does not answer: each would be a warning of its own.
+            if (e !is BlueMap.Closed && e !is com.skystormer.skysmapexposer.tiles.TileStore.NotAnswering) Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
     }
@@ -971,11 +999,11 @@ object OverlayBiomes {
         settling.clear()
         renderFailures.clear()
         partial.clear()
-        emptyAt.clear()
+        empty.clear()
         kept.clear()
         far.clear()
         askedFar = emptySet()
-        failedAt.clear()
+        failed.clear()
         version++
     }
 
@@ -995,6 +1023,7 @@ object OverlayBiomes {
     private const val MAX_KEPT = 1280
     /** The most regions on screen read or guessed first, the nearest the middle. */
     const val MAX_ON_SCREEN = 1024
+    private const val LOOK_MS = 500L
     /** The most regions on screen beyond those kept coarse ([far]): 2 KB each. */
     const val MAX_FAR = 8192
     private const val RETRY_MS = 60_000L
@@ -1002,7 +1031,7 @@ object OverlayBiomes {
     /** BlueMap tiles loaded at once for a region ([tileLoaders]); a region reads up to 9. */
     private const val TILE_LOADERS = 4
 
-    /** Past this many regions found empty ([emptyAt]), those expired are let go of. */
+    /** Past this many regions found empty ([empty]), those expired are let go of. */
     private const val MAX_EMPTY = 8192
 
     /** The most tiles watched while BlueMap renders them ([settling]); past it, new ones wait for the next join's sweep. */

@@ -1,7 +1,9 @@
 package com.skystormer.skysmapexposer.download.xaero
 
+import com.skystormer.skysmapexposer.isSameFolder
+import com.skystormer.skysmapexposer.download.DownloadStart
 import com.skystormer.skysmapexposer.backups.Backups
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.terrain.DetailedBlueMap
 import com.skystormer.skysmapexposer.Ui
@@ -91,12 +93,20 @@ object XaeroWriter {
         val dimension = processor.mapWorld?.currentDimension ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_no_dimension")
         val dimensionId = dimension.dimId?.identifier()?.toString() ?: return null to Ui.text("skysmapexposer.xaero.xaeros_dimension_has_no")
         if (wanted != null && wanted != dimensionId) {
-            val name = Ui.dimensionName(wanted) ?: wanted
+            val name = Ui.nameOf(wanted)
             return null to Ui.text("skysmapexposer.download.that_map_switch_world", name, name)
         }
         val multiworld = dimension.currentMultiworld ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
         val base = dimension.mainFolderPath?.resolve(multiworld) ?: return null to Ui.text("skysmapexposer.xaero.xaero_has_not_chosen")
         return Shown(processor, dimensionId, base, processor.currentCaveLayer) to null
+    }
+
+    /** The layer the world map draws now, if it is [dimension]'s. */
+    fun drawn(dimension: String): MapLayers.Drawn? {
+        val shown = shown(dimension).first ?: return null
+        val world = shown.processor.mapWorld
+        val start = world.currentDimension?.layeredMapRegions?.getLayer(shown.layer)?.caveStart ?: return null
+        return MapLayers.Drawn(shown.layer, shown.folder, start, shown.processor.caveModeDepthConfig, world.isIgnoreHeightmaps)
     }
 
     /** What a region write came to, for the log and the progress line. */
@@ -138,7 +148,7 @@ object XaeroWriter {
                 if (hasFullSource(region)) return region
             }
             if (region.canRequestReload_unsynced()) {
-                if (Files.exists(folder.resolve(MapBackup.regionFile(x, z)))) region.setHasHadTerrain()
+                if (Files.exists(folder.resolve(XaeroBackups.regionFile(x, z)))) region.setHasHadTerrain()
                 // Marked as being written, a region loads its full data rather than just the
                 // picture Xaero cached of it.
                 if (!region.isBeingWritten) markedByUs.add(region)
@@ -251,9 +261,16 @@ object XaeroWriter {
         dimension.currentMultiworld?.let { dimension.mainFolderPath?.resolve(it) }?.let { layerFolder(it, layer) }
 
     /** Whether [folder] is that of [layer] of the map Xaero has of [dimension] just now ([folderNow]). */
-    fun isFolderNow(dimension: MapDimension, layer: Int, folder: Path): Boolean = sameFolder(folderNow(dimension, layer), folder)
+    fun isFolderNow(dimension: MapDimension, layer: Int, folder: Path): Boolean = isSameFolder(folderNow(dimension, layer), folder)
 
-    internal fun sameFolder(a: Path?, b: Path): Boolean = a != null && a.toAbsolutePath().normalize() == b.toAbsolutePath().normalize()
+    /**
+     * Whether Xaero still has open the map [folder] is of: that of cave [layer] of [dimensionId], in the same world. On a
+     * network it can turn to another world's within the same dimension, and what it holds then is that one's.
+     */
+    fun isShowing(processor: MapProcessor, dimensionId: String, layer: Int, folder: Path): Boolean {
+        val dimension = processor.mapWorld?.currentDimension ?: return false
+        return dimension.dimId?.identifier()?.toString() == dimensionId && isFolderNow(dimension, layer, folder)
+    }
 
     /**
      * Writes Xaero's 64-block tile chunks [from] until [until] (numbered `x * 8 + z` within the
@@ -340,7 +357,7 @@ object XaeroWriter {
      * its file is looked at besides ([Backups.wasSaved]). Client thread.
      */
     class Save(val region: MapRegion, folder: Path) {
-        private val file = folder.resolve(MapBackup.regionFile(region.regionX, region.regionZ))
+        private val file = folder.resolve(XaeroBackups.regionFile(region.regionX, region.regionZ))
         private val before = Backups.dateOf(file)
         private val hadLand = holdsLand(region)
         val asked = System.currentTimeMillis()
@@ -355,6 +372,9 @@ object XaeroWriter {
             }
         }.also { if (it != SaveState.WAITING) ended = it }
     }
+
+    /** The chunks Xaero holds of [region], numbered `z * 32 + x`. */
+    fun landIn(region: MapRegion): java.util.BitSet = synchronized(region) { gaps(region, null, null).apply { flip(0, 1024) } }
 
     /** Whether Xaero holds any chunk of [region]. */
     fun holdsLand(region: MapRegion): Boolean = synchronized(region) { gaps(region, null, null).cardinality() < 1024 }
@@ -389,19 +409,12 @@ object XaeroWriter {
      * season ([age]). Empty when the region is mapped everywhere it would write. The caller holds
      * the region's lock; client thread, as [MapAge] is.
      */
-    fun gaps(region: MapRegion, area: com.skystormer.skysmapexposer.download.BlockArea?, age: MapAge?): java.util.BitSet {
-        val gaps = java.util.BitSet()
-        for (i in 0 until 1024) {
-            val cx = region.regionX * 32 + (i and 31)
-            val cz = region.regionZ * 32 + (i shr 5)
-            // A chunk only partly inside is never written into while unmapped ([writeTileChunk]).
-            if (area != null && !(area.contains(cx * 16, cz * 16) && area.contains(cx * 16 + 15, cz * 16 + 15))) continue
+    fun gaps(region: MapRegion, area: com.skystormer.skysmapexposer.download.BlockArea?, age: MapAge?): java.util.BitSet =
+        DownloadStart.gapsIn(region.regionX, region.regionZ, area, isOld = { _, cx, cz -> age?.isOld(cx, cz) == true }) { i ->
             val tileChunk = region.getChunk((i and 31) shr 2, (i shr 5) shr 2)
             val tile = tileChunk?.takeIf { it.loadState == LOADED }?.getTile(i and 3, (i shr 5) and 3)
-            if (tile == null || !tile.isLoaded || age?.isOld(cx, cz) == true) gaps.set(i)
+            tile == null || !tile.isLoaded
         }
-        return gaps
-    }
 
     /** Writes tile chunk ([tileChunkX], [tileChunkZ]) of [pixels] into [region], of the dimension Xaero shows. */
     internal fun writeTileChunk(
@@ -486,7 +499,8 @@ object XaeroWriter {
                 }
                 if (loaded) tally.replacedChunks++ else tally.newChunks++
                 tile.worldInterpretationVersion = 1
-                if (!mapped) tile.setWrittenCave(SURFACE, 0)
+                // Xaero also darkens the ground of a cave layer by how far below this it is.
+                if (!mapped || pixels.caveStart != SURFACE) tile.setWrittenCave(pixels.caveStart, pixels.caveDepth)
                 tileChunk.setTile(tileX, tileZ, tile, processor.blockStateShortShapeCache, processor)
                 tile.setWrittenOnce(true)
                 tile.isLoaded = true
@@ -511,12 +525,16 @@ object XaeroWriter {
         val regionX: Int
         val regionZ: Int
 
+        /** Where the ground was looked for on a cave layer ([MapLayers.Drawn]). */
+        val caveStart: Int get() = SURFACE
+        val caveDepth: Int get() = 0
+
         /** How many of the 256 blocks of chunk ([chunkInRegionX], [chunkInRegionZ]) this has. */
         fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int
 
         fun block(processor: MapProcessor, px: Int, pz: Int, old: MapBlock?, tally: Tally): MapBlock?
 
-        /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([MapClear]). */
+        /** Whether what your map has of chunk ([chunkX], [chunkZ]) is to be taken off it ([XaeroClear]). */
         fun clears(chunkX: Int, chunkZ: Int): Boolean = false
 
         /** Chunk ([chunkX], [chunkZ]) was written; [newBiomes] if any block of it got a biome your map did not have. */
@@ -530,6 +548,17 @@ object XaeroWriter {
 
         /** Called when chunk ([chunkInRegionX], [chunkInRegionZ]) was written or confirmed matching BlueMap. */
         fun onSyncedChunk(chunkInRegionX: Int, chunkInRegionZ: Int) {}
+    }
+
+    /**
+     * [pixels] for a region that was not copied, as it had no land you were in ([com.skystormer.skysmapexposer.backups.NotCopied]).
+     * If you came there in the meantime, those chunks stay as you see them.
+     */
+    class NotOverYours(private val pixels: Pixels, private val visited: (Int, Int) -> Boolean) : Pixels by pixels {
+        override fun countInChunk(chunkInRegionX: Int, chunkInRegionZ: Int): Int =
+            if (visited(regionX * 32 + chunkInRegionX, regionZ * 32 + chunkInRegionZ)) 0 else pixels.countInChunk(chunkInRegionX, chunkInRegionZ)
+
+        override fun clears(chunkX: Int, chunkZ: Int): Boolean = !visited(chunkX, chunkZ) && pixels.clears(chunkX, chunkZ)
     }
 
     /** A region of BlueMap's picture, as blocks whose colours Xaero would draw closest to it. */

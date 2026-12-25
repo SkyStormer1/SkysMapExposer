@@ -1,4 +1,5 @@
 package com.skystormer.skysmapexposer.terrain
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Ui
 
 /**
@@ -56,11 +57,13 @@ class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
         if (target !in active) return null
         return try {
             action()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Another version of the mod than this fits drops out too; running out of memory is the fill's own.
+            if (e !is Exception && e !is LinkageError) throw e
             active.remove(target)
             notes.add(
                 if (nowIn != null && nowIn != startedIn) Ui.text("skysmapexposer.fill.stopped_when_you_left", target.name, startedIn)
-                else Ui.text("skysmapexposer.fill.target_stopped", target.name, e.message ?: e.javaClass.simpleName),
+                else Ui.text("skysmapexposer.fill.target_stopped", target.name, e.said),
             )
             null
         }

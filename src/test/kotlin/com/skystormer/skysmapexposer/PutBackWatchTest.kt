@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.skystormer.skysmapexposer.backups.View
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroRegionReturn
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -89,10 +89,10 @@ class PutBackWatchTest {
         Files.createDirectories(root.resolve("caves"))
         Files.writeString(root.resolve("cache_notes.txt"), "")
         Files.writeString(root.resolve("0_0.zip"), "")
-        val found = MapBackup.cacheFolders(root)
+        val found = XaeroRegionReturn.cacheFolders(root)
         assertEquals(caches.toSet(), found.toSet())
         for (cache in caches) for (name in listOf("0_0.xwmc", "0_0.xwmc.outdated", "0_1.xwmc")) Files.writeString(cache.resolve(name), "")
-        MapBackup.forgetPicture(found, "0_0")
+        XaeroRegionReturn.forgetPicture(found, "0_0")
         for (cache in caches) assertEquals(listOf("0_1.xwmc"), Files.list(cache).use { files -> files.map { it.fileName.toString() }.toList() })
     }
 }

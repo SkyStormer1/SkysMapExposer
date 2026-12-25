@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.pins.Markers
@@ -67,7 +68,7 @@ object MapBorder {
             ) to null
         }
         val level = Minecraft.getInstance().level ?: return null to Ui.text("skysmapexposer.common.not_in_world")
-        if (level.dimension().identifier().toString() != dimensionId) {
+        if (MapExposerClient.dimensionOf(level) != dimensionId) {
             return null to Ui.text("skysmapexposer.border.no_border_known", name, name, byHand)
         }
         val border = level.worldBorder

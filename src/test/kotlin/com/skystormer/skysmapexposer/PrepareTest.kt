@@ -89,6 +89,8 @@ class PrepareTest {
     private lateinit var server: HttpServer
     private val tileRequests = AtomicInteger()
     @Volatile private var down = false
+    @Volatile private var status = 503
+    private val refused = AtomicInteger()
 
     @BeforeEach
     fun start() {
@@ -96,7 +98,8 @@ class PrepareTest {
         server.createContext("/") { exchange ->
             val path = exchange.requestURI.path
             if (down && path.contains("/tiles/")) {
-                exchange.sendResponseHeaders(503, -1)
+                refused.incrementAndGet()
+                exchange.sendResponseHeaders(status, -1)
                 exchange.close()
                 return@createContext
             }
@@ -130,6 +133,39 @@ class PrepareTest {
             down = false
             assertEquals(TileStore.Prepared.ASKED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
             assertEquals(TileStore.Prepared.NOT_ASKED, store.prepare(TileStore.Key("world", 1, 0, 0), 1, 4))
+        } finally {
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a tile due for a check while BlueMap is not answering is not counted as checked`(@TempDir folder: Path) {
+        val workers = Executors.newSingleThreadExecutor()
+        try {
+            val store = TileStore(blueMap(), folder, workers)
+            val key = TileStore.Key("world", 1, 0, 0)
+            fun look(): TileStore.Tile {
+                val tile = store.get(key, 1, 4)
+                workers.submit {}.get()
+                return tile
+            }
+            val tile = look()
+            assertEquals(TileStore.State.READY, tile.state)
+            val hardAt = tile.hardAt
+            down = true
+            var before = -1
+            var other = 1
+            while (refused.get() != before) {
+                before = refused.get()
+                store.prepare(TileStore.Key("world", 1, other++, 0), 1, 4)
+            }
+            tile.checkedAt = 1L
+            look()
+            assertEquals(before, refused.get(), "it was not asked for")
+            assertEquals(1L, tile.checkedAt)
+            assertEquals(hardAt, tile.hardAt)
+            assertTrue(tile.checkAgainAt > System.currentTimeMillis(), "nor is it tried again at every frame")
+            assertFalse(store.get(key, 1, 4).refreshing)
         } finally {
             workers.shutdownNow()
         }
@@ -192,5 +228,54 @@ class PrepareTest {
         assertTrue(MapPrep.finished(refresh = false, failures = 2, leftOut = leftOut).let { it.startsWith("Map ready (left out") && it.endsWith("except 2 tiles BlueMap did not give; they load when you look at them") })
         assertEquals("BlueMap terrain refresh finished with 4 tile requests failing", MapPrep.finished(refresh = true, failures = 4, leftOut = ""))
         assertEquals("BlueMap terrain refreshed", MapPrep.finished(refresh = true, failures = 0, leftOut = ""))
+    }
+
+    @Test
+    fun `a BlueMap that does not answer is left alone after a few tiles, but one that refuses a tile is not`(@TempDir folder: Path) {
+        val store = TileStore(blueMap(), folder, Executors.newSingleThreadExecutor())
+        fun prepare(x: Int) = store.prepare(TileStore.Key("world", 1, x, 0), 1, 4)
+        assertEquals(TileStore.Prepared.ASKED, prepare(0))
+        down = true
+        for (x in 1..30) assertEquals(TileStore.Prepared.FAILED, prepare(x))
+        assertEquals(5, refused.get(), "the others are not asked for")
+        // On disk already: no need of BlueMap, and no sign of it.
+        assertEquals(TileStore.Prepared.NOT_ASKED, prepare(0))
+        assertEquals(TileStore.Prepared.FAILED, prepare(1))
+        // Its pause is over: one tile tells.
+        val pause = TileStore::class.java.getDeclaredField("failing").apply { isAccessible = true }.get(store)
+        FailurePause::class.java.getDeclaredField("until").apply { isAccessible = true }.setLong(pause, System.nanoTime() - 1)
+        prepare(1)
+        prepare(2)
+        assertEquals(6, refused.get())
+        FailurePause::class.java.getDeclaredField("until").apply { isAccessible = true }.setLong(pause, System.nanoTime() - 1)
+        down = false
+        for (x in 1..30) assertEquals(TileStore.Prepared.ASKED, prepare(x))
+
+        down = true
+        status = 403
+        for (x in 31..50) assertEquals(TileStore.Prepared.FAILED, prepare(x))
+        assertEquals(6 + 20, refused.get())
+    }
+
+    @Test
+    fun `preparing stops at the tile cache's limit, and says so`(@TempDir folder: Path) {
+        val store = TileStore(blueMap(), folder, Executors.newSingleThreadExecutor())
+        val key = TileStore.Key("world", 1, 0, 0)
+        assertFalse(store.isOnDisk(key))
+        store.prepare(key, 1, 4)
+        assertTrue(store.isOnDisk(key))
+        val size = Files.size(folder.resolve("world/1/0_0.smet"))
+        assertEquals(size, store.added.get())
+        // The same tile again takes no more.
+        store.refreshForPreparation(key, 1, 4) { false }
+        assertEquals(size, store.added.get())
+
+        // What a trimmed cache is left with is full, or each join would trim it and fill it again.
+        assertTrue(TileCache.isFull(900, 1000))
+        assertFalse(TileCache.isFull(899, 1000))
+        val said = MapPrep.finished(refresh = false, failures = 1, leftOut = "", noRoom = 12)
+        assertTrue(said.startsWith("Map ready, except 12 tiles the tile cache has no room for (its limit is "), said)
+        assertTrue(said.endsWith(". BlueMap did not give 1 more tile"), said)
+        assertFalse("BlueMap did not" in MapPrep.finished(refresh = false, failures = 0, leftOut = "", noRoom = 12))
     }
 }
