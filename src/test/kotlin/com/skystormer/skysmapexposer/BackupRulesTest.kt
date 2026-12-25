@@ -477,6 +477,21 @@ class BackupRulesTest {
     }
 
     @Test
+    fun `takeIn with no cleared folder still notes regions without copies`() {
+        val before = Files.createDirectories(root.resolve("2026-01-05_12-00-00-Overworld"))
+        Backups.Origin(world, SURFACE, map, "here", 1).write(before)
+        Files.writeString(before.resolve("0,0.png"), "existing copy")
+
+        Backups.takeIn(null, before, listOf("0,0.png", "1,0.png"))
+
+        assertEquals("existing copy", Files.readString(before.resolve("0,0.png")))
+        assertFalse(Files.exists(before.resolve("0,0.png" + NotCopied.SUFFIX)))
+        val notes = NotCopied.readAll(before, Files.list(before).use { it.map { p -> p.fileName.toString() }.toList() })
+        assertEquals(listOf("1,0.png"), notes.map { it.region })
+        assertEquals(listOf(NotCopied.Why.NOT_VISITED), notes.map { it.why })
+    }
+
+    @Test
     fun `an undo you left before it was done is known the next time, once`() {
         assertNull(UnfinishedUndo.read(root))
         UnfinishedUndo(".zip", "download from BlueMap at 10:00", redo = false).write(root)

@@ -1291,6 +1291,7 @@
   "skysmapexposer.backup.clear_stopped": "Not done yet, nothing was put back: %s. You can try again.",
   "skysmapexposer.backup.cannot_redo": "%s can't be redone: it only had downloaded land, which is not copied. Download it again.",
   "skysmapexposer.backup.cannot_undo": "%s can't be undone. %s",
+  "skysmapexposer.backup.changed_meanwhile": "Your map changed meanwhile; try again.",
   "skysmapexposer.backup.not_undone": "Not undone: %s. You left before it was done.  ",
   "skysmapexposer.backup.not_redone": "Not redone: %s. You left before it was done.  ",
   "skysmapexposer.backup.not_restored": "Not restored: %s. You left before it was done.  ",

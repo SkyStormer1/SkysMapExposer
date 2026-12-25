@@ -254,7 +254,7 @@ object BackupCommands {
                     }
                     return@restore ended(null, note)
                 }
-                if (plan.clear.isEmpty() || cleared == null) return@restore ended(restored, note)
+                if (plan.clear.isEmpty()) return@restore ended(restored, note)
                 // All in one copy of before, for a redo (also when the restore stopped partway).
                 background("SkysMapExposer undo notes") {
                     Log.guarded("Could not keep what an undo cleared") {
@@ -397,10 +397,13 @@ object BackupCommands {
         // never goes into whatever map is on screen. `restore` by name can still, with its warning.
         if (preview.origin == null) return cannot(Ui.text("skysmapexposer.backup.history_copy_no_origin", name, name))
         plan(preview, redo, failed = { cannot("") }) { plan ->
-            if (plan.any) return@plan then(Next.Can(history, step, preview, plan))
+            // Read again: a download may have ended while this was worked out.
+            val history = history(root)
+            val still = history.still(step, redo) ?: return@plan cannot(Ui.text("skysmapexposer.backup.changed_meanwhile"))
+            if (plan.any) return@plan then(Next.Can(history, still, preview, plan))
             // Nothing of it was yours, so nothing was kept.
-            val said = if (redo) Ui.text("skysmapexposer.backup.cannot_redo", step.what) else Ui.text("skysmapexposer.backup.cannot_undo", step.what, plan.describe(redo = false).trim())
-            then(Next.Cannot(said, error = false, never = history to step))
+            val said = if (redo) Ui.text("skysmapexposer.backup.cannot_redo", still.what) else Ui.text("skysmapexposer.backup.cannot_undo", still.what, plan.describe(redo = false).trim())
+            then(Next.Cannot(said, error = false, never = history to still))
         }
     }
 
@@ -435,13 +438,8 @@ object BackupCommands {
             )
             return
         }
-        // Re-check that this step is still the current undo/redo target before starting and before saving.
-        val currentBefore = history(root)
-        val expectedBefore = if (redo) currentBefore.toRedo(adapter.regionExtension) else currentBefore.toUndo(adapter.regionExtension)
-        if (expectedBefore?.batch != step.batch || expectedBefore.redo != step.redo) {
-            context.source.sendError(Component.literal(Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups")))
-            return
-        }
+        // Nothing else can change the history meanwhile: no job or other restore starts while this runs. Once it is
+        // over, [history] is saved over what is noted while it is not.
         val begun = beginning(root, adapter.regionExtension, step.what, redo)
         val unfinished = UnfinishedUndo(adapter.regionExtension, step.what, redo).also { it.write(root) }
         preview.started = {
@@ -460,15 +458,8 @@ object BackupCommands {
                 begun(restored.before)
                 return@carryOut stoppedPartWay(context, restored, note)
             }
-            val latest = history(root)
-            val currentStep = if (redo) latest.toRedo(adapter.regionExtension) else latest.toUndo(adapter.regionExtension)
-            if (currentStep != null && currentStep.batch == step.batch && currentStep.redo == step.redo) {
-                if (redo) latest.redone(currentStep, restored.before) else latest.undone(currentStep, restored.before)
-                save(root, latest)
-            } else {
-                // A concurrent history change happened while planning/running; record this as a new step instead of overwriting it.
-                Log.warn("Undo history changed while {} ran; keeping the newer history intact", if (redo) "redo" else "undo")
-            }
+            if (redo) history.redone(step, restored.before) else history.undone(step, restored.before)
+            save(root, history)
             withButton(!redo, Ui.text(if (redo) "skysmapexposer.backup.takes_back_again" else "skysmapexposer.backup.puts_back_again")) { button ->
                 context.source.sendFeedback(withIt(Ui.text(if (redo) "skysmapexposer.backup.redid" else "skysmapexposer.backup.undid", step.what, where, plan.done()), button))
                 note?.let { context.source.sendFeedback(Component.literal("§7$it")) }
