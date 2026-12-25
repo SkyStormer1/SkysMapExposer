@@ -799,7 +799,7 @@
   "skysmapexposer.map.journeymap_plugin": "JourneyMap plugin: ",
   "skysmapexposer.map.loaded": "§aloaded",
   "skysmapexposer.map.not_started_api": "§cnot started (needs JourneyMap's API 2)",
-  "skysmapexposer.map.on_journeymap": "On JourneyMap: %s, %s%s",
+  "skysmapexposer.map.on_journeymap": "On JourneyMap: %s%s",
   "skysmapexposer.jm.markers_count.one": "%s marker",
   "skysmapexposer.jm.markers_count.other": "%s markers",
   "skysmapexposer.jm.outlines_count.one": "%s outline",
