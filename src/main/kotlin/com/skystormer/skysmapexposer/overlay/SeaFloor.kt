@@ -213,9 +213,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         if (now - prunedAt > PRUNE_EVERY_MS) {
             prunedAt = now
             val idle = builds.values.filter { now - it.wantedAt > IDLE_MS && it !== build }
+            if (idle.isNotEmpty()) letGoOf(queued, idle.toHashSet())
             for (old in idle) {
                 builds.remove(old.tile.key)
-                queued.values.forEach { it.remove(old) }
                 if (!old.ahead && old.listed && !old.composing && old.waiting.isEmpty() && old.arrived.isEmpty() && old.generation == generation) {
                     finished.add(old.tile)
                 }
@@ -736,6 +736,19 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
         /** The light Xaero gives flat ground at the sea's surface: what the picture's water was lit by. */
         private val FLAT_WATER_LIGHT = TilePixels.xaeroLight(SEA_LEVEL, SEA_LEVEL, SEA_LEVEL)
+
+        /**
+         * Takes the builds [gone] off the download list [queued], and the 3D tiles none is left waiting
+         * for. The list is gone through once for all of them: once for each froze the game for seconds,
+         * with hundreds let go of after zooming out. One asked for again meanwhile is back on the list
+         * the next time its tile is drawn ([queue]).
+         */
+        internal fun <T, B> letGoOf(queued: MutableMap<T, MutableSet<B>>, gone: Set<B>) {
+            queued.values.removeIf { waiting ->
+                waiting.removeIf { it in gone }
+                waiting.isEmpty()
+            }
+        }
 
         /** Nothing there: no 3D tile, or no water over a bed in it. */
         private val NOTHING = FloorColumns(0)

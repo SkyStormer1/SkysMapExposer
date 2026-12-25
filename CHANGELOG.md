@@ -30,6 +30,7 @@ Fixes only: nothing new, and no settings changed.
 - A map file, ping or shared waypoint that names a dimension in a way that leads to another folder is turned away.
 - Filling **Bobby** no longer writes over land you explored in another Minecraft version. Bobby does not load such chunks until you upgrade them, and the fill took that for nothing saved there. Filling **Distant Horizons** leaves places alone that Distant Horizons fails to read. Neither writes over land you walk through while the fill runs.
 - Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30.
+- The game no longer freezes for a few seconds now and then with the full map open and the sea floor shown, after zooming out or moving the map a lot.
 - When Minecraft runs low on memory during a far terrain fill, chat says so once, when the fill ends, instead of again and again while it runs. Live sync says it at most once each time you play. The bar at the top still shows when they are paused.
 
 ## 1.12.3
