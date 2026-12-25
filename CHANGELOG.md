@@ -120,12 +120,13 @@ One section per version, newest first, written from the commits when the version
 - With little memory left, changing dimension no longer keeps the old world in memory.
 - Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
 - Live sync no longer starts over at every tick while Voxy is switched off.
-- **The settings are easier to find your way in**: each tab says what it is for, its settings are in groups, and many have clearer names. Their tooltips show under the row, not over its slider or switch. By SkyExit.
-- **The settings are in German too**, by SkyExit.
+- **The settings are easier to find your way in**: each tab says what it is for, its settings are in groups, and many have clearer names. Their tooltips show under the row, not over its slider or switch.
+- **All of the settings are in German too.**
 - An undo that stops part way can be taken back whole: what it had cleared by then goes back too.
 - A copy of your map that failed no longer counts towards the size limit for backups.
 - A friend's cave map on Xaero's map no longer takes the notes off the surface above it.
 - On JourneyMap's map, a click where this mod's two panels overlap goes to the one in front.
+- Thank you to [SkyExit](https://github.com/SkyExit) for the last six, in [pull request #20](https://github.com/SkyStormer1/SkysMapExposer/pull/20).
 
 ## 1.12.4
 

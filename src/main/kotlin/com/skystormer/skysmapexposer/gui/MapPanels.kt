@@ -60,11 +60,12 @@ object MapPanels {
         }
         //?}
         ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
-            val box = panels.lastOrNull { it.search.widgetVisible && it.search.isMouseOver(event.x(), event.y()) }
+            fun inBox(panel: SearchPanel) = panel.search.widgetVisible && panel.search.isMouseOver(event.x(), event.y())
             // Any button over a panel is the panel's, as on Xaero's map ([XaeroPanelClicks]), so a
             // right-click there does not open JourneyMap's menu for the spot under it. Only the
-            // left button does anything in one.
-            val panel = box ?: panels.lastOrNull { it.widgetVisible && it.isMouseOver(event.x(), event.y()) }
+            // left button does anything in one. The one in front, also over a search box behind it.
+            val panel = panels.lastOrNull { inBox(it) || it.widgetVisible && it.isMouseOver(event.x(), event.y()) }
+            val box = panel?.takeIf(::inBox)
             for (other in panels) if (other !== panel) other.search.isFocused = false
             if (panel == null) return@register true
             if (box != null) {
