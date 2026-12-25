@@ -755,8 +755,8 @@ language, in a resource pack or sent as a pull request, translates the mod, and 
 as it likes. The map bar, settings tabs and menu editor follow a change of language without a
 restart.
 
-A German translation (`de_de.json`) covers the setup line, the update notice, the minimap
-players setting, and the live sync and far-terrain options, thanks to SkyExit.
+A German translation (`de_de.json`) covers all of the settings, the setup line, the update notice and
+most of live sync, thanks to [SkyExit](https://github.com/SkyExit).
 
 ## Building
 
@@ -799,18 +799,23 @@ screenshots; those of 1.10.0 come from a test world with made-up players.
 
 ## Thanks
 
-- **[SkyExit](https://github.com/SkyExit)** contributed live BlueMap updates on Folia servers
-  (the tile feed BlueMap 5.23 added), the **Detailed** download quality from BlueMap's 3D tiles,
-  finding a server's BlueMap by itself, player heads on Xaero's and JourneyMap's minimaps,
-  **Always show BlueMap on top**, the update notice, the German translation, and the
-  release workflow, in [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
-- **[SkyExit](https://github.com/SkyExit)** and **[SkyStormer1](https://github.com/SkyStormer1)** together made the list of
-  blocks downloads into Xaero's map choose from, SkyExit's part in
-  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8). From the same pull request, SkyExit made
-  the 26.4 version keep drawing the map's buttons if hiding their tooltips under a panel fails.
-- **[SkyExit](https://github.com/SkyExit)** made the settings clearer, with a line on each tab that says what it is for, groups
-  and better names, kept their tooltips off the sliders, translated all of the settings into German, and fixed faults in undo,
-  backups, JourneyMap's downloads and land from the server, in
+**[SkyExit](https://github.com/SkyExit)** made a big part of this mod. Some of it has moved to other files or been built on
+since; it is his work all the same:
+
+- **Live BlueMap updates**, on Folia servers too (the tile feed BlueMap 5.23 added), the **Detailed** download quality from
+  BlueMap's 3D tiles, finding a server's BlueMap by itself, player heads on Xaero's and JourneyMap's minimaps,
+  **Always show BlueMap on top**, the update notice, the German translation, and the release workflow, in
+  [pull request #5](https://github.com/SkyStormer1/SkysMapExposer/pull/5).
+- **Live sync**: for Voxy, and for your own map on Xaero's World Map and JourneyMap. What keeps Bobby and Distant Horizons up to
+  date, and the land from the server on your map, are built on it. In [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8).
+- **The far terrain fill's Hybrid and Surface sources** and filling the whole map, the progress bar at the top of the screen, live
+  updates on Xaero's map without black flashes, and on 26.4 that the map's buttons are still drawn if hiding their tooltips fails, in
+  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8).
+- **The blocks downloads into Xaero's map choose from**, together with [SkyStormer1](https://github.com/SkyStormer1), in
+  [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8).
+- **Smooth settings** with a big synced map, in [pull request #11](https://github.com/SkyStormer1/SkysMapExposer/pull/11).
+- **The settings as they are now**: a line on each tab that says what it is for, groups and better names, tooltips that stay off
+  the sliders, all of it in German, and fixes to undo, backups, JourneyMap's downloads and land from the server, in
   [pull request #20](https://github.com/SkyStormer1/SkysMapExposer/pull/20).
 
 ## License
