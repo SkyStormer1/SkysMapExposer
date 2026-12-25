@@ -59,6 +59,32 @@ class VoxyGuardTest {
     }
 
     @Test
+    fun `it is looked for once it was left alone long enough, and left alone longer if it can't be written to`() {
+        var asked = 0
+        guard.lookAgain { ++asked }
+        assertEquals(0, asked, "nothing is wrong")
+        repeat(3) { fail() }
+        guard.lookAgain { ++asked }
+        assertEquals(0, asked, "too soon")
+        now = 30_000_000_000L
+        guard.lookAgain { throw IllegalStateException("still gone") }
+        assertEquals(0, back)
+        now += 60_000_000_000L
+        guard.lookAgain { ++asked }
+        guard.lookAgain { ++asked }
+        assertEquals(1, asked, "once")
+        assertEquals(1, back)
+        assertEquals("still gone", guard.error, "not known to work yet")
+        fail()
+        now += 119_000_000_000L
+        assertNull(guard.ask { 1 })
+        now += 1_000_000_000L
+        assertEquals(1, guard.ask { 1 })
+        assertEquals(2, back)
+        assertNull(guard.error)
+    }
+
+    @Test
     fun `that it can be read does not show that it can be written to`() {
         repeat(2) {
             assertEquals(5, guard.ask({ false }) { 5 })

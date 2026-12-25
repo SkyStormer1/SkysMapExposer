@@ -507,8 +507,9 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
 - **Light on memory and the server.** It works a few chunks at a time, nearest first, from where you
   are now as you move, so memory use stays the same however far you fill, and waits whenever a mod
   falls behind. When Minecraft gets close to running out of memory it slows down and warns you in
-  chat, and when it is almost out it pauses until there is room; live sync does the same. With
-  Worldmap live sync on, the two take turns. BlueMap's 3D tiles
+  chat, and when it is almost out it pauses until there is room; live sync does the same. Live sync
+  also pauses while less than 1 GB is free on your drive. With Worldmap live sync on, the two take
+  turns. BlueMap's 3D tiles
   are downloaded three at a time, since BlueMap usually runs on the game server, and not saved: a
   few thousand blocks of them come to several GB, more than the mods keep of the same land.
 - **Asks first.** Before the fill starts it checks (with a few downloads) that BlueMap has 3D tiles where you are

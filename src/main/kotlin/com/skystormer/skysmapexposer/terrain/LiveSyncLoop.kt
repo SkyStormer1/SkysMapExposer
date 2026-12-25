@@ -112,6 +112,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             val now = System.currentTimeMillis()
             saveNowAndThen(now)
             beginCheck(now)
+            voxyAgain()
             if (changedHires(now)) continue
             val worldMapQueueFull = job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true
             if (!worldMapQueueFull && (changedSurface(now) || tileFromScreen())) continue
@@ -183,6 +184,16 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             checks.leftToServer.clear()
             checks.flatToCheck += checks.flatOver3d()
         }
+    }
+
+    /** Looks for Voxy again after trouble with it, and once it is there goes through all ground again: new ground now, and what changed with the next check. */
+    private fun voxyAgain() {
+        if (!job.voxyEnabled) return
+        job.voxy.lookAgain { job.target?.wantsSectionColumn(playerChunkX shr 1, playerChunkZ shr 1) }
+        if (!job.voxyIsBack) return
+        job.voxyIsBack = false
+        job.revalidateRequested = true
+        startQueues(playerChunkX, playerChunkZ, syncRadius)
     }
 
     /** How far from you Voxy gets 3D ground, 0 for no limit: in Hybrid only near you. */

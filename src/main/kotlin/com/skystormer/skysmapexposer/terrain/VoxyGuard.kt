@@ -44,10 +44,21 @@ internal class VoxyGuard(
         }
     }
 
+    /**
+     * Once Voxy was left alone long enough, sees by [read] whether it is there again. Nothing else might ask it any more, as
+     * live sync has gone past all ground by then. If it then can't be written to, it is left alone at once, and longer.
+     */
+    fun lookAgain(read: () -> Any?) {
+        if (leftAlone && ask({ false }, read) != null) noLongerAlone()
+    }
+
     private fun worked() {
         pause.succeeded()
         error = null
-        if (!leftAlone) return
+        if (leftAlone) noLongerAlone()
+    }
+
+    private fun noLongerAlone() {
         leftAlone = false
         isBack()
     }

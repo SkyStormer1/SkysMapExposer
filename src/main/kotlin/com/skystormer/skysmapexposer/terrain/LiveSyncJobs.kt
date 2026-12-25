@@ -78,7 +78,7 @@ internal object LiveSyncJobs {
         @Volatile var target = target
 
         /** Everything asked of [target] on live sync's thread goes through this. */
-        val voxy = VoxyGuard(warn = { if (isHere()) Log.warn("{}", it) }) { revalidateRequested = true }
+        val voxy = VoxyGuard(warn = { if (isHere()) Log.warn("{}", it) }) { voxyIsBack = true }
         val voxyEnabled = target != null
         /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
         val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
@@ -134,6 +134,9 @@ internal object LiveSyncJobs {
         @Volatile var doneSurfaceTiles = 0
         @Volatile var worldMapCaughtUp = false
         @Volatile var revalidateRequested = false
+
+        /** Voxy works again after it was left alone: the ground it missed is to be gone through again. Live sync's thread. */
+        var voxyIsBack = false
         @Volatile var error: String? = null
     }
 

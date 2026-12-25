@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.LiveCopy
+import com.skystormer.skysmapexposer.terrain.VoxyGuard
 import com.skystormer.skysmapexposer.terrain.LiveSyncLoop
 import com.skystormer.skysmapexposer.terrain.LiveSyncChecks
 import com.skystormer.skysmapexposer.terrain.LiveSync
@@ -255,9 +256,9 @@ class BlueMapTilesTest {
 
     // ---- live sync's tiles ----
 
-    private fun sync(): Pair<LiveSyncJob, LiveSyncTiles> {
+    private fun sync(source: Config.TerrainFillSource = Config.TerrainFillSource.HYBRID): Pair<LiveSyncJob, LiveSyncTiles> {
         val job = LiveSyncJob(
-            game.session, OVERWORLD, "world", Config.TerrainFillSource.HYBRID, game.target, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
+            game.session, OVERWORLD, "world", source, game.target, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
             MIN_Y, HEIGHT, false, game.level, emptyList(), emptyList(), emptyList(), true,
         )
         // Not all of the map: which tiles there are is looked up as it starts.
@@ -266,6 +267,35 @@ class BlueMapTilesTest {
     }
 
     private fun times(path: String) = asked.count { it == path }
+
+    @Test
+    fun `live sync finds a Voxy that is there again, and fills what it missed`() {
+        for (x in -2..1) for (z in -2..1) flat(x, z, 20)
+        val (job, tiles) = sync(Config.TerrainFillSource.SURFACE)
+        val works = job.target
+        job.target = game.targetOf(5L)
+        val tools = LiveSyncTools(job)
+        val run = thread { runCatching { LiveSyncLoop(job, tools, tiles, LiveSyncChecks(job, tools, tiles)).run() } }
+        fun until(what: () -> Boolean): Boolean {
+            val end = System.currentTimeMillis() + 15_000
+            while (!what() && System.currentTimeMillis() < end) Thread.sleep(20)
+            return what()
+        }
+        try {
+            assertTrue(until { job.caughtUp })
+            assertTrue(run.isAlive && job.voxy.reopen && job.voxy.error != null)
+            assertEquals(0, game.session.voxySyncIndex.count(OVERWORLD))
+            job.target = works
+            // Its pause is over.
+            val guard = VoxyGuard::class.java.getDeclaredField("pause").apply { isAccessible = true }.get(job.voxy)
+            FailurePause::class.java.getDeclaredField("until").apply { isAccessible = true }.setLong(guard, System.nanoTime() - 1)
+            assertTrue(until { game.session.voxySyncIndex.count(OVERWORLD) > 0 && job.voxy.error == null })
+        } finally {
+            job.stopped = true
+            run.interrupt()
+            run.join(5_000)
+        }
+    }
 
     @Test
     fun `live sync waits while the drive is nearly full, and goes on once there is room`() {
