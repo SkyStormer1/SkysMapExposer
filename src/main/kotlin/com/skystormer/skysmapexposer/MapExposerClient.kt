@@ -20,6 +20,7 @@ import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.sharing.SyncedLand
 import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
@@ -111,6 +112,7 @@ object MapExposerClient : ClientModInitializer {
     override fun onInitializeClient() {
         SharedPlayers.register()
         MapSyncPlayers.register()
+        SyncedLand.register()
         Config.load()
         ServerData.register()
         KeyMappingHelper.registerKeyMapping(pingKey)
