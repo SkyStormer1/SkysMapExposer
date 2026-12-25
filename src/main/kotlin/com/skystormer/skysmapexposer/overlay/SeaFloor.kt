@@ -540,7 +540,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     fun invalidateHires(map: String, x: Int, z: Int) {
         afterwards {
             try {
-                if (sources[map] == null && !Files.isDirectory(folder.resolve(BlueMap.folderName(map)))) return@afterwards
+                if (!keeps(map)) return@afterwards
                 val hires = Hires(map, x, z)
                 if (follows(hires)) {
                     SafeFiles.write(fileOf(hires, CHANGED_SUFFIX), ByteArray(0))
@@ -616,37 +616,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             while (true) {
                 val (hires, columns) = build.arrived.poll() ?: break
                 val layout = sources[hires.map]?.layout ?: continue
-                val hiresX = layout.blockX(hires.x)
-                val hiresZ = layout.blockZ(hires.z)
-                if (columns.size == 0) {
-                    // No sea floor there any more: BlueMap's flat picture again.
-                    for (z in 0 until layout.tileSize) {
-                        val tz = hiresZ + z - build.originZ
-                        if (tz !in 0 until size) continue
-                        for (x in 0 until layout.tileSize) {
-                            val tx = hiresX + x - build.originX
-                            if (tx !in 0 until size) continue
-                            bedTop[tz * size + tx] = FloorColumns.NONE
-                            waterTop[tz * size + tx] = FloorColumns.NONE
-                        }
-                    }
-                    continue
-                }
-                for (z in 0 until columns.size) {
-                    val tz = hiresZ + z - build.originZ
-                    if (tz !in 0 until size) continue
-                    for (x in 0 until columns.size) {
-                        val tx = hiresX + x - build.originX
-                        if (tx !in 0 until size) continue
-                        val from = z * columns.size + x
-                        if (!columns.has(from)) continue
-                        val into = tz * size + tx
-                        bedTop[into] = columns.bedTop[from]
-                        bedColour[into] = columns.bedColour[from]
-                        waterTop[into] = columns.waterTop[from]
-                        waterColour[into] = columns.waterColour[from]
-                    }
-                }
+                lay(
+                    columns, layout.tileSize, layout.blockX(hires.x) - build.originX, layout.blockZ(hires.z) - build.originZ,
+                    size, bedTop, bedColour, waterTop, waterColour,
+                )
             }
             val floor = draw(size, bedTop, bedColour, waterTop, waterColour)
             // Switched off while this was drawn: left off. Checked and set under [clear]'s lock, so
@@ -739,6 +712,29 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
         /** Nothing there: no 3D tile, or no water over a bed in it. */
         private val NOTHING = FloorColumns(0)
+
+        /**
+         * Lays [columns], of a 3D tile [side] blocks wide, over [size]-square tile data from pixel ([left], [top]) on. Where it has
+         * no sea floor there is none any more, whatever an older copy of it had there: BlueMap's flat picture again.
+         */
+        internal fun lay(
+            columns: FloorColumns, side: Int, left: Int, top: Int, size: Int,
+            bedTop: ShortArray, bedColour: IntArray, waterTop: ShortArray, waterColour: IntArray,
+        ) {
+            for (z in maxOf(0, -top) until minOf(side, size - top)) for (x in maxOf(0, -left) until minOf(side, size - left)) {
+                val into = (top + z) * size + left + x
+                val from = z * columns.size + x
+                if (columns.size == 0 || !columns.has(from)) {
+                    bedTop[into] = FloorColumns.NONE
+                    waterTop[into] = FloorColumns.NONE
+                    continue
+                }
+                bedTop[into] = columns.bedTop[from]
+                bedColour[into] = columns.bedColour[from]
+                waterTop[into] = columns.waterTop[from]
+                waterColour[into] = columns.waterColour[from]
+            }
+        }
 
         /** The sea floor over [size]-square tile data: Xaero's water where there is any, 0 elsewhere. */
         fun draw(size: Int, bedTop: ShortArray, bedColour: IntArray, waterTop: ShortArray, waterColour: IntArray): IntArray {

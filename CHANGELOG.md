@@ -34,6 +34,14 @@ One section per version, newest first, written from the commits when the version
 - Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
 - Live sync no longer asks for a damaged tile every two seconds, but waits longer each time.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
+- Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
+- A chunk the server changes just after you left it is asked for again. It could stay as it was until you moved on.
+- Far terrain and live sync no longer guess a biome your version of Minecraft does not have.
+- A marker's icon that did not download is tried again after a minute, not only when you rejoin.
+- The marker list keeps its tooltips with your own waypoints on it too, and long distances are no longer cut off as you walk.
+- Saving a terrain file from JourneyMap says how many chunks could not be read. They were left out without a word.
+- On JourneyMap, the **Servers** tab of the settings says what is drawn, as with Xaero's map. On Xaero's, `/mapexposer` no longer shows the last server's line after you leave.
+- A settings file that can't be read is copied aside once, not at every start.
 - Putting a new address first for a server no longer makes its undo history and tiles look gone.
 - On a server without a BlueMap that sends its players, the player list lets you lock on to them, and the map menu offers the list.
 - **Backups take far less room.** Only regions with land you were in, or that a friend explored, are copied before something changes them. A region with only land from BlueMap, the server or Bobby is not: undoing clears what was added there, so you can download it again, and says how many regions are put back and how many cleared. Land you visited since is never cleared. Land from a map file that your friend had not explored, or from an older file, is not copied: you are told before something goes over it, and by the undo, that you have to add the file again.

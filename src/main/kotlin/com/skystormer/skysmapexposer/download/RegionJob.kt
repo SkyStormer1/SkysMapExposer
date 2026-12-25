@@ -864,7 +864,7 @@ open class RegionJob<T>(
                 !active -> job.endLine ?: job.title
                 job.finding -> Ui.text("skysmapexposer.download.finding_regions", job.title)
                 totalTiles > 0 -> {
-                    val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                    val estTotal = ProgressBossBar.estimateTotalBytes(
                         doneTiles = doneTiles,
                         totalTiles = totalTiles,
                         fetchedTiles = doneTiles,

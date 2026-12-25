@@ -234,9 +234,7 @@ object TerrainFill {
         val blueMap = BlueMap(job.session.server.url)
         job.blueMap = blueMap
         val downloads = Executors.newFixedThreadPool(DOWNLOADERS, daemonThreads("SkysMapExposer terrain tiles"))
-        val builders = Executors.newFixedThreadPool(BUILDERS) { task ->
-            Thread(task, "SkysMapExposer terrain rebuild").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
-        }
+        val builders = Executors.newFixedThreadPool(BUILDERS, daemonThreads("SkysMapExposer terrain rebuild"))
         try {
             workThrough(job, blueMap, downloads, builders)
             if (!job.cancelled) job.progressValue = 1f

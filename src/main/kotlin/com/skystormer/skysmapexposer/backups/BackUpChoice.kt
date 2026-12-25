@@ -31,7 +31,7 @@ object BackUpChoice {
 
     /** The [Sizes] for [regions] of the map with files ending [extension] in [folder]. Not on the client thread. */
     fun sizes(folder: Path, regions: Collection<Pair<Int, Int>>, extension: String, records: ServerRecords?, dimension: String, sure: Boolean): Sizes {
-        val names = regions.map { (x, z) -> if (extension == ".zip") "${x}_$z$extension" else "$x,$z$extension" }
+        val names = regions.map { (x, z) -> Backups.regionFile(x, z, extension) }
         return Sizes(Backups.estimate(folder, names, records, dimension, sure), Backups.sizeOf(folder, names))
     }
 

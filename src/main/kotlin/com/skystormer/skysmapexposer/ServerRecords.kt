@@ -224,7 +224,7 @@ class ServerRecords(val folder: Path) {
         get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
 
     /**
-     * Saves what is new in them, every few seconds. Else a crash could leave land you just visited on your map, and a
+     * Saves what is new in them, every 20 seconds and on changing dimension. Else a crash could leave land you just visited on your map, and a
      * record from before that says it is BlueMap's. Costs the client thread nothing.
      */
     fun saveNew() = later { whose.reversed().map { it.takeNew() }.reversed().forEach { one -> one.forEach { it() } } }

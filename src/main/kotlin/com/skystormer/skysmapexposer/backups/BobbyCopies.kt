@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.crc
 import com.skystormer.skysmapexposer.isSameFolder
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.ChatButton
@@ -27,7 +28,6 @@ import java.io.EOFException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.util.zip.CRC32
 
 /**
  * The chunks you visited, as Bobby had them before the server's land first changed them. One folder for each dimension and
@@ -82,8 +82,6 @@ class BobbyCopies(
         private val LOCK = Any()
 
         fun isOne(batch: Path): Boolean = Files.isRegularFile(batch.resolve(FILE))
-
-        private fun crc(bytes: ByteArray): Int = CRC32().apply { update(bytes) }.value.toInt()
 
         /** Each chunk in [batch], the one kept last where there are several: that is how you saw it last. Stops at the first damaged one. */
         fun read(batch: Path): Map<Pair<Int, Int>, ByteArray> {

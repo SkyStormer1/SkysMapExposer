@@ -395,6 +395,22 @@ class ServerDataTest {
     }
 
     @Test
+    fun `A chunk that changed while it was passed over is asked for once it is not`() {
+        val wanted = Wanted().known(2, time = 5)
+        for (x in -2..2) for (z in -2..2) wanted.answered(Protocol.pack(x, z))
+        val at = Protocol.pack(1, 0)
+        wanted.changed(at)
+        assertEquals(0, wanted.fresh(2) { it == at }.chunks.size, "you were just there: your mods are still saving it")
+        assertEquals(0, wanted.fresh(2) { it == at }.chunks.size)
+        assertEquals(listOf(at), wanted.fresh(2).chunks.toList())
+        // Left with its real chunk: that one is as new as it gets.
+        wanted.changed(at)
+        wanted.fresh(2) { it == at }
+        wanted.leftRealChunk(at, 9)
+        assertEquals(0, wanted.fresh(2).chunks.size)
+    }
+
+    @Test
     fun `every chunk around you is asked for once looked up, the nearest first`() {
         val all = ArrayList<Long>()
         Wanted.nearestFirst(10, -10, 3) { all.add(it) }

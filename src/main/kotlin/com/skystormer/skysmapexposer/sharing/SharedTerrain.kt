@@ -324,6 +324,9 @@ object SharedTerrain {
     /** The note on a save's line for [notLoaded] regions Xaero did not load, which were left out; none for none. */
     fun notLoadedNote(notLoaded: Int): String = if (notLoaded > 0) Ui.plural("skysmapexposer.edit.regions_xaero_did_not", notLoaded) else ""
 
+    /** The same for [unread] chunks of JourneyMap's cache that could not be read. */
+    fun unreadNote(unread: Int): String = if (unread > 0) Ui.plural("skysmapexposer.edit.chunks_not_read", unread) else ""
+
     /** Starts a terrain file: everything before the regions. */
     fun startFile(out: DataOutputStream, from: String, dimensionId: String, layer: Int, area: ShareFormat.Area) {
         out.write(MAGIC)

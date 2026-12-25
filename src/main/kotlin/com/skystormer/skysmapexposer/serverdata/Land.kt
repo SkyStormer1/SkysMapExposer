@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
 import com.skystormer.skysmapexposer.said
-import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
@@ -156,13 +155,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         val notes = LinkedHashMap<String, String>()
         val now = mods.mapNotNull { mod ->
             before.firstOrNull { it.name == mod } ?: run {
-                val opened = broken[mod]?.let { Result.failure(IllegalStateException(it)) } ?: try {
-                    create(mod)
-                } catch (e: Exception) {
-                    Result.failure(e)
-                } catch (e: LinkageError) {
-                    Result.failure(e)
-                }
+                val opened = broken[mod]?.let { Result.failure(IllegalStateException(it)) } ?: FillTarget.opening { create(mod) }
                 opened.onFailure { notes[mod] = it.said }.getOrNull()
             }
         }
@@ -438,10 +431,5 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         private val LOOKERS: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer server lookup"))
         internal val WORKERS: ExecutorService =
             Executors.newFixedThreadPool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6), daemonThreads("SkysMapExposer server land"))
-
-        /** The mods to give land to, going by the ticks alone. */
-        fun ticked(): List<String> = Config.FAR_MODS.filter { it in Config.farTerrain && FillTarget.isInstalled(ID.getValue(it)) }
-
-        private val ID = mapOf("Bobby" to "bobby", "Voxy" to "voxy", "Distant Horizons" to "distanthorizons")
     }
 }

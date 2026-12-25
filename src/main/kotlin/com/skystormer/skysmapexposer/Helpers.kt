@@ -34,6 +34,21 @@ val Throwable.said: String get() = message ?: javaClass.simpleName
  */
 fun chunkKey(chunkX: Int, chunkZ: Int): Long = (chunkX.toLong() and 0xFFFFFFFFL) or (chunkZ.toLong() shl 32)
 
+/** Gives each key the value [now] says it has, and tells whether any was another before. */
+fun <K> MutableMap<K, Int>.refresh(now: (K) -> Int): Boolean {
+    var changed = false
+    for (entry in entries) {
+        val value = now(entry.key)
+        if (value == entry.value) continue
+        entry.setValue(value)
+        changed = true
+    }
+    return changed
+}
+
+/** The checksum of [parts], one after another, kept in saved files to tell a damaged one. */
+fun crc(vararg parts: ByteArray): Int = java.util.zip.CRC32().apply { parts.forEach(::update) }.value.toInt()
+
 /** Daemon threads called [name] for a pool, at low priority unless told otherwise. */
 fun daemonThreads(name: String, priority: Int = Thread.MIN_PRIORITY): java.util.concurrent.ThreadFactory =
     java.util.concurrent.ThreadFactory { task -> Thread(task, name).apply { isDaemon = true; this.priority = priority } }

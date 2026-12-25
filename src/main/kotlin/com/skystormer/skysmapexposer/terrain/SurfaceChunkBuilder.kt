@@ -191,7 +191,7 @@ class SurfaceChunkBuilder(
             val rz = pos.z() shr 5
             val key = packXZ(rx, rz)
             if (regionGuesses.containsKey(key)) regionGuesses[key]
-            else runCatching { activeGuide.guess(source, rx, rz) }.getOrNull().also { regionGuesses[key] = it }
+            else runCatching { activeGuide.guess(source, rx, rz) { guesser.biomeKey(it) != null } }.getOrNull().also { regionGuesses[key] = it }
         } else null
 
         for (z in 0 until 16) for (x in 0 until 16) {

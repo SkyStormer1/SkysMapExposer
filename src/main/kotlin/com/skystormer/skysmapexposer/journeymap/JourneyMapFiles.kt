@@ -207,13 +207,9 @@ internal object JourneyMapFiles {
         }
 
     /**
-     * JourneyMap's day picture of region ([regionX], [regionZ]) of [dimension], as it holds it in
+     * JourneyMap's picture of region ([regionX], [regionZ]) of [dimension] and [layer], as it holds it in
      * memory; null if it does not hold it. Client thread.
      */
-    fun heldDay(dimensionFolder: Path, dimension: String, regionX: Int, regionZ: Int): ImageHolder? =
-        heldLayer(dimensionFolder, dimension, MapLayers.SURFACE, regionX, regionZ)
-
-    /** The same for [layer]. */
     fun heldLayer(dimensionFolder: Path, dimension: String, layer: Int, regionX: Int, regionZ: Int): ImageHolder? =
         heldSet(dimensionFolder, regionX, regionZ)?.getExistingHolder(mapType(dimension, layer))
 

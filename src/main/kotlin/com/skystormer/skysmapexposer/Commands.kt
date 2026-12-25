@@ -226,7 +226,7 @@ object Commands {
     /** The season start of the dimension the map shows, or else the one you are in; not while the map is being written. */
     private fun setSeason(text: String?): String = Seasons.set(
         text,
-        MapMods.adapter?.shownDimension() ?: MapExposerClient.here(),
+        MapMods.shownDimension(),
         busy = RegionJob.busy() != null,
     )
 

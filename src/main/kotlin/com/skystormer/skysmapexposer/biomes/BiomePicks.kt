@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.biomes
 
+import com.skystormer.skysmapexposer.refresh
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.Minecraft
@@ -83,14 +84,7 @@ object BiomePicks {
      */
     fun tick() {
         if (++ticks % 20 != 0 || !any || Minecraft.getInstance().level == null) return
-        var changed = false
-        for (entry in picked.entries) {
-            val now = tintOf(entry.key)
-            if (now == entry.value) continue
-            entry.setValue(now)
-            changed = true
-        }
-        if (changed) version++
+        if (picked.refresh(::tintOf)) version++
     }
 
     fun clear() {

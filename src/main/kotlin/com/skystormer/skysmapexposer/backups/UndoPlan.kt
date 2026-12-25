@@ -76,7 +76,7 @@ class UndoPlan(
     /** Clears [clear] as a job of the map in use, then tells [ended] why it stopped too early, or null. Client thread. */
     fun rule(records: ServerRecords, ended: (String?) -> Unit): ClearRules.Rule {
         val dimension = preview.target.dimensionId
-        fun chunks(x: Int, z: Int) = clear[x to z]?.stream()?.toArray()?.map { InRegion.x(x, it) to InRegion.z(z, it) }.orEmpty()
+        fun chunks(x: Int, z: Int) = clear[x to z]?.let { InRegion.chunks(x, z, it) }.orEmpty()
         return ClearRules.Rule(
             Ui.text("skysmapexposer.backup.what_was_added"),
             { x, z -> x to z in clear },

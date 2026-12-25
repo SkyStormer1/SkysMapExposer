@@ -83,10 +83,10 @@ interface MapAdapter {
 
     /**
      * Whether [screen] counts as being on the full-screen map: the map itself, or the player or
-     * marker list, which closes it for a moment. Leaving it puts the map back on your dimension and drops the Go
+     * marker list or the question before a big save, which close it for a moment. Leaving it puts the map back on your dimension and drops the Go
      * to outline ([MapPins.tick]).
      */
-    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen || screen is MarkerListScreen
+    fun onTheMap(screen: Screen?): Boolean = fullMapOpen(screen) || screen is PlayerListScreen || screen is MarkerListScreen || (screen != null && screen === SharedTerrain.asking)
 
     /** Switches the full-screen map of [dimension] from caves to the surface, for good; what to tell you. */
     fun showSurface(dimension: String): String = Ui.text("skysmapexposer.chat.map_cant_switch_surface")

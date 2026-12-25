@@ -77,13 +77,7 @@ object MapExposerClient : ClientModInitializer {
     }
 
     /** One step of leaving a world; if it fails, the rest still run and the error is logged. */
-    private inline fun leaving(what: String, step: () -> Unit) {
-        try {
-            step()
-        } catch (e: Throwable) {
-            Log.error("Could not let go of $what on leaving the world", e)
-        }
-    }
+    private inline fun leaving(what: String, step: () -> Unit) = Log.guarded("Could not let go of $what on leaving the world", step)
 
     /** "Texture memory 180 / 256 MB", and why it is held back, if it is. */
     fun textureMemory(session: Session): String {
@@ -97,7 +91,7 @@ object MapExposerClient : ClientModInitializer {
         return Ui.text("skysmapexposer.chat.texture_memory_mb", session.tiles.heldBytes / mb, pacer.budgetBytes() / mb) + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
     }
 
-    /** Whether dropping map files onto the game window reaches [XaeroTerrainSave] (`MouseHandlerMixin`). */
+    /** Whether dropping map files onto the game window reaches [SharedTerrain] (`MouseHandlerMixin`). */
     fun dropHookInstalled() = injected("net.minecraft.client.MouseHandler", "skysmapexposer\$onDrop")
 
     /**

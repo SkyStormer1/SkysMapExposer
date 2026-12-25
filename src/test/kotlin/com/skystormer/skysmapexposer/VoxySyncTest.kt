@@ -313,22 +313,11 @@ class VoxySyncTest {
         assertEquals("0.50 GB / 1.50 GB", ProgressBossBar.formatTransfer(512L shl 20, 1536L shl 20))
         assertEquals("2.00 GB / 2.00 GB", ProgressBossBar.formatTransfer(2L shl 30, 1L shl 30))
 
-        assertEquals(
-            3_000_000L,
-            ProgressBossBar.estimateTotalBytes(0, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
-        )
-        assertEquals(
-            2_000_000L,
-            ProgressBossBar.estimateTotalBytes(5, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
-        )
-        assertEquals(
-            2_750_000L,
-            ProgressBossBar.estimateTotalBytes(5, 10, 2, 500_000L, 200_000L, 0, 20, 0, 0L, 50_000L),
-        )
-        assertEquals(
-            620_000L,
-            ProgressBossBar.estimateTotalBytes(10, 10, 2, 500_000L, 200_000L, 20, 20, 3, 120_000L, 50_000L),
-        )
+        // By the seed until a tile came, then by what they took; those done with cost no more.
+        assertEquals(2_000_000L, ProgressBossBar.estimateTotalBytes(0, 10, 0, 0L, 200_000L))
+        assertEquals(1_000_000L, ProgressBossBar.estimateTotalBytes(5, 10, 0, 0L, 200_000L))
+        assertEquals(1_750_000L, ProgressBossBar.estimateTotalBytes(5, 10, 2, 500_000L, 200_000L))
+        assertEquals(500_000L, ProgressBossBar.estimateTotalBytes(10, 10, 2, 500_000L, 200_000L))
     }
 
     @Test

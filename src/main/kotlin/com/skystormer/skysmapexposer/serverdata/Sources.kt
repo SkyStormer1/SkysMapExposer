@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Session
@@ -42,7 +43,7 @@ object Sources {
         val mods = ServerData.range?.mods.orEmpty()
         val onMap = MapLand.NAME in mods
         now = Now(
-            terrain = from(server = mods.any { it != MapLand.NAME }, blueMap && Land.ticked().isNotEmpty()),
+            terrain = from(server = mods.any { it != MapLand.NAME }, blueMap && FillTarget.chosen().isNotEmpty()),
             map = from(onMap, blueMap && MapMods.any),
             biomes = from(onMap, blueMap && MapMods.any && Config.guessBiomes),
             players = if (Config.showPlayers) from(FarPlayers.fromServer, session?.server?.markersFor(dimension) != null) else From.NONE,

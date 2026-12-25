@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeGuide
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
@@ -286,7 +287,8 @@ internal object LiveSyncSurface {
                 val rKey = packXZ(rx, rz)
                 picture.guess = synchronized(worldMapGuesses) {
                     if (worldMapGuesses.containsKey(rKey)) worldMapGuesses[rKey]
-                    else runCatching { guide.guess(source, rx, rz) }.getOrNull().also { worldMapGuesses[rKey] = it }
+                    // Null while no world is loaded: guessed another time.
+                    else BiomeGrids.inThisGame()?.let { known -> runCatching { guide.guess(source, rx, rz, known) }.getOrNull().also { worldMapGuesses[rKey] = it } }
                 }
             }
             if (MapMods.adapter?.enqueueLiveSync(

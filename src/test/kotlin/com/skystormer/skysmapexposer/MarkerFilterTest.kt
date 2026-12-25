@@ -65,7 +65,7 @@ class MarkerFilterTest {
         assertTrue(Rules(within = 500).lets(item("a", x = 299, z = 399)))
         assertFalse(Rules(within = 500).lets(item("a", x = 301, z = 401)))
         assertFalse(Rules(within = 500).lets(item("a"), you = null), "no distance to the End")
-        val saved = setOf(MarkerFilter.spot(-5, 7))
+        val saved = setOf(packXZ(-5, 7))
         assertFalse(Rules(unsaved = true).lets(item("a", x = -5, z = 7), saved = saved))
         assertTrue(Rules(unsaved = true).lets(item("a", x = 7, z = -5), saved = saved))
         assertFalse(Rules(unsaved = true).lets(item("a", kind = Kind.WAYPOINT)))

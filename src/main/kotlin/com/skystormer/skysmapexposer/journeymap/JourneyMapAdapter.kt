@@ -233,6 +233,8 @@ object JourneyMapAdapter : MapAdapter {
     override fun startClear(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
         JourneyMapClear.start(target, rule, regions)
 
+    override fun summary(): String = if (api == null) "" else JourneyMapTerrain.summary()
+
     override fun status(say: (String) -> Unit) {
         say(Ui.text("skysmapexposer.map.journeymap_plugin") + if (api != null) Ui.text("skysmapexposer.map.loaded") else Ui.text("skysmapexposer.map.not_started_api"))
         if (api != null) say(Ui.text("skysmapexposer.map.on_journeymap", JourneyMapPins.summary(), JourneyMapTerrain.summary(), JourneyMapBiomes.summary()?.let { ", $it" } ?: ""))

@@ -117,7 +117,7 @@ class PlayerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         val visible = pages.of(players, rows)
         onShow = visible
         // Go to moves the open world map, or opens one; either way only for the dimension it shows.
-        val mapDimension = MapMods.adapter?.shownDimension() ?: MapExposerClient.here()
+        val mapDimension = MapMods.shownDimension()
         val texts = players.associateWith(::text)
         // Who, in what order, on which page, and every state a button or tooltip shows.
         val signature = visible.joinToString("|") {

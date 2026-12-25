@@ -42,7 +42,7 @@ internal class TileProgress(pieces: Collection<Set<Pair<Int, Int>>>, private val
         private set
 
     val estimatedTotalBytes: Long
-        @Synchronized get() = ProgressBossBar.estimateSingleTypeTotalBytes(
+        @Synchronized get() = ProgressBossBar.estimateTotalBytes(
             doneTiles = accounted.size,
             totalTiles = totalTiles,
             fetchedTiles = fetched,

@@ -154,8 +154,10 @@ internal object FillSurface {
             val hashes = plan.hashes { planned ->
                 val over = tilesOver(planned.pos)
                 val cached = synchronized(tileCache) { over.mapNotNull { tileCache[it] } }
+                // None came, as none changed: reading them here would download them after all.
+                if (cached.isEmpty()) return@hashes null
                 val tiles = over.mapNotNull { (x, z) -> lowresSource.tile(x, z)?.tile }
-                if (cached.isEmpty()) null else planned.hashFromFlat(tiles, cached.minOf { it.modifiedAtMs }, stage2Now)
+                planned.hashFromFlat(tiles, cached.minOf { it.modifiedAtMs }, stage2Now)
             }
             val buildChunks = plan.toBuild()
             if (buildChunks.isEmpty()) {

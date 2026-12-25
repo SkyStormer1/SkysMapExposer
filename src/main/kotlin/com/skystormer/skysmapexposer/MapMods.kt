@@ -44,4 +44,7 @@ object MapMods {
             else -> null
         }
     }
+
+    /** The dimension the map shows, else the one you are in. */
+    fun shownDimension(): String? = adapter?.shownDimension() ?: MapExposerClient.here()
 }

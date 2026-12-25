@@ -42,6 +42,9 @@ class Wanted {
     private val notBefore = Long2LongOpenHashMap()
     private var ticks = 0L
 
+    /** Passed over by [next] as none of our business just then, so their ring may count as done. Looked at again once they are. */
+    private val passedOver = LongOpenHashSet()
+
     /** Every chunk in this many rings around you is done, so they are not gone through again each time. */
     private var doneRings = 0
     private var centreX = 0
@@ -71,9 +74,18 @@ class Wanted {
         doneRings = minOf(doneRings - maxOf(abs(centreX - this.centreX), abs(centreZ - this.centreZ)), distance + 1).coerceAtLeast(0)
         this.centreX = centreX
         this.centreZ = centreZ
+        passedOver.removeIf(LongPredicate { at ->
+            if (skip(at)) return@LongPredicate false
+            if (!settled.contains(at)) doneRings = minOf(doneRings, ringOf(at))
+            true
+        })
         var firstOpen = distance + 1
         nearestFirst(centreX, centreZ, distance, doneRings) { at ->
-            if (settled.contains(at) || skip(at)) return@nearestFirst true
+            if (settled.contains(at)) return@nearestFirst true
+            if (skip(at)) {
+                passedOver.add(at)
+                return@nearestFirst true
+            }
             firstOpen = minOf(firstOpen, ringOf(at))
             when {
                 saving.contains(at) || notBefore.get(at) > ticks -> {}
@@ -132,6 +144,7 @@ class Wanted {
         failures.keys.removeIf(far)
         notBefore.keys.removeIf(far)
         changedMeanwhile.removeIf(far)
+        passedOver.removeIf(far)
         // Not [lost]: the server remembers what it sent until you leave, so we have to remember what we lost of it.
         // There are never many of those.
         return true

@@ -175,14 +175,13 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     /**
      * BlueMap's icon [path], or null if it is not loaded (yet) or cannot be (BlueMap's default icon
-     * is an SVG, which Minecraft cannot draw). Client thread.
+     * is an SVG, which Minecraft cannot draw). Tried again a while after a failed download. Client thread.
      */
     fun icon(path: String?): MapPins.Picture? {
         if (path == null || !path.endsWith(".png", ignoreCase = true)) return null
         if (!icons.containsKey(path) && icons.size >= MAX_ICONS) return null
-        val slot = icons.getOrPut(path) {
-            IconSlot().also { slot -> workers.execute { loadIcon(path, slot) } }
-        }
+        val slot = icons.getOrPut(path) { IconSlot().apply { retryAt = 0 } }
+        download(slot) { blueMap.file(path) }
         return upload(slot, path)
     }
 
@@ -212,18 +211,22 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
             if (map == null || heads.size >= MAX_ICONS) return null
             heads.getOrPut(player.uuid) { IconSlot().apply { retryAt = 0 } }
         }
-        if (map != null && System.currentTimeMillis() >= slot.retryAt) {
-            slot.retryAt = Long.MAX_VALUE
-            workers.execute {
-                try {
-                    val bytes = blueMap.playerHead(map, player.uuid) ?: throw IllegalStateException("no player head")
-                    loadIcon(bytes, slot)
-                } catch (_: Exception) {
-                    slot.retryAt = System.currentTimeMillis() + HEAD_RETRY_MS
-                }
+        if (map != null) download(slot) { blueMap.playerHead(map, player.uuid) ?: throw IllegalStateException("no player head") }
+        return upload(slot, player.uuid.toString())
+    }
+
+    /** Has [slot]'s picture downloaded by [read] on another thread, if that is due: once, and again a while after an error. Null is no picture, and no error. */
+    private fun download(slot: IconSlot, read: () -> ByteArray?) {
+        if (System.currentTimeMillis() < slot.retryAt) return
+        slot.retryAt = Long.MAX_VALUE
+        workers.execute {
+            try {
+                read()?.let { loadIcon(it, slot) }
+            } catch (_: Exception) {
+                // Meanwhile a marker keeps its placeholder.
+                slot.retryAt = System.currentTimeMillis() + ICON_RETRY_MS
             }
         }
-        return upload(slot, player.uuid.toString())
     }
 
     /** Numbers the icons' texture names; client thread only. */
@@ -242,14 +245,6 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
         }
         icons.clear()
         heads.clear()
-    }
-
-    private fun loadIcon(path: String, slot: IconSlot) {
-        try {
-            blueMap.file(path)?.let { loadIcon(it, slot) }
-        } catch (_: Exception) {
-            // The marker keeps its placeholder when its icon is unavailable.
-        }
     }
 
     private fun loadIcon(bytes: ByteArray, slot: IconSlot) {
@@ -340,7 +335,7 @@ class Markers(private val blueMap: BlueMap, private val workers: ExecutorService
 
     private companion object {
         const val PLAYER_EXPIRY_NS = 10_000_000_000L
-        const val HEAD_RETRY_MS = 60_000L
+        const val ICON_RETRY_MS = 60_000L
         const val STEVE = "assets/steve.png"
 
         // Far more than any real server has; a reply beyond them is cut short, not trusted.

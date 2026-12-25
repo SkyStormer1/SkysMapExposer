@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -264,7 +265,7 @@ object ServerData {
     }
 
     /** The mods that get the server's land now, your map among them. */
-    private fun mods(): List<String> = Land.ticked().filterNot {
+    private fun mods(): List<String> = FillTarget.chosen().filterNot {
         // The other mod gives Voxy its land itself.
         (it == "Voxy" && way == Way.OTHER_MOD) || (it == "Bobby" && bobbyWaits)
     } + if (forMap) listOf(MapLand.NAME) else emptyList()
@@ -353,7 +354,7 @@ object ServerData {
         // A server without the mod never answers.
         if (!heardServer) heardServer = System.currentTimeMillis() - greetedAt > if (greeted) ANSWERS_WITHIN_MS else GREET_FOR_MS
         val landComes = way == Way.OTHER_MOD || welcome?.enabled == true
-        if (mapsCanSkip || saidCannotSkip || onMaps || !heardServer || !landComes || !MapMods.any || "Bobby" !in Land.ticked()) return
+        if (mapsCanSkip || saidCannotSkip || onMaps || !heardServer || !landComes || !MapMods.any || "Bobby" !in FillTarget.chosen()) return
         saidCannotSkip = true
         Ui.notice(Ui.text(if (noMaps) "skysmapexposer.serverdata.cannot_skip_bobby_waits" else "skysmapexposer.serverdata.cannot_skip_yours"))
     }
@@ -386,7 +387,7 @@ object ServerData {
         val folder = client.gameDirectory.toPath()
         val into = savedTo()
         Land.WORKERS.execute {
-            val free = freeIn(folder)
+            val free = DownloadCheck.room(folder).first
             val wasFull = disk.full
             if (disk.check(free)) Ui.notice(diskWarning(SharedTerrain.size(free ?: 0L), into))
             if (disk.full != wasFull) Log.info(if (disk.full) "Too little disk space: no more land is asked for" else "There is disk space again: land is asked for again")
@@ -394,18 +395,16 @@ object ServerData {
     }
 
     /** The mods land is saved to now, with your map by its own name. */
-    private fun savedTo(): List<String> = Land.ticked() + listOfNotNull(MapMods.mapName.takeIf { forMap })
+    private fun savedTo(): List<String> = FillTarget.chosen() + listOfNotNull(MapMods.mapName.takeIf { forMap })
 
     /** That only [size] is left, and what takes up more, if anything does. */
     internal fun diskWarning(size: String, into: List<String>): String =
         if (into.isEmpty()) Ui.text("skysmapexposer.settings.disk_getting_full", size) else Ui.text("skysmapexposer.serverdata.disk_low", size, into.joinToString())
 
-    private fun freeIn(folder: Path): Long? = runCatching { Files.getFileStore(folder).usableSpace }.getOrNull()
-
     /** Asks once how much room is left, for [diskStatus]. Another thread does it. */
     fun askDisk() {
         val folder = Minecraft.getInstance().gameDirectory.toPath()
-        Land.WORKERS.execute { disk.note(freeIn(folder)) }
+        Land.WORKERS.execute { disk.note(DownloadCheck.room(folder).first) }
     }
 
     /** One line for the settings about the room on the disk, from what was found when it was last asked. */
@@ -454,7 +453,7 @@ object ServerData {
             blockedBy != null -> blockedBy
             !Config.serverData -> "skysmapexposer.serverdata.off"
             land == null -> "skysmapexposer.serverdata.no_server"
-            Land.ticked().isEmpty() && !forMap -> "skysmapexposer.serverdata.nothing_ticked"
+            FillTarget.chosen().isEmpty() && !forMap -> "skysmapexposer.serverdata.nothing_ticked"
             way == Way.OTHER_MOD -> if (disk.full) "skysmapexposer.serverdata.disk_full" else null
             !greeted -> "skysmapexposer.serverdata.not_there"
             welcome == null -> if (System.currentTimeMillis() - greetedAt < ANSWERS_WITHIN_MS) "skysmapexposer.serverdata.waiting" else "skysmapexposer.serverdata.no_answer"

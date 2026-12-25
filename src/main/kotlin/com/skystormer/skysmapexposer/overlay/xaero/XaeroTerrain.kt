@@ -121,6 +121,12 @@ object XaeroTerrain {
         }
     }
 
+    /** Another server's map was drawn last, if any. */
+    fun forget() {
+        lastSummary = Ui.text("skysmapexposer.xaero.world_map_has_not")
+        summarisedAt = 0L
+    }
+
     private fun standDown(reason: String) {
         lastSummary = Ui.text("skysmapexposer.xaero.not_drawing", reason)
     }

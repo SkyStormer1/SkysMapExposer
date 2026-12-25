@@ -17,6 +17,7 @@ import com.skystormer.skysmapexposer.sharing.TerrainSave
 import net.minecraft.client.Minecraft
 import net.minecraft.core.RegistryAccess
 import java.nio.file.Path
+import java.util.BitSet
 import java.util.concurrent.ThreadLocalRandom
 
 /**
@@ -60,17 +61,21 @@ internal object JourneyMapTerrainSave {
     ) {
         val shareId = ThreadLocalRandom.current().nextInt(1 shl 30)
         var oldLeftOut = 0
+        var unreadLeftOut = 0
         try {
             for ((index, region) in regions.withIndex()) {
                 if (save.ended) return
                 save.done = index
                 val (rx, rz) = region
-                val cache = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(cacheFolder, rx, rz), registries, withBlocks = true)
+                val unread = BitSet()
+                val cache = JourneyMapChunkCache.readRegion(JourneyMapChunkCache.file(cacheFolder, rx, rz), registries, withBlocks = true, unread = unread)
                 val writer = SharedTerrain.Writer()
                 val mayHoldOld = age?.mayHoldOld(rx, rz) == true
                 for (cz in maxOf(area.top, rz * 32)..minOf(area.bottom, rz * 32 + 31)) {
                     for (cx in maxOf(area.left, rx * 32)..minOf(area.right, rx * 32 + 31)) {
-                        val chunk = cache[(cz - rz * 32) * 32 + (cx - rx * 32)] ?: continue
+                        val i = (cz - rz * 32) * 32 + (cx - rx * 32)
+                        if (unread[i]) unreadLeftOut++
+                        val chunk = cache[i] ?: continue
                         // A downloaded or shared chunk taken back by an undo: empty, not yours.
                         if (JourneyMapCacheWrites.kindOf(chunk) == JourneyMapCacheWrites.Kind.WITHDRAWN) continue
                         if (mayHoldOld && age.isOld(cx, cz)) {
@@ -83,7 +88,7 @@ internal object JourneyMapTerrainSave {
                 if (writer.chunks == 0) continue
                 save.write(rx, rz, writer.chunks, writer.pack(ShareFormat.Header(me, dimension, shareId, index, regions.size, area)))
             }
-            save.end(oldLeftOut)
+            save.end(oldLeftOut, unread = unreadLeftOut)
         } catch (e: Exception) {
             save.fail(e)
         }

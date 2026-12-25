@@ -36,9 +36,11 @@ object SafeFiles {
     /**
      * A copy of [path], a file that could not be fully read, beside it as `<name>.broken-<time>`,
      * before anything saves over it, so nothing a player set up is lost without a copy. Throws if it
-     * cannot be copied: then nothing may save over the file.
+     * cannot be copied: then nothing may save over the file. If there is such a copy already, of the
+     * file just as it is, that one will do: a broken file read at every start is not copied each time.
      */
     fun keepAside(path: Path): Path {
+        copiesAside(path).firstOrNull { copy -> runCatching { Files.mismatch(path, copy) == -1L }.getOrDefault(false) }?.let { return it }
         val copy = path.resolveSibling("${path.fileName}.broken-${LocalDateTime.now().format(BROKEN_STAMP)}")
         Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
         return copy
@@ -195,9 +197,11 @@ object SafeFiles {
 
     /** Whether [path] as it is now was kept aside before: one that never changes is read again on every join. */
     private fun hasCopyAside(path: Path): Boolean =
-        Files.newDirectoryStream(path.parent) { it.fileName.toString().startsWith("${path.fileName}.broken-") }.use { copies ->
-            copies.any { Files.size(it) == Files.size(path) && Files.getLastModifiedTime(it) == Files.getLastModifiedTime(path) }
-        }
+        copiesAside(path).any { Files.size(it) == Files.size(path) && Files.getLastModifiedTime(it) == Files.getLastModifiedTime(path) }
+
+    /** Every copy of [path] made by [keepAside]. */
+    private fun copiesAside(path: Path): List<Path> =
+        Files.newDirectoryStream(path.toAbsolutePath().parent) { it.fileName.toString().startsWith("${path.fileName}.broken-") }.use { it.toList() }
 
     /** What the packed file [path] holds, opened [whenFree]. Closed again if it is not one: Windows would let nobody write over it. */
     fun gzipIn(path: Path): DataInputStream {

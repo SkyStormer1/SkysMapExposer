@@ -402,10 +402,8 @@ object Backups {
     /** Whether [region] is seen to in [into]: copied, or noted as not copied ([NotCopied]). */
     fun isSeenTo(into: Path, region: String): Boolean = hasFirstCopy(into, region) || Files.exists(into.resolve(region + NotCopied.SUFFIX))
 
-    /** [copyAside], unless [into] already holds [region] or its absent note: the first copy is the region as it was before any of this. */
-    fun copyAsideOnce(from: Path, into: Path, region: String) {
-        if (!hasFirstCopy(into, region)) copyAside(from, into, region)
-    }
+    /** The name of region ([x], [z])'s file, as the map whose files end in [extension] has it ([MapAdapter.regionExtension]). */
+    fun regionFile(x: Int, z: Int, extension: String): String = if (extension == ".zip") "${x}_$z$extension" else "$x,$z$extension"
 
     /** Whether [into] already holds the first copy of [region], or its note that there was no file: never made again. */
     fun hasFirstCopy(into: Path, region: String): Boolean =

@@ -254,6 +254,7 @@ object XaeroAdapter : MapAdapter {
         XaeroDimension.forget()
         XaeroMenuLayout.forget()
         XaeroBackups.leave()
+        XaeroTerrain.forget()
         XaeroBiomes.forget()
         OverlayBiomes.forget()
     }
@@ -339,9 +340,6 @@ object XaeroAdapter : MapAdapter {
     override fun waypointsUnavailable(): String? = if (MapMods.xaeroMinimap) null else Ui.text("skysmapexposer.xaero.waypoints_need_minimap")
 
     override val takesShapes: Boolean get() = true
-
-    // The question before a big save is on the map too: left, the map would go back to your own dimension, and that be saved.
-    override fun onTheMap(screen: Screen?): Boolean = super.onTheMap(screen) || (screen != null && screen === SharedTerrain.asking)
 
     override fun saveTerrain(area: ShareFormat.Area?, confirmed: Boolean, dimension: String?): SharedTerrain.Answer = XaeroTerrainSave.save(area, confirmed, dimension)
 

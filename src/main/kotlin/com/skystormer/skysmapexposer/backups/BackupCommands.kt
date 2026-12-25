@@ -251,7 +251,7 @@ object BackupCommands {
                 // All in one copy of before, for a redo.
                 background("SkysMapExposer undo notes") {
                     Log.guarded("Could not keep what an undo cleared") {
-                        Backups.takeIn(cleared, root.resolve(restored.before), plan.clear.keys.map { (x, z) -> if (adapter.regionExtension == ".zip") "${x}_$z.zip" else "$x,$z.png" })
+                        Backups.takeIn(cleared, root.resolve(restored.before), plan.clear.keys.map { (x, z) -> Backups.regionFile(x, z, adapter.regionExtension) })
                     }
                     Minecraft.getInstance().execute { ended(restored, note) }
                 }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.biomes.journeymap
 
+import com.skystormer.skysmapexposer.refresh
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Session
@@ -91,14 +92,7 @@ internal object JourneyMapGuessMap {
 
     /** JourneyMap's colours can be changed while you play. */
     private fun refreshColours() {
-        var changed = false
-        for (entry in colours.entries) {
-            val now = opaque(entry.key)
-            if (now == entry.value) continue
-            entry.setValue(now)
-            changed = true
-        }
-        if (changed) coloursVersion++
+        if (colours.refresh(::opaque)) coloursVersion++
     }
 
     private fun opaque(biome: ResourceKey<Biome>): Int = BiomeColours.of(biome)?.let { it or OPAQUE } ?: 0

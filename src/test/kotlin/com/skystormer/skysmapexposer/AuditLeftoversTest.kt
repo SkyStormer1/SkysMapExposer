@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.TileEvent
 import com.skystormer.skysmapexposer.bluemap.TileEventStream
@@ -78,15 +79,15 @@ class AuditLeftoversTest {
         val map = Files.createDirectories(folder.resolve("map"))
         val copies = folder.resolve("copies")
         Files.writeString(map.resolve("0_0.zip"), "before")
-        Backups.copyAsideOnce(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         Files.writeString(map.resolve("0_0.zip"), "after")
-        Backups.copyAsideOnce(map, copies, "0_0.zip")
+        LiveCopies.copyOnce(map, copies, "0_0.zip")
         assertEquals("before", Files.readString(copies.resolve("0_0.zip")))
         // No file yet: noted as absent, and that note counts as the first copy.
-        Backups.copyAsideOnce(map, copies, "1_0.zip")
+        LiveCopies.copyOnce(map, copies, "1_0.zip")
         assertTrue(Backups.hasFirstCopy(copies, "1_0.zip"))
         Files.writeString(map.resolve("1_0.zip"), "new")
-        Backups.copyAsideOnce(map, copies, "1_0.zip")
+        LiveCopies.copyOnce(map, copies, "1_0.zip")
         assertFalse(Files.exists(copies.resolve("1_0.zip")))
     }
 

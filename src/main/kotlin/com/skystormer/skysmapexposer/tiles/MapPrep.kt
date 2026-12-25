@@ -206,7 +206,7 @@ object MapPrep {
             done -> current.ended ?: ""
             current.finding -> Ui.text("skysmapexposer.prep.finding_tiles", Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map))
             else -> {
-                val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                val estTotal = ProgressBossBar.estimateTotalBytes(
                     doneTiles = current.done,
                     totalTiles = current.total,
                     fetchedTiles = current.fetchedTiles,

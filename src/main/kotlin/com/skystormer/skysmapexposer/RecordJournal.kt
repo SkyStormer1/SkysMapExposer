@@ -11,7 +11,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.CRC32
 
 /** A record that is saved in two ways: the whole file now and then, and in between only what is new ([RecordJournal]). */
 interface SavedRecord {
@@ -123,8 +122,6 @@ class RecordJournal(private val fileFor: (dimension: String) -> Path) {
     }
 
     private fun pathOf(dimension: String): Path = fileFor(dimension).let { it.resolveSibling("${it.fileName}.new") }
-
-    private fun crc(vararg parts: ByteArray): Int = CRC32().apply { parts.forEach(::update) }.value.toInt()
 
     private companion object {
         /** The bytes of one change. */

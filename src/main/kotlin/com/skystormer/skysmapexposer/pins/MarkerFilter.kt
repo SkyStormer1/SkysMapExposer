@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.pins
 
+import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
@@ -80,9 +81,10 @@ object MarkerFilter {
     /**
      * A marker or waypoint, as the filter and the list see it: at block ([x], [y], [z]) of
      * [dimension], [y] null where the map does not know it. [dye] is null for a marker with no
-     * colour of its own (a shop, spawn); [point] is the BlueMap marker, null for a waypoint.
+     * colour of its own (a shop, spawn); [point] is the BlueMap marker, null for a waypoint. Waypoints
+     * are read again each second: two are the same if all of this is.
      */
-    class Item(
+    data class Item(
         val name: String, val set: String, val x: Int, val y: Int?, val z: Int, val kind: Kind, val dye: Dye?, val dimension: String,
         val point: Markers.Point? = null,
     ) {
@@ -125,7 +127,7 @@ object MarkerFilter {
                 (dyes.isEmpty() || item.dye in dyes) &&
                 (sets.isEmpty() || item.kind.waypoint && item.set in sets) &&
                 (within == 0 || you != null && distance(item, you) <= within) &&
-                (!unsaved || !item.kind.waypoint && spot(item.x, item.z) !in saved) &&
+                (!unsaved || !item.kind.waypoint && packXZ(item.x, item.z) !in saved) &&
                 words.all { it in item.searched }
     }
 
@@ -184,7 +186,7 @@ object MarkerFilter {
         val now = System.currentTimeMillis()
         waypoints[dimension]?.let { if (now - it.readAt in 0 until READ_AGAIN_MS) return it }
         val read = MapMods.adapter?.waypointsIn(dimension).orEmpty()
-        return Waypoints(now, read, read.mapTo(HashSet()) { spot(it.x, it.z) }).also { waypoints[dimension] = it }
+        return Waypoints(now, read, read.mapTo(HashSet()) { packXZ(it.x, it.z) }).also { waypoints[dimension] = it }
     }
 
     /** [points] of [dimension] as items, made once for each list BlueMap gives: your waypoints are read far more often. */
@@ -303,9 +305,6 @@ object MarkerFilter {
 
     /** Your place to the nearest 8 blocks, so walking does not work the filter out again every frame. */
     private fun cell(at: Double) = floor(at / 8).toInt()
-
-    /** Block ([x], [z]) as one number. */
-    fun spot(x: Int, z: Int): Long = (x.toLong() shl 32) or (z.toLong() and 0xFFFFFFFFL)
 
     /**
      * [text] as it is compared: small letters, accents and `§` colour codes off, and every kind of

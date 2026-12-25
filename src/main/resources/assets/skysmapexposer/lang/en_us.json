@@ -919,6 +919,8 @@
   "skysmapexposer.edit.saved_terrain_chunks.other": "Saved the terrain of %s chunks to %s (%s)",
   "skysmapexposer.edit.regions_xaero_did_not.one": " (%s region Xaero did not load was left out — see the log)",
   "skysmapexposer.edit.regions_xaero_did_not.other": " (%s regions Xaero did not load were left out — see the log)",
+  "skysmapexposer.edit.chunks_not_read.one": " (%s chunk of JourneyMap's cache could not be read and was left out)",
+  "skysmapexposer.edit.chunks_not_read.other": " (%s chunks of JourneyMap's cache could not be read and were left out)",
   "skysmapexposer.edit.nothing_saved_not_loaded.one": "Nothing saved: Xaero did not load the region there in time (see the log). Try again with the world map showing it.",
   "skysmapexposer.edit.nothing_saved_not_loaded.other": "Nothing saved: Xaero did not load the %s regions there in time (see the log). Try again with the world map showing them.",
   "skysmapexposer.edit.layer_mismatch": "§eThis map is of %s of the %s, but the world map is showing %s. It goes into %s, so you will not see it until the map shows that.§r  ",

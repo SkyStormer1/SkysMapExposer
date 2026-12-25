@@ -41,20 +41,20 @@ class TerrainSave private constructor(private val regions: Int, private val file
 
     /**
      * Every region written: the file kept and said in chat, with the [oldLeftOut] old-season chunks
-     * and the [notLoaded] regions Xaero did not load that were left out; or, with nothing in it,
-     * dropped and said why. Nothing once it has ended.
+     * the [notLoaded] regions Xaero did not load and the [unread] chunks JourneyMap has but that could not be
+     * read, all left out; or, with nothing in it, dropped and said why. Nothing once it has ended.
      */
-    fun end(oldLeftOut: Int, notLoaded: Int = 0) {
+    fun end(oldLeftOut: Int, notLoaded: Int = 0, unread: Int = 0) {
         val size = try {
             close(keep = true) ?: return
         } catch (e: Exception) {
             Log.error("Could not save terrain to $part", e)
             return stopped(e.said)
         }
-        if (size < 0) return tell(SharedTerrain.nothingSaved(oldLeftOut, notLoaded))
+        if (size < 0) return tell(SharedTerrain.nothingSaved(oldLeftOut, notLoaded) + SharedTerrain.unreadNote(unread))
         Log.info("Saved the terrain of {} chunks ({} bytes, {} old-season chunks left out) to {}", chunks, size, oldLeftOut, file)
         notice(Ui.plural("skysmapexposer.edit.saved_terrain_chunks", chunks, file.fileName, SharedTerrain.size(size)))
-        Ui.tell(SharedTerrain.savedMessage(chunks, file, size, oldLeftOut, SharedTerrain.notLoadedNote(notLoaded)))
+        Ui.tell(SharedTerrain.savedMessage(chunks, file, size, oldLeftOut, SharedTerrain.notLoadedNote(notLoaded) + SharedTerrain.unreadNote(unread)))
     }
 
     /** Stopped part way for [why]: nothing of it is kept. Nothing once it has ended. */

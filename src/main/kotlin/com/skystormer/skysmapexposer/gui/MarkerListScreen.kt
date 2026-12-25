@@ -1,7 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
 import com.skystormer.skysmapexposer.Config
-import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.pins.MarkerFilter
@@ -93,11 +92,8 @@ class MarkerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         showPage()
     }
 
-    /** The dimension the map shows, else the one you are in. */
-    private fun mapDimension(): String? = MapMods.adapter?.shownDimension() ?: MapExposerClient.here()
-
     private fun dimensions(): List<String> {
-        val here = listOfNotNull(mapDimension())
+        val here = listOfNotNull(MapMods.shownDimension())
         return if (allDimensions) (here + listOf(Config.OVERWORLD, Config.NETHER, Config.END)).distinct() else here
     }
 
@@ -116,7 +112,13 @@ class MarkerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         val signature = visible.flatMap { listOf(it.item, it.count) } + listOf(pages.page, pages.count, all.size, MarkerFilter.rules)
         if (!force && signature == shown) {
             // As you walk only the distances change.
-            for ((index, row) in rowTexts.withIndex()) row.cells = cells(visible[index])
+            if (visible.isEmpty()) return
+            val cells = visible.map(::cells)
+            val columns = widest(visible.map { it.name }, cells).columns(textWidth)
+            for ((index, row) in rowTexts.withIndex()) {
+                row.cells = cells[index]
+                row.columns = columns
+            }
             return
         }
         shown = signature
