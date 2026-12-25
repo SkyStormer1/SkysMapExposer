@@ -372,7 +372,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
 
         private fun fullKey(map: Path): String = shortName(map.toAbsolutePath().normalize().toString())
 
-        private fun shortName(text: String): String =
+        internal fun shortName(text: String): String =
             MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
         /** How long leaving or starting again waits for the last saves. */

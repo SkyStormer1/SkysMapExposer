@@ -277,7 +277,7 @@ object TerrainFill {
     }
 
     /** Where a fill keeps the tiles a later piece still needs, while it runs: [session]'s `fill-tiles` folder. */
-    internal fun sparesOf(session: Session): Path = session.folder.resolve("fill-tiles")
+    internal fun sparesOf(session: Session): Path = session.blueMapFolder.resolve("fill-tiles")
 
     /**
      * Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder

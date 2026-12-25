@@ -47,6 +47,9 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
     val folder: Path = records.folder
 
+    /** Where what comes from its BlueMap is kept: in [folder], or in a folder there where another world of the server has a BlueMap of its own. */
+    val blueMapFolder: Path = blueMapFolder(folder, server.url, Config.serverFor(server.addresses.firstOrNull())?.url)
+
     /** This server's settings; replaced as they are when only its season dates change ([settingsChanged]). */
     @Volatile var server: Config.Server = server
         private set
@@ -91,7 +94,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     fun saveCopies() = records.saveCopies()
 
     val regionAges = RegionAges(cacheWork)
-    val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
+    val tiles = TileStore(blueMap, blueMapFolder.resolve("tiles"), workers)
 
     /** Apart from the tiles' [workers]: with all of those waiting for a slow BlueMap, the players went from the map. */
     private val markerWorkers: ExecutorService = Executors.newFixedThreadPool(2, daemonThreads("SkysMapExposer markers"))
@@ -102,7 +105,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         val dimension = this.server.maps.entries.firstOrNull { it.value == map }?.key
         Ui.notice(Ui.text("skysmapexposer.chat.bluemap_map_renamed", map, Ui.dimensionName(dimension) ?: "?", now))
     })
-    val seaFloor = SeaFloor(blueMap, folder.resolve("seafloor"), tiles)
+    val seaFloor = SeaFloor(blueMap, blueMapFolder.resolve("seafloor"), tiles)
 
     init {
         tiles.lowresChanged = { key -> OverlayBiomes.tileChanged(this, key) }
@@ -167,12 +170,12 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     private val tidy: Future<*> = cacheWork.submit(Runnable {
         com.skystormer.skysmapexposer.terrain.TerrainFill.clearOldCache(this)
         try {
-            val size = TileCache.tidy(folder.resolve("tiles"))
+            val size = TileCache.tidy(blueMapFolder.resolve("tiles"))
             Log.info("Tile cache for {}: {}", server.addresses.first(), size)
             cacheBytes = size.bytes
             val capBytes = Config.tileCacheMb * 1024L * 1024L
             if (capBytes > 0 && size.bytes > capBytes) {
-                val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
+                val dropped = TileCache.cap(blueMapFolder.resolve("tiles"), capBytes)
                 cacheBytes = capBytes / 10 * 9
                 Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
             }
@@ -191,7 +194,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         seaFloor.clear()
         cacheWork.execute {
             val (said, cleared) = try {
-                TileCache.clear(folder.resolve("tiles"))
+                TileCache.clear(blueMapFolder.resolve("tiles"))
                 cacheBytes = 0L
                 tiles.added.set(0L)
                 seaFloor.clearDisk()
@@ -207,7 +210,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
                 // when preparing had been started by hand. A refresh it started carries on: it fetches
                 // every tile again anyway.
                 val now = current
-                if (now != null && (now === this || now.folder == folder)) {
+                if (now != null && (now === this || now.blueMapFolder == blueMapFolder)) {
                     val wasPreparing = now !== this && MapPrep.preparing
                     if (now !== this) MapPrep.cancel()
                     now.tiles.clear()
@@ -271,7 +274,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
     /** What maps of a dimension with a ceiling show ([MapLayers.View]), remembered from last time until BlueMap is asked again. */
     private val views = ConcurrentHashMap<String, MapLayers.View>()
-    private val viewsFile = folder.resolve("map-views.properties")
+    private val viewsFile = blueMapFolder.resolve("map-views.properties")
     private val viewAsked = AskAgain<String> { ASK_AGAIN_MS }
 
     init {
@@ -399,7 +402,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
          */
         fun settingsChanged(address: String?) {
             val session = current
-            val server = Config.serverFor(address)
+            val server = serverHere(address)
             if (session != null && server != null && SettingsCheck.sessionKey(session.server) == SettingsCheck.sessionKey(server)) {
                 session.server = server
                 return
@@ -407,8 +410,19 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             start(address)
         }
 
+        /** The settings of the server at [address], as they are for the worlds of it you are in ([Config.Server.inWorlds]). Client thread. */
+        fun serverHere(address: String?): Config.Server? {
+            val server = Config.serverFor(address) ?: return null
+            val others = Worlds.current?.forBlueMap?.takeIf { it.isNotEmpty() } ?: return server
+            return server.inWorlds(others, Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf))
+        }
+
+        /** What the BlueMap at [url] is known by in [folder] of a server whose own is at [own]: two BlueMaps can have maps of one name. */
+        internal fun blueMapFolder(folder: Path, url: String, own: String?): Path =
+            if (own == null || url == own) folder else folder.resolve(TileCache.BLUEMAPS).resolve(ServerRecords.shortName(url))
+
         fun start(address: String?) {
-            val server = Config.serverFor(address)
+            val server = serverHere(address)
             val folder = recordsFolder(address, server, ::folderFor)
             val worlds = Worlds.current?.forRecords.orEmpty()
             val kept = ServerRecords.current?.takeIf { it.folder == folder && it.worlds == worlds }

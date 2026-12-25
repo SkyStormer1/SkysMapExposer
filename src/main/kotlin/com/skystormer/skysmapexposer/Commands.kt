@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.WorldPrompt
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
@@ -116,6 +117,8 @@ object Commands {
                         .executes { SetupPrompt.openSettings(); 1 }
                         .then(ClientCommands.literal("find").then(offer(SetupPrompt::find)))
                         .then(ClientCommands.literal("link").then(offer(SetupPrompt::link)))
+                        .then(ClientCommands.literal("same").then(offer(WorldPrompt::same)))
+                        .then(ClientCommands.literal("notworld").then(offer(WorldPrompt::decline)))
                         .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) }.then(offer(SetupPrompt::decline)))
                 )
                 .then(ClientCommands.literal("cavenotice").onOff(::setCaveNotice))
@@ -198,6 +201,7 @@ object Commands {
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0
             val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.nameOf(dimension)}: $map" }
             source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, maps))
+            Worlds.here()?.let { say(Ui.text(if (it in Config.serverFor(session.server.addresses.first())?.worlds.orEmpty()) "skysmapexposer.cmd.other_world_set" else "skysmapexposer.cmd.other_world_unset")) }
             source.sendFeedback(
                 Component.translatable("skysmapexposer.cmd.chunks_recorded_here_tiles", visited, session.tiles.size, session.tiles.countIn(TileStore.State.FAILED))
             )

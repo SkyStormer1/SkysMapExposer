@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.bluemap
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -59,6 +60,7 @@ object SetupPrompt {
     /** Servers turned down are asked about again: on the next join, this game too, not only after a restart. */
     fun askAgain() {
         told.clear()
+        WorldPrompt.askAgain()
     }
 
     fun left() {
@@ -144,7 +146,10 @@ object SetupPrompt {
         val offer = visitFor(token)
         val found = offer?.found ?: return Ui.text("skysmapexposer.chat.setup_expired")
         val previous = Config.servers
-        Config.servers = previous + Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
+        val server = Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
+        // Found from another world than the main one, it is that one's.
+        val world = Worlds.here()
+        Config.servers = previous + if (world == null) server else Config.Server(server.addresses, server.url, emptyMap(), server.off, worlds = mapOf(world to server))
         if (!Config.trySave()) {
             Config.servers = previous
             return Ui.text("skysmapexposer.chat.setup_save_failed")

@@ -242,4 +242,30 @@ class WorldsTest {
         assertTrue(ofMap("mw7,1,0") && ofMap("mw7,1,0", "caves", "3"))
         assertTrue(worlds.isNotesOf(nether, "mw9,1,9"), "you were never in that dimension: as before worlds were told apart")
     }
+
+    @Test
+    fun `where a world's dimensions have one id, the Overworld says which has the server's BlueMap`() {
+        // Your first Nether since the update was the other world's.
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0", nether to "mw7,1,0"), setOf(overworld to "mw7,1,0")))
+        worlds.take(settled(overworld to "mw7,1,0", nether to "mw7,1,0"), nether)
+        assertEquals(mapOf(overworld to "xaero mw7,1,0", nether to "xaero mw7,1,0"), worlds.forBlueMap)
+        worlds.take(settled(overworld to "mw0,1,0", nether to "mw0,1,0"), nether)
+        assertEquals(none, worlds.forBlueMap, "it is another one than the first there, but the main world all the same")
+        assertEquals(setOf(nether), worlds.others.keys)
+    }
+
+    @Test
+    fun `a dimension of another world you were never in does not get the main world's BlueMap`() {
+        val worlds = Worlds("journeymap", kept(mapOf(overworld to "a")))
+        worlds.take(settled(overworld to "b", nether to "b"), overworld)
+        assertEquals(mapOf(overworld to "journeymap b", nether to "journeymap b"), worlds.forBlueMap)
+    }
+
+    @Test
+    fun `one world has the server's BlueMap, whatever its dimensions are called`() {
+        val worlds = Worlds("xaero", kept())
+        worlds.take(settled(overworld to "mw0,1,0", nether to "cm\$1"), overworld)
+        worlds.take(settled(overworld to "mw0,1,0", nether to "cm\$1"), nether)
+        assertEquals(none, worlds.forBlueMap)
+    }
 }

@@ -63,6 +63,19 @@ class Worlds(private val map: String, private val saved: Saved) {
     /** For [ServerRecords.worlds]: [others], with the map mod they are from. */
     val forRecords: Map<String, String> get() = others.filter { (dimension, id) -> dimension to id !in notBegun }.mapValues { "$map ${it.value}" }
 
+    /**
+     * The dimensions whose world is not the one the server's BlueMap is set for, with the name of each in its settings
+     * ([Config.Server.worlds]). Not the same as [others]: the first world you were in may be another one in the Nether than in the
+     * Overworld. So where the map mod has one id for a world's dimensions, the Overworld says which world is the main one.
+     */
+    val forBlueMap: Map<String, String> get() {
+        val mains = mains ?: return emptyMap()
+        val first = mains[Config.OVERWORLD]
+        return ids.filter { (dimension, id) ->
+            id != first && (mains[dimension].let { it != null && it != id } || others[Config.OVERWORLD] == id || Config.OVERWORLD to id in begun)
+        }.mapValues { "$map ${it.value}" }
+    }
+
     /** Whether the notes in use are those of world [id] of [dimension]. Yes where that can't be told. */
     fun isNotesOf(dimension: String, id: String): Boolean = (others[dimension] ?: mains?.get(dimension) ?: return true) == id
 
@@ -169,6 +182,9 @@ class Worlds(private val map: String, private val saved: Saved) {
             private set
 
         private var level: ClientLevel? = null
+
+        /** The name of the world you are in, if the server's BlueMap is not set for it ([forBlueMap]). Client thread. */
+        fun here(): String? = current?.forBlueMap?.get(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf))
 
         /** You joined a server whose notes are in [folder], or were moved on to another. */
         fun joined(folder: Path?, map: String?) = goOn(if (folder == null || map == null || Minecraft.getInstance().hasSingleplayerServer()) null else open(folder.resolve(FILE), map))

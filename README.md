@@ -136,6 +136,8 @@ The settings are on seven tabs, with a search box at the top. Each tab says in a
 an explanation; **Reset** beside it puts it back as the mod comes.
 
 **Servers**: every server you have set up, each in a group that folds away, and an **Add a server** group.
+A server with several worlds behind one address has a group for each other world, once you are in it. No BlueMap
+is used there until you set its maps: a line in chat says so when you come to it.
 
 | Setting | What it does |
 |:--|:--|
@@ -702,7 +704,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `/mapexposer` | What is drawing and why not, which hooks applied, the server's BlueMap and texture memory |
 | `on` · `off` | Switches the mod on or off |
 | `reload` | Reads the settings file again |
-| `setup` · `setup off` | Opens the mod's settings or stops asking about BlueMap on this server. |
+| `setup` · `setup off` | Opens the mod's settings or stops asking about BlueMap on this server. `setup same` and `setup notworld` are what the buttons for another world of a server use. |
 | `players` | Opens the player list |
 | `ping <x> <z>` | Pings that spot for the players who trust you |
 | `trust <player>` · `untrust <player>` | Shows or stops showing that player's pings |

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.bluemap.WorldPrompt
 import com.skystormer.skysmapexposer.backups.Backups
 import net.minecraft.world.level.chunk.LevelChunk
 import com.skystormer.skysmapexposer.backups.BackupCommands
@@ -254,11 +255,28 @@ object MapExposerClient : ClientModInitializer {
         }
     }
 
+    /** The worlds and dimension the BlueMap in use was last looked at for. */
+    private var blueMapFor: Pair<Map<String, String>, String>? = null
+
+    /** Another of the server's worlds can have another BlueMap set, or none ([Config.Server.worlds]): it is changed as you or your map come to one. */
+    private fun rightBlueMap(client: Minecraft) {
+        val worlds = Worlds.current?.takeIf { it.several && it.settled } ?: return
+        val now = worlds.forBlueMap to dimensionOf(client.level ?: return)
+        if (now == blueMapFor) return
+        blueMapFor = now
+        val address = addressOf(client)
+        if (Config.serverFor(address) == null) return
+        Session.settingsChanged(address)
+        WorldPrompt.look(address)
+    }
+
     /** Lets go of the world you left, each step on its own. Again does nothing more. Client thread. */
     private fun leaveWorld(forGood: Boolean = true) {
         left = false
         inWorld = false
         lastLevel = null
+        blueMapFor = null
+        WorldPrompt.left()
         if (forGood) leaving("the land last seen") { noteLast() }
         SetupPrompt.left()
         leaving("the server's land") { ServerData.left() }
@@ -328,6 +346,7 @@ object MapExposerClient : ClientModInitializer {
             // A restore needs these notes until its files are back. What comes after is seen to as when you leave the server.
             if (changed && inWorld && !left && !Backups.usesNotes) changeWorld(client)
             else if (!changed) Worlds.current?.let { if (it.settled) noteWaiting(client, it) }
+            if (inWorld && !left && !Worlds.waiting && !Backups.usesNotes) rightBlueMap(client)
         }
         part("the map") { MapMods.adapter?.tick(client, Session.current) }
         part("biome highlights") { BiomePicks.tick() }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.terrain.FillEstimate
 import com.skystormer.skysmapexposer.bluemap.BlueMap
@@ -149,7 +150,10 @@ object SettingsScreen {
             tab("skysmapexposer.settings.servers") {
                 +hint("skysmapexposer.settings.servers_intro")
                 +StatusEntry({ serversNote })
-                rows.forEach { +it.group() }
+                rows.forEach { row ->
+                    +row.group()
+                    row.worlds.forEach { +it.group() }
+                }
             }
         }
 
@@ -158,8 +162,14 @@ object SettingsScreen {
          * BlueMap map shows each dimension and whether its terrain is used, the date before which your
          * own overworld map is covered regardless, Find maps, and removing it. [server] is null for a
          * new entry, saved only once something is typed in it.
+         *
+         * Another world behind the same addresses ([Config.Server.worlds]) has a group too, under its server's ([main]), with
+         * the same but for the addresses. It is [world]; its [server] is null while nothing is set for it.
          */
-        private inner class ServerRows(private val server: Config.Server?, private val newAddress: String, val connected: Boolean, private val open: Boolean) {
+        private inner class ServerRows(
+            private val server: Config.Server?, private val newAddress: String, val connected: Boolean, private val open: Boolean,
+            private val main: ServerRows? = null, private val world: String? = null,
+        ) {
 
             /** What Find maps found, or what is wrong with the BlueMap address. */
             private var note = ""
@@ -171,7 +181,7 @@ object SettingsScreen {
                 .setErrorSupplier { problem(SettingsCheck.Field.ADDRESS) }
                 .build()
 
-            private val url: StringListEntry = entries.startStrField(Component.translatable("skysmapexposer.settings.bluemap_address"), server?.url ?: "")
+            private val url: StringListEntry = entries.startStrField(Component.translatable("skysmapexposer.settings.bluemap_address"), server?.url ?: main?.url?.value ?: "")
                 .setTooltip(*tip("skysmapexposer.settings.web_address_servers_bluemap"))
                 .setErrorSupplier { problem(SettingsCheck.Field.URL) }
                 .build()
@@ -213,29 +223,37 @@ object SettingsScreen {
             private val saysNo: Boolean get() = if (connected) ServerData.noMaps else server in saidNo
 
             private val remove: BooleanListEntry? = server?.let {
-                entries.startBooleanToggle(Component.translatable("skysmapexposer.settings.remove_server"), false)
-                    .setTooltip(*tip("skysmapexposer.settings.remove_server_tip"))
+                entries.startBooleanToggle(Component.translatable(if (main == null) "skysmapexposer.settings.remove_server" else "skysmapexposer.settings.remove_world"), false)
+                    .setTooltip(*tip(if (main == null) "skysmapexposer.settings.remove_server_tip" else "skysmapexposer.settings.remove_world_tip"))
                     .build()
             }
 
+            /** The groups of its other worlds: those with something set, and the one you are in. */
+            val worlds: List<ServerRows> = if (server == null || main != null) emptyList() else {
+                val here = if (connected) Worlds.here() else null
+                (server.worlds.keys + listOfNotNull(here)).map { ServerRows(server.worlds[it], "", it == here, it == here, this, it) }
+            }
             init {
                 // Each box shows where its text starts, as a browser's address bar does, not where it ends.
                 (listOf(addresses, url, cover) + maps.values.map { it.first }).forEach { it.box()?.moveCursorToStart(false) }
             }
 
-            val removed: Boolean get() = remove?.value == true
+            val removed: Boolean get() = remove?.value == true || main?.removed == true
 
-            private val typedAddresses: List<String> get() = ServerFields.splitAddresses(addresses.value)
+            /** The box with the server's addresses: its main world's. */
+            private val named: StringListEntry get() = main?.addresses ?: addresses
+
+            private val typedAddresses: List<String> get() = ServerFields.splitAddresses(named.value)
 
             /** The BlueMap address as it is saved: a bare port given the server's name, then cleaned ([SettingsCheck.blueMapAddress]). */
-            private val cleanUrl: SettingsCheck.Address get() = SettingsCheck.blueMapAddress(ServerFields.withPort(url.value, addresses.value))
+            private val cleanUrl: SettingsCheck.Address get() = SettingsCheck.blueMapAddress(ServerFields.withPort(url.value, named.value))
 
             /**
              * Neither address typed, or a new entry still holding only the address it was started with
              * for the server you are on: not saved, and no reason to hold Save back, so the rest of the
              * settings can be saved on a server with no BlueMap.
              */
-            val empty: Boolean get() = url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
+            val empty: Boolean get() = if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() }) else url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
                 if (removed || empty) return Optional.empty()
@@ -246,19 +264,20 @@ object SettingsScreen {
                         .flatMap { it.typedAddresses }.firstOrNull { Config.normalise(it) in mine }
                     if (shared != null) return Optional.of(Component.literal(Ui.text("skysmapexposer.check.address_twice", shared)))
                 }
-                val entry = SettingsCheck.Entry(typedAddresses, ServerFields.withPort(url.value, addresses.value), cover.value)
+                val entry = SettingsCheck.Entry(typedAddresses, ServerFields.withPort(url.value, named.value), cover.value)
                 val (where, said) = SettingsCheck.problemIn(entry) { Seasons.parse(it) } ?: return Optional.empty()
                 return if (where == field) Optional.of(Component.literal(said)) else Optional.empty()
             }
 
             fun group(): AbstractConfigListEntry<*> {
                 val title = when {
+                    main != null -> Ui.text(if (connected) "skysmapexposer.settings.world_here" else "skysmapexposer.settings.world_other", main.server?.addresses?.firstOrNull().orEmpty(), world.orEmpty().substringAfter(' '))
                     server != null -> server.addresses.firstOrNull() ?: Ui.text("skysmapexposer.settings.new_server")
                     connected && addresses.value.isNotBlank() -> Ui.text("skysmapexposer.settings.server_not_set_up", addresses.value)
                     else -> Ui.text("skysmapexposer.settings.add_server")
                 }
                 return group(Component.literal(title), open) {
-                    +addresses
+                    if (main == null) +addresses else +hint("skysmapexposer.settings.world_intro")
                     +url
                     +button("skysmapexposer.settings.maps_on_bluemap", "skysmapexposer.settings.find_maps", "skysmapexposer.settings.find_maps_tip") { findMaps() }
                     +StatusEntry({ note.ifEmpty { cleanUrl.fixed?.let { Ui.text("skysmapexposer.settings.fixed_bluemap_address", it) } ?: "" } })
@@ -270,8 +289,10 @@ object SettingsScreen {
                     +button("skysmapexposer.settings.new_season", "skysmapexposer.settings.cover_until_now", "skysmapexposer.settings.cover_until_now_tip") {
                         cover.box()?.setValue(Seasons.formatAt(System.currentTimeMillis()))
                     }
-                    +onMaps
-                    +StatusEntry({ if (saysNo) serverSaidNo else "" })
+                    if (main == null) {
+                        +onMaps
+                        +StatusEntry({ if (saysNo) serverSaidNo else "" })
+                    }
                     remove?.let { +it }
                 }
             }
@@ -294,7 +315,8 @@ object SettingsScreen {
                 val mapIds = LinkedHashMap(server?.maps.orEmpty() - Config.DIMENSIONS.toSet())
                 maps.forEach { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { mapIds[dimension] = it } }
                 val off = server?.off.orEmpty() - Config.DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
-                return Config.Server(typedAddresses, cleanUrl.url, mapIds, off, coverBefore)
+                val others = worlds.mapNotNull { row -> row.toServer()?.let { row.world!! to it } }.toMap()
+                return Config.Server(if (main == null) typedAddresses else emptyList(), cleanUrl.url, mapIds, off, coverBefore, others)
             }
 
             /** Asks the BlueMap at the typed address which maps it has, and fills in each dimension left blank. */
@@ -325,8 +347,10 @@ object SettingsScreen {
                         if (minecraft.gui.screen() !== screen || url.box()?.value != asked) return@execute
                         if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
+                            // The main world's maps are not this one's, on the same BlueMap.
+                            val free = if (main?.cleanUrl?.url == found) list.filter { (id, _) -> main.maps.values.none { it.first.value.trim() == id } } else list
                             for ((dimension, entry) in maps) {
-                                if (entry.first.value.isBlank()) ServerFields.guessMap(dimension, list)?.let { entry.first.box()?.setValue(it) }
+                                if (entry.first.value.isBlank()) ServerFields.guessMap(dimension, free)?.let { entry.first.box()?.setValue(it) }
                             }
                             val moved = if (found != asked) Ui.text("skysmapexposer.settings.no_bluemap_at_so", asked) else ""
                             note = Ui.text("skysmapexposer.settings.maps_here", moved, list.joinToString(", ") { (id, name) -> "$id ($name)" })
@@ -691,7 +715,7 @@ object SettingsScreen {
                 val line = try {
                     val all = TileCache.measureAll(root)
                     if (session == null) Ui.text("skysmapexposer.settings.tile_cache_all_servers", all)
-                    else Ui.text("skysmapexposer.settings.tile_cache_here_for", TileCache.measure(session.folder.resolve("tiles")), all)
+                    else Ui.text("skysmapexposer.settings.tile_cache_here_for", TileCache.measure(session.blueMapFolder.resolve("tiles")), all)
                 } catch (e: Exception) {
                     Ui.text("skysmapexposer.settings.tile_cache_could_not", e.said)
                 }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.tiles
 
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import java.io.IOException
@@ -80,6 +81,9 @@ object TileCache {
         return dropped
     }
 
+    /** In a server's folder: a folder for each BlueMap of its other worlds, with a `tiles` of its own ([Session.blueMapFolder]). */
+    const val BLUEMAPS = "bluemaps"
+
     /** Every server's tile cache under [root] (`skysmapexposer/`) together. */
     fun measureAll(root: Path): Size {
         if (!Files.isDirectory(root)) return Size(0, 0)
@@ -87,9 +91,13 @@ object TileCache {
         var tiles = 0
         Files.newDirectoryStream(root).use { servers ->
             for (server in servers) {
-                val size = measure(server.resolve("tiles"))
-                bytes += size.bytes
-                tiles += size.tiles
+                val others = server.resolve(BLUEMAPS)
+                val all = listOf(server) + if (Files.isDirectory(others)) Files.newDirectoryStream(others).use { it.toList() } else emptyList()
+                for (one in all) {
+                    val size = measure(one.resolve("tiles"))
+                    bytes += size.bytes
+                    tiles += size.tiles
+                }
             }
         }
         return Size(bytes, tiles)
