@@ -39,6 +39,13 @@ One section per version, newest first, written from the commits when the version
 - A **Hybrid 3D + horizon** fill keeps its 3D terrain at the edge, where it wrote flat terrain over a strip up to 64 blocks wide.
 - A **Hybrid 3D + horizon** fill no longer leaves the middle empty once there are 400,000 chunks of 3D terrain: the rest is filled from the flat map.
 - A 3D terrain fill no longer downloads tiles over land you explored if your BlueMap gives them no date, as it could not use them.
+- A download is no longer refused for want of room for backups you chose not to make.
+- In the Nether, land from the server no longer stays black on some layers where this mod had let go of its copy. It is asked for again when you are back there.
+- When the server refuses the message that tells a friend you trust them, as when you are muted, it is sent again later. It counted as sent, so their pings never came.
+- **Preparing the map stops at the tile cache's limit.** On a big map it deleted tiles and downloaded them again each time you joined.
+- A BlueMap that does not answer is asked for one tile now and then, not for every tile on screen each minute, and players stay on the map while its tiles are slow.
+- A live sync check downloads each flat tile once, not twice. And several changes in one place that fail for Bobby or Distant Horizons no longer make it wait an hour.
+- On JourneyMap, on a network with several worlds, one world's lamps, night, topo and biome maps are no longer mixed up with another's, nor its "(guessed)" biomes.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
 - The game no longer freezes for a few seconds now and then with the full map open and the sea floor shown, after zooming out or moving the map a lot, nor waits for the sea floor's downloads. Those also use the processor less.

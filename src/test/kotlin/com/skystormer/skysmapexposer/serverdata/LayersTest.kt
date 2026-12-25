@@ -215,7 +215,7 @@ class LayersTest {
     }
 
     @Test
-    fun `over the limit the furthest land goes, and is not asked for again`() {
+    fun `over the limit the furthest land goes, and is only asked for again once you are back there`() {
         val records = ServerRecords(folder)
         val land = kept(records, limit = 700_000)
         val sent = nether(block = ::cave)
@@ -225,10 +225,24 @@ class LayersTest {
         assertNotNull(land.read(0, 0))
         assertNull(land.read(3200, 0))
         assertEquals(500L, land.time(3200, 0))
+        assertEquals(500L, land.time(3200, 0, near = 0 to 0))
+        assertEquals(0L, land.time(3200, 0, near = 3200 + 40 to 40))
+        assertEquals(500L, land.time(0, 0, near = 0 to 0), "still there")
         land.close()
         land.closeFiles()
         Files.delete(folder.resolve("layer-land").resolve(Files.list(folder.resolve("layer-land")).use { it.findFirst().get().fileName }).resolve("r.0.0.mca"))
         assertEquals(0L, kept(records).time(0, 0), "you deleted the files, so it is asked for again")
+    }
+
+    @Test
+    fun `land around you is not deleted, however much it takes`() {
+        val records = ServerRecords(folder)
+        val land = kept(records, limit = 1)
+        val sent = nether(block = ::cave)
+        for (i in 0 until 256) land.put(-64 + i % 128, i / 128, 500, sent, 0 to 0)
+        for (x in listOf(-64, -1, 0, 63)) assertNotNull(land.read(x, 0), "$x")
+        land.close()
+        land.closeFiles()
     }
 
     private companion object {

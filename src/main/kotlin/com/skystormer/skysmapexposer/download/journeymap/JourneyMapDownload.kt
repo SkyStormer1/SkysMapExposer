@@ -74,7 +74,7 @@ internal object JourneyMapDownload {
         val cacheFolder = if (job.cache != null) JourneyMapFiles.chunkCacheFolder(dimension) else null
         val quality = Config.downloadQuality
         val look = Config.detailedLook
-        val lights = JourneyMapLights.folder(session.folder, dimension)
+        val lights = JourneyMapLights.folder(session.folder, dimension, job.folder)
         job.findOff("SkysMapExposer JourneyMap download") { find(job, mapId, blocks, unexploredOnly, biomes, registries, age, cacheFolder, quality, look, lights) }
         return DownloadStart.begun(mapId, "JourneyMap's $dimension", blocks, unexploredOnly)
     }

@@ -30,8 +30,8 @@ internal object JourneyMapLights {
 
     private val writer by lazy { Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer JourneyMap lights")) }
 
-    /** Where [dimension]'s are kept, under [server]'s folder. */
-    fun folder(server: Path, dimension: String): Path = server.resolve("journeymap-lights").resolve(SafeFiles.name(dimension))
+    /** Where those of [dimension] on the map with its day pictures in [day] are kept, under [server]'s folder. */
+    fun folder(server: Path, dimension: String, day: Path): Path = JourneyMapNotes.folder(server.resolve("journeymap-lights"), dimension, day)
 
     /**
      * Region ([rx], [rz])'s [chunks] were written with block [light], or in another look when null: true
@@ -53,19 +53,19 @@ internal object JourneyMapLights {
         }
     }
 
-    /** The lamps of [chunks] (`z * 32 + x`) of region ([rx], [rz]) of [dimension] on [server] go, with the land they stood on; kept in [backups] as by [note]. Any thread. */
-    fun drop(server: Path, dimension: String, rx: Int, rz: Int, chunks: BitSet, backups: Path?) =
-        note(folder(server, dimension), rx, rz, chunks.stream().toArray().associateWith { true }, null, backups) { x, z -> JourneyMapOtherMaps.changed(dimension, x, z) }
+    /** The lamps of [chunks] (`z * 32 + x`) of region ([rx], [rz]) of [dimension], on the map with its day pictures in [day], go, with the land they stood on; kept in [backups] as by [note]. Any thread. */
+    fun drop(server: Path, dimension: String, day: Path, rx: Int, rz: Int, chunks: BitSet, backups: Path?) =
+        note(folder(server, dimension, day), rx, rz, chunks.stream().toArray().associateWith { true }, null, backups) { x, z -> JourneyMapOtherMaps.changed(dimension, x, z) }
 
     /**
-     * After the copies of [regions] of [dimension] in [from] were put back, those of before being in
+     * After the copies of [regions] of [dimension], on the map with its day pictures in [day], in [from] were put back, those of before being in
      * [before]: the lamps as they were too ([putBack]). [empty] tells which of a region's chunks the
      * day map has nothing of now. Waits until it is done; not on the client thread.
      */
-    fun restore(server: Path, dimension: String, from: Path, before: Path, regions: Collection<Pair<Int, Int>>, empty: (Int, Int) -> BitSet) {
+    fun restore(server: Path, dimension: String, day: Path, from: Path, before: Path, regions: Collection<Pair<Int, Int>>, empty: (Int, Int) -> BitSet) {
         writer.submit {
             for ((rx, rz) in regions) try {
-                for ((x, z) in putBack(folder(server, dimension), from, before, rx, rz) { empty(rx, rz) }) JourneyMapOtherMaps.changed(dimension, x, z)
+                for ((x, z) in putBack(folder(server, dimension, day), from, before, rx, rz) { empty(rx, rz) }) JourneyMapOtherMaps.changed(dimension, x, z)
             } catch (e: Exception) {
                 Log.warn("Could not put back the lights of region {}, {}: {}", rx, rz, e.toString())
             }

@@ -62,6 +62,9 @@ object ChatShare {
      */
     private const val WHISPER_ANSWER_TICKS = 40
 
+    /** How long no trust note is tried after the server refused one: ten minutes. */
+    private const val REFUSED_PAUSE_TICKS = 10 * 60 * 20
+
     private val NO_MSG = Regex("unknown (or incomplete )?command", RegexOption.IGNORE_CASE)
     private const val KEEP_RECEIVED = 5
     /** Most waypoints sent as Xaero's lines, a chat line each. */
@@ -93,6 +96,9 @@ object ChatShare {
     private class Note(val to: String, val body: String, val sent: () -> Unit)
 
     private val notes = ArrayDeque<Note>()
+
+    /** Those of [notes] that went out. */
+    private val sentNotes = SentNotes(WHISPER_ANSWER_TICKS, REFUSED_PAUSE_TICKS)
 
     /** Xaero's waypoint lines waiting for their turn: who to (null for everyone, in chat), and the line. */
     private val plain = ArrayDeque<Pair<String?, String>>()
@@ -170,11 +176,12 @@ object ChatShare {
 
     /**
      * Tells [to] by private message that you now trust them for pings, or no longer do, then calls
-     * [sent]. Not called if the note never goes: you left first, or they did. The same note to
-     * the same player while one is already waiting is not queued twice.
+     * [sent]. Not called if the note never goes: you left first, or they did, or the server refused
+     * it ([SentNotes]). The same note to the same player while one is already waiting is not queued twice.
      */
     fun trustNote(to: String, trusts: Boolean, sent: () -> Unit = {}) {
         val body = ShareInbox.trustBody(me(), trusts)
+        if (!sentNotes.mayGo(ticks) || sentNotes.isOpen(to, body)) return
         if (notes.none { it.to == to && it.body == body }) notes.addLast(Note(to, body, sent))
     }
 
@@ -221,6 +228,7 @@ object ChatShare {
         watchEnded = true
         pings.clear()
         notes.clear()
+        sentNotes.refused(ticks)
         plain.clear()
         stop(message)
     }
@@ -251,6 +259,7 @@ object ChatShare {
         outgoing = null
         pings.clear()
         notes.clear()
+        sentNotes.forget()
         plain.clear()
         inbox.forget()
         receivedWaypoints.clear()
@@ -258,6 +267,7 @@ object ChatShare {
 
     fun tick() {
         ticks++
+        sentNotes.tick(ticks)
         tickPings()
         tickPlain()
         outgoing?.let { tickOutgoing(it) }
@@ -316,7 +326,7 @@ object ChatShare {
         if (others().none { it == to }) return
         whisper(to, body, connection)
         lastWasShare = false
-        note?.sent?.invoke()
+        note?.let { sentNotes.sent(it.to, it.body, ticks, it.sent) }
     }
 
     private fun tickOutgoing(out: Outgoing) {

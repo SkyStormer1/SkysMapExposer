@@ -124,7 +124,8 @@ internal object JourneyMapOtherMaps {
             // The dimension the map shows, yours or one toggled to ([JourneyMapOtherWorld]).
             val here = JourneyMapDimension.of(state) ?: continue
             if (here != MapExposerClient.dimensionOf(level) && JourneyMapOtherWorld.typeOf(here, level.registryAccess()) == null) continue
-            val drawnFolder = drawnFolder(server, here)
+            val day = JourneyMapFiles.dayFolder(here) ?: continue
+            val drawnFolder = drawnFolder(server, here, day)
             val screen = Squares(JourneyMapMapMenus.areaOf(ui, state) ?: continue, JourneyMapFiles.REGION)
             val now = System.currentTimeMillis()
             fun needed(x: Int, z: Int) = packXZ(x, z).let { it !in inFlight && progress.isNeeded(here, it, wanted, now) }
@@ -139,7 +140,7 @@ internal object JourneyMapOtherMaps {
                 if (JourneyMapRegionProgress.isBeside(inFlight, x, z)) continue
                 val region = packXZ(x, z)
                 inFlight.add(region)
-                val job = Job(here, x, z, wanted, drawnFolder, JourneyMapLights.folder(server, here), level)
+                val job = Job(here, x, z, wanted, drawnFolder, JourneyMapLights.folder(server, here, day), level)
                 worker.execute {
                     var finished = true
                     progress.begin(here, region)
@@ -196,7 +197,7 @@ internal object JourneyMapOtherMaps {
         if (place.server != null) synchronized(records) {
             // First, so a worker finishing just now keeps what is noted here.
             progress.changed(dimension, packXZ(regionX, regionZ))
-            val file = drawnFile(drawnFolder(place.server, dimension), regionX, regionZ)
+            val file = drawnFile(drawnFolder(place.server, dimension, place.day), regionX, regionZ)
             if (Files.isRegularFile(file)) {
                 val drawn = JourneyMapDrawnRecord.read(file)
                 chunks.stream().forEach(drawn::outdate)
@@ -206,7 +207,7 @@ internal object JourneyMapOtherMaps {
         changed(dimension, regionX, regionZ)
     }
 
-    internal fun drawnFolder(server: Path, dimension: String): Path = server.resolve("journeymap-drawn").resolve(SafeFiles.name(dimension))
+    internal fun drawnFolder(server: Path, dimension: String, day: Path): Path = JourneyMapNotes.folder(server.resolve("journeymap-drawn"), dimension, day)
 
     internal fun drawnFile(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.drawn")
 

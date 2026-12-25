@@ -99,8 +99,11 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
     // How often in a row the ground of a copy under a flat tile could not be brought up to date.
     val copyTries = HashMap<Pair<Int, Int>, Int>()
 
+    // Those held for a copy now: more of the same tile's squares failing is one failure, not a longer wait for each.
+    val copyHeld = HashSet<Pair<Int, Int>>()
+
     fun holdFlat(at: Pair<Int, Int>, again: Boolean) {
-        if (!again) return
+        if (!again || !copyHeld.add(at)) return
         val tries = copyTries.merge(at, 1, Int::plus) ?: 1
         flatHeld[at] = System.currentTimeMillis() + minOf(LIVE_RETRY_WAIT_MS shl minOf(tries - 1, 10), LIVE_RETRY_FOR_MS)
     }

@@ -82,7 +82,7 @@ internal object JourneyMapTerrainAdd {
                 job.records?.let { DownloadedGuesses.note(it, file.dimensionId, unconfirmed) }
                 job.records?.let { DownloadedGround.noteFriends(it, file.dimensionId, rx, rz, written, region.explored, job.folder) }
                 server?.let {
-                    JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
+                    JourneyMapLights.note(JourneyMapLights.folder(it, file.dimensionId, job.folder), rx, rz, unlit, null, keptIn(job, rx, rz)) { x, z -> JourneyMapOtherMaps.changed(file.dimensionId, x, z) }
                 }
             }
             if (!queue(job, Edit(rx, rz, withBiomes(cacheWhereTaken(job, region, picture), biomes?.let { { JourneyMapImportedBiomes.add(it, rx, rz, region) } }), wrote = noteWritten) { pixels, _ ->

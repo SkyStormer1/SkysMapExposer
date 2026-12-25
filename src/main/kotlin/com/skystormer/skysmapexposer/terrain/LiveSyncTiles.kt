@@ -52,21 +52,50 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
     /**
      * One kind of tile: the last [keep] of them, null for one that is not there, and downloading more with [gapMs] between.
      * [ask] is BlueMap's own way of getting one, given a date to compare with and whether an old copy on the way here will not
-     * do. [read] turns what came into a tile, with when it was asked for.
+     * do. [read] turns what came into a tile, with when it was asked for. The last [keepSent] are kept as they were sent too,
+     * which is small: ground at the edge of a tile is made from the ones beside it, which are mostly let go of by then.
      */
     private inner class Source<T : Any>(
         private val what: String,
         keep: Int,
         private val gapMs: Long,
         private val ask: (Int, Int, String?, Boolean) -> BlueMap.TileReply,
+        keepSent: Int = 0,
         private val read: (Int, Int, BlueMap.TileReply.Image, Long) -> T,
     ) {
         val cache = lruMap<Pair<Int, Int>, T?>(keep)
         private var lastFetchAt = 0L
 
+        /** By the time they were asked for. Under the lock of [cache]. */
+        private val sent = if (keepSent == 0) null else lruMap<Pair<Int, Int>, Pair<BlueMap.TileReply.Image, Long>>(keepSent)
+
+        /** [at] is out of date, or all are. */
+        fun forget(at: Pair<Int, Int>) = synchronized(cache) {
+            cache.remove(at)
+            sent?.remove(at)
+        }
+
+        fun clear() = synchronized(cache) {
+            cache.clear()
+            sent?.clear()
+        }
+
+        /** The one from the map on screen, instead of what was sent here. */
+        fun put(at: Pair<Int, Int>, tile: T) = synchronized(cache) {
+            cache[at] = tile
+            sent?.remove(at)
+        }
+
+        /** [known], if it is still there decoded. */
+        fun decoded(at: Pair<Int, Int>): FetchResult<T>? = synchronized(cache) {
+            if (at in cache) cache[at]?.let { FetchResult.Hit(it) } ?: FetchResult.Empty else null
+        }
+
         /** What is known of a tile without asking, or null. */
         fun known(at: Pair<Int, Int>): FetchResult<T>? = synchronized(cache) {
-            if (at in cache) cache[at]?.let { FetchResult.Hit(it) } ?: FetchResult.Empty else null
+            decoded(at)?.let { return@synchronized it }
+            val (reply, askedAt) = sent?.get(at)?.takeIf { System.currentTimeMillis() - it.second in 0 until SENT_FOR_MS } ?: return@synchronized null
+            FetchResult.Hit(read(at.first, at.second, reply, askedAt).also { cache[at] = it })
         }
 
         /** Asks BlueMap, and keeps the tile that comes. Null once live sync has stopped. */
@@ -80,7 +109,14 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
                 val reply = ask(x, z, since, revalidate || checkContentOnSpiral || looking)
                 lastFetchAt = System.currentTimeMillis()
                 val result = when (reply) {
-                    is BlueMap.TileReply.Image -> FetchResult.Hit(read(x, z, reply, askedAt).also { synchronized(cache) { cache[at] = it } })
+                    is BlueMap.TileReply.Image -> FetchResult.Hit(
+                        read(x, z, reply, askedAt).also {
+                            synchronized(cache) {
+                                cache[at] = it
+                                sent?.put(at, reply to askedAt)
+                            }
+                        },
+                    )
                     is BlueMap.TileReply.NotModified -> FetchResult.NotModified
                     is BlueMap.TileReply.Empty -> FetchResult.Empty
                 }
@@ -111,20 +147,25 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
 
     private val surface = Source(
         "surface", MAX_DECODED_TILES, SURFACE_HTTP_GAP_MS,
+        keepSent = SENT_SURFACE,
         ask = { x, z, since, revalidate -> job.blueMap.fetchTile(job.map, 1, x, z, lastModified = since, revalidate = revalidate) },
         read = { x, z, reply, askedAt -> DecodedSurface(BlueMapPicture.decode(x, z, tileSize, reply.bytes), reply.modifiedAtMs, askedAt) },
     )
     val tileCache get() = surface.cache
 
+    /** Flat tile [at] has changed: what is kept of it is old. */
+    fun forget(at: Pair<Int, Int>) = surface.forget(at)
+
     fun fetchSurfaceTile(tx: Int, tz: Int, forceNetwork: Boolean, ifModifiedSince: String?): FetchResult<DecodedSurface> {
         val at = tx to tz
         if (!forceNetwork) {
-            surface.known(at)?.let { return it }
+            surface.decoded(at)?.let { return it }
             job.shared.take(at)?.let { shared ->
                 rendered.add(at)
-                synchronized(tileCache) { tileCache[at] = shared }
+                surface.put(at, shared)
                 return FetchResult.Hit(shared)
             }
+            surface.known(at)?.let { return it }
         }
         return surface.fetch(at, forceNetwork, ifModifiedSince, job.surfaceRetry).also { if (it is FetchResult.Hit) rendered.add(at) }
     }
@@ -171,7 +212,7 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
 
     /** Every tile kept is let go of, those from the map on screen too. */
     fun letGo() {
-        synchronized(tileCache) { tileCache.clear() }
+        surface.clear()
         synchronized(hiresCache) { hiresCache.clear() }
         job.shared.freeMemory()
         lowresSource.clear()
@@ -182,6 +223,10 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
         const val HIRES_HTTP_GAP_MS = 120L
         const val MAX_HIRES_BYTES = 32 * 1024 * 1024
         const val MAX_DECODED_TILES = 12
+
+        /** Once round you at 5,000 blocks and some; about 200 KB each. */
+        const val SENT_SURFACE = 96
+        const val SENT_FOR_MS = 10 * 60_000L
         const val MAX_DECODED_HIRES = 32
         const val FIRST_BACKOFF_MS = 2_000L
         const val MAX_BACKOFF_MS = 30_000L

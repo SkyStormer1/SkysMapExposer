@@ -61,7 +61,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
 
     override fun held(positions: List<ChunkPos>): List<Held> = positions.map { pos ->
         // You may have been there, but at another height. So the server is asked for all it has, and each layer then decides for itself.
-        if (kept != null) return@map kept.time(pos.x(), pos.z()).let { if (it == 0L) Held.NOTHING else Held(Origin.SERVER, it) }
+        if (kept != null) return@map kept.time(pos.x(), pos.z(), at).let { if (it == 0L) Held.NOTHING else Held(Origin.SERVER, it) }
         line.queue.find(pos.x(), pos.z())?.let { Held(Origin.SERVER, it.time) } ?: ServerGround.held(records, dimension, pos.x(), pos.z(), map)
     }
 
@@ -118,7 +118,7 @@ internal class MapLand(private val dimension: String, private val records: Serve
     @Volatile private var map: Path? = MapMods.adapter?.mappedFolder(dimension)
 
     /** Where you are, for the working threads. */
-    @Volatile private var at = 0 to 0
+    @Volatile private var at = Minecraft.getInstance().player?.chunkPosition()?.let { it.x() to it.z() } ?: (0 to 0)
 
     /** Has the layer the map shows drawn from now on. What waited for the one before is dropped, as it is still [kept]. Client thread. */
     private fun follow(drawn: MapLayers.Drawn): Line {

@@ -450,7 +450,7 @@ object AutoTest {
                     for (rz in z1.toInt()..z2.toInt()) for (rx in x1.toInt()..x2.toInt()) {
                         val file = com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache.file(folder.resolve("chunk_cache"), rx, rz)
                         val maps = com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherMaps
-                        val record = maps.drawnFile(maps.drawnFolder(server, dimension), rx, rz)
+                        val record = maps.drawnFile(maps.drawnFolder(server, dimension, folder.resolve("day")), rx, rz)
                         val drawn = if (java.nio.file.Files.exists(record)) java.nio.file.Files.readAllBytes(record) else null
                         val pictures = listOf("topo", "biome").associateWith { map ->
                             com.skystormer.skysmapexposer.journeymap.JourneyMapFiles.regionFile(folder.resolve(map), rx, rz)

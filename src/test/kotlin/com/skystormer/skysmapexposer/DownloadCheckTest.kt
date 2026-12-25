@@ -26,6 +26,10 @@ class DownloadCheckTest {
         val copied = DownloadCheck.estimate(regions(10), mapOf(packXZ(0, 0) to 5_000_000L), 200 * 1024L, null, null, copied = mapOf(packXZ(0, 0) to 4_000_000L))
         assertEquals(10 * 200 * 1024L + 4_000_000L, copied.bytes)
         assertEquals(200 * 1024L, copied.perRegion)
+        // Less what is not backed up, by your choice; never less than what is written.
+        val both = mapOf(packXZ(0, 0) to 4_000_000L, packXZ(1, 0) to 1_000_000L)
+        assertEquals(10 * 200 * 1024L + 1_000_000L, DownloadCheck.estimate(regions(10), both, 200 * 1024L, null, null, both, notCopied = 4_000_000L).bytes)
+        assertEquals(10 * 200 * 1024L, DownloadCheck.estimate(regions(10), both, 200 * 1024L, null, null, both, notCopied = 9_000_000L).bytes)
     }
 
     @Test

@@ -392,7 +392,7 @@ internal object JourneyMapLiveSync {
             // Listed for an undo only beside a copy of the region, as an undo puts back only those.
             val copies = live?.batchOf(folder, JourneyMapFiles.regionFile(folder, patch.regionX, patch.regionZ).fileName.toString())
             // Not in the Natural look, whatever was there before: the lamps of what stood there go.
-            patch.records?.let { JourneyMapLights.drop(it.folder, patch.dimension, patch.regionX, patch.regionZ, chunks, copies) }
+            patch.records?.let { JourneyMapLights.drop(it.folder, patch.dimension, folder, patch.regionX, patch.regionZ, chunks, copies) }
             place ?: return@hand
             val columns = columnsOf(patch, registries, chunks) ?: return@hand
             JourneyMapCacheWrites.add(place, columns, copies) { _, _ -> true }

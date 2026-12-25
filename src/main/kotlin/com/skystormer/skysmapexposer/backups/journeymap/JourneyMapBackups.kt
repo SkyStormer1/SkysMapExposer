@@ -228,7 +228,7 @@ object JourneyMapBackups {
     private fun restoreCache(place: JourneyMapCacheFiles.Place, folder: Path, batch: Path, before: Path, regions: List<Pair<Int, Int>>) {
         val changed = JourneyMapCacheWrites.restored(place, batch, before, folder, regions)
         // After it, as it takes lamps out with the chunks: those of what was put back, for the night map.
-        place.server?.let { JourneyMapLights.restore(it, place.dimension, batch, before, regions) { rx, rz -> JourneyMapCacheWrites.emptyOn(folder, rx, rz) } }
+        place.server?.let { JourneyMapLights.restore(it, place.dimension, place.day, batch, before, regions) { rx, rz -> JourneyMapCacheWrites.emptyOn(folder, rx, rz) } }
         if (changed == null) {
             Log.warn("Restore: JourneyMap's chunk cache was still being written, so it was left as it was")
             Ui.notice(Ui.text("skysmapexposer.edit.other_maps_still_busy", batch.fileName.toString()))

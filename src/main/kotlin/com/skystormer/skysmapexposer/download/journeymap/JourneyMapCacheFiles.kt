@@ -106,7 +106,10 @@ internal object JourneyMapCacheFiles {
         internal val registries: RegistryAccess,
         /** Its build heights, if you were in it. */
         internal val heights: Pair<Int, Int>?,
-    )
+    ) {
+        /** Where the day pictures of the same map are, by which it is told apart ([JourneyMapNotes]). */
+        val day: Path get() = JourneyMapFiles.mapFolder(folder.parent, null)
+    }
 
     /**
      * Where [dimension]'s chunks go in the world you are in; null outside one. With its [dimensionFolder],

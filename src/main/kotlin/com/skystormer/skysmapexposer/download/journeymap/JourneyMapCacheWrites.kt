@@ -297,7 +297,7 @@ internal object JourneyMapCacheWrites {
      */
     private fun takeOut(target: Target, rx: Int, rz: Int, chunks: BitSet, backups: Path?): Int {
         // Of every chunk that leaves the day map, one explored since too: its lamps shine into those beside it.
-        target.place.server?.let { JourneyMapLights.drop(it, target.place.dimension, rx, rz, chunks, backups) }
+        target.place.server?.let { JourneyMapLights.drop(it, target.place.dimension, target.place.day, rx, rz, chunks, backups) }
         val kinds = target.kinds(rx, rz)
         val ours = ours(chunks, kinds)
         if (ours.isEmpty) return 0

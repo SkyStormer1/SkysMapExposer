@@ -26,7 +26,7 @@ import kotlin.math.abs
  *
  * The files are the game's own region files, with the same tag in them that Bobby gets ([SavedChunk]). How new each copy
  * is stands in the records ([ServerRecords.layerLand]). Over [limit] bytes the land furthest from you is deleted, and
- * stays on the layers it was drawn on. Not for the client thread, except where it says so.
+ * stays on the layers it was drawn on. Back there, it is asked for again, for the layers it was not. Not for the client thread, except where it says so.
  */
 internal class LayerLand(
     dimension: String,
@@ -43,11 +43,20 @@ internal class LayerLand(
 
     @Volatile private var closed = false
 
-    /** The second the copy of a chunk is from, or 0 if there is none. A deleted one still counts, or it would be sent again each time you join. */
-    fun time(x: Int, z: Int): Long {
+    /**
+     * The second the copy of a chunk is from, or 0 if there is none. A deleted one still counts, or it would be sent again each
+     * time you join; but not where you are ([near]), or the layers it was never drawn on would stay black there for good.
+     */
+    fun time(x: Int, z: Int, near: Pair<Int, Int>? = null): Long {
         val noted = records.layerLand.lastSeen(name, x, z)
-        return if (noted > 0 && !has(x, z)) 0L else abs(noted.toLong())
+        val gone = if (noted < 0) near != null && isNear(x shr 5, z shr 5, near) else !has(x, z)
+        return if (gone) 0L else abs(noted.toLong())
     }
+
+    /** Whether region ([regionX], [regionZ]) is one of those around chunk [near], which are never deleted: else land would come and go for ever. */
+    private fun isNear(regionX: Int, regionZ: Int, near: Pair<Int, Int>): Boolean = regionsBetween(regionX, regionZ, near) <= NEAR_REGIONS
+
+    private fun regionsBetween(regionX: Int, regionZ: Int, near: Pair<Int, Int>): Int = maxOf(abs(regionX - (near.first shr 5)), abs(regionZ - (near.second shr 5)))
 
     /** The minute the copy of a chunk came, or 0. */
     fun cameAt(x: Int, z: Int): Int = records.layerLandAt.lastSeen(name, x, z)
@@ -101,8 +110,8 @@ internal class LayerLand(
         val files = Files.list(folder).use { all -> all.toList() }.mapNotNull { file -> regionOf(file)?.let { Triple(it, file, Files.size(file)) } }
         var used = files.sumOf { it.third }
         if (used <= limit) return@synchronized
-        for ((region, file, size) in files.sortedByDescending { (at) -> maxOf(abs(at.first - (near.first shr 5)), abs(at.second - (near.second shr 5))) }) {
-            if (used <= limit / 10 * 9) break
+        for ((region, file, size) in files.sortedByDescending { (at) -> regionsBetween(at.first, at.second, near) }) {
+            if (used <= limit / 10 * 9 || isNear(region.first, region.second, near)) break
             OPEN.remove(file)?.close()
             Files.deleteIfExists(file)
             used -= size
@@ -143,6 +152,9 @@ internal class LayerLand(
     companion object {
         /** The most it takes for each dimension. A chunk of the Nether is about 6 KB, so this is some 40,000: about 100 chunks to each side of you. */
         const val LIMIT = 256L shl 20
+
+        /** How many regions to each side of yours are kept whatever they take: about 150 MB of the Nether. */
+        private const val NEAR_REGIONS = 2
         private const val FOLDER = "layer-land"
         private const val UNKNOWN = "skysmapexposer_unknown_biomes"
         private const val LOOK_EVERY = 256

@@ -961,8 +961,8 @@ object OverlayBiomes {
             failed.note(path)
             source = null
             loadedPictures.clear()
-            // Left while regions were still in line: each would be a warning of its own.
-            if (e !is BlueMap.Closed) Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
+            // Left while regions were still in line, or BlueMap does not answer: each would be a warning of its own.
+            if (e !is BlueMap.Closed && e !is com.skystormer.skysmapexposer.tiles.TileStore.NotAnswering) Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
     }

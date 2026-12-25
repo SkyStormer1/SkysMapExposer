@@ -22,6 +22,9 @@ internal class FailurePause(
 
     fun mayTry(): Boolean = !paused || clock() - until >= 0
 
+    /** Whether the next try is the one that tells whether it is over. */
+    val isPaused: Boolean get() = paused
+
     fun succeeded() {
         inARow = 0
         pause = firstPause

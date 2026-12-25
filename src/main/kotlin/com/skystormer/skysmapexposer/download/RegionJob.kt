@@ -390,15 +390,17 @@ open class RegionJob<T>(
         val typical = DownloadCheck.typical(kind, perRegion)
         val sizes = DownloadCheck.sizesIn(folders, copied, ofCache = typical)
         measuring = Measuring(kind, folders, found.regions, sizes)
-        val estimate = DownloadCheck.estimate(found.regions, sizes, typical, free, total, copied)
+        // Only what will be copied: a download that backs nothing up was refused for want of room for its copies.
+        val copies = copySizes(found.regions, folders.first())
+        fun reckon() = DownloadCheck.estimate(
+            found.regions, sizes, typical, free, total, if (backUp == Config.BackUp.NONE) emptyMap() else copied, notCopied = copies.all - copies.of(backUp),
+        )
+        val estimate = reckon()
         // A whole map: bounded by a world border, BlueMap's drawn one or the game's (if not the vanilla 30 million).
         val border = if (area != null) null else onClient { MapBorder.border(null, dimensionId, name).first }
         val noBorder = area == null && border?.bounded != true
         val verdict = DownloadCheck.verdict(estimate, noBorder, found.limited)
-        val sizeText = Ui.text(
-            "skysmapexposer.download.size_estimate", Ui.plural("skysmapexposer.download.regions", estimate.regions), Ui.number(estimate.newRegions), SharedTerrain.size(estimate.bytes),
-            free?.let { Ui.text("skysmapexposer.download.free_on_drive", SharedTerrain.size(it)) } ?: "",
-        )
+        val sizeText = sizeOf(estimate, free)
         Log.info(
             "{}: {} regions ({} new), up to {} at {} a region; {} free; border: {}; more than looked at: {}; {}",
             title, estimate.regions, estimate.newRegions, SharedTerrain.size(estimate.bytes), SharedTerrain.size(estimate.perRegion),
@@ -418,8 +420,18 @@ open class RegionJob<T>(
         }
         val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
         for (line in why) message.append("\n" + line)
-        return askWithCopies(message, copySizes(found.regions, folders.first()), friends)
+        val stopped = askWithCopies(message, copies, friends)
+        // More may be backed up now than was reckoned with.
+        val chosen = reckon()
+        if (stopped != null || !DownloadCheck.noRoom(chosen.bytes, free)) return stopped
+        return Ui.text("skysmapexposer.download.no_room", sizeOf(chosen, free))
     }
+
+    /** How many regions, how much they may take, and what is free. */
+    private fun sizeOf(estimate: DownloadCheck.Estimate, free: Long?): String = Ui.text(
+        "skysmapexposer.download.size_estimate", Ui.plural("skysmapexposer.download.regions", estimate.regions), Ui.number(estimate.newRegions), SharedTerrain.size(estimate.bytes),
+        free?.let { Ui.text("skysmapexposer.download.free_on_drive", SharedTerrain.size(it)) } ?: "",
+    )
 
     private fun copySizes(regions: Collection<Pair<Int, Int>>, folder: Path) = BackUpChoice.sizes(folder, regions, extension, records, dimensionId, sure)
 

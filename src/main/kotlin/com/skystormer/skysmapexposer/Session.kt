@@ -91,7 +91,10 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, folder.resolve("tiles"), workers)
-    val markers = Markers(blueMap, workers)
+
+    /** Apart from the tiles' [workers]: with all of those waiting for a slow BlueMap, the players went from the map. */
+    private val markerWorkers: ExecutorService = Executors.newFixedThreadPool(2, daemonThreads("SkysMapExposer markers"))
+    val markers = Markers(blueMap, markerWorkers)
 
     /** Maps set for this server that its BlueMap does not have. */
     val missingMaps = MissingMaps(blueMap::othersIfLacking, { map, others -> insteadOf(this.server, map, others) }, ::work, { map, now ->
@@ -146,6 +149,18 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         }
     }
 
+    /** What the tile cache took when it was looked over on joining. */
+    @Volatile private var cacheBytes = 0L
+
+    /**
+     * Whether the tile cache has as many tiles as preparing the map may put there, once it was looked over on joining
+     * (null before): what goes over the limit is let go of on the next join ([TileCache.cap]), and was then prepared all over again.
+     */
+    fun cacheIsFull(): Boolean? {
+        val cap = Config.tileCacheMb * 1024L * 1024L
+        return if (cap <= 0) false else if (!tidy.isDone) null else TileCache.isFull(cacheBytes + tiles.added.get(), cap)
+    }
+
     // Alongside the tiles loading: neither touches what was written in the last minute ([TileCache]).
     // Not on [io]: walking a big cache takes seconds, and the saves made on leaving must not wait behind it.
     private val tidy: Future<*> = cacheWork.submit(Runnable {
@@ -153,9 +168,11 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         try {
             val size = TileCache.tidy(folder.resolve("tiles"))
             Log.info("Tile cache for {}: {}", server.addresses.first(), size)
+            cacheBytes = size.bytes
             val capBytes = Config.tileCacheMb * 1024L * 1024L
             if (capBytes > 0 && size.bytes > capBytes) {
                 val dropped = TileCache.cap(folder.resolve("tiles"), capBytes)
+                cacheBytes = capBytes / 10 * 9
                 Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
             }
         } catch (e: Exception) {
@@ -174,6 +191,8 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         cacheWork.execute {
             val (said, cleared) = try {
                 TileCache.clear(folder.resolve("tiles"))
+                cacheBytes = 0L
+                tiles.added.set(0L)
                 seaFloor.clearDisk()
                 Ui.text("skysmapexposer.cache.cleared") to true
             } catch (e: Exception) {
@@ -347,6 +366,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             Log.guarded("Could not stop BlueMap's markers") { markers.close() }
         } finally {
             workers.shutdownNow()
+            markerWorkers.shutdownNow()
             tidy.cancel(false)
             cacheWork.shutdown() // not Now: a clear still queued must empty the disk
             Log.guarded("Could not close the connection to BlueMap") { blueMap.close() }

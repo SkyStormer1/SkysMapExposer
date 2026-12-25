@@ -66,6 +66,8 @@ object MapPrep {
         var askedAt = 0L
         var failures = 0
         var consecutiveFailures = 0
+        /** Tiles there was no room for in the cache ([Session.cacheIsFull]). */
+        var noRoom = 0
         @Volatile var failed = false
     }
 
@@ -258,7 +260,7 @@ object MapPrep {
             val leftOut = (if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_cave_mode", job.left.joinToString())) +
                 if (job.failedMaps.isEmpty()) "" else Ui.plural("skysmapexposer.prep.left_out_failed", job.failedMaps.size, job.failedMaps.joinToString())
             if (job.cancelled) return
-            end(job, finished(job.refresh, job.failures, leftOut))
+            end(job, finished(job.refresh, job.failures, leftOut, job.noRoom))
         } catch (e: Exception) {
             if (job.cancelled) return
             Log.warn("Map preparation stopped: {}", e.toString())
@@ -341,6 +343,11 @@ object MapPrep {
                 job.done++
                 continue
             }
+            if (isFull(job) && !store.isOnDisk(key)) {
+                job.noRoom++
+                job.done++
+                continue
+            }
             // A BlueMap that is not answering is left alone a while.
             while (!failing.mayTry()) {
                 if (job.cancelled) return true
@@ -363,6 +370,8 @@ object MapPrep {
                 job.failures++
                 continue
             }
+            // A tile on disk says nothing about BlueMap.
+            if (prepared == TileStore.Prepared.NOT_ASKED) continue
             if (saidPaused) Log.info("BlueMap is answering again; preparing the map goes on")
             saidPaused = false
             failing.succeeded()
@@ -370,12 +379,19 @@ object MapPrep {
         return true
     }
 
+    /** Whether the cache is full, waiting until that is known. */
+    private fun isFull(job: Job): Boolean {
+        while (!job.cancelled) job.session.cacheIsFull()?.let { return it } ?: Thread.sleep(200)
+        return false
+    }
+
     /**
      * What is said when preparing ([refresh] false) or refreshing is done, with [failures] tiles
      * BlueMap did not give and [leftOut] naming dimensions left out. Tiles missed while BlueMap was
-     * down are not ready: said, not passed off as ready.
+     * down are not ready, nor those there was [noRoom] for: said, not passed off as ready.
      */
-    internal fun finished(refresh: Boolean, failures: Int, leftOut: String): String = when {
+    internal fun finished(refresh: Boolean, failures: Int, leftOut: String, noRoom: Int = 0): String = when {
+        !refresh && noRoom != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.no_room", noRoom, TileCache.megabytes(Config.tileCacheMb * 1024L * 1024L))
         !refresh && failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.tiles_not_ready", failures)
         !refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
         failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", failures, leftOut)

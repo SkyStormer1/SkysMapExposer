@@ -336,10 +336,10 @@ class BlueMapTilesTest {
 
     // ---- live sync's tiles ----
 
-    private fun sync(source: Config.TerrainFillSource = Config.TerrainFillSource.HYBRID): Pair<LiveSyncJob, LiveSyncTiles> {
+    private fun sync(source: Config.TerrainFillSource = Config.TerrainFillSource.HYBRID, map: Boolean = false): Pair<LiveSyncJob, LiveSyncTiles> {
         val job = LiveSyncJob(
             game.session, OVERWORLD, "world", source, game.target, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
-            MIN_Y, HEIGHT, false, game.level, emptyList(), emptyList(), emptyList(), true,
+            MIN_Y, HEIGHT, map, game.level, emptyList(), emptyList(), emptyList(), true,
         )
         // Not all of the map: which tiles there are is looked up as it starts.
         LiveSync.syncRadius = 60
@@ -375,6 +375,42 @@ class BlueMapTilesTest {
             run.interrupt()
             run.join(5_000)
         }
+    }
+
+    @Test
+    fun `a check downloads each flat tile once, though it compares it and makes ground from it`() {
+        for (x in -2..1) for (z in -2..1) flat(x, z, 20)
+        val (job, tiles) = sync(map = true)
+        val tools = LiveSyncTools(job)
+        job.revalidateRequested = true
+        val run = thread { runCatching { LiveSyncLoop(job, tools, tiles, LiveSyncChecks(job, tools, tiles)).run() } }
+        try {
+            val end = System.currentTimeMillis() + 40_000
+            while (!(job.caughtUp && tiles.checkedOnce && !tiles.checkContentOnSpiral) && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertTrue(job.caughtUp && tiles.checkedOnce && !tiles.checkContentOnSpiral)
+        } finally {
+            job.stopped = true
+            run.interrupt()
+            run.join(5_000)
+        }
+        // More of them than are kept decoded.
+        for (x in -2..1) for (z in -2..1) assertEquals(1, times(flatPath(x, z)), "$x $z")
+    }
+
+    @Test
+    fun `however many squares of a tile fail for Bobby or Distant Horizons, it is looked at again as soon as for one`() {
+        val (job, tiles) = sync()
+        val checks = LiveSyncChecks(job, LiveSyncTools(job), tiles)
+        fun wait() = checks.flatHeld.getValue(0 to 0) - System.currentTimeMillis()
+        repeat(7) { checks.holdFlat(0 to 0, again = true) }
+        assertTrue(wait() in 1L..60_000L)
+        // The next time around it fails again: only then is it left alone for longer.
+        checks.flatHeld.remove(0 to 0)
+        checks.copyHeld.remove(0 to 0)
+        repeat(7) { checks.holdFlat(0 to 0, again = true) }
+        assertTrue(wait() in 60_001L..120_000L)
+        checks.holdFlat(1 to 0, again = false)
+        assertFalse(1 to 0 in checks.flatHeld)
     }
 
     @Test

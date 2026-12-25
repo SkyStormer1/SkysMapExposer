@@ -64,11 +64,14 @@ object DownloadCheck {
      * What writing [regions] may take, [perRegion] bytes each ([typical]): what a downloaded region
      * takes, edges and all, so the total comes out about right for a whole download. Each region
      * your map has ([sizes], by region, [sizesIn]) is also copied aside first: its [copied] bytes
-     * are added, since a well explored region can be far bigger than a downloaded one.
+     * are added, since a well explored region can be far bigger than a downloaded one; less the
+     * [notCopied] bytes of those left out by what is chosen to be backed up.
      */
-    fun estimate(regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?, copied: Map<Long, Long> = emptyMap()): Estimate {
+    fun estimate(
+        regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?, copied: Map<Long, Long> = emptyMap(), notCopied: Long = 0L,
+    ): Estimate {
         val newRegions = regions.count { (x, z) -> packXZ(x, z) !in sizes }
-        val copies = regions.sumOf { (x, z) -> copied[packXZ(x, z)] ?: 0L }
+        val copies = (regions.sumOf { (x, z) -> copied[packXZ(x, z)] ?: 0L } - notCopied).coerceAtLeast(0L)
         return Estimate(regions.size, newRegions, regions.size * perRegion + copies, perRegion, free, total)
     }
 
