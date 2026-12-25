@@ -98,4 +98,22 @@ class UndoHistoryTest {
         while (h.undo(".zip", "a$undone") != null) undone++
         assertEquals(UndoHistory.MAX_STEPS, undone)
     }
+
+    @Test
+    fun `a change that came while an undo was worked out is seen`() {
+        val before = UndoHistory().apply { changed(".zip", "download A", "before-A") }
+        val step = before.toUndo(".zip")!!
+        val now = UndoHistory.fromJson(before.toJson())
+        assertEquals("before-A", now.still(step, redo = false)?.batch)
+        now.changed(".png", "download on the other map", "before-other")
+        assertEquals("before-A", now.still(step, redo = false)?.batch)
+        now.changed(".zip", "download B", "before-B")
+        assertNull(now.still(step, redo = false))
+
+        before.undone(step, "aside")
+        val after = UndoHistory.fromJson(before.toJson())
+        assertEquals("aside", after.still(step, redo = true)?.redo)
+        after.changed(".zip", "download B", "before-B")
+        assertNull(after.still(step, redo = true), "it can't be redone any more")
+    }
 }

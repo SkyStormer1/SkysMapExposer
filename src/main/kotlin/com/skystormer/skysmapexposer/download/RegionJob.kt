@@ -145,11 +145,11 @@ open class RegionJob<T>(
     /** What is copied: an undo always copies all it changes, for a redo. */
     val copies: Config.BackUp get() = if (isUndo) Config.BackUp.ALL else backUp
 
-    /** Region ([x], [z]) is as the job makes it, for [ClearRules.Undo]. Client thread. */
-    fun regionDone(x: Int, z: Int) {
-        kind.undo?.done?.invoke(x, z)
+    /** Region ([x], [z]) is as the job makes it, or only its chunks (x, z) that it [reached] if you left meanwhile. Client thread. */
+    fun regionDone(x: Int, z: Int, reached: (Int, Int) -> Boolean = { _, _ -> true }) {
+        kind.undo?.done?.invoke(x, z, reached)
         val goes = kind.cleared ?: return
-        if (sure) records?.let { DownloadedGround.friendsCleared(it, dimensionId, x, z, goes) }
+        if (sure) records?.let { DownloadedGround.friendsCleared(it, dimensionId, x, z) { cx, cz -> reached(cx, cz) && goes(cx, cz) } }
     }
 
     val name: String = Ui.nameOf(dimensionId)

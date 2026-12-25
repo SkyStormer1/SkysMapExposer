@@ -221,7 +221,7 @@ internal object XaeroLiveSync {
         if (current.toWrite && !current.backedUp) {
             val origin = Backups.Origin(current.patch.dimension, current.patch.layer, current.folder, Backups.server())
             val kept = XaeroBackups.keepLive(
-                origin, current.patch.regionX, current.patch.regionZ, LiveCopies.of(owner), current.patch.records,
+                current.patch, origin, current.patch.regionX, current.patch.regionZ, LiveCopies.of(owner), current.patch.records,
                 Backups.isSure(current.patch.dimension, current.patch.layer), current.patch.touched(withEmpty = current.age != null), current.land,
             )
             when (kept) {

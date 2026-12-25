@@ -67,7 +67,7 @@ class RegionJobEndTest {
         assertEquals(RegionJob.Words.ADD, RegionJob.Kind.adding("Sky").words)
         fun rule(undo: ClearRules.Undo?) = ClearRules.Rule("the map", { _, _ -> true }, { _, _ -> true }, undo = undo)
         assertEquals(RegionJob.Words.CLEAR, RegionJob.Kind.clearing(rule(null)).words)
-        assertEquals(RegionJob.Words.PUT_BACK, RegionJob.Kind.clearing(rule(ClearRules.Undo({ _, _ -> }) {})).words)
+        assertEquals(RegionJob.Words.PUT_BACK, RegionJob.Kind.clearing(rule(ClearRules.Undo({ _, _, _ -> }) {})).words)
         assertEquals(listOf("[Clear]", "Clearing", "Not clearing: your map stays as it is"), RegionJob.Words.CLEAR.let { listOf(it.go, it.going, it.stopped) })
     }
 

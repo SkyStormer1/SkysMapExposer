@@ -27,7 +27,7 @@ object XaeroClear {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return null to why
         val folder = shown.folder
-        return ClearRules.Target(shown.dimensionId, shown.layer, { XaeroWriter.regions(shown) }) { XaeroBackups.age(shown.dimensionId, folder) } to null
+        return ClearRules.Target(shown.dimensionId, shown.layer, { XaeroWriter.regions(shown) }, folder) { XaeroBackups.age(shown.dimensionId, folder) } to null
     }
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */

@@ -579,7 +579,8 @@ object Backups {
         val root = backupRoot() ?: return Ui.text("skysmapexposer.common.no_copies_folder")
         val server = server()
         BackupLimit.hold(preview.batch)
-        val records = ServerRecords.current?.takeIf { isSure(preview.target.dimensionId, preview.target.layer) }
+        val here = ServerRecords.current
+        val records = here?.takeIf { isSure(preview.target.dimensionId, preview.target.layer) }
         restoring = true
         background("SkysMapExposer map restore") {
             val result = runCatching { putBack(root, preview, server, unsaved = unsaved, current = current, putBackOne = putBackOne, records = records) }
@@ -590,8 +591,8 @@ object Backups {
             // meanwhile, whose records these are not.
             result.onSuccess { restored ->
                 Log.guarded("Could not note whose land was put back") {
-                    ServerRecords.current?.let {
-                        val guesses = DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder, if (it === records) then else emptyMap())
+                    here?.takeIf { it === ServerRecords.current }?.let {
+                        val guesses = DownloadedGround.restored(it, preview.target.dimensionId, restored.regions, preview.origin?.created, preview.target.folder, then)
                         restored.guessesGone = guesses.gone
                         restored.guessesBack = guesses.back
                     }

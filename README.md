@@ -540,8 +540,8 @@ Xaero's Minimap and JourneyMap both read and offer to add.
   plain right-click it saves all of this dimension's map instead. Every block of your map there,
   exactly as Xaero keeps it, is saved to a `.smemap` file in the `shared maps` folder of your game
   folder; a link in chat opens the folder. For each chunk the file says whether you were there or it
-  was downloaded, so your friend's backups know what can't be downloaded again. It has no dates or
-  times, so nobody learns when you were where. Send the file however you like. Whoever gets it drops it
+  was downloaded, so your friend's backups know what can't be downloaded again. It says when it
+  was saved, but not when you were where. Send the file however you like. Whoever gets it drops it
   onto their game window, then chooses **[Add to unexplored only]** or **[Add all]**. Each of their
   regions is backed up first, the same as a download. In the Nether it saves and adds the cave layer
   the world map is showing, not the roof.

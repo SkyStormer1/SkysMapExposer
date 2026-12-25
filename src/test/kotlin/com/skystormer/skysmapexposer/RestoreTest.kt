@@ -201,6 +201,17 @@ class RestoreTest {
     }
 
     @Test
+    fun `a clear previewed on another world's map of the same dimension is refused`() {
+        fun target(folder: Path) = ClearRules.Target(overworld, XaeroWriter.SURFACE, { emptyList() }, folder) { null }
+        val (first, second) = Path.of("maps", "mw\$first") to Path.of("maps", "mw\$second")
+        val previewed = ClearRules.Previewed(overworld, XaeroWriter.SURFACE, ClearRules.folderKey(first))
+        assertNull(ClearRules.mismatch(previewed, target(first)) { it })
+        assertEquals("This clear is for the map of another world of this server; go back there and click again.", ClearRules.mismatch(previewed, target(second)) { it })
+        assertNull(ClearRules.mismatch(ClearRules.Previewed(overworld, XaeroWriter.SURFACE), target(second)) { it }, "typed by hand")
+        assertTrue("Nether" in ClearRules.mismatch(ClearRules.Previewed("Nether", XaeroWriter.SURFACE), target(first)) { it }!!)
+    }
+
+    @Test
     fun `an error inside a write tick stops the job instead of escaping`() {
         val said = ArrayList<String>()
         TickGuard.run("Download from BlueMap", { said.add(it) }) { error("Xaero changed") }

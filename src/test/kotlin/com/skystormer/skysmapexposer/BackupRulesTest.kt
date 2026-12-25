@@ -1,5 +1,8 @@
 package com.skystormer.skysmapexposer
 
+import org.junit.jupiter.api.Assertions.assertSame
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
+import java.nio.ByteBuffer
 import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
@@ -14,6 +17,7 @@ import com.skystormer.skysmapexposer.backups.UndoPlan
 import com.skystormer.skysmapexposer.backups.UnfinishedUndo
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.download.DownloadedGround
+import com.skystormer.skysmapexposer.download.xaero.XaeroRegionJob
 import com.skystormer.skysmapexposer.serverdata.BobbyPutBack
 import com.skystormer.skysmapexposer.serverdata.Origin
 import com.skystormer.skysmapexposer.serverdata.ServerGround
@@ -306,7 +310,11 @@ class BackupRulesTest {
         assertFalse(rule.clears(1, 0))
         assertFalse(rule.clears(0, 0))
         // And it can be downloaded again.
-        rule.undo!!.done(0, 0)
+        // You left when it had got to chunk 2.
+        rule.undo!!.done(0, 0) { x, _ -> x <= 2 }
+        assertEquals(0, records.downloadedGround.lastSeen(world, 2, 0))
+        assertEquals(-101, records.givenLand.lastSeen(world, 3, 0), "still there")
+        rule.undo!!.done(0, 0) { _, _ -> true }
         assertEquals(0, records.givenLand.lastSeen(world, 3, 0))
         assertEquals(100, records.downloadedGround.lastSeen(world, 1, 0), "yours now, so left alone")
     }
@@ -1051,5 +1059,46 @@ class BackupRulesTest {
     private companion object {
         const val SURFACE = Int.MAX_VALUE
         const val MINUTE = 60_000L
+    }
+
+    @Test
+    fun `a chunk from Bobby a full drive cuts short does not hide those kept after it`() {
+        val batch = Files.createDirectories(root.resolve("2026-01-05_10-00-00-bobby"))
+        val file = batch.resolve(BobbyCopies.FILE)
+        fun entry(x: Int): ByteArray {
+            val chunk = byteArrayOf(x.toByte(), 2, 3)
+            return ByteBuffer.allocate(16 + chunk.size).putInt(x).putInt(0).putInt(chunk.size).putInt(crc(chunk)).put(chunk).array()
+        }
+        BobbyCopies.append(file, entry(1))
+        assertThrows(IOException::class.java) {
+            BobbyCopies.append(file, entry(2)) { channel, bytes ->
+                channel.write(bytes.limit(9))
+                throw IOException("There is not enough space on the disk")
+            }
+        }
+        BobbyCopies.append(file, entry(3))
+        assertEquals(setOf(1 to 0, 3 to 0), BobbyCopies.read(batch).keys)
+    }
+
+    @Test
+    fun `a clear on Xaero's map you left takes the notes of only what was cleared by then`() {
+        // The second tile chunk is the four chunks south of the first.
+        val chunks = listOf(0 to 0, 3 to 3, 0 to 4, 4 to 0, 31 to 31)
+        for ((x, z) in chunks) records.givenLand.note(world, x, z, -60)
+        DownloadedGround.friendsCleared(records, world, 0, 0, XaeroRegionJob.reached(2))
+        assertEquals(listOf(4 to 0, 31 to 31), chunks.filter { (x, z) -> ServerRecords.isFriends(records.givenLand.lastSeen(world, x, z)) })
+    }
+
+    @Test
+    fun `an answer about fewer chunks, or for another patch, says nothing of the ones asked about now`() {
+        allDownloaded()
+        val live = live()
+        val patch = Any()
+        fun ask(x: Int, by: Any, vararg touched: Int) = XaeroBackups.keepLive(by, origin, x, 0, live, records, false, bits(*touched), BitSet())
+        for (x in 0..2) assertSame(XaeroBackups.Kept.Wait, ask(x, patch, 5))
+        Thread.sleep(500)
+        assertSame(XaeroBackups.Kept.Yes, ask(0, patch, 5))
+        assertSame(XaeroBackups.Kept.Wait, ask(1, patch, 1, 5), "chunk 1 was not looked at")
+        assertSame(XaeroBackups.Kept.Wait, ask(2, Any(), 5), "you may have been there since")
     }
 }

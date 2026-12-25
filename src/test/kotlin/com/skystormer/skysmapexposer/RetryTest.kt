@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.download.xaero.LookAhead
 import com.skystormer.skysmapexposer.download.xaero.XaeroOpening
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -76,5 +77,19 @@ class RetryTest {
         opening.startAgain(120)
         assertFalse(opening.late(150))
         assertTrue(opening.late(151))
+    }
+
+    @Test
+    fun `a region of a download that failed is looked at again, with the others still ahead`() {
+        val regions = (0 until 6).map { it to 0 }
+        val begun = ArrayList<Int>()
+        val ahead = LookAhead(regions, 4) { x, _ -> x.also(begun::add) }
+        assertEquals(0, ahead.take(0, 0))
+        assertEquals(listOf(0, 1, 2, 3), begun)
+        for (x in 1..5) assertEquals(x, ahead.take(x, 0))
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), begun)
+        assertEquals(2, ahead.take(2, 0), "again, after all the others")
+        assertEquals(0, ahead.take(0, 0))
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 2, 0), begun)
     }
 }

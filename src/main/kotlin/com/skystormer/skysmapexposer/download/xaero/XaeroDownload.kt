@@ -63,15 +63,8 @@ internal object XaeroDownload {
         job.checkBeforeWriting(found, job.area, listOf(job.folder), "xaero", DownloadCheck.XAERO_REGION, job.quality, job.unexploredOnly)?.let { why -> return@findOff job.refuse(why) }
         Log.info("Download: {} regions to look at, {} BlueMap tiles", found.regions.size, found.finest.size)
         // Only unexplored chunks: the client thread looks at each region a few ahead ([Probe]).
-        val asked = ArrayDeque<Probe>()
-        var nextAsked = 0
-        val gapsOf = if (!job.unexploredOnly) null else { _: Int, _: Int ->
-            while (nextAsked < found.regions.size && asked.size < PROBE_AHEAD) {
-                val (x, z) = found.regions[nextAsked++]
-                asked.addLast(Probe(x, z).also(job.probes::add))
-            }
-            answer(job, asked.removeFirst())
-        }
+        val probes = LookAhead(found.regions, PROBE_AHEAD) { x, z -> Probe(x, z).also(job.probes::add) }
+        val gapsOf = if (!job.unexploredOnly) null else { x: Int, z: Int -> answer(job, probes.take(x, z)) }
         job.forEachBlueMapRegion(found, job.area, job.guide, gapsOf, detailed) { picture, detail ->
             job.hand(Pending(picture.regionX, picture.regionZ) { palette -> XaeroWriter.BlueMapPixels(picture, palette!!, detail) })
         }

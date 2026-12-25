@@ -88,6 +88,8 @@ object XaeroRegionJob {
         var pixels: XaeroWriter.Pixels? = null
         var region: MapRegion? = null
         var next = 0
+        /** How far it got, also if Xaero let go of the region since and it began again. */
+        var most = 0
         var retried = false
         /** Whether its file has been copied aside, which comes before anything is written to it. */
         var backedUp = false
@@ -175,8 +177,9 @@ object XaeroRegionJob {
         job?.let { left ->
             left.cancel()
             // As on JourneyMap's map: the region it was at has land of the download already, which would else count as yours.
-            left.active?.takeIf { it.changed.any && it.writtenAt == 0L }?.pixels?.let { written ->
-                Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written) }
+            val active = left.active?.takeIf { it.changed.any && it.writtenAt == 0L }
+            active?.pixels?.let { written ->
+                Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written, reached(active.most)) }
                 background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
             }
             Log.guarded("Could not note the download you left for undo", left.whenLeft())
@@ -185,12 +188,15 @@ object XaeroRegionJob {
         RegionJob.last = null
     }
 
+    /** Whether chunk (x, z) is in one of a region's first [tileChunks] tile chunks, in the order they are written. */
+    internal fun reached(tileChunks: Int): (Int, Int) -> Boolean = { x, z -> (x and 31) / 4 * 8 + (z and 31) / 4 < tileChunks }
+
     /**
      * Notes the chunks of a region just written that now have a download's guessed biomes, or a
      * shared map file's, unconfirmed until you load them ([DownloadedGuesses]), and whose ground
-     * they now are ([DownloadedGround]). Client thread.
+     * they now are ([DownloadedGround]). Of a clear, only those it [reached]. Client thread.
      */
-    private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels) {
+    private fun noteBiomes(job: Job, pixels: XaeroWriter.Pixels, reached: (Int, Int) -> Boolean = { _, _ -> true }) {
         // Those it began with: as you leave there are no others any more.
         val session = job.session
         when (pixels) {
@@ -206,7 +212,7 @@ object XaeroRegionJob {
                     else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks, job.folder)
                 }
             }
-            else -> job.regionDone(pixels.regionX, pixels.regionZ)
+            else -> job.regionDone(pixels.regionX, pixels.regionZ, reached)
         }
     }
 
@@ -408,6 +414,7 @@ object XaeroRegionJob {
             if (next != until || next >= most || at + (at - started) > deadline) break
             started = at
         }
+        active.most = maxOf(active.most, next)
         job.tally.add(tally)
         active.changed += ChunkCount(tally.newChunks, tally.replacedChunks, tally.cleared)
         when {

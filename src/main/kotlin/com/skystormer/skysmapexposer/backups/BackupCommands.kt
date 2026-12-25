@@ -375,8 +375,8 @@ object BackupCommands {
         val root = backupRoot() ?: return cannot(Ui.text("skysmapexposer.common.no_copies_folder"), error = false)
         // Its copy deleted, by hand or to stay under the limit: left out, so the changes before it can still be undone.
         forgetGone(root)
-        val history = history(root)
-        val step = if (redo) history.toRedo(adapter.regionExtension) else history.toUndo(adapter.regionExtension)
+        val asOf = history(root)
+        val step = if (redo) asOf.toRedo(adapter.regionExtension) else asOf.toUndo(adapter.regionExtension)
         val name = if (redo) step?.redo else step?.batch
         if (step == null || name == null) return cannot(Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups"), error = false)
         val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.nameOf(it) }
@@ -385,10 +385,13 @@ object BackupCommands {
         // never goes into whatever map is on screen. `restore` by name can still, with its warning.
         if (preview.origin == null) return cannot(Ui.text("skysmapexposer.backup.history_copy_no_origin", name, name))
         plan(preview, redo, failed = { cannot("") }) { plan ->
-            if (plan.any) return@plan then(Next.Can(history, step, preview, plan))
+            // Read again: a download may have ended while this was worked out.
+            val history = history(root)
+            val still = history.still(step, redo) ?: return@plan cannot(Ui.text("skysmapexposer.backup.changed_meanwhile"))
+            if (plan.any) return@plan then(Next.Can(history, still, preview, plan))
             // Nothing of it was yours, so nothing was kept.
             val said = if (redo) Ui.text("skysmapexposer.backup.cannot_redo", step.what) else Ui.text("skysmapexposer.backup.cannot_undo", step.what, plan.describe(redo = false).trim())
-            then(Next.Cannot(said, error = false, never = history to step))
+            then(Next.Cannot(said, error = false, never = history to still))
         }
     }
 

@@ -25,6 +25,8 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -64,7 +66,7 @@ class BobbyCopies(
                 Files.createDirectories(batch)
                 Origin(dimension, MapLayers.SURFACE, store ?: batch, server).write(batch)
             }
-            Files.write(batch.resolve(FILE), entry.toByteArray(), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            append(batch.resolve(FILE), entry.toByteArray())
         }
         BackupLimit.look()
         return true
@@ -80,6 +82,20 @@ class BobbyCopies(
         /** More than any chunk takes: a length past this is damage. */
         private const val MOST = 16 shl 20
         private val LOCK = Any()
+
+        /** Adds [entry] to [file], or none of it: a part of one would hide those after it ([read]). */
+        internal fun append(file: Path, entry: ByteArray, write: (FileChannel, ByteBuffer) -> Unit = { channel, bytes -> while (bytes.hasRemaining()) channel.write(bytes) }) {
+            FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+                val end = channel.size()
+                channel.position(end)
+                try {
+                    write(channel, ByteBuffer.wrap(entry))
+                } catch (e: Throwable) {
+                    channel.truncate(end)
+                    throw e
+                }
+            }
+        }
 
         fun isOne(batch: Path): Boolean = Files.isRegularFile(batch.resolve(FILE))
 

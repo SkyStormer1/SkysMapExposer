@@ -108,8 +108,9 @@ object XaeroBackups {
     /**
      * The same for live sync and the server's land, which have copies of their own ([LiveCopies]): region ([x], [z]) is
      * copied if land you were in is among the chunks [touched] and in no copy yet. [land] is where the map has any.
+     * [asker] is the patch it is for: an answer for another, or for fewer chunks, says nothing of these, and is asked for anew.
      */
-    fun keepLive(origin: Origin, x: Int, z: Int, copies: LiveCopies?, records: ServerRecords?, sure: Boolean, touched: BitSet, land: BitSet?): Kept {
+    fun keepLive(asker: Any, origin: Origin, x: Int, z: Int, copies: LiveCopies?, records: ServerRecords?, sure: Boolean, touched: BitSet, land: BitSet?): Kept {
         val file = regionFile(x, z)
         val id = "live|${origin.folder}|$file"
         copies ?: return Kept.No(Ui.text("skysmapexposer.edit.no_copies_folder_lower"))
@@ -117,15 +118,18 @@ object XaeroBackups {
             if (!copy.isDone) return Kept.Wait
             copying.remove(id)
             val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
+            val asked = liveAsked.remove(id)
             // It needs a copy: Xaero saves what it holds first, as for a job.
-            if (result === Kept.Wait) toCopy.add(id) else return result
+            if (result === Kept.Wait) toCopy.add(id)
+            else if (asked != null && asked.first === asker && (touched.clone() as BitSet).apply { andNot(asked.second) }.isEmpty) return result
         }
         fun visited() = VisitedLand.of(records, origin.dimensionId, x, z, origin.folder, sure)
-        if (id !in toCopy) return submit(id, x, z, origin.folder) { if (copies.needed(origin, file, visited(), land, touched)) Kept.Wait else Kept.Yes }
+        fun ask(make: () -> Kept) = submit(id, x, z, origin.folder) { make() }.also { liveAsked[id] = asker to touched }
+        if (id !in toCopy) return ask { if (copies.needed(origin, file, visited(), land, touched)) Kept.Wait else Kept.Yes }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         toCopy.remove(id)
         if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
-        return submit(id, x, z, origin.folder) {
+        return ask {
             val minute = Clock.nowMinutes()
             val leave = copies.before(origin, file, visited(), land, touched, minute)
             if (leave.isEmpty) Kept.Yes else Kept.Without(leave)
@@ -190,6 +194,9 @@ object XaeroBackups {
     private const val LOOK_WAIT = 20_000L
     private val looking = HashMap<String, Looking>()
     private val worth = HashMap<String, Boolean>()
+
+    /** Whose question live sync's copies under way answer, and the chunks it was about. */
+    private val liveAsked = HashMap<String, Pair<Any, BitSet>>()
 
     /** Live sync's regions that need a copy, once Xaero has saved them. */
     private val toCopy = HashSet<String>()

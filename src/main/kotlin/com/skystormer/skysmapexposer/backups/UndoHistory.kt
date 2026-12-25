@@ -52,6 +52,9 @@ class UndoHistory(private val steps: MutableList<Step> = ArrayList()) {
         step.batch = batch
     }
 
+    /** [step] of a history read before, in this one, if it is still what `undo`, or a [redo], comes to; else null. */
+    fun still(step: Step, redo: Boolean): Step? = (if (redo) toRedo(step.map) else toUndo(step.map))?.takeIf { it.batch == step.batch && it.redo == step.redo }
+
     /** Leaves [step] out, its copy being gone: undo and redo go on past it. */
     fun drop(step: Step) {
         steps.remove(step)

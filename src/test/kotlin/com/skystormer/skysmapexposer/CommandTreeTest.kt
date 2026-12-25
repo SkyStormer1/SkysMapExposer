@@ -58,24 +58,36 @@ private const val EXPECTED = """
 /mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> confirm
 /mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> confirm <dimension: quotable_phrase> <layer: integer()>
 /mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none
+/mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none <map: single_word>
 /mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> with all|explored|none
 /mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> with all|explored|none <dimension: quotable_phrase>
+/mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> with all|explored|none <dimension: quotable_phrase> <layer: integer()>
+/mapexposer clear border <radius: integer(1)> <centerX: integer()> <centerZ: integer()> with all|explored|none <dimension: quotable_phrase> <layer: integer()> <map: single_word>
 /mapexposer clear border <radius: integer(1)> confirm
 /mapexposer clear border <radius: integer(1)> confirm <dimension: quotable_phrase> <layer: integer()>
 /mapexposer clear border <radius: integer(1)> confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none
+/mapexposer clear border <radius: integer(1)> confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none <map: single_word>
 /mapexposer clear border <radius: integer(1)> with all|explored|none
 /mapexposer clear border <radius: integer(1)> with all|explored|none <dimension: quotable_phrase>
+/mapexposer clear border <radius: integer(1)> with all|explored|none <dimension: quotable_phrase> <layer: integer()>
+/mapexposer clear border <radius: integer(1)> with all|explored|none <dimension: quotable_phrase> <layer: integer()> <map: single_word>
 /mapexposer clear border confirm
 /mapexposer clear border confirm <dimension: quotable_phrase> <layer: integer()>
 /mapexposer clear border confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none
+/mapexposer clear border confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none <map: single_word>
 /mapexposer clear border with all|explored|none
 /mapexposer clear border with all|explored|none <dimension: quotable_phrase>
+/mapexposer clear border with all|explored|none <dimension: quotable_phrase> <layer: integer()>
+/mapexposer clear border with all|explored|none <dimension: quotable_phrase> <layer: integer()> <map: single_word>
 /mapexposer clear oldseason
 /mapexposer clear oldseason confirm
 /mapexposer clear oldseason confirm <dimension: quotable_phrase> <layer: integer()>
 /mapexposer clear oldseason confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none
+/mapexposer clear oldseason confirm <dimension: quotable_phrase> <layer: integer()> all|explored|none <map: single_word>
 /mapexposer clear oldseason with all|explored|none
 /mapexposer clear oldseason with all|explored|none <dimension: quotable_phrase>
+/mapexposer clear oldseason with all|explored|none <dimension: quotable_phrase> <layer: integer()>
+/mapexposer clear oldseason with all|explored|none <dimension: quotable_phrase> <layer: integer()> <map: single_word>
 /mapexposer download all|cancel|unexplored
 /mapexposer download area <x1: integer()> <z1: integer()> <x2: integer()> <z2: integer()>
 /mapexposer download area <x1: integer()> <z1: integer()> <x2: integer()> <z2: integer()> all

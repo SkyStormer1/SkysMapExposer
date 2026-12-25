@@ -84,7 +84,7 @@ class UndoPlan(
             { x, z -> clear[(x shr 5) to (z shr 5)]?.get(InRegion.index(x, z)) == true && VisitedLand.mayTakeOff(records, dimension, x, z) },
             undo = ClearRules.Undo(
                 // Nobody's any more, so a download or live sync fills it again.
-                { x, z -> DownloadedGround.clear(records, dimension, chunks(x, z).filter { (cx, cz) -> VisitedLand.mayTakeOff(records, dimension, cx, cz) }, preview.target.folder) },
+                { x, z, reached -> DownloadedGround.clear(records, dimension, chunks(x, z).filter { (cx, cz) -> reached(cx, cz) && VisitedLand.mayTakeOff(records, dimension, cx, cz) }, preview.target.folder) },
                 ended,
             ),
         )

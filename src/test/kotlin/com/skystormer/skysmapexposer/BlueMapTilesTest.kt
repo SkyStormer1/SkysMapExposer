@@ -291,13 +291,16 @@ class BlueMapTilesTest {
         val mod = Mod(game.session.flatRecord)
         val job = fill(Config.TerrainFillSource.DETAILED_3D, 2, mod)
         val run = thread { TerrainFill.work(job) }
-        val until = System.currentTimeMillis() + 15_000
-        while (mod.given.size < 24 && System.currentTimeMillis() < until) Thread.sleep(20)
-        Thread.sleep(700)
-        assertTrue(run.isAlive, "it still has to try")
-        assertEquals(chunks(2) - ChunkPos(2, 2), mod.given.keys.toSet())
-        job.cancelled = true
-        run.join(5_000)
+        try {
+            val until = System.currentTimeMillis() + 15_000
+            while (mod.given.size < 24 && System.currentTimeMillis() < until) Thread.sleep(20)
+            Thread.sleep(700)
+            assertTrue(run.isAlive, "it still has to try")
+            assertEquals(chunks(2) - ChunkPos(2, 2), mod.given.keys.toSet())
+        } finally {
+            job.cancelled = true
+            run.join(5_000)
+        }
         assertFalse(run.isAlive)
         assertTrue(job.finished && mod.ended)
     }
