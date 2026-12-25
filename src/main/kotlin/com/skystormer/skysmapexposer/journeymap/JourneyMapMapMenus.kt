@@ -114,6 +114,7 @@ internal object JourneyMapMapMenus {
         val scales = if (map is Fullscreen) themedScales() else null
         val lineWidth = scales?.let { (factor, fontScale) -> (map.screen.width * factor / fontScale).toInt() } ?: map.screen.width
         val above = MapMenu.lines(lineWidth)
+        map.uiState?.let { state -> JourneyMapDimension.of(state)?.let { JourneyMapView.of(map, state)?.drawLoading(event.graphics, it) } }
         JourneyMapSelection.draw(map, event.graphics)
         if (below.isEmpty() && above.isEmpty()) return
         val drawn = map is Fullscreen && scales != null && themedTry { drawThemed(map, event.graphics, above, below, scales) } != null

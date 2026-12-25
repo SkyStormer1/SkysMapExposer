@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
+import com.skystormer.skysmapexposer.terrain.CopySync
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
 import com.skystormer.skysmapexposer.journeymap.JourneyMapDimension
@@ -102,6 +104,8 @@ internal object JourneyMapTerrain {
         var refreshBefore = 0L
         var preferBlueMap = false
         var complete = false
+        /** The tiles still on their way under a gap in JourneyMap's map: each one's corner, x and z ([loadingOn]). */
+        var loading = NO_TILES
         /** Built or kept off the map: a square of the next zoom out made ahead, or one zoomed away from. */
         var hidden = false
         /** When it was last on screen (or built ahead), for letting the oldest kept ones go. */
@@ -309,6 +313,7 @@ internal object JourneyMapTerrain {
         held.refreshBefore = pass.refresh?.before ?: 0L
         held.preferBlueMap = pass.preferBlueMap
         var complete = true
+        val coming = ArrayList<Pair<Int, Int>>()
         var fingerprint = scale.toLong()
         fun mix(value: Long) { fingerprint = fingerprint * 1_000_003L + value }
         mix(if (pass.preferBlueMap) 1 else 0)
@@ -351,6 +356,7 @@ internal object JourneyMapTerrain {
                 }
                 TileStore.State.LOADING -> {
                     complete = false
+                    coming += tileX * size to tileZ * size
                     if (layout.lodCount > 1) {
                         val index = TileIndex.over(session, layout, pass.map, tileX, tileZ, pass.refresh)
                         if (index.state == TileStore.State.READY) {
@@ -387,6 +393,14 @@ internal object JourneyMapTerrain {
                 regionMinutes?.set(z * group + x, regionAges.minuteOf(pass.regionFolder, regionX, regionZ))
             }
         }
+
+        // Only where JourneyMap has nothing, as on Xaero's map: over what you have explored nothing seems to be missing.
+        held.loading = if (coming.isEmpty()) NO_TILES else coming.filter { (x, z) ->
+            CopySync.chunksOver(maxOf(x, square.westX)..minOf(x + size, square.westX + square.span) - 1, maxOf(z, square.northZ)..minOf(z + size, square.northZ + square.span) - 1).any {
+                val at = ((it.z() shr 5) - square.z * group) * group + (it.x() shr 5) - square.x * group
+                !regions[at].get(InRegion.index(it.x(), it.z()))
+            }
+        }.flatMap { (x, z) -> listOf(x, z) }.toIntArray()
 
         // Nothing changed since it was last decided, and not due for the date rules: it stands.
         val timeDue = now - held.decidedAt > (if (nearYou) RECHECK_MS else FAR_RECHECK_MS)
@@ -633,6 +647,20 @@ internal object JourneyMapTerrain {
         held.picture = picture
         held.made = made
     }
+
+    /** The tiles on their way that the full-screen map of [dimension] has a gap for: each one's corner, x and z, and how big they are. Null for none. */
+    fun loadingOn(dimension: String): Pair<IntArray, Int>? {
+        if (note.isEmpty()) return null
+        val tiles = LinkedHashSet<Pair<Int, Int>>()
+        for ((square, held) in squares) {
+            if (square.ui != Context.UI.Fullscreen || square.dimension != dimension || held.hidden || held.complete) continue
+            for (i in held.loading.indices step 2) tiles += held.loading[i] to held.loading[i + 1]
+        }
+        val size = Session.current?.let { it.server.mapFor(dimension)?.let(it::layout) }?.tileSize ?: return null
+        return if (tiles.isEmpty()) null else tiles.flatMap { (x, z) -> listOf(x, z) }.toIntArray() to size
+    }
+
+    private val NO_TILES = IntArray(0)
 
     /** Why nothing is being drawn just now, if anything stops it, on the full-screen map and the minimap. */
     private var note = ""

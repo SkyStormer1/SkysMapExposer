@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.pins.journeymap
 
+import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.journeymap.JourneyMapAdapter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapMenuLayout
 import com.skystormer.skysmapexposer.MapMenu
@@ -62,7 +63,10 @@ import kotlin.math.abs
 internal object JourneyMapPins {
 
     /** An overlay shown; a player's or ring's with the newest report of the [player], for [movePlayers]. */
-    private class Shown(val overlay: Overlay, var player: Markers.Player? = null, var look: Look? = null)
+    private class Shown(val overlay: Overlay, var player: Markers.Player? = null, var look: Look? = null) {
+        /** The ping this is the beam of ([beam]). */
+        var beamOf: Markers.Ping? = null
+    }
 
     /**
      * What a marker overlay is dressed in: its picture, or the [placeholder] colour's square while
@@ -142,6 +146,7 @@ internal object JourneyMapPins {
             lastStyle = style
         }
         movePlayers()
+        if (PlayerPings.showing) flashBeams()
         if (awaitingIcon.isNotEmpty()) giveIcons(api)
         if (MapPins.goneTo != null && shown.keys.any { it.startsWith(RING_KIND) }) paintRing()
     }
@@ -236,8 +241,39 @@ internal object JourneyMapPins {
                     val pinKey = pinKey(dimension, pin)
                     val look = lookOf(pin, sizeOf(pin, Context.UI.Fullscreen))
                     keep(api, wanted, pinKey, if (onMap == null || pinKey in onMap) uis else MINIMAP, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
+                    if (Context.UI.Fullscreen in uis && (onMap == null || pinKey in onMap)) beam(api, wanted, dimension, key, pin, Context.UI.Fullscreen)
+                    if (Context.UI.Minimap in uis) beam(api, wanted, dimension, key, pin, Context.UI.Minimap)
                 }
             }
+        }
+    }
+
+    /**
+     * The beam that rises from the head of [ping], as on Xaero's maps ([PinDrawing.beam]): a marker of its own right above it, one
+     * for each map, as the minimap's is shorter. All share one picture; how lit it is goes by JourneyMap's opacity ([flashBeams]).
+     */
+    private fun beam(api: IClientAPI, wanted: MutableSet<String>, dimensionId: String, dimension: ResourceKey<Level>, ping: Markers.Ping, ui: Context.UI) {
+        val head = sizeOf(ping, Context.UI.Fullscreen)
+        val height = if (ui == Context.UI.Minimap) MINIMAP_BEAM else BEAM
+        // The size is in the key: JourneyMap keeps the picture it was first shown with.
+        val key = "$BEAM_KIND$dimensionId|${ping.uuid}|${ping.startedAt}|$ui|$head"
+        keep(api, wanted, key, arrayOf(ui)) {
+            val image = MapImage(beamTexture, 1, PinDrawing.BEAM_STEPS).setDisplayWidth(BEAM_WIDTH).setDisplayHeight(height)
+                .setAnchorX(BEAM_WIDTH / 2).setAnchorY(height + head / 2).setOpacity(PlayerPings.brightness(ping))
+            MarkerOverlay(JourneyMapAdapter.MOD_ID, blockOf(ping), image).also {
+                it.setDimension(dimension)
+                it.setDisplayOrder(PING_ORDER - 1)
+            }
+        }
+        shown[key]?.beamOf = ping
+    }
+
+    /** Client thread, every tick: each beam as lit as its ping is now. */
+    private fun flashBeams() {
+        for (entry in shown.values) {
+            val ping = entry.beamOf ?: continue
+            (entry.overlay as? MarkerOverlay)?.icon?.setOpacity(PlayerPings.brightness(ping))
+            entry.overlay.flagForRerender()
         }
     }
 
@@ -489,6 +525,15 @@ internal object JourneyMapPins {
         location
     }
 
+    /** A beam's colour, paler towards the top ([PinDrawing.beamShare]); a pixel for each step. */
+    private val beamTexture: Identifier by lazy {
+        val image = NativeImage(1, PinDrawing.BEAM_STEPS, false)
+        for (step in 0 until PinDrawing.BEAM_STEPS) image.setPixel(0, PinDrawing.BEAM_STEPS - 1 - step, PinDrawing.beamColour(PinDrawing.beamShare(step)))
+        val location = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_ping_beam")
+        ModTexture("skysmapexposer ping beam", image).register(location)
+        location
+    }
+
     // ---- keys and places ----
 
     // Keys: kind, dimension, then what is shown.
@@ -515,6 +560,12 @@ internal object JourneyMapPins {
     private const val RING_EDGE = 3
     private const val RING_KIND = "ring|"
     private val RING_ID: Identifier = Identifier.fromNamespaceAndPath("skysmapexposer", "journeymap_go_to_ring")
+    private const val BEAM_KIND = "beam|"
+
+    /** How far a ping's beam rises above its head on each map, and how wide it is: as much beside a head as on Xaero's. */
+    private const val BEAM = 58.0
+    private const val MINIMAP_BEAM = 40.0
+    private const val BEAM_WIDTH = 5.0
     private const val MARKER_SIZE = 16.0
     private const val HEAD_SIZE = 16.0
     /** Markers on the minimap are looked at again each time you have gone 32 blocks. */

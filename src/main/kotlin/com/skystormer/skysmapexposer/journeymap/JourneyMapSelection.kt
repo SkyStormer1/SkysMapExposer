@@ -10,7 +10,6 @@ import journeymap.api.v2.common.event.FullscreenEventRegistry
 import journeymap.client.ui.fullscreen.Fullscreen
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
-import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.MouseButtonEvent
@@ -151,17 +150,11 @@ internal object JourneyMapSelection {
         if (area.width <= 1 && area.height <= 1) return
         val state = map.uiState ?: return
         if (pickedIn != null && JourneyMapDimension.of(state) != pickedIn) return
-        val window = Minecraft.getInstance().window
-        val perBlock = JourneyMapMapMenus.pixelsPerBlock(state) / window.guiScale
-        if (perBlock <= 0) return
-        val centreX = map.getCenterBlockX(false)
-        val centreZ = map.getCenterBlockZ(false)
-        fun x(block: Int) = (map.screen.width / 2.0 + (block - centreX) * perBlock).toInt()
-        fun y(block: Int) = (map.screen.height / 2.0 + (block - centreZ) * perBlock).toInt()
-        val left = x(area.left * 16)
-        val top = y(area.top * 16)
-        val right = maxOf(x((area.right + 1) * 16), left + 1)
-        val bottom = maxOf(y((area.bottom + 1) * 16), top + 1)
+        val on = JourneyMapView.of(map, state) ?: return
+        val left = on.x(area.left * 16.0)
+        val top = on.y(area.top * 16.0)
+        val right = maxOf(on.x((area.right + 1) * 16.0), left + 1)
+        val bottom = maxOf(on.y((area.bottom + 1) * 16.0), top + 1)
         graphics.fill(left, top, right, bottom, FILL)
         graphics.fill(left, top, right, top + 1, LINE)
         graphics.fill(left, bottom - 1, right, bottom, LINE)
