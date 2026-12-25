@@ -13,6 +13,7 @@ import com.skystormer.skysmapexposer.download.MapLayers
 import com.mojang.blaze3d.platform.NativeImage
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.mixin.journeymap.ImageHolderAccessor
+import com.skystormer.skysmapexposer.mixin.journeymap.RegionTextureAccessor
 import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapPictures
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import journeymap.api.v2.common.Context
@@ -255,6 +256,8 @@ internal object JourneyMapFiles {
             // Straight into the picture's memory, as setPixel puts each.
             org.lwjgl.system.MemoryUtil.memIntBuffer(image.pointer, REGION * REGION).put(0, native ?: toNative(pixels))
             accessor.`skysmapexposer$setImage`(image)
+            // All of it on screen, not only the chunks JourneyMap has just drawn itself.
+            ((holder.texture as Any?) as? RegionTextureAccessor)?.`skysmapexposer$setLastBound`(0L)
             true
         } catch (e: LinkageError) {
             image.close()

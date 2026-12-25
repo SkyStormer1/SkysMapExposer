@@ -127,6 +127,7 @@ One section per version, newest first, written from the commits when the version
 - A friend's cave map on Xaero's map no longer takes the notes off the surface above it.
 - On JourneyMap's map, a click where this mod's two panels overlap goes to the one in front.
 - Thank you to [SkyExit](https://github.com/SkyExit) for the last six, in [pull request #20](https://github.com/SkyStormer1/SkysMapExposer/pull/20).
+- On JourneyMap's map, the area you are in no longer keeps a dark patch after a download, undo or live sync until you rejoin.
 
 ## 1.12.4
 
