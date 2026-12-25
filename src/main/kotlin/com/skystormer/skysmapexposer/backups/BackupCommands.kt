@@ -245,10 +245,18 @@ object BackupCommands {
             cleared?.let(BackupLimit::letGo)
             done(restored, note)
         }
+        // Nothing was put back after the clear: that is a change of its own then, so its copies are found by undo.
+        val onlyCleared = {
+            cleared?.let { changed(adapter.regionExtension, Ui.text("skysmapexposer.backup.unfinished_undo", Ui.nameOf(target.dimensionId)), it.fileName.toString(), keepRedo = true, root = root) }
+        }
         val putBack = {
             val refused = adapter.restore(plan.preview.only(plan.files)) { restored, note ->
-                if (restored == null || restored.failed != null || plan.clear.isEmpty()) return@restore ended(restored, note)
-                // All in one copy of before, for a redo.
+                if (restored == null) {
+                    onlyCleared()
+                    return@restore ended(null, note)
+                }
+                if (plan.clear.isEmpty()) return@restore ended(restored, note)
+                // All in one copy of before, for a redo, or to take back what was done if it stopped part way.
                 background("SkysMapExposer undo notes") {
                     Log.guarded("Could not keep what an undo cleared") {
                         Backups.takeIn(cleared, root.resolve(restored.before), plan.clear.keys.map { (x, z) -> Backups.regionFile(x, z, adapter.regionExtension) })
@@ -256,7 +264,10 @@ object BackupCommands {
                     Minecraft.getInstance().execute { ended(restored, note) }
                 }
             }
-            if (refused != null) ended(null, refused)
+            if (refused != null) {
+                onlyCleared()
+                ended(null, refused)
+            }
         }
         val records = ServerRecords.current
         if (plan.clear.isEmpty() || records == null) return putBack()

@@ -307,8 +307,8 @@ object SharedTerrain {
     /** [bytes] as KB, MB or GB. */
     fun size(bytes: Long): String = when {
         bytes < 1 shl 20 -> "${(bytes + 1023) / 1024} KB"
-        bytes < 1L shl 30 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
-        else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+        bytes < 1L shl 30 -> "%.1f MB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0))
+        else -> "%.1f GB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0 * 1024.0))
     }
 
     /**

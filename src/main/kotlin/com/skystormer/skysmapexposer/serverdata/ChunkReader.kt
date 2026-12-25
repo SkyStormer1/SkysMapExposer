@@ -45,8 +45,15 @@ class ChunkReader(
     /** Every section of the world's height, from the bottom, air where the server sent none. */
     fun read(body: ByteArray): Array<Section> {
         val column = WireSectionCursor.parse(body, WireSectionCursor.Layout.V20)
+        val raw = column.sections()
+        val maxSent = maxOf(sectionCount * 2, 128)
+        if (raw.size > maxSent) {
+            throw com.skystormer.skysmapexposer.serverdata.lss.WireFormatException("Too many sections (${raw.size} > $maxSent)")
+        }
         val names = column.dictionary()
-        return complete(column.sections().map { sent ->
+        val validRange = minSection until (minSection + sectionCount)
+        val byY = raw.filter { it.sectionY() in validRange }.associateBy { it.sectionY() }
+        return complete(byY.values.map { sent ->
             // Starts as all air, so air does not have to be written below.
             val blocks = factory.createForBlockStates()
             val palette = sent.blocks().palette()!!.map { state(names[it]) }

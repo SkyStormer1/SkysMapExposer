@@ -111,9 +111,15 @@ jobs:
                 --title "Sky's Map Exposer $version" --generate-notes
             fi
           elif jq -e '.draft' <<< "$release" >/dev/null; then
-            # Built anew: the draft gets these jars, not the ones of an earlier run.
-            gh release edit "$tag" --target "$GITHUB_SHA"
-            gh release upload "$tag" "${jars[@]}" --clobber
+            # The commit itself, also for a tag with a message (its second line).
+            tag_commit=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+            if [[ -n "$tag_commit" && "$tag_commit" != "$GITHUB_SHA" ]]; then
+              echo "Draft $tag belongs to tag commit $tag_commit (current $GITHUB_SHA); keeping existing assets."
+            else
+              # Built anew for the same commit (or no tag yet): replace the draft's jars.
+              gh release edit "$tag" --target "$GITHUB_SHA"
+              gh release upload "$tag" "${jars[@]}" --clobber
+            fi
           else
             echo "Release $tag is already published."
           fi

@@ -227,7 +227,7 @@ object AutoTest {
                     val type = types.enumConstants.first { (it as Enum<*>).name.equals(rest, ignoreCase = true) }
                     // In the dimension the map shows, which the dimension toggle may have changed from yours.
                     val shown = screen.javaClass.getMethod("getUiState").invoke(screen)?.let { it.javaClass.getField("dimension").get(it) } ?: client.level?.dimension()
-                    screen.javaClass.getMethod("updateMapType", types, Integer::class.java, net.minecraft.resources.ResourceKey::class.java)
+                    screen.javaClass.getMethod("updateMapType", types, Int::class.javaObjectType, net.minecraft.resources.ResourceKey::class.java)
                         .invoke(screen, type, null, shown)
                 }
                 "biomecheck" -> {

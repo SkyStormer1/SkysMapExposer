@@ -155,12 +155,13 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
             int levelTop = minSectionY + levelSectionCount - 1;
             for (int slot = 0; slot < count; slot++) {
                 if (this.present[slot]) continue;
-                boolean besideContent = slot + 1 < count && this.slots[slot + 1] != null
-                        || slot > 0 && this.slots[slot - 1] != null;
                 int y = top - slot;
-                if (!besideContent || y < minSectionY || y > levelTop) continue;
+                if (y < minSectionY || y > levelTop) continue;
                 byte[] layer = this.estimate.layer(slot);
                 if (layer == null) continue;
+                boolean besideContent = slot + 1 < count && this.slots[slot + 1] != null
+                        || slot > 0 && this.slots[slot - 1] != null;
+                if (!besideContent && isFullLight(layer)) continue;
                 out.add(new Section(y, new LevelChunkSection(factory), null, new DataLayer(layer)));
                 lit++;
                 added++;
@@ -173,6 +174,13 @@ public final class ClientSkyLightEstimator implements SkyLightEstimate.Column {
             Arrays.fill(this.slots, 0, count, null);   // else the chunk would stay in memory
             this.lastState = null;
         }
+    }
+
+    private static boolean isFullLight(byte[] layer) {
+        for (byte b : layer) {
+            if (b != (byte) 0xFF) return false;
+        }
+        return true;
     }
 
     @Override

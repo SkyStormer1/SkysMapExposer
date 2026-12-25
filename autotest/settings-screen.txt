@@ -11,7 +11,7 @@ wait 2
 widgets
 bounds
 screenshot
-press Map
+press Live Map
 wait 1
 screenshot
 press Players
@@ -20,7 +20,7 @@ screenshot
 press Downloads
 wait 1
 screenshot
-press Far terrain
+press Far Terrain
 wait 1
 screenshot
 press Storage

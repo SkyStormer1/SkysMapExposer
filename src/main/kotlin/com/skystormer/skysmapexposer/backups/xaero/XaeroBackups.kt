@@ -98,7 +98,13 @@ object XaeroBackups {
             // Before the copy, as you may come there while it is made.
             val then = if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder) else null
             val size = origin.folder.resolve(file).sizeOrZero()
-            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM)
+            else try {
+                Backups.copyAside(origin.folder, into, file)
+            } catch (e: Throwable) {
+                Backups.releaseRoom(size)
+                throw e
+            }
             then?.write(into, file)
             copied(into.fileName.toString())
             Kept.Yes

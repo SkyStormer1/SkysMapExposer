@@ -177,20 +177,26 @@ object ServerData {
         Log.info("The server answered: version {}, {}, {} chunks, flags {}", answer.version, if (answer.enabled) "on" else "off", answer.distance, flags)
     }
 
+    /** What each server's [NO_MAPS_FILE] should say: written one at a time, so the last word counts, also of a server you have left. */
+    private val noMapsSaid = java.util.concurrent.ConcurrentHashMap<java.nio.file.Path, Boolean>()
+
     /** Takes in whether the server wants its land kept off maps, and writes it down for next time. Client thread. */
     private fun serverSays(noMaps: Boolean) {
         if (this.noMaps == noMaps) return
         this.noMaps = noMaps
         val note = ServerRecords.current?.folder?.resolve(NO_MAPS_FILE) ?: return
+        noMapsSaid[note] = noMaps
         Land.WORKERS.execute {
-            try {
-                if (!noMaps) Files.deleteIfExists(note)
-                else if (!Files.exists(note)) {
-                    Files.createDirectories(note.parent)
-                    Files.writeString(note, "This server asked that the land it sends stays off maps.")
+            synchronized(noMapsSaid) {
+                try {
+                    if (noMapsSaid[note] == false) Files.deleteIfExists(note)
+                    else if (!Files.exists(note)) {
+                        Files.createDirectories(note.parent)
+                        Files.writeString(note, "This server asked that the land it sends stays off maps.")
+                    }
+                } catch (e: Exception) {
+                    Log.warn("Could not write down whether this server allows its land on maps: {}", e.toString())
                 }
-            } catch (e: Exception) {
-                Log.warn("Could not write down whether this server allows its land on maps: {}", e.toString())
             }
         }
     }

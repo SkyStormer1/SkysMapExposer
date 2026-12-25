@@ -206,10 +206,15 @@ object XaeroRegionJob {
             }
             is XaeroTerrainFormat.SharedRegion -> {
                 job.records?.let {
-                    // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
-                    if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
-                    if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
-                    else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks, job.folder)
+                    // Cave layers have no record of their own: noted there, the surface would be taken for a guess, or for nobody's.
+                    if (job.layer == MapLayers.SURFACE) {
+                        DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
+                        DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
+                    } else {
+                        // Only of this very map: what was written into it before is gone.
+                        val written = it.writtenIn(job.folder)
+                        for ((x, z) in pixels.writtenChunks) written.forget(job.dimensionId, x, z)
+                    }
                 }
             }
             else -> job.regionDone(pixels.regionX, pixels.regionZ, reached)

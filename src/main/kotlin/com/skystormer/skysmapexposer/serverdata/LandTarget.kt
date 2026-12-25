@@ -131,13 +131,13 @@ internal class VoxyLand(private val level: ClientLevel, private val dimension: S
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         val nothingThere = voxy.empty(listOf(chunk.pos)).single()
         if (!mayWrite()) return true
-        // Until Voxy has it, the note says "as old as can be", so a chunk lost in between is asked for again.
-        records.voxyServed.note(dimension, x, z, GIVEN)
         val sections = ServerSideChunks.forVoxy(level, dimension, x, z, chunk.sections.asList()) ?: return false
         // Where Voxy has nothing, air does not have to be written.
         val given = if (nothingThere) sections.filter { !it.blocks.hasOnlyAir() || it.blockLight?.isEmpty == false } else sections
         // Reading what Voxy has there takes a while: the game may have loaded the real chunk since.
         if (!mayWrite()) return true
+        // Until Voxy has it, the note says "as old as can be", so a chunk lost in between is asked for again.
+        records.voxyServed.note(dimension, x, z, GIVEN)
         if (!voxy.giveSent(x, z, given)) return false
         val time = chunk.time.toInt() * if (chunk.allAir) -1 else 1
         // Taken out of this object, or the waiting line would keep the whole level in memory.

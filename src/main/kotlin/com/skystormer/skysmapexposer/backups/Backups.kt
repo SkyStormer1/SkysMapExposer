@@ -241,6 +241,11 @@ object Backups {
         return false
     }
 
+    /** Releases a reservation made by [withoutRoom] when copying fails. */
+    fun releaseRoom(size: Long) {
+        copied.updateAndGet { current -> maxOf(0L, current - size) }
+    }
+
     /** What other copies in use take. Looked at now and then, as live sync may go on copying. */
     private fun heldByOthers(): Long {
         val now = System.currentTimeMillis()

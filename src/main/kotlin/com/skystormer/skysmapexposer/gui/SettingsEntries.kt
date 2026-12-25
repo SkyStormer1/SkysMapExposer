@@ -39,6 +39,9 @@ internal abstract class SettingsEntries(parent: Screen?) {
         operator fun <E : AbstractConfigListEntry<*>> E.unaryPlus(): E = also { all += it }
     }
 
+    /** A muted inline explanation line inside a tab or group, so settings make sense without hovering. */
+    protected fun hint(key: String): StatusEntry = StatusEntry({ Ui.text(key) }, StatusEntry.HINT)
+
     /** A tab, after those made before it. */
     protected fun tab(key: String, rows: Rows.() -> Unit) {
         val tab = config.getOrCreateCategory(Component.translatable(key))
