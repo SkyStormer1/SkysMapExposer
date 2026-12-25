@@ -134,6 +134,7 @@ object MapExposerClient : ClientModInitializer {
                 else if (inWorld) Log.guarded("Could not note what Voxy had not taken in yet") { ServerRecords.current?.doubtInLine() }
                 inWorld = true
                 Session.start(addressOf(client))
+                Worlds.joined(ServerRecords.current?.folder, MapMods.mapWord)
                 ServerData.joined()
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
@@ -210,6 +211,7 @@ object MapExposerClient : ClientModInitializer {
         leaving("the edge of the map") { EdgeFill.forget() }
         leaving("the layer shown") { ShownLayer.forget() }
         leaving("the BlueMap session") { Session.end() }
+        leaving("the server's worlds") { Worlds.left() }
         leaving("the marker filter") { MarkerFilter.forget() }
         leaving("live sync") { LiveSync.forget() }
         leaving("terrain fill") { TerrainFill.forget() }
@@ -268,6 +270,7 @@ object MapExposerClient : ClientModInitializer {
             }
         }
         part("the map") { MapMods.adapter?.tick(client, Session.current) }
+        part("which world you are in") { Worlds.tick(client.level, MapMods.adapter) }
         part("biome highlights") { BiomePicks.tick() }
         part("pins") { MapPins.tick(client.gui.screen()) }
         part("a job's progress") { RegionJob.tick() }

@@ -67,6 +67,9 @@ interface MapAdapter {
     /** This map's own colours for [biome], one the game knows; null for a map with none of its own, which gets the game's ([BiomeColours]). */
     fun biomeColours(biome: ResourceKey<Biome>): BiomeColours? = null
 
+    /** Which of the server's worlds this map says you are in, with [level] the one you are in; null if it has nothing to say (yet) ([Worlds]). Client thread. */
+    fun worlds(level: ClientLevel): Worlds.Reading? = null
+
     /** The layer the full-screen map shows: [MapLayers.SURFACE] or a cave layer, as Xaero numbers them; null if not known. */
     fun shownLayer(): Int?
 

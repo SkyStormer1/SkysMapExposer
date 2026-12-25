@@ -36,6 +36,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.Worlds
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
@@ -296,6 +297,16 @@ object JourneyMapAdapter : MapAdapter {
     override val canLiveSync: Boolean get() = api != null
 
     override val liveSyncWantsGround: Boolean get() = com.skystormer.skysmapexposer.Config.detailedLook == com.skystormer.skysmapexposer.Config.DetailedLook.EXPLORED
+
+    /**
+     * It has one id for the whole server, from the server or made by its own settings, and none on most. That can come some
+     * seconds after you joined. Kept shortened, as it may have the server's address in it.
+     */
+    override fun worlds(level: ClientLevel): Worlds.Reading {
+        val id = journeymap.client.JourneymapClient.getInstance().currentWorldId?.takeIf { it.isNotEmpty() }?.let { java.util.UUID.nameUUIDFromBytes(it.toByteArray()).toString().take(13) }
+        val dimensions = (Minecraft.getInstance().connection?.levels().orEmpty() + level.dimension()).map { it.identifier().toString() }
+        return Worlds.Reading(if (id == null) emptyMap() else dimensions.associateWith { id }, settled = id != null, patience = 100)
+    }
 
     /** Under a ceiling only in the Nether, which JourneyMap has a renderer of its own for. */
     override fun takesServerLand(level: ClientLevel): Boolean =
