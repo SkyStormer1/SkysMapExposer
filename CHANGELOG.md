@@ -35,6 +35,7 @@ One section per version, newest first, written from the commits when the version
 - Live sync no longer asks for a damaged tile every two seconds, but waits longer each time.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
+- In the Nether's caves on JourneyMap, land from the server goes onto the layer the minimap shows as you climb or go down. It stayed on the old one until you opened the full-screen map.
 - A chunk the server changes just after you left it is asked for again. It could stay as it was until you moved on.
 - Far terrain and live sync no longer guess a biome your version of Minecraft does not have.
 - A marker's icon that did not download is tried again after a minute, not only when you rejoin.

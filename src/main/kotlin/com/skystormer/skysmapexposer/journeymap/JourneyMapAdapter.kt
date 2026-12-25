@@ -39,6 +39,8 @@ import com.skystormer.skysmapexposer.Ui
 import journeymap.api.v2.client.IClientAPI
 import journeymap.api.v2.client.util.UIState
 import journeymap.api.v2.common.Context
+import journeymap.client.model.map.MapType
+import journeymap.client.ui.minimap.MiniMap
 import journeymap.client.model.block.BiomeMD
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
@@ -133,6 +135,7 @@ object JourneyMapAdapter : MapAdapter {
             Triple("journeymap.common.chunk.JMChunkCache", "getMemOnly", "downloaded and shared areas in saved terrain files (its chunk cache)"),
             Triple("journeymap.common.chunk.JMChunkStorage", "write", "downloaded and shared areas in saved terrain files (its chunk cache)"),
             Triple("journeymap.client.JourneymapClient", "getFullMapProperties", "the cave notice's Show the surface button"),
+            Triple("journeymap.client.ui.minimap.MiniMap", "state", "land from the server on the layer the minimap shows, as you climb with the full-screen map closed"),
             Triple("journeymap.client.ui.fullscreen.Fullscreen", "state", "the cave notice's Show the surface button"),
             Triple("journeymap.client.model.region.LodChainRegistry", "registerRegion", "downloads, imports and undo showing at once (they show after rejoining)"),
             Triple("journeymap.client.model.region.LodRegionCache", "invalidate", "downloads, imports and undo showing zoomed out at once"),
@@ -281,6 +284,13 @@ object JourneyMapAdapter : MapAdapter {
 
     override val canDownload: Boolean get() = true
 
+    /** The kind of map and the layer JourneyMap's minimap draws now, or null if this JourneyMap keeps that elsewhere. */
+    private fun minimapDraws(): MapType? = try {
+        MiniMap.state()?.mapType
+    } catch (_: LinkageError) {
+        null
+    }
+
     override val canLiveSync: Boolean get() = api != null
 
     override val liveSyncWantsGround: Boolean get() = com.skystormer.skysmapexposer.Config.detailedLook == com.skystormer.skysmapexposer.Config.DetailedLook.EXPLORED
@@ -291,10 +301,19 @@ object JourneyMapAdapter : MapAdapter {
 
     /** Of the full-screen map while that is open, else of the minimap. Its day map of the Nether is the roof. */
     override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? {
-        val state = fullscreen() ?: api?.getUIState(Context.UI.Minimap)?.takeIf { it.active } ?: return null
+        val full = fullscreen()
+        val state = full ?: api?.getUIState(Context.UI.Minimap)?.takeIf { it.active } ?: return null
         val dimension = MapExposerClient.dimensionOf(level)
-        if (JourneyMapDimension.of(state) != dimension || (state.mapType != Context.MapType.Underground && state.mapType != Context.MapType.Day)) return null
-        val layer = layerOf(state).takeIf(MapLayers::validLayer) ?: return null
+        // What JourneyMap says of its minimap stays as it was while you climb, until the full-screen map is opened.
+        val drawn = if (full == null) minimapDraws() else null
+        val layer = if (drawn != null) {
+            if (drawn.dimension != level.dimension()) return null
+            if (drawn.isUnderground) drawn.vSlice ?: return null else if (drawn.isDay) MapLayers.SURFACE else return null
+        } else {
+            if (JourneyMapDimension.of(state) != dimension || (state.mapType != Context.MapType.Underground && state.mapType != Context.MapType.Day)) return null
+            layerOf(state)
+        }
+        if (!MapLayers.validLayer(layer)) return null
         val folder = JourneyMapFiles.layerFolder(dimension, layer) ?: return null
         if (layer == MapLayers.SURFACE) return MapLayers.Drawn(layer, folder)
         // JourneyMap looks for the floor as far down as it goes.
