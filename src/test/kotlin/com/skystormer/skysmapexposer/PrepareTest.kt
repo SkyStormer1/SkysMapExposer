@@ -275,5 +275,7 @@ class PrepareTest {
         assertFalse(TileCache.isFull(899, 1000))
         val said = MapPrep.finished(refresh = false, failures = 1, leftOut = "", noRoom = 12)
         assertTrue(said.startsWith("Map ready, except 12 tiles the tile cache has no room for (its limit is "), said)
+        assertTrue(said.endsWith(". BlueMap did not give 1 more tile"), said)
+        assertFalse("BlueMap did not" in MapPrep.finished(refresh = false, failures = 0, leftOut = "", noRoom = 12))
     }
 }

@@ -1,9 +1,12 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapSquarePictures
+import kotlin.random.Random
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import kotlin.random.Random
 
 class SquaresTest {
     @Test
@@ -25,5 +28,15 @@ class SquaresTest {
     fun `a view of a billion squares is not listed`() {
         val near = Squares(-10_000_000.0, -10_000_000.0, 10_000_000.0, 10_000_000.0, 512).nearestFirst(9_216)
         assertEquals(9_216, near.toHashSet().size)
+    }
+
+    @Test
+    fun `biome pictures stay up until sharper or coarser ones are over them`() {
+        val pictures = JourneyMapSquarePictures("test", "test", 1)
+        val sharp = JourneyMapSquarePictures.Square("minecraft:overworld", 0, 0, null, 1, 512)
+        assertFalse(pictures.goesAtOnce(sharp, sharp.copy(x = 3, side = 256)), "past 16 regions on screen")
+        assertFalse(pictures.goesAtOnce(sharp, sharp.copy(group = 2, side = 256)), "another zoom")
+        assertTrue(pictures.goesAtOnce(sharp, sharp.copy(x = 3)), "moved off the screen")
+        assertTrue(pictures.goesAtOnce(sharp, sharp.copy(dimension = "minecraft:the_nether", side = 256)))
     }
 }

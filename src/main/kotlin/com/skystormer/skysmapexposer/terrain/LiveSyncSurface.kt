@@ -161,6 +161,7 @@ internal object LiveSyncSurface {
         val stage2Now = System.currentTimeMillis()
         var anyApplied = false
         var settled = !skipped
+        var refused = false
         // A 500-block BlueMap tile can split a game chunk. Voxy and the map writer must use
         // the same fresh snapshots from every tile crossing that chunk.
         val snapshots = HashMap<Pair<Int, Int>, DecodedSurface?>()
@@ -193,6 +194,7 @@ internal object LiveSyncSurface {
             if (written == null) failed = true
             if (written?.any != false) anyApplied = true
             if (written?.settled != true) settled = false
+            refused = written?.settled == false
         }
 
         if (wmPlanned.isNotEmpty()) {
@@ -203,7 +205,7 @@ internal object LiveSyncSurface {
         if (!anyApplied && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] = stage2Now }
         }
-        return Looked(settled && !failed, failed, againAt)
+        return Looked(settled && !failed, failed, againAt, refused)
     }
 
     /** What may be done with [candidates] on your map, those left alone not included. */

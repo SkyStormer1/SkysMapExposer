@@ -36,6 +36,7 @@ class CopySyncTest {
         override val name = "Test"
         override val flat = FlatRecord(folder, io, "test-flat")
         val written = ArrayList<ChunkPos>()
+        val times = ArrayList<Pair<ChunkPos, Long>>()
         var answer = LiveCopy.Written.WRITTEN
         var trouble: Throwable? = null
         var servers: Map<ChunkPos, Long> = emptyMap()
@@ -48,6 +49,7 @@ class CopySyncTest {
         override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
             if (!canWrite()) return LiveCopy.Written.NOT_OURS
             written += chunk.pos
+            times += chunk.pos to oldUntil
             return answer
         }
     }
@@ -118,6 +120,16 @@ class CopySyncTest {
         val rejoined = CopySync(world, listOf(Copy(folder, direct, copy.mine))) { false }
         rejoined.compare(0, 0, size, hashes, 20L)
         assertEquals(listOf(1), rejoined.cells.map { it.cell })
+    }
+
+    @Test
+    fun `the server's land beside the square that changed stays, though the same 3D tile covers it`(@TempDir folder: Path) {
+        val copy = Copy(folder, direct, setOf(ChunkPos(1, 1)))
+        copy.servers = mapOf(ChunkPos(0, 0) to 6_000L, ChunkPos(1, 0) to 6_000L)
+        val sync = CopySync(world, listOf(copy)) { false }
+        val looked = sync.update(sync.copies, layout, 0, 0, { _, _ -> tile }, { chunks, _ -> built(chunks) }, { false }, oldUntil = 9_000_000L) { it == ChunkPos(0, 0) }
+        assertTrue(looked.settled)
+        assertEquals(setOf(ChunkPos(0, 0) to 9_000_000L, ChunkPos(1, 1) to 0L), copy.times.toSet(), "what this mod filled there is still brought up to date")
     }
 
     @Test

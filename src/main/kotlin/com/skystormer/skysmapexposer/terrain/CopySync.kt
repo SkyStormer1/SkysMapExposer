@@ -117,7 +117,8 @@ internal class CopySync(
 
     /**
      * Rebuilds what is ours in [among] under 3D tile ([hx], [hz]), and the server's if BlueMap still drew something else
-     * at [oldUntil] and that was after the server's copy. Nothing is downloaded when there is none.
+     * at [oldUntil] and that was after the server's copy. That says something only of chunks [inSquare], the square that
+     * changed, not of all its 3D tiles cover. Nothing is downloaded when there is none.
      */
     fun update(
         among: List<LiveCopy>,
@@ -128,6 +129,7 @@ internal class CopySync(
         build: (List<ChunkPos>, List<ChunkRebuilder.Tile>) -> List<BuiltChunk>,
         stopped: () -> Boolean,
         oldUntil: Long = 0L,
+        inSquare: (ChunkPos) -> Boolean = { true },
     ): Looked {
         val x = layout.blockX(hx)
         val z = layout.blockZ(hz)
@@ -140,7 +142,7 @@ internal class CopySync(
             val free = under.filterNot { covered(copy, it) }
             val chunks = oursOf(copy, free)?.let { ours ->
                 if (oldUntil <= 0L) ours
-                else serversOf(copy, free - ours)?.let { servers -> ours + servers.filter { Rules.blueMapIsNewer(it.value, oldUntil) }.keys }
+                else serversOf(copy, (free - ours).filter(inSquare))?.let { servers -> ours + servers.filter { Rules.blueMapIsNewer(it.value, oldUntil) }.keys }
             }
             if (chunks == null) failed = true
             if (chunks.isNullOrEmpty()) null else copy to chunks
@@ -159,7 +161,7 @@ internal class CopySync(
         for (chunk in build(whole, got.values.mapNotNull { it.tile })) for ((copy, chunks) in ours) {
             if (stopped()) return Looked(false)
             if (chunk.pos !in chunks) continue
-            when (attempt(copy) { copy.replace(chunk, oldUntil) { !stopped() && !isLoaded(chunk.pos) && !covered(copy, chunk.pos) } }) {
+            when (attempt(copy) { copy.replace(chunk, if (inSquare(chunk.pos)) oldUntil else 0L) { !stopped() && !isLoaded(chunk.pos) && !covered(copy, chunk.pos) } }) {
                 LiveCopy.Written.WRITTEN -> written++
                 LiveCopy.Written.GIVEN -> {
                     written++

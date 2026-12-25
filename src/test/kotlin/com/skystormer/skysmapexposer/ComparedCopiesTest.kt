@@ -87,6 +87,19 @@ class ComparedCopiesTest {
     }
 
     @Test
+    fun `locks are saved again once you deleted a file of them that can't be read`(@TempDir folder: Path) {
+        val file = Files.writeString(folder.resolve("locks.json"), "[ \"93ec2d75")
+        val io = Executors.newSingleThreadExecutor()
+        val locks = Locks(file, io)
+        Files.delete(file)
+        val player = UUID.randomUUID()
+        locks.set(player, true)
+        io.submit {}.get()
+        assertTrue(player.toString() in Files.readString(file))
+        io.shutdown()
+    }
+
+    @Test
     fun `a mod of a version that does not fit is only one that can't be opened`() {
         assertTrue(FillTarget.opening<Int> { throw NoSuchMethodError("gone") }.isFailure)
         assertTrue(FillTarget.opening<Int> { error("not ready") }.isFailure)

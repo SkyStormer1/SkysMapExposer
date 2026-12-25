@@ -973,6 +973,8 @@
   "skysmapexposer.prep.left_out_failed.other": " (left out, as BlueMap could not give their settings: %2$s)",
   "skysmapexposer.prep.no_room.one": ", except %s tile the tile cache has no room for (its limit is %s); it loads when you look at it",
   "skysmapexposer.prep.no_room.other": ", except %s tiles the tile cache has no room for (its limit is %s); they load when you look at them",
+  "skysmapexposer.prep.nor_given.one": ". BlueMap did not give %s more tile",
+  "skysmapexposer.prep.nor_given.other": ". BlueMap did not give %s more tiles",
   "skysmapexposer.prep.ready": "Map ready%s",
   "skysmapexposer.prep.tiles_not_ready.one": ", except %s tile BlueMap did not give; it loads when you look at it",
   "skysmapexposer.prep.tiles_not_ready.other": ", except %s tiles BlueMap did not give; they load when you look at them",

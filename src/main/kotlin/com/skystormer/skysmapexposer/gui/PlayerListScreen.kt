@@ -119,11 +119,11 @@ class PlayerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         // Go to moves the open world map, or opens one; either way only for the dimension it shows.
         val mapDimension = MapMods.shownDimension()
         val texts = players.associateWith(::text)
-        // Who, in what order, on which page, and every state a button or tooltip shows.
+        // Who, by what name, in what order, on which page, and every state a button or tooltip shows.
         val signature = visible.joinToString("|") {
             val uuid = it.player.uuid
             val switches = PlayerSwitches(uuid)
-            "$uuid/${it.dimension}/${switches.locked}${switches.trusted}${switches.pinged}${PlayerPings.trustsMe(uuid)}"
+            "$uuid/${it.player.label}/${it.dimension}/${switches.locked}${switches.trusted}${switches.pinged}${PlayerPings.trustsMe(uuid)}"
         } + "/${pages.count}/${pages.page}/$mapDimension/${LockedPlayers.count()}/${if (players.isEmpty()) emptyText() else ""}"
         if (!force && signature == shown) {
             if (players.isEmpty()) return

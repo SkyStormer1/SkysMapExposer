@@ -267,7 +267,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 val saidAt = job.liveQueue.polledSaidAt
                 val looked = checks.syncSurface(live.first, live.second, forceNetwork = true, checkContentHash = true)
                 if (serverHasSome(job, live.first, live.second, tileSize)) checks.leftToServer += live
-                if (!looked.failed && !serverHasAll(job, job.mods, live.first, live.second, tileSize)) checks.surfaceChecked.checked(live, chunkX, chunkZ, radius)
+                if (!looked.failed && !looked.refused && !serverHasAll(job, job.mods, live.first, live.second, tileSize)) checks.surfaceChecked.checked(live, chunkX, chunkZ, radius)
                 if (looked.failed && now - saidAt < LIVE_RETRY_FOR_MS) job.liveQueue.again(live.first, live.second, saidAt, now + LIVE_RETRY_WAIT_MS)
                 // Which of its squares changed: those may be ground you explored. And what it looks like
                 // now goes on record, so a change made while you are away stands out.
@@ -355,7 +355,10 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             var settled = true
             var again = false
             for ((hx, hz) in detailed.layout.tilesOver(x.first, z.first, x.last, z.last)) {
-                val looked = checks.syncCopies(listOf(copyCell.copy), hx, hz, seenAt = copyCell.seenAt, oldUntil = copyCell.oldUntil)
+                val looked = checks.syncCopies(listOf(copyCell.copy), hx, hz, seenAt = copyCell.seenAt, oldUntil = copyCell.oldUntil) { pos ->
+                    // The square changed, not all that its 3D tiles cover.
+                    pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last
+                }
                 settled = looked.settled && settled
                 again = again || looked.failed || looked.later
             }
@@ -434,7 +437,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         val looked = checks.syncSurface(tx, tz, forceNetwork = false, checkContentHash = check)
         tiles.looking = false
         if (serverHasSome(job, tx, tz, tileSize)) checks.leftToServer += tx to tz
-        if (check && !looked.failed && !serverHasAll(job, job.mods, tx, tz, tileSize)) checks.surfaceChecked.checked(tx to tz, chunkX, chunkZ, radius)
+        if (check && !looked.failed && !looked.refused && !serverHasAll(job, job.mods, tx, tz, tileSize)) checks.surfaceChecked.checked(tx to tz, chunkX, chunkZ, radius)
     }
 
     /** The next tile outwards from you; nothing left, and it rests a moment. */

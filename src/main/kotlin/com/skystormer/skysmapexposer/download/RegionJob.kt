@@ -412,15 +412,17 @@ open class RegionJob<T>(
             DownloadCheck.Verdict.NO_ROOM -> return Ui.text("skysmapexposer.download.no_room", sizeText)
             DownloadCheck.Verdict.ASK -> {}
         }
-        val why = buildList {
-            if (noBorder) add(Ui.text("skysmapexposer.download.no_border", name))
-            if (found.limited) add(Ui.text("skysmapexposer.download.more_than_looked_at", Ui.number(estimate.regions)))
-            if (estimate.bytes >= DownloadCheck.ASK_BYTES) add(Ui.text("skysmapexposer.download.big", SharedTerrain.size(DownloadCheck.ASK_BYTES)))
-            if (free != null && DownloadCheck.leavesLittle(estimate.bytes, free)) add(Ui.text("skysmapexposer.download.leaves_little", SharedTerrain.size(free - estimate.bytes)))
+        // With what is backed up chosen anew, how much it takes is another.
+        fun question(): Component {
+            val now = reckon()
+            val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeOf(now, free)))
+            if (noBorder) message.append("\n" + Ui.text("skysmapexposer.download.no_border", name))
+            if (found.limited) message.append("\n" + Ui.text("skysmapexposer.download.more_than_looked_at", Ui.number(now.regions)))
+            if (now.bytes >= DownloadCheck.ASK_BYTES) message.append("\n" + Ui.text("skysmapexposer.download.big", SharedTerrain.size(DownloadCheck.ASK_BYTES)))
+            if (free != null && DownloadCheck.leavesLittle(now.bytes, free)) message.append("\n" + Ui.text("skysmapexposer.download.leaves_little", SharedTerrain.size(free - now.bytes)))
+            return message
         }
-        val message = Component.literal(Ui.text("skysmapexposer.download.ask_head", title, sizeText))
-        for (line in why) message.append("\n" + line)
-        val stopped = askWithCopies(message, copies, friends)
+        val stopped = askWithCopies(::question, copies, friends)
         // More may be backed up now than was reckoned with.
         val chosen = reckon()
         if (stopped != null || !DownloadCheck.noRoom(chosen.bytes, free)) return stopped
@@ -488,10 +490,10 @@ open class RegionJob<T>(
      * Asks [head], or whether to go on, with what is backed up first and the buttons to choose otherwise, and asks again
      * with each choice. Null to go on, else why it stops. Finding thread.
      */
-    private fun askWithCopies(head: Component?, sizes: BackUpChoice.Sizes, friends: String?): String? {
+    private fun askWithCopies(head: (() -> Component)?, sizes: BackUpChoice.Sizes, friends: String?): String? {
         while (true) {
             val over = overLimit(sizes)
-            val message = Component.empty().append(head ?: Component.literal(over ?: Ui.text("skysmapexposer.backup.go_on_ask", title)))
+            val message = Component.empty().append(head?.invoke() ?: Component.literal(over ?: Ui.text("skysmapexposer.backup.go_on_ask", title)))
             if (head != null && over != null) message.append("\n" + over)
             if (backUp == Config.BackUp.EXPLORED) friends?.let { message.append("\n" + it) }
             changedChoice = false

@@ -67,7 +67,7 @@ internal class JourneyMapSquarePictures(private val kind: String, private val wh
     }
 
     /**
-     * Takes down [ui]'s pictures not in [wanted] any more. Another zoom's stay until this zoom's over
+     * Takes down [ui]'s pictures not in [wanted] any more. Another zoom's, or as sharp as another, stay until this zoom's over
      * them are up, so zooming never blanks the map. Up or [neverMade]: a square whose biomes are too
      * far out to be read is never made, and waiting for it left the last zoom's pictures up for good.
      */
@@ -75,10 +75,12 @@ internal class JourneyMapSquarePictures(private val kind: String, private val wh
         val first = wanted.firstOrNull() ?: return
         val wantedSet = wanted.toHashSet()
         val allUp by lazy(LazyThreadSafetyMode.NONE) { wanted.all { shown[it to ui] != null || neverMade(it) } }
-        shown.keys.filter { (square, onUi) ->
-            onUi == ui && square !in wantedSet && (square.group == first.group || square.dimension != first.dimension || allUp)
-        }.forEach(::remove)
+        shown.keys.filter { (square, onUi) -> onUi == ui && square !in wantedSet && (goesAtOnce(square, first) || allUp) }.forEach(::remove)
     }
+
+    /** Whether [square] has nothing to stand in for on the way to squares like [wanted]: moved off the screen, or of another dimension. */
+    internal fun goesAtOnce(square: Square, wanted: Square): Boolean =
+        square.dimension != wanted.dimension || (square.group == wanted.group && square.side == wanted.side)
 
     /**
      * [square]'s picture on [ui] made by [make] off the client thread (null for nothing to show),

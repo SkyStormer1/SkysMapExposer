@@ -391,7 +391,8 @@ object MapPrep {
      * down are not ready, nor those there was [noRoom] for: said, not passed off as ready.
      */
     internal fun finished(refresh: Boolean, failures: Int, leftOut: String, noRoom: Int = 0): String = when {
-        !refresh && noRoom != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.no_room", noRoom, TileCache.megabytes(Config.tileCacheMb * 1024L * 1024L))
+        !refresh && noRoom != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.no_room", noRoom, TileCache.megabytes(Config.tileCacheMb * 1024L * 1024L)) +
+            (if (failures == 0) "" else Ui.plural("skysmapexposer.prep.nor_given", failures))
         !refresh && failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.tiles_not_ready", failures)
         !refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
         failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", failures, leftOut)

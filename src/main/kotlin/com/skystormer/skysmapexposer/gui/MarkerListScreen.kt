@@ -109,7 +109,8 @@ class MarkerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         val dimensions = dimensions()
         val all = dimensions.flatMap(::rowsOf).sortedWith(sort.order)
         val visible = pages.of(all, rows)
-        val signature = visible.flatMap { listOf(it.item, it.count) } + listOf(pages.page, pages.count, all.size, MarkerFilter.rules)
+        val total = dimensions.sumOf { MarkerFilter.all(it).size }
+        val signature = visible.flatMap { listOf(it.item, it.count) } + listOf(pages.page, pages.count, all.size, total, MarkerFilter.rules)
         if (!force && signature == shown) {
             // As you walk only the distances change.
             if (visible.isEmpty()) return
@@ -124,7 +125,7 @@ class MarkerListScreen(parent: Screen?) : ListScreen(parent, Component.translata
         shown = signature
 
         heading.message = Component.translatable(
-            "skysmapexposer.find.heading", Ui.number(dimensions.sumOf { MarkerFilter.matching(it).size }), Ui.number(dimensions.sumOf { MarkerFilter.all(it).size }),
+            "skysmapexposer.find.heading", Ui.number(dimensions.sumOf { MarkerFilter.matching(it).size }), Ui.number(total),
         )
         clearRows()
         clear.active = MarkerFilter.active

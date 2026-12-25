@@ -115,8 +115,11 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
     fun hasChange(tile: Pair<Int, Int>, kept: DecodedHires, seenAt: Long): Boolean = !job.liveHiresQueue.contains(tile) &&
         (kept.fetchedAt >= seenAt || (job.hears3d && job.heardSince in 1L until kept.fetchedAt))
 
-    /** Brings what [among] have of 3D tile ([hx], [hz]) up to date, from tiles that have what a flat one shows at [seenAt]. */
-    fun syncCopies(among: List<LiveCopy>, hx: Int, hz: Int, seenAt: Long, oldUntil: Long): CopySync.Looked {
+    /**
+     * Brings what [among] have of 3D tile ([hx], [hz]) up to date, from tiles that have what a flat one shows at [seenAt].
+     * [oldUntil] is about the chunks [inSquare] ([CopySync.update]).
+     */
+    fun syncCopies(among: List<LiveCopy>, hx: Int, hz: Int, seenAt: Long, oldUntil: Long, inSquare: (ChunkPos) -> Boolean = { true }): CopySync.Looked {
         if (detailed == null) return CopySync.Looked(true)
         return job.copySync.update(
             among, detailed.layout, hx, hz,
@@ -131,6 +134,7 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
             build = detailed::build,
             stopped = { job.stopped },
             oldUntil = oldUntil,
+            inSquare = inSquare,
         )
     }
 

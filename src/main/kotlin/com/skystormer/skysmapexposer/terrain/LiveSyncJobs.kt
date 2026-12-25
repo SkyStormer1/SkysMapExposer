@@ -39,14 +39,15 @@ internal object LiveSyncJobs {
     /**
      * What came of a tile: whether every chunk under it that is Voxy's to have was looked at and, where it changed,
      * written; whether it [failed] to download; and when to look again, as you were there too
-     * recently to believe a tile without a date ([VoxySyncPolicy.lookAgainAt]), or 0.
+     * recently to believe a tile without a date ([VoxySyncPolicy.lookAgainAt]), or 0. [refused]: Voxy did not take a chunk
+     * that changed, so the tile is to be looked at again.
      */
-    internal class Looked(val settled: Boolean, val failed: Boolean = false, val againAt: Long = 0L) {
+    internal class Looked(val settled: Boolean, val failed: Boolean = false, val againAt: Long = 0L, val refused: Boolean = false) {
         /** Whether it may go on record as up to date: nothing is left to do, now or later. */
         val done: Boolean get() = settled && againAt == 0L
 
         /** Both, as one. */
-        operator fun plus(other: Looked) = Looked(settled && other.settled, failed || other.failed, maxOf(againAt, other.againAt))
+        operator fun plus(other: Looked) = Looked(settled && other.settled, failed || other.failed, maxOf(againAt, other.againAt), refused || other.refused)
     }
 
     internal class LiveSyncJob(

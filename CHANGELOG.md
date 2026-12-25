@@ -128,6 +128,10 @@ One section per version, newest first, written from the commits when the version
 - On JourneyMap's map, a click where this mod's two panels overlap goes to the one in front.
 - Thank you to [SkyExit](https://github.com/SkyExit) for the last six, in [pull request #20](https://github.com/SkyStormer1/SkysMapExposer/pull/20).
 - On JourneyMap's map, the area you are in no longer keeps a dark patch after a download, undo or live sync until you rejoin.
+- On JourneyMap, picked biomes and the guesses on its biome map no longer go away for a moment as you zoom or drag past 16 regions on screen.
+- When BlueMap changes one spot, live sync for Bobby and Distant Horizons leaves the server's own land beside it alone.
+- The question before a big download says how much it takes with the backup you just chose.
+- Smaller faults: a flat tile Voxy would not take is looked at again; land Voxy still had in line is given again when a network moves you to another world; "Map ready" also counts the tiles BlueMap did not give when the cache is full; the marker list's total and a player's name are kept up to date; and players you lock are saved again after you deleted a damaged file of them.
 
 ## 1.12.4
 

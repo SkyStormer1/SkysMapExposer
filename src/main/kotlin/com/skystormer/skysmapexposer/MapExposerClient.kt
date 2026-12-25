@@ -130,6 +130,8 @@ object MapExposerClient : ClientModInitializer {
             client.execute {
                 // Left the last one, but the game dropped what was to let go of it.
                 if (left) leaveWorld()
+                // Sent on to another world of a network: Voxy may have let go of what it still had in line.
+                else if (inWorld) Log.guarded("Could not note what Voxy had not taken in yet") { ServerRecords.current?.doubtInLine() }
                 inWorld = true
                 Session.start(addressOf(client))
                 ServerData.joined()

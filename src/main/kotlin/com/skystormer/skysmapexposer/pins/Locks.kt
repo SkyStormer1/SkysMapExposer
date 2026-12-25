@@ -63,10 +63,9 @@ class Locks(private val file: Path, private val io: ExecutorService) {
         val snapshot = locked.toList()
         io.execute {
             try {
-                if (unread) {
-                    Log.warn("Kept what could not be read in {}", SafeFiles.keepAside(file))
-                    unread = false
-                }
+                // Gone by now: you deleted it, so there is nothing to keep.
+                if (unread && Files.exists(file)) Log.warn("Kept what could not be read in {}", SafeFiles.keepAside(file))
+                unread = false
                 val array = JsonArray()
                 snapshot.forEach { array.add(it.toString()) }
                 SafeFiles.writeString(file, array.toString())
