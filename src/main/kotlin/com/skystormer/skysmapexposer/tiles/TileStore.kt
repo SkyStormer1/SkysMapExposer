@@ -182,6 +182,32 @@ class TileStore(
         fun hasDataAt(pixelX: Int, pixelZ: Int): Boolean =
             present?.get(pixelZ * imageSize + pixelX) ?: false
 
+        /** Which chunks of the picture [present] have something at every pixel: 0 not looked at, 1 not all, 2 all. */
+        private class Chunks(val present: BitSet, val across: Int) {
+            val known = ByteArray(across * across)
+        }
+
+        private var chunks: Chunks? = null
+
+        /**
+         * Whether there is something at every pixel of a chunk of this finest tile, or of as much of one
+         * as is in it: from ([minX], [minZ]) up to, not at, ([maxX], [maxZ]). Looked at once for each
+         * picture, as Xaero's map asks for every chunk again and again. Client thread.
+         */
+        fun hasWholeChunk(minX: Int, minZ: Int, maxX: Int, maxZ: Int): Boolean {
+            val present = present ?: return false
+            val chunks = chunks?.takeIf { it.present === present } ?: Chunks(present, tileSize / 16 + 2).also { chunks = it }
+            // Rounded up: the first may start before the tile, and be cut off at 0.
+            val slot = (minZ + 15) / 16 * chunks.across + (minX + 15) / 16
+            if (chunks.known[slot] == 0.toByte()) chunks.known[slot] = if (allPresent(minX, minZ, maxX, maxZ)) 2 else 1
+            return chunks.known[slot] == 2.toByte()
+        }
+
+        private fun allPresent(minX: Int, minZ: Int, maxX: Int, maxZ: Int): Boolean {
+            for (z in minZ until maxZ) for (x in minX until maxX) if (!hasDataAt(x, z)) return false
+            return true
+        }
+
         /** Its file was lit again at the edges, the picture otherwise the same ([relight]): its textures are made again. */
         internal fun repainted() = synchronized(this) { if (state == State.READY) redraw() }
 

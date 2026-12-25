@@ -282,15 +282,16 @@ object XaeroTerrainPlan {
         originX: Int, originZ: Int, tileSize: Int, target: Target, mapProcessor: MapProcessor,
     ): Mask {
         val session = target.session
-        val regionsKnown = session.regionAges.isKnown(target.regionFolder)
+        val regionMinutes = session.regionAges.minutesIn(target.regionFolder)
         val remembered = session.xaeroGapsIn(target.dimensionId, target.layer)
         // A stand-in only where Xaero has nothing ([TerrainRules.wanted]); its dates never asked.
         fun wanted(chunkX: Int, chunkZ: Int): Boolean = TerrainRules.wanted(
             coarse, (chunkX shl 4) + 8, (chunkZ shl 4) + 8, standIn = true, preferBlueMap = false,
             dates = NO_DATES, seen = 0, regionMinute = null,
         ) {
-            isXaeroGap(remembered, chunkX, chunkZ, xaeroHasNothing(mapProcessor, chunkX, chunkZ)) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
-                regionsKnown && session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) == 0
+            val regionMinute = regionMinutes?.invoke(chunkX shr 5, chunkZ shr 5)
+            isXaeroGap(remembered, chunkX, chunkZ, xaeroHasNothing(mapProcessor, chunkX, chunkZ)) || unshowable(target, chunkX, chunkZ, regionMinute) ||
+                regionMinute == 0
         }
         return rectanglesOf(originX, originZ, tileSize, coarse.contentVersion, 0, ::wanted) { x, z ->
             coarse.hasDataAt(Math.floorDiv(x - coarseX, blocksPerPixel), Math.floorDiv(z - coarseZ, blocksPerPixel))
@@ -333,14 +334,14 @@ object XaeroTerrainPlan {
         val session = target.session
         val dimensionId = target.dimensionId
         val tileSize = tile.tileSize
-        val regionsKnown = session.regionAges.isKnown(target.regionFolder)
+        val regionMinutes = session.regionAges.minutesIn(target.regionFolder)
         val remembered = session.xaeroGapsIn(dimensionId, target.layer)
         val dates = CoverDates.of(session, dimensionId, now)
         var gapCount = 0
 
         // By the rule both maps share ([TerrainRules.wanted]); what is Xaero's own is where it has nothing.
         fun chunkWanted(chunkX: Int, chunkZ: Int): Boolean {
-            val regionMinute = if (regionsKnown) session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5) else null
+            val regionMinute = regionMinutes?.invoke(chunkX shr 5, chunkZ shr 5)
             return TerrainRules.wanted(
                 tile, (chunkX shl 4) + 8, (chunkZ shl 4) + 8, standIn = false, preferBlueMap = preferBlueMap,
                 dates = dates, seen = session.visits.lastSeen(dimensionId, chunkX, chunkZ), regionMinute = regionMinute,
@@ -349,14 +350,17 @@ object XaeroTerrainPlan {
                 // whatever the visit record says (found in game: a map folder emptied while the record
                 // remembered being there drew black). Xaero has never mapped the region.
                 val live = xaeroHasNothing(mapProcessor, chunkX, chunkZ)
-                val gap = isXaeroGap(remembered, chunkX, chunkZ, live) || unshowable(target, chunkX, chunkZ, regionsKnown) ||
+                val gap = isXaeroGap(remembered, chunkX, chunkZ, live) || unshowable(target, chunkX, chunkZ, regionMinute) ||
                     regionMinute == 0 && live == null
                 if (gap) gapCount++
                 gap
             }
         }
 
-        val mask = rectanglesOf(originX, originZ, tileSize, tile.contentVersion, 0, ::chunkWanted) { x, z -> tile.hasDataAt(x - originX, z - originZ) }
+        val mask = rectanglesOf(
+            originX, originZ, tileSize, tile.contentVersion, 0, ::chunkWanted,
+            whole = { minX, minZ, maxX, maxZ -> tile.hasWholeChunk(minX - originX, minZ - originZ, maxX - originX, maxZ - originZ) },
+        ) { x, z -> tile.hasDataAt(x - originX, z - originZ) }
         return Mask(mask.builtAt, mask.contentVersion, mask.rectangles, mask.count, gapCount, preferBlueMap)
     }
 
@@ -365,11 +369,12 @@ object XaeroTerrainPlan {
      * into rectangles; of a wanted chunk the picture has only part of, only the blocks it has
      * ([present], by block). The picture has nothing where it has nothing, and drawn there it is
      * black: BlueMap's own edge leaves a strip two blocks wide unset along the north and west of
-     * whatever it has drawn, as its 3D tiles sit two blocks off the chunks.
+     * whatever it has drawn, as its 3D tiles sit two blocks off the chunks. [whole] says at once
+     * whether it has every block of a chunk (`minX, minZ, maxX, maxZ`), where that is known more quickly.
      */
     internal fun rectanglesOf(
         originX: Int, originZ: Int, tileSize: Int, contentVersion: Long, gapCount: Int,
-        wanted: (Int, Int) -> Boolean, present: (Int, Int) -> Boolean,
+        wanted: (Int, Int) -> Boolean, whole: ((Int, Int, Int, Int) -> Boolean)? = null, present: (Int, Int) -> Boolean,
     ): Mask {
         val firstChunkX = Math.floorDiv(originX, 16)
         val lastChunkX = Math.floorDiv(originX + tileSize - 1, 16)
@@ -395,15 +400,15 @@ object XaeroTerrainPlan {
             var runStart = Int.MIN_VALUE
             partial.clear()
             for (chunkX in firstChunkX..lastChunkX + 1) {
-                var whole = chunkX <= lastChunkX && wanted(chunkX, chunkZ)
-                if (whole) {
+                var all = chunkX <= lastChunkX && wanted(chunkX, chunkZ)
+                if (all) {
                     val left = maxOf(chunkX shl 4, originX)
                     val right = minOf((chunkX + 1) shl 4, maxX)
-                    whole = allPresent(left, top, right, bottom, present)
-                    if (!whole) partial.add(chunkX)
+                    all = if (whole != null) whole(left, top, right, bottom) else allPresent(left, top, right, bottom, present)
+                    if (!all) partial.add(chunkX)
                 }
-                if (whole && runStart == Int.MIN_VALUE) runStart = chunkX
-                if (!whole && runStart != Int.MIN_VALUE) {
+                if (all && runStart == Int.MIN_VALUE) runStart = chunkX
+                if (!all && runStart != Int.MIN_VALUE) {
                     add(maxOf(runStart shl 4, originX), top, minOf(chunkX shl 4, maxX), bottom)
                     runStart = Int.MIN_VALUE
                 }
@@ -453,10 +458,9 @@ object XaeroTerrainPlan {
         return live
     }
 
-    /** Whether the chunk's region is one Xaero has a file for but cannot show ([XaeroUnshowableRegions]). */
-    private fun unshowable(target: Target, chunkX: Int, chunkZ: Int, regionsKnown: Boolean): Boolean {
-        if (!regionsKnown || target.session.unshowable.count == 0) return false
-        val minute = target.session.regionAges.minuteOf(target.regionFolder, chunkX shr 5, chunkZ shr 5)
+    /** Whether the chunk's region, its file of [minute] (0 none, null not listed yet), is one Xaero has a file for but cannot show ([XaeroUnshowableRegions]). */
+    private fun unshowable(target: Target, chunkX: Int, chunkZ: Int, minute: Int?): Boolean {
+        if (minute == null || target.session.unshowable.count == 0) return false
         return minute != 0 && target.session.unshowable.covers(target.regionFolder, chunkX shr 5, chunkZ shr 5, minute)
     }
 

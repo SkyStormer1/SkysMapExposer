@@ -54,6 +54,16 @@ class RegionAges(private val io: Executor, private val names: Names = XAERO) {
         return listings[folder]?.minutes?.get(key(regionX, regionZ)) ?: 0
     }
 
+    /**
+     * [minuteOf] of every region of [folder] as listed now, or null until it has been listed ([isKnown]):
+     * for asking about chunk after chunk, without looking the folder up each time.
+     */
+    fun minutesIn(folder: Path): ((regionX: Int, regionZ: Int) -> Int)? {
+        refreshIfDue(folder)
+        val minutes = listings[folder]?.minutes ?: return null
+        return { x, z -> minutes.get(key(x, z)) }
+    }
+
     /** Region files in the folder last asked about. */
     fun count(): Int = lastFolder?.let { listings[it] }?.minutes?.size ?: 0
 

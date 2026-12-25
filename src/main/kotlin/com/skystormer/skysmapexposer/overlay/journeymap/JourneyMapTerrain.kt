@@ -208,7 +208,7 @@ internal object JourneyMapTerrain {
 
         val centreX = (minX + maxX) / 2
         val centreZ = (minZ + maxZ) / 2
-        val wanted = Squares(area, span).nearestFirst().take(MAX_SQUARES).map { (x, z) -> Square(dimension, x, z, group, ui) }
+        val wanted = Squares(area, span).nearestFirst(MAX_SQUARES).map { (x, z) -> Square(dimension, x, z, group, ui) }
         val wantedSet = wanted.toHashSet()
 
         // Off screen: kept aside, or gone. A picture of another zoom stays up until every new one over it is.

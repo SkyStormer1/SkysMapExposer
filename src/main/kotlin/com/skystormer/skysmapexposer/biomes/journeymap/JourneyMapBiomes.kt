@@ -188,6 +188,12 @@ internal object JourneyMapBiomes {
     /** The regions each map has on screen just now, never let go of to make room. */
     private val onScreen = HashMap<Context.UI, Set<Area>>()
 
+    /** What a map showed when last looked at: the [regions] read fine, and [all] of them, nearest first. */
+    private class Look(val bounds: DoubleArray, val dimension: String, val layer: Int?, val regions: List<Area>, val all: List<Area>)
+
+    /** Each map's [Look], kept while its view is the same: worked out at every tick, it held the game up. */
+    private val looks = HashMap<Context.UI, Look>()
+
     /** The tint's pictures, each of grids of its stamp with the picks of its version ([BiomePicks.version]). */
     private val pictures = JourneyMapSquarePictures("biomes", "biome tint", BUILDERS)
 
@@ -248,7 +254,8 @@ internal object JourneyMapBiomes {
         // or, not read (nothing picked to draw), with no file of JourneyMap's when last swept. On its
         // biome map, also those whose gaps the guesses made before fill, for them to be read; and
         // zoomed far out, the rest of the screen's, only read.
-        OverlayBiomes.wantOnScreen(session, dimension, mapId, Squares(bounds, REGION), far = { x, z -> biomeMap && JourneyMapGuessMap.hasGaps(dimension, x, z) }) { x, z ->
+        val squares = Squares(bounds, REGION)
+        OverlayBiomes.wantOnScreen(session, dimension, mapId, squares, far = { if (biomeMap) JourneyMapGuessMap.gapsAmong(dimension, squares) else emptyList() }) { x, z ->
             val grid = grids[Area(dimension, x, z, null)]
             if (grid != null) !grid.complete || biomeMap && grid.guessedAt != 0L && JourneyMapGuessMap.hasGaps(dimension, x, z) else OverlayBiomes.mapHasNoFile(session, mapId, x, z)
         }
@@ -289,12 +296,9 @@ internal object JourneyMapBiomes {
         val layer = layerOf(state)
         val bounds = JourneyMapMapMenus.areaOf(ui, state) ?: return
         val onScreen = Squares(bounds, REGION)
-        // Regions on screen, nearest first: every one is read, however far out.
-        val nearest = onScreen.nearestFirst()
-        val regions = nearest.take(MAX_GRIDS).map { (x, z) -> Area(dimension, x, z, layer) }
-        val far = nearest.asSequence().drop(MAX_GRIDS).take(MAX_COARSE).map { (x, z) -> Area(dimension, x, z, layer) }.toList()
-        this.onScreen[ui] = regions.toHashSet()
-        farOnScreen[ui] = far.toHashSet()
+        val look = looks[ui]?.takeIf { it.dimension == dimension && it.layer == layer && it.bounds.contentEquals(bounds) }
+            ?: lookAt(ui, onScreen, bounds, dimension, layer)
+        val regions = look.regions
         if (fullscreen) note = if (onScreen.count > MAX_GRIDS + MAX_COARSE) Ui.text("skysmapexposer.jm.zoomed_too_far_out") else ""
         val wanted = pictures.squares(dimension, layer, bounds)
         val screen = this.onScreen[ui].orEmpty()
@@ -306,7 +310,7 @@ internal object JourneyMapBiomes {
         val guessFolder = if (layer == null) guessFolder(dimension) else null
         val guessesNew = guessesSeen[ui] != OverlayBiomes.version
         guessesSeen[ui] = OverlayBiomes.version
-        val all = if (far.isEmpty()) regions else regions + far
+        val all = look.all
         val checkFiles = filesToCheck(ui, all, now)
         val cacheFolder = if (checkFiles.isEmpty()) null else JourneyMapFiles.chunkCacheFolder(dimension)
         val importFolder = if (checkFiles.isEmpty() || layer != null) null else JourneyMapImportedBiomes.folder(dimension)
@@ -345,6 +349,16 @@ internal object JourneyMapBiomes {
             built++
         }
         if (staleSquares.size > MAX_STALE) wanted.toHashSet().let { onScreenNow -> staleSquares.retainAll { it.first in onScreenNow } }
+    }
+
+    /** Works out the regions [ui] shows in [bounds], nearest first: the nearest read fine, the rest coarse, however far out. */
+    private fun lookAt(ui: Context.UI, squares: Squares, bounds: DoubleArray, dimension: String, layer: Int?): Look {
+        val nearest = squares.nearestFirst(MAX_GRIDS + MAX_COARSE).map { (x, z) -> Area(dimension, x, z, layer) }
+        val look = Look(bounds.copyOf(), dimension, layer, nearest.take(MAX_GRIDS), nearest)
+        onScreen[ui] = look.regions.toHashSet()
+        farOnScreen[ui] = nearest.drop(MAX_GRIDS).toHashSet()
+        looks[ui] = look
+        return look
     }
 
     /** Whether none of [square]'s regions is among those read ([screen]): zoomed out too far for them. */
@@ -643,6 +657,7 @@ internal object JourneyMapBiomes {
         pictures.clear(ui)
         onScreen.remove(ui)
         farOnScreen.remove(ui)
+        looks.remove(ui)
         staleSquares.removeIf { it.second == ui }
         changedFor.remove(ui)
         fileCursor.remove(ui)
@@ -665,6 +680,7 @@ internal object JourneyMapBiomes {
         world = null
         onScreen.clear()
         farOnScreen.clear()
+        looks.clear()
         staleSquares.clear()
         changedFor.clear()
         fileCursor.clear()

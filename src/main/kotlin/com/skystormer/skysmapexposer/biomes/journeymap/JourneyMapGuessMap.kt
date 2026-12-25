@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.refresh
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.FrameBudget
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.biomes.BiomeColours
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.BiomeZoom
@@ -83,6 +84,11 @@ internal object JourneyMapGuessMap {
 
     /** Whether JourneyMap's biome map is known to have gaps in region ([x], [z]) of [dimension], for guesses to be read for. Client thread. */
     fun hasGaps(dimension: String, x: Int, z: Int): Boolean = drawn[Region(dimension, x, z)]?.full == false
+
+    /** The regions of [dimension] among [squares] that JourneyMap's biome map has gaps in ([hasGaps]), nearest their middle first. Client thread. */
+    fun gapsAmong(dimension: String, squares: Squares): List<Pair<Int, Int>> =
+        drawn.entries.filter { (region, has) -> !has.full && region.dimension == dimension && squares.contains(region.x, region.z) }
+            .map { (region, _) -> region.x to region.z }.sortedBy { (x, z) -> squares.distance(x, z) }
 
     fun tick(api: IClientAPI) {
         if (++ticks % 20 == 0) refreshColours()

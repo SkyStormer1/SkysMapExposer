@@ -41,6 +41,33 @@ internal class Squares(minX: Double, minZ: Double, maxX: Double, maxZ: Double, v
     /** Every square, nearest the middle first. */
     fun nearestFirst(): List<Pair<Int, Int>> = all().sortedBy { (x, z) -> distance(x, z) }
 
+    /**
+     * The [limit] squares nearest the middle, nearest first: the same as the first of [nearestFirst],
+     * but only those round the middle are looked at. Zoomed far out there are very many, and sorting
+     * them all again and again held the game up.
+     */
+    fun nearestFirst(limit: Int): List<Pair<Int, Int>> {
+        if (count <= limit) return nearestFirst()
+        val middleX = of(centreX, span)
+        val middleZ = of(centreZ, span)
+        // In squares: a circle this wide holds [limit] of them, unless the blocks end inside it.
+        var reach = Math.ceil(Math.sqrt(limit / Math.PI)).toInt() + 1
+        while (true) {
+            val near = ArrayList<Pair<Int, Int>>()
+            val within = (reach.toDouble() * span).let { it * it }
+            var inCircle = 0
+            for (x in maxOf(left, middleX - reach - 1)..minOf(right, middleX + reach + 1)) {
+                for (z in maxOf(top, middleZ - reach - 1)..minOf(bottom, middleZ + reach + 1)) {
+                    near.add(x to z)
+                    if (distance(x, z) <= within) inCircle++
+                }
+            }
+            // Nothing left out is nearer than what is in the circle.
+            if (inCircle >= limit) return near.sortedBy { (x, z) -> distance(x, z) }.take(limit)
+            reach *= 2
+        }
+    }
+
     companion object {
         /** The square, [span] blocks wide, block [block] is in, along one side. */
         fun of(block: Double, span: Int): Int = Math.floorDiv(Math.floor(block).toInt(), span)

@@ -133,9 +133,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      * try downloads the limit's worth before failing), said once each, and no build waits for them.
      */
     private val tooBig: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
-    // A Java object, which Kotlin's Any is not: the downloaders wait on it.
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-    private val lock = Object()
+    /** Wakes the downloaders when 3D tiles are asked for. */
+    private val work = WorkBell<Hires>()
     @Volatile private var closed = false
     @Volatile private var centreX = 0.0
     @Volatile private var centreZ = 0.0
@@ -216,9 +215,9 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
         if (now - prunedAt > PRUNE_EVERY_MS) {
             prunedAt = now
             val idle = builds.values.filter { now - it.wantedAt > IDLE_MS && it !== build }
+            if (idle.isNotEmpty()) letGoOf(queued, idle.toHashSet())
             for (old in idle) {
                 builds.remove(old.tile.key)
-                queued.values.forEach { it.remove(old) }
                 if (!old.ahead && old.listed && !old.composing && old.waiting.isEmpty() && old.arrived.isEmpty() && old.generation == generation) {
                     finished.add(old.tile)
                 }
@@ -251,7 +250,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     fun close() {
         closed = true
         worker.shutdownNow()
-        synchronized(lock) { lock.notifyAll() }
+        work.close()
     }
 
     // ---- off the client thread from here on ----
@@ -334,11 +333,15 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
                 continue
             }
             if (hires in fetching || !onScreen(hires, view) || !hiresFailed.due(hires, now)) continue
-            queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
+            // In one step, so a downloader dropping it ([nearestWanted]) cannot drop this build with it.
+            queued.compute(hires) { _, waiting -> (waiting ?: ConcurrentHashMap.newKeySet()).apply { add(build) } }
             added = true
         }
-        if (added) synchronized(lock) { lock.notifyAll() }
+        if (added) work.ring()
     }
+
+    /** Whether [build] is still drawn, with [hires] on its screen: not scrolled away from, nor the world map closed. */
+    private fun stillWanted(hires: Hires, build: Build, now: Long): Boolean = now - build.wantedAt < STALE_MS && onScreen(hires, build.view)
 
     private fun onScreen(hires: Hires, view: DoubleArray): Boolean {
         val layout = sources[hires.map]?.layout ?: return false
@@ -350,20 +353,10 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     /** One downloader: the queued 3D tile nearest the middle of the screen, again and again. */
     private fun download() {
         while (!closed) {
-            val hires = synchronized(lock) {
-                var next: Hires? = null
-                while (!closed) {
-                    next = nearest()
-                    if (next != null) break
-                    lock.wait(1000L)
-                }
-                next
-            } ?: return
+            val hires = work.next(::nearest) ?: return
             val waiting = queued.remove(hires) ?: continue
             val now = System.currentTimeMillis()
-            // Scrolled away from, or the world map closed: left for when it is back on screen.
-            val still = waiting.filter { now - it.wantedAt < STALE_MS && onScreen(hires, it.view) }
-            if (still.isEmpty()) continue
+            if (waiting.none { stillWanted(hires, it, now) }) continue
             // Null: unchanged, or it could not be had this time; what is on disk stays.
             if (!fetching.add(hires)) continue
             var failed = false
@@ -372,7 +365,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             } catch (e: Exception) {
                 // Cancelled because BlueMap's connection was closed on purpose (`reload`, saved settings, leaving):
                 // not a failure, so it neither warns nor uses up one of the few failures that are logged.
-                val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException }
+                val cancelled = generateSequence<Throwable>(e) { it.cause }.any { it is java.util.concurrent.CancellationException || it is BlueMap.Closed }
                 val huge = generateSequence<Throwable>(e) { it.cause }.any { it is BlueMap.ReplyTooBig }
                 if (huge) {
                     // Too big is too big every time: given up on for this session, said once for this tile.
@@ -403,16 +396,13 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     private fun nearest(): Hires? {
         val cx = centreX
         val cz = centreZ
-        var best: Hires? = null
-        var bestDistance = Double.MAX_VALUE
-        for (hires in queued.keys) {
-            val layout = sources[hires.map]?.layout ?: continue
+        val now = System.currentTimeMillis()
+        return nearestWanted(queued, { hires, build -> stillWanted(hires, build, now) }) { hires ->
+            val layout = sources[hires.map]?.layout ?: return@nearestWanted Double.MAX_VALUE
             val dx = layout.blockX(hires.x) + layout.tileSize / 2.0 - cx
             val dz = layout.blockZ(hires.z) + layout.tileSize / 2.0 - cz
-            val distance = dx * dx + dz * dz
-            if (distance < bestDistance) { best = hires; bestDistance = distance }
+            dx * dx + dz * dz
         }
-        return best
     }
 
     /**
@@ -709,6 +699,38 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
 
         /** The light Xaero gives flat ground at the sea's surface: what the picture's water was lit by. */
         private val FLAT_WATER_LIGHT = TilePixels.xaeroLight(SEA_LEVEL, SEA_LEVEL, SEA_LEVEL)
+
+        /**
+         * Takes the builds [gone] off the download list [queued], and the 3D tiles none is left waiting
+         * for. The list is gone through once for all of them: once for each froze the game for seconds,
+         * with hundreds let go of after zooming out. One asked for again meanwhile is back on the list
+         * the next time its tile is drawn ([queue]).
+         */
+        internal fun <T, B> letGoOf(queued: MutableMap<T, MutableSet<B>>, gone: Set<B>) {
+            queued.values.removeIf { waiting ->
+                waiting.removeIf { it in gone }
+                waiting.isEmpty()
+            }
+        }
+
+        /**
+         * The 3D tile of the download list [queued] at the least [distance] that one of its builds [wanted]
+         * still. Those none does go off the list on the way (they are put on it again when back on screen):
+         * one gone for each search, the whole list was searched over and over for tiles long off screen.
+         */
+        internal fun <T : Any, B> nearestWanted(queued: ConcurrentHashMap<T, MutableSet<B>>, wanted: (T, B) -> Boolean, distance: (T) -> Double): T? {
+            var best: T? = null
+            var bestDistance = Double.MAX_VALUE
+            for ((hires, builds) in queued) {
+                if (builds.none { wanted(hires, it) }) {
+                    queued.computeIfPresent(hires) { _, now -> if (now.none { wanted(hires, it) }) null else now }
+                    continue
+                }
+                val away = distance(hires)
+                if (away < bestDistance) { best = hires; bestDistance = away }
+            }
+            return best
+        }
 
         /** Nothing there: no 3D tile, or no water over a bed in it. */
         private val NOTHING = FloorColumns(0)

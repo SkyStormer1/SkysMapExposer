@@ -585,6 +585,9 @@ class BlueMap(
         inFlight.forEach { it.cancel(true) }
     }
 
+    /** Not asked, or not waited for: closed on purpose, as on leaving or `reload`. Not a failure to tell of. */
+    class Closed(cause: Throwable? = null) : IOException("closed", cause)
+
     /** A reply given up on for passing its size limit: the same reply every time it is asked for, so not worth asking again soon. */
     class ReplyTooBig : IOException(Ui.text("skysmapexposer.bluemap.reply_too_big"))
 
@@ -725,7 +728,7 @@ class BlueMap(
             .timeout(Duration.ofSeconds(20))
             .apply { for ((name, value) in headers) header(name, value) }
             .build()
-        if (closed) throw IOException("closed")
+        if (closed) throw Closed()
         // Out of time already ([doneByNanos]): not sent at all.
         if (doneByNanos != null && System.nanoTime() - doneByNanos >= 0) throw IOException(Ui.text("skysmapexposer.bluemap.stopped_answering"))
         val reply = CLIENT.sendAsync(request) { CappedBody(limit) }
@@ -742,7 +745,7 @@ class BlueMap(
             Thread.currentThread().interrupt()
             throw IOException("interrupted", e)
         } catch (e: CancellationException) {
-            throw IOException("closed", e)
+            throw Closed(e)
         } catch (e: ExecutionException) {
             throw e.cause as? IOException ?: IOException(e.cause)
         } finally {

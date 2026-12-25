@@ -316,16 +316,18 @@ object OverlayBiomes {
 
     /**
      * Asks for guesses ([want]) for what a map has [onScreen], the regions nearest its middle first: for
-     * the nearest [MAX_ON_SCREEN] those the map [hasGaps] in, and of the rest those [far] lets in.
+     * the nearest [MAX_ON_SCREEN] those the map [hasGaps] in, and of the rest the [far] ones, asked
+     * only when there are more than that.
      *
      * At any zoom: guesses made before are read from disk, so they show zoomed out too.
      */
     internal fun wantOnScreen(
-        session: Session, dimensionId: String, mapId: String, onScreen: Squares, far: (x: Int, z: Int) -> Boolean, hasGaps: (x: Int, z: Int) -> Boolean,
+        session: Session, dimensionId: String, mapId: String, onScreen: Squares, far: () -> List<Pair<Int, Int>>, hasGaps: (x: Int, z: Int) -> Boolean,
     ) {
-        val regions = onScreen.nearestFirst()
-        val near = regions.take(MAX_ON_SCREEN).filter { (x, z) -> hasGaps(x, z) }
-        want(session, dimensionId, mapId, near, regions.drop(MAX_ON_SCREEN).filter { (x, z) -> far(x, z) })
+        val nearest = onScreen.nearestFirst(MAX_ON_SCREEN)
+        val near = nearest.filter { (x, z) -> hasGaps(x, z) }
+        val beyond = if (onScreen.count <= MAX_ON_SCREEN) emptyList() else nearest.toHashSet().let { seen -> far().filter { it !in seen } }
+        want(session, dimensionId, mapId, near, beyond)
     }
 
     /**
@@ -959,7 +961,8 @@ object OverlayBiomes {
             failed.note(path)
             source = null
             loadedPictures.clear()
-            Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
+            // Left while regions were still in line: each would be a warning of its own.
+            if (e !is BlueMap.Closed) Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
     }

@@ -116,7 +116,7 @@ object XaeroBiomes {
         val level = levelOnScreen(processor)
         // Only where Xaero has nothing: no file at all, or chunks it never mapped. Beyond the nearest, coarse, whatever
         // Xaero has there, as zoomed that far out it loads none of it.
-        OverlayBiomes.wantOnScreen(target.session, target.dimensionId, target.mapId, onScreen, far = { _, _ -> true }) { rx, rz ->
+        OverlayBiomes.wantOnScreen(target.session, target.dimensionId, target.mapId, onScreen, far = { onScreen.nearestFirst(OverlayBiomes.MAX_ON_SCREEN + OverlayBiomes.MAX_FAR) }) { rx, rz ->
             guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until)
         }
     }
