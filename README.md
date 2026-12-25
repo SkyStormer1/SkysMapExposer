@@ -59,7 +59,8 @@ A client-side Fabric mod for Minecraft 26.2, 26.3 and 26.4 that brings a server'
   `sse-enabled: true` in `webserver.conf`, the default since BlueMap 5.23. Scheduled checks still
   cover older versions, static sites and lost connections. By default, visible detail tiles up close
   come due for a check every 15 minutes. Whole downloads are spread out from day three to day four
-  and a half. Markers are checked every 30 seconds and players every 2 seconds.
+  and a half. Markers are checked every 30 seconds, and players
+  every second while a map shows their heads.
   [BlueMap 5.23 introduced live tile notifications](https://github.com/BlueMap-Minecraft/BlueMap/releases/tag/v5.23).
 - **Downloads BlueMap into your own map, if you ask it to.** Write BlueMap's terrain into Xaero's
   map for good, so it stays after the mod is removed and shows everywhere Xaero's map does. See
@@ -170,7 +171,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | Setting | What it does |
 |:--|:--|
 | **Players** | Shows other players, for every server: from the server itself where it sends them (Voxy Server Side), and from BlueMap. |
-| **Minimap players** | Which players the minimap shows: none, only the ones out of your render distance (so Xaero's radar handles the rest and nobody is drawn twice), or all of them. |
+| **Minimap players** | Whether the minimap shows BlueMap's players with their heads. Near you they take the radar's place, so nobody is drawn twice. Off leaves players to the minimap's own radar. |
 | **Far players' heads** (experimental) | How the heads of players far away move: **Exact path**, a couple of seconds behind, **Up to date**, where they most likely are now, or **None**, jumping from one position to the next. |
 | **Let others see me through this** | Whether a server with Voxy Server Side may show other players where you are. On as the mod comes; turn it off to ask the server not to. |
 | **Map heads / Minimap heads** | How big players' heads are drawn, each on its own. **Map heads** also sizes the head over a player you've locked on to, which stays the same size on screen at any GUI scale. |
@@ -222,8 +223,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Cave mode notice** | Says why BlueMap's terrain was missing while the map showed caves, once a visit. |
 | **Progress above the hotbar** | How downloads and clears are going, while the map is closed. |
 | **Progress bar at the top** | A bar at the top of the screen while a download, a far terrain fill or preparing the map runs. |
+| **Tell me about updates** | Once each time the game starts, asks GitHub whether a newer version is out, and says so in chat with a link. Nothing is downloaded. |
 | **Ask to set up servers** | Joining a server that is not set up yet says so in chat, with a **Set up** button. **Ask again** asks once more on the servers you turned down. |
-| **Tell me about updates** | Says so in chat when a newer version is out, once each time the game starts. |
 
 **Save & Quit** saves once everything checks out: a server without a BlueMap address or a mistyped
 season date turns red, and nothing is saved until it is fixed. **Cancel** leaves without saving,
@@ -255,8 +256,8 @@ A small see-through panel on the world map holds the mod's switches and the biom
   terrain shows, it shows the biome guessed from BlueMap's colours, as a download guesses it, and the
   line under the mouse names it "(guessed)". Guesses are made in the background: first where you
   look, then over the whole of BlueMap's map after you join (while it is being prepared). They are
-  kept in this mod's folder until BlueMap's picture there changes, show at any zoom, and are never
-  written into Xaero's map or sent to anyone.
+  kept in this mod's folder, show at any zoom, and are never written into Xaero's map or sent to
+  anyone.
 - **Moving and folding:** drag the title to move the bar, click it to fold the bar down to its
   title.
 - **Sizing:** drag the bottom edge for more or fewer lines, the right edge to widen it, and the

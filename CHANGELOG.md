@@ -4,7 +4,6 @@ One section per version, newest first, written from the commits when the version
 
 ## Unreleased
 
-- **In a copied or moved game folder, undo, redo and restore change the map you are playing with.** They wrote into the folder the copy was made in: that map got older land, and yours stayed as it was. If a copy belongs to a map that is not in this game folder, you are told so and nothing is changed.
 - A terrain fill no longer waits a minute for each flat tile BlueMap refuses, such as with a 403: it goes on and tries again later, as it already did for 3D tiles.
 - Far less often a crash in Voxy ("biome is null") during a far terrain fill, live sync or land from the server: Voxy can crash when several new biomes reach it at once, so it is told of them one at a time first.
 - A terrain fill no longer builds chunks with a hole where a 3D tile could not be had: they stay empty, so running the fill again fills them.
@@ -48,8 +47,7 @@ One section per version, newest first, written from the commits when the version
 - On JourneyMap, on a network with several worlds, one world's lamps, night, topo and biome maps are no longer mixed up with another's, nor its "(guessed)" biomes.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
-- The game no longer freezes for a few seconds now and then with the full map open and the sea floor shown, after zooming out or moving the map a lot, nor waits for the sea floor's downloads. Those also use the processor less.
-- JourneyMap zoomed far out no longer stutters: this mod sorted every region on screen 20 times a second.
+- The sea floor's downloads use the processor less.
 - Xaero's full-screen map runs smoother over BlueMap's terrain: what is drawn where is worked out faster.
 - **On JourneyMap's minimap, players you have locked on to and pings are kept at the edge** while they are off it, as on Xaero's.
 - JourneyMap's own buttons no longer light up, or show their tooltip, under the bar and **Find markers**.
@@ -69,12 +67,9 @@ One section per version, newest first, written from the commits when the version
 - **Back up before changes** (Storage tab): **Explored land**, as described above, **All land** or **None**. Chat says what is backed up before a download, a clear or a friend's map file, and has buttons to choose otherwise for that one. With None it can't be undone. Live sync and land from the server always copy at least explored land.
 - **Size limit for backups** (Storage tab), 1 GB for each server at first. The oldest copies go first, and nothing is kept back from that, not even the newest undo or a copy you made yourself. Copies you have from before this version are only deleted once you said so in chat. If a job's own copies may be more than the limit, it asks before it starts.
 - Around where you stood at a download, a ring of BlueMap's land no longer stays on your map when the server's land comes, and an undo takes off the parts of a download you only passed by before your map drew them.
-- Land you had just explored on JourneyMap's map can no longer be lost to live sync, land from the server or a download. JourneyMap lets go of an area half a minute after it last used it and only saves it a moment later. What was written there in between took the place of your land. It now waits until JourneyMap has saved it.
-- An undo on JourneyMap's map is saved right away, and holds if you leave or close the game right after it: what JourneyMap saved over it is put right, at the latest when you join again. Anything you explored since stays.
 - When a clear or a friend's map asks before it goes over your limit for backups, the buttons and answers say what it does, no longer "Download".
 - `/mapexposer backups` and `/mapexposer restore` work without a map mod too, for the chunks kept from Bobby.
 - In the settings, the texts on the sliders are no longer cut off, in German too.
-- If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
 - An undo copies all it changes first, so **Redo** brings back downloaded land too, on both maps. Land from the server also goes over a download that was undone and redone. **[Undo]** and **[Redo]** only show when there is something to put back.
 - Live sync and land from the server copy a region again only if land you visited there changed since the last copy, not each time you join. Once their copies reach the limit, they leave land you or a friend explored alone until you join again, and say so.
 - Land you explored gets newer copies from the server in Distant Horizons right away, not only after you rejoin.
@@ -116,28 +111,45 @@ One section per version, newest first, written from the commits when the version
 - Voxy live sync no longer downloads all its 3D tiles again every 15 minutes, only those where the flat map changed.
 - With Bobby installed, filling far terrain and Voxy live sync no longer leave out the ring between what the server sends and your own render distance.
 - With **Voxy Server Side** installed, chunks the server sends go into Voxy as they are, and your own ores, chests and the like stay where the server hides them.
-- Undo and backups on Xaero's map always have your newest exploring in them. Up to the last minute of it could be missing, and undoing a download over land you had only just explored could take that land away.
-- Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
-- `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
-- Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
 - Leaving while Voxy is still taking in far terrain no longer leaves holes there for good: what it had not taken in is given again next time.
 - Where you were is remembered on every server now, also those without a BlueMap, so setting one up later knows which land you explored.
-- When Xaero can't save a region (a full drive, a file in use), a download or clear no longer says it is done: it names that region as not saved, and live sync tries it again. A copy is never taken of a file that is missing your newest exploring.
+- An undo on JourneyMap's map takes back what it changed on its night, topo and biome maps only in the world the copy came from.
+- The game no longer waits for Distant Horizons' database during a far terrain fill.
+- Land written into JourneyMap just as you leave or change dimension is no longer taken for land you explored.
+- With little memory left, changing dimension no longer keeps the old world in memory.
+- Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
+- Live sync no longer starts over at every tick while Voxy is switched off.
+
+## 1.12.4
+
+Fixes only: nothing new, and no settings changed.
+
+- **In a copied or moved game folder, undo, redo and restore change the map you are playing with.** They wrote into the folder the copy was made in: that map got older land, and yours stayed as it was. If a copy belongs to a map that is not in this game folder, you are told so and nothing is changed.
+- Undo and backups on Xaero's map always have your newest exploring in them. Up to the last minute of it could be missing, and undoing a download over land you had only just explored could take that land away.
+- Undoing a download into Xaero's map while you stand in it no longer comes undone itself: Xaero saved the download over the restored map within two minutes. What was put back now also shows around you at once.
 - Leaving the server right after an undo on Xaero's map no longer brings part of the undone download back. If you close the game that quickly, it is put right when you join again. Anything you explored after the undo is left alone.
 - Undoing a big change on Xaero's map is much faster: about two minutes less for 2,000 regions.
-- Undo on JourneyMap's map holds now when JourneyMap saves the undone picture over it, and keeps what you explored meanwhile. If it can't be made to hold, you are told. It also changes only the world the copy came from, also JourneyMap's night, topo and biome maps.
-- If the game crashes during a download, clear, friend's map or restore, undo takes back that one, not the change before it.
+- Undo on JourneyMap's map holds now when JourneyMap saves the undone picture over it, and keeps what you explored meanwhile. If it can't be made to hold, you are told.
+- Land you had just explored on JourneyMap's map can no longer be lost to live sync or a download. JourneyMap lets go of an area half a minute after it last used it and only saves it a moment later. What was written there in between took the place of your land. It now waits until JourneyMap has saved it.
+- An undo on JourneyMap's map is saved right away, and holds if you leave or close the game right after it: what JourneyMap saved over it is put right, at the latest when you join again. Anything you explored since stays.
+- Undo finds a download you left the server during.
+- If you leave the server before an undo, redo or restore is done, you are told the next time you join, with a button to try again.
+- If the game crashes during a download, clear, friend's map, restore, undo or redo, undo takes back that one, not the change before it.
+- `/mapexposer clear` finds land you explored in the last minute too, on both maps, and so does `/mapexposer backup` on JourneyMap. Before the map had saved it, a clear said there was nothing to clear.
+- Where Xaero is too slow to save your newest exploring first, a download or clear leaves that region alone and says so, so undo can always give everything back.
+- When Xaero can't save a region (a full drive, a file in use), a download or clear no longer says it is done: it names that region as not saved, and live sync tries it again. A copy is never taken of a file that is missing your newest exploring.
 - On networks with several worlds behind one address, putting a copy back no longer mixes one world's map into another's.
 - A download into JourneyMap keeps what JourneyMap draws in the same region while it is being written.
+- JourneyMap: leaving no longer deletes the waypoints you saved from markers, or that were shared with you.
+- JourneyMap on 26.3 and 26.4: blocks read from its cache are no longer taken for air, which left saved terrain files empty.
 - A file of this mod's that can't be read (your visits, a friend's biomes) is copied aside, never saved over as if it were empty, and chunks in JourneyMap's cache that can't be read are left alone.
 - Saving this server's settings or `/mapexposer reload` while a fill or a download runs no longer loses the record of whose ground is whose. The last few minutes of it are also saved if the game closes or drops a connection in an unusual way.
 - **Save terrain file** on Xaero's map always saves the dimension you asked about. After the question for a big area it could save the one you were standing in.
 - A map file, ping or shared waypoint that names a dimension in a way that leads to another folder is turned away.
-- Filling **Bobby** no longer writes over land you explored in another Minecraft version. Bobby does not load such chunks until you upgrade them, and the fill took that for nothing saved there. Filling **Distant Horizons** leaves places alone that Distant Horizons fails to read. Neither writes over land you walk through while the fill runs, and the game no longer waits for Distant Horizons' database.
-- Land written into JourneyMap just as you leave or change dimension is no longer taken for land you explored.
-- With little memory left, changing dimension no longer keeps the old world in memory.
-- Where a dimension is set to a BlueMap map the server does not have any more, friends from Sky's Map Sync are shown there again: on the map, in the player list and to lock on to (both players need this version). If the map looks renamed, chat says which one to choose instead. Nothing changes while BlueMap is only down or not answering.
-- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30. It no longer starts over at every tick while Voxy is switched off either.
+- Filling **Bobby** no longer writes over land you explored in another Minecraft version. Bobby does not load such chunks until you upgrade them, and the fill took that for nothing saved there. Filling **Distant Horizons** leaves places alone that Distant Horizons fails to read. Neither writes over land you walk through while the fill runs.
+- Live sync no longer starts over many times a second, filling the log, when BlueMap cannot be read: it waits 2 seconds, then 30.
+- The game no longer freezes for a few seconds now and then with the full map open and the sea floor shown, after zooming out or moving the map a lot, nor waits for the sea floor's downloads.
+- JourneyMap zoomed far out no longer stutters: this mod sorted every region on screen 20 times a second.
 - When Minecraft runs low on memory during a far terrain fill, chat says so once, when the fill ends, instead of again and again while it runs. Live sync says it at most once each time you play. The bar at the top still shows when they are paused.
 
 ## 1.12.3
