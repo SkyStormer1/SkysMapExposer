@@ -933,7 +933,8 @@ object OverlayBiomes {
             failedAt[path] = System.currentTimeMillis()
             source = null
             loadedPictures.clear()
-            Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
+            // Left while regions were still in line: each would be a warning of its own.
+            if (e !is BlueMap.Closed) Log.warn("Could not guess the biomes of region {}, {} for the overlay: {}", regionX, regionZ, e.toString())
             false
         }
     }
