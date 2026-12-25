@@ -60,6 +60,7 @@ class ServerDataTest {
         val welcome = Protocol.Welcome.CODEC.decode(buf)
         assertFalse(welcome.enabled)
         assertEquals(21, welcome.version)
+        assertEquals(-1, welcome.flags, "it says nothing about maps, so what the server said before is kept")
         assertEquals(0, buf.readableBytes())
     }
 

@@ -136,6 +136,8 @@ internal class VoxyLand(private val level: ClientLevel, private val dimension: S
         val sections = ServerSideChunks.forVoxy(level, dimension, x, z, chunk.sections.asList()) ?: return false
         // Where Voxy has nothing, air does not have to be written.
         val given = if (nothingThere) sections.filter { !it.blocks.hasOnlyAir() || it.blockLight?.isEmpty == false } else sections
+        // Reading what Voxy has there takes a while: the game may have loaded the real chunk since.
+        if (!mayWrite()) return true
         if (!voxy.giveSent(x, z, given)) return false
         val time = chunk.time.toInt() * if (chunk.allAir) -1 else 1
         // Taken out of this object, or the waiting line would keep the whole level in memory.

@@ -139,6 +139,39 @@ class PrepareTest {
     }
 
     @Test
+    fun `a tile due for a check while BlueMap is not answering is not counted as checked`(@TempDir folder: Path) {
+        val workers = Executors.newSingleThreadExecutor()
+        try {
+            val store = TileStore(blueMap(), folder, workers)
+            val key = TileStore.Key("world", 1, 0, 0)
+            fun look(): TileStore.Tile {
+                val tile = store.get(key, 1, 4)
+                workers.submit {}.get()
+                return tile
+            }
+            val tile = look()
+            assertEquals(TileStore.State.READY, tile.state)
+            val hardAt = tile.hardAt
+            down = true
+            var before = -1
+            var other = 1
+            while (refused.get() != before) {
+                before = refused.get()
+                store.prepare(TileStore.Key("world", 1, other++, 0), 1, 4)
+            }
+            tile.checkedAt = 1L
+            look()
+            assertEquals(before, refused.get(), "it was not asked for")
+            assertEquals(1L, tile.checkedAt)
+            assertEquals(hardAt, tile.hardAt)
+            assertTrue(tile.checkAgainAt > System.currentTimeMillis(), "nor is it tried again at every frame")
+            assertFalse(store.get(key, 1, 4).refreshing)
+        } finally {
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
     fun `preparing skips what is on disk, and carries on after a restart`(@TempDir folder: Path) {
         val workers = Executors.newSingleThreadExecutor()
         try {

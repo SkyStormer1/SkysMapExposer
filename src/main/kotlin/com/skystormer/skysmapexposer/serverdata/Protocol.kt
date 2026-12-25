@@ -110,7 +110,8 @@ object Protocol {
                 },
                 { buf ->
                     val version = buf.readVarInt()
-                    val welcome = if (version != VERSION) Welcome(version, false, 0, false, 0)
+                    // It says nothing about maps then, so what the server said before still counts.
+                    val welcome = if (version != VERSION) Welcome(version, false, 0, false, -1)
                     else {
                         val enabled = buf.readBoolean()
                         val distance = buf.readVarInt()

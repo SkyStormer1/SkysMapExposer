@@ -41,6 +41,9 @@ internal class BobbyLand(
     /** How long [toShow] is. Counting the queue itself goes through all of it. */
     private val showing = AtomicInteger()
 
+    /** How many of [notShown] are being read from Bobby's files. */
+    private val reading = AtomicInteger()
+
     /** Saved but not shown yet, because memory was low. Client thread only. */
     private val notShown = LongLinkedOpenHashSet()
 
@@ -144,11 +147,13 @@ internal class BobbyLand(
 
     /** There is room again. A few at a time, so we notice when it runs out. Bobby loads what came into view since by itself. */
     private fun showLeftOut() {
-        if (notShown.isEmpty() || showing.get() >= SHOW_AGAIN) return
-        repeat(minOf(SHOW_AGAIN, notShown.size)) {
+        val room = SHOW_AGAIN - showing.get() - reading.get()
+        if (notShown.isEmpty() || room <= 0) return
+        repeat(minOf(room, notShown.size)) {
             val at = notShown.removeFirstLong()
             val pos = ChunkPos(Protocol.x(at), Protocol.z(at))
             if (!manager.shouldBeLoaded(pos.x(), pos.z())) return@repeat
+            reading.incrementAndGet()
             workers.execute {
                 try {
                     if (!closed) storage.loadTag(pos).get(WAIT_S, TimeUnit.SECONDS).ifPresent { show(pos, it) }
@@ -159,6 +164,8 @@ internal class BobbyLand(
                     onClient { notShown.add(at) }
                 } catch (e: Exception) {
                     if (said.incrementAndGet() <= MAX_SAID) Log.warn("Could not show chunk {}, {}: {}", pos.x(), pos.z(), e.toString())
+                } finally {
+                    reading.decrementAndGet()
                 }
             }
         }

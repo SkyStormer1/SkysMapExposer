@@ -133,6 +133,10 @@ class TileStore(
         @Volatile
         var hardAt: Long = 0
 
+        /** Not checked before this: it was due, but BlueMap is not answering ([NotAnswering]). */
+        @Volatile
+        var checkAgainAt: Long = 0
+
         @Volatile
         var refreshing: Boolean = false
 
@@ -437,7 +441,7 @@ class TileStore(
         } else if ((tile.state == State.READY || tile.state == State.EMPTY) && !tile.refreshing) {
             val revalidate = manual || live && liveSlot(now)
             val repair = tile.state == State.READY && tile.failedAt > 0L && now - tile.failedAt >= RETRY_MS
-            val due = if (revalidate || repair) Schedule.Due.DOWNLOAD else if (mayCheck || key.lod > 1) {
+            val due = if (revalidate || repair) Schedule.Due.DOWNLOAD else if ((mayCheck || key.lod > 1) && now >= tile.checkAgainAt) {
                 Schedule.due(tile.checkedAt, tile.hardAt, now, Schedule.spread(key))
             } else Schedule.Due.NO
             if (due != Schedule.Due.NO) queueCheck(tile, due == Schedule.Due.DOWNLOAD, revalidate, if (manual) refreshBefore else 0)
@@ -982,7 +986,8 @@ class TileStore(
      * Asks the server whether a tile has changed: only asks, when the server gave something to ask
      * by and no whole download is due; otherwise downloads it and compares. A change replaces the
      * picture at once. A tile BlueMap now has nothing for loses its picture on the second check
-     * that says so; an empty tile that has something now gets it. Every way out counts as checked.
+     * that says so; an empty tile that has something now gets it. Every way out counts as checked,
+     * but for one that was not asked about, as BlueMap is not answering: that is tried again soon.
      * Whether BlueMap sent a picture.
      */
     private fun refresh(
@@ -991,6 +996,7 @@ class TileStore(
     ): Boolean {
         val key = tile.key
         val now = System.currentTimeMillis()
+        var asked = true
         try {
             val meta = readMeta(metaOf(key))
             val etag = meta.getProperty("etag")
@@ -1005,15 +1011,19 @@ class TileStore(
             if (reply is BlueMap.TileReply.Image) onBytes(reply.bytes.size.toLong())
             return reply is BlueMap.TileReply.Image
         } catch (e: Exception) {
+            if (e is NotAnswering) {
+                asked = false
+                tile.checkAgainAt = now + NOT_ASKED_RETRY_MS
+            }
             if (tile.failedAt != 0L) tile.failedAt = now
             finishInvalidation(key, event, success = false)
             if (reportFailure) throw e
             warnOnce(key, "Could not check BlueMap tile for changes", e)
             return false
         } finally {
-            tile.checkedAt = now
+            if (asked) tile.checkedAt = now
             // A scheduled hard refresh failing should not queue again every frame.
-            if (hard && !revalidate) tile.hardAt = now
+            if (asked && hard && !revalidate) tile.hardAt = now
         }
     }
 
