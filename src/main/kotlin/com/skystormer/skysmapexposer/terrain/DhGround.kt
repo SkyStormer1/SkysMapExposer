@@ -17,7 +17,7 @@ import java.util.concurrent.Executor
  * Being given a chunk is not taking it in: DH does that later, and may drop it. So until DH has its hash, or
  * for [TAKING_IN_MS], what DH had just before counts as ours too, and the hashes of the chunks given before it stay.
  */
-class DhGround(folder: Path, io: Executor) : WholeRecord(folder, io, "dh-ground", MAGIC) {
+class DhGround(folder: Path, io: Executor, named: (String) -> String = { it }) : WholeRecord(folder, io, "dh-ground", MAGIC, named) {
 
     /** For each chunk: when it was last given one, in seconds, DH's hash just before, and the hashes given, the last one first. */
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()

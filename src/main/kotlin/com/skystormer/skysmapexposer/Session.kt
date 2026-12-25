@@ -231,7 +231,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         gaps.gapsIn(gapRecord(dimension, layer))
 
     /** The name a layer's gaps are kept under in [gaps]. */
-    fun gapRecord(dimension: String, layer: Int): String = if (layer == MapLayers.SURFACE) dimension else "$dimension cave $layer"
+    fun gapRecord(dimension: String, layer: Int): String = records.key(dimension).let { if (layer == MapLayers.SURFACE) it else "$it cave $layer" }
 
     private val layouts = ConcurrentHashMap<String, BlueMap.MapLayout>()
     private val layoutAsked = AskAgain<String> { ASK_AGAIN_MS }
@@ -476,6 +476,9 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
         /** This mod's folder for where you are, with or without a session ([current]); null outside a world. */
         fun folderHere(): Path? = current?.folder ?: MapExposerClient.addressOf(Minecraft.getInstance())?.let(::folderFor)
+
+        /** What [dimension] is called in the names of files for the world you are in ([ServerRecords.key]). */
+        fun keyHere(dimension: String): String = ServerRecords.current?.key(dimension) ?: dimension
 
         private fun safe(name: String): String = name.replace(UNSAFE, "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
 

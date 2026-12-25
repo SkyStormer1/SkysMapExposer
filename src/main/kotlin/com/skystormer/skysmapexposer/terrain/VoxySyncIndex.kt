@@ -25,7 +25,8 @@ class VoxySyncIndex(
     folder: Path,
     io: Executor,
     prefix: String = "voxy-sync",
-) : ChunkRecord(folder, io, prefix, MAGIC, "Voxy sync") {
+    named: (String) -> String = { it },
+) : ChunkRecord(folder, io, prefix, MAGIC, "Voxy sync", named) {
 
     private val syncedCounts = ConcurrentHashMap<String, Int>()
     private val hires3dCounts = ConcurrentHashMap<String, Int>()

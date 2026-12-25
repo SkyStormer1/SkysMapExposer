@@ -9,6 +9,7 @@ import java.util.concurrent.RejectedExecutionException
 /**
  * A number for each chunk of a dimension, 0 for none, for one server, kept on disk: the whole of it in `<prefix>-<dimension>.bin`
  * in [folder], begun with [magic], and what is new in between beside that ([RecordJournal]). [what] it is a record of is for the log.
+ * [named] is what a dimension is called in the file's name, where it has more than one world ([ServerRecords.key]).
  *
  * Players have these files, so what is written into them may not change.
  *
@@ -16,7 +17,8 @@ import java.util.concurrent.RejectedExecutionException
  */
 abstract class ChunkRecord(
     private val folder: Path, private val io: Executor, private val prefix: String, private val magic: Int, private val what: String,
-) : SavedRecord {
+    private val named: (dimension: String) -> String = { it },
+) : SavedRecord, WorldRecord {
 
     private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val changed = HashSet<String>()
@@ -85,7 +87,10 @@ abstract class ChunkRecord(
         }
     }
 
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
+    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, named(dimension))
+
+    override fun filesOf(dimension: String): List<Pair<Path, Path>> =
+        (SafeFiles.recordFile(folder, prefix, dimension) to fileFor(dimension)).let { (main, own) -> listOf(RecordJournal.beside(main) to RecordJournal.beside(own), main to own) }
 
     private fun read(path: Path): Long2IntOpenHashMap {
         val values = Long2IntOpenHashMap()
