@@ -355,8 +355,9 @@ object XaeroAdapter : MapAdapter {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
         val world = processor.mapWorld ?: return null
         val ids = HashMap<String, String>()
-        for (dimension in world.dimensionsList) ids[dimension.dimId?.identifier()?.toString() ?: continue] = dimension.currentMultiworld ?: continue
         val here = world.getDimension(level.dimension())
+        // Only what it draws or shows: of the others it may still say the map of last time.
+        for (dimension in listOfNotNull(world.currentDimension, here)) ids[dimension.dimId?.identifier()?.toString() ?: continue] = dimension.currentMultiworld ?: continue
         // It draws the level you are in, into a map it has chosen and may write to.
         val settled = processor.world === level && processor.isMapWorldUsable && !processor.isWaitingForWorldUpdate &&
             here?.currentMultiworld != null && here.currentMultiworldWritable

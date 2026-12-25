@@ -9,94 +9,225 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Which of a server's worlds you are in ([Worlds]). */
+/** Which of a server's worlds you are in ([Worlds]), and that no chunk you see is forgotten while that is not known. */
 class WorldsTest {
 
     private val overworld = "minecraft:overworld"
     private val nether = "minecraft:the_nether"
-    private val kept = HashMap<String, String>()
+    private val none = emptyMap<String, String>()
 
-    private fun worlds(mains: Map<String, String>? = emptyMap()) = Worlds(mains) { dimension, id -> kept[dimension] = id }
+    private class Kept(override val mains: Map<String, String>?, override val begun: Set<Pair<String, String>>, val works: Boolean) : Worlds.Saved {
+        val main = HashMap<String, String>()
+        val began = ArrayList<Pair<String, String>>()
+        override fun main(dimension: String, id: String) {
+            main[dimension] = id
+        }
+
+        override fun begin(dimension: String, id: String) = works.also { if (it) began += dimension to id }
+    }
+
+    private fun kept(mains: Map<String, String>? = none, begun: Set<Pair<String, String>> = emptySet(), works: Boolean = true) = Kept(mains, begun, works)
     private fun settled(vararg ids: Pair<String, String>) = Reading(mapOf(*ids), settled = true, patience = 600)
     private fun waiting(vararg ids: Pair<String, String>, byHand: Boolean = false) = Reading(mapOf(*ids), settled = false, patience = 100, byHand = byHand)
+
+    private fun Worlds.unnoted() = ArrayList<List<Any>>().also { all -> takeUnnoted { d, x, z, m -> all += listOf(d, x, z, m) } }.toSet()
+    private fun Worlds.unsure() = ArrayList<List<Any>>().also { all -> takeUnsure { d, x, z, m -> all += listOf(d, x, z, m) } }.toSet()
 
     @Test
     fun `the first world is the main one, whatever it is called`() {
         for (id in listOf("mw\$default", "mw0,1,0", "cm\$1")) {
-            val worlds = worlds()
-            assertFalse(worlds.take(settled(overworld to id, nether to "mw5,1,5"), overworld))
+            val kept = kept()
+            val worlds = Worlds("xaero", kept)
+            worlds.take(settled(overworld to id, nether to "mw5,1,5"), overworld)
             assertTrue(worlds.settled)
-            assertEquals(emptyMap<String, String>(), worlds.others)
-            assertEquals(mapOf(overworld to id), kept, "only of the dimension you are in")
+            assertEquals(none, worlds.others)
+            assertFalse(worlds.several)
+            assertEquals(mapOf(overworld to id), kept.main, "only of the dimension you are in")
         }
     }
 
     @Test
     fun `another world is told from the main one, and back`() {
-        val worlds = worlds(mapOf(overworld to "mw0,1,0"))
-        assertTrue(worlds.take(settled(overworld to "mw7,1,0"), overworld))
-        assertEquals(mapOf(overworld to "mw7,1,0"), worlds.others)
-        assertFalse(worlds.take(settled(overworld to "mw7,1,0"), overworld), "said once")
-        assertTrue(worlds.take(settled(overworld to "mw0,1,0"), overworld))
-        assertEquals(emptyMap<String, String>(), worlds.others)
-        assertEquals(emptyMap<String, String>(), kept, "the main one stays the main one")
+        val kept = kept(mapOf(overworld to "mw0,1,0"))
+        val worlds = Worlds("xaero", kept)
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(mapOf(overworld to "xaero mw7,1,0"), worlds.forRecords)
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        assertEquals(none, worlds.forRecords)
+        assertEquals(none, kept.main, "the main one stays the main one")
     }
 
     @Test
     fun `an id that comes late is not another world`() {
-        val worlds = worlds()
+        val kept = kept()
+        val worlds = Worlds("journeymap", kept)
         repeat(99) { worlds.take(waiting(), overworld) }
         assertFalse(worlds.settled)
         worlds.take(waiting(), overworld)
         assertTrue(worlds.settled, "most servers never send one")
-        assertEquals(emptyMap<String, String>(), kept)
-        assertFalse(worlds.take(settled(overworld to "a1"), overworld))
-        assertEquals(mapOf(overworld to "a1"), kept)
-        assertEquals(emptyMap<String, String>(), worlds.others)
+        assertFalse(worlds.told)
+        assertEquals(none, kept.main)
+        worlds.take(settled(overworld to "a1"), overworld)
+        assertEquals(mapOf(overworld to "a1"), kept.main)
+        assertEquals(none, worlds.others)
     }
 
     @Test
     fun `what is said before it has settled may be the last world's`() {
-        val worlds = worlds(mapOf(overworld to "mw0,1,0"))
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
         worlds.take(settled(overworld to "mw0,1,0"), overworld)
         worlds.moved()
         assertFalse(worlds.settled)
-        assertFalse(worlds.take(waiting(overworld to "mw7,1,0"), overworld))
+        worlds.take(waiting(overworld to "mw7,1,0"), overworld)
         assertFalse(worlds.settled)
-        assertEquals(emptyMap<String, String>(), worlds.others)
+        assertEquals(none, worlds.others)
     }
 
     @Test
     fun `a world picked by hand is waited for, and a map mod with nothing to say is not for ever`() {
-        val byHand = worlds()
+        val byHand = Worlds("xaero", kept())
         repeat(5_000) { byHand.take(waiting(byHand = true), overworld) }
         assertFalse(byHand.settled)
-        val silent = worlds()
+        val silent = Worlds("xaero", kept())
         repeat(200) { silent.take(null, overworld) }
         assertTrue(silent.settled)
     }
 
     @Test
     fun `with main worlds that can't be read nothing is told apart, and none is chosen`() {
-        val worlds = worlds(null)
-        assertFalse(worlds.take(settled(overworld to "mw7,1,0"), overworld))
+        val kept = kept(mains = null)
+        val worlds = Worlds("xaero", kept)
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
         assertTrue(worlds.settled)
-        assertEquals(emptyMap<String, String>(), worlds.others)
-        assertEquals(emptyMap<String, String>(), kept)
+        assertEquals(none, worlds.forRecords)
+        assertEquals(none, kept.main)
+        assertTrue(worlds.saw(overworld, 1, 2, 60))
     }
 
     @Test
-    fun `the main world is known the next time, and each map mod has its own`(@TempDir folder: Path) {
+    fun `on a server with one world nothing waits, and chunks are noted as they come`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
+        assertFalse(worlds.isWaiting)
+        assertTrue(worlds.saw(overworld, 1, 2, 60))
+        assertEquals(emptySet<Any>(), worlds.unnoted())
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        assertFalse(worlds.rightNotes())
+        assertEquals(emptySet<Any>(), worlds.unsure(), "it is the main one, where they are noted already")
+        assertTrue(worlds.saw(overworld, 3, 4, 61))
+        assertEquals(emptySet<Any>(), worlds.unsure())
+    }
+
+    @Test
+    fun `it turns out to be another world for the first time, and what came before is noted there too`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
+        assertTrue(worlds.saw(overworld, -1, 2, 60))
+        assertTrue(worlds.saw(overworld, 5, -6, 60))
+        assertTrue(worlds.saw(overworld, 5, -6, 61))
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(setOf(listOf(overworld, -1, 2, 60), listOf(overworld, 5, -6, 61)), worlds.unsure())
+        assertEquals(emptySet<Any>(), worlds.unsure(), "once")
+    }
+
+    @Test
+    fun `an answer after the wait was over still gets every chunk since`() {
+        val worlds = Worlds("journeymap", kept(mapOf(overworld to "a1")))
+        repeat(100) { worlds.take(waiting(), overworld) }
+        assertTrue(worlds.settled)
+        assertTrue(worlds.saw(overworld, 1, 1, 60))
+        assertFalse(worlds.rightNotes())
+        worlds.take(settled(overworld to "b2"), overworld)
+        assertEquals(setOf(listOf(overworld, 1, 1, 60)), worlds.unsure())
+    }
+
+    @Test
+    fun `on a server with several worlds chunks wait until it is known which one it is`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0"), setOf(overworld to "mw7,1,0")))
+        assertTrue(worlds.isWaiting)
+        assertFalse(worlds.saw(overworld, 1, 2, 60))
+        worlds.take(waiting(), overworld)
+        assertFalse(worlds.saw(nether, 3, 4, 61))
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        assertFalse(worlds.isWaiting)
+        assertTrue(worlds.rightNotes())
+        assertEquals(setOf(listOf(overworld, 1, 2, 60), listOf(nether, 3, 4, 61)), worlds.unnoted())
+        assertFalse(worlds.rightNotes())
+        assertEquals(emptySet<Any>(), worlds.unsure())
+
+        // In another level it waits again.
+        worlds.moved()
+        assertFalse(worlds.saw(nether, 5, 6, 62))
+        assertEquals(setOf(listOf(nether, 5, 6, 62)), worlds.unnoted(), "you left before it was known: they go to the last one")
+    }
+
+    @Test
+    fun `the wait over with no answer, they are noted, and kept in case one comes`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0"), setOf(overworld to "mw7,1,0")))
+        assertFalse(worlds.saw(overworld, 1, 2, 60))
+        repeat(200) { worlds.take(null, overworld) }
+        assertTrue(worlds.rightNotes())
+        val chunk = setOf(listOf<Any>(overworld, 1, 2, 60))
+        assertEquals(chunk, worlds.unnoted())
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(chunk, worlds.unsure())
+    }
+
+    @Test
+    fun `a world that was there before starts with a copy, a new one with nothing`(@TempDir folder: Path) {
+        ServerRecords(folder).run { visits.note(overworld, 1, 2, 50); save(); close() }
+        for ((isNew, expected) in listOf(false to 50, true to 0)) {
+            val kept = kept(mapOf(overworld to "mw0,1,0"))
+            val worlds = Worlds("xaero", kept)
+            val id = "mw7,1,$isNew"
+            worlds.take(settled(overworld to id), overworld)
+            val records = ServerRecords(folder, worlds.forRecords)
+            assertTrue(worlds.begin(records) { isNew })
+            assertEquals(expected, records.visits.lastSeen(overworld, 1, 2))
+            assertEquals(listOf(overworld to id), kept.began)
+            // Only the first time.
+            assertTrue(worlds.begin(records) { error("asked again") })
+        }
+    }
+
+    @Test
+    fun `a world whose notes can't be begun counts as the main one for now`(@TempDir folder: Path) {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0"), works = false))
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertFalse(worlds.begin(ServerRecords(folder, worlds.forRecords)) { false })
+        assertEquals(none, worlds.forRecords)
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(none, worlds.forRecords, "not tried over and over")
+    }
+
+    @Test
+    fun `only a world with an empty map, and no far terrain mod, can't have been played in`(@TempDir folder: Path) {
+        assertFalse(Worlds.isNew(null, farMods = false))
+        assertTrue(Worlds.isNew(folder.resolve("none"), farMods = false))
+        assertTrue(Worlds.isNew(folder, farMods = false))
+        assertFalse(Worlds.isNew(folder, farMods = true))
+        Files.writeString(Files.createDirectories(folder.resolve("caves").resolve("3")).resolve("0_0.zip"), "")
+        assertFalse(Worlds.isNew(folder, farMods = false), "a cave layer has land")
+    }
+
+    @Test
+    fun `the worlds are known the next time, and each map mod has its own`(@TempDir folder: Path) {
         val file = folder.resolve("server").resolve("worlds.properties")
         Worlds.open(file, "xaero").take(settled(overworld to "mw\$default"), overworld)
         Worlds.open(file, "journeymap").take(settled(overworld to "a1"), overworld)
         val xaero = Worlds.open(file, "xaero")
-        assertTrue(xaero.take(settled(overworld to "a1"), overworld), "JourneyMap's id says nothing of Xaero's")
-        assertFalse(Worlds.open(file, "journeymap").take(settled(overworld to "a1"), overworld))
+        xaero.take(settled(overworld to "cm\$my world"), overworld)
+        assertEquals(mapOf(overworld to "xaero cm\$my world"), xaero.forRecords)
+        assertTrue(xaero.begin(ServerRecords(folder, xaero.forRecords)) { true })
+        assertTrue(Worlds.open(file, "xaero").several)
+        assertTrue(Worlds.open(file, "xaero").begin(ServerRecords(folder, xaero.forRecords)) { error("begun already") })
+        val journeyMap = Worlds.open(file, "journeymap")
+        assertFalse(journeyMap.several)
+        journeyMap.take(settled(overworld to "a1"), overworld)
+        assertEquals(none, journeyMap.others)
 
-        Files.write(file, "xaero minecraft\\:overworld=\\u12".toByteArray())
+        Files.write(file, "main xaero minecraft\\:overworld=\\u12".toByteArray())
         val broken = Worlds.open(file, "xaero")
-        assertFalse(broken.take(settled(overworld to "mw7,1,0"), overworld))
+        broken.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(none, broken.others)
         assertTrue("\\u12" in Files.readString(file), "left as it is")
     }
 }

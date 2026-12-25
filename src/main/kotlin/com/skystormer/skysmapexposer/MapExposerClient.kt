@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.Backups
+import net.minecraft.world.level.chunk.LevelChunk
 import com.skystormer.skysmapexposer.backups.BackupCommands
 import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.LiveCopies
@@ -132,14 +134,12 @@ object MapExposerClient : ClientModInitializer {
                 if (left) leaveWorld()
                 // Sent on to another world of a network: Voxy may have let go of what it still had in line.
                 else if (inWorld) Log.guarded("Could not note what Voxy had not taken in yet") { ServerRecords.current?.doubtInLine() }
-                inWorld = true
-                Session.start(addressOf(client))
-                Worlds.joined(ServerRecords.current?.folder, MapMods.mapWord)
-                ServerData.joined()
+                // Sent on without leaving: what is in no notes yet is of the world before.
+                noteLast()
+                Worlds.joined(Session.recordsFolder(addressOf(client)), MapMods.mapWord)
+                enterWorld(client)
                 SetupPrompt.joined(addressOf(client))
-                MapMods.adapter?.join()
                 BackupCommands.joined()
-                BackupLimit.look()
                 CaveNotice.forget()
                 // A proxy can send you on to another server without a leave. A change of dimension never comes here.
                 MarkerFilter.forget()
@@ -167,14 +167,13 @@ object MapExposerClient : ClientModInitializer {
             // Only the server's chunks come here (Bobby's never do, as of Bobby 5.2); kept in case a
             // later Bobby sends its own: one put back from its store is not you being there.
             if (isBobbyChunk(chunk)) return@register
-            MapSkip.arrived(chunk, records)
-            records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
+            if (Worlds.current?.saw(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes()) != false) arrived(chunk, records)
             ServerData.loadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
         ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
             val records = ServerRecords.current ?: return@register
             if (isBobbyChunk(chunk)) return@register
-            MapSkip.gone(chunk, records) { records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false) }
+            if (Worlds.current?.saw(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes()) != false) MapSkip.gone(chunk, records) { records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false) }
             ServerData.unloadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
 
@@ -201,11 +200,64 @@ object MapExposerClient : ClientModInitializer {
     @Volatile private var left = false
     private var ticksGone = 0
 
+    /** The server's [chunk] is there: you are, too. */
+    private fun arrived(chunk: LevelChunk, records: ServerRecords) {
+        MapSkip.arrived(chunk, records)
+        records.sawReal(dimensionOf(chunk.level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
+    }
+
+    /** Starts all that is made for the world you are in now, on the server [Worlds] knows of. Client thread. */
+    private fun enterWorld(client: Minecraft) {
+        inWorld = true
+        Session.start(addressOf(client))
+        ServerData.joined()
+        MapMods.adapter?.join()
+        BackupLimit.look()
+    }
+
+    /**
+     * You are in another of the server's worlds than the notes in use are for. As leaving it and joining again: all is saved, what is
+     * under way stops, and starts anew with the other world's. What the game has of it is noted there, also what came before it
+     * was known which world it is ([Worlds.saw]). Client thread.
+     */
+    private fun changeWorld(client: Minecraft) {
+        val worlds = Worlds.current ?: return
+        val started = System.currentTimeMillis()
+        val chunks = ArrayList<LevelChunk>()
+        client.level?.let { level -> forEachServersChunk(client, level) { chunks += it } }
+        leaveWorld(forGood = false)
+        Worlds.goOn(worlds, client.level)
+        enterWorld(client)
+        val records = ServerRecords.current ?: return
+        // Those that are gone again first, so what is there now counts as seen last.
+        worlds.takeUnsure { dimension, x, z, minute -> records.sawReal(dimension, x, z, minute, arrived = true) }
+        chunks.forEach { arrived(it, records) }
+        records.saveNew()
+        Log.info("Changed to the notes of the world you are in, in {} ms", System.currentTimeMillis() - started)
+    }
+
+    /** You leave: chunks that are in no notes yet go to the last world known, so none of them is forgotten. */
+    private fun noteLast() {
+        val records = ServerRecords.current ?: return
+        Worlds.current?.takeUnnoted { dimension, x, z, minute -> records.sawReal(dimension, x, z, minute, arrived = true) }
+    }
+
+    /** It is known now that you are in the world the notes in use are for: chunks that waited for that are noted. */
+    private fun noteWaiting(client: Minecraft, worlds: Worlds) {
+        val records = ServerRecords.current ?: return
+        if (!worlds.rightNotes()) return
+        worlds.takeUnnoted { dimension, x, z, minute ->
+            val chunk = client.level?.takeIf { dimensionOf(it) == dimension }?.chunkSource?.getChunk(x, z, false)
+            if (chunk != null && isServersChunk(chunk)) arrived(chunk, records) else records.sawReal(dimension, x, z, minute, arrived = true)
+        }
+    }
+
     /** Lets go of the world you left, each step on its own. Again does nothing more. Client thread. */
-    private fun leaveWorld() {
+    private fun leaveWorld(forGood: Boolean = true) {
         left = false
         inWorld = false
         lastLevel = null
+        if (forGood) leaving("the land last seen") { noteLast() }
         SetupPrompt.left()
         leaving("the server's land") { ServerData.left() }
         leaving("the edge of the map") { EdgeFill.forget() }
@@ -269,8 +321,13 @@ object MapExposerClient : ClientModInitializer {
                 Ui.notice("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
             }
         }
+        part("which world you are in") {
+            val changed = Worlds.tick(client.level, MapMods.adapter, ServerRecords.current?.worlds)
+            // A restore goes on in the map it began in, and needs these notes until it is done.
+            if (changed && inWorld && !left && Backups.busyReason() == null) changeWorld(client)
+            else if (!changed) Worlds.current?.let { if (it.settled) noteWaiting(client, it) }
+        }
         part("the map") { MapMods.adapter?.tick(client, Session.current) }
-        part("which world you are in") { Worlds.tick(client.level, MapMods.adapter) }
         part("biome highlights") { BiomePicks.tick() }
         part("pins") { MapPins.tick(client.gui.screen()) }
         part("a job's progress") { RegionJob.tick() }
@@ -298,7 +355,7 @@ object MapExposerClient : ClientModInitializer {
         val records = ServerRecords.current ?: return
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
-        if (ticks % 400 == 0L) recordLoadedChunks(client, records)
+        if (ticks % 400 == 0L && !Worlds.waiting) recordLoadedChunks(client, records)
         // Every 20 seconds, and as you go to another dimension.
         if (ticks % 400 == 0L || client.level !== lastLevel) records.saveNew()
         lastLevel = client.level
@@ -335,9 +392,13 @@ object MapExposerClient : ClientModInitializer {
 
     private fun recordLoadedChunks(client: Minecraft, records: ServerRecords) {
         val level = client.level ?: return
-        val player = client.player ?: return
         val dimension = dimensionOf(level)
         val now = Clock.nowMinutes()
+        forEachServersChunk(client, level) { records.visits.record(dimension, it.pos.x(), it.pos.z(), now) }
+    }
+
+    private inline fun forEachServersChunk(client: Minecraft, level: ClientLevel, what: (LevelChunk) -> Unit) {
+        val player = client.player ?: return
         val radius = client.options.effectiveRenderDistance
         val centreX = player.chunkPosition().x()
         val centreZ = player.chunkPosition().z()
@@ -345,7 +406,7 @@ object MapExposerClient : ClientModInitializer {
             for (chunkZ in centreZ - radius..centreZ + radius) {
                 // Bobby answers for the chunks it shows past the server's view, and makes the render
                 // distance yours rather than the server's: those are not you being there.
-                if (hasServersChunk(level, chunkX, chunkZ)) records.visits.record(dimension, chunkX, chunkZ, now)
+                level.chunkSource.getChunk(chunkX, chunkZ, false)?.let { if (isServersChunk(it)) what(it) }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
@@ -61,6 +62,8 @@ object MapSkip {
         if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
         val records = ServerRecords.current ?: return false
         if (note == null) return false
+        // It is asked again later, when it is known which world this is.
+        if (Worlds.waiting) return true
         val dimension = MapExposerClient.dimensionOf(chunk.level)
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.

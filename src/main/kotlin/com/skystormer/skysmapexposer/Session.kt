@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
@@ -409,16 +410,30 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         fun start(address: String?) {
             val server = Config.serverFor(address)
             val folder = recordsFolder(address, server, ::folderFor)
-            val kept = ServerRecords.current?.takeIf { it.folder == folder }
+            val worlds = Worlds.current?.forRecords.orEmpty()
+            val kept = ServerRecords.current?.takeIf { it.folder == folder && it.worlds == worlds }
             end(restarting = true, handOver = kept != null, fillGoesOn = kept != null && server != null)
             if (folder == null) return
-            val records = kept ?: ServerRecords(folder)
+            val records = kept ?: recordsOf(folder, worlds)
             ServerRecords.current = records
             if (server != null && Config.normalise(server.addresses.first()) == MapExposerClient.SINGLE_PLAYER) tellOfOldSinglePlayerFolder(folder)
             // What a write killed with the game last time left behind ([SafeFiles]), off the client thread.
             background("SkysMapExposer leftovers") { SafeFiles.clearLeftovers(folder) }
             if (server != null) current = Session(server, records)
         }
+
+        /** The notes in [folder] for [worlds], begun where this is the first time in one. */
+        private fun recordsOf(folder: Path, worlds: Map<String, String>): ServerRecords {
+            val records = ServerRecords(folder, worlds)
+            val begun = Worlds.current?.begin(records) { dimension -> Worlds.isNew(MapMods.adapter?.mappedFolder(dimension), FillTarget.installed().isNotEmpty()) } ?: true
+            if (begun) return records
+            // Another try would only fail again: that dimension goes on with the main world's.
+            records.close()
+            return ServerRecords(folder, Worlds.current?.forRecords.orEmpty())
+        }
+
+        /** Where the notes of the server at [address] are, or null for nowhere. Client thread. */
+        fun recordsFolder(address: String?): Path? = recordsFolder(address, Config.serverFor(address), ::folderFor)
 
         /** This mod's folder of [server], which has at least one address. Client thread. */
         fun folderOf(server: Config.Server): Path = checkNotNull(recordsFolder(null, server, ::folderFor))

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
@@ -67,7 +68,7 @@ object LiveSync {
         val wantVoxy = "Voxy" in farMods
         val wantWorldMap = Config.worldMapLiveSync && MapMods.adapter?.canLiveSync == true
         val wantCopies = farMods - "Voxy"
-        if ((!wantVoxy && !wantWorldMap && wantCopies.isEmpty()) || session == null || level == null || player == null) {
+        if ((!wantVoxy && !wantWorldMap && wantCopies.isEmpty()) || session == null || level == null || player == null || Worlds.waiting) {
             if (job != null) forget()
             return
         }

@@ -1,26 +1,47 @@
 package com.skystormer.skysmapexposer
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Properties
 
 /**
  * Which of a server's worlds you are in, dimension by dimension, as the map mod tells them apart ([MapAdapter.worlds]). One
- * address can have several, such as a lobby and a survival world, whose dimensions have the same names.
+ * address can have several, such as a lobby and a survival world, whose dimensions have the same names. Each has notes of its
+ * own ([ServerRecords.worlds]).
  *
  * The main world of a dimension is the first one you were in since this was kept, whatever the map mod calls it: all that was
- * noted before counts as its. [mains] has its id, by dimension, and [keep] writes a new one down. Null if they can't be read:
- * then nothing is told apart, and no other world is taken for the main one. Client thread.
+ * noted before counts as its. [saved] has those ids, and the worlds whose notes were begun. Client thread, but for [waiting].
  */
-class Worlds(mains: Map<String, String>?, private val keep: (dimension: String, id: String) -> Unit) {
+class Worlds(private val map: String, private val saved: Saved) {
+
+    /** What is kept of a server's worlds, by the ids of one map mod, which are not another's. */
+    interface Saved {
+        /** The id of each dimension's main world. Null if that can't be read: then nothing is told apart, and no other world is taken for the main one. */
+        val mains: Map<String, String>?
+
+        /** The other worlds whose notes were begun, as (dimension, id). */
+        val begun: Set<Pair<String, String>>
+
+        fun main(dimension: String, id: String)
+
+        /** Whether it could be written down. */
+        fun begin(dimension: String, id: String): Boolean
+    }
 
     /**
-     * What the map mod says: its id for the world of each dimension it knows one of, and whether that is [settled] for the
+     * What the map mod says: its id for the world of each dimension it is sure of one for, and whether that is [settled] for the
      * dimension you are in. If not, it is waited for, but no longer than [patience] ticks; without end if it is picked [byHand].
      */
     class Reading(val ids: Map<String, String>, val settled: Boolean, val patience: Int, val byHand: Boolean = false)
 
-    private val mains = mains?.let { HashMap(it) }
+    private val mains = saved.mains?.let { HashMap(it) }
+    private val begun = HashSet(saved.begun)
+
+    /** Those whose notes could not be begun: taken for the main world until you join again, as before worlds were told apart. */
+    private val notBegun = HashSet<Pair<String, String>>()
     private var ids = emptyMap<String, String>()
     private var waited = 0
 
@@ -32,33 +53,107 @@ class Worlds(mains: Map<String, String>?, private val keep: (dimension: String, 
     var settled = false
         private set
 
+    /** Whether the map mod said itself which world you are in, in the level you are in now. */
+    var told = false
+        private set
+
+    /** Whether you were in more than one world here. Else nothing waits for the map mod to settle: it is the main one, as on nearly every server. */
+    val several: Boolean get() = begun.isNotEmpty() || others.isNotEmpty()
+
+    /** For [ServerRecords.worlds]: [others], with the map mod they are from. */
+    val forRecords: Map<String, String> get() = others.filter { (dimension, id) -> dimension to id !in notBegun }.mapValues { "$map ${it.value}" }
+
     /** You are in another level now, whose world may not be known yet. */
     fun moved() {
         settled = false
+        told = false
         waited = 0
     }
 
-    /** Each tick, with you in dimension [here]. Whether the [others] are not the same any more. */
-    fun take(reading: Reading?, here: String): Boolean {
-        val mains = mains ?: return false.also { settled = true }
-        val before = others
+    /** Each tick, with you in dimension [here]. */
+    fun take(reading: Reading?, here: String) {
+        val mains = mains ?: return Unit.also { settled = true }
         // Before it has settled it may still say the last world's.
         if (reading != null && (reading.settled || settled)) {
             ids = ids + reading.ids
             val id = ids[here]
             if (reading.settled && id != null && here !in mains) {
                 mains[here] = id
-                keep(here, id)
+                saved.main(here, id)
             }
             others = ids.filter { (dimension, one) -> mains[dimension].let { it != null && it != one } }
         }
-        if (!settled) settled = reading?.settled == true || (reading?.byHand != true && ++waited >= (reading?.patience ?: NO_MAP_TICKS))
-        return others != before
+        told = reading?.settled == true
+        if (!settled) settled = told || (reading?.byHand != true && ++waited >= (reading?.patience ?: NO_MAP_TICKS))
     }
+
+    /**
+     * Has the notes [records] of each other world begun that has none yet ([ServerRecords.startFromMain]), before any is used. One
+     * that was there before worlds were told apart starts with a copy of the main world's: [isNew] says of a dimension that its
+     * world can't have been. False if one can't be: then there are others to be made, without it ([forRecords]).
+     */
+    fun begin(records: ServerRecords, isNew: (dimension: String) -> Boolean): Boolean {
+        var all = true
+        for ((dimension, id) in others) {
+            val world = dimension to id
+            if (dimension !in records.worlds || world in begun) continue
+            if ((isNew(dimension) || records.startFromMain(dimension)) && saved.begin(dimension, id)) begun += world
+            else {
+                notBegun += world
+                all = false
+            }
+        }
+        return all
+    }
+
+    /** Chunks the game got from the server while the map mod had not said whose world they are in ([told]), by dimension, with the minute. */
+    private val unsure = HashMap<String, Long2IntOpenHashMap>()
+
+    /** Those that are in no notes yet, as they came while nothing was to be noted ([isWaiting]). */
+    private val unnoted = HashMap<String, Long2IntOpenHashMap>()
+
+    /** Whether the notes in use are another world's than the one you are in, and are to be changed as soon as they can be. */
+    private var wrongNotes = false
+
+    /** The game got or let go of the server's chunk ([x], [z]) of [dimension]. Whether it may be noted now; if not, it is kept here ([takeUnnoted]). */
+    fun saw(dimension: String, x: Int, z: Int, minute: Int): Boolean {
+        fun into(chunks: HashMap<String, Long2IntOpenHashMap>) = chunks.getOrPut(dimension) { Long2IntOpenHashMap() }.put(chunkKey(x, z), minute)
+        if (!told && (unsure[dimension]?.size ?: 0) < MOST_UNSURE) into(unsure)
+        if (isWaiting) into(unnoted)
+        return !isWaiting
+    }
+
+    /** Hands over the chunks that are in no notes yet, to be noted in the ones in use. */
+    fun takeUnnoted(what: (dimension: String, x: Int, z: Int, minute: Int) -> Unit) = take(unnoted, what)
+
+    /** The same, with those that were noted, but maybe in the wrong world: for the notes of another one. */
+    fun takeUnsure(what: (dimension: String, x: Int, z: Int, minute: Int) -> Unit) {
+        for ((dimension, chunks) in unnoted) unsure.getOrPut(dimension) { Long2IntOpenHashMap() }.putAll(chunks)
+        unnoted.clear()
+        take(unsure, what)
+    }
+
+    private fun take(from: HashMap<String, Long2IntOpenHashMap>, what: (String, Int, Int, Int) -> Unit) {
+        val taken = HashMap(from)
+        from.clear()
+        for ((dimension, chunks) in taken) for (chunk in chunks.long2IntEntrySet()) what(dimension, chunk.longKey.toInt(), (chunk.longKey shr 32).toInt(), chunk.intValue)
+    }
+
+    /** The notes in use are for the world you are in. Whether there are chunks to be noted in them now ([takeUnnoted]). */
+    fun rightNotes(): Boolean {
+        if (told) unsure.clear()
+        return unnoted.isNotEmpty()
+    }
+
+    /** Whether nothing is to be noted or written yet: this server has several worlds, and it is not known which one you are in, or the notes in use are another's. */
+    val isWaiting: Boolean get() = (several && !settled) || wrongNotes
 
     companion object {
         /** How long a map mod that has nothing to say yet is waited for. */
         private const val NO_MAP_TICKS = 200
+
+        /** More than you come by in hours. */
+        private const val MOST_UNSURE = 1 shl 18
 
         private const val FILE = "worlds.properties"
 
@@ -66,53 +161,92 @@ class Worlds(mains: Map<String, String>?, private val keep: (dimension: String, 
         var current: Worlds? = null
             private set
 
+        /** [isWaiting] of the [current] one, for any thread. */
+        @Volatile var waiting = false
+            private set
+
         private var level: ClientLevel? = null
 
         /** You joined a server whose notes are in [folder], or were moved on to another. */
-        fun joined(folder: Path?, map: String?) {
-            level = null
-            current = if (folder == null || map == null || Minecraft.getInstance().hasSingleplayerServer()) null else open(folder.resolve(FILE), map)
+        fun joined(folder: Path?, map: String?) = goOn(if (folder == null || map == null || Minecraft.getInstance().hasSingleplayerServer()) null else open(folder.resolve(FILE), map))
+
+        fun left() = goOn(null)
+
+        /** [worlds] are those of the server you are on, still, in the same [level], or from now on. */
+        fun goOn(worlds: Worlds?, level: ClientLevel? = null) {
+            this.level = level
+            worlds?.wrongNotes = false
+            current = worlds
+            waiting = worlds?.isWaiting == true
         }
 
-        fun left() {
-            level = null
-            current = null
-        }
-
-        fun tick(now: ClientLevel?, adapter: MapAdapter?) {
-            val worlds = current ?: return
-            now ?: return
+        /** Before anything else each tick. Whether the notes in use, for [used], are another world's than the one you are in. */
+        fun tick(now: ClientLevel?, adapter: MapAdapter?, used: Map<String, String>?): Boolean {
+            val worlds = current ?: return false
+            now ?: return false
             if (now !== level) {
                 level = now
                 worlds.moved()
             }
             val here = MapExposerClient.dimensionOf(now)
-            val before = worlds.settled
-            val changed = worlds.take(adapter?.worlds(now), here)
-            if (changed || worlds.settled != before) {
+            val before = worlds.settled to worlds.others[here]
+            worlds.take(adapter?.worlds(now), here)
+            worlds.wrongNotes = worlds.settled && used != null && used != worlds.forRecords
+            waiting = worlds.isWaiting
+            if (worlds.settled to worlds.others[here] != before) {
                 Log.info("World of {}: {}{}", here, worlds.others[here]?.let { "another one, $it" } ?: "the main one", if (worlds.settled) "" else " as far as known yet")
             }
+            return worlds.wrongNotes
         }
 
-        /** The main worlds in [file] by the ids of map mod [map]; another map mod has ids of its own. */
+        /** What is kept in [file] of the worlds by the ids of map mod [map]. */
         internal fun open(file: Path, map: String): Worlds {
-            val prefix = "$map "
-            val mains = try {
-                SafeFiles.readProperties(file).entries.associate { (key, id) -> key.toString() to id.toString() }
-                    .filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
+            val all = try {
+                SafeFiles.readProperties(file)
             } catch (e: Exception) {
                 Log.warn("Could not read {}, so this server's worlds are not told apart: {}", file, e.toString())
                 null
             }
-            return Worlds(mains) { dimension, id ->
-                try {
-                    val all = SafeFiles.readProperties(file)
-                    all.setProperty(prefix + dimension, id)
-                    SafeFiles.writeProperties(file, all, "The main world of each dimension, as each map mod calls it")
-                } catch (e: Exception) {
-                    Log.warn("Could not write down the main world of {}: {}", dimension, e.toString())
+            return Worlds(map, object : Saved {
+                private val main = "main $map "
+                private val other = "other $map "
+
+                override val mains = all?.stringPropertyNames()?.filter { it.startsWith(main) }?.associate { it.removePrefix(main) to all.getProperty(it) }
+                override val begun = all?.stringPropertyNames().orEmpty().filter { it.startsWith(other) }.mapTo(HashSet()) {
+                    it.removePrefix(other).let { name -> name.substringBefore(' ') to name.substringAfter(' ') }
                 }
-            }
+
+                override fun main(dimension: String, id: String) {
+                    put { it.setProperty(main + dimension, id) }
+                }
+
+                override fun begin(dimension: String, id: String): Boolean = put { it.setProperty("$other$dimension $id", "begun") }
+
+                private fun put(change: (Properties) -> Unit): Boolean = try {
+                    val now = SafeFiles.readProperties(file)
+                    change(now)
+                    SafeFiles.writeProperties(file, now, "The main world of each dimension, as each map mod calls it, and the others with notes of their own")
+                    true
+                } catch (e: Exception) {
+                    Log.warn("Could not write down the worlds of this server: {}", e.toString())
+                    false
+                }
+            })
         }
+
+        /**
+         * Whether the world of a dimension can't have been played in before worlds were told apart: its map ([folder]) is still
+         * empty, and no far terrain mod is there that could have land of it.
+         */
+        internal fun isNew(folder: Path?, farMods: Boolean): Boolean = folder != null && !farMods && !hasRegions(folder)
+
+        /** Whether there is a region file in [folder] or the folders of its layers. */
+        private fun hasRegions(folder: Path): Boolean = try {
+            Files.isDirectory(folder) && Files.walk(folder, LAYERS_DEEP).use { files -> files.anyMatch { it.toString().let { name -> name.endsWith(".zip") || name.endsWith(".png") } } }
+        } catch (e: Exception) {
+            true
+        }
+
+        private const val LAYERS_DEEP = 4
     }
 }

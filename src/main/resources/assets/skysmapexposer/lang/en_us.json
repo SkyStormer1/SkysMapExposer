@@ -137,6 +137,7 @@
   "skysmapexposer.dimension.nether": "Nether",
   "skysmapexposer.dimension.end": "End",
   "skysmapexposer.common.no_bluemap": "This server has no BlueMap in the settings",
+  "skysmapexposer.common.which_world": "The map mod has not said yet which of this server's worlds you are in; try again in a moment, or pick the world on the map",
   "skysmapexposer.common.not_in_world": "Not in a world",
   "skysmapexposer.common.no_copies_folder": "This server has no folder for copies",
   "skysmapexposer.common.not_on_server": "%s is not on the server",
