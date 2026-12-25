@@ -391,5 +391,6 @@
   "skysmapexposer.serverdata.disk_low": "Speicherplatz knapp: noch %s frei. Gespeichert wird in %s. Unter 1 GB pausieren Server-Terrain und Live-Sync.",
   "skysmapexposer.serverdata.mod_problem": "%s: %s",
   "skysmapexposer.serverdata.your_map": "deiner Karte",
-  "skysmapexposer.voxy.sync_turned_off": "Fernsicht Live-Sync ist jetzt aus."
+  "skysmapexposer.voxy.sync_turned_off": "Fernsicht Live-Sync ist jetzt aus.",
+  "skysmapexposer.backup.changed_meanwhile": "Deine Karte hat sich inzwischen geändert; versuche es erneut."
 }
