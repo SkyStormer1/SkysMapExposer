@@ -2,7 +2,7 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
-## Unreleased
+## 1.13.0
 
 - A terrain fill no longer waits a minute for each flat tile BlueMap refuses, such as with a 403: it goes on and tries again later, as it already did for 3D tiles.
 - Far less often a crash in Voxy ("biome is null") during a far terrain fill, live sync or land from the server: Voxy can crash when several new biomes reach it at once, so it is told of them one at a time first.
