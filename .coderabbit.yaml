@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  # Only what matters: "assertive" also comments on style, which ktlint checks already.
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+    # Besides main, which is always reviewed.
+    base_branches:
+      - stable-.*
+      - combined-next
+  path_filters:
+    - "!docs/**"
+    - "!gradle/wrapper/**"
+    - "!**/*.png"
+  path_instructions:
+    - path: "**/*.{kt,java}"
+      instructions: >-
+        Comments like `//? if >=26.4 {` and `/*? ... ?*/` are Stonecutter's: the code between them is for one Minecraft
+        version, and may be commented out on purpose. Hooks into other mods are optional (`require = 0`) and must fail safely.
