@@ -637,6 +637,17 @@ class DhTarget private constructor(
         session?.dhGround?.knows(dimension, chunk.pos.x(), chunk.pos.z())
     }
 
+    /**
+     * DH holds a thousand chunks in line for each of its threads, then throws away the one farthest from you for each new one.
+     * It has kept up in every fill tried (782 in line at most, of 4,000, in one of 22,000 chunks), so this is only for when it can't.
+     */
+    override fun busy(): Boolean = try {
+        SharedApi.WORLD_CHUNK_UPDATE_MANAGER.getByLevelWrapper(wrapper as ILevelWrapper)?.let { it.queuedCount > maxOf(ENOUGH_IN_LINE, it.maxSize / 2) } ?: false
+    } catch (e: LinkageError) {
+        // Not in DH's API: a version without it is given chunks as fast as they are made.
+        false
+    }
+
     /** DH only puts the chunk in line here, which is quick. */
     override fun accept(chunk: BuiltChunk, prepared: Any?) {
         prepared as Prepared
@@ -723,6 +734,9 @@ class DhTarget private constructor(
     }
 
     companion object {
+        /** Not waited for with fewer than this in line, half the least it holds. */
+        private const val ENOUGH_IN_LINE = 500
+
         /** How DH begins its failure for a place it could not read, found in the code of 3.3.3, 3.3.4 and 3.4.1. */
         private const val DH_COULD_NOT_READ = "Unable to find/generate any data"
 

@@ -139,6 +139,13 @@ internal object FillHires {
         private val shared = SharedTiles<HiresTileEntry?>(KEPT_TILES)
         private val spare = sparesOf(job.session)
 
+        /** Whether a tile came with the time BlueMap last changed it, and whether one came without. */
+        @Volatile private var dated = false
+        @Volatile private var undated = false
+
+        /** Whether this BlueMap gives its 3D tiles no dates, by those it sent so far. */
+        val noDates: Boolean get() = undated && !dated
+
         /** How many pieces not yet started read each tile. */
         private val later = ConcurrentHashMap<Long, Int>()
 
@@ -163,6 +170,7 @@ internal object FillHires {
             var modifiedAt = modified[key] ?: 0L
             val bytes = saved ?: (job.outage.ask(key) { blueMap.fetchHires(job.map, tx, tz) } as? BlueMap.TileReply.Image)?.let {
                 modifiedAt = it.modifiedAtMs
+                if (modifiedAt == 0L) undated = true else dated = true
                 it.bytes
             }
             if (saved == null) progress.record(tx to tz, bytes?.size?.toLong() ?: 0L)
@@ -194,6 +202,10 @@ internal object FillHires {
         }
     }
 
+    /**
+     * Makes [pieces] from their 3D tiles. Returns those left when there were [chunkCap] chunks of 3D ground, for the
+     * flat tiles: left out, the middle of a Hybrid fill stayed empty.
+     */
     internal fun runHiresPieces(
         job: FillJob,
         blueMap: BlueMap,
@@ -206,8 +218,8 @@ internal object FillHires {
         tracker: TileProgress,
         flatBefore: FlatBefore?,
         chunkCap: Int,
-    ) {
-        val tb = job.textureBlocks ?: return
+    ): Set<Pair<Int, Int>> {
+        val tb = job.textureBlocks ?: return emptySet()
         // One rebuilder for each rebuilding thread: each keeps its own working space.
         val rebuilders = ThreadLocal.withInitial { job.makers.rebuilder(tb) }
         val progress = job.progress
@@ -238,6 +250,7 @@ internal object FillHires {
             updateFillMessage(job)
         }
 
+        var full = false
         while (!job.cancelled && progress.active.isNotEmpty()) {
             // Never more than a few pieces ahead of what the mods have taken, one with memory running
             // short; and none while one is behind.
@@ -247,7 +260,11 @@ internal object FillHires {
             if (holdUp() != null) while (pending.isNotEmpty() && !job.cancelled) finish(pending.removeFirst())
             if (short) tiles.release()
             beforePiece(job)
-            if (job.cancelled || job.session.voxySyncIndex.countHires3d(job.dimension) >= chunkCap) break
+            if (job.cancelled) break
+            if (job.session.voxySyncIndex.countHires3d(job.dimension) >= chunkCap) {
+                full = true
+                break
+            }
             val piece = nextPiece(job, left, retries)
             if (piece == null) {
                 if (pending.isNotEmpty()) finish(pending.removeFirst()) else if (!waitForRetries(job, retries)) break
@@ -257,6 +274,7 @@ internal object FillHires {
             val lastTry = retries.lastTry(piece)
             val done = if (retries.again(piece)) emptyList() else tiles.starting(pieceTiles)
             val plan = collectPieceChunks(piece, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = System.currentTimeMillis())
+            if (tiles.noDates) plan.leaveUndated()
             if (plan.chunks.isEmpty()) {
                 tiles.lastUsed(done)
                 retries.done(piece)
@@ -275,6 +293,7 @@ internal object FillHires {
         }
         while (pending.isNotEmpty() && !job.cancelled) finish(pending.removeFirst())
         waitWhileBusy(job)
+        return if (full) left.rest().toSet() + retries.rest() else emptySet()
     }
 
     /** What came of [piece], waited for a little at a time, so a stop is heard at once; null when stopped. */

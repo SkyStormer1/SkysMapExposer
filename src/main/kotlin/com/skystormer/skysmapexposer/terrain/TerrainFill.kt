@@ -300,15 +300,22 @@ object TerrainFill {
         val plan = FillPlan(job, blueMap)
         val tracker = trackerFor(job, plan.hiresPieces.values, plan.surfacePieces.values)
         val counts = Counts()
-        plan.detailed?.let {
+        job.pieces3d = plan.hiresPieces.keys
+        job.bothWays = plan.hiresPieces.keys intersect plan.surfacePieces.keys
+        val left = plan.detailed?.let {
             runHiresPieces(
                 job, blueMap, downloads, builders, it.layout, it.textures, plan.hiresPieces, counts, tracker.hires, plan.flat?.before,
-                chunkCap = if (job.source == Config.TerrainFillSource.HYBRID) HybridCore.MOST_CHUNKS else Int.MAX_VALUE,
+                chunkCap = job.most3d,
             )
-        }
-        val more = plan.detailed == null || (!job.cancelled && job.progress.active.isNotEmpty() && plan.surfacePieces.isNotEmpty())
+        }.orEmpty()
+        if (left.isNotEmpty()) Log.info("Terrain fill: as much 3D ground as there may be, so the {} pieces left of it are made from flat tiles", left.size)
+        val fromFlat = plan.surfacePieces + plan.flatTiles(job, left)
+        val more = plan.detailed == null || (!job.cancelled && job.progress.active.isNotEmpty() && fromFlat.isNotEmpty())
         if (plan.flat != null && more) {
-            runSurfacePieces(job, blueMap, downloads, plan.flat.layout, plan.flat.rendered, plan.surfacePieces, counts, tracker.surface, plan.flat.before)
+            runSurfacePieces(job, blueMap, downloads, plan.flat.layout, plan.flat.rendered, fromFlat, counts, tracker.surface, plan.flat.before) { piece ->
+                plan.surfacePieces[piece]?.let(tracker.surface::finishPiece)
+                if (piece in left) tracker.hires.finishPiece(plan.hiresPieces.getValue(piece))
+            }
         }
         finishMessage(job, counts, is3d = plan.hiresPieces.isNotEmpty())
     }

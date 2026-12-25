@@ -35,6 +35,10 @@ One section per version, newest first, written from the commits when the version
 - Live sync no longer asks for a damaged tile every two seconds, but waits longer each time.
 - **Live sync pauses while less than 1 GB is free on your drive**, and carries on once more than 1.25 GB is. The warning about a full drive now also comes in single player and on servers that send no land.
 - An error in Voxy no longer stops live sync for your map, Bobby and Distant Horizons. Voxy is tried again, after a while longer each time, and gets what it missed.
+- A terrain fill waits for Distant Horizons should it fall far behind, as it throws chunks away when its line is full.
+- A **Hybrid 3D + horizon** fill keeps its 3D terrain at the edge, where it wrote flat terrain over a strip up to 64 blocks wide.
+- A **Hybrid 3D + horizon** fill no longer leaves the middle empty once there are 400,000 chunks of 3D terrain: the rest is filled from the flat map.
+- A 3D terrain fill no longer downloads tiles over land you explored if your BlueMap gives them no date, as it could not use them.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
 - The game no longer freezes for a few seconds now and then with the full map open and the sea floor shown, after zooming out or moving the map a lot, nor waits for the sea floor's downloads. Those also use the processor less.

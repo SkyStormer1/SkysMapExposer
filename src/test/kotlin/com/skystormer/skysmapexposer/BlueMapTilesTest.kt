@@ -21,6 +21,9 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncTiles
 import com.skystormer.skysmapexposer.terrain.LiveSyncTools
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.BiomePicker
+import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
+import com.skystormer.skysmapexposer.terrain.FillDelivery
 import com.sun.net.httpserver.HttpServer
 import net.minecraft.core.registries.Registries
 import net.minecraft.world.level.ChunkPos
@@ -201,6 +204,83 @@ class BlueMapTilesTest {
         val (near, far) = mod.given.keys.partition { it.x() < 300 }
         assertEquals((0..7).flatMap { x -> (0..7).map { z -> ChunkPos(x, z) } }.toSet(), near.toSet())
         assertEquals((312..340).flatMap { x -> (0..31).map { z -> ChunkPos(x, z) } }.toSet(), far.toSet())
+    }
+
+    /** Flat tiles 0 and 10, as in the Hybrid fill above, and 3D ones over both the middle and the edge of the 3D ground. */
+    private fun hybridGround() {
+        settings(flat = 500, lods = 2)
+        for (x in listOf(0, 2)) answers[flatPath(x, 0, lod = 2)] = TestGround.png(500, { px, pz -> if (px < 100 && pz < 100) 0xFF7F7F7F.toInt() else 0 }, { _, _ -> 30 })
+        flat(0, 0, 30, 500)
+        flat(10, 0, 30, 500)
+    }
+
+    @Test
+    fun `at the edge of a Hybrid fill's 3D ground a chunk is made once, flat only where there is no 3D tile`() {
+        hybridGround()
+        // Under chunks 312 and 313, in the last piece of 3D ground, chunks 312 to 315. None over z 64 and on.
+        for (z in 0..1) hires(156, z, 24)
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.HYBRID, 340, mod, game.target)
+        TerrainFill.work(job)
+        assertWent(job, mod)
+        game.settle()
+        fun is3d(x: Int, z: Int) = VoxySyncIndex.isHires3d(game.session.voxySyncIndex.get(OVERWORLD, x, z))
+        for (z in 0..3) {
+            for (x in 312..313) {
+                assertTrue(is3d(x, z), "$x $z")
+                assertEquals(24, game.top(x * 16 + 5, z * 16 + 5))
+            }
+            assertFalse(is3d(314, z))
+            assertEquals(30, game.top(314 * 16 + 5, z * 16 + 5))
+        }
+        for (z in 4..7) {
+            assertFalse(is3d(312, z))
+            assertEquals(30, game.top(312 * 16 + 12, z * 16 + 5), "no 3D tile there")
+        }
+        // Once in all, or [Mod] would have said so.
+        assertTrue(ChunkPos(312, 0) in mod.given && ChunkPos(312, 4) in mod.given)
+
+        // Nor does the next fill put flat ground there, once Voxy says what it has.
+        TerrainFill.work(fill(Config.TerrainFillSource.HYBRID, 340, game.target))
+        game.settle()
+        assertTrue(is3d(312, 0) && is3d(313, 3))
+    }
+
+    @Test
+    fun `a Hybrid fill with as much 3D ground as there may be fills the middle from flat tiles`() {
+        hybridGround()
+        for (x in 0..3) for (z in 0..3) hires(x, z, 24)
+        val index = game.session.voxySyncIndex
+        for (z in 0 until 50) index.put(OVERWORLD, 10_000, z, 7, 5, true)
+        val mod = Mod(game.session.flatRecord)
+        val job = fill(Config.TerrainFillSource.HYBRID, 20, mod, game.target)
+        assertEquals(400_000, job.most3d)
+        job.most3d = 50
+        TerrainFill.work(job)
+        assertWent(job, mod)
+        game.settle()
+        assertEquals((0..20).flatMap { x -> (0..20).map { z -> ChunkPos(x, z) } }.toSet(), mod.given.keys.toSet())
+        assertEquals(30, game.top(5, 5))
+        assertFalse(VoxySyncIndex.isHires3d(index.get(OVERWORLD, 0, 0)))
+    }
+
+    @Test
+    fun `without dates, 3D tiles over ground you explored are not downloaded once that is known`() {
+        settings(flat = null)
+        for (x in 0..15) hires(x, 0, 24)
+        // All explored a day ago, but for the first piece of 4 chunks.
+        val seen = System.currentTimeMillis() - 24 * 60 * 60_000L
+        for (x in 4..31) for (z in 0..1) game.records.visits.record(OVERWORLD, x, z, (seen / 60_000).toInt(), seen)
+        val job = fill(Config.TerrainFillSource.DETAILED_3D, 31, game.target)
+        val ground = ChunkRebuilder(TestGround.blocks, BiomePicker.build(TestGround.registries, OVERWORLD), factory, MIN_Y, HEIGHT)
+        val field = ChunkRebuilder.Tile(TestGround.tile((0 until 32 * 512).map { TestGround.top(it % 512, 10, it / 512, "stone") }), 0, 0)
+        for (chunk in ground.build((4..31).flatMap { x -> (0..1).map { ChunkPos(x, it) } }, listOf(field), ChunkRebuilder.Textures(TestGround.NAMES))) assertTrue(game.target.accept(chunk, replaceExisting = false))
+        game.settle()
+        // One piece at a time, so the first tiles have come before the next are asked for.
+        val plan = FillDelivery.collectPieceChunks(1 to 0, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = System.currentTimeMillis())
+        assertEquals(16, plan.chunks.size)
+        plan.leaveUndated()
+        assertEquals((4..7).flatMap { x -> (2..3).map { ChunkPos(x, it) } }.toSet(), plan.chunks.toSet(), "only what Voxy has nothing for")
     }
 
     @Test

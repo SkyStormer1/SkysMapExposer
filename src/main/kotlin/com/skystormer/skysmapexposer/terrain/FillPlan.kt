@@ -51,9 +51,15 @@ internal class FillPlan(job: FillJob, blueMap: BlueMap) {
         }
         surfacePieces = if (flat == null || !fromFlat) emptyMap() else {
             fun past3d(at: Int, centre: Int) = abs(at * BATCH + BATCH / 2 - centre) > radius3d
-            buildPiecesFromTiles(flat.rendered, flat.layout.tileSize, job.centre, job.radiusChunks)
-                .filter { (x, z) -> detailed == null || past3d(x, job.centre.x()) || past3d(z, job.centre.z()) }
-                .associateWith { pieceSurfaceTiles(it, flat.layout.tileSize, flat.rendered, job.centre, job.radiusChunks).toSet() }
+            flatTiles(
+                job,
+                buildPiecesFromTiles(flat.rendered, flat.layout.tileSize, job.centre, job.radiusChunks)
+                    .filter { (x, z) -> detailed == null || past3d(x, job.centre.x()) || past3d(z, job.centre.z()) },
+            )
         }
     }
+
+    /** [pieces], each with the flat tiles it needs. */
+    fun flatTiles(job: FillJob, pieces: Collection<Pair<Int, Int>>): Map<Pair<Int, Int>, Set<Pair<Int, Int>>> = if (flat == null) emptyMap() else
+        pieces.associateWith { pieceSurfaceTiles(it, flat.layout.tileSize, flat.rendered, job.centre, job.radiusChunks).toSet() }
 }

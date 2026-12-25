@@ -56,9 +56,7 @@ internal object FillDelivery {
                             canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
                     } == true
-                    if (accepted) {
-                        synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
-                    }
+                    if (accepted) went(job, target, chunk.pos, is3d)
                 } else {
                     val form = made[target]
                     val ok = progress.use(target, nowIn()) {
@@ -71,10 +69,16 @@ internal object FillDelivery {
                             { visits.seenSince(job.dimension, x, z, plan.at) || loadedForFill(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
                         ) { target.accept(chunk, form) }
                     } == true
-                    if (ok) synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
+                    if (ok) went(job, target, chunk.pos, is3d)
                 }
             }
         }
+    }
+
+    /** [target] took chunk [pos]. */
+    private fun went(job: FillJob, target: FillTarget, pos: ChunkPos, is3d: Boolean) {
+        synchronized(job.sent) { job.sent[target.name] = (job.sent[target.name] ?: 0) + 1 }
+        if (is3d && Math.floorDiv(pos.x(), BATCH) to Math.floorDiv(pos.z(), BATCH) in job.bothWays) job.from3d.getOrPut(target) { HashSet() } += pos
     }
 
     internal fun collectPieceChunks(
@@ -108,6 +112,7 @@ internal object FillDelivery {
             val z = pos.z()
             val wanting = ArrayList<FillTarget>(progress.active.size)
             for (target in progress.active.toList()) {
+                if (!targetHires3d && pos in job.from3d[target].orEmpty()) continue
                 if (target is VoxyTarget) {
                     if (serverSends(job, target, x, z)) continue
                     // Voxy is asked about four chunks at once.
@@ -115,7 +120,7 @@ internal object FillDelivery {
                     val mask = columns[column] ?: progress.use(target, nowIn()) { target.wantsSectionColumn(column.first, column.second) } ?: continue
                     columns[column] = mask
                     val synced = job.session.voxySyncIndex.get(job.dimension, x, z)
-                    val planned = VoxyChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade, nowMs)
+                    val planned = VoxyChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
                     if (planned.action != VoxySyncPolicy.ChunkAction.SKIP) {
                         wanting += target
                         plan.voxy[pos] = planned
@@ -161,6 +166,15 @@ internal object FillDelivery {
          */
         fun leaveOut(failed: Set<Pair<Int, Int>>, tilesOver: (ChunkPos) -> List<Pair<Int, Int>>) {
             if (failed.isNotEmpty()) chunks.removeAll { pos -> tilesOver(pos).any { it in failed } }
+        }
+
+        /**
+         * Leaves out the chunks that only a tile with a date can be proven newer for, on a BlueMap that gives none: ground you
+         * explored. Their tiles would be downloaded to be thrown away ([VoxySyncPolicy.shouldApplyTile]).
+         */
+        fun leaveUndated() {
+            for (pos in chunks) if (voxy[pos]?.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER) wanted[pos]?.removeAll { it is VoxyTarget }
+            chunks.removeAll { wanted[it].isNullOrEmpty() }
         }
 
         /** What BlueMap has for each chunk that is for Voxy, by [hashOf]. One that gives null is not for Voxy after all. */

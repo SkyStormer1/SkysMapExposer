@@ -67,6 +67,14 @@ internal object FillJobs {
         var aroundZ = centre.z()
         val sent = LinkedHashMap<String, Int>().also { m -> targets.forEach { m[it.name] = 0 } }
         val progress = FillProgress(targets, Ui.nameOf(dimension))
+        /** How many chunks of 3D ground there may be; the rest is made from flat tiles. */
+        var most3d = if (source == Config.TerrainFillSource.HYBRID) HybridCore.MOST_CHUNKS else Int.MAX_VALUE
+        /** The pieces made from 3D tiles ([FillPlan]): the flat tiles only fill what is missing there. */
+        var pieces3d: Set<Pair<Int, Int>> = emptySet()
+        /** Those of [pieces3d] gone through again for the flat tiles, at the edge of a Hybrid fill's 3D ground. */
+        var bothWays: Set<Pair<Int, Int>> = emptySet()
+        /** What each mod got from 3D tiles in [bothWays]: a mod may take a while to say it has it, and is not given flat ground for it. */
+        val from3d = HashMap<FillTarget, HashSet<ChunkPos>>()
         @Volatile var endedAt = 0L
         @Volatile var thread: Thread? = null
         /** Once what it wrote is on the session's records, and those are handed over to be saved. */

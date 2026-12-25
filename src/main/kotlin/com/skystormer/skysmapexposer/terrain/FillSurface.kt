@@ -31,6 +31,7 @@ internal object FillSurface {
 
     internal class CachedSurface(val tile: BlueMapPicture.Tile, val modifiedAtMs: Long)
 
+    /** Makes [pieces] from their flat tiles. [settled] is told of each as it is over. */
     internal fun runSurfacePieces(
         job: FillJob,
         blueMap: BlueMap,
@@ -41,6 +42,7 @@ internal object FillSurface {
         counts: Counts,
         tracker: TileProgress,
         flatBefore: FlatBefore,
+        settled: (Pair<Int, Int>) -> Unit = { tracker.finishPiece(pieces.getValue(it)) },
     ) {
         val tileSize = layout.tileSize
         val builder = job.makers.surfaceBuilder(job.vanillaColors, ChunkMakers.guideFor(job.dimension), tileSize)
@@ -75,7 +77,7 @@ internal object FillSurface {
         fun settle(piece: Pair<Int, Int>, missed: Boolean) {
             if (!missed || !retries.failed(piece, System.currentTimeMillis())) {
                 retries.done(piece)
-                tracker.finishPiece(pieces.getValue(piece))
+                settled(piece)
             }
             updateFillMessage(job)
         }
