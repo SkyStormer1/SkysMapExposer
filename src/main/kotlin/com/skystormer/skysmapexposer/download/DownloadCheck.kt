@@ -27,10 +27,11 @@ object DownloadCheck {
 
     /**
      * Each region's files' bytes in [folders] (your map's region files: Xaero's `x_z.zip`, JourneyMap's
-     * `x,z.png` and `c.x.z.jmc`), by region, packed. Into [copied], if given, the same for only the
-     * files a download copies aside before writing (not JourneyMap's chunk cache), in the same pass.
+     * `x,z.png` and `c.x.z.jmc`), by region, packed. Into [copied], if given, what a download copies
+     * aside of them before writing, in the same pass: the whole file, but of JourneyMap's chunk
+     * cache only earlier downloads' chunks, so no more than [ofCache], a downloaded region's size.
      */
-    fun sizesIn(folders: List<Path>, copied: MutableMap<Long, Long>? = null): Map<Long, Long> {
+    fun sizesIn(folders: List<Path>, copied: MutableMap<Long, Long>? = null, ofCache: Long = Long.MAX_VALUE): Map<Long, Long> {
         val sizes = HashMap<Long, Long>()
         for (folder in folders) {
             if (!Files.isDirectory(folder)) continue
@@ -44,7 +45,8 @@ object DownloadCheck {
                             continue
                         }
                         sizes.merge(packXZ(x, z), bytes, Long::plus)
-                        if (copied != null && Backups.regionOf(file.fileName.toString()) != null) copied.merge(packXZ(x, z), bytes, Long::plus)
+                        val aside = if (Backups.regionOf(file.fileName.toString()) != null) bytes else minOf(bytes, ofCache)
+                        copied?.merge(packXZ(x, z), aside, Long::plus)
                     }
                 }
             } catch (e: Exception) {
@@ -62,11 +64,14 @@ object DownloadCheck {
      * What writing [regions] may take, [perRegion] bytes each ([typical]): what a downloaded region
      * takes, edges and all, so the total comes out about right for a whole download. Each region
      * your map has ([sizes], by region, [sizesIn]) is also copied aside first: its [copied] bytes
-     * are added, since a well explored region can be far bigger than a downloaded one.
+     * are added, since a well explored region can be far bigger than a downloaded one; less the
+     * [notCopied] bytes of those left out by what is chosen to be backed up.
      */
-    fun estimate(regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?, copied: Map<Long, Long> = emptyMap()): Estimate {
+    fun estimate(
+        regions: Collection<Pair<Int, Int>>, sizes: Map<Long, Long>, perRegion: Long, free: Long?, total: Long?, copied: Map<Long, Long> = emptyMap(), notCopied: Long = 0L,
+    ): Estimate {
         val newRegions = regions.count { (x, z) -> packXZ(x, z) !in sizes }
-        val copies = regions.sumOf { (x, z) -> copied[packXZ(x, z)] ?: 0L }
+        val copies = (regions.sumOf { (x, z) -> copied[packXZ(x, z)] ?: 0L } - notCopied).coerceAtLeast(0L)
         return Estimate(regions.size, newRegions, regions.size * perRegion + copies, perRegion, free, total)
     }
 
@@ -107,8 +112,7 @@ object DownloadCheck {
     private fun learned(): Map<String, Pair<Long, Int>> {
         if (!Files.isRegularFile(LEARNED)) return emptyMap()
         return try {
-            val properties = java.util.Properties()
-            Files.newInputStream(LEARNED).use(properties::load)
+            val properties = SafeFiles.readProperties(LEARNED)
             properties.stringPropertyNames().mapNotNull { k ->
                 val parts = properties.getProperty(k).trim().split(" ")
                 val mean = parts.getOrNull(0)?.toLongOrNull()

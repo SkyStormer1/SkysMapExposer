@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.download
 
 import com.skystormer.skysmapexposer.Ui
+import java.nio.file.Path
 
 /** Which of Xaero's layers BlueMap's picture belongs in ([XaeroWriter.blueMapLayer]); no Minecraft or Xaero classes, for tests. */
 object MapLayers {
@@ -15,6 +16,16 @@ object MapLayers {
      * layer's start. Anything else, read from a file, would make a folder of that name.
      */
     fun validLayer(layer: Int): Boolean = layer == SURFACE || layer == Int.MIN_VALUE || layer in -128..127
+
+    /** The highest block of cave [layer]. */
+    fun topOf(layer: Int): Int = layer * 16 + 15
+
+    /**
+     * The layer a map draws now in the dimension you are in, with its region files in [folder]. Xaero looks for the ground
+     * from [start] down, [depth] blocks deep: from the top of the world where [start] is [Int.MIN_VALUE] (its "Full" cave
+     * mode). [ignoresHeightmaps] is its setting of that name.
+     */
+    class Drawn(val layer: Int, val folder: Path, val start: Int = SURFACE, val depth: Int = 0, val ignoresHeightmaps: Boolean = false)
 
     /**
      * What a BlueMap map of a dimension with a ceiling (the Nether) shows. Most servers leave

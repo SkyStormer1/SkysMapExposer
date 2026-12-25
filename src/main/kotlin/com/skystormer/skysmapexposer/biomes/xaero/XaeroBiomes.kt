@@ -1,7 +1,7 @@
 package com.skystormer.skysmapexposer.biomes.xaero
 
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
 import com.skystormer.skysmapexposer.Squares
 import com.skystormer.skysmapexposer.packXZ
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
@@ -45,7 +45,7 @@ import java.nio.file.Path
  * the square, the choice of biomes changes or new guesses arrive. An error switches that map's
  * drawing off until you rejoin and is told once ([HookErrors]), as on JourneyMap. Client thread only.
  */
-object BiomeHighlight {
+object XaeroBiomes {
 
     /**
      * A square's rectangles, and the texture they were traced from. The texture is held weakly:
@@ -61,7 +61,7 @@ object BiomeHighlight {
      * it has no file for or has not loaded (zoomed far out it never does, and BlueMap's picture is
      * drawn there instead), and over the pixels it has none for in the rest.
      */
-    private class Guesses(val folder: Path, val target: Backfill.Target) {
+    private class Guesses(val folder: Path, val target: XaeroTerrainPlan.Target) {
         private val regionsKnown = target.session.regionAges.isKnown(target.regionFolder)
         private var lastRegion = Long.MIN_VALUE
         private var last: BiomeGrids.Grid? = null
@@ -89,11 +89,9 @@ object BiomeHighlight {
 
     /** The guesses for Xaero's map as it is now, or null where there are none to use (not the surface, not the overworld, no BlueMap). */
     private fun guessesFor(processor: MapProcessor): Guesses? {
-        val target = Backfill.target(processor)?.takeIf { OverlayBiomes.guesses(it.dimensionId) } ?: return null
+        val target = XaeroTerrainPlan.target(processor)?.takeIf { OverlayBiomes.guesses(it.dimensionId) } ?: return null
         return Guesses(OverlayBiomes.folder(target.session, target.mapId), target)
     }
-
-    private var wantedAt = 0L
 
     /**
      * The time this frame has spent tracing ([rectsOf]), which stops at [TRACE_BUDGET_NS] for the
@@ -108,25 +106,19 @@ object BiomeHighlight {
      * it never mapped; and for the rest of the screen zoomed far out, coarse.
      */
     private fun wantGuesses(processor: MapProcessor, view: MapViewport) {
-        val now = System.currentTimeMillis()
-        if (now - wantedAt < WANT_MILLIS) return
-        wantedAt = now
+        if (!OverlayBiomes.mayLook()) return
         val guesses = guessesFor(processor) ?: return
         val target = guesses.target
         val onScreen = view.squares(REGION)
         if (onScreen.count > MAX_LOOKED_REGIONS) return
-        // The view is centred on the camera, so its middle is where you look.
-        val regions = onScreen.nearestFirst()
-        // At any zoom: guesses made before are read from disk, so they show zoomed out too; beyond
-        // the nearest, coarse, whatever Xaero has there, as zoomed that far out it loads none of it.
-        val near = regions.take(OverlayBiomes.MAX_ON_SCREEN)
-        val far = regions.drop(OverlayBiomes.MAX_ON_SCREEN)
         // Looking for gaps takes a while in a region Xaero has whole: a millisecond's worth a time, the rest in a later round.
         val until = System.nanoTime() + GAPS_BUDGET_NS
         val level = levelOnScreen(processor)
-        // Only where Xaero has nothing: no file at all, or chunks it never mapped.
-        val wanted = near.filter { (rx, rz) -> guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until) }
-        OverlayBiomes.want(target.session, target.dimensionId, target.mapId, wanted, far)
+        // Only where Xaero has nothing: no file at all, or chunks it never mapped. Beyond the nearest, coarse, whatever
+        // Xaero has there, as zoomed that far out it loads none of it.
+        OverlayBiomes.wantOnScreen(target.session, target.dimensionId, target.mapId, onScreen, far = { onScreen.nearestFirst(OverlayBiomes.MAX_ON_SCREEN + OverlayBiomes.MAX_FAR) }) { rx, rz ->
+            guesses.noXaeroFile(rx, rz) || hasGaps(processor, rx, rz, level, until)
+        }
     }
 
     /** [hasGaps]' answers, each asked again after [GAPS_MILLIS]: (when, whether). */
@@ -143,16 +135,10 @@ object BiomeHighlight {
         gapsKnown[key]?.let { (at, gaps) -> if (now - at < GAPS_MILLIS) return gaps }
         if (System.nanoTime() > until) return false
         val layer = processor.currentCaveLayer
-        var gaps = false
-        if (processor.getLeafMapRegion(layer, regionX, regionZ, false)?.isLoaded == true) {
-            search@ for (cz in 0 until 32) for (cx in 0 until 32) {
-                if (Backfill.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true) {
-                    gaps = true
-                    break@search
-                }
-            }
+        val gaps = if (processor.getLeafMapRegion(layer, regionX, regionZ, false)?.isLoaded == true) {
+            anyOf(0 until 32) { cz, cx -> XaeroTerrainPlan.xaeroHasNothing(processor, regionX * 32 + cx, regionZ * 32 + cz) == true }
         } else {
-            gaps = leveledGaps(processor, layer, regionX, regionZ, level) ?: return false
+            leveledGaps(processor, layer, regionX, regionZ, level) ?: return false
         }
         if (gapsKnown.size > MAX_GAPS_KNOWN) gapsKnown.clear()
         gapsKnown[key] = now to gaps
@@ -164,38 +150,29 @@ object BiomeHighlight {
      * with no biome, looking once in each chunk; null if that copy is not in memory.
      */
     private fun leveledGaps(processor: MapProcessor, layer: Int, regionX: Int, regionZ: Int, level: Int): Boolean? = try {
-        if (level <= 0) {
+        val leveled = if (level <= 0) null else leveledRegion(processor, layer, regionX shr level, regionZ shr level, level)
+        if (leveled == null) {
             null
         } else {
-            val leveled = leveledRegion(processor, layer, regionX shr level, regionZ shr level, level)
-            if (leveled == null) {
-                null
-            } else {
-                // The region is (8 >> level) of the leveled region's squares a side, each pixel (1 << level) blocks.
-                val per = 8 shr level
-                val offX = (regionX and ((1 shl level) - 1)) * per
-                val offZ = (regionZ and ((1 shl level) - 1)) * per
-                val stride = 16 shr level
-                var gaps = false
-                search@ for (cx in 0 until per) for (cz in 0 until per) {
-                    val texture = leveled.getTexture(offX + cx, offZ + cz)
-                    if (texture == null) {
-                        gaps = true
-                        break@search
-                    }
-                    for (px in stride / 2 until SIDE step stride) for (pz in stride / 2 until SIDE step stride) {
-                        if (texture.getBiome(px, pz) == null) {
-                            gaps = true
-                            break@search
-                        }
-                    }
-                }
-                gaps
+            // The region is (8 >> level) of the leveled region's squares a side, each pixel (1 << level) blocks.
+            val per = 8 shr level
+            val offX = (regionX and ((1 shl level) - 1)) * per
+            val offZ = (regionZ and ((1 shl level) - 1)) * per
+            val stride = 16 shr level
+            anyOf(0 until per) { cx, cz ->
+                val texture = leveled.getTexture(offX + cx, offZ + cz)
+                texture == null || anyOf(stride / 2 until SIDE step stride) { px, pz -> texture.getBiome(px, pz) == null }
             }
         }
     } catch (e: RuntimeException) {
         // Xaero's threads may be rebuilding it; asked again next time.
         null
+    }
+
+    /** Whether [has] is true for any two numbers of [side], looking no further than the first. */
+    private inline fun anyOf(side: IntProgression, has: (Int, Int) -> Boolean): Boolean {
+        for (first in side) for (second in side) if (has(first, second)) return true
+        return false
     }
 
     /**
@@ -278,21 +255,17 @@ object BiomeHighlight {
      * the minimap alone keeps it up to date too.
      */
     private fun changed() {
-        pickedColours = BiomePicks.all.values.toHashSet()
         squaresVersion = BiomePicks.version
     }
 
-    private var pickedColours: Set<Int> = emptySet()
-
     /**
-     * [rects] without those of biomes no longer picked, told by colour. Past eight picks two biomes
-     * can share one, and then the one taken away shows until its square is traced again.
+     * [rects] without those of biomes no longer picked, told by number ([BiomePicks.numberOf]), as biomes may share a colour.
      */
     private fun stillPicked(rects: IntArray): IntArray {
-        if ((4 until rects.size step 5).all { rects[it] in pickedColours }) return rects
+        if ((4 until rects.size step 5).all { BiomePicks.colourOfNumber(rects[it]) != null }) return rects
         val out = ArrayList<Int>(rects.size)
         for (i in rects.indices step 5) {
-            if (rects[i + 4] in pickedColours) for (j in 0 until 5) out.add(rects[i + j])
+            if (BiomePicks.colourOfNumber(rects[i + 4]) != null) for (j in 0 until 5) out.add(rects[i + j])
         }
         return out.toIntArray()
     }
@@ -324,7 +297,7 @@ object BiomeHighlight {
 
     /**
      * Xaero's minimap, into its overlay buffer, which it draws over its terrain; the minimap draws
-     * from the finest level. Called only from the minimap's own mixin ([com.skystormer.skysmapexposer.overlay.xaero.MinimapOverlay]),
+     * from the finest level. Called only from the minimap's own mixin ([com.skystormer.skysmapexposer.overlay.xaero.XaeroMinimap]),
      * whose error handling covers this, so none of this needs the minimap installed.
      */
     fun drawMinimap(
@@ -391,7 +364,7 @@ object BiomeHighlight {
     }
 
     /**
-     * [texture]'s picked biomes as rectangles `x0, z0, x1, z1, colour` within its square, in the
+     * [texture]'s picked biomes as rectangles `x0, z0, x1, z1, number` ([BiomePicks.numberOf]) within its square, in the
      * texture's own pixels, remembered.
      */
     private fun rectsOf(
@@ -439,20 +412,20 @@ object BiomeHighlight {
             val next = HashMap<Int, Int>()
             var col = 0
             while (col < cells) {
-                val colour = biomeAt(col * step, row * step)?.let(BiomePicks::colourOf)
-                if (colour == null) {
+                val number = biomeAt(col * step, row * step)?.let(BiomePicks::numberOf)
+                if (number == null) {
                     col++
                     continue
                 }
                 val start = col++
-                while (col < cells && biomeAt(col * step, row * step)?.let(BiomePicks::colourOf) == colour) col++
+                while (col < cells && biomeAt(col * step, row * step)?.let(BiomePicks::numberOf) == number) col++
                 val above = open[start]
-                if (above != null && out[above + 2] == col * step && out[above + 4] == colour) {
+                if (above != null && out[above + 2] == col * step && out[above + 4] == number) {
                     out[above + 3] = (row + 1) * step
                     next[start] = above
                 } else {
                     next[start] = out.size
-                    out.addAll(listOf(start * step, row * step, col * step, (row + 1) * step, colour))
+                    out.addAll(listOf(start * step, row * step, col * step, (row + 1) * step, number))
                 }
             }
             open = next
@@ -464,7 +437,7 @@ object BiomeHighlight {
     private fun drawRects(buffer: VertexConsumer, matrix: Matrix4f, rects: IntArray, pixel: Int, left: Int, top: Int) {
         var i = 0
         while (i < rects.size) {
-            val colour = rects[i + 4]
+            val colour = BiomePicks.colourOfNumber(rects[i + 4]) ?: 0
             val a = (colour ushr 24) / 255f
             val r = ((colour shr 16) and 0xFF) / 255f
             val g = ((colour shr 8) and 0xFF) / 255f
@@ -491,7 +464,6 @@ object BiomeHighlight {
     private const val MAX_SQUARES = 50_000
     private const val MINIMAP = 4
     private const val REGION = BlueMapPicture.REGION
-    private const val WANT_MILLIS = 500L
     private const val TRACE_BUDGET_NS = 2_000_000L
     private val NONE = IntArray(0)
     private const val GAPS_MILLIS = 5_000L

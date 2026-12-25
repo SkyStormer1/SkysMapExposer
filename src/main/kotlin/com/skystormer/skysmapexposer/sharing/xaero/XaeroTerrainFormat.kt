@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.sharing.xaero
 
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
+import com.skystormer.skysmapexposer.backups.VisitedLand
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
@@ -23,7 +25,7 @@ import xaero.map.region.Overlay
  * ([RegionReader]), and read back in to be written into it ([SharedTerrain.readBatch], [SharedRegion]). Every
  * block as Xaero keeps it, so this part works with Xaero's World Map only.
  */
-object TerrainFormat {
+object XaeroTerrainFormat {
 
     /** One step of reading your map ([RegionReader.next]). */
     sealed interface Step {
@@ -83,7 +85,7 @@ object TerrainFormat {
     }
 
     /** Terrain: per chunk its position and 256 blocks (x * 16 + z), each as Xaero keeps it, through the one writer. */
-    class TerrainBody(part: Area) : Collector(part) {
+    class TerrainBody(part: Area, private val explored: (Int, Int) -> Boolean) : Collector(part) {
         private val writer = SharedTerrain.Writer()
 
         override fun chunk(cx: Int, cz: Int, blocks: Array<MapBlock?>) {
@@ -100,7 +102,7 @@ object TerrainFormat {
                     SharedTerrain.SharedOverlay(overlay.state ?: Blocks.AIR.defaultBlockState(), light(overlay), glowing(overlay), overlay.opacity)
                 }.ifEmpty { null }
             }
-            writer.chunk(cx, cz, chunk)
+            writer.chunk(cx, cz, chunk, explored(cx, cz))
         }
 
         override fun pack(header: Header): ByteArray = writer.pack(header)
@@ -128,7 +130,7 @@ object TerrainFormat {
         /** Chunks left out for being from before the season began. */
         var oldChunks = 0
             private set
-        private val age = MapBackup.age(dimensionId, folder)
+        private val age = XaeroBackups.age(dimensionId, folder)
         /** Batches (regions) gone through so far. */
         var batch = 0
             private set
@@ -148,12 +150,14 @@ object TerrainFormat {
             if (processor.mapWorld?.currentDimension?.dimId?.identifier()?.toString() != dimensionId) {
                 return Step.Failed(Ui.text("skysmapexposer.xaero.world_map_switched_dimension"))
             }
+            // Another of the server's worlds: the file would have some of each.
+            if (!XaeroWriter.isShowing(processor, dimensionId, layer, folder)) return Step.Failed(Ui.text("skysmapexposer.xaero.world_map_switched_world"))
             val (part, regions) = parts[batch]
             val collector = collector ?: run {
                 pending.clear()
                 pending.addAll(regions)
                 regionSince = System.currentTimeMillis()
-                TerrainBody(part).also { it.age = age; collector = it }
+                TerrainBody(part) { x, z -> VisitedLand.exploredForFile(ServerRecords.current, dimensionId, x, z) }.also { it.age = age; collector = it }
             }
             val now = System.currentTimeMillis()
             val deadline = System.nanoTime() + budget
@@ -225,7 +229,7 @@ object TerrainFormat {
                 shown ?: return null to why
                 val layer = shown.layer
                 val folder = shown.folder
-                val mapped = SharedTerrain.regionFiles(folder, MapBackup.REGION_FILE) + XaeroWriter.inMemory(shown.processor, layer)
+                val mapped = SharedTerrain.regionFiles(folder, XaeroBackups.REGION_FILE) + XaeroWriter.inMemory(shown.processor, layer)
                 val regions = SharedTerrain.regionsIn(wanted, mapped)
                 if (regions.isEmpty() && wanted == null) return null to Ui.text("skysmapexposer.xaero.nothing_your_map_save")
                 val area = SharedTerrain.fileArea(wanted, regions) ?: return null to Ui.text("skysmapexposer.edit.nothing_your_map_there")
@@ -249,7 +253,7 @@ object TerrainFormat {
         override val regionZ get() = terrain.regionZ
         private val chunks get() = terrain.chunks
 
-        /** The chunks written, whose biomes are now the shared file's real ones ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
+        /** The chunks written, whose biomes are now the shared file's, unconfirmed until you load them ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
         val writtenChunks = ArrayList<Pair<Int, Int>>()
 
         override fun chunkWritten(chunkX: Int, chunkZ: Int, newBiomes: Boolean) {

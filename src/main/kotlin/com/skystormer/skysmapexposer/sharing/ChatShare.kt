@@ -4,8 +4,9 @@ import com.mojang.brigadier.CommandDispatcher
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.Offers
+import com.skystormer.skysmapexposer.OnlinePlayers
 import com.skystormer.skysmapexposer.Ui
-import com.skystormer.skysmapexposer.trimTo
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.sharing.ShareInbox.Companion.ASK
@@ -24,9 +25,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadLocalRandom
 
 /**
- * Sharing waypoints you pick ([WaypointShare]) with another player of this mod through private
+ * Sharing waypoints you pick ([XaeroWaypoints]) with another player of this mod through private
  * messages (`/msg`), so it works on any server without anything installed there, and nobody else
- * sees it. Terrain is far too big for chat; it goes by file ([TerrainFiles]).
+ * sees it. Terrain is far too big for chat; it goes by file ([XaeroTerrainSave]).
  *
  * The waypoints are packed as one batch ([ShareFormat]), written as characters chat lets through
  * ([ChatChars]) and sent as numbered private messages. A vanilla server adds 20 to a player's spam
@@ -61,6 +62,9 @@ object ChatShare {
      */
     private const val WHISPER_ANSWER_TICKS = 40
 
+    /** How long no trust note is tried after the server refused one: ten minutes. */
+    private const val REFUSED_PAUSE_TICKS = 10 * 60 * 20
+
     private val NO_MSG = Regex("unknown (or incomplete )?command", RegexOption.IGNORE_CASE)
     private const val KEEP_RECEIVED = 5
     /** Most waypoints sent as Xaero's lines, a chat line each. */
@@ -93,6 +97,9 @@ object ChatShare {
 
     private val notes = ArrayDeque<Note>()
 
+    /** Those of [notes] that went out. */
+    private val sentNotes = SentNotes(WHISPER_ANSWER_TICKS, REFUSED_PAUSE_TICKS)
+
     /** Xaero's waypoint lines waiting for their turn: who to (null for everyone, in chat), and the line. */
     private val plain = ArrayDeque<Pair<String?, String>>()
     private var plainSent = 0
@@ -116,10 +123,7 @@ object ChatShare {
     val sending: Boolean get() = outgoing != null || plain.isNotEmpty()
 
     /** The names of everyone else on the server, to share with. */
-    fun others(): List<String> {
-        val me = myName()
-        return Minecraft.getInstance().connection?.onlinePlayers.orEmpty().map { it.profile.name() }.filter { it != me }.sortedBy { it.lowercase() }
-    }
+    fun others(): List<String> = OnlinePlayers.names()
 
     /** Your name, or null when not in a world. Client thread. */
     fun myName(): String? = Minecraft.getInstance().player?.gameProfile?.name()
@@ -172,11 +176,12 @@ object ChatShare {
 
     /**
      * Tells [to] by private message that you now trust them for pings, or no longer do, then calls
-     * [sent]. Not called if the note never goes: you left first, or they did. The same note to
-     * the same player while one is already waiting is not queued twice.
+     * [sent]. Not called if the note never goes: you left first, or they did, or the server refused
+     * it ([SentNotes]). The same note to the same player while one is already waiting is not queued twice.
      */
     fun trustNote(to: String, trusts: Boolean, sent: () -> Unit = {}) {
         val body = ShareInbox.trustBody(me(), trusts)
+        if (!sentNotes.mayGo(ticks) || sentNotes.isOpen(to, body)) return
         if (notes.none { it.to == to && it.body == body }) notes.addLast(Note(to, body, sent))
     }
 
@@ -223,6 +228,7 @@ object ChatShare {
         watchEnded = true
         pings.clear()
         notes.clear()
+        sentNotes.refused(ticks)
         plain.clear()
         stop(message)
     }
@@ -253,6 +259,7 @@ object ChatShare {
         outgoing = null
         pings.clear()
         notes.clear()
+        sentNotes.forget()
         plain.clear()
         inbox.forget()
         receivedWaypoints.clear()
@@ -260,6 +267,7 @@ object ChatShare {
 
     fun tick() {
         ticks++
+        sentNotes.tick(ticks)
         tickPings()
         tickPlain()
         outgoing?.let { tickOutgoing(it) }
@@ -318,7 +326,7 @@ object ChatShare {
         if (others().none { it == to }) return
         whisper(to, body, connection)
         lastWasShare = false
-        note?.sent?.invoke()
+        note?.let { sentNotes.sent(it.to, it.body, ticks, it.sent) }
     }
 
     private fun tickOutgoing(out: Outgoing) {
@@ -361,7 +369,7 @@ object ChatShare {
 
     private class ReceivedWaypoints(val from: String, val dimensionId: String, val waypoints: List<ShareFormat.SharedWaypoint>)
 
-    private val receivedWaypoints = LinkedHashMap<Int, ReceivedWaypoints>()
+    private val receivedWaypoints = Offers<ReceivedWaypoints>(KEEP_RECEIVED)
 
     private val unpacking = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer chat share"))
 
@@ -417,35 +425,27 @@ object ChatShare {
         return "${text(args[0])} whispers to you: ${text(args[1])}"
     }
 
-    private fun keepReceived(id: Int, from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>) {
-        receivedWaypoints.remove(id)
-        receivedWaypoints[id] = ReceivedWaypoints(from, dimensionId, waypoints)
-        receivedWaypoints.trimTo(KEEP_RECEIVED, emptyList())
-    }
-
     /** Keeps [waypoints] for [addWaypoints], as a share is kept. Returns the id its button asks for. */
-    fun offerWaypoints(from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>): Int {
-        val id = ThreadLocalRandom.current().nextInt(1 shl 30)
-        keepReceived(id, from, dimensionId, waypoints)
-        return id
-    }
+    fun offerWaypoints(from: String, dimensionId: String, waypoints: List<ShareFormat.SharedWaypoint>): Int =
+        receivedWaypoints.add(ReceivedWaypoints(from, dimensionId, waypoints))
 
     private fun waypointsArrived(received: ShareInbox.Received) {
         val waypoints = received.waypoints
-        keepReceived(received.shareId, received.from, received.dimensionId, waypoints)
+        receivedWaypoints.add(ReceivedWaypoints(received.from, received.dimensionId, waypoints), received.shareId)
         Log.info(
             "Received {} waypoints of the {} from {} ({}), share {}", waypoints.size, received.dimensionId, received.from,
             if (received.verified) "verified" else "unverified", received.shareId,
         )
-        val name = Ui.dimensionName(received.dimensionId) ?: received.dimensionId
+        val name = Ui.nameOf(received.dimensionId)
         val list = waypoints.take(15).joinToString("\n") { "${it.name}  ${it.x}, ${if (it.yIncluded) "${it.y}, " else ""}${it.z}" } +
             if (waypoints.size > 15) Ui.text("skysmapexposer.chat.more", waypoints.size - 15) else ""
         val unverified = if (received.verified) "" else Ui.text("skysmapexposer.chat.unverified")
-        val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name))
-            .append(ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list))
+        val add = ChatButton.of(Ui.text("skysmapexposer.chat.add_waypoints"), "/mapexposer shared ${received.shareId} waypoints", list)
         // One waypoint gets Temp waypoint too; Go to shows the first, the rest listed on the Add button's tip.
-        waypoints.singleOrNull()?.let { line.append(" ").append(ChatCoords.temporaryButton(it.name, it.x, if (it.yIncluded) it.y else null, it.z, received.dimensionId)) }
-        waypoints.firstOrNull()?.let { line.append(" ").append(ChatCoords.goToButton(it.name, it.x, it.y, it.z, received.dimensionId)) }
+        val buttons = waypoints.firstOrNull()?.let {
+            ChatCoords.placeButtons(add, it.name, it.x, if (it.yIncluded) it.y else null, it.z, received.dimensionId, temporary = waypoints.size == 1)
+        }
+        val line = Component.literal(Ui.plural("skysmapexposer.chat.is_sharing", waypoints.size, received.from, unverified, name)).append(buttons ?: add)
         Ui.tell(line)
     }
 

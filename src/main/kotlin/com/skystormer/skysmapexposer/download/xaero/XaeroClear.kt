@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.download.xaero
 
-import com.skystormer.skysmapexposer.backups.xaero.MapBackup
+import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.Ui
@@ -13,10 +13,10 @@ import xaero.map.region.MapBlock
  * what [ClearRules] says goes (chunks from before the season began, or wholly beyond the world
  * border), asked and planned there the same as on JourneyMap's map.
  *
- * It runs as a [BlueMapDownload] job that writes nothing and clears instead, region by region, each
+ * It runs as a [XaeroRegionJob] job that writes nothing and clears instead, region by region, each
  * region copied aside just before it is changed, so `/mapexposer restore` puts it all back.
  */
-object MapClear {
+object XaeroClear {
 
     /** The map the world map shows, or why it can't be cleared. */
     fun target(): Pair<ClearRules.Target?, String?> {
@@ -27,14 +27,14 @@ object MapClear {
         val (shown, why) = XaeroWriter.shown()
         shown ?: return null to why
         val folder = shown.folder
-        return ClearRules.Target(shown.dimensionId, shown.layer, { XaeroWriter.regions(shown) }) { MapBackup.age(shown.dimensionId, folder) } to null
+        return ClearRules.Target(shown.dimensionId, shown.layer, { XaeroWriter.regions(shown) }) { XaeroBackups.age(shown.dimensionId, folder) } to null
     }
 
     /** Starts clearing [rule]'s chunks off [regions]; null once started, else why not. */
     fun start(target: ClearRules.Target, rule: ClearRules.Rule, regions: List<Pair<Int, Int>>): String? =
-        BlueMapDownload.startLocal(
+        XaeroRegionJob.startLocal(
             regions.map { (x, z) -> Triple(x, z) { Clearing(x, z, rule.clears) as XaeroWriter.Pixels? } },
-            target.dimensionId, target.layer, false, RegionJob.Kind.clearing(rule),
+            target.dimensionId, target.layer, false, RegionJob.Kind.clearing(rule), target.folder,
         )
 
     /** Nothing to write, and chunks to take off. */
