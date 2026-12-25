@@ -164,45 +164,19 @@ object ProgressBossBar {
     }
 
     /**
-     * Dynamically calibrates expected total download bytes across 3D hires and surface tiles:
-     * starts from seed averages, subtracts skipped tiles, adapts as real tiles arrive, and
-     * converges exactly to [hiresBytes] + [surfaceBytes] when all tiles are processed.
+     * Dynamically calibrates expected total download bytes of a job:
+     * starts from a seed average, subtracts skipped tiles, adapts as real tiles arrive, and
+     * converges exactly to [downloadedBytes] when all tiles are processed.
      */
     fun estimateTotalBytes(
-        doneHires: Int,
-        totalHires: Int,
-        fetchedHires: Int,
-        hiresBytes: Long,
-        seedHiresAvg: Long,
-        doneSurface: Int,
-        totalSurface: Int,
-        fetchedSurface: Int,
-        surfaceBytes: Long,
-        seedSurfaceAvg: Long,
-    ): Long {
-        val remHires = (totalHires - doneHires).coerceAtLeast(0).toLong()
-        val avgHires = if (fetchedHires > 0) hiresBytes / fetchedHires else seedHiresAvg.coerceAtLeast(0L)
-        val remSurface = (totalSurface - doneSurface).coerceAtLeast(0).toLong()
-        val avgSurface = if (fetchedSurface > 0) surfaceBytes / fetchedSurface else seedSurfaceAvg.coerceAtLeast(0L)
-        return hiresBytes + remHires * avgHires + surfaceBytes + remSurface * avgSurface
-    }
-
-    fun estimateSingleTypeTotalBytes(
         doneTiles: Int,
         totalTiles: Int,
         fetchedTiles: Int,
         downloadedBytes: Long,
         seedAvgBytes: Long,
-    ): Long = estimateTotalBytes(
-        doneHires = 0,
-        totalHires = 0,
-        fetchedHires = 0,
-        hiresBytes = 0L,
-        seedHiresAvg = 0L,
-        doneSurface = doneTiles,
-        totalSurface = totalTiles,
-        fetchedSurface = fetchedTiles,
-        surfaceBytes = downloadedBytes,
-        seedSurfaceAvg = seedAvgBytes,
-    )
+    ): Long {
+        val left = (totalTiles - doneTiles).coerceAtLeast(0).toLong()
+        val average = if (fetchedTiles > 0) downloadedBytes / fetchedTiles else seedAvgBytes.coerceAtLeast(0L)
+        return downloadedBytes + left * average
+    }
 }

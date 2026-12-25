@@ -76,6 +76,8 @@ dependencies {
     val localVoxy = rootProject.file(".gradle/voxy/voxy-${property("minecraft_version")}.jar")
     if (localVoxy.exists()) modCompileOnly(files(localVoxy)) else modCompileOnly("maven.modrinth:voxy:${property("voxy_version")}")
     modCompileOnly("maven.modrinth:distanthorizons:${property("distanthorizons_version")}")
+    // Voxy Server Side (MIT), under its first name: chunks for Voxy sent by the server. Its client part is hooked.
+    modCompileOnly("maven.modrinth:lod-server-support:${property("lss_version")}")
     // `-PtestMods=bobby,voxy,dh,litematica` loads those in the dev client too: the fill's targets (Voxy
     // needs Sodium), and Litematica (with MaLiLib), whose pick block the ping key gives way to.
     val testMods = findProperty("testMods")?.toString()?.split(',')?.map { it.trim() }.orEmpty()
@@ -94,6 +96,9 @@ dependencies {
 
     testImplementation("org.junit.jupiter:junit-jupiter:${property("junit_version")}")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // The tests write into a real Voxy storage, kept in memory.
+    if (localVoxy.exists()) testImplementation(files(localVoxy)) else testImplementation("maven.modrinth:voxy:${property("voxy_version")}")
+    testImplementation("maven.modrinth:lod-server-support:${property("lss_version")}")
 }
 
 tasks.test {
@@ -161,7 +166,7 @@ tasks.processResources {
 }
 
 tasks.jar {
-    from(rootProject.file("LICENSE")) { rename { "${it}_${base.archivesName.get()}" } }
+    from(listOf(rootProject.file("LICENSE"), rootProject.file("THIRD-PARTY-NOTICES"))) { rename { "${it}_${base.archivesName.get()}" } }
 }
 
 // The test driver (AutoTest) is left out of the jar unless asked for: `-Pautotest` builds a jar for

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.serverdata.FarPlayers
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.download.DownloadOffer
 import com.skystormer.skysmapexposer.download.RegionJob
@@ -8,10 +9,11 @@ import com.skystormer.skysmapexposer.gui.ShareScreen
 import com.skystormer.skysmapexposer.gui.WaypointShareScreen
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.overlay.ClearRules
-import com.skystormer.skysmapexposer.pins.LockedPlayers
 import com.skystormer.skysmapexposer.pins.MapShapes
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.pins.PlayerPings
+import com.skystormer.skysmapexposer.pins.PlayerSwitches
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
@@ -98,9 +100,9 @@ object MapMenu {
         }
         if (BiomePicks.any) entries += Entry("clearhighlights", Ui.text("skysmapexposer.menu.clear_biome_highlights")) { BiomePicks.clear() }
         val busy = RegionJob.busy()
-        // The list and downloads read BlueMap, and the season is set per BlueMap server, so they are only worth offering on a server that has one.
+        // The server can send players without a BlueMap. Downloads read BlueMap, and the season is set per BlueMap server, so those are only worth offering on a server that has one.
+        if (Session.current != null || FarPlayers.fromServer) entries += Entry("players", Ui.text("skysmapexposer.menu.players_item")) { parent -> Ui.open(PlayerListScreen(parent)) }
         if (Session.current != null) {
-            entries += Entry("players", Ui.text("skysmapexposer.menu.players_item")) { parent -> Ui.open(PlayerListScreen(parent)) }
             val what = click.picked?.let { Ui.text("skysmapexposer.menu.chunks_picked", it.width, it.height) } ?: Ui.text("skysmapexposer.menu.this_region")
             entries += Entry("download", Ui.text("skysmapexposer.menu.download_bluemap_item"), Ui.text("skysmapexposer.menu.download_tip", what), busy) {
                 DownloadOffer.offer(x, z, click.picked, where)
@@ -136,7 +138,7 @@ object MapMenu {
      */
     private fun clearEntry(kind: ClearRules.Kind, id: String, label: String, tip: String, busy: String?, dimension: String?) = Entry(id, label, tip, busy) {
         Ui.open(null)
-        Ui.tell(ClearRules.preview(kind, dimension = dimension))
+        ClearRules.preview(kind, dimension = dimension) { Ui.tell(it) }
     }
 
     /** A marker's, ping's or player's menu, [pin] being in [dimension]'s coordinates. */
@@ -144,14 +146,10 @@ object MapMenu {
         val map = MapMods.adapter ?: return emptyList()
         val entries = ArrayList<Entry>()
         if (pin is Markers.Player) {
-            val locked = LockedPlayers.isLocked(pin.uuid)
-            entries += Entry("lock", Ui.text(if (locked) "skysmapexposer.pin.unlock" else "skysmapexposer.pin.lock_on", pin.label)) { LockedPlayers.set(pin, !locked) }
-            val trusted = PlayerPings.isTrusted(pin.uuid)
-            entries += Entry("trust", Ui.text(if (trusted) "skysmapexposer.screen.untrust" else "skysmapexposer.screen.trust")) { PlayerPings.setTrusted(pin.uuid, !trusted) }
-            if (trusted) {
-                val pinged = PlayerPings.isPingedTo(pin.uuid)
-                entries += Entry("pingto", Ui.text(if (pinged) "skysmapexposer.screen.unping" else "skysmapexposer.screen.ping")) { PlayerPings.setPingedTo(pin.uuid, !pinged) }
-            }
+            val switches = PlayerSwitches(pin.uuid)
+            entries += Entry("lock", Ui.text(if (switches.locked) "skysmapexposer.pin.unlock" else "skysmapexposer.pin.lock_on", pin.label)) { switches.flipLock(pin) }
+            entries += Entry("trust", switches.trustLabel) { switches.flipTrust() }
+            if (switches.trusted) entries += Entry("pingto", switches.pingLabel) { switches.flipPing() }
         }
         if (dimension != null) {
             // Into the pin's own dimension's waypoints, wherever you are, as shared waypoints and Go to's are.
@@ -160,6 +158,15 @@ object MapMenu {
             entries += Entry("tmp", Ui.text("skysmapexposer.pin.set_temporary_waypoint"), why = noWaypoints) {
                 Ui.say(map.setTemporary(dimension, pin.label, pin.blockX, pin.blockY, pin.blockZ))
             }
+        }
+        if (pin is Markers.Point) {
+            // A fresh filter each: "only" means only, whatever was being searched for.
+            MarkerFilter.dyeOf(pin)?.let { dye ->
+                entries += Entry("onlycolour", Ui.text("skysmapexposer.pin.only_colour", dye.label)) { MarkerFilter.rules = MarkerFilter.Rules(dyes = setOf(dye)) }
+            }
+            val kind = MarkerFilter.kindOf(pin)
+            entries += Entry("onlytype", Ui.text("skysmapexposer.pin.only_type", kind.label)) { MarkerFilter.rules = MarkerFilter.Rules(kinds = setOf(kind)) }
+            if (MarkerFilter.active) entries += Entry("clearfilter", Ui.text("skysmapexposer.pin.show_all")) { MarkerFilter.clear() }
         }
         entries += Entry("copy", Ui.text("skysmapexposer.menu.copy_coordinates")) { Ui.copy(pin.x, pin.y, pin.z, dimension, pin.label) }
         if (dimension != null) {

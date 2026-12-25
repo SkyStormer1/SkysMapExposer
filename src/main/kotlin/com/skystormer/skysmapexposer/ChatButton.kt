@@ -14,4 +14,11 @@ object ChatButton {
                 .withClickEvent(ClickEvent.RunCommand(command))
                 .withHoverEvent(HoverEvent.ShowText(Component.literal(tip)))
         }
+
+    /** [buttons] beside each other, a space between; a null is left out. */
+    fun row(vararg buttons: Component?): Component {
+        val row = Component.empty()
+        buttons.filterNotNull().forEachIndexed { i, button -> (if (i == 0) row else row.append(" ")).append(button) }
+        return row
+    }
 }

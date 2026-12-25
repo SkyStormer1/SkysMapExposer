@@ -1,22 +1,31 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.backups.BackupCommands
+import com.skystormer.skysmapexposer.backups.BackupLimit
+import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.biomes.BiomePicks
 import com.skystormer.skysmapexposer.bluemap.SetupPrompt
+import com.skystormer.skysmapexposer.download.EdgeFill
 import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.overlay.CaveNotice
 import com.skystormer.skysmapexposer.pins.MapPins
+import com.skystormer.skysmapexposer.pins.MarkerFilter
 import com.skystormer.skysmapexposer.pins.MapSyncPlayers
 import com.skystormer.skysmapexposer.pins.PlayerBeacon
 import com.skystormer.skysmapexposer.pins.PlayerPings
 import com.skystormer.skysmapexposer.pins.SharedPlayers
+import com.skystormer.skysmapexposer.serverdata.ShownLayer
+import com.skystormer.skysmapexposer.serverdata.MapSkip
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.TerrainSave
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.VoxyInLine
+import com.skystormer.skysmapexposer.terrain.LiveSync
+import com.skystormer.skysmapexposer.terrain.VoxyTarget
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.mojang.blaze3d.platform.InputConstants
@@ -30,6 +39,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.world.level.Level
 import net.minecraft.resources.Identifier
 
 object MapExposerClient : ClientModInitializer {
@@ -67,13 +77,7 @@ object MapExposerClient : ClientModInitializer {
     }
 
     /** One step of leaving a world; if it fails, the rest still run and the error is logged. */
-    private inline fun leaving(what: String, step: () -> Unit) {
-        try {
-            step()
-        } catch (e: Throwable) {
-            Log.error("Could not let go of $what on leaving the world", e)
-        }
-    }
+    private inline fun leaving(what: String, step: () -> Unit) = Log.guarded("Could not let go of $what on leaving the world", step)
 
     /** "Texture memory 180 / 256 MB", and why it is held back, if it is. */
     fun textureMemory(session: Session): String {
@@ -87,7 +91,7 @@ object MapExposerClient : ClientModInitializer {
         return Ui.text("skysmapexposer.chat.texture_memory_mb", session.tiles.heldBytes / mb, pacer.budgetBytes() / mb) + if (notes.isEmpty()) "" else " (${notes.joinToString("; ")})"
     }
 
-    /** Whether dropping map files onto the game window reaches [TerrainFiles] (`MouseHandlerMixin`). */
+    /** Whether dropping map files onto the game window reaches [SharedTerrain] (`MouseHandlerMixin`). */
     fun dropHookInstalled() = injected("net.minecraft.client.MouseHandler", "skysmapexposer\$onDrop")
 
     /**
@@ -108,6 +112,7 @@ object MapExposerClient : ClientModInitializer {
         SharedPlayers.register()
         MapSyncPlayers.register()
         Config.load()
+        ServerData.register()
         KeyMappingHelper.registerKeyMapping(pingKey)
 
         // Under the whole HUD, like anything else out in the world: the minimap (Xaero's draws
@@ -127,10 +132,16 @@ object MapExposerClient : ClientModInitializer {
                 if (left) leaveWorld()
                 inWorld = true
                 Session.start(addressOf(client))
+                ServerData.joined()
                 SetupPrompt.joined(addressOf(client))
                 MapMods.adapter?.join()
                 BackupCommands.joined()
+                BackupLimit.look()
                 CaveNotice.forget()
+                // A proxy can send you on to another server without a leave. A change of dimension never comes here.
+                MarkerFilter.forget()
+                ChatShare.forget()
+                PlayerPings.forget()
                 PlayerBeacon.reset()
             }
         }
@@ -149,22 +160,19 @@ object MapExposerClient : ClientModInitializer {
         // A chunk arriving from the server is what makes Xaero redraw it, so this is the moment
         // your map of it becomes current.
         ClientChunkEvents.CHUNK_LOAD.register { level, chunk ->
-            val session = Session.current ?: return@register
+            val records = ServerRecords.current ?: return@register
             // Only the server's chunks come here (Bobby's never do, as of Bobby 5.2); kept in case a
             // later Bobby sends its own: one put back from its store is not you being there.
             if (isBobbyChunk(chunk)) return@register
-            val dimension = dimensionOf(level)
-            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
-            // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
-            session.guessedBiomes.forget(dimension, chunk.pos.x(), chunk.pos.z())
-            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+            MapSkip.arrived(chunk, records)
+            records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
+            ServerData.loadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
         ClientChunkEvents.CHUNK_UNLOAD.register { level, chunk ->
-            val session = Session.current ?: return@register
+            val records = ServerRecords.current ?: return@register
             if (isBobbyChunk(chunk)) return@register
-            val dimension = dimensionOf(level)
-            session.visits.record(dimension, chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes())
-            VoxyLiveSync.onRealChunkLoaded(session, dimension, chunk.pos.x(), chunk.pos.z())
+            MapSkip.gone(chunk, records) { records.sawReal(dimensionOf(level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = false) }
+            ServerData.unloadedReal(level, chunk.pos.x(), chunk.pos.z())
         }
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
@@ -194,9 +202,14 @@ object MapExposerClient : ClientModInitializer {
     private fun leaveWorld() {
         left = false
         inWorld = false
+        lastLevel = null
         SetupPrompt.left()
+        leaving("the server's land") { ServerData.left() }
+        leaving("the edge of the map") { EdgeFill.forget() }
+        leaving("the layer shown") { ShownLayer.forget() }
         leaving("the BlueMap session") { Session.end() }
-        leaving("live sync") { VoxyLiveSync.forget() }
+        leaving("the marker filter") { MarkerFilter.forget() }
+        leaving("live sync") { LiveSync.forget() }
         leaving("terrain fill") { TerrainFill.forget() }
         leaving("progress bossbar") { ProgressBossBar.forget() }
         leaving("chat sharing") { ChatShare.forget() }
@@ -205,6 +218,7 @@ object MapExposerClient : ClientModInitializer {
         leaving("pings") { PlayerPings.forget() }
         leaving("the cave mode note") { CaveNotice.forget() }
         leaving("the map") { MapMods.adapter?.leave() }
+        leaving("live sync's copies") { LiveCopies.forget() }
         leaving("unknown biomes") { BiomePicks.forgetUnknown() }
         leaving("hook errors") { HookErrors.forget() }
     }
@@ -222,12 +236,25 @@ object MapExposerClient : ClientModInitializer {
 
     private const val GONE_TICKS = 200
 
+    /** The world of the last tick, to see when it changes. */
+    private var lastLevel: ClientLevel? = null
+
+    /** One [name]d part of a tick. An error in it reaches neither the game, which would close, nor the other parts; it is in the log once. */
+    private inline fun part(name: String, work: () -> Unit) {
+        try {
+            work()
+        } catch (e: Throwable) {
+            HookErrors.skipped("tick of $name", e)
+        }
+    }
+
     /** This mod's work each client tick. */
     private fun tick(client: Minecraft) {
         noticeLeft(client)
         if (!hookChecked) {
             hookChecked = true
             MapMods.adapter?.let { OptionalHooks.check(it.optionalHooks); it.checkHooks() }
+            ServerData.mapsCanSkip = MapSkip.check()
             if (!dropHookInstalled()) Log.warn("Could not hook dropping files onto the game; open map files with /mapexposer terrain open")
         }
         client.player?.let { player ->
@@ -238,28 +265,39 @@ object MapExposerClient : ClientModInitializer {
                 Ui.notice("§e" + Ui.text("skysmapexposer.common.no_map_to_show"))
             }
         }
-        MapMods.adapter?.tick(client, Session.current)
-        MapPins.tick(client.gui.screen())
-        RegionJob.tick()
-        TerrainSave.tick()
-        ChatShare.tick()
-        ChatCoords.tick()
-        PlayerPings.tick()
-        while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show()
-        FramePacer.game.tick()
-        PictureUploads.tick()
-        MapPrep.tick(Session.current)
-        MemoryGuard.tickGame()
-        TerrainFill.tick(client)
-        VoxyLiveSync.tick(Session.current)
-        ProgressBossBar.tick(client)
-        CaveNotice.tick(client)
-        val session = Session.current ?: return
-        session.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
+        part("the map") { MapMods.adapter?.tick(client, Session.current) }
+        part("biome highlights") { BiomePicks.tick() }
+        part("pins") { MapPins.tick(client.gui.screen()) }
+        part("a job's progress") { RegionJob.tick() }
+        part("backups") { BackupLimit.tick() }
+        part("saving a terrain file") { TerrainSave.tick() }
+        part("chat sharing") { ChatShare.tick() }
+        part("positions in chat") { ChatCoords.tick() }
+        part("pings") { PlayerPings.tick() }
+        part("the ping key") { while (pingKey.consumeClick()) PlayerPings.sendLookedAt()?.show() }
+        part("frame pacing") { FramePacer.game.tick() }
+        part("picture uploads") { PictureUploads.tick() }
+        part("preparing the map") { MapPrep.tick(Session.current) }
+        part("the memory guard") { MemoryGuard.tickGame() }
+        part("terrain fill") { TerrainFill.tick(client) }
+        part("live sync") { LiveSync.tick(Session.current) }
+        part("the server's land") { ServerData.tick(client) }
+        part("the edge of the map") { EdgeFill.tick(client) }
+        part("land kept off the map") { MapSkip.tick(client.level) }
+        // Not once the world is gone: Voxy's queue is then empty because it was thrown away.
+        if (client.level != null) VoxyInLine.game.look(VoxyTarget::queued)
+        part("progress bossbar") { ProgressBossBar.tick(client) }
+        part("the cave mode note") { CaveNotice.tick(client) }
+        val session = Session.current
+        session?.tickLiveTiles(MapMods.adapter?.shownDimension(), client.level?.let(::dimensionOf))
+        val records = ServerRecords.current ?: return
         ticks++
         // Chunks you stay near are kept up to date by Xaero, so they stay current here too.
-        if (ticks % 400 == 0L) recordLoadedChunks(client, session)
-        if (ticks % 6000 == 0L) session.saveRecords()
+        if (ticks % 400 == 0L) recordLoadedChunks(client, records)
+        // Every 20 seconds, and as you go to another dimension.
+        if (ticks % 400 == 0L || client.level !== lastLevel) records.saveNew()
+        lastLevel = client.level
+        if (ticks % 6000 == 0L) if (session != null) session.saveRecords() else records.save()
     }
 
     /**
@@ -272,12 +310,25 @@ object MapExposerClient : ClientModInitializer {
     /** What every world on this computer is called, to the config and [addressOf]. */
     const val SINGLE_PLAYER = "singleplayer"
 
-    fun dimensionOf(level: ClientLevel): String = level.dimension().identifier().toString()
+    fun dimensionOf(level: Level): String = level.dimension().identifier().toString()
+
+    /** The dimension you are in; null outside a world. */
+    fun here(): String? = Minecraft.getInstance().level?.let(::dimensionOf)
 
     /** Whether [chunk] is one Bobby put back from its store rather than one the server sent. Bobby is optional, so by name. */
     fun isBobbyChunk(chunk: Any): Boolean = chunk.javaClass.name.startsWith("de.johni0702.minecraft.bobby.")
 
-    private fun recordLoadedChunks(client: Minecraft, session: Session) {
+    /** Whether [chunk], what the game has at some place, is there and the server's own, not one Bobby shows. */
+    fun isServersChunk(chunk: Any?): Boolean = chunk != null && !isBobbyChunk(chunk)
+
+    /**
+     * Whether the server has sent you chunk ([chunkX], [chunkZ]) and you still have it. Not told by the
+     * render distance: with Bobby that is your own setting, however little of it the server sends.
+     */
+    fun hasServersChunk(level: ClientLevel, chunkX: Int, chunkZ: Int): Boolean =
+        isServersChunk(level.chunkSource.getChunk(chunkX, chunkZ, false))
+
+    private fun recordLoadedChunks(client: Minecraft, records: ServerRecords) {
         val level = client.level ?: return
         val player = client.player ?: return
         val dimension = dimensionOf(level)
@@ -289,8 +340,7 @@ object MapExposerClient : ClientModInitializer {
             for (chunkZ in centreZ - radius..centreZ + radius) {
                 // Bobby answers for the chunks it shows past the server's view, and makes the render
                 // distance yours rather than the server's: those are not you being there.
-                val chunk = level.chunkSource.getChunk(chunkX, chunkZ, false) ?: continue
-                if (!isBobbyChunk(chunk)) session.visits.record(dimension, chunkX, chunkZ, now)
+                if (hasServersChunk(level, chunkX, chunkZ)) records.visits.record(dimension, chunkX, chunkZ, now)
             }
         }
     }

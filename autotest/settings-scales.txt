@@ -11,13 +11,15 @@ guiscale 1
 wait 1
 settings
 wait 1
+press Map
+wait 1
 mouse 70 141
 wait 1
 screenshot
-press Players & pings
+press Players
 wait 1
 screenshot
-press Tiles
+press Storage
 wait 1
 screenshot
 close
@@ -25,6 +27,8 @@ close
 guiscale 2
 wait 1
 settings
+wait 1
+press Map
 wait 1
 mouse 140 282
 wait 1
@@ -41,10 +45,12 @@ guiscale 3
 wait 1
 settings
 wait 1
+press Map
+wait 1
 mouse 210 423
 wait 1
 screenshot
-press Players & pings
+press Players
 wait 1
 screenshot
 press Servers
@@ -57,20 +63,22 @@ window 960 720
 wait 1
 settings
 wait 1
+press Map
+wait 1
 mouse 210 423
 wait 1
 widgets
 screenshot
-press Players & pings
+press Players
 wait 1
 screenshot
 press Servers
 wait 1
 screenshot
-press Tiles
+press Storage
 wait 1
 screenshot
-press Experimental
+press Far terrain
 wait 1
 screenshot
 # The scale changed while the screen is open

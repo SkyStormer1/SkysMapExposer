@@ -21,10 +21,9 @@ import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
-import com.mojang.brigadier.suggestion.SuggestionProvider
 import com.skystormer.skysmapexposer.gui.PlayerListScreen
 import com.skystormer.skysmapexposer.terrain.FillTarget
-import com.skystormer.skysmapexposer.terrain.VoxyLiveSync
+import com.skystormer.skysmapexposer.terrain.LiveSync
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
@@ -32,71 +31,48 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
 import java.nio.file.Files
+import java.util.UUID
 
 /** The `/mapexposer` command and what each part of it does; the installed map adds its own ([MapAdapter.commands]). */
 object Commands {
 
-    fun register() = ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ ->
+    fun register() = ClientCommandRegistrationCallback.EVENT.register { dispatcher, _ -> dispatcher.register(tree(MapMods.adapter)) }
+
+    /** The whole command, with what [adapter], the map installed, adds; null without one. */
+    internal fun tree(adapter: MapAdapter?): LiteralArgumentBuilder<FabricClientCommandSource> {
         val root = ClientCommands.literal("mapexposer")
                 .executes(::status)
-                .then(ClientCommands.literal("on").executes { setEnabled(it, true) })
-                .then(ClientCommands.literal("off").executes { setEnabled(it, false) })
+                .onOff(::setEnabled)
                 .then(ClientCommands.literal("reload").executes(::reload))
                 .then(ClientCommands.literal("players").executes(::players))
                 .then(
                     ClientCommands.literal("ping")
                         .executes { Ui.reply(it, PlayerPings.sendLookedAt(byKey = false)?.text ?: "") }
-                        .then(ClientCommands.argument("x", IntegerArgumentType.integer())
-                            .then(ClientCommands.argument("z", IntegerArgumentType.integer()).executes(::ping)))
+                        .then(blockArguments("x", "z") { executes(::ping) })
                 )
-                .then(
-                    ClientCommands.literal("trust")
-                        .executes(::trusted)
-                        .then(ClientCommands.argument("player", StringArgumentType.word())
-                            .suggests(suggesting(ChatShare::others))
-                            .executes { setTrusted(it, true) })
-                )
-                .then(
-                    ClientCommands.literal("untrust").then(
-                        ClientCommands.argument("player", StringArgumentType.word())
-                            .suggests(suggesting(PlayerPings::trustedOnline))
-                            .executes { setTrusted(it, false) }
-                    )
-                )
+                .then(ClientCommands.literal("trust").executes(::trusted).then(playerArgument(ChatShare::others).executes { setTrusted(it, true) }))
+                .then(ClientCommands.literal("untrust").then(playerArgument(PlayerPings::trustedOnline).executes { setTrusted(it, false) }))
                 .then(
                     ClientCommands.literal("pingto")
                         .executes(::pingTo)
-                        .then(ClientCommands.literal("add").then(
-                            ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests(suggesting(PlayerPings::trustedOnline))
-                                .executes { setPingedTo(it, true) }
-                        ))
-                        .then(ClientCommands.literal("remove").then(
-                            ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests(suggesting(PlayerPings::recipients))
-                                .executes { setPingedTo(it, false) }
-                        ))
+                        .then(ClientCommands.literal("add").then(playerArgument(PlayerPings::trustedOnline).executes { setPingedTo(it, true) }))
+                        .then(ClientCommands.literal("remove").then(playerArgument(PlayerPings::recipients).executes { setPingedTo(it, false) }))
                 )
                 .then(
                     ClientCommands.literal("share")
                         .then(ClientCommands.literal("cancel").executes(::cancelShare))
-                        .then(
-                            ClientCommands.argument("player", StringArgumentType.word())
-                                .suggests(suggesting(ChatShare::others))
-                                .then(ClientCommands.literal("waypoints").executes(::shareWaypoints))
-                        )
+                        .then(playerArgument(ChatShare::others).then(ClientCommands.literal("waypoints").executes(::shareWaypoints)))
                 )
                 // What was shared with you, by the id its chat message gives: waypoints, or a terrain file.
                 .then(
                     ClientCommands.literal("shared").then(
                         ClientCommands.argument("id", IntegerArgumentType.integer(0))
-                            .then(ClientCommands.literal("waypoints").executes {
-                                Ui.reply(it, ChatShare.addWaypoints(IntegerArgumentType.getInteger(it, "id")))
+                            .then(ClientCommands.literal("waypoints").executes { Ui.reply(it, ChatShare.addWaypoints(it.int("id"))) })
+                            .then(ClientCommands.literal("with").eachBackUp { what ->
+                                executes { if (SharedTerrain.backUp(it.int("id"), what)) 1 else Ui.reply(it, Ui.text("skysmapexposer.cmd.that_map_file_no")) }
                             })
-                            .then(ClientCommands.literal("blank").executes { addShared(it, unexploredOnly = true) }
-                                .then(ClientCommands.literal("confirm").executes { addShared(it, unexploredOnly = true, confirmed = true) }))
-                            .then(ClientCommands.literal("all").executes { addShared(it, unexploredOnly = false) }
-                                .then(ClientCommands.literal("confirm").executes { addShared(it, unexploredOnly = false, confirmed = true) }))
+                            .then(ClientCommands.literal("blank").orConfirmed { it, confirmed -> addShared(it, unexploredOnly = true, confirmed) })
+                            .then(ClientCommands.literal("all").orConfirmed { it, confirmed -> addShared(it, unexploredOnly = false, confirmed) })
                     )
                 )
                 .then(biomeCommand())
@@ -104,7 +80,7 @@ object Commands {
                     ClientCommands.literal("season")
                         .executes { Ui.reply(it, Seasons.list()) }
                         .then(ClientCommands.literal("set").then(
-                            ClientCommands.argument("time", StringArgumentType.greedyString()).executes { Ui.reply(it, setSeason(StringArgumentType.getString(it, "time"))) }
+                            ClientCommands.argument("time", StringArgumentType.greedyString()).executes { Ui.reply(it, setSeason(it.string("time"))) }
                         ))
                         .then(ClientCommands.literal("remove").executes { Ui.reply(it, setSeason(null)) })
                 )
@@ -122,15 +98,15 @@ object Commands {
                 .then(
                     // What a clickable position in chat runs ([ChatCoords]).
                     ClientCommands.literal("chatpos").then(ClientCommands.argument("id", IntegerArgumentType.integer(0))
-                        .executes { ChatCoords.clicked(IntegerArgumentType.getInteger(it, "id"), save = false)?.let { text -> Ui.reply(it, text) } ?: 1 }
+                        .executes { ChatCoords.clicked(it.int("id"), save = false)?.let { text -> Ui.reply(it, text) } ?: 1 }
                         .then(ClientCommands.literal("save")
-                            .executes { ChatCoords.clicked(IntegerArgumentType.getInteger(it, "id"), save = true)?.let { text -> Ui.reply(it, text) } ?: 1 })
-                        .then(ClientCommands.literal("temp").executes { Ui.reply(it, ChatCoords.temporary(IntegerArgumentType.getInteger(it, "id"))) }))
+                            .executes { ChatCoords.clicked(it.int("id"), save = true)?.let { text -> Ui.reply(it, text) } ?: 1 })
+                        .then(ClientCommands.literal("temp").executes { Ui.reply(it, ChatCoords.temporary(it.int("id"))) }))
                 )
                 .then(
                     ClientCommands.literal("surface").then(
                         ClientCommands.argument("dimension", StringArgumentType.greedyString()).executes {
-                            val dimension = StringArgumentType.getString(it, "dimension")
+                            val dimension = it.string("dimension")
                             Ui.reply(it, MapMods.adapter?.showSurface(dimension) ?: Ui.text("skysmapexposer.cmd.neither_xaeros_world_map"))
                         }
                     )
@@ -138,19 +114,11 @@ object Commands {
                 .then(
                     ClientCommands.literal("setup")
                         .executes { SetupPrompt.openSettings(); 1 }
-                        .then(ClientCommands.literal("find").then(ClientCommands.argument("offer", StringArgumentType.word())
-                            .executes { Ui.reply(it, SetupPrompt.find(StringArgumentType.getString(it, "offer"))) }))
-                        .then(ClientCommands.literal("link").then(ClientCommands.argument("offer", StringArgumentType.word())
-                            .executes { Ui.reply(it, SetupPrompt.link(StringArgumentType.getString(it, "offer"))) }))
-                        .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) }
-                            .then(ClientCommands.argument("offer", StringArgumentType.word())
-                                .executes { Ui.reply(it, SetupPrompt.decline(StringArgumentType.getString(it, "offer"))) }))
+                        .then(ClientCommands.literal("find").then(offer(SetupPrompt::find)))
+                        .then(ClientCommands.literal("link").then(offer(SetupPrompt::link)))
+                        .then(ClientCommands.literal("off").executes { Ui.reply(it, SetupPrompt.decline()) }.then(offer(SetupPrompt::decline)))
                 )
-                .then(
-                    ClientCommands.literal("cavenotice")
-                        .then(ClientCommands.literal("on").executes { setCaveNotice(it, true) })
-                        .then(ClientCommands.literal("off").executes { setCaveNotice(it, false) })
-                )
+                .then(ClientCommands.literal("cavenotice").onOff(::setCaveNotice))
                 .then(
                     ClientCommands.literal("prepare")
                         .executes(::prepare)
@@ -167,39 +135,38 @@ object Commands {
                 .then(
                     ClientCommands.literal("voxy")
                         .executes(::voxyStatus)
-                        .then(ClientCommands.literal("on").executes { setVoxySync(it, true) })
-                        .then(ClientCommands.literal("off").executes { setVoxySync(it, false) })
+                        .onOff(::setVoxySync)
                         .then(
                             ClientCommands.literal("radius")
                                 .then(ClientCommands.literal("full").executes { setVoxyRadius(it, 0) })
                                 .then(
                                     ClientCommands.argument("blocks", IntegerArgumentType.integer(Config.MIN_VOXY_SYNC_RADIUS, Config.MAX_VOXY_SYNC_RADIUS))
-                                        .executes { setVoxyRadius(it, IntegerArgumentType.getInteger(it, "blocks")) },
+                                        .executes { setVoxyRadius(it, it.int("blocks")) },
                                 ),
                         )
                 )
-                .then(
-                    ClientCommands.literal("worldmap")
-                        .executes(::worldMapStatus)
-                        .then(ClientCommands.literal("on").executes { setWorldMapSync(it, true) })
-                        .then(ClientCommands.literal("off").executes { setWorldMapSync(it, false) })
-                )
-        val adapter = MapMods.adapter
+                .then(ClientCommands.literal("worldmap").executes(::worldMapStatus).onOff(::setWorldMapSync))
+        // Also without a map mod: Bobby's chunks are copied too.
+        BackupCommands.commands(root)
         if (adapter?.canDownload == true) root.then(DownloadOffer.command())
         if (adapter != null) {
             root.then(ClearRules.command())
-            BackupCommands.commands(root)
             // The terrain of the chunks picked, or of the whole map shown, to a file in the shared maps folder.
             root.then(SharedTerrain.command { area, confirmed -> adapter.saveTerrain(area, confirmed) })
         }
         adapter?.commands(root)
-        dispatcher.register(root)
+        return root
     }
 
-    /** Suggests, for an argument being typed, what [names] gives at the time. */
-    private fun suggesting(names: () -> List<String>) = SuggestionProvider<FabricClientCommandSource> { _, builder ->
-        names().forEach(builder::suggest)
-        builder.buildFuture()
+    /** The argument `offer`, which a button in chat gives back to [answer]; replies with what that says. */
+    private fun offer(answer: (String) -> String) =
+        ClientCommands.argument("offer", StringArgumentType.word()).executes { Ui.reply(it, answer(it.string("offer"))) }
+
+    /** Replies with what [change] says, given the id and name of the player typed, or that they are not on this server. */
+    private fun changePlayer(context: CommandContext<FabricClientCommandSource>, change: (UUID, String) -> String): Int {
+        val wanted = context.string("player")
+        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
+        return Ui.reply(context, change(uuid, name))
     }
 
     /** Every region the last download, clear or import into either map skipped, and why. */
@@ -229,15 +196,16 @@ object Commands {
         } else {
             val level = Minecraft.getInstance().level
             val visited = level?.let { session.visits.count(MapExposerClient.dimensionOf(it)) } ?: 0
-            val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.dimensionName(dimension) ?: dimension}: $map" }
+            val maps = session.server.maps.entries.joinToString { (dimension, map) -> "${Ui.nameOf(dimension)}: $map" }
             source.sendFeedback(Component.translatable("skysmapexposer.cmd.bluemap_maps", session.server.url, maps))
             source.sendFeedback(
                 Component.translatable("skysmapexposer.cmd.chunks_recorded_here_tiles", visited, session.tiles.size, session.tiles.countIn(TileStore.State.FAILED))
             )
             source.sendFeedback(Component.literal(MapExposerClient.textureMemory(session)))
             MapPrep.status()?.let { source.sendFeedback(Component.literal(it)) }
-            VoxyLiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
-            VoxyLiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
+            LiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
+            LiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
+            LiveSync.copiesStatus()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
         if (locked > 0) say(Ui.plural("skysmapexposer.cmd.locked_on_players", locked))
@@ -258,7 +226,7 @@ object Commands {
     /** The season start of the dimension the map shows, or else the one you are in; not while the map is being written. */
     private fun setSeason(text: String?): String = Seasons.set(
         text,
-        MapMods.adapter?.shownDimension() ?: Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf),
+        MapMods.shownDimension(),
         busy = RegionJob.busy() != null,
     )
 
@@ -272,7 +240,7 @@ object Commands {
 
     /** A map file from the shared maps folder, as if dropped onto the game. */
     private fun openTerrain(context: CommandContext<FabricClientCommandSource>): Int {
-        val name = StringArgumentType.getString(context, "file")
+        val name = context.string("file")
         val path = SharedTerrain.folder.resolve(name).normalize()
         if (!path.startsWith(SharedTerrain.folder) || !Files.isRegularFile(path)) {
             context.source.sendError(Component.translatable("skysmapexposer.cmd.no_map_file_called", name))
@@ -283,14 +251,14 @@ object Commands {
     }
 
     /** The buttons under a map file opened: adds it to the map in use. */
-    private fun addShared(context: CommandContext<FabricClientCommandSource>, unexploredOnly: Boolean, confirmed: Boolean = false): Int {
-        val id = IntegerArgumentType.getInteger(context, "id")
+    private fun addShared(context: CommandContext<FabricClientCommandSource>, unexploredOnly: Boolean, confirmed: Boolean): Int {
+        val id = context.int("id")
         val file = SharedTerrain.opened(id)
         val adapter = MapMods.adapter
         val text = when {
             file == null -> Ui.text("skysmapexposer.cmd.that_map_file_no")
             adapter == null -> Ui.text("skysmapexposer.cmd.shared_terrain_goes_into")
-            else -> adapter.addSharedTerrain(file, id, unexploredOnly, confirmed) ?: return 1
+            else -> RegionJob.with(file.backUp) { adapter.addSharedTerrain(file, id, unexploredOnly, confirmed) } ?: return 1
         }
         return Ui.reply(context, text)
     }
@@ -298,7 +266,7 @@ object Commands {
     /** Pings a block of the dimension you are in. */
     private fun ping(context: CommandContext<FabricClientCommandSource>): Int {
         val dimension = MapExposerClient.dimensionOf(context.source.level)
-        return Ui.reply(context, PlayerPings.sendFromMap(dimension, IntegerArgumentType.getInteger(context, "x"), IntegerArgumentType.getInteger(context, "z"), null).text)
+        return Ui.reply(context, PlayerPings.sendFromMap(dimension, context.int("x"), context.int("z"), null).text)
     }
 
     /** Who you trust among those online. Anyone else stays trusted, but only shows here once they are on. */
@@ -307,11 +275,9 @@ object Commands {
         return Ui.reply(context, if (online.isEmpty()) Ui.text("skysmapexposer.cmd.nobody_you_trust_online") else Ui.text("skysmapexposer.cmd.trusted_online", online.joinToString()))
     }
 
-    private fun setTrusted(context: CommandContext<FabricClientCommandSource>, trusted: Boolean): Int {
-        val wanted = StringArgumentType.getString(context, "player")
-        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
+    private fun setTrusted(context: CommandContext<FabricClientCommandSource>, trusted: Boolean): Int = changePlayer(context) { uuid, name ->
         PlayerPings.setTrusted(uuid, trusted)
-        return Ui.reply(context, if (trusted) Ui.text("skysmapexposer.cmd.taking_pings_from_mapexposer", name, name) else Ui.text("skysmapexposer.cmd.no_longer_trusting", name))
+        if (trusted) Ui.text("skysmapexposer.cmd.taking_pings_from_mapexposer", name, name) else Ui.text("skysmapexposer.cmd.no_longer_trusting", name)
     }
 
     /** Who online gets your pings. */
@@ -320,12 +286,10 @@ object Commands {
         return Ui.reply(context, if (online.isEmpty()) Ui.text("skysmapexposer.cmd.nobody_you_ping_online") else Ui.text("skysmapexposer.cmd.your_pings_go", online.joinToString()))
     }
 
-    private fun setPingedTo(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
-        val wanted = StringArgumentType.getString(context, "player")
-        val (uuid, name) = PlayerPings.online(wanted) ?: return Ui.reply(context, Ui.text("skysmapexposer.common.not_on_server", wanted))
-        if (on && !PlayerPings.isTrusted(uuid)) return Ui.reply(context, Ui.text("skysmapexposer.cmd.trust_first_mapexposer_trust", name, name))
+    private fun setPingedTo(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int = changePlayer(context) { uuid, name ->
+        if (on && !PlayerPings.isTrusted(uuid)) return@changePlayer Ui.text("skysmapexposer.cmd.trust_first_mapexposer_trust", name, name)
         PlayerPings.setPingedTo(uuid, on)
-        return Ui.reply(context, if (on) Ui.text("skysmapexposer.cmd.your_pings_go_once", name) else Ui.text("skysmapexposer.cmd.no_longer_pinging", name))
+        if (on) Ui.text("skysmapexposer.cmd.your_pings_go_once", name) else Ui.text("skysmapexposer.cmd.no_longer_pinging", name)
     }
 
     /**
@@ -346,7 +310,7 @@ object Commands {
                     builder.buildFuture()
                 }
                 .executes {
-                    val typed = StringArgumentType.getString(it, "biome").trim()
+                    val typed = it.string("biome").trim()
                     val biome = biomes().firstOrNull { key -> key.identifier().toString() == typed || key.identifier().path == typed }
                         ?: biomes().firstOrNull { key -> BiomePicks.nameOf(key).equals(typed, ignoreCase = true) }
                         ?: return@executes Ui.reply(it, Ui.text("skysmapexposer.map.no_biome_called_here", typed))
@@ -357,7 +321,7 @@ object Commands {
 
     /** Every waypoint of the dimension you are in, to one player; the map's menu picks some. */
     private fun shareWaypoints(context: CommandContext<FabricClientCommandSource>): Int {
-        val to = StringArgumentType.getString(context, "player")
+        val to = context.string("player")
         val mine = MapMods.adapter?.myWaypoints()
         val said = if (mine == null) Ui.text("skysmapexposer.cmd.no_waypoints_share_your")
         else ChatShare.shareWaypoints(to, mine.first, mine.second.map { it.waypoint })
@@ -410,25 +374,26 @@ object Commands {
         val r = Config.voxySyncRadius
         val text = when {
             !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.not_installed")
-            !Config.voxyLiveSync -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
-            else -> VoxyLiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
+            !Config.farLiveSync || "Voxy" !in Config.farTerrain -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_disabled_full") else Ui.text("skysmapexposer.voxy.sync_disabled", r)
+            else -> LiveSync.status() ?: if (r == 0) Ui.text("skysmapexposer.voxy.sync_idle_full") else Ui.text("skysmapexposer.voxy.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
 
     private fun setVoxySync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
-        Config.voxyLiveSync = on
+        // One switch for every ticked mod, so switching it on for Voxy ticks Voxy too.
+        Config.farLiveSync = on
+        if (on) Config.farTerrain += "Voxy"
         Config.save()
-        if (!on && !Config.worldMapLiveSync) VoxyLiveSync.forget()
-        val r = Config.voxySyncRadius
-        return Ui.reply(
-            context,
-            when {
-                on && !FillTarget.isInstalled("voxy") -> Ui.text("skysmapexposer.voxy.enabled_not_installed")
-                on -> if (r == 0) Ui.text("skysmapexposer.voxy.sync_enabled_full") else Ui.text("skysmapexposer.voxy.sync_enabled", r)
-                else -> Ui.text("skysmapexposer.voxy.sync_turned_off")
-            },
-        )
+        if (!Config.anyLiveSync) LiveSync.forget()
+        return Ui.reply(context, if (on) farSyncOn(FillTarget.chosen(), Config.voxySyncRadius) else Ui.text("skysmapexposer.voxy.sync_turned_off"))
+    }
+
+    /** What `/mapexposer voxy on` answers: the mods that are kept up to date now, and that Voxy is not there if it isn't. */
+    internal fun farSyncOn(mods: List<String>, radius: Int): String {
+        val names = mods.joinToString(Ui.text("skysmapexposer.common.and"))
+        val on = if (radius == 0) Ui.text("skysmapexposer.voxy.sync_enabled_full", names) else Ui.text("skysmapexposer.voxy.sync_enabled", names, radius)
+        return listOfNotNull(Ui.text("skysmapexposer.voxy.not_installed").takeIf { "Voxy" !in mods }, on.takeIf { mods.isNotEmpty() }).joinToString(" ")
     }
 
     private fun setVoxyRadius(context: CommandContext<FabricClientCommandSource>, blocks: Int): Int {
@@ -443,7 +408,7 @@ object Commands {
         val text = when {
             MapMods.adapter?.canLiveSync != true -> Ui.text("skysmapexposer.worldmap.unavailable")
             !Config.worldMapLiveSync -> if (r == 0) Ui.text("skysmapexposer.worldmap.sync_disabled_full") else Ui.text("skysmapexposer.worldmap.sync_disabled", r)
-            else -> VoxyLiveSync.worldMapStatus() ?: if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full") else Ui.text("skysmapexposer.worldmap.sync_idle", r)
+            else -> LiveSync.worldMapStatus() ?: if (r == 0) Ui.text("skysmapexposer.worldmap.sync_idle_full") else Ui.text("skysmapexposer.worldmap.sync_idle", r)
         }
         return Ui.reply(context, text)
     }
@@ -451,7 +416,7 @@ object Commands {
     private fun setWorldMapSync(context: CommandContext<FabricClientCommandSource>, on: Boolean): Int {
         Config.worldMapLiveSync = on
         Config.save()
-        if (!on && !Config.voxyLiveSync) VoxyLiveSync.forget()
+        if (!Config.anyLiveSync) LiveSync.forget()
         val r = Config.voxySyncRadius
         return Ui.reply(
             context,

@@ -8,7 +8,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 *///?}
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.skystormer.skysmapexposer.overlay.xaero.MinimapOverlay;
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroMinimap;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -52,7 +52,7 @@ public abstract class SupportXaeroWorldmapMixin {
             @Local(name = "mapRenderType") RenderType mapRenderType,
             @Local(name = "finalizer") Consumer<GpuTextureView> finalizer
     ) {
-        MinimapOverlay.draw(mapProcessor, matrixStack, xFloored, zFloored, minViewX, minViewZ, maxViewX, maxViewZ,
+        XaeroMinimap.draw(mapProcessor, matrixStack, xFloored, zFloored, minViewX, minViewZ, maxViewX, maxViewZ,
                 overlayBufferBuilder, multiTextureRenderTypeRenderers, mapRenderType, finalizer);
     }
 }

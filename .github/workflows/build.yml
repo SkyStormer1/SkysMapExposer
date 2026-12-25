@@ -111,11 +111,9 @@ jobs:
                 --title "Sky's Map Exposer $version" --generate-notes
             fi
           elif jq -e '.draft' <<< "$release" >/dev/null; then
-            for jar in "${jars[@]}"; do
-              if ! jq -e --arg name "${jar##*/}" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" >/dev/null; then
-                gh release upload "$tag" "$jar" --clobber
-              fi
-            done
+            # Built anew: the draft gets these jars, not the ones of an earlier run.
+            gh release edit "$tag" --target "$GITHUB_SHA"
+            gh release upload "$tag" "${jars[@]}" --clobber
           else
             echo "Release $tag is already published."
           fi

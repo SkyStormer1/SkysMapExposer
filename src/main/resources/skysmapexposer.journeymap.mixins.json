@@ -5,9 +5,11 @@
   "package": "com.skystormer.skysmapexposer.mixin.journeymap",
   "compatibilityLevel": "JAVA_${java_version}",
   "client": [
+    "BaseMapTaskMixin",
     "BlockInfoBiomeMixin",
     "ChatPositionMixin",
     "ChatWaypointMixin",
+    "FullscreenHoverMixin",
     "FullscreenMapTypeMixin",
     "FullscreenSelfMixin",
     "FullscreenShownMixin",

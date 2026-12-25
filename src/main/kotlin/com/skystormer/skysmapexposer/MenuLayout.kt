@@ -281,6 +281,7 @@ object MenuLayout {
             SafeFiles.write(file, GSON.toJson(root).toByteArray())
         } catch (e: Exception) {
             Log.warn("Could not save your right-click menu layout: {}", e.toString())
+            Ui.tell(Ui.text("skysmapexposer.chat.menu_save_failed"))
         }
     }
 

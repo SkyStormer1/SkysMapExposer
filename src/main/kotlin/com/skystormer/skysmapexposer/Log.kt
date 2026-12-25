@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer
 
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What the mod writes to the log: jobs started and finished, and things that went wrong, each
@@ -27,4 +29,24 @@ object Log {
     }
 
     private fun prefix(message: String) = "[Sky's Map Exposer] $message"
+}
+
+/** Warnings said once for each key, however often the same goes wrong. Safe from any thread. */
+internal class Once<K : Any> {
+    private val said = ConcurrentHashMap.newKeySet<K>()
+
+    /** [Log.warn], if nothing was said for [key] yet. */
+    fun warn(key: K, message: String, vararg arguments: Any?) {
+        if (said.add(key)) Log.warn(message, *arguments)
+    }
+}
+
+/** Warnings of which only the first [limit] are said, whatever they are about. Safe from any thread. */
+internal class FirstFew(private val limit: Int) {
+    private val count = AtomicInteger()
+
+    /** [Log.warn], while fewer than [limit] were said. */
+    fun warn(message: String, vararg arguments: Any?) {
+        if (count.getAndIncrement() < limit) Log.warn(message, *arguments)
+    }
 }

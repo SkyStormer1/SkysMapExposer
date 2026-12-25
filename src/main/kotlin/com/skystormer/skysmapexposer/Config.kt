@@ -67,6 +67,22 @@ object Config {
     private fun finite(value: Double): Double = value.also { require(it.isFinite()) { "not a number: $it" } }
     private fun string(default: String) = setting(default, { it.asString }, ::JsonPrimitive)
 
+    /** 0 (or anything below), or a number from [min] to [max]. */
+    private fun zeroOr(default: Int, min: Int, max: Int) = setting(default, { it.asInt.let { n -> if (n <= 0) 0 else n.coerceIn(min, max) } }, ::JsonPrimitive)
+
+    /** One of an enum's, kept by its name; [read] finds it by that. */
+    private inline fun <reified T : Enum<T>> choice(default: T, noinline read: (String) -> T = { enumValueOf<T>(it) }) =
+        setting(default, { read(it.asString) }, { JsonPrimitive(it.name) })
+
+    /** One of the things a setting can be, as the settings screen lists them. */
+    interface Choice {
+        /** Its name in the language file. */
+        val key: String
+
+        /** Looked up each time it is shown, as the enums are made before the game's language is loaded. */
+        val label: String get() = Ui.text(key)
+    }
+
     private fun settingOf(name: String): Setting<*> = settings.firstOrNull { it.key == name } ?: error("No setting called $name")
 
     /**
@@ -123,15 +139,22 @@ object Config {
     var guessBiomes by bool(true)
 
     /** Which BlueMap data is used for permanent downloads into a map mod's own files. */
-    var downloadQuality by setting(DownloadQuality.STANDARD,
-        { element -> DownloadQuality.valueOf(element.asString) }, { JsonPrimitive(it.name) })
+    var downloadQuality by choice(DownloadQuality.STANDARD)
 
-    enum class DownloadQuality(private val key: String) {
+    /** How a download looks on JourneyMap, which keeps finished pictures; Xaero's map draws its own. */
+    var detailedLook by choice(DetailedLook.EXPLORED)
+
+    enum class DetailedLook(override val key: String) : Choice {
+        EXPLORED("skysmapexposer.settings.detailed_look_explored"),
+        NATURAL("skysmapexposer.settings.detailed_look_natural"),
+        ORIGINAL("skysmapexposer.settings.detailed_look_original"),
+    }
+
+    enum class DownloadQuality(override val key: String) : Choice {
         STANDARD("skysmapexposer.settings.download_quality_standard"),
+        /** The 3D tiles for water alone; land is Standard's. */
+        WATER("skysmapexposer.settings.download_quality_water"),
         DETAILED("skysmapexposer.settings.download_quality_detailed"),
-        ;
-
-        val label: String get() = Ui.text(key)
     }
 
     /**
@@ -148,19 +171,12 @@ object Config {
     var otherDimensionArrow by bool(true)
 
     /** Which of BlueMap's players ([showPlayers]) the minimap shows too. */
-    var minimapPlayers by setting(MinimapPlayers.ALWAYS, { element ->
-        val saved = element.asString
-        if (saved == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(saved)
-    }, { JsonPrimitive(it.name) })
+    var minimapPlayers by choice(MinimapPlayers.ALWAYS) { if (it == "FAR_ONLY") MinimapPlayers.ALWAYS else MinimapPlayers.valueOf(it) }
 
     /** Whether the minimap mirrors BlueMap's players. */
-    enum class MinimapPlayers(private val key: String) {
+    enum class MinimapPlayers(override val key: String) : Choice {
         OFF("skysmapexposer.settings.minimap_players_off"),
         ALWAYS("skysmapexposer.settings.minimap_players_all"),
-        ;
-
-        /** Looked up each time it is shown, as the enum is made before the game's language is loaded. */
-        val label: String get() = Ui.text(key)
     }
 
     /**
@@ -213,33 +229,64 @@ object Config {
     var barExtra by int(0, 0, 1000)
     var barUnder by string("")
 
+    /** Whether the marker filter ([com.skystormer.skysmapexposer.pins.MarkerFilter]) goes for the minimap too, or only for the full-screen map. */
+    var filterMinimap by bool(true)
+
+    /** The Find markers panel, kept as the bar is; it starts folded, under the bar and whatever is docked there ([FIND_UNPLACED]). */
+    var findOpen by bool(false)
+    var findLeft by int(52)
+    var findTop by int(13)
+    var findLeftShare by double(-1.0, max = 1.0)
+    var findTopShare by double(-1.0, max = 1.0)
+    var findRows by int(6, 1, 40)
+    var findScale by float(1f, 0.5f, 4f)
+    var findExtra by int(0, 0, 1000)
+    var findUnder by string(FIND_UNPLACED)
+
+    /** [findUnder] until the panel has first been shown and found its place. */
+    const val FIND_UNPLACED = "?"
+
     /** The biggest the map panels may be made, before the letters look too blocky. */
     var panelMaxScale by float(2f, 1f, 4f)
 
-    /** Experimental: the mods ("Bobby", "Voxy", "Distant Horizons") the terrain fill is switched off for. */
-    val fillOff: MutableSet<String> = HashSet()
+    /** The mods far terrain can be saved to, by the names [farTerrain] uses. */
+    val FAR_MODS = listOf("Bobby", "Voxy", "Distant Horizons")
+
+    /** Which of [FAR_MODS] far terrain is saved to, whether it comes from the server, a BlueMap fill or live sync. */
+    val farTerrain: MutableSet<String> = LinkedHashSet(FAR_MODS)
 
     /** Which BlueMap source fills far-terrain mods (Bobby, Voxy, Distant Horizons). */
-    enum class TerrainFillSource(val key: String) {
+    enum class TerrainFillSource(override val key: String) : Choice {
         HYBRID("skysmapexposer.settings.fill_source_hybrid"),
         SURFACE("skysmapexposer.settings.fill_source_surface"),
         DETAILED_3D("skysmapexposer.settings.fill_source_3d"),
-        ;
-
-        val label: String get() = Ui.text(key)
     }
 
-    var terrainFillSource by setting(
-        TerrainFillSource.HYBRID,
-        { element -> TerrainFillSource.valueOf(element.asString) },
-        { JsonPrimitive(it.name) },
-    )
+    var terrainFillSource by choice(TerrainFillSource.HYBRID)
 
-    /** Client-only Voxy live sync powered by BlueMap (`VoxyLiveSync`). */
-    var voxyLiveSync by bool(false)
+    /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`LiveSync`, `CopySync`). */
+    var farLiveSync by bool(false)
 
-    /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`VoxyLiveSync`). */
+    /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`LiveSync`). */
     var worldMapLiveSync by bool(false)
+
+    /** Whether land is taken from servers that send it (`ServerData`). */
+    var serverData by bool(true)
+
+    /** How many chunks around you to ask the server for, or 0 for as far as it sends. */
+    var serverDataDistance by int(0, 0, MAX_SERVER_DISTANCE)
+
+    /** The servers, by address as [normalise] writes it, whose land you don't want on your maps. */
+    val serverMapsOff: MutableSet<String> = HashSet()
+
+    /** "Use server data on my maps", for the server at [address]. The server itself can say no as well (`ServerData.onMaps`). */
+    fun serverDataOnMaps(address: String?): Boolean = address == null || normalise(address) !in serverMapsOff
+
+    fun setServerDataOnMaps(address: String, on: Boolean) {
+        if (on) serverMapsOff.remove(normalise(address)) else serverMapsOff.add(normalise(address))
+    }
+
+    val anyLiveSync: Boolean get() = farLiveSync || worldMapLiveSync
 
     /**
      * Whether [worldMapLiveSync] also writes BlueMap over ground you explored. Apart from
@@ -247,28 +294,37 @@ object Config {
      */
     var liveSyncPreferBlueMap by bool(false)
 
-    /** Radius in blocks around the player for [voxyLiveSync] and [worldMapLiveSync] (`0` = Full BlueMap). */
-    var voxySyncRadius by setting(
-        4000,
-        { element -> val v = element.asInt; if (v <= 0) 0 else v.coerceIn(MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS) },
-        ::JsonPrimitive,
-    )
+    /** Radius in blocks around the player for every live sync (`0` = Full BlueMap). */
+    var voxySyncRadius by zeroOr(4000, MIN_VOXY_SYNC_RADIUS, MAX_VOXY_SYNC_RADIUS)
 
     /** Servers, by address as [normalise] writes it, whose "not set up" line ([SetupPrompt]) you turned off. */
     val setupDeclined: MutableSet<String> = HashSet()
 
     /**
-     * Experimental: the world map's sea floor from BlueMap's 3D tiles close up ([SeaFloor]), rather
+     * The world map's sea floor from BlueMap's 3D tiles close up ([SeaFloor]), rather
      * than from its flat pictures alone, which have none. Downloads far more.
      */
     var seaFloorHires by bool(false)
 
+    /** How far players' heads move on the maps between the positions that come in. */
+    var headMotion by choice(HeadMotion.EXACT)
+
+    enum class HeadMotion(override val key: String) : Choice {
+        /** Along the path they really took, a couple of seconds behind. */
+        EXACT("skysmapexposer.settings.far_heads_exact"),
+
+        /** Where they most likely are now, which can run on a little past a stop or a turn. */
+        AHEAD("skysmapexposer.settings.far_heads_ahead"),
+
+        /** Each position exactly as it comes in. */
+        NONE("skysmapexposer.settings.far_heads_none"),
+    }
+
     /**
-     * Experimental: far players' heads drawn where they most likely are now, running on a little
-     * past a stop or a turn, rather than along their exact path a couple of seconds behind
-     * ([com.skystormer.skysmapexposer.pins.HeadTrack.exact]).
+     * Whether a server that sends its players may show you to others that way. On at first, as BlueMap shows
+     * players too. This also shows you on servers that only show players who say yes, so the tooltip says so.
      */
-    var headsAhead by bool(false)
+    var shareMyPosition by bool(true)
 
     /** Whether picked biomes are tinted on Xaero's minimap too, when it is installed. */
     var minimapBiomes by bool(true)
@@ -311,7 +367,7 @@ object Config {
      * (in hours, 4 to a week, or 0 for never; each tile a little later than that, so they spread out).
      */
     var tileCheckMinutes by int(15, 1, 24 * 60)
-    var fullDownloadHours by setting(72, { it.asInt.let { hours -> if (hours <= 0) 0 else hours.coerceIn(4, 24 * 7) } }, ::JsonPrimitive)
+    var fullDownloadHours by zeroOr(72, 4, 24 * 7)
 
     /** What the settings offer for [fullDownloadHours]; 0 is off. */
     val FULL_DOWNLOAD_CHOICES = listOf(4, 8, 12, 24, 48, 72, 120, 168, 0)
@@ -324,6 +380,25 @@ object Config {
 
     /** Disk space one server's tile cache may use, in MB; past it, the tiles changed longest ago go when you join (0: no limit). */
     var tileCacheMb by int(2048, 0)
+
+    /** How many MB of copies of your map are kept for each server; 0 for no limit ([com.skystormer.skysmapexposer.backups.BackupLimit]). */
+    var backupLimitMb by int(1024, 0)
+
+    /** What is copied before a download, clear or friend's file changes your map ([com.skystormer.skysmapexposer.backups.BackUpChoice]). */
+    var backUpBefore by choice(BackUp.EXPLORED)
+
+    enum class BackUp(override val key: String) : Choice {
+        /** Regions with land you were in, or that a friend explored. */
+        EXPLORED("skysmapexposer.settings.back_up_explored"),
+
+        /** Every region that is changed and has anything in it. */
+        ALL("skysmapexposer.settings.back_up_all"),
+        NONE("skysmapexposer.settings.back_up_none"),
+        ;
+
+        /** In commands. */
+        val word: String get() = name.lowercase()
+    }
 
     /** Whether every tile BlueMap has is downloaded and made ready in the background after joining ([MapPrep]), and how many a second at most. */
     var prepareMap by bool(true)
@@ -452,11 +527,25 @@ object Config {
             for (setting in settings) read(setting.key, setting::load)
             // Before it had its own setting, the minimap used the world map's.
             if (!json.has("minimapHeadScale")) read("playerHeadScale", settingOf("minimapHeadScale")::load)
+            // It used to be a switch between two ways.
+            if (!json.has("headMotion")) read("headsAhead") { if (it.asBoolean) headMotion = HeadMotion.AHEAD }
             read("trusted") { readPlayers(it, trusted) }
             read("pingTo") { readPlayers(it, pingTo) }
             read("trustsMe") { readPlayers(it, trustsMe) }
             read("toldTrust") { readPlayers(it, toldTrust) }
-            read("fillOff") { readNames(it, fillOff) }
+            if (json.has("farTerrain")) {
+                read("farTerrain") { readNames(it, farTerrain) }
+            } else if (json.has("fillOff") || OLD_LIVE_SYNC.keys.any(json::has)) {
+                // Before one list of mods, the fill and live sync had a switch each: a mod is ticked if either was on.
+                val off = HashSet<String>()
+                val synced = HashSet<String>()
+                read("fillOff") { readNames(it, off) }
+                for ((key, mod) in OLD_LIVE_SYNC) read(key) { if (it.asBoolean) synced += mod }
+                farTerrain.clear()
+                farTerrain += FAR_MODS.filter { it !in off || it in synced }
+                if (!json.has("farLiveSync")) farLiveSync = synced.isNotEmpty()
+            }
+            read("serverMapsOff") { readNames(it, serverMapsOff) }
             read("setupDeclined") { readNames(it, setupDeclined) }
             // The old "tileRefreshSeconds" and "tileHardRefreshHours" are ignored: they asked and
             // downloaded far too often ([tileCheckMinutes] and [fullDownloadHours] took over).
@@ -478,21 +567,26 @@ object Config {
     }
 
     private fun server(entry: JsonObject) = Server(
-        addresses = entry.getAsJsonArray("addresses")?.map { it.asString }
+        addresses = entry.get("addresses")?.let(::names)
             ?: listOfNotNull(entry.get("address")?.asString),
         url = entry.get("url").asString,
         maps = entry.getAsJsonObject("maps")?.entrySet()
             ?.associate { (dimension, map) -> dimension to map.asString }
             ?: emptyMap(),
-        off = entry.getAsJsonArray("off")?.map { it.asString }?.toSet() ?: emptySet(),
+        off = entry.get("off")?.let(::names)?.toSet() ?: emptySet(),
         coverBefore = entry.getAsJsonObject("coverBefore")?.entrySet()
             ?.associate { (dimension, time) -> dimension to time.asLong }
             ?: emptyMap(),
     )
 
-    /** A list of names, as [fillOff] and [setupDeclined] are saved. */
+    /** A list of names, as [farTerrain] and [setupDeclined] are saved. */
+    private fun names(element: JsonElement): List<String> = element.asJsonArray.map { it.asString }
+
+    private fun namesJson(names: Iterable<String>) = JsonArray().also { list -> names.forEach(list::add) }
+
+    /** Reads [names] in place of what is in [into], unless they can't be read. */
     private fun readNames(element: JsonElement, into: MutableSet<String>) {
-        val names = element.asJsonArray.map { it.asString }
+        val names = names(element)
         into.clear()
         into.addAll(names)
     }
@@ -508,7 +602,7 @@ object Config {
 
     private fun playersJson(lists: Map<String, Set<UUID>>) = JsonObject().also { servers ->
         lists.forEach { (server, players) ->
-            servers.add(server, JsonArray().also { list -> players.forEach { list.add(it.toString()) } })
+            servers.add(server, namesJson(players.map { it.toString() }))
         }
     }
 
@@ -564,21 +658,18 @@ object Config {
         // Left out while empty, so a settings file only grows them once pings have been used.
         if (trustsMe.isNotEmpty()) json.add("trustsMe", playersJson(trustsMe))
         if (toldTrust.isNotEmpty()) json.add("toldTrust", playersJson(toldTrust))
-        json.add("fillOff", JsonArray().also { list -> fillOff.sorted().forEach(list::add) })
-        json.add("setupDeclined", JsonArray().also { list -> setupDeclined.sorted().forEach(list::add) })
+        json.add("farTerrain", namesJson(farTerrain.sorted()))
+        json.add("serverMapsOff", namesJson(serverMapsOff.sorted()))
+        json.add("setupDeclined", namesJson(setupDeclined.sorted()))
         val array = JsonArray()
         for (server in servers) {
             val entry = JsonObject()
-            val addresses = JsonArray()
-            server.addresses.forEach(addresses::add)
-            entry.add("addresses", addresses)
+            entry.add("addresses", namesJson(server.addresses))
             entry.addProperty("url", server.url)
             val maps = JsonObject()
             server.maps.forEach { (dimension, map) -> maps.addProperty(dimension, map) }
             entry.add("maps", maps)
-            val off = JsonArray()
-            server.off.forEach(off::add)
-            entry.add("off", off)
+            entry.add("off", namesJson(server.off))
             val cover = JsonObject()
             server.coverBefore.forEach { (dimension, time) -> cover.addProperty(dimension, time) }
             entry.add("coverBefore", cover)
@@ -588,11 +679,20 @@ object Config {
         return json
     }
 
+    /** What each mod's own live sync switch was called before [farLiveSync]. */
+    private val OLD_LIVE_SYNC = mapOf("voxyLiveSync" to "Voxy", "bobbyLiveSync" to "Bobby", "dhLiveSync" to "Distant Horizons")
+
     const val MIN_SCALE = 0.25f
     const val MAX_SCALE = 3f
 
     const val MIN_SHRINK_CHUNKS = 4
     const val MAX_SHRINK_CHUNKS = 256
+
+    /** The furthest a server is asked for land, in chunks. */
+    const val MAX_SERVER_DISTANCE = 512
+
+    /** The places on the slider for [serverDataDistance]. */
+    val SERVER_DISTANCES = (8..MAX_SERVER_DISTANCE step 8) + 0
 
     const val MIN_VOXY_SYNC_RADIUS = 250
     const val MAX_VOXY_SYNC_RADIUS = 10_000

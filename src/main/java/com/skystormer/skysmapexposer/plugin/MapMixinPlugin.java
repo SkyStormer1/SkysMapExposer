@@ -26,6 +26,8 @@ public final class MapMixinPlugin implements IMixinConfigPlugin {
         // The world map's classes, and Xaero's Lib, which every hook into it is for.
         if (targetClassName.startsWith("xaero.")) return MapMods.INSTANCE.getXaeroWorldMap();
         if (targetClassName.startsWith("journeymap.")) return MapMods.INSTANCE.getJourneyMap();
+        if (targetClassName.startsWith("dev.vox.lss.")) return MapMods.INSTANCE.getVoxyServerSide();
+        if (targetClassName.startsWith("de.johni0702.")) return MapMods.INSTANCE.getBobby();
         return true;
     }
 
