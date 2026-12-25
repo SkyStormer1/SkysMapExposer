@@ -239,7 +239,7 @@ internal object JourneyMapLiveSync {
 
     /** The biomes of the [synced] chunks, which JourneyMap's pictures have no room for. On [writer]. */
     private fun keepBiomes(patch: LivePatch, biomes: Path, synced: BitSet) {
-        if (synced.isEmpty) return
+        if (synced.isEmpty || patch.layer != MapLayers.SURFACE) return
         try {
             if (patch is LandPatch) return JourneyMapImportedBiomes.add(biomes, patch.regionX, patch.regionZ, only(patch.land, synced))
             if (patch !is WorldMapLivePatch) return

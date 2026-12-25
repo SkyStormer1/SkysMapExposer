@@ -197,7 +197,7 @@ class ServerGroundTest {
         // Even if BlueMap wrote the chunk in this same minute.
         for (x in 0..2) records.guessedBiomes.record(dim, x, 0, if (x == 0) now else now - 50)
         assertTrue((0..2).all(::isGuess))
-        ServerGround.note(records, dim, 0, 0, 5000, biomesKnown = true, map = null)
+        ServerGround.note(records, dim, 0, 0, 5000, biomesKnown = true, map = null, now = now)
         ServerGround.note(records, dim, 1, 0, 5000, biomesKnown = true, map = null, now = now - 40)
         ServerGround.note(records, dim, 2, 0, 5000, biomesKnown = false, map = null)
         assertFalse(isGuess(0))

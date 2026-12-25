@@ -30,7 +30,7 @@ object Ui {
     fun text(key: String, vararg args: Any?): String {
         val language = try { Language.getInstance() } catch (_: Throwable) { null }
         val pattern = if (language != null && language.has(key)) language.getOrDefault(key) else english[key] ?: key
-        return try { String.format(pattern, *args) } catch (_: IllegalFormatException) { pattern }
+        return try { String.format(gameLocale(), pattern, *args) } catch (_: IllegalFormatException) { pattern }
     }
 
     /** [text] of `key.one` for 1 and `key.other` for any other [n], with [n] (as [number]) and [args] put in. */

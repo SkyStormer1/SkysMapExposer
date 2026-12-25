@@ -98,7 +98,13 @@ object XaeroBackups {
             // Before the copy, as you may come there while it is made.
             val then = if (records != null && sure) RecordsThen.of(records, origin.dimensionId, x, z, origin.folder) else null
             val size = origin.folder.resolve(file).sizeOrZero()
-            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM) else Backups.copyAside(origin.folder, into, file)
+            if (Backups.withoutRoom(size)) NotCopied.write(into, file, NotCopied.Why.NO_ROOM)
+            else try {
+                Backups.copyAside(origin.folder, into, file)
+            } catch (e: Throwable) {
+                Backups.releaseRoom(size)
+                throw e
+            }
             then?.write(into, file)
             copied(into.fileName.toString())
             Kept.Yes
@@ -116,18 +122,31 @@ object XaeroBackups {
         copying[id]?.let { copy ->
             if (!copy.isDone) return Kept.Wait
             copying.remove(id)
+            val forTouched = copyingTouched.remove(id)
             val result = try { copy.get() } catch (e: Exception) { Kept.No(SkippedRegions.whyNotCopied(e)) }
-            // It needs a copy: Xaero saves what it holds first, as for a job.
-            if (result === Kept.Wait) toCopy.add(id) else return result
+            // Discard results computed for a different touched chunk set.
+            if (forTouched != null && forTouched != touched) {
+                toCopy.remove(id)
+            } else if (result === Kept.Wait) {
+                // It needs a copy: Xaero saves what it holds first, as for a job.
+                toCopy.add(id)
+            } else {
+                return result
+            }
         }
         fun visited() = VisitedLand.of(records, origin.dimensionId, x, z, origin.folder, sure)
-        if (id !in toCopy) return submit(id, x, z, origin.folder) { if (copies.needed(origin, file, visited(), land, touched)) Kept.Wait else Kept.Yes }
+        val snapshot = touched.clone() as BitSet
+        if (id !in toCopy) {
+            copyingTouched[id] = snapshot
+            return submit(id, x, z, origin.folder) { if (copies.needed(origin, file, visited(), land, snapshot)) Kept.Wait else Kept.Yes }
+        }
         val current = fileIsCurrent(origin, x, z) ?: return Kept.Wait
         toCopy.remove(id)
         if (!current && holdsLand(origin.layer, x, z)) return Kept.No(Ui.text("skysmapexposer.skipped.not_saved_yet"))
+        copyingTouched[id] = snapshot
         return submit(id, x, z, origin.folder) {
             val minute = Clock.nowMinutes()
-            val leave = copies.before(origin, file, visited(), land, touched, minute)
+            val leave = copies.before(origin, file, visited(), land, snapshot, minute)
             if (leave.isEmpty) Kept.Yes else Kept.Without(leave)
         }
     }
@@ -208,6 +227,7 @@ object XaeroBackups {
 
     /** Copies under way, by region; client thread only. */
     private val copying = HashMap<String, java.util.concurrent.Future<Kept>>()
+    private val copyingTouched = HashMap<String, BitSet>()
     private val COPIER = java.util.concurrent.Executors.newSingleThreadExecutor(com.skystormer.skysmapexposer.daemonThreads("SkysMapExposer region copies"))
 
     /** Regions copied or noted in this batch, as [keep] has seen them; cleared with the batch ([forget]). */

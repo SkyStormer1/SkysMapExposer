@@ -22,6 +22,8 @@ object OptionalHooks {
         OptionalHook("me.shedaniel.clothconfig2.gui.entries.BooleanListEntry", "narrowStart", "on a small screen the settings' switches may cover their names"),
         OptionalHook("me.shedaniel.clothconfig2.gui.entries.BooleanListEntry", "narrowColumn", "on a small screen the settings' switches may cover their names"),
         OptionalHook("me.shedaniel.clothconfig2.gui.entries.TextFieldListEntry", "narrowBox", "on a small screen the settings' text boxes may cover their names"),
+        OptionalHook("me.shedaniel.clothconfig2.gui.entries.TooltipListEntry", "gateTooltip", "tooltips may appear while hovering sliders on the settings screen"),
+        OptionalHook("me.shedaniel.clothconfig2.gui.AbstractConfigScreen", "placeBelowRow", "tooltips may appear over controls on the settings screen"),
     )
 
     /** Into Voxy Server Side, where it is installed. */

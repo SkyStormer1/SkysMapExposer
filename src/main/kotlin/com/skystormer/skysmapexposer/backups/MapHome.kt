@@ -107,7 +107,7 @@ class MapHome(private val data: Path, private val marker: String, private val ot
             val plain = path.plain()
             var there: Path? = plain
             while (there != null) {
-                val found = runCatching { there!!.toRealPath() }.getOrNull()
+                val found = runCatching { there.toRealPath() }.getOrNull()
                 if (found != null) return found.resolve(there.relativize(plain)).normalize()
                 there = there.parent
             }

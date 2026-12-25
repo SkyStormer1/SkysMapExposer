@@ -50,8 +50,8 @@ class SettingsScreenNamesTest {
     private val tabs = mapOf(
         "serversTab" to emptyList(),
         "mapTab" to listOf(
-            "enabled", "staleDays", "preferBlueMapTerrain", "showMarkers", "showOutlines", "markerRefreshSeconds", "filterMinimap", "minimapBiomes",
-            "otherDimensionCoords", "otherDimensionArrow", "matchWaypointsToDimension", "seaFloorHires", "worldMapMarkerScale", "minimapMarkerScale",
+            "enabled", "staleDays", "preferBlueMapTerrain", "seaFloorHires", "showMarkers", "showOutlines", "markerRefreshSeconds", "filterMinimap", "minimapBiomes",
+            "otherDimensionCoords", "otherDimensionArrow", "matchWaypointsToDimension", "worldMapMarkerScale", "minimapMarkerScale",
             "minimapShrinkChunks", "barRows", "barScale", "panelMaxScale",
         ),
         "playersTab" to listOf(
@@ -125,5 +125,78 @@ class SettingsScreenNamesTest {
         assertEquals(listOf(Place(220, 0), Place(278, 0), Place(336, 0)), TicksEntry.places(110, listOf(50, 50, 104), 440))
         assertEquals(listOf(Place(0, 1), Place(58, 1), Place(116, 1)), TicksEntry.places(110, listOf(50, 50, 104), 240))
         assertEquals(listOf(Place(0, 1), Place(128, 1), Place(0, 2)), TicksEntry.places(110, listOf(120, 110, 180), 240))
+    }
+
+    @Test
+    fun `slider control hover check works for LTR and RTL`() {
+        assertTrue(SettingsTooltip.isOverControlColumn(mouseX = 350, rowX = 100, rowWidth = 300, controlColumn = 150, rtl = false))
+        assertTrue(SettingsTooltip.isOverControlColumn(mouseX = 250, rowX = 100, rowWidth = 300, controlColumn = 150, rtl = false))
+        assertTrue(!SettingsTooltip.isOverControlColumn(mouseX = 249, rowX = 100, rowWidth = 300, controlColumn = 150, rtl = false))
+        assertTrue(SettingsTooltip.isOverControlColumn(mouseX = 120, rowX = 100, rowWidth = 300, controlColumn = 150, rtl = true))
+        assertTrue(!SettingsTooltip.isOverControlColumn(mouseX = 260, rowX = 100, rowWidth = 300, controlColumn = 150, rtl = true))
+    }
+
+    @Test
+    fun `tooltip anchors below hovered row and flips above near screen bottom`() {
+        val row = SettingsTooltip.RowBounds(x = 80, y = 100, width = 260, height = 24, controlColumn = 150, rtl = false)
+        val (bx, by) = SettingsTooltip.anchorPoint(row, boxWidth = 200, boxHeight = 40, screenWidth = 640, screenHeight = 360)
+        // Vanilla renders at (anchorX + 12, anchorY - 12): boxTop = 100 + 24 + 4 = 128.
+        assertEquals(128, by - 12)
+        assertTrue(bx + 12 >= 4)
+
+        val bottomRow = SettingsTooltip.RowBounds(x = 80, y = 320, width = 260, height = 24, controlColumn = 150, rtl = false)
+        val (_, ay) = SettingsTooltip.anchorPoint(bottomRow, boxWidth = 200, boxHeight = 40, screenWidth = 640, screenHeight = 360)
+        // Flips above bottomRow: boxTop = 320 - 4 - 40 = 276.
+        assertEquals(276, ay - 12)
+    }
+
+    @Test
+    fun `shared terrain sizes use decimal point regardless of default locale`() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            assertEquals("1.5 MB", com.skystormer.skysmapexposer.sharing.SharedTerrain.size((1.5 * 1024 * 1024).toLong()))
+            assertEquals("2.5 GB", com.skystormer.skysmapexposer.sharing.SharedTerrain.size((2.5 * 1024 * 1024 * 1024).toLong()))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun `protocol welcome version mismatch keeps unknown flags`() {
+        val buf = net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer())
+        buf.writeVarInt(999)
+        val decoded = com.skystormer.skysmapexposer.serverdata.Protocol.Welcome.CODEC.decode(buf)
+        assertEquals(999, decoded.version)
+        assertEquals(-1, decoded.flags)
+    }
+
+    @Test
+    fun `bobby copies truncates damaged trailing bytes so later records stay readable`() {
+        val temp = java.nio.file.Files.createTempDirectory("sme-bobby-tail")
+        try {
+            val file = temp.resolve(com.skystormer.skysmapexposer.backups.BobbyCopies.FILE)
+            val payload = byteArrayOf(1, 2, 3, 4)
+            val out = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(out).use { d ->
+                d.writeInt(3)
+                d.writeInt(4)
+                d.writeInt(payload.size)
+                d.writeInt(com.skystormer.skysmapexposer.crc(payload))
+                d.write(payload)
+                // Damaged partial trailer simulating crash mid-write.
+                d.writeInt(5)
+                d.writeInt(6)
+                d.writeInt(100)
+            }
+            java.nio.file.Files.write(file, out.toByteArray())
+            com.skystormer.skysmapexposer.backups.BobbyCopies.truncateCorruptTail(file)
+            // Valid record (16-byte header + 4-byte payload = 20 bytes) remains intact.
+            assertEquals(20L, java.nio.file.Files.size(file))
+            val records = com.skystormer.skysmapexposer.backups.BobbyCopies.read(temp)
+            assertEquals(setOf(3 to 4), records.keys)
+        } finally {
+            temp.toFile().deleteRecursively()
+        }
     }
 }

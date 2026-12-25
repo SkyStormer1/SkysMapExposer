@@ -146,8 +146,9 @@ object JourneyMapBackups {
                 val entries = restored.regions.filter { it !in stuck }.mapNotNull(byRegion::get)
                 // Its files must never have two writers: no edit starts until this is done ([begin]).
                 Backups.withdrawing = true
-                val biomes = if (isDay) JourneyMapImportedBiomes.folder(dimension) else null
-                val noted = noteFor(root ?: before.parent, preview, restored.before, entries, since)
+                val capturedRoot = root ?: before.parent
+                val biomes = if (isDay) JourneyMapImportedBiomes.folderFromBackups(capturedRoot, dimension) else null
+                val noted = noteFor(capturedRoot, preview, restored.before, entries, since)
                 // You left, or a network moved you to another server, while its files were still going back.
                 val gone = left || root != Backups.backupRoot()
                 if (gone) lookAfter(noted)

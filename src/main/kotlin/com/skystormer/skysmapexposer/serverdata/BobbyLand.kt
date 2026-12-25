@@ -41,6 +41,9 @@ internal class BobbyLand(
     /** How long [toShow] is. Counting the queue itself goes through all of it. */
     private val showing = AtomicInteger()
 
+    /** Worker reloads currently in flight for [notShown], so [showLeftOut] does not enqueue unbounded duplicates. */
+    private val loading = AtomicInteger()
+
     /** Saved but not shown yet, because memory was low. Client thread only. */
     private val notShown = LongLinkedOpenHashSet()
 
@@ -144,22 +147,30 @@ internal class BobbyLand(
 
     /** There is room again. A few at a time, so we notice when it runs out. Bobby loads what came into view since by itself. */
     private fun showLeftOut() {
-        if (notShown.isEmpty() || showing.get() >= SHOW_AGAIN) return
-        repeat(minOf(SHOW_AGAIN, notShown.size)) {
+        val slots = SHOW_AGAIN - showing.get() - loading.get()
+        if (notShown.isEmpty() || slots <= 0) return
+        repeat(minOf(slots, notShown.size)) {
             val at = notShown.removeFirstLong()
             val pos = ChunkPos(Protocol.x(at), Protocol.z(at))
             if (!manager.shouldBeLoaded(pos.x(), pos.z())) return@repeat
-            workers.execute {
-                try {
-                    if (!closed) storage.loadTag(pos).get(WAIT_S, TimeUnit.SECONDS).ifPresent { show(pos, it) }
-                } catch (e: OutOfMemoryError) {
-                    MemoryGuard.game.ranOut()
-                    onClient { notShown.add(at) }
-                } catch (_: TimeoutException) {
-                    onClient { notShown.add(at) }
-                } catch (e: Exception) {
-                    if (said.incrementAndGet() <= MAX_SAID) Log.warn("Could not show chunk {}, {}: {}", pos.x(), pos.z(), e.toString())
+            loading.incrementAndGet()
+            try {
+                workers.execute {
+                    try {
+                        if (!closed) storage.loadTag(pos).get(WAIT_S, TimeUnit.SECONDS).ifPresent { show(pos, it) }
+                    } catch (e: OutOfMemoryError) {
+                        MemoryGuard.game.ranOut()
+                        onClient { notShown.add(at) }
+                    } catch (_: TimeoutException) {
+                        onClient { notShown.add(at) }
+                    } catch (e: Exception) {
+                        if (said.incrementAndGet() <= MAX_SAID) Log.warn("Could not show chunk {}, {}: {}", pos.x(), pos.z(), e.toString())
+                    } finally {
+                        loading.decrementAndGet()
+                    }
                 }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                loading.decrementAndGet()
             }
         }
     }

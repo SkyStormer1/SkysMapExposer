@@ -110,7 +110,7 @@ object Protocol {
                 },
                 { buf ->
                     val version = buf.readVarInt()
-                    val welcome = if (version != VERSION) Welcome(version, false, 0, false, 0)
+                    val welcome = if (version != VERSION) Welcome(version, false, 0, false, -1)
                     else {
                         val enabled = buf.readBoolean()
                         val distance = buf.readVarInt()

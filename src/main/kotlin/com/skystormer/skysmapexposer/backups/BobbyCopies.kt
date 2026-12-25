@@ -64,7 +64,9 @@ class BobbyCopies(
                 Files.createDirectories(batch)
                 Origin(dimension, MapLayers.SURFACE, store ?: batch, server).write(batch)
             }
-            Files.write(batch.resolve(FILE), entry.toByteArray(), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            val file = batch.resolve(FILE)
+            truncateCorruptTail(file)
+            Files.write(file, entry.toByteArray(), StandardOpenOption.CREATE, StandardOpenOption.APPEND)
         }
         BackupLimit.look()
         return true
@@ -80,6 +82,40 @@ class BobbyCopies(
         /** More than any chunk takes: a length past this is damage. */
         private const val MOST = 16 shl 20
         private val LOCK = Any()
+
+        /** Files already checked for a crash-truncated trailing record in this process. */
+        private val checkedFiles = HashSet<Path>()
+
+        /** Drops any incomplete or corrupted trailing record so later appends remain readable by [read]. */
+        internal fun truncateCorruptTail(file: Path) {
+            val key = file.toAbsolutePath().normalize()
+            if (key in checkedFiles) return
+            if (Files.isRegularFile(file)) {
+                val size = Files.size(file)
+                var valid = 0L
+                DataInputStream(Files.newInputStream(file).buffered()).use { input ->
+                    try {
+                        while (true) {
+                            input.readInt() // x
+                            input.readInt() // z
+                            val length = input.readInt()
+                            val expectedCrc = input.readInt()
+                            if (length !in 1..MOST) break
+                            val bytes = input.readNBytes(length)
+                            if (bytes.size != length || crc(bytes) != expectedCrc) break
+                            valid += HEAD + length.toLong()
+                        }
+                    } catch (_: EOFException) {
+                        // End of valid records.
+                    }
+                }
+                if (valid < size) {
+                    Log.warn("Truncating damaged trailing data in {} ({} -> {} bytes)", file.fileName, size, valid)
+                    java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE).use { it.truncate(valid) }
+                }
+            }
+            checkedFiles.add(key)
+        }
 
         fun isOne(batch: Path): Boolean = Files.isRegularFile(batch.resolve(FILE))
 

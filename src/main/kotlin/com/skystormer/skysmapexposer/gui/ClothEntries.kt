@@ -226,8 +226,8 @@ class TicksEntry(name: Component, tip: Array<Component>, private val ticks: List
 object SettingsColumn {
     const val FULL = 150
 
-    /** Enough for a Reset button and a switch or slider beside it. */
-    private const val LEAST = 90
+    /** Enough for a Reset button and a switch or slider beside it (including longer German Reset labels). */
+    private const val LEAST = 120
     private const val PAD = 8
 
     /** The column for one of Cloth Config's rows [entryWidth] wide; the full 150 on any other mod's screen. */
@@ -319,6 +319,7 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
 
     companion object {
         const val STATUS = 0xFFC8C8C8.toInt()
+        const val HINT = 0xFF9EC5FE.toInt()
         const val WARNING = 0xFFFFC857.toInt()
         private const val DISABLED = 0xFF707070.toInt()
         private const val LINE = 12

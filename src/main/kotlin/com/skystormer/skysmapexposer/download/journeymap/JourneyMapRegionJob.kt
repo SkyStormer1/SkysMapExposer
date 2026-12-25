@@ -395,7 +395,12 @@ internal object JourneyMapRegionJob {
             why != null -> NotCopied.write(job.backups, region, why)
             nothing -> copy()
             Backups.withoutRoom(size) -> NotCopied.write(job.backups, region, NotCopied.Why.NO_ROOM)
-            else -> copy()
+            else -> try {
+                copy()
+            } catch (e: Throwable) {
+                Backups.releaseRoom(size)
+                throw e
+            }
         }
         visited.then?.write(job.backups, region)
     }
@@ -458,8 +463,7 @@ internal object JourneyMapRegionJob {
             if (notCopied != null) {
                 Written(edit, null, failed = notCopied)
             } else {
-                // As in [write]: the cache only once the region is copied, never for one skipped.
-                if (changed.any) keepInCache(edit, pixels)
+                // Defer keepInCache until afterHeld confirms JourneyMap accepted the handover.
                 Written(edit, pixels.takeIf { changed.any }, changed, before = before, native = if (changed.any) JourneyMapFiles.toNative(pixels) else null)
             }
         }
@@ -475,14 +479,15 @@ internal object JourneyMapRegionJob {
         val holder = JourneyMapFiles.heldToChange(job.folder.parent, job.dimensionId, job.layer, edit.regionX, edit.regionZ)
         // Its columns are in the chunk cache already.
         if (holder == null || JourneyMapFiles.pixelsOf(holder) == null) {
-            // Not before JourneyMap has saved what it drew there last.
-            job.waiting[edit.regionX to edit.regionZ] = Edit(edit.regionX, edit.regionZ, begun = true, wrote = edit.wrote, apply = edit.apply) to System.currentTimeMillis()
+            // Not before JourneyMap has saved what it drew there last. Keep edit.cache so the file write updates the cache.
+            job.waiting[edit.regionX to edit.regionZ] = Edit(edit.regionX, edit.regionZ, cache = edit.cache, begun = true, wrote = edit.wrote, apply = edit.apply) to System.currentTimeMillis()
             return
         }
         val replaced = JourneyMapFiles.handOver(holder, before, pixels, native)
         // JourneyMap would not take it: listed as kept open, never dropped without a word. Its
         // backup stays, and a later download fills it in once JourneyMap lets the region go.
         if (!replaced) return job.skipped.add(edit.regionX, edit.regionZ, KEPT_OPEN)
+        if (edit.cache != null) job.writer.hand(failed = { Log.warn("Could not keep JourneyMap's region {}, {} in its chunk cache: {}", edit.regionX, edit.regionZ, it.toString()) }) { keepInCache(edit, pixels) }
         job.counted(changed)
         edit.wrote?.invoke()
         JourneyMapTerrain.changed(job.dimensionId, edit.regionX, edit.regionZ)

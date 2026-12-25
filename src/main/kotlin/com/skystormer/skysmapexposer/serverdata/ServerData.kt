@@ -177,20 +177,26 @@ object ServerData {
         Log.info("The server answered: version {}, {}, {} chunks, flags {}", answer.version, if (answer.enabled) "on" else "off", answer.distance, flags)
     }
 
+    private val noMapsLock = Any()
+
     /** Takes in whether the server wants its land kept off maps, and writes it down for next time. Client thread. */
     private fun serverSays(noMaps: Boolean) {
         if (this.noMaps == noMaps) return
         this.noMaps = noMaps
         val note = ServerRecords.current?.folder?.resolve(NO_MAPS_FILE) ?: return
+        val expectedFolder = note.parent
         Land.WORKERS.execute {
-            try {
-                if (!noMaps) Files.deleteIfExists(note)
-                else if (!Files.exists(note)) {
-                    Files.createDirectories(note.parent)
-                    Files.writeString(note, "This server asked that the land it sends stays off maps.")
+            synchronized(noMapsLock) {
+                try {
+                    if (ServerRecords.current?.folder != expectedFolder) return@synchronized
+                    if (!this.noMaps) Files.deleteIfExists(note)
+                    else if (!Files.exists(note)) {
+                        Files.createDirectories(note.parent)
+                        Files.writeString(note, "This server asked that the land it sends stays off maps.")
+                    }
+                } catch (e: Exception) {
+                    Log.warn("Could not write down whether this server allows its land on maps: {}", e.toString())
                 }
-            } catch (e: Exception) {
-                Log.warn("Could not write down whether this server allows its land on maps: {}", e.toString())
             }
         }
     }

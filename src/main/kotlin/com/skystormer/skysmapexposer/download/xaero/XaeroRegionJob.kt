@@ -176,8 +176,10 @@ object XaeroRegionJob {
             left.cancel()
             // As on JourneyMap's map: the region it was at has land of the download already, which would else count as yours.
             left.active?.takeIf { it.changed.any && it.writtenAt == 0L }?.pixels?.let { written ->
-                Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written) }
-                background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
+                if (written is XaeroWriter.BlueMapPixels || written is XaeroTerrainFormat.SharedRegion) {
+                    Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written) }
+                    background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
+                }
             }
             Log.guarded("Could not note the download you left for undo", left.whenLeft())
         }
@@ -200,10 +202,11 @@ object XaeroRegionJob {
             }
             is XaeroTerrainFormat.SharedRegion -> {
                 job.records?.let {
-                    // Cave layers have no record of their own: noted there, the surface would be taken for a guess.
-                    if (job.layer == MapLayers.SURFACE) DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
-                    if (job.layer == MapLayers.SURFACE) DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
-                    else DownloadedGround.clear(it, job.dimensionId, pixels.writtenChunks, job.folder)
+                    // Cave layers have no record of their own: touching surface records here would misclassify or erase surface ownership.
+                    if (job.layer == MapLayers.SURFACE) {
+                        DownloadedGuesses.note(it, job.dimensionId, pixels.writtenChunks)
+                        DownloadedGround.noteFriends(it, job.dimensionId, pixels.regionX, pixels.regionZ, pixels.writtenChunks, pixels.terrain.explored, job.folder)
+                    }
                 }
             }
             else -> job.regionDone(pixels.regionX, pixels.regionZ)

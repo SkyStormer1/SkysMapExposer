@@ -287,16 +287,19 @@ class FillPiecesTest {
         val mod = Mod("Distant Horizons")
         val job = job(mod)
         val fill = thread { run(job, square) }
-        val until = System.currentTimeMillis() + 15_000
-        // Chunks 7 to 9 each way lie under it.
-        while (mod.given.size < 100 - 9 && System.currentTimeMillis() < until) Thread.sleep(20)
-        Thread.sleep(600)
-        assertTrue(fill.isAlive, "it still has to try")
-        assertEquals(100 - 9, mod.given.size)
-        assertFalse(ChunkPos(7, 7) in mod.given)
-        assertTrue(ChunkPos(7, 6) in mod.given)
-        job.cancelled = true
-        fill.join(5_000)
+        try {
+            val until = System.currentTimeMillis() + 15_000
+            // Chunks 7 to 9 each way lie under it.
+            while (mod.given.size < 100 - 9 && System.currentTimeMillis() < until) Thread.sleep(20)
+            Thread.sleep(600)
+            assertTrue(fill.isAlive, "it still has to try")
+            assertEquals(100 - 9, mod.given.size)
+            assertFalse(ChunkPos(7, 7) in mod.given)
+            assertTrue(ChunkPos(7, 6) in mod.given)
+        } finally {
+            job.cancelled = true
+            fill.join(5_000)
+        }
         assertFalse(fill.isAlive)
     }
 }

@@ -113,8 +113,13 @@ class FarPlayersTest {
         val buf = FriendlyByteBuf(Unpooled.wrappedBuffer(junk))
         assertArrayEquals(junk, Protocol.FarUpdates.CODEC.decode(buf).body)
         assertEquals(0, buf.readableBytes())
-        FarPlayers.updates(junk)
-        FarPlayers.roster(junk)
+        FarPlayers.look(overworld, wanted = true, now = 0L)
+        try {
+            FarPlayers.updates(junk)
+            FarPlayers.roster(junk)
+        } finally {
+            FarPlayers.left()
+        }
     }
 
     // --- Who is where ---
