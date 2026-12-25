@@ -1,5 +1,7 @@
 package com.skystormer.skysmapexposer.tiles
 
+import com.skystormer.skysmapexposer.FailurePause
+import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
@@ -10,7 +12,6 @@ import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.CoarseScan
-import com.skystormer.skysmapexposer.terrain.FailurePause
 import java.io.IOException
 import java.util.BitSet
 
@@ -65,6 +66,8 @@ object MapPrep {
         var askedAt = 0L
         var failures = 0
         var consecutiveFailures = 0
+        /** Tiles there was no room for in the cache ([Session.cacheIsFull]). */
+        var noRoom = 0
         @Volatile var failed = false
     }
 
@@ -205,7 +208,7 @@ object MapPrep {
             done -> current.ended ?: ""
             current.finding -> Ui.text("skysmapexposer.prep.finding_tiles", Ui.text(if (current.refresh) "skysmapexposer.prep.refreshing" else "skysmapexposer.prep.preparing", current.map))
             else -> {
-                val estTotal = ProgressBossBar.estimateSingleTypeTotalBytes(
+                val estTotal = ProgressBossBar.estimateTotalBytes(
                     doneTiles = current.done,
                     totalTiles = current.total,
                     fetchedTiles = current.fetchedTiles,
@@ -246,7 +249,7 @@ object MapPrep {
             // Left for being in cave mode: once more, and left out if they still are.
             for (target in later) {
                 if (job.cancelled) return
-                if (!prepare(job, target)) job.left.add(Ui.dimensionName(target.first) ?: target.first)
+                if (!prepare(job, target)) job.left.add(Ui.nameOf(target.first))
             }
             if (job.cancelled) return
             // Not one map's settings: BlueMap is not answering, not missing a map. Said as a stop.
@@ -257,13 +260,13 @@ object MapPrep {
             val leftOut = (if (job.left.isEmpty()) "" else Ui.text("skysmapexposer.prep.left_out_cave_mode", job.left.joinToString())) +
                 if (job.failedMaps.isEmpty()) "" else Ui.plural("skysmapexposer.prep.left_out_failed", job.failedMaps.size, job.failedMaps.joinToString())
             if (job.cancelled) return
-            end(job, finished(job.refresh, job.failures, leftOut))
+            end(job, finished(job.refresh, job.failures, leftOut, job.noRoom))
         } catch (e: Exception) {
             if (job.cancelled) return
             Log.warn("Map preparation stopped: {}", e.toString())
             job.failed = true
             val key = if (job.refresh) "skysmapexposer.prep.refresh_stopped_because" else "skysmapexposer.prep.stopped_because"
-            end(job, Ui.text(key, e.message ?: e.javaClass.simpleName))
+            end(job, Ui.text(key, e.said))
         } finally {
             // Preparing waited for this refresh: it carries on, unless another refresh started since
             // (cancelled and run again), which it waits for in turn.
@@ -301,7 +304,7 @@ object MapPrep {
             if (job.cancelled) throw e
             Log.warn("Preparing BlueMap map '{}' left out: {}", map, e.toString())
             job.failedMaps.add(map)
-            if (job.failedWhy == null) job.failedWhy = e.message ?: e.javaClass.simpleName
+            if (job.failedWhy == null) job.failedWhy = e.said
             return true
         }
         val (startX, startZ) = runCatching { blueMap.startPosition(map) }.getOrNull() ?: (0 to 0)
@@ -340,6 +343,11 @@ object MapPrep {
                 job.done++
                 continue
             }
+            if (isFull(job) && !store.isOnDisk(key)) {
+                job.noRoom++
+                job.done++
+                continue
+            }
             // A BlueMap that is not answering is left alone a while.
             while (!failing.mayTry()) {
                 if (job.cancelled) return true
@@ -362,6 +370,8 @@ object MapPrep {
                 job.failures++
                 continue
             }
+            // A tile on disk says nothing about BlueMap.
+            if (prepared == TileStore.Prepared.NOT_ASKED) continue
             if (saidPaused) Log.info("BlueMap is answering again; preparing the map goes on")
             saidPaused = false
             failing.succeeded()
@@ -369,12 +379,19 @@ object MapPrep {
         return true
     }
 
+    /** Whether the cache is full, waiting until that is known. */
+    private fun isFull(job: Job): Boolean {
+        while (!job.cancelled) job.session.cacheIsFull()?.let { return it } ?: Thread.sleep(200)
+        return false
+    }
+
     /**
      * What is said when preparing ([refresh] false) or refreshing is done, with [failures] tiles
      * BlueMap did not give and [leftOut] naming dimensions left out. Tiles missed while BlueMap was
-     * down are not ready: said, not passed off as ready.
+     * down are not ready, nor those there was [noRoom] for: said, not passed off as ready.
      */
-    internal fun finished(refresh: Boolean, failures: Int, leftOut: String): String = when {
+    internal fun finished(refresh: Boolean, failures: Int, leftOut: String, noRoom: Int = 0): String = when {
+        !refresh && noRoom != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.no_room", noRoom, TileCache.megabytes(Config.tileCacheMb * 1024L * 1024L))
         !refresh && failures != 0 -> Ui.text("skysmapexposer.prep.ready", leftOut) + Ui.plural("skysmapexposer.prep.tiles_not_ready", failures)
         !refresh -> Ui.text("skysmapexposer.prep.ready", leftOut)
         failures != 0 -> Ui.text("skysmapexposer.prep.refresh_incomplete", failures, leftOut)

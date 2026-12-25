@@ -46,6 +46,9 @@ object TileCache {
         return Size(bytes, tiles)
     }
 
+    /** Whether a cache of [bytes] is as big as [cap] leaves one of at most [capBytes]. */
+    fun isFull(bytes: Long, capBytes: Long): Boolean = bytes >= capBytes / 10 * 9
+
     /**
      * Keeps [folder] within [capBytes]: when it holds more, the tiles asked about longest ago go
      * (each tile's files together; a check rewrites its `.meta` even when nothing changed) until it

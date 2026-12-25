@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.ProgressBossBar
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.tiles.FramePacer
 
@@ -83,7 +84,7 @@ class MemoryGuard(
         /** Client thread, each tick: measures, and says in chat, seldom, that the fill or live sync ran short of memory ([MemoryNotices]). */
         fun tickGame() {
             game.tick()
-            val worst = notices.tick(game.level, TerrainFill.running, VoxyLiveSync.working) ?: return
+            val worst = notices.tick(game.level, TerrainFill.running, LiveSync.working || ServerData.working) ?: return
             val key = when (worst) {
                 Level.LOW -> "skysmapexposer.memory.was_low"
                 else -> "skysmapexposer.memory.was_close"
@@ -95,7 +96,7 @@ class MemoryGuard(
 
         /** For the bar at the top, while live sync alone waits; the fill's own bar says it itself. */
         fun bossBarSnapshot(): ProgressBossBar.Snapshot? {
-            if (!game.low || TerrainFill.running || !VoxyLiveSync.working) return null
+            if (!game.low || TerrainFill.running || !LiveSync.working) return null
             return ProgressBossBar.Snapshot(
                 title = Ui.text("skysmapexposer.memory.sync_paused"),
                 fraction = (1 - FramePacer.freeHeapShare()).toFloat(),

@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.util.RandomSource
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 
@@ -18,7 +19,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
  * Ties go to the block named like the texture (`oak_planks` → oak planks, not oak stairs), and a
  * block only half a block high prefers a slab.
  */
-class TextureBlocks private constructor(
+class TextureBlocks internal constructor(
     private val textures: Map<Block, Set<String>>,
     private val byTexture: Map<String, List<Block>>,
 ) {
@@ -49,15 +50,45 @@ class TextureBlocks private constructor(
         return best
     }
 
+    /**
+     * Whether [state] could be the block whose [faces] were drawn, so there is no reason to replace it by
+     * a guess: it is water where only water was seen, the guess itself, or it has every texture seen
+     * (stairs and planks share theirs).
+     */
+    fun fits(state: BlockState, faces: Set<String>): Boolean {
+        val seen = faces - WATER - WATER_FLOW
+        if (seen.isEmpty()) return liquidOf(state) == Blocks.WATER
+        val own = textures[state.block] ?: return false
+        // Textures no block has by default (a lit furnace's front) say nothing either way.
+        val telling = seen.filter { it in byTexture }
+        return telling.isNotEmpty() && own.containsAll(telling) || state.block == pick(faces, false)
+    }
+
     private fun name(block: Block): String = names.computeIfAbsent(block) { BuiltInRegistries.BLOCK.getKey(it).path }
 
     companion object {
         const val WATER = "minecraft:block/water_still"
         const val WATER_FLOW = "minecraft:block/water_flow"
+        const val TINT_GRASS: Byte = 1
+        const val TINT_FOLIAGE: Byte = 2
+        const val TINT_WATER: Byte = 3
+        private val GRASS_TINTED = setOf("grass_block_top", "short_grass", "tall_grass_top", "tall_grass_bottom", "fern", "large_fern_top")
+        private val FOLIAGE_TINTED = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
         private val SUFFIXES = listOf("_still", "_flow", "_top", "_bottom", "_side", "_front", "_end", "_overlay", "_inner", "_outer")
 
         /** `minecraft:block/oak_log_top` → `oak_log_top`. */
         fun short(texture: String): String = texture.substringAfter(':').removePrefix("block/")
+
+        /** Which of a biome's colours [texture] takes on: [TINT_GRASS], [TINT_FOLIAGE] or [TINT_WATER], or 0 for none. */
+        fun tintOf(texture: String): Byte {
+            val name = short(texture)
+            return when {
+                name in GRASS_TINTED -> TINT_GRASS
+                name in FOLIAGE_TINTED -> TINT_FOLIAGE
+                texture == WATER || texture == WATER_FLOW -> TINT_WATER
+                else -> 0
+            }
+        }
 
         fun stem(texture: String): String {
             val name = short(texture)

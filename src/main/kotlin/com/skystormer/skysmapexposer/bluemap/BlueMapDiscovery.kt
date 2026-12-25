@@ -75,7 +75,8 @@ internal object BlueMapDiscovery {
         for (link in where.links.take(MAX_LINKS)) {
             val scheme = link.scheme?.lowercase()
             if (scheme != "http" && scheme != "https" || link.host == null || link.userInfo != null) continue
-            val path = link.rawPath?.takeIf { it.isNotEmpty() }?.let { if (it.endsWith("/")) it else "$it/" } ?: "/"
+            // Not the escaped one: [add] escapes it.
+            val path = link.path?.takeIf { it.isNotEmpty() }?.let { if (it.endsWith("/")) it else "$it/" } ?: "/"
             add(scheme, link.host, link.port, path)
             if (path != "/") add(scheme, link.host, link.port)
         }

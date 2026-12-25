@@ -1,15 +1,15 @@
 package com.skystormer.skysmapexposer.terrain
 
-import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.ChunkRecord
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.chunkKey
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
+import net.minecraft.world.level.ChunkPos
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 
 /**
  * Compact per-dimension index of chunks synced into Voxy (or worldmap) from BlueMap, storing a
@@ -22,19 +22,17 @@ import java.util.concurrent.RejectedExecutionException
  *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
  */
 class VoxySyncIndex(
-    private val folder: Path,
-    private val io: Executor,
-    private val prefix: String = "voxy-sync",
-) {
+    folder: Path,
+    io: Executor,
+    prefix: String = "voxy-sync",
+) : ChunkRecord(folder, io, prefix, MAGIC, "Voxy sync") {
 
-    private val byDimension = HashMap<String, Long2IntOpenHashMap>()
     private val syncedCounts = ConcurrentHashMap<String, Int>()
     private val hires3dCounts = ConcurrentHashMap<String, Int>()
-    private val changed = HashSet<String>()
 
     @Synchronized
     fun get(dimension: String, chunkX: Int, chunkZ: Int): Int =
-        entriesIn(dimension).get(chunkKey(chunkX, chunkZ))
+        valuesIn(dimension).get(chunkKey(chunkX, chunkZ))
 
     @Synchronized
     fun isExternal(dimension: String, chunkX: Int, chunkZ: Int): Boolean =
@@ -42,10 +40,11 @@ class VoxySyncIndex(
 
     @Synchronized
     fun markExternal(dimension: String, chunkX: Int, chunkZ: Int) {
-        val map = entriesIn(dimension)
-        val prev = map.put(chunkKey(chunkX, chunkZ), EXTERNAL)
+        val map = valuesIn(dimension)
+        val key = chunkKey(chunkX, chunkZ)
+        val prev = map.put(key, EXTERNAL)
         if (prev > 0) {
-            changed.add(dimension)
+            changed(dimension, key, 0)
             syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
         }
         if (isHires3d(prev)) hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
@@ -54,10 +53,11 @@ class VoxySyncIndex(
     @Synchronized
     fun put(dimension: String, chunkX: Int, chunkZ: Int, hash24: Int, maxSectionOffset: Int, hires3d: Boolean = false) {
         val packed = pack(hash24, maxSectionOffset, hires3d)
-        val map = entriesIn(dimension)
-        val prev = map.put(chunkKey(chunkX, chunkZ), packed)
+        val map = valuesIn(dimension)
+        val key = chunkKey(chunkX, chunkZ)
+        val prev = map.put(key, packed)
         if (prev != packed) {
-            changed.add(dimension)
+            changed(dimension, key, packed)
             if (prev <= 0) {
                 syncedCounts[dimension] = (syncedCounts[dimension] ?: 0) + 1
             }
@@ -71,14 +71,32 @@ class VoxySyncIndex(
 
     @Synchronized
     fun remove(dimension: String, chunkX: Int, chunkZ: Int) {
-        val removed = entriesIn(dimension).remove(chunkKey(chunkX, chunkZ))
+        val key = chunkKey(chunkX, chunkZ)
+        val removed = valuesIn(dimension).remove(key)
         if (removed > 0) {
-            changed.add(dimension)
+            changed(dimension, key, 0)
             syncedCounts[dimension] = ((syncedCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
             if (isHires3d(removed)) {
                 hires3dCounts[dimension] = ((hires3dCounts[dimension] ?: 1) - 1).coerceAtLeast(0)
             }
         }
+    }
+
+    /** Notes [record] as [get] gave it before, or takes the chunk off where it says nothing. */
+    @Synchronized
+    fun set(dimension: String, chunkX: Int, chunkZ: Int, record: Int) =
+        if (record <= 0) remove(dimension, chunkX, chunkZ)
+        else put(dimension, chunkX, chunkZ, hashOf(record), maxSectionOffsetOf(record), isHires3d(record))
+
+    /**
+     * [record] was noted for a chunk that Voxy may never have taken in: it stays BlueMap's, but as nothing BlueMap has now, so
+     * it is given again. Not if something else was noted since.
+     */
+    @Synchronized
+    fun doubt(dimension: String, chunkX: Int, chunkZ: Int, record: Int): Boolean {
+        if (record <= 0 || get(dimension, chunkX, chunkZ) != record) return false
+        put(dimension, chunkX, chunkZ, hashOf(record) xor 1, maxSectionOffsetOf(record), isHires3d(record))
+        return true
     }
 
     /** Coordinate the final ingest with real chunk visits and sync ownership changes. */
@@ -93,90 +111,44 @@ class VoxySyncIndex(
         canIngest: () -> Boolean,
         ingest: () -> Boolean,
     ): Boolean = synchronized(visits) {
-        val cx = chunk.pos.x()
-        val cz = chunk.pos.z()
-        val seen = visits.lastSeenMillis(dimension, cx, cz)
-        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return@synchronized false
         synchronized(this) {
-            if (get(dimension, cx, cz) != expected || !canIngest() || !ingest()) false
+            if (!isCurrent(visits, dimension, chunk.pos, expected, seenAtPlanning) || !canIngest() || !ingest()) false
             else {
-                put(dimension, cx, cz, hash24, chunk.maxOccupiedSection, hires3d)
+                put(dimension, chunk.pos.x(), chunk.pos.z(), hash24, chunk.maxOccupiedSection, hires3d)
                 true
             }
         }
     }
 
+    /** Whether the chunk is still as it was planned: not visited since (nor just now), and its record unchanged. */
+    internal fun isCurrent(visits: VisitLog, dimension: String, pos: ChunkPos, expected: Int, seenAtPlanning: Long): Boolean {
+        val seen = visits.lastSeenMillis(dimension, pos.x(), pos.z())
+        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return false
+        return get(dimension, pos.x(), pos.z()) == expected
+    }
+
     /** O(1) count of synced chunks in [dimension] (maintained incrementally; lock-free once loaded). */
     fun count(dimension: String): Int = syncedCounts[dimension] ?: synchronized(this) {
-        entriesIn(dimension)
+        valuesIn(dimension)
         syncedCounts[dimension] ?: 0
     }
 
     /** O(1) count of 3D PRBM-synced chunks in [dimension] (maintained incrementally; lock-free once loaded). */
     fun countHires3d(dimension: String): Int = hires3dCounts[dimension] ?: synchronized(this) {
-        entriesIn(dimension)
+        valuesIn(dimension)
         hires3dCounts[dimension] ?: 0
     }
 
-    @Synchronized
-    fun save() {
-        for (dimension in changed.toList()) {
-            val copy = Long2IntOpenHashMap(entriesIn(dimension))
-            val path = fileFor(dimension)
-            try {
-                io.execute { write(path, copy) }
-            } catch (_: RejectedExecutionException) {
-                return // the session has ended: still to be written, if by another thread
-            }
-            changed.remove(dimension)
-        }
+    override fun wasRead(dimension: String, values: Long2IntOpenHashMap) {
+        syncedCounts[dimension] = values.values.intStream().filter { it > 0 }.count().toInt()
+        hires3dCounts[dimension] = values.values.intStream().filter(::isHires3d).count().toInt()
     }
 
-    private fun entriesIn(dimension: String): Long2IntOpenHashMap =
-        byDimension.getOrPut(dimension) {
-            read(fileFor(dimension)).also { map ->
-                var synced = 0
-                var hires = 0
-                val iter = map.long2IntEntrySet().fastIterator()
-                while (iter.hasNext()) {
-                    val value = iter.next().intValue
-                    if (value > 0) synced++
-                    if (isHires3d(value)) hires++
-                }
-                syncedCounts[dimension] = synced
-                hires3dCounts[dimension] = hires
-            }
-        }
-
-    private fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
-
-    private fun read(path: Path): Long2IntOpenHashMap {
-        val map = Long2IntOpenHashMap()
-        map.defaultReturnValue(0)
-        SafeFiles.readRecord(path, MAGIC, "Voxy sync") { input ->
-            repeat(input.readInt()) { map.put(input.readLong(), input.readInt()) }
-        }
-        return map
-    }
-
-    private fun write(path: Path, map: Long2IntOpenHashMap) = SafeFiles.writeRecord(path, MAGIC) { output ->
-        var synced = 0
-        val countIter = map.long2IntEntrySet().fastIterator()
-        while (countIter.hasNext()) if (countIter.next().intValue > 0) synced++
-        output.writeInt(synced)
-        val iter = map.long2IntEntrySet().fastIterator()
-        while (iter.hasNext()) {
-            val entry = iter.next()
-            if (entry.intValue > 0) {
-                output.writeLong(entry.longKey)
-                output.writeInt(entry.intValue)
-            }
-        }
-    }
+    override fun isSaved(value: Int): Boolean = value > 0
 
     /** Coalesces rapid live SSE tile notifications per tile with debounce + max-wait bounds. */
     class DebounceQueue {
-        private class Pending(val firstSeenAt: Long, var lastSeenAt: Long)
+        private class Pending(val firstSeenAt: Long, var lastSeenAt: Long, var saidAt: Long)
 
         private val entries = LinkedHashMap<Pair<Int, Int>, Pending>()
         @Volatile private var count = 0
@@ -185,10 +157,26 @@ class VoxySyncIndex(
         fun mark(tileX: Int, tileZ: Int, nowMs: Long) {
             val key = tileX to tileZ
             val existing = entries[key]
-            if (existing == null) entries[key] = Pending(nowMs, nowMs)
-            else existing.lastSeenAt = nowMs
+            if (existing == null) entries[key] = Pending(nowMs, nowMs, nowMs)
+            else {
+                existing.lastSeenAt = nowMs
+                existing.saidAt = nowMs
+            }
             count = entries.size
         }
+
+        /** Tried again no sooner than [atMs], for the change BlueMap told of at [saidAt]: a try is no news of its own. */
+        @Synchronized
+        fun again(tileX: Int, tileZ: Int, saidAt: Long, atMs: Long) {
+            val existing = entries[tileX to tileZ]
+            if (existing == null) entries[tileX to tileZ] = Pending(atMs, atMs, saidAt)
+            else existing.saidAt = maxOf(existing.saidAt, saidAt)
+            count = entries.size
+        }
+
+        /** When BlueMap last told of the tile [pollReady] gave last. */
+        @Volatile var polledSaidAt = 0L
+            private set
 
         @Synchronized
         fun pollReady(nowMs: Long, debounceMs: Long, maxWaitMs: Long): Pair<Int, Int>? {
@@ -197,12 +185,20 @@ class VoxySyncIndex(
                 val (key, pending) = iter.next()
                 if (nowMs - pending.lastSeenAt >= debounceMs || nowMs - pending.firstSeenAt >= maxWaitMs) {
                     iter.remove()
+                    polledSaidAt = pending.saidAt
                     count = entries.size
                     return key
                 }
             }
             return null
         }
+
+        /** The tiles still waiting, each with when BlueMap last told of it. */
+        @Synchronized
+        fun waiting(): Map<Pair<Int, Int>, Long> = entries.mapValues { it.value.saidAt }
+
+        @Synchronized
+        fun contains(tile: Pair<Int, Int>): Boolean = tile in entries
 
         fun size(): Int = count
 
@@ -305,6 +301,18 @@ object VoxySyncPolicy {
     const val SELF_VOXEL_GRACE_MS = 2 * 60_000L
     private const val IMS_SAFETY_MS = 60_000L
 
+    /**
+     * How long after a visit a tile without a date is first believed. BlueMap draws what the server has
+     * saved, up to five minutes behind (its autosave), and takes a while to draw it.
+     */
+    const val UNDATED_GRACE_MS = 10 * 60_000L
+
+    /**
+     * How long you may have been there after a square was last known to be as recorded: BlueMap only says
+     * every 30 seconds that nothing changed, and that may be up to a minute before you left.
+     */
+    const val KNOWN_SLACK_MS = 90_000L
+
     enum class ChunkAction {
         SKIP,
         FILL_EMPTY,
@@ -353,7 +361,7 @@ object VoxySyncPolicy {
     /**
      * Stage 2 (post-fetch) check once the BlueMap tile's [tileModifiedMs] and [tileHash24] are known.
      * Never fabricates a `nowMs` timestamp for player-visited chunks (`visitSeenMs > 0L`) when the
-     * server omits `Last-Modified` (`review-1.11.md` P2 #8).
+     * server omits `Last-Modified`, as that would write old land over yours: those need [isNewer]'s proof.
      */
     fun shouldApplyTile(
         action: ChunkAction,
@@ -363,7 +371,8 @@ object VoxySyncPolicy {
         tileModifiedMs: Long,
         tileHash24: Int,
         isLiveSse: Boolean,
-        @Suppress("UNUSED_PARAMETER") nowMs: Long = System.currentTimeMillis(),
+        changedAfterMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis(),
     ): Boolean = when (action) {
         ChunkAction.SKIP -> false
         ChunkAction.FILL_EMPTY -> true
@@ -377,13 +386,23 @@ object VoxySyncPolicy {
             }
         }
         ChunkAction.REPLACE_IF_TILE_NEWER -> {
-            when {
-                tileModifiedMs > 0L -> visitSeenMs <= 0L || tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS
-                visitSeenMs > 0L -> false
-                else -> isLiveSse
-            }
+            if (visitSeenMs > 0L) isNewer(visitSeenMs, tileModifiedMs, changedAfterMs, nowMs) else tileModifiedMs > 0L || isLiveSse
         }
     }
+
+    /**
+     * Whether tiles downloaded at [nowMs] show newer ground than you saw at [visitSeenMs]. By the latest
+     * date they have; or, for one without a date, by [changedAfterMs], a time after which BlueMap is known to have drawn it again: when
+     * it said so, or when it last looked as recorded ([FlatRecord]); 0 if there is none, and then
+     * what you saw stays.
+     */
+    fun isNewer(visitSeenMs: Long, tileModifiedMs: Long, changedAfterMs: Long, nowMs: Long): Boolean =
+        tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS ||
+            changedAfterMs > 0L && visitSeenMs <= changedAfterMs && nowMs >= visitSeenMs + UNDATED_GRACE_MS
+
+    /** When a tile without a date is worth another look, as only [UNDATED_GRACE_MS] speaks against it now; 0 if it is not. */
+    fun lookAgainAt(visitSeenMs: Long, changedAfterMs: Long, nowMs: Long): Long =
+        if (visitSeenMs in 1L..changedAfterMs && nowMs < visitSeenMs + UNDATED_GRACE_MS) visitSeenMs + UNDATED_GRACE_MS else 0L
 
     /**
      * Conservative `If-Modified-Since` header when every wanted chunk under a tile is

@@ -45,6 +45,10 @@ internal class RetryLater<T>(private val waitsMs: List<Long>) {
     fun lastTry(item: T): Boolean = (tries[item] ?: 0) >= waitsMs.size
 
     val waiting: Int @Synchronized get() = dueAt.size
+
+    /** All that are waiting for another try. */
+    @Synchronized
+    fun rest(): Set<T> = dueAt.keys.toSet()
 }
 
 /**
@@ -68,6 +72,9 @@ internal class PiecesLeft(
         }
         return left.removeFirstOrNull()
     }
+
+    /** All that are left. */
+    fun rest(): List<Pair<Int, Int>> = left.toList()
 
     companion object {
         const val REORDER_CHUNKS = 8

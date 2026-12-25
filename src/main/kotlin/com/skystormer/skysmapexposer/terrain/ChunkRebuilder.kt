@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import net.minecraft.core.Direction
@@ -9,13 +10,13 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf
 import net.minecraft.world.level.block.state.properties.SlabType
 import net.minecraft.world.level.chunk.DataLayer
 import net.minecraft.world.level.chunk.LevelChunkSection
-import net.minecraft.world.level.chunk.PalettedContainer
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.io.IOException
 import kotlin.math.abs
@@ -30,6 +31,8 @@ class BuiltChunk(
     val blockLight: Array<DataLayer>,
     val minOccupiedSection: Int = sections.indexOfFirst { !it.hasOnlyAir() }.let { if (it < 0) 0 else it },
     val maxOccupiedSection: Int = sections.indexOfLast { !it.hasOnlyAir() },
+    /** What of it BlueMap really showed; the rest is filling. */
+    val seen: SeenGround? = null,
 )
 
 /**
@@ -61,6 +64,7 @@ class ChunkRebuilder(
     private class Voxel {
         val textures = HashSet<String>(4)
         var down = false
+        var up = false
         var edge = false
         var yMin = 1f
         var yMax = 0f
@@ -83,20 +87,7 @@ class ChunkRebuilder(
         val size = names.size
         /** The name of each block texture; null for any other (entities, items...). */
         val block: Array<String?> = Array(names.size) { names[it].takeIf { name -> name.contains(":block/") } }
-        val kind = ByteArray(names.size) { i ->
-            val name = block[i] ?: return@ByteArray NONE
-            val short = TextureBlocks.short(name)
-            when {
-                short in GRASS -> KIND_GRASS
-                short in FOLIAGE -> KIND_FOLIAGE
-                name == TextureBlocks.WATER -> KIND_WATER
-                else -> NONE
-            }
-        }
-
-        private companion object {
-            const val NONE: Byte = 0
-        }
+        val kind = ByteArray(names.size) { i -> block[i]?.let(TextureBlocks::tintOf) ?: 0 }
     }
 
     /** Every block of the chunk being built, reused from chunk to chunk: one rebuilder works on one thread. */
@@ -161,7 +152,7 @@ class ChunkRebuilder(
                     val step = if (n[axis] > 0) 1 else -1
                     lightKey = pack(bx + if (axis == 0) step else 0, by + if (axis == 1) step else 0, bz + if (axis == 2) step else 0)
                 }
-                if (axis == 1 && n[1] < 0) voxel.down = true
+                if (axis == 1) { if (n[1] < 0) voxel.down = true else voxel.up = true }
                 if (axis != 1 && voxel.topAxis == null) {
                     val shortTex = TextureBlocks.short(texture)
                     if (shortTex.endsWith("_top") || shortTex.endsWith("_end")) {
@@ -172,9 +163,9 @@ class ChunkRebuilder(
             val faceSun = faces.sunlight(t)
             if (faceSun > voxel.maxSun) voxel.maxSun = faceSun
             when (names.kind[textureNumber]) {
-                KIND_GRASS -> if (voxel.grass == 0) voxel.grass = faces.color(t)
-                KIND_FOLIAGE -> if (voxel.foliage == 0) voxel.foliage = faces.color(t)
-                KIND_WATER -> if (voxel.water == 0) voxel.water = faces.color(t)
+                TextureBlocks.TINT_GRASS -> if (voxel.grass == 0) voxel.grass = faces.color(t)
+                TextureBlocks.TINT_FOLIAGE -> if (voxel.foliage == 0) voxel.foliage = faces.color(t)
+                TextureBlocks.TINT_WATER -> if (voxel.water == 0) voxel.water = faces.color(t)
             }
             // The space the face looks into: the next block for a face on the edge, the block's
             // own space for faces inside it (a water surface, a plant).
@@ -199,6 +190,9 @@ class ChunkRebuilder(
                 }
             }
         }
+        val marks = ByteArray(16 * 16 * height)
+        val openSky = BooleanArray(16 * 16)
+        val drawn = Int2ObjectOpenHashMap<Set<String>>()
         val tints = arrayOfNulls<BiomePicker.Tints>(16)
         var minPlacedY = Int.MAX_VALUE
         var maxPlacedY = Int.MIN_VALUE
@@ -215,9 +209,15 @@ class ChunkRebuilder(
             val caveCutoff = if (filterDeepCaves) minSurf - DEEP_CAVE_DEPTH else minY
             var fill: BlockState? = null
             var last = minY + height
+            openSky[z * 16 + x] = voxels.get(pack(wx, ownTop, wz)).maxSun >= 15
+            // Whether the space under the last drawn block is known to be open, down to the next drawn floor.
+            var openBelow = false
             for (y in ownTop downTo minY) {
                 val voxel = voxels.get(pack(wx, y, wz)) ?: continue
-                if (y < caveCutoff && voxel.maxSun == 0) continue
+                if (y < caveCutoff && voxel.maxSun == 0) {
+                    openBelow = false
+                    continue
+                }
                 if (fill != null) {
                     for (fy in y + 1 until last) {
                         states[index(x, fy, z)] = fill
@@ -225,11 +225,16 @@ class ChunkRebuilder(
                         if (fy > maxPlacedY) maxPlacedY = fy
                     }
                 }
+                if (openBelow && voxel.up) for (gap in y + 1 until last) marks[index(x, gap, z)] = DrawnGround.BETWEEN
+                openBelow = false
+                marks[index(x, y, z)] = DrawnGround.UNREAD
                 last = y
                 val half = voxel.edge && (voxel.yMax <= 0.51f || voxel.yMin >= 0.49f)
                 val block = blocks.pick(voxel.textures, half) ?: continue
                 val state = stateFor(block, voxel)
                 states[index(x, y, z)] = state
+                marks[index(x, y, z)] = DrawnGround.DRAWN
+                drawn.put(index(x, y, z), voxel.textures)
                 if (y < minPlacedY) minPlacedY = y
                 if (y > maxPlacedY) maxPlacedY = y
                 val cell = (z / 4) * 4 + x / 4
@@ -243,6 +248,7 @@ class ChunkRebuilder(
                     voxel.edge && !voxel.down -> fillerFor(block, voxel)
                     else -> null
                 }
+                openBelow = voxel.down || fill?.block is LiquidBlock
             }
             if (fill != null) {
                 for (fy in minY until last) {
@@ -251,27 +257,22 @@ class ChunkRebuilder(
                     if (fy > maxPlacedY) maxPlacedY = fy
                 }
             }
+            for (y in caveCutoff.coerceAtLeast(minY) until minY + height) {
+                val key = pack(wx, y, wz)
+                if (voxels.containsKey(key) || !light.containsKey(key)) continue
+                val state = states[index(x, y, z)]
+                if (state == null || state.block is LiquidBlock) marks[index(x, y, z)] = DrawnGround.LOOKED_INTO
+            }
         }
         if (minPlacedY > maxPlacedY) return null
+        val seen = DrawnGround(height, marks, openSky, ::goneIfNotDrawn) { cell, state -> blocks.fits(state, drawn.get(cell)) }
 
         val sectionCount = height / 16
         val minSectionY = Math.floorDiv(minY, 16)
         val occupied = SurfaceColumnMath.occupiedSectionRange(minSectionY, sectionCount, minPlacedY, maxPlacedY)
         val cellBiomes = arrayOfNulls<Holder<Biome>>(16)
         for (cell in 0 until 16) cellBiomes[cell] = tints[cell]?.let(biomes::pick)
-        val fallback = cellBiomes.filterNotNull().groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: biomes.fallback
-        val sections = Array(sectionCount) { s ->
-            val blockStates = factory.createForBlockStates()
-            val biomeStates = factory.createForBiomes()
-            if (s in occupied) {
-                for (y in 0 until 16) for (z in 0 until 16) for (x in 0 until 16) {
-                    val state = states[index(x, minY + s * 16 + y, z)] ?: continue
-                    blockStates.getAndSetUnchecked(x, y, z, state)
-                }
-            }
-            fillBiomes(biomeStates, cellBiomes, fallback)
-            LevelChunkSection(blockStates, biomeStates).also { if (s in occupied) it.recalcBlockCounts() }
-        }
+        val sections = sectionsOf(factory, states, occupied, cellBiomes, biomes.fallback)
 
         // Light: open sky above each column's top, then what BlueMap drew.
         val sky = Array(sectionCount) { DataLayer() }
@@ -290,7 +291,7 @@ class ChunkRebuilder(
                 blockLight[s].set(x, ly, z, value and 15)
             }
         }
-        return BuiltChunk(pos, minSectionY, sections, sky, blockLight, occupied.first, occupied.last)
+        return BuiltChunk(pos, minSectionY, sections, sky, blockLight, occupied.first, occupied.last, seen)
     }
 
     private fun stateFor(block: Block, voxel: Voxel): BlockState {
@@ -331,27 +332,6 @@ class ChunkRebuilder(
     companion object {
         private const val MAX_VOXELS = 400_000
         private const val DEEP_CAVE_DEPTH = 20
-        private const val KIND_GRASS: Byte = 1
-        private const val KIND_FOLIAGE: Byte = 2
-        private const val KIND_WATER: Byte = 3
-        private val GRASS = setOf("grass_block_top", "short_grass", "tall_grass_top", "tall_grass_bottom", "fern", "large_fern_top")
-        private val FOLIAGE = setOf("oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine")
-        private val DIRT_TOPS = setOf(Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.MYCELIUM, Blocks.DIRT_PATH, Blocks.FARMLAND, Blocks.SNOW, Blocks.MOSS_CARPET, Blocks.ROOTED_DIRT)
         private val IN_WATER = setOf(Blocks.KELP, Blocks.KELP_PLANT, Blocks.SEAGRASS, Blocks.TALL_SEAGRASS, Blocks.BUBBLE_COLUMN)
-    }
-}
-
-/** Puts the biome of each 4 × 4 cell of columns ([cells], z * 4 + x; [fallback] where unknown) into a section, at every height. */
-internal fun fillBiomes(into: PalettedContainer<Holder<Biome>>, cells: Array<Holder<Biome>?>, fallback: Holder<Biome>) {
-    for (cell in 0 until 16) {
-        val biome = cells[cell] ?: fallback
-        val x = cell and 3
-        val z = cell shr 2
-        //? if >=26.4 {
-        /*// 26.4 keeps a biome per block.
-        into.fillUnchecked(x * 4, 0, z * 4, x * 4 + 3, 15, z * 4 + 3, biome)
-        *///?} else {
-        for (y in 0 until 4) into.getAndSetUnchecked(x, y, z, biome)
-        //?}
     }
 }

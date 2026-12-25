@@ -60,9 +60,14 @@ class FloorColumns(val size: Int) {
 
         /** Exactly vanilla's still or flowing water, as Detailed downloads tell water from land ([HiresSurface]). */
         val plainWater: Boolean = path == TextureBlocks.WATER || path == TextureBlocks.WATER_FLOW
+
+        /** Seagrass and kelp, which maps draw as dots on the sea floor. */
+        val seaPlant: Boolean = path in SEA_PLANTS
     }
 
     companion object {
+        private val SEA_PLANTS = listOf("seagrass", "tall_seagrass_top", "tall_seagrass_bottom", "kelp", "kelp_plant").map { "minecraft:block/$it" }.toSet()
+
         /**
          * BlueMap map [map]'s 3D layout and textures, as the sea floor and Detailed downloads both
          * read them; each keeps its own rule for trying again after a failure. Blocking.

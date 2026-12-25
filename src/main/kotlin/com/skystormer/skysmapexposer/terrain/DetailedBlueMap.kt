@@ -1,10 +1,13 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.FailurePause
+import com.skystormer.skysmapexposer.FirstFew
+import com.skystormer.skysmapexposer.InRegion
+import com.skystormer.skysmapexposer.each
 import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture.REGION
-import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.overColour
@@ -42,8 +45,14 @@ internal class DetailedBlueMap(
         }
     }
 
+    /** Whether to draw the [JourneyMapNaturalLook], which JourneyMap's pictures can show; it needs the ground around each region too. */
+    var natural = false
+
+    /** Set for the 3D tiles of water alone: whether a flat colour at a height looks like water. Land stays Standard's. */
+    var onlyWater: ((colour: Int, height: Int) -> Boolean)? = null
+
     private var loaded: Source? = null
-    private var sourceLogs = 0
+    private val sourceWarnings = FirstFew(FAILURE_LIMIT)
 
     /** The 3D layer's settings and textures; not to be had while [failures] pauses, as after a failed read. */
     private fun source(): Source? {
@@ -57,7 +66,7 @@ internal class DetailedBlueMap(
             failures.succeeded()
         }.onFailure {
             if (!cancelled()) {
-                if (sourceLogs++ < FAILURE_LIMIT) Log.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString())
+                sourceWarnings.warn("Could not read the 3D layer for BlueMap map '{}': {}", map, it.toString())
                 failures.failed(all = true)
             }
         }.getOrNull()
@@ -66,7 +75,7 @@ internal class DetailedBlueMap(
     /** A small cache for models crossing region boundaries. Large models are used and then let go. */
     private val sent = lruMap<Pair<Int, Int>, ByteArray>(16)
     private var emptyInARow = 0
-    private var failureLogs = 0
+    private val tileWarnings = FirstFew(FAILURE_LIMIT)
     /** BlueMap has no 3D layer here at all: Standard for the rest of the download. */
     private var stopped = false
     /** After failures in a row, Standard for a while, then one 3D tile tried again. */
@@ -80,10 +89,19 @@ internal class DetailedBlueMap(
         private val blocks: List<BlockState?>,
         private val biomePicker: BiomePicker? = null,
     ) {
+        /** The whole region's picture in the [JourneyMapNaturalLook], or null for [picture]'s. */
+        var natural: IntArray? = null
+            internal set
+
+        /** Whether the model is of the water alone, land being left to the flat picture. */
+        var onlyWater = false
+            internal set
+
         fun hasColumn(i: Int): Boolean = columns.colour[i] ushr 24 >= 128
 
         /** Uses the model's coverage to retain the standard picture under a partial or missing face. */
         fun picture(i: Int, lowres: BlueMapPicture.RegionPicture): Int {
+            natural?.let { return it[i] }
             val x = i % REGION
             val z = i / REGION
             val colour = columns.colour[i]
@@ -102,17 +120,25 @@ internal class DetailedBlueMap(
             return overColour(lowres.shaded(x, z), shaded, colour ushr 24)
         }
 
-        fun decide(i: Int, colour: Int, biome: ResourceKey<Biome>?, guesser: BlockGuesser, into: BlockGuesser.Pixel) {
+        fun decide(i: Int, colour: Int, known: ResourceKey<Biome>?, guess: ResourceKey<Biome>?, guesser: BlockGuesser, into: BlockGuesser.Pixel) {
             val depth = columns.depth[i].toInt()
             val ground = columns.groundColour[i]
             val water = depth != 0
-            val resolvedBiome = biome ?: columns.tintKind[i].toInt().takeIf { it in 1..3 }?.let { kind ->
-                biomePicker?.pickKey(kind - 1, columns.tint[i])
-            }
+            // The model's own tint is BlueMap's real biome colour: it corrects a guess that cannot be right.
+            val kind = columns.tintKind[i].toInt()
+            into.tinted = known == null && kind in 1..3 && biomePicker != null
+            val resolvedBiome = known ?: if (into.tinted) biomePicker!!.check(kind - 1, columns.tint[i], guess) else guess
             guesser.decide(if (water || ground == 0) colour else ground, columns.height[i].toInt(), resolvedBiome, into, water)
             if (depth > 0) {
                 into.depth = depth
                 into.state = blocks.getOrNull(columns.material[i]) ?: guesser.pick(ground, into.biome)
+                val plant = blocks.getOrNull(columns.plant[i])
+                if (plant != null) {
+                    into.bed = into.state
+                    into.state = plant
+                    into.depth = columns.height[i] - columns.plantHeight[i]
+                    into.bedBelow = columns.bedBelowPlant(i)
+                }
             } else if (!water) {
                 blocks.getOrNull(columns.material[i])?.let { into.state = it }
             }
@@ -122,20 +148,26 @@ internal class DetailedBlueMap(
     /** Only models covering pixels which the flat source has and the current download can change. */
     fun region(lowres: BlueMapPicture.RegionPicture, gaps: BitSet?): Region? {
         if (cancelled()) return null
-        val wanted = wantedColumns(lowres, gaps)
+        // For water alone, only the tiles with some water in them; those count, not the land around it.
+        val water = onlyWater?.let { looks ->
+            BitSet(REGION * REGION).also { for (i in lowres.colour.indices) if (lowres.colour[i] != 0 && looks(lowres.colour[i], lowres.height[i].toInt())) it.set(i) }
+        }
+        val wanted = if (water == null) wantedColumns(lowres, gaps) else water.stream().filter { gaps == null || gaps[chunkOf(it)] }.count().toInt()
         if (wanted == 0) return null
         val source = if (stopped) null else source()
         if (source == null) {
             usedStandard = true
             return null
         }
-        val columns = project(lowres, gaps, source.layout, source.textures, cancelled, ::tile)
+        val columns = project(lowres, gaps, source.layout, source.textures, cancelled, water, ::tile)
         if (!cancelled()) {
-            val covered = columns?.colour?.count { it ushr 24 > 0 } ?: 0
+            val covered = if (columns == null) 0 else columns.colour.indices.count { columns.colour[it] ushr 24 > 0 && (water == null || water[it]) }
             usedDetail = usedDetail || covered > 0
             usedStandard = usedStandard || covered < wanted
         }
-        return columns?.let { Region(it, source.blocks, biomePicker) }
+        // Land is the flat picture's: as if the model had none of it.
+        if (water != null && columns != null) for (i in columns.colour.indices) if (columns.depth[i].toInt() == 0) columns.colour[i] = 0
+        return columns?.let { model -> Region(model, source.blocks, biomePicker).also { it.onlyWater = water != null } }
     }
 
     fun note(): String = when {
@@ -158,7 +190,7 @@ internal class DetailedBlueMap(
             render(tile).also { emptyInARow = 0; failures.succeeded() }
         } catch (e: Exception) {
             if (!cancelled()) {
-                if (failureLogs++ < FAILURE_LIMIT) Log.warn("Could not use BlueMap 3D tile ({}, {}): {}", x, z, e.toString())
+                tileWarnings.warn("Could not use BlueMap 3D tile ({}, {}): {}", x, z, e.toString())
                 failures.failed()
                 missing()
             }
@@ -181,21 +213,19 @@ internal class DetailedBlueMap(
         private val FIRST_PAUSE_NS = TimeUnit.SECONDS.toNanos(30)
         private val LONGEST_PAUSE_NS = TimeUnit.MINUTES.toNanos(5)
 
+        private fun chunkOf(i: Int) = (i / REGION shr 4) * 32 + (i % REGION shr 4)
+
         fun wantedColumns(lowres: BlueMapPicture.RegionPicture, gaps: BitSet?): Int {
             if (gaps == null) return lowres.count
             var count = 0
-            var chunk = gaps.nextSetBit(0)
-            while (chunk in 0 until 1024) {
-                count += lowres.countInChunk(chunk and 31, chunk shr 5)
-                chunk = gaps.nextSetBit(chunk + 1)
-            }
+            gaps.each { if (it < InRegion.CHUNKS) count += lowres.countInChunk(it and 31, it shr 5) }
             return count
         }
 
-        /** Converts region-local positions into model-local positions, including translated or negative tiles. */
+        /** Converts region-local positions into model-local positions, including translated or negative tiles. With [water], only tiles over some of it. */
         fun project(
             lowres: BlueMapPicture.RegionPicture, gaps: BitSet?, layout: BlueMap.HiresLayout, textures: List<FloorColumns.Texture>,
-            cancelled: () -> Boolean, tile: (Int, Int, (HiresTile) -> HiresSurface.Columns) -> HiresSurface.Columns?,
+            cancelled: () -> Boolean, water: BitSet? = null, tile: (Int, Int, (HiresTile) -> HiresSurface.Columns) -> HiresSurface.Columns?,
         ): HiresSurface.Columns? {
             var result: HiresSurface.Columns? = null
             val originX = lowres.regionX * REGION
@@ -224,6 +254,7 @@ internal class DetailedBlueMap(
                     }
                 }
                 if (right < left) continue
+                if (water != null && (top..bottom).none { z -> water.nextSetBit(z * REGION + left) in z * REGION + left..z * REGION + right }) continue
                 val width = right - left + 1
                 val columns = tile(tx, tz) { model ->
                     HiresSurface.render(model, textures, left - tileX, top - tileZ, width, bottom - top + 1, cancelled)
@@ -237,37 +268,5 @@ internal class DetailedBlueMap(
             }
             return result
         }
-    }
-}
-
-/**
- * Failures in a row: after [limit] of them, nothing is tried for [firstPause] nanoseconds, then
- * once; each failure of that one try doubles the pause, up to [longestPause]. A success starts
- * over. So a server that is really down is asked once in a while, not for every region, and one
- * that comes back is used again. One thread at a time.
- */
-internal class FailurePause(
-    private val limit: Int, private val firstPause: Long, private val longestPause: Long, private val clock: () -> Long,
-) {
-    private var inARow = 0
-    private var pause = firstPause
-    private var until = 0L
-    private var paused = false
-
-    fun mayTry(): Boolean = !paused || clock() - until >= 0
-
-    fun succeeded() {
-        inARow = 0
-        pause = firstPause
-        paused = false
-    }
-
-    /** [all]: nothing at all can be tried (the layer's settings did not read), so the pause starts at once. */
-    fun failed(all: Boolean = false) {
-        if (paused && clock() - until < 0) return
-        if (++inARow < limit && !all && !paused) return
-        if (paused) pause = minOf(pause * 2, longestPause)
-        until = clock() + pause
-        paused = true
     }
 }
