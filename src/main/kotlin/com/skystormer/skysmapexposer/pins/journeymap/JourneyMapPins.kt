@@ -138,7 +138,7 @@ internal object JourneyMapPins {
                 }
             }
             for (old in shown.keys - wanted) {
-                shown.remove(old)?.let { api.remove(it.overlay); heads.remove(it.overlay) }
+                shown.remove(old)?.let { api.remove(it.overlay); heads.remove(it.overlay); JourneyMapEdge.remove(it.overlay) }
                 awaitingIcon.remove(old)
             }
             lastWorld = world
@@ -199,6 +199,7 @@ internal object JourneyMapPins {
     fun forget() {
         shown.clear()
         heads.clear()
+        JourneyMapEdge.clear()
         awaitingIcon.clear()
         lastWorld = null
         lastMinimap = null
@@ -241,6 +242,7 @@ internal object JourneyMapPins {
                     val pinKey = pinKey(dimension, pin)
                     val look = lookOf(pin, sizeOf(pin, Context.UI.Fullscreen))
                     keep(api, wanted, pinKey, if (onMap == null || pinKey in onMap) uis else MINIMAP, look) { pinOverlay(dimension, key, pin, imageOf(look)) }
+                    shown[pinKey]?.let { JourneyMapEdge.keep(it.overlay, pin, look.size) }
                     if (Context.UI.Fullscreen in uis && (onMap == null || pinKey in onMap)) beam(api, wanted, dimension, key, pin, Context.UI.Fullscreen)
                     if (Context.UI.Minimap in uis) beam(api, wanted, dimension, key, pin, Context.UI.Minimap)
                 }
@@ -265,7 +267,10 @@ internal object JourneyMapPins {
                 it.setDisplayOrder(PING_ORDER - 1)
             }
         }
-        shown[key]?.beamOf = ping
+        shown[key]?.let {
+            it.beamOf = ping
+            JourneyMapEdge.keep(it.overlay, ping, head)
+        }
     }
 
     /** Client thread, every tick: each beam as lit as its ping is now. */
@@ -344,6 +349,7 @@ internal object JourneyMapPins {
         // Their name shows by the head only while you are locked on to them.
         val look = lookOf(player, size, label = if (LockedPlayers.isLocked(player.uuid)) player.label else "")
         keep(api, wanted, key, arrayOf(ui), look, player) { playerOverlay(key, dimensionId, dimension, player, imageOf(look)) }
+        if (ui == Context.UI.Minimap) shown[key]?.let { JourneyMapEdge.keep(it.overlay, player, size) }
         if (ui == Context.UI.Fullscreen && player.uuid == MapPins.goneTo) ring(api, wanted, dimensionId, dimension, player, size)
     }
 

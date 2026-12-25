@@ -51,6 +51,8 @@ One section per version, newest first, written from the commits when the version
 - The game no longer freezes for a few seconds now and then with the full map open and the sea floor shown, after zooming out or moving the map a lot, nor waits for the sea floor's downloads. Those also use the processor less.
 - JourneyMap zoomed far out no longer stutters: this mod sorted every region on screen 20 times a second.
 - Xaero's full-screen map runs smoother over BlueMap's terrain: what is drawn where is worked out faster.
+- **On JourneyMap's minimap, players you have locked on to and pings are kept at the edge** while they are off it, as on Xaero's.
+- JourneyMap's own buttons no longer light up, or show their tooltip, under the bar and **Find markers**.
 - **On JourneyMap a ping has its flashing beam**, on the full-screen map and the minimap, as on Xaero's.
 - On JourneyMap's full-screen map a small turning ring shows where a BlueMap tile is still on its way, as on Xaero's.
 - In the Nether's caves on JourneyMap, land from the server goes onto the layer the minimap shows as you climb or go down. It stayed on the old one until you opened the full-screen map.

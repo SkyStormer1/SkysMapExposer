@@ -117,6 +117,12 @@ object MapPanels {
         }
     }
 
+    /** Whether the mouse is over a panel of the map open now, or its search box. */
+    @JvmStatic
+    fun isOver(mouseX: Double, mouseY: Double): Boolean = current.mapNotNull { it.get() }.any {
+        it.widgetVisible && it.isMouseOver(mouseX, mouseY) || it.search.widgetVisible && it.search.isMouseOver(mouseX, mouseY)
+    }
+
     /**
      * Called before the map zooms, Xaero's through its hook or JourneyMap's through [attachTo]: true
      * when the wheel was over a panel of the map open now, and scrolled it.

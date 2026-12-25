@@ -9,6 +9,7 @@
     "BlockInfoBiomeMixin",
     "ChatPositionMixin",
     "ChatWaypointMixin",
+    "FullscreenHoverMixin",
     "FullscreenMapTypeMixin",
     "FullscreenSelfMixin",
     "FullscreenShownMixin",

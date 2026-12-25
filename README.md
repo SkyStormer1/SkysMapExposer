@@ -652,8 +652,8 @@ API. It behaves as it does on Xaero's map wherever JourneyMap allows:
 - **The bar** ([as on Xaero's map](#the-bar-on-the-world-map)) sits on JourneyMap's full-screen
   map, with the same switches, Refresh, settings and biome finder.
 - **Markers, players and pings** on the full-screen map and the minimap, with the same right-click
-  menus (lock on, trust, save as waypoint, temporary waypoint, copy). JourneyMap draws nothing outside
-  its minimap, so a locked player or a ping that is off it is not kept at its edge.
+  menus (lock on, trust, save as waypoint, temporary waypoint, copy). A player you have locked on to
+  and a ping are kept at the minimap's edge while they are off it.
 - **Right-click on the map:** Copy coordinates, Ping here, Share waypoints…, a temporary waypoint
   in the other dimension, Players… and Download BlueMap…. The other dimension's coordinates of the
   block under the mouse show at the top, and a dimension button sits at the end of the top row; its
