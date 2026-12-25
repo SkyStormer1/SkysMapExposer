@@ -130,9 +130,8 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
      * try downloads the limit's worth before failing), said once each, and no build waits for them.
      */
     private val tooBig: MutableSet<Hires> = ConcurrentHashMap.newKeySet()
-    // A Java object, which Kotlin's Any is not: the downloaders wait on it.
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-    private val lock = Object()
+    /** Wakes the downloaders when 3D tiles are asked for. */
+    private val work = WorkBell<Hires>()
     @Volatile private var closed = false
     @Volatile private var centreX = 0.0
     @Volatile private var centreZ = 0.0
@@ -248,7 +247,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     fun close() {
         closed = true
         worker.shutdownNow()
-        synchronized(lock) { lock.notifyAll() }
+        work.close()
     }
 
     // ---- off the client thread from here on ----
@@ -334,7 +333,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
             queued.computeIfAbsent(hires) { ConcurrentHashMap.newKeySet() }.add(build)
             added = true
         }
-        if (added) synchronized(lock) { lock.notifyAll() }
+        if (added) work.ring()
     }
 
     private fun onScreen(hires: Hires, view: DoubleArray): Boolean {
@@ -347,15 +346,7 @@ class SeaFloor(private val blueMap: BlueMap, private val folder: Path, private v
     /** One downloader: the queued 3D tile nearest the middle of the screen, again and again. */
     private fun download() {
         while (!closed) {
-            val hires = synchronized(lock) {
-                var next: Hires? = null
-                while (!closed) {
-                    next = nearest()
-                    if (next != null) break
-                    lock.wait(1000L)
-                }
-                next
-            } ?: return
+            val hires = work.next(::nearest) ?: return
             val waiting = queued.remove(hires) ?: continue
             val now = System.currentTimeMillis()
             // Scrolled away from, or the world map closed: left for when it is back on screen.
