@@ -364,6 +364,8 @@ object XaeroAdapter : MapAdapter {
         return Worlds.Reading(ids, settled, patience = 600, byHand = world.currentMultiworldType == PICKED_BY_HAND)
     }
 
+    override fun isOfThisWorld(dimension: String, folder: java.nio.file.Path): Boolean = Worlds.current?.isNotesOf(dimension, Worlds.xaeroIdOf(folder)) != false
+
     /** Xaero's Map Selection where you pick the map yourself. */
     private const val PICKED_BY_HAND = 1
 

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.journeymap
 
+import com.skystormer.skysmapexposer.plain
 import com.skystormer.skysmapexposer.download.LandPatch
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapOtherWorld
 import net.minecraft.world.level.Level
@@ -307,6 +308,10 @@ object JourneyMapAdapter : MapAdapter {
         val dimensions = (Minecraft.getInstance().connection?.levels().orEmpty() + level.dimension()).map { it.identifier().toString() }
         return Worlds.Reading(if (id == null) emptyMap() else dimensions.associateWith { id }, settled = id != null, patience = 100)
     }
+
+    /** It has one folder open at a time, that of the world you are in. */
+    override fun isOfThisWorld(dimension: String, folder: java.nio.file.Path): Boolean =
+        JourneyMapFiles.dimensionFolder(dimension)?.parent?.plain()?.let { folder.plain().startsWith(it) } != false
 
     /** Under a ceiling only in the Nether, which JourneyMap has a renderer of its own for. */
     override fun takesServerLand(level: ClientLevel): Boolean =

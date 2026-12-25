@@ -1295,6 +1295,7 @@
   "skysmapexposer.backup.clear_stopped": "Not done yet, nothing was put back: %s. You can try again.",
   "skysmapexposer.backup.cannot_redo": "%s can't be redone: it only had downloaded land, which is not copied. Download it again.",
   "skysmapexposer.backup.cannot_undo": "%s can't be undone. %s",
+  "skysmapexposer.backup.copy_other_world": "That copy is of the map of another world of this server; go there first",
   "skysmapexposer.backup.changed_meanwhile": "Your map changed meanwhile. Try again to see what that would do now.",
   "skysmapexposer.backup.not_undone": "Not undone: %s. You left before it was done.  ",
   "skysmapexposer.backup.not_redone": "Not redone: %s. You left before it was done.  ",

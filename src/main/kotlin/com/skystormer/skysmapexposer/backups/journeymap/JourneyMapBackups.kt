@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups.journeymap
 
+import com.skystormer.skysmapexposer.Worlds
 import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.backups.MapHome
@@ -201,7 +202,8 @@ object JourneyMapBackups {
         val (place, biomes, records) = onClient {
             Triple(JourneyMapCacheFiles.placeOf(target.dimensionId, target.folder.parent), JourneyMapImportedBiomes.folder(target.dimensionId), ServerRecords.current)
         }
-        if (left || place == null || biomes == null || records == null) return false
+        // In another world its notes are not to be had: the next time you are in that one.
+        if (left || place == null || biomes == null || records == null || !onClient { !Worlds.waiting && Worlds.isHere(target.dimensionId, target.folder) }) return false
         val regions = noted.regions()
         val then = regions.mapNotNull { (x, z) -> RecordsThen.read(before, JourneyMapFiles.regionFile(target.folder, x, z).fileName.toString())?.let { (x to z) to it } }.toMap()
         val guesses = DownloadedGround.guessesSince(records, target.dimensionId, then)

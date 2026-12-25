@@ -263,7 +263,6 @@ object MapExposerClient : ClientModInitializer {
         leaving("the edge of the map") { EdgeFill.forget() }
         leaving("the layer shown") { ShownLayer.forget() }
         leaving("the BlueMap session") { Session.end() }
-        leaving("the server's worlds") { Worlds.left() }
         leaving("the marker filter") { MarkerFilter.forget() }
         leaving("live sync") { LiveSync.forget() }
         leaving("terrain fill") { TerrainFill.forget() }
@@ -277,6 +276,7 @@ object MapExposerClient : ClientModInitializer {
         leaving("live sync's copies") { LiveCopies.forget() }
         leaving("unknown biomes") { BiomePicks.forgetUnknown() }
         leaving("hook errors") { HookErrors.forget() }
+        leaving("the server's worlds") { Worlds.left() }
     }
 
     /** Leaves the world ([leaveWorld]) if there has been none for a while and nobody said so. A server moving you on takes a moment too. */
@@ -323,8 +323,8 @@ object MapExposerClient : ClientModInitializer {
         }
         part("which world you are in") {
             val changed = Worlds.tick(client.level, MapMods.adapter, ServerRecords.current?.worlds)
-            // A restore goes on in the map it began in, and needs these notes until it is done.
-            if (changed && inWorld && !left && Backups.busyReason() == null) changeWorld(client)
+            // A restore needs these notes until its files are back. What comes after is seen to as when you leave the server.
+            if (changed && inWorld && !left && !Backups.usesNotes) changeWorld(client)
             else if (!changed) Worlds.current?.let { if (it.settled) noteWaiting(client, it) }
         }
         part("the map") { MapMods.adapter?.tick(client, Session.current) }

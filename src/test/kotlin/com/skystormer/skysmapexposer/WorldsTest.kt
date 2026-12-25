@@ -230,4 +230,16 @@ class WorldsTest {
         assertEquals(none, broken.others)
         assertTrue("\\u12" in Files.readString(file), "left as it is")
     }
+
+    @Test
+    fun `a copy goes back only into the map of the world whose notes are in use`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0"), setOf(overworld to "mw7,1,0")))
+        fun ofMap(vararg path: String) = worlds.isNotesOf(overworld, Worlds.xaeroIdOf(Path.of("world-map", "server", "null", *path)))
+        assertTrue(ofMap("mw0,1,0") && ofMap("mw0,1,0", "caves", "3"))
+        assertFalse(ofMap("mw7,1,0") || ofMap("mw7,1,0", "caves", "3"))
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertFalse(ofMap("mw0,1,0") || ofMap("mw0,1,0", "caves", "3"))
+        assertTrue(ofMap("mw7,1,0") && ofMap("mw7,1,0", "caves", "3"))
+        assertTrue(worlds.isNotesOf(nether, "mw9,1,9"), "you were never in that dimension: as before worlds were told apart")
+    }
 }

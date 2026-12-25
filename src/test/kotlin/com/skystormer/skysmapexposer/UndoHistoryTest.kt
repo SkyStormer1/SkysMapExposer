@@ -173,4 +173,25 @@ class UndoHistoryTest {
         assertEquals("aside-redo-B", afterRedo.toUndo(".zip")?.batch)
         assertNull(afterRedo.toRedo(".zip"))
     }
+
+    @Test
+    fun `of a server with several worlds only the changes of the one you are in are undone`() {
+        val h = UndoHistory()
+        val inA = { step: UndoHistory.Step -> step.next!!.startsWith("A") }
+        val inB = { step: UndoHistory.Step -> !inA(step) }
+        h.changed(".zip", "download 1", "A1", here = inA)
+        h.changed(".zip", "download 2", "B1", here = inB)
+        h.changed(".zip", "download 3", "A2", here = inA)
+        assertEquals("A2", h.toUndo(".zip", inA)?.batch)
+        assertEquals("B1", h.toUndo(".zip", inB)?.batch)
+        h.undone(h.toUndo(".zip", inB)!!, "B-aside")
+        assertNull(h.toUndo(".zip", inB))
+        assertNull(h.toRedo(".zip", inA))
+        assertEquals("B-aside", h.still(h.toRedo(".zip", inB)!!, redo = true, inB)?.redo)
+        // A new change drops what could be redone in its own world only.
+        h.changed(".zip", "download 4", "A3", here = inA)
+        assertEquals("B-aside", h.toRedo(".zip", inB)?.redo)
+        h.changed(".zip", "download 5", "B2", here = inB)
+        assertNull(h.toRedo(".zip", inB))
+    }
 }

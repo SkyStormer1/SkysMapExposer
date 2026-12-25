@@ -63,6 +63,9 @@ class Worlds(private val map: String, private val saved: Saved) {
     /** For [ServerRecords.worlds]: [others], with the map mod they are from. */
     val forRecords: Map<String, String> get() = others.filter { (dimension, id) -> dimension to id !in notBegun }.mapValues { "$map ${it.value}" }
 
+    /** Whether the notes in use are those of world [id] of [dimension]. Yes where that can't be told. */
+    fun isNotesOf(dimension: String, id: String): Boolean = (others[dimension] ?: mains?.get(dimension) ?: return true) == id
+
     /** You are in another level now, whose world may not be known yet. */
     fun moved() {
         settled = false
@@ -198,6 +201,15 @@ class Worlds(private val map: String, private val saved: Saved) {
             }
             return worlds.wrongNotes
         }
+
+        /**
+         * Whether the map of [dimension] with its region files in [folder] is of the world whose notes are in use. Only then may a
+         * copy be put back into it: by another world's notes, land you explored there would count as nobody's. Client thread.
+         */
+        fun isHere(dimension: String, folder: Path): Boolean = current?.several != true || MapMods.adapter?.isOfThisWorld(dimension, folder) != false
+
+        /** The id of the world that Xaero's map in [folder] is of, the surface's or that of a cave layer: the name of its folder. */
+        internal fun xaeroIdOf(folder: Path): String = (if (folder.parent?.fileName?.toString() == "caves") folder.parent.parent else folder).fileName.toString()
 
         /** What is kept in [file] of the worlds by the ids of map mod [map]. */
         internal fun open(file: Path, map: String): Worlds {

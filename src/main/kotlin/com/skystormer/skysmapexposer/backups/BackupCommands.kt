@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
@@ -155,6 +156,11 @@ object BackupCommands {
             return 0
         }
         val target = preview.target
+        val elsewhere = if (Worlds.waiting) "skysmapexposer.common.which_world" else "skysmapexposer.backup.copy_other_world".takeUnless { Worlds.isHere(target.dimensionId, target.folder) }
+        if (elsewhere != null) {
+            context.source.sendError(Component.literal(Ui.text(elsewhere)))
+            return 0
+        }
         val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_of", target.layer), Ui.nameOf(target.dimensionId))
         if (!confirmed) {
             val notes = buildString {
@@ -338,8 +344,9 @@ object BackupCommands {
     fun changed(extension: String, what: String, batch: String, keepRedo: Boolean = false, root: Path? = backupRoot()) {
         root ?: return
         val history = history(root)
+        val here = isHere(root)
         // With its time, so two of the same kind can be told apart.
-        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo)
+        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo, here)
         save(root, history)
     }
 
@@ -354,6 +361,11 @@ object BackupCommands {
                 changed(extension, Ui.text(if (redo) "skysmapexposer.backup.unfinished_redo" else "skysmapexposer.backup.unfinished_undo", what), before, keepRedo = true, root = root)
             }
         }
+    }
+
+    /** Whether a change is one to the map of the world you are in ([Worlds.isHere]), by the copy it has in [root]. One whose copy does not say is. */
+    private fun isHere(root: Path): (UndoHistory.Step) -> Boolean = { step ->
+        Worlds.current?.several != true || step.next?.let { Backups.Origin.read(root.resolve(it)) }?.let { Worlds.isHere(it.dimensionId, it.folder) } != false
     }
 
     /** The copies `undo` would use now, for either map. */
@@ -386,8 +398,10 @@ object BackupCommands {
         val root = backupRoot() ?: return cannot(Ui.text("skysmapexposer.common.no_copies_folder"), error = false)
         // Its copy deleted, by hand or to stay under the limit: left out, so the changes before it can still be undone.
         forgetGone(root)
+        if (Worlds.waiting) return cannot(Ui.text("skysmapexposer.common.which_world"), error = false)
         val asOf = history(root)
-        val step = if (redo) asOf.toRedo(adapter.regionExtension) else asOf.toUndo(adapter.regionExtension)
+        val here = isHere(root)
+        val step = if (redo) asOf.toRedo(adapter.regionExtension, here) else asOf.toUndo(adapter.regionExtension, here)
         val name = if (redo) step?.redo else step?.batch
         if (step == null || name == null) return cannot(Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups"), error = false)
         val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.nameOf(it) }
@@ -398,7 +412,7 @@ object BackupCommands {
         plan(preview, redo, failed = { cannot("") }) { plan ->
             // Read again: a download may have ended while this was worked out.
             val history = history(root)
-            val still = history.still(step, redo) ?: return@plan cannot(Ui.text("skysmapexposer.backup.changed_meanwhile"))
+            val still = history.still(step, redo, here).takeUnless { Worlds.waiting } ?: return@plan cannot(Ui.text("skysmapexposer.backup.changed_meanwhile"))
             if (plan.any) return@plan then(Next.Can(history, still, preview, plan))
             // Nothing of it was yours, so nothing was kept.
             val said = if (redo) Ui.text("skysmapexposer.backup.cannot_redo", step.what) else Ui.text("skysmapexposer.backup.cannot_undo", step.what, plan.describe(redo = false).trim())
