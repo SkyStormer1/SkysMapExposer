@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.bluemap.BlueMap
@@ -53,7 +54,7 @@ internal object LiveSyncJobs {
         val dimension: String,
         val map: String,
         val source: Config.TerrainFillSource,
-        val target: VoxyTarget?,
+        target: VoxyTarget?,
         factory: PalettedContainerFactory?,
         registries: RegistryAccess,
         standingBiome: Holder<Biome>?,
@@ -73,7 +74,12 @@ internal object LiveSyncJobs {
     ) {
         /** Null when only your map is kept in sync. */
         val makers = if (factory != null && standingBiome != null) ChunkMakers(dimension, factory, registries, standingBiome, minY, height) else null
-        val voxyEnabled: Boolean get() = target != null
+        /** Voxy as it is open now; another one once it was opened anew ([VoxyGuard.reopen]). */
+        @Volatile var target = target
+
+        /** Everything asked of [target] on live sync's thread goes through this. */
+        val voxy = VoxyGuard(warn = { if (isHere()) Log.warn("{}", it) }) { revalidateRequested = true }
+        val voxyEnabled = target != null
         /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
         val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
         val copySync = CopySync(dimension, copies, here = ::isHere, covered = { copy, at -> ServerData.covers(copy.name, dimension, at.x(), at.z()) }) { loadedForSync(dimension, it.x(), it.z()) }

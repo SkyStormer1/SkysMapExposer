@@ -33,6 +33,8 @@ One section per version, newest first, written from the commits when the version
 - An error in one part of this mod's work each tick is logged and no longer closes the game.
 - Lamps kept for JourneyMap's night map are not lost when their file can't be read for a moment.
 - Live sync no longer asks for a damaged tile every two seconds, but waits longer each time.
+- **Live sync pauses while less than 1 GB is free on your drive**, and carries on once more than 1.25 GB is. The warning about a full drive now also comes in single player and on servers that send no land.
+- An error in Voxy no longer stops live sync for your map, Bobby and Distant Horizons. Voxy is tried again, after a while longer each time, and gets what it missed.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
 - In the Nether's caves on JourneyMap, land from the server goes onto the layer the minimap shows as you climb or go down. It stayed on the old one until you opened the full-screen map.

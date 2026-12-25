@@ -107,6 +107,9 @@ object ServerData {
     /** Whether [mod] gets this chunk from the server, and not from BlueMap. Any thread, and quick. */
     fun covers(mod: String, dimension: String, chunkX: Int, chunkZ: Int): Boolean = range?.covers(mod, dimension, chunkX, chunkZ) == true
 
+    /** Whether the drive is so full that no more land is to be saved: the server's, or what live sync keeps up to date. Any thread. */
+    val diskFull: Boolean get() = disk.full
+
     /** Whether land is being saved right now. */
     val working: Boolean get() = (land?.inWork ?: 0) > 0
 
@@ -279,6 +282,8 @@ object ServerData {
         tickLand(client)
         if (++sinceLooked >= SECOND) {
             sinceLooked = 0
+            // Not only where the server sends land: live sync asks as well ([diskFull]).
+            if (client.level != null) lookAtDisk(client)
             Sources.look(client.level?.let(MapExposerClient::dimensionOf))
         }
     }
@@ -302,7 +307,6 @@ object ServerData {
             // Some servers only say after you joined which messages they know.
             val now = System.currentTimeMillis()
             if ((!greeted && now - greetedAt < GREET_FOR_MS) || (greetAgain && now - greetedAt > GREET_EVERY_MS)) greet()
-            lookAtDisk(client, land)
         }
         forMap = onMaps && MapMods.adapter?.takesServerLand(level) == true
         land.tick(if (Config.serverData) mods() else emptyList())
@@ -380,9 +384,9 @@ object ServerData {
     }
 
     /** Asking how much room is left can take a while on a slow disk, so another thread does it. */
-    private fun lookAtDisk(client: Minecraft, land: Land) {
+    private fun lookAtDisk(client: Minecraft) {
         val now = System.currentTimeMillis()
-        if (now - diskAskedAt < DISK_EVERY_MS || !(land.ready || TerrainFill.running || LiveSync.working)) return
+        if (now - diskAskedAt < DISK_EVERY_MS || !(land?.ready == true || TerrainFill.running || LiveSync.running)) return
         diskAskedAt = now
         val folder = client.gameDirectory.toPath()
         val into = savedTo()
@@ -390,7 +394,7 @@ object ServerData {
             val free = DownloadCheck.room(folder).first
             val wasFull = disk.full
             if (disk.check(free)) Ui.notice(diskWarning(SharedTerrain.size(free ?: 0L), into))
-            if (disk.full != wasFull) Log.info(if (disk.full) "Too little disk space: no more land is asked for" else "There is disk space again: land is asked for again")
+            if (disk.full != wasFull) Log.info(if (disk.full) "Too little disk space: no more land is asked for, and live sync waits" else "There is disk space again: land is asked for again, and live sync goes on")
         }
     }
 

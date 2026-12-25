@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncArea.serverHasSome
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.tileInRadius
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.serverdata.ServerData
 import kotlin.math.abs
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkZ
@@ -18,7 +19,6 @@ import com.skystormer.skysmapexposer.terrain.LiveSync.syncRadius
 import com.skystormer.skysmapexposer.terrain.LiveSync.gameBusy
 import com.skystormer.skysmapexposer.terrain.LiveSync.noteHeard
 import com.skystormer.skysmapexposer.terrain.LiveSync.leaveOpen
-import com.skystormer.skysmapexposer.terrain.LiveSync.MAX_INGEST_QUEUE
 import com.skystormer.skysmapexposer.terrain.LiveSync.LIVE_RETRY_FOR_MS
 import com.skystormer.skysmapexposer.terrain.LiveSync.LIVE_RETRY_WAIT_MS
 
@@ -122,7 +122,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         }
     }
 
-    /** Waits while the game is busy or short of memory, the fill has its turn, BlueMap does not answer, or the maps are behind. */
+    /** Waits while the game is busy or short of memory, the drive is nearly full, the fill has its turn, BlueMap does not answer, or the maps are behind. */
     private fun waitForRoom() {
         while (!job.stopped && (
             gameBusy ||
@@ -130,7 +130,8 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 !TerrainFill.syncMayWork() ||
                 job.session.tiles.busy.get() > 0 ||
                 System.currentTimeMillis() < tiles.nextRetryAt ||
-                (job.voxyEnabled && VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE) ||
+                (job.voxyEnabled && LiveSyncVoxy.isBehind()) ||
+                ServerData.diskFull ||
                 (!job.voxyEnabled && job.copies.isEmpty() && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
             )
         ) {

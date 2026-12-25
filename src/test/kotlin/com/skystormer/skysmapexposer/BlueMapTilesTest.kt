@@ -10,6 +10,8 @@ import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.LiveCopy
+import com.skystormer.skysmapexposer.terrain.LiveSyncLoop
+import com.skystormer.skysmapexposer.terrain.LiveSyncChecks
 import com.skystormer.skysmapexposer.terrain.LiveSync
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.FetchResult
@@ -264,6 +266,34 @@ class BlueMapTilesTest {
     }
 
     private fun times(path: String) = asked.count { it == path }
+
+    @Test
+    fun `live sync waits while the drive is nearly full, and goes on once there is room`() {
+        for (x in -2..1) for (z in -2..1) flat(x, z, 20)
+        val (job, tiles) = sync()
+        val tools = LiveSyncTools(job)
+        val before = asked.size
+        game.driveHas(900L shl 20)
+        val run = thread { runCatching { LiveSyncLoop(job, tools, tiles, LiveSyncChecks(job, tools, tiles)).run() } }
+        try {
+            Thread.sleep(700)
+            assertEquals(before, asked.size, "nothing is downloaded")
+            // A little more is not enough, or it would stop and start.
+            game.driveHas(1100L shl 20)
+            Thread.sleep(500)
+            assertEquals(before, asked.size)
+            assertTrue(run.isAlive && !job.caughtUp)
+            game.driveHas(2L shl 30)
+            val until = System.currentTimeMillis() + 15_000
+            while (!job.caughtUp && System.currentTimeMillis() < until) Thread.sleep(20)
+            assertTrue(job.caughtUp && asked.size > before)
+        } finally {
+            game.driveHas(100L shl 30)
+            job.stopped = true
+            run.interrupt()
+            run.join(5_000)
+        }
+    }
 
     @Test
     fun `a flat tile is downloaded once, and one that is not there is not asked for again`() {

@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.download.WorldMapLivePatch
+import com.skystormer.skysmapexposer.serverdata.DiskSpace
 import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.serverdata.ServerRange
 import com.skystormer.skysmapexposer.terrain.DrawnGround
@@ -64,8 +65,7 @@ internal class GameStandIn(folder: Path, url: String = "http://127.0.0.1:1/") : 
     val records = ServerRecords(folder.resolve("records"))
     val session: Session = Session::class.java.getDeclaredConstructor(Config.Server::class.java, ServerRecords::class.java)
         .apply { isAccessible = true }.newInstance(Config.Server(listOf("test"), url, mapOf(OVERWORLD to "world")), records)
-    val target: VoxyTarget = VoxyTarget::class.java.declaredConstructors.first { it.parameterCount == 5 }
-        .apply { isAccessible = true }.newInstance(identifier, MIN_Y, HEIGHT, true, 1) as VoxyTarget
+    val target: VoxyTarget = targetOf(identifier)
     val engine: WorldEngine = voxy.getOrCreate(identifier)!!
 
     init {
@@ -96,6 +96,15 @@ internal class GameStandIn(folder: Path, url: String = "http://127.0.0.1:1/") : 
             LiveSync.syncRadius = Config.voxySyncRadius
         }
     }
+
+    private fun targetOf(world: WorldIdentifier) = VoxyTarget::class.java.declaredConstructors.first { it.parameterCount == 5 }
+        .apply { isAccessible = true }.newInstance(world, MIN_Y, HEIGHT, true, 1) as VoxyTarget
+
+    /** Voxy for the world with this [seed], which it does not have open. */
+    fun targetOf(seed: Long): VoxyTarget = targetOf(WorldIdentifier(Level.OVERWORLD, seed, BuiltinDimensionTypes.OVERWORLD))
+
+    /** The drive has this many bytes free, as last asked. */
+    fun driveHas(free: Long) = (ServerData::class.java.getDeclaredField("disk").apply { isAccessible = true }.get(null) as DiskSpace).note(free)
 
     private fun mapMod(): MapAdapter = Proxy.newProxyInstance(MapAdapter::class.java.classLoader, arrayOf(MapAdapter::class.java), InvocationHandler { _, method, args ->
         when {

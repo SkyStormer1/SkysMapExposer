@@ -63,6 +63,15 @@ internal object LiveSyncVoxy {
         return Planned(planned, againAt)
     }
 
+    /** Whether Voxy still has to take in what it was given. Not where it can't say: writing to it then tells why ([VoxyGuard]). */
+    internal fun isBehind(): Boolean = try {
+        VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE
+    } catch (_: Exception) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
+
     /** Whether every chunk that was to be written was, and whether there was any to write. */
     internal class Written(val settled: Boolean, val any: Boolean)
 
@@ -83,7 +92,7 @@ internal object LiveSyncVoxy {
         var any = false
         for ((_, group) in planned.groupBy { (it.pos.x() shr 1) to (it.pos.z() shr 1) }) {
             if (job.stopped) return null
-            while (!job.stopped && (gameBusy || VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE)) Thread.sleep(150)
+            while (!job.stopped && (gameBusy || isBehind())) Thread.sleep(150)
             if (job.stopped) return null
 
             val hashes = HashMap<ChunkPos, Int>(group.size)

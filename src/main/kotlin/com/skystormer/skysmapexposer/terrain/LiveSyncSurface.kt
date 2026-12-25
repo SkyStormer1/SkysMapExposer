@@ -96,25 +96,34 @@ internal object LiveSyncSurface {
                 (job.source == Config.TerrainFillSource.HYBRID &&
                     HybridCore.isTilePast(tx, tz, tileSize, centreBx, centreBz))
             )
-        val plan = if (voxyWantsTile) LiveSyncVoxy.plan(
-            job, voxyTarget, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
-            leaveOut = { pos, _ -> ServerData.covers("Voxy", job.dimension, pos.x(), pos.z()).also { if (it && changedAfter(pos) > 0L) skipped = true } },
-            downgrade = { pos ->
-                when (job.source) {
-                    Config.TerrainFillSource.SURFACE -> true
-                    Config.TerrainFillSource.DETAILED_3D -> false
-                    Config.TerrainFillSource.HYBRID ->
-                        HybridCore.isPast(pos.x() * 16 + 8, pos.z() * 16 + 8, centreBx, centreBz)
-                }
-            },
-        ) else LiveSyncVoxy.Planned(emptyList(), 0L)
+        var failed = false
+        val none = LiveSyncVoxy.Planned(emptyList(), 0L)
+        val plan = if (!voxyWantsTile) none else job.voxy.ask({ it.chunks.isEmpty() }) {
+            LiveSyncVoxy.plan(
+                job, voxyTarget, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
+                leaveOut = { pos, _ -> ServerData.covers("Voxy", job.dimension, pos.x(), pos.z()).also { if (it && changedAfter(pos) > 0L) skipped = true } },
+                downgrade = { pos ->
+                    when (job.source) {
+                        Config.TerrainFillSource.SURFACE -> true
+                        Config.TerrainFillSource.DETAILED_3D -> false
+                        Config.TerrainFillSource.HYBRID ->
+                            HybridCore.isPast(pos.x() * 16 + 8, pos.z() * 16 + 8, centreBx, centreBz)
+                    }
+                },
+            )
+        }
         if (job.stopped) return Looked(false)
-        val planned = plan.chunks
-        val againAt = plan.againAt
+        // Voxy's trouble is not your map's, which still gets the tile.
+        if (plan == null) {
+            skipped = true
+            failed = true
+        }
+        val planned = plan?.chunks.orEmpty()
+        val againAt = plan?.againAt ?: 0L
 
         val wmPlanned = if (job.worldMapEnabled) planMap(job, candidates, forceNetwork, checkContentHash, nowMs) else emptyList()
 
-        if (planned.isEmpty() && wmPlanned.isEmpty()) return Looked(!skipped, againAt = againAt)
+        if (planned.isEmpty() && wmPlanned.isEmpty()) return Looked(!skipped, failed, againAt)
 
         val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
             wmPlanned.isEmpty()
@@ -136,14 +145,13 @@ internal object LiveSyncSurface {
             val reply = fetchTile(x, z, forceNetwork, since)
             return if (reply is FetchResult.Hit && reply.value.fetchedAt < downloadedFrom) fetchTile(x, z, true, null) else reply
         }
-        var failed = false
         val fetched = when (val reply = fetchRecent(tx, tz, ims)) {
             is FetchResult.Hit -> reply.value
             is FetchResult.NotModified -> {
                 if (allTileNewer) synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] = nowMs }
-                return Looked(!skipped, againAt = againAt)
+                return Looked(!skipped, failed, againAt)
             }
-            is FetchResult.Empty -> return Looked(!skipped, againAt = againAt)
+            is FetchResult.Empty -> return Looked(!skipped, failed, againAt)
             is FetchResult.Failed -> return Looked(false, failed = true, againAt = againAt)
         }
         // Keep LowresSource consistent with the freshly fetched tile, or it goes on giving the old one.
@@ -174,13 +182,17 @@ internal object LiveSyncSurface {
             }
 
         if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
-            val written = LiveSyncVoxy.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
-                val over = surfaceTiles(item.pos)
-                val changed = if (over.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L
-                item.hashFromFlat(over.map { it.tile }, over.minOfOrNull { it.modifiedAtMs } ?: 0L, stage2Now, forceNetwork, changed)
-            }) { builder.build(it, source) } ?: return Looked(false)
-            if (written.any) anyApplied = true
-            if (!written.settled) settled = false
+            val written = job.voxy.ask {
+                LiveSyncVoxy.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
+                    val over = surfaceTiles(item.pos)
+                    val changed = if (over.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L
+                    item.hashFromFlat(over.map { it.tile }, over.minOfOrNull { it.modifiedAtMs } ?: 0L, stage2Now, forceNetwork, changed)
+                }) { builder.build(it, source) }
+            }
+            if (job.stopped) return Looked(false)
+            if (written == null) failed = true
+            if (written?.any != false) anyApplied = true
+            if (written?.settled != true) settled = false
         }
 
         if (wmPlanned.isNotEmpty()) {

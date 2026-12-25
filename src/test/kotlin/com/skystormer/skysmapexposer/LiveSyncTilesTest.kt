@@ -353,6 +353,32 @@ class LiveSyncTilesTest {
     }
 
     @Test
+    fun `with trouble in Voxy your map still gets the tile, and Voxy gets it later`() {
+        val job = job(Config.TerrainFillSource.SURFACE, map = true)
+        val works = job.target
+        // Of a world Voxy does not have open.
+        job.target = game.targetOf(5L)
+        val flat = Flat(job)
+        for (x in 0..1) for (z in 0..1) flat.field(x, z, 30)
+        val looked = flat.sync()
+        assertTrue(looked.failed && !looked.settled, "to be tried again")
+        assertEquals(9, game.patches.single().fillEmpty.cardinality())
+        assertNull(game.top(5, 5))
+        assertFalse(game.session.voxySyncIndex.isExternal(OVERWORLD, 0, 0), "not put down as not ours")
+        assertTrue(job.voxy.error != null && !job.stopped && !job.failed)
+
+        val hires = Hires(job = job(Config.TerrainFillSource.DETAILED_3D).also { it.target = game.targetOf(5L) })
+        hires.field(0, 0, 20)
+        assertTrue(hires.sync().let { it.failed && !it.settled })
+        assertEquals(emptyList<Pair<Int, Int>>(), hires.asked, "nothing is downloaded for it")
+
+        job.target = works
+        assertTrue(flat.sync().settled)
+        assertEquals(30, game.top(5, 5))
+        assertNull(job.voxy.error)
+    }
+
+    @Test
     fun `stopping, with Voxy closed already, nothing is put down as not ours`() {
         val hires = Hires()
         hires.field(0, 0, 20)

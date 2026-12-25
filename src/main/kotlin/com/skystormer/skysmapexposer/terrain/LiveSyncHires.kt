@@ -67,11 +67,14 @@ internal object LiveSyncHires {
         if (candidates.isEmpty()) return Looked(!skipped)
 
         val target = job.target ?: return Looked(false)
-        val plan = LiveSyncVoxy.plan(
-            job, target, candidates, hires3d = true, forceNetwork, checkContentHash, nowMs, changedAfter,
-            leaveOut = { _, synced -> over3dCap && !VoxySyncIndex.isHires3d(synced) }, downgrade = { false },
-        )
+        val plan = job.voxy.ask({ it.chunks.isEmpty() }) {
+            LiveSyncVoxy.plan(
+                job, target, candidates, hires3d = true, forceNetwork, checkContentHash, nowMs, changedAfter,
+                leaveOut = { _, synced -> over3dCap && !VoxySyncIndex.isHires3d(synced) }, downgrade = { false },
+            )
+        }
         if (job.stopped) return Looked(false)
+        if (plan == null) return Looked(false, failed = true)
         val planned = plan.chunks
         fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else plan.againAt)
         if (planned.isEmpty()) return looked(!skipped)
@@ -127,9 +130,11 @@ internal object LiveSyncHires {
         val allTiles = loaded.values.map { it.tile }
 
         val stage2Now = System.currentTimeMillis()
-        val written = LiveSyncVoxy.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
-            item.hashFrom3d(layout, stage2Now, forceNetwork, if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L) { loaded[it] }
-        }) { detailed.build(it, allTiles) } ?: return looked(false)
+        val written = job.voxy.ask {
+            LiveSyncVoxy.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
+                item.hashFrom3d(layout, stage2Now, forceNetwork, if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L) { loaded[it] }
+            }) { detailed.build(it, allTiles) }
+        } ?: return looked(false, failed = !job.stopped)
         if (!written.settled) settled = false
         if (!written.any && !forceNetwork && !checkContentHash && allTileNewer) {
             synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] = stage2Now }

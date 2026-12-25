@@ -49,11 +49,14 @@ object LiveSync {
     /** Whether it has tiles left to go through, as against watching for changes. */
     val working: Boolean get() = job?.let { !it.stopped && !(it.caughtUp && it.worldMapCaughtUp) } ?: false
 
+    /** Whether it is on here, at work or watching. */
+    val running: Boolean get() = job?.stopped == false
+
     /** Whether it keeps your map of [dimension] up to date, so it is switched on and BlueMap has that map. */
     fun keepsMap(dimension: String): Boolean = Config.worldMapLiveSync && job?.let { !it.stopped && it.worldMapEnabled && it.dimension == dimension } ?: false
 
     /** Whether it has work to do in its turns while a fill runs ([WorkTurns]). */
-    val wantsTurn: Boolean get() = job?.let { !it.stopped && (!it.worldMapCaughtUp || it.liveQueue.size() > 0) } ?: false
+    val wantsTurn: Boolean get() = job?.let { !it.stopped && !ServerData.diskFull && (!it.worldMapCaughtUp || it.liveQueue.size() > 0) } ?: false
 
     /** Client thread, every tick. Starts, restarts on config change, or stops the background sync. */
     fun tick(session: Session?) {
@@ -97,7 +100,10 @@ object LiveSync {
             (!current.stopped || (current.failed && restarts.waiting(System.nanoTime()))) &&
             !voxyCameUp(current, level) && (current.stopped || !copiesChanged(current, level))
         ) {
-            if (!current.stopped) current.copies.forEach { it.tick() }
+            if (!current.stopped) {
+                current.copies.forEach { it.tick() }
+                openVoxyAnew(current, level)
+            }
             return
         }
         // First, or the world you left would stay in memory just when there is little of it.
@@ -160,6 +166,16 @@ object LiveSync {
         val target = FillTarget.opening { VoxyTarget.create(level) }.getOrNull() ?: return false
         target.close()
         return true
+    }
+
+    /** Opens Voxy again for [current] after errors in a row, as it may have closed the world it had ([VoxyGuard.reopen]). */
+    private fun openVoxyAnew(current: LiveSyncJob, level: ClientLevel) {
+        if (!current.voxy.reopen || System.nanoTime() - current.voxyTriedAt < VOXY_RETRY_NS) return
+        current.voxyTriedAt = System.nanoTime()
+        val target = FillTarget.opening { VoxyTarget.create(level) }.getOrNull() ?: return
+        current.voxy.reopen = false
+        // The one before is not closed: closed, it says of all land that it is there, and live sync may be asking it just now.
+        current.target = target
     }
 
     /** Called when BlueMap reports a live SSE lowres tile update. */
@@ -262,10 +278,18 @@ object LiveSync {
         current.shared.freeMemory()
     }
 
+    /** Why all of it waits now, or null. */
+    private fun paused(): String? = when {
+        MemoryGuard.game.low -> Ui.text("skysmapexposer.memory.sync_paused")
+        ServerData.diskFull -> Ui.text("skysmapexposer.serverdata.sync_paused")
+        else -> null
+    }
+
     fun status(): String? {
         val current = job ?: return null
         if (!current.voxyEnabled) return null
-        if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
+        paused()?.let { return it }
+        current.voxy.error?.let { return Ui.text("skysmapexposer.voxy.sync_trouble", it) }
         return VOXY_LINE.say(
             current, current.caughtUp, current.doneTiles, current.totalTiles, waiting = current.liveHiresQueue.size() + current.liveQueue.size(),
         ) { current.session.voxySyncIndex.count(current.dimension) }
@@ -274,7 +298,7 @@ object LiveSync {
     fun worldMapStatus(): String? {
         val current = job ?: return null
         if (!current.worldMapEnabled) return null
-        if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
+        paused()?.let { return it }
         if (!TerrainFill.syncMayWork() && wantsTurn) return Ui.text("skysmapexposer.worldmap.sync_fills_turn")
         return MAP_LINE.say(
             current, current.worldMapCaughtUp, current.doneSurfaceTiles, current.totalSurfaceTiles, waiting = current.liveQueue.size(),
@@ -305,7 +329,7 @@ object LiveSync {
     fun copiesStatus(): String? {
         val current = job ?: return null
         if (current.copiesWanted.isEmpty()) return null
-        if (MemoryGuard.game.low) return Ui.text("skysmapexposer.memory.sync_paused")
+        paused()?.let { return it }
         if (current.copies.isEmpty()) return Ui.text("skysmapexposer.copies.sync_waiting", current.copyNotes.joinToString())
         val names = current.copies.joinToString(Ui.text("skysmapexposer.common.and")) { it.name }
         val status = when {
