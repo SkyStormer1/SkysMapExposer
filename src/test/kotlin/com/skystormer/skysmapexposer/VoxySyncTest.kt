@@ -8,8 +8,9 @@ import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.gui.CachedText
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.BuiltChunk
-import com.skystormer.skysmapexposer.terrain.FillTransferTracker
+import com.skystormer.skysmapexposer.terrain.TransferTracker
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
+import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
 import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
@@ -45,6 +46,58 @@ class VoxySyncTest {
     }
 
     @Test
+    fun `a chunk still in the queue on leaving is in doubt, one taken in is not`() {
+        val line = VoxyInLine()
+        fun give(x: Int, sections: Int) {
+            repeat(sections) { line.gaveSection() }
+            line.gave("d", x, 0, 100 + x)
+        }
+        give(1, 5)
+        give(2, 5)
+        give(3, 5)
+        line.look { 15 }
+        line.look { 6 }
+        assertEquals(listOf(2, 3), line.leave().map { it.chunkX })
+        assertEquals(emptyList<Int>(), line.leave().map { it.chunkX })
+        give(4, 5)
+        // Voxy not running says nothing of what it took in.
+        line.look { Int.MAX_VALUE }
+        give(5, 5)
+        // Three of its own wait behind these: only counts as later, never as sooner.
+        line.look { 8 }
+        assertEquals(listOf(4, 5), line.leave().map { it.chunkX })
+        give(6, 5)
+        line.look { 0 }
+        assertEquals(0, line.leave().size)
+        // Told once Voxy has it, and never for what was thrown away.
+        val taken = ArrayList<Int>()
+        for (x in 7..8) {
+            line.gaveSection()
+            line.gave("d", x, 0, 0) { taken += x }
+        }
+        line.look { 1 }
+        line.leave()
+        line.look { 0 }
+        assertEquals(listOf(7), taken)
+    }
+
+    @Test
+    fun `a record in doubt stays BlueMap ground with another hash, and only if nothing was noted since`() {
+        val index = VoxySyncIndex(java.nio.file.Files.createTempDirectory("doubt"), { it.run() })
+        index.put("d", 1, 2, 0xABCDEF, 7, hires3d = true)
+        val record = index.get("d", 1, 2)
+        assertEquals(VoxySyncIndex.pack(0xABCDEF, 7, true), record)
+        assertTrue(index.doubt("d", 1, 2, record))
+        val now = index.get("d", 1, 2)
+        assertTrue(VoxySyncIndex.isHires3d(now))
+        assertEquals(7, VoxySyncIndex.maxSectionOffsetOf(now))
+        assertFalse(VoxySyncIndex.hashOf(now) == 0xABCDEF)
+        assertFalse(index.doubt("d", 1, 2, record))
+        assertFalse(index.doubt("d", 9, 9, 0))
+        assertEquals(1, index.count("d"))
+    }
+
+    @Test
     fun `SurfaceColumnMath creates thin shells on flat terrain and skirts cliffs without holes`() {
         assertEquals(62, SurfaceColumnMath.shellBottom(64, 64, 64, 64, 64, minY = -64))
         assertEquals(63, SurfaceColumnMath.shellBottom(80, 64, 80, 80, 80, minY = -64))
@@ -64,7 +117,7 @@ class VoxySyncTest {
         assertEquals(1, index.countHires3d(Config.OVERWORLD))
         assertTrue(index.isExternal(Config.OVERWORLD, 4, -5))
 
-        // P2 #6: quality upgrades, downgrades, and markExternal keep incremental hires3dCount exact.
+        // Quality upgrades, downgrades, and markExternal keep incremental hires3dCount exact.
         index.put(Config.OVERWORLD, 3, -5, hash24 = 0x123457, maxSectionOffset = 10, hires3d = true)
         assertEquals(2, index.countHires3d(Config.OVERWORLD))
         index.put(Config.OVERWORLD, 3, -4, hash24 = 0x654322, maxSectionOffset = 8, hires3d = false)
@@ -96,7 +149,7 @@ class VoxySyncTest {
 
     @Test
     fun `combineHashes24 is deterministic and order-independent`() {
-        // P2 #9: hash of multiple contributing tiles must not depend on traversal order.
+        // The hash of multiple contributing tiles must not depend on traversal order.
         val h1 = VoxySyncIndex.combineHashes24(intArrayOf(0x112233, 0x445566, 0x778899))
         val h2 = VoxySyncIndex.combineHashes24(intArrayOf(0x778899, 0x112233, 0x445566))
         val h3 = VoxySyncIndex.combineHashes24(intArrayOf(0x445566, 0x778899, 0x112233))
@@ -260,22 +313,11 @@ class VoxySyncTest {
         assertEquals("0.50 GB / 1.50 GB", ProgressBossBar.formatTransfer(512L shl 20, 1536L shl 20))
         assertEquals("2.00 GB / 2.00 GB", ProgressBossBar.formatTransfer(2L shl 30, 1L shl 30))
 
-        assertEquals(
-            3_000_000L,
-            ProgressBossBar.estimateTotalBytes(0, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
-        )
-        assertEquals(
-            2_000_000L,
-            ProgressBossBar.estimateTotalBytes(5, 10, 0, 0L, 200_000L, 0, 20, 0, 0L, 50_000L),
-        )
-        assertEquals(
-            2_750_000L,
-            ProgressBossBar.estimateTotalBytes(5, 10, 2, 500_000L, 200_000L, 0, 20, 0, 0L, 50_000L),
-        )
-        assertEquals(
-            620_000L,
-            ProgressBossBar.estimateTotalBytes(10, 10, 2, 500_000L, 200_000L, 20, 20, 3, 120_000L, 50_000L),
-        )
+        // By the seed until a tile came, then by what they took; those done with cost no more.
+        assertEquals(2_000_000L, ProgressBossBar.estimateTotalBytes(0, 10, 0, 0L, 200_000L))
+        assertEquals(1_000_000L, ProgressBossBar.estimateTotalBytes(5, 10, 0, 0L, 200_000L))
+        assertEquals(1_750_000L, ProgressBossBar.estimateTotalBytes(5, 10, 2, 500_000L, 200_000L))
+        assertEquals(500_000L, ProgressBossBar.estimateTotalBytes(10, 10, 2, 500_000L, 200_000L))
     }
 
     @Test
@@ -295,6 +337,20 @@ class VoxySyncTest {
 
         val reloaded = VisitLog(folder, Direct())
         assertEquals(Clock.minutesOf(exactMs).toLong() * 60_000L, reloaded.lastSeenMillis(Config.OVERWORLD, 7, -9))
+    }
+
+    @Test
+    fun `what was noted after the last save on leaving can still be saved`(@TempDir folder: Path) {
+        val shut = java.util.concurrent.Executor { throw java.util.concurrent.RejectedExecutionException() }
+        val ground = VisitLog(folder, shut, "downloaded-ground")
+        ground.record(Config.OVERWORLD, 1, 2, 77)
+        ground.save(Direct())
+        assertEquals(77, VisitLog(folder, shut, "downloaded-ground").lastSeen(Config.OVERWORLD, 1, 2))
+        VoxySyncIndex(folder, Direct()).also { it.put(Config.OVERWORLD, 3, 4, hash24 = 5, maxSectionOffset = 1) }.save()
+        val index = VoxySyncIndex(folder, shut)
+        index.remove(Config.OVERWORLD, 3, 4)
+        index.save(Direct())
+        assertEquals(0, VoxySyncIndex(folder, shut).count(Config.OVERWORLD))
     }
 
     @Test
@@ -319,7 +375,7 @@ class VoxySyncTest {
         assertFalse(
             VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 30_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
         )
-        // P2 #8: missing Last-Modified must NOT fabricate nowMs to overwrite player-visited chunks, even for live SSE.
+        // A missing Last-Modified must NOT fabricate nowMs to overwrite player-visited chunks, even for live SSE.
         assertFalse(
             VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = 0L, tileHash24 = 0x1, isLiveSse = true, nowMs = now),
         )
@@ -344,11 +400,69 @@ class VoxySyncTest {
         assertTrue(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
     }
 
+    private val minute = 60_000L
+
+    /** Whether live sync writes a tile over ground you explored, having been there at minute 100. */
+    private fun writes(modified: Long = 0L, changedAfter: Long = 0L, now: Long = 200L, live: Boolean = false): Boolean {
+        val visit = 100 * minute
+        val action = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = visit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = live, checkContentHash = true, nowMs = now * minute)
+        return VoxySyncPolicy.shouldApplyTile(action, 0, targetHires3d = true, visitSeenMs = visit, tileModifiedMs = modified * minute, tileHash24 = 1, isLiveSse = live, changedAfterMs = changedAfter * minute, nowMs = now * minute)
+    }
+
     @Test
-    fun `FillTransferTracker waits for every piece before completing shared tiles and reaching 100 percent`() {
+    fun `a tile with a date goes by its date`() {
+        assertTrue(writes(modified = 103))
+        assertFalse(writes(modified = 101))
+        assertFalse(writes(modified = 90))
+    }
+
+    @Test
+    fun `a tile without a date needs BlueMap to have drawn it since you were there`() {
+        assertTrue(writes(changedAfter = 150, live = true), "told of after the visit")
+        assertFalse(writes(changedAfter = 99, live = true), "told of before the visit, written late")
+        assertTrue(writes(changedAfter = 100), "as recorded when you left, not now")
+        assertFalse(writes(changedAfter = 95), "you were there after it was last as recorded")
+        assertFalse(writes(), "nothing remembered to compare with")
+        assertFalse(writes(live = true))
+        // Tiles over one chunk: an old date on one says nothing against the news of the other.
+        assertTrue(writes(modified = 90, changedAfter = 150))
+        assertFalse(writes(modified = 90, changedAfter = 99))
+    }
+
+    @Test
+    fun `BlueMap drawing what was saved before you left is waited out, and the tile looked at again after`() {
+        val visit = 100 * minute
+        assertFalse(writes(changedAfter = 101, now = 101, live = true))
+        assertFalse(writes(changedAfter = 101, now = 109, live = true))
+        assertTrue(writes(changedAfter = 101, now = 110, live = true))
+        assertEquals(110 * minute, VoxySyncPolicy.lookAgainAt(visit, 101 * minute, 101 * minute))
+        assertEquals(0L, VoxySyncPolicy.lookAgainAt(visit, 101 * minute, 110 * minute))
+        assertEquals(0L, VoxySyncPolicy.lookAgainAt(visit, 99 * minute, 101 * minute))
+        assertEquals(0L, VoxySyncPolicy.lookAgainAt(0L, 99 * minute, 101 * minute))
+    }
+
+    @Test
+    fun `trying a tile again keeps when BlueMap told of it, and only news makes it newer`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        queue.mark(1, 2, 1_000L)
+        queue.mark(1, 2, 3_000L)
+        assertEquals(1 to 2, queue.pollReady(20_000L, 10_000L, 25_000L))
+        assertEquals(3_000L, queue.polledSaidAt)
+        queue.again(1, 2, saidAt = 3_000L, atMs = 600_000L)
+        assertNull(queue.pollReady(500_000L, 10_000L, 25_000L))
+        assertEquals(1 to 2, queue.pollReady(610_000L, 10_000L, 25_000L))
+        assertEquals(3_000L, queue.polledSaidAt)
+        queue.mark(1, 2, 700_000L)
+        queue.again(1, 2, saidAt = 3_000L, atMs = 700_000L)
+        assertEquals(1 to 2, queue.pollReady(710_000L, 10_000L, 25_000L))
+        assertEquals(700_000L, queue.polledSaidAt)
+    }
+
+    @Test
+    fun `TransferTracker waits for every piece before completing shared tiles and reaching 100 percent`() {
         val tile = 0 to 0
         val pieces = listOf(setOf(tile), setOf(tile), setOf(tile), setOf(tile))
-        val tracker = FillTransferTracker(
+        val tracker = TransferTracker(
             hiresPieceTiles = emptyList(),
             surfacePieceTiles = pieces,
             seedHiresAvg = 200_000L,
@@ -359,33 +473,33 @@ class VoxySyncTest {
         assertEquals(0f, tracker.progress)
         assertEquals(64_000L, tracker.estimatedTotalBytes)
 
-        tracker.recordSurface(tile, 48_000L)
+        tracker.surface.record(tile, 48_000L)
         assertEquals(0, tracker.doneTiles)
         assertEquals(48_000L, tracker.downloadedBytes)
         assertEquals(48_000L, tracker.estimatedTotalBytes)
         assertEquals(0f, tracker.progress)
 
-        tracker.finishSurfacePiece(pieces[0])
+        tracker.surface.finishPiece(pieces[0])
         assertEquals(0, tracker.doneTiles)
         assertEquals(0.25f, tracker.progress, 0.0001f)
 
-        tracker.finishSurfacePiece(pieces[1])
-        tracker.finishSurfacePiece(pieces[2])
+        tracker.surface.finishPiece(pieces[1])
+        tracker.surface.finishPiece(pieces[2])
         assertEquals(0, tracker.doneTiles)
         assertEquals(0.75f, tracker.progress, 0.0001f)
 
-        tracker.finishSurfacePiece(pieces[3])
+        tracker.surface.finishPiece(pieces[3])
         assertEquals(1, tracker.doneTiles)
         assertEquals(1f, tracker.progress, 0.0001f)
         assertEquals(48_000L, tracker.estimatedTotalBytes)
     }
 
     @Test
-    fun `FillTransferTracker tracks hybrid 3D and surface pieces monotonically without double-counting fetched tiles`() {
+    fun `TransferTracker tracks hybrid 3D and surface pieces monotonically without double-counting fetched tiles`() {
         val h0 = 0 to 0
         val h1 = 1 to 0
         val s0 = 10 to 0
-        val tracker = FillTransferTracker(
+        val tracker = TransferTracker(
             hiresPieceTiles = listOf(setOf(h0), setOf(h0, h1)),
             surfacePieceTiles = listOf(setOf(s0), setOf(s0)),
             seedHiresAvg = 200_000L,
@@ -394,25 +508,25 @@ class VoxySyncTest {
         assertEquals(3, tracker.totalTiles)
         assertEquals(450_000L, tracker.estimatedTotalBytes)
 
-        tracker.recordHires(h0, 150_000L)
+        tracker.hires.record(h0, 150_000L)
         assertEquals(350_000L, tracker.estimatedTotalBytes)
-        tracker.finishHiresPiece(setOf(h0))
+        tracker.hires.finishPiece(setOf(h0))
         assertEquals(0, tracker.doneTiles)
         assertEquals(0.25f, tracker.progress, 0.0001f)
         assertEquals(350_000L, tracker.estimatedTotalBytes)
 
-        tracker.recordHires(h1, 250_000L)
-        tracker.finishHiresPiece(setOf(h0, h1))
+        tracker.hires.record(h1, 250_000L)
+        tracker.hires.finishPiece(setOf(h0, h1))
         assertEquals(2, tracker.doneTiles)
         assertEquals(0.5f, tracker.progress, 0.0001f)
         assertEquals(450_000L, tracker.estimatedTotalBytes)
 
-        tracker.recordSurface(s0, 30_000L)
-        tracker.finishSurfacePiece(setOf(s0))
+        tracker.surface.record(s0, 30_000L)
+        tracker.surface.finishPiece(setOf(s0))
         assertEquals(2, tracker.doneTiles)
         assertEquals(0.75f, tracker.progress, 0.0001f)
 
-        tracker.finishSurfacePiece(setOf(s0))
+        tracker.surface.finishPiece(setOf(s0))
         assertEquals(3, tracker.doneTiles)
         assertEquals(1f, tracker.progress, 0.0001f)
         assertEquals(430_000L, tracker.downloadedBytes)
@@ -449,6 +563,33 @@ class VoxySyncTest {
         index.put(Config.OVERWORLD, 1, 2, 0x123456, 10, hires3d = true)
         executor.shutdownNow()
         index.save()
+    }
+
+    @Test
+    fun `VisitLog save survives a closed session and keeps what it could not write`(@TempDir folder: Path) {
+        var open = false
+        val visits = VisitLog(folder, { if (open) it.run() else throw java.util.concurrent.RejectedExecutionException() })
+        visits.record("minecraft:overworld", 1, 2, 30)
+        visits.record("minecraft:the_nether", 3, 4, 40)
+        visits.save()
+        open = true
+        visits.save()
+        val reloaded = VisitLog(folder, Direct())
+        assertEquals(30, reloaded.lastSeen("minecraft:overworld", 1, 2))
+        assertEquals(40, reloaded.lastSeen("minecraft:the_nether", 3, 4))
+    }
+
+    @Test
+    fun `live 3D changes still waiting are known when the job ends, with when BlueMap told of them`() {
+        val queue = VoxySyncIndex.DebounceQueue()
+        queue.mark(1, 1, 1_000L)
+        queue.mark(2, 2, 2_000L)
+        assertEquals(1 to 1, queue.pollReady(11_000L, 10_000L, 25_000L))
+        // Held for ten minutes: still the news of then.
+        queue.again(1, 1, queue.polledSaidAt, 600_000L)
+        assertEquals(mapOf((2 to 2) to 2_000L, (1 to 1) to 1_000L), queue.waiting())
+        assertTrue(queue.contains(1 to 1))
+        assertFalse(queue.contains(3 to 3))
     }
 
     @Test
@@ -651,6 +792,13 @@ class VoxySyncTest {
         assertEquals(1, queue.size())
         queue.clear()
         assertEquals(0, queue.size())
+
+        // Put back to be tried again: it waits like any other.
+        queue.mark(1, 1, nowMs = 0L)
+        assertEquals(1 to 1, queue.pollReady(nowMs = 60_000L, debounceMs = 1_000L, maxWaitMs = 1_000L))
+        assertEquals(0, queue.size())
+        queue.again(1, 1, saidAt = 0L, atMs = 70_000L)
+        assertEquals(1, queue.size())
     }
 
     @Test

@@ -41,4 +41,16 @@ class SeaFloorQueueTest {
         assertEquals(500, queued.size)
         assertTrue(sets.all { it.times == 1 && it.size == 1 })
     }
+
+    @Test
+    fun `the nearest still wanted is found, and those nobody wants go off the list in one search`() {
+        val queued = ConcurrentHashMap<Int, MutableSet<Int>>()
+        for (tile in 1..100) queued[tile] = ConcurrentHashMap.newKeySet<Int>().apply { addAll(listOf(tile, -tile)) }
+        // Only the builds numbered over 40 still want theirs: of tiles 41 to 100 one build each, of the rest none.
+        assertEquals(41, SeaFloor.nearestWanted(queued, { _, build -> build > 40 }) { it.toDouble() })
+        assertEquals((41..100).toSet(), queued.keys.toSet())
+        assertEquals(setOf(50, -50), queued[50], "the tile stays with all that wait for it")
+        assertEquals(null, SeaFloor.nearestWanted(queued, { _, _ -> false }) { it.toDouble() })
+        assertTrue(queued.isEmpty())
+    }
 }

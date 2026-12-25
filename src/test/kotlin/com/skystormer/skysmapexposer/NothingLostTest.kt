@@ -4,12 +4,13 @@ import com.mojang.serialization.Lifecycle
 import com.skystormer.skysmapexposer.biomes.BiomeGrids
 import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapCacheWrites.Kind
-import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.journeymap.JourneyMapChunkCache
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
+import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
 import net.minecraft.SharedConstants
 import net.minecraft.core.MappedRegistry
@@ -136,10 +137,19 @@ class NothingLostTest {
         var open = false
         val io = Executor { if (open) it.run() else throw RejectedExecutionException() }
         val index = VoxySyncIndex(folder, io).apply { put(world, 1, 2, 0x123456, 10, hires3d = true) }
-        index.save()
+        val flat = FlatRecord(folder, io).apply { start(world, 0, 0, intArrayOf(1, 2, 3, 4), 10L) { false } }
+        val ground = DhGround(folder, io).apply { gave(world, 5, 6, 7, 0, 1_000L) }
+        fun save() {
+            index.save()
+            flat.save()
+            ground.save()
+        }
+        save()
         open = true
-        index.save()
+        save()
         assertEquals(1, VoxySyncIndex(folder, direct).count(world))
+        assertTrue(FlatRecord(folder, direct).has(world, 0, 0, 64))
+        assertTrue(DhGround(folder, direct).isOurs(world, 5, 6, 7, 1_000L))
     }
 
     @Test
@@ -154,6 +164,39 @@ class NothingLostTest {
         records.save()
         records.close()
         assertEquals(1, VoxySyncIndex(folder, direct).count(world))
+
+        // Noted once closed, as by a download still being written.
+        records.downloadedGround.record(world, 8, 9, 50)
+        records.save()
+        records.saveLate()
+        assertEquals(50, VisitLog(folder, direct, "downloaded-ground").lastSeen(world, 8, 9))
+    }
+
+    @Test
+    fun `a server without a BlueMap keeps its records where they are found once it has one`(@TempDir folder: Path) {
+        val at = { address: String -> folder.resolve(Config.normalise(address)) }
+        val before = Session.recordsFolder("Play.Example.com:25565", null, at)
+        val set = Config.Server(listOf("play.example.com"), "http://example.com/", emptyMap())
+        assertEquals(before, Session.recordsFolder("Play.Example.com:25565", set, at))
+        assertEquals(null, Session.recordsFolder(null, null, at))
+        assertEquals(null, Session.recordsFolder(MapExposerClient.SINGLE_PLAYER, null, at), "a world of your own needs none")
+
+        val records = ServerRecords(checkNotNull(before))
+        records.downloadedGround.record(world, 1, 2, 5)
+        records.guessedBiomes.record(world, 1, 2, 5)
+        records.dhGround.gave(world, 1, 2, 7, 0, 1_000L)
+        records.sawReal(world, 1, 2, 30, arrived = true)
+        records.servedGround.record(world, 3, 4, 31)
+        assertTrue(records.mayHoldSeen(world, 1, 2, synced = 0))
+        assertFalse(records.mayHoldSeen(world, 3, 4, synced = 0), "only the server ever sent it")
+        assertTrue(records.mayHoldSeen(world, 5, 6, synced = 0), "never heard of, so it may be yours")
+        records.end(restarting = false, handOver = false)
+        assertTrue(records.io.isShutdown)
+        assertEquals(30, VisitLog(before, direct).lastSeen(world, 1, 2))
+        assertEquals(31, VisitLog(before, direct, "voxy-served").lastSeen(world, 3, 4))
+        assertEquals(0, VisitLog(before, direct, "downloaded-ground").lastSeen(world, 1, 2))
+        assertEquals(0, VisitLog(before, direct, "guessed-biomes").lastSeen(world, 1, 2))
+        assertFalse(DhGround(before, direct).isOurs(world, 1, 2, 7, 1_000L))
     }
 
     // ---- the map's own pictures ----
@@ -170,9 +213,9 @@ class NothingLostTest {
     @Test
     fun `a copy goes back into the world it came from only`(@TempDir folder: Path) {
         val dimension = folder.resolve("null")
-        assertTrue(XaeroWriter.sameFolder(dimension.resolve("mw1"), dimension.resolve("x").resolve("..").resolve("mw1")))
-        assertFalse(XaeroWriter.sameFolder(dimension.resolve("mw2"), dimension.resolve("mw1")))
-        assertFalse(XaeroWriter.sameFolder(null, dimension.resolve("mw1")))
+        assertTrue(isSameFolder(dimension.resolve("mw1"), dimension.resolve("x").resolve("..").resolve("mw1")))
+        assertFalse(isSameFolder(dimension.resolve("mw2"), dimension.resolve("mw1")))
+        assertFalse(isSameFolder(null, dimension.resolve("mw1")))
     }
 
     // ---- what others send ----

@@ -1,13 +1,13 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.journeymap.LetGo
+import com.skystormer.skysmapexposer.journeymap.JourneyMapLetGo
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-class LetGoTest {
-    private val letGo = LetGo<String>()
-    private val wait = LetGo.SAVED_WITHIN_MS
+class JourneyMapLetGoTest {
+    private val letGo = JourneyMapLetGo<String>()
+    private val wait = JourneyMapLetGo.SAVED_WITHIN_MS
 
     @Test
     fun `a region JourneyMap never held is as it is in the file, one it holds is not`() {

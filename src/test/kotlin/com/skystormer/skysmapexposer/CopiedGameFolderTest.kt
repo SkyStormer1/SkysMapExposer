@@ -1,10 +1,12 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.backups.BackupLimit
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.PutBackWatch
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -73,6 +75,38 @@ class CopiedGameFolderTest {
             // The first still undoes its own.
             assertEquals(first.map, first.preview().first!!.target.folder)
         }
+    }
+
+    @Test
+    fun `the limit deletes in the copied game folder only`(@TempDir at: Path) {
+        for (old in listOf(true, false)) {
+            val first = first(at.resolve("first $old"), old)
+            val second = copy(first, at.resolve("second $old"))
+            val before = contents(first.root)
+            Files.writeString(second.backups.resolve(BackupLimit.AGREED), "")
+            assertEquals(listOf(name), BackupLimit.tidy(second.backups, 1).deleted)
+            assertTrue(Files.notExists(second.backups.resolve(name)))
+            assertEquals(before, contents(first.root))
+            assertEquals(2, second.land().size, "only copies go")
+        }
+    }
+
+    @Test
+    fun `whose land is where is still known in a copied game folder`(@TempDir at: Path) {
+        val first = first(at.resolve("first"), old = false)
+        val second = Game(at.resolve("second"))
+        val key = ServerRecords.mapKey(first.map, first.root)
+        assertEquals(key, ServerRecords.mapKey(second.map, second.root))
+        assertNotEquals(key, ServerRecords.mapKey(first.map.resolveSibling("other"), first.root))
+        assertNotEquals(key, ServerRecords.mapKey(first.map, second.root), "outside the game folder it is by the full path")
+        // What was noted under the full path goes on under the new name.
+        val records = Files.createDirectories(at.resolve("records"))
+        ServerRecords(records).run {
+            writtenIn(first.map).note(overworld, 1, 2, 77)
+            save()
+            close()
+        }
+        assertEquals(77, ServerRecords(records).writtenIn(first.map, key).lastSeen(overworld, 1, 2))
     }
 
     @Test

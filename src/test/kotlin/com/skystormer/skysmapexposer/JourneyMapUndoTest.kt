@@ -3,7 +3,7 @@ package com.skystormer.skysmapexposer
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.PutBackWatch
-import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapBackups
+import com.skystormer.skysmapexposer.backups.journeymap.JourneyMapRegionReturn
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,12 +31,12 @@ class JourneyMapUndoTest {
         Files.setLastModifiedTime(copy.resolve("0,0.png"), FileTime.fromMillis(5_000_000))
         JourneyMapFiles.write(before.resolve("0,0.png"), picture(0 to yours, 1 to download))
         Backups.putBackFile(copy, map, "0,0.png")
-        assertTrue(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertTrue(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
 
         JourneyMapFiles.write(map.resolve("0,0.png"), picture(0 to yours, 1 to download))
-        assertFalse(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertFalse(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
         assertArrayEquals(picture(0 to yours), JourneyMapFiles.read(map.resolve("0,0.png")))
-        assertTrue(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertTrue(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
     }
 
     @Test
@@ -45,7 +45,7 @@ class JourneyMapUndoTest {
         JourneyMapFiles.write(copy.resolve("0,0.png"), picture(0 to yours))
         JourneyMapFiles.write(before.resolve("0,0.png"), picture(0 to yours, 1 to download, 2 to download))
         JourneyMapFiles.write(map.resolve("0,0.png"), picture(0 to yours, 1 to download, 2 to explored, 3 to explored))
-        assertFalse(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png"))
+        assertFalse(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png"))
         assertArrayEquals(picture(0 to yours, 2 to explored, 3 to explored), JourneyMapFiles.read(map.resolve("0,0.png")))
     }
 
@@ -55,7 +55,7 @@ class JourneyMapUndoTest {
         Files.writeString(copy.resolve("0,0.png" + Backups.ABSENT), "")
         JourneyMapFiles.write(before.resolve("0,0.png"), picture(1 to download))
         JourneyMapFiles.write(map.resolve("0,0.png"), picture(1 to download))
-        assertFalse(JourneyMapBackups.rightOnDisk(copy, before, map, "0,0.png" + Backups.ABSENT))
+        assertFalse(JourneyMapRegionReturn.rightOnDisk(copy, before, map, "0,0.png" + Backups.ABSENT))
         assertFalse(Files.exists(map.resolve("0,0.png")))
     }
 
@@ -71,10 +71,11 @@ class JourneyMapUndoTest {
         Files.setLastModifiedTime(map.resolve("0,0.png"), FileTime.fromMillis(began + 5_000))
         Files.setLastModifiedTime(map.resolve("1,0.png"), FileTime.fromMillis(began + 86_400_000))
         PutBackWatch(root, Backups.Target("minecraft:overworld", 0, map), copy, listOf("0,0.png", "1,0.png"), began, began + 60_000, before).write()
+        assertEquals(listOf("copy", "before"), PutBackWatch.batchesIn(root))
 
         val watch = PutBackWatch.read(root, ".png", MapHome(root, "xaero/world-map") { null })!!
-        val right = { entry: String -> JourneyMapBackups.rightOnDisk(watch.batch, watch.before!!, map, entry, change = false) }
-        assertFalse(watch.pass(right) { JourneyMapBackups.rightOnDisk(watch.batch, watch.before!!, map, it) })
+        val right = { entry: String -> JourneyMapRegionReturn.rightOnDisk(watch.batch, watch.before!!, map, entry, change = false) }
+        assertFalse(watch.pass(right) { JourneyMapRegionReturn.rightOnDisk(watch.batch, watch.before!!, map, it) })
         assertArrayEquals(picture(0 to yours, 2 to explored), JourneyMapFiles.read(map.resolve("0,0.png")))
         assertArrayEquals(picture(0 to yours, 1 to download, 2 to explored), JourneyMapFiles.read(map.resolve("1,0.png")), "from a day later")
         assertEquals(listOf("0,0.png"), watch.toReread())
@@ -84,8 +85,8 @@ class JourneyMapUndoTest {
     @Test
     fun `another world of the same network is not the one the copy is of`(@TempDir root: Path) {
         val survival = root.resolve("survival/overworld/day")
-        assertTrue(JourneyMapFiles.sameFolder(root.resolve("survival/./overworld/day"), survival))
-        assertFalse(JourneyMapFiles.sameFolder(root.resolve("creative/overworld/day"), survival))
-        assertFalse(JourneyMapFiles.sameFolder(null, survival))
+        assertTrue(isSameFolder(root.resolve("survival/./overworld/day"), survival))
+        assertFalse(isSameFolder(root.resolve("creative/overworld/day"), survival))
+        assertFalse(isSameFolder(null, survival))
     }
 }

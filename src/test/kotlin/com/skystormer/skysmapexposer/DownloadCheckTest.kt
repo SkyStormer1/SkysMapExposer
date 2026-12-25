@@ -26,6 +26,10 @@ class DownloadCheckTest {
         val copied = DownloadCheck.estimate(regions(10), mapOf(packXZ(0, 0) to 5_000_000L), 200 * 1024L, null, null, copied = mapOf(packXZ(0, 0) to 4_000_000L))
         assertEquals(10 * 200 * 1024L + 4_000_000L, copied.bytes)
         assertEquals(200 * 1024L, copied.perRegion)
+        // Less what is not backed up, by your choice; never less than what is written.
+        val both = mapOf(packXZ(0, 0) to 4_000_000L, packXZ(1, 0) to 1_000_000L)
+        assertEquals(10 * 200 * 1024L + 1_000_000L, DownloadCheck.estimate(regions(10), both, 200 * 1024L, null, null, both, notCopied = 4_000_000L).bytes)
+        assertEquals(10 * 200 * 1024L, DownloadCheck.estimate(regions(10), both, 200 * 1024L, null, null, both, notCopied = 9_000_000L).bytes)
     }
 
     @Test
@@ -79,8 +83,13 @@ class DownloadCheckTest {
         try {
             Files.write(day.resolve("1,2.png"), ByteArray(100))
             Files.write(cache.resolve("c.1.2.jmc"), ByteArray(50))
+            Files.write(cache.resolve("c.3.4.jmc"), ByteArray(5000))
             Files.write(day.resolve("notes.txt"), ByteArray(999))
-            assertEquals(mapOf(packXZ(1, 2) to 150L), DownloadCheck.sizesIn(listOf(day, cache, day.resolve("missing"))))
+            val copied = HashMap<Long, Long>()
+            val sizes = DownloadCheck.sizesIn(listOf(day, cache, day.resolve("missing")), copied, ofCache = 200L)
+            assertEquals(mapOf(packXZ(1, 2) to 150L, packXZ(3, 4) to 5000L), sizes)
+            // JourneyMap's chunk cache is copied too, but only what downloads put there: never more than one puts.
+            assertEquals(mapOf(packXZ(1, 2) to 150L, packXZ(3, 4) to 200L), copied)
         } finally {
             day.toFile().deleteRecursively()
             cache.toFile().deleteRecursively()

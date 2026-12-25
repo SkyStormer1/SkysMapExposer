@@ -1,15 +1,15 @@
 package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.bluemap.BlueMap
-import com.skystormer.skysmapexposer.overlay.UnshowableRegions
+import com.skystormer.skysmapexposer.overlay.XaeroUnshowableRegions
 import com.skystormer.skysmapexposer.tiles.Eviction
 import com.skystormer.skysmapexposer.tiles.FramePacer
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TileFile
 import com.skystormer.skysmapexposer.tiles.TilePixels
 import com.skystormer.skysmapexposer.tiles.TileStore
-import com.skystormer.skysmapexposer.overlay.journeymap.TerrainPicture
-import com.skystormer.skysmapexposer.overlay.xaero.Backfill
+import com.skystormer.skysmapexposer.overlay.journeymap.JourneyMapTerrainPlan
+import com.skystormer.skysmapexposer.overlay.xaero.XaeroTerrainPlan
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -413,8 +413,8 @@ class TileCacheTest {
         val tile = store.get(key, 1, 4)
         workers.runNext()
         val wanted = BitSet().apply { set(0) }
-        val sources = TerrainPicture.Sources(0, 0, 1, 1, arrayOf(tile), booleanArrayOf(false))
-        val made = TerrainPicture.Made(wanted, 1, sources.versions)
+        val sources = JourneyMapTerrainPlan.Sources(0, 0, 1, 1, arrayOf(tile), booleanArrayOf(false))
+        val made = JourneyMapTerrainPlan.Made(wanted, 1, sources.versions)
         store.requestFactor(tile, 1)
 
         serve(tilePath, Reply(200, png(0xFF993366.toInt())))
@@ -422,8 +422,8 @@ class TileCacheTest {
         workers.runNext()
         assertFalse(store.hasUploadWaiting(tile, 1), "an earlier texture task published after the picture changed")
         assertFalse(sources.current())
-        val updated = TerrainPicture.Sources(0, 0, 1, 1, arrayOf(tile), booleanArrayOf(false))
-        assertFalse(made.matches(TerrainPicture.Made(wanted, 1, updated.versions)))
+        val updated = JourneyMapTerrainPlan.Sources(0, 0, 1, 1, arrayOf(tile), booleanArrayOf(false))
+        assertFalse(made.matches(JourneyMapTerrainPlan.Made(wanted, 1, updated.versions)))
         store.requestFactor(tile, 1)
         workers.runNext()
         assertTrue(store.hasUploadWaiting(tile, 1))
@@ -541,17 +541,17 @@ class TileCacheTest {
         assertTrue(result.inViewOverBudget)
         assertEquals(1, Eviction.coarser(0, result.inViewOverBudget, result.kept, 4_000_000L))
         assertEquals(0, Eviction.coarser(1, false, 1_000_000L, 4_000_000L))
-        assertEquals(2, Backfill.coarser(500, 1, 1))
-        assertEquals(5, Backfill.coarser(500, 2, 2))
-        assertEquals(100, Backfill.coarser(500, 50, 3))
-        assertEquals(4, Backfill.coarser(500, 4, 0))
+        assertEquals(2, XaeroTerrainPlan.coarser(500, 1, 1))
+        assertEquals(5, XaeroTerrainPlan.coarser(500, 2, 2))
+        assertEquals(100, XaeroTerrainPlan.coarser(500, 50, 3))
+        assertEquals(4, XaeroTerrainPlan.coarser(500, 4, 0))
     }
 
     @Test
     fun `the blocks BlueMap leaves unset at its edge are not drawn, so they are not black`() {
         // A 32-block tile, all wanted; BlueMap has nothing in the two westmost columns of chunk 1.
         val missing = { x: Int, z: Int -> x in 16..17 && z in 0..15 }
-        val mask = Backfill.rectanglesOf(0, 0, 32, 0, 0, { _, _ -> true }) { x, z -> !missing(x, z) }
+        val mask = XaeroTerrainPlan.rectanglesOf(0, 0, 32, 0, 0, { _, _ -> true }) { x, z -> !missing(x, z) }
         val drawn = HashSet<Pair<Int, Int>>()
         for (i in 0 until mask.count) {
             val r = mask.rectangles
@@ -663,35 +663,35 @@ class TileCacheTest {
 
     @Test
     fun `a region whose file is there but which Xaero never loads is covered, one still loading is not`(@TempDir folder: Path) {
-        val regions = UnshowableRegions(null, Direct())
+        val regions = XaeroUnshowableRegions(null, Direct())
         var now = 0L
-        repeat(20) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
+        repeat(20) { regions.observe(folder, 1, 2, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertFalse(regions.covers(folder, 1, 2, 500), "covered while it may only be loading")
-        repeat(15) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
+        repeat(15) { regions.observe(folder, 1, 2, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertTrue(regions.covers(folder, 1, 2, 500))
         assertEquals(1, regions.count)
 
         // Never tried: left alone however long it is on screen.
-        repeat(60) { regions.observe(folder, 3, 3, 500, UnshowableRegions.Seen.NOTHING, now); now += 1000 }
+        repeat(60) { regions.observe(folder, 3, 3, 500, XaeroUnshowableRegions.Seen.NOTHING, now); now += 1000 }
         assertFalse(regions.covers(folder, 3, 3, 500))
         // Off screen in between: the wait starts again.
-        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_SHOWN, now)
-        regions.observe(folder, 4, 4, 500, UnshowableRegions.Seen.NOT_SHOWN, now + 60_000)
+        regions.observe(folder, 4, 4, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now)
+        regions.observe(folder, 4, 4, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now + 60_000)
         assertFalse(regions.covers(folder, 4, 4, 500))
     }
 
     @Test
     fun `once the region file changes it is asked about again`(@TempDir folder: Path) {
         val file = folder.resolve("unshowable.json")
-        val regions = UnshowableRegions(file, Direct())
+        val regions = XaeroUnshowableRegions(file, Direct())
         var now = 0L
-        repeat(35) { regions.observe(folder, 1, 2, 500, UnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
+        repeat(35) { regions.observe(folder, 1, 2, 500, XaeroUnshowableRegions.Seen.NOT_SHOWN, now); now += 1000 }
         assertTrue(regions.covers(folder, 1, 2, 500))
         regions.save()
-        assertTrue(UnshowableRegions(file, Direct()).covers(folder, 1, 2, 500), "not kept on disk")
+        assertTrue(XaeroUnshowableRegions(file, Direct()).covers(folder, 1, 2, 500), "not kept on disk")
 
         assertFalse(regions.covers(folder, 1, 2, 600)) // Xaero saved the region again
-        regions.observe(folder, 1, 2, 600, UnshowableRegions.Seen.SHOWN, now)
+        regions.observe(folder, 1, 2, 600, XaeroUnshowableRegions.Seen.SHOWN, now)
         assertEquals(0, regions.count)
     }
 }

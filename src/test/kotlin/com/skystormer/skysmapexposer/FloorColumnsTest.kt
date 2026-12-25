@@ -210,4 +210,25 @@ class FloorColumnsTest {
         assertFalse(region.hasColumn(row + 18), "outside the unexplored chunk")
         assertEquals(null, DetailedBlueMap.project(lowres, gaps, layout, surfaceTextures, { false }) { _, _, _ -> null })
     }
+
+    @Test
+    fun `only tiles over water are read for water alone`() {
+        val gaps = BitSet().apply { set(0, 1024) }
+        val layout = BlueMap.HiresLayout(16, 0, 0)
+        val lowres = BlueMapPicture.RegionPicture(0, 0).apply { colour.fill(0xFF123456.toInt()) }
+        val asked = ArrayList<Pair<Int, Int>>()
+        // One wet block, in the last row and column of tile (2, 1).
+        val water = BitSet().apply { set(31 * BlueMapPicture.REGION + 47) }
+        DetailedBlueMap.project(lowres, gaps, layout, surfaceTextures, { false }, water) { x, z, _ -> asked += x to z; null }
+        assertEquals(listOf(2 to 1), asked)
+    }
+
+    @Test
+    fun `the sea floor is at its own depth under a tall plant`() {
+        val columns = com.skystormer.skysmapexposer.terrain.HiresSurface.Columns(2)
+        for (i in 0..1) { columns.height[i] = 62; columns.depth[i] = 10 } // The floor is at 52.
+        columns.plantHeight[0] = 53 // Seagrass
+        columns.plantHeight[1] = 58 // Kelp
+        assertEquals(listOf(1, 6), listOf(columns.bedBelowPlant(0), columns.bedBelowPlant(1)))
+    }
 }
