@@ -233,6 +233,7 @@ object SettingsScreen {
                 val here = if (connected) Worlds.here() else null
                 (server.worlds.keys + listOfNotNull(here)).map { ServerRows(server.worlds[it], "", it == here, it == here, this, it) }
             }
+
             init {
                 // Each box shows where its text starts, as a browser's address bar does, not where it ends.
                 (listOf(addresses, url, cover) + maps.values.map { it.first }).forEach { it.box()?.moveCursorToStart(false) }
@@ -253,7 +254,9 @@ object SettingsScreen {
              * for the server you are on: not saved, and no reason to hold Save back, so the rest of the
              * settings can be saved on a server with no BlueMap.
              */
-            val empty: Boolean get() = if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() }) else url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
+            val empty: Boolean get() =
+                if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() })
+                else url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
                 if (removed || empty) return Optional.empty()
@@ -316,7 +319,9 @@ object SettingsScreen {
                 maps.forEach { (dimension, entry) -> entry.first.value.trim().takeIf { it.isNotEmpty() }?.let { mapIds[dimension] = it } }
                 val off = server?.off.orEmpty() - Config.DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
                 val others = worlds.mapNotNull { row -> row.toServer()?.let { row.world!! to it } }.toMap()
-                return Config.Server(if (main == null) typedAddresses else emptyList(), cleanUrl.url, mapIds, off, coverBefore, others)
+                // On the server's own BlueMap, it goes along when that gets another address.
+                val follows = main != null && server != null && server.url == main.server?.url && cleanUrl.url == server.url
+                return Config.Server(if (main == null) typedAddresses else emptyList(), if (follows) main.cleanUrl.url else cleanUrl.url, mapIds, off, coverBefore, others)
             }
 
             /** Asks the BlueMap at the typed address which maps it has, and fills in each dimension left blank. */
