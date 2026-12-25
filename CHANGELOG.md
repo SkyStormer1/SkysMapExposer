@@ -37,6 +37,8 @@ One section per version, newest first, written from the commits when the version
 - An error in Voxy no longer stops live sync for your map, Bobby and Distant Horizons. Voxy is tried again, after a while longer each time, and gets what it missed.
 - Biomes of 3D terrain are guessed from flowing water too, not only from still water.
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor** on.
+- **On JourneyMap a ping has its flashing beam**, on the full-screen map and the minimap, as on Xaero's.
+- On JourneyMap's full-screen map a small turning ring shows where a BlueMap tile is still on its way, as on Xaero's.
 - In the Nether's caves on JourneyMap, land from the server goes onto the layer the minimap shows as you climb or go down. It stayed on the old one until you opened the full-screen map.
 - A chunk the server changes just after you left it is asked for again. It could stay as it was until you moved on.
 - Far terrain and live sync no longer guess a biome your version of Minecraft does not have.
