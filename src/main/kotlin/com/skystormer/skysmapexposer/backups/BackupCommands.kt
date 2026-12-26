@@ -452,11 +452,17 @@ object BackupCommands {
         return 1
     }
 
-    private fun undo(context: CommandContext<FabricClientCommandSource>, next: Next.Can, redo: Boolean, confirmed: Boolean) {
+    /** The copy that the question asked last was about. */
+    private var asked: String? = null
+
+    private fun undo(context: CommandContext<FabricClientCommandSource>, next: Next.Can, redo: Boolean, sure: Boolean) {
         val adapter = MapMods.adapter ?: return
         val (history, step, preview, plan) = next
         val root = preview.batch.parent
         val where = Ui.nameOf(preview.target.dimensionId)
+        // A yes to a question about another change, as you went to another of the server's worlds since, is none to this one.
+        val confirmed = sure && asked.let { it == null || it == preview.name }
+        asked = if (confirmed) null else preview.name
         if (!confirmed) {
             val title = Ui.text(if (redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")
             context.source.sendFeedback(

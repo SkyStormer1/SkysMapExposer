@@ -166,7 +166,12 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
             if (!allSaved(folder)) throw java.io.IOException("the main world's are still being saved")
             val pairs = byWorld.flatMap { it.filesOf(dimension) } + JourneyMapImportedBiomes.filesFor(folder, dimension, key(dimension))
             for ((from, to) in pairs) {
-                if (Files.notExists(from) || (Files.exists(to) && !cutShort)) continue
+                if (Files.notExists(from)) {
+                    // Of the start that was cut short: what the main world has saved whole since would be read with it.
+                    if (cutShort) Files.deleteIfExists(to)
+                    continue
+                }
+                if (Files.exists(to) && !cutShort) continue
                 SafeFiles.copyWhole(from, to) { java.io.IOException("${from.fileName} was cut short") }
                 made.add(to)
             }

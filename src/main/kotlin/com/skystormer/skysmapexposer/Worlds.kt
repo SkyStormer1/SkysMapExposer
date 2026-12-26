@@ -105,7 +105,7 @@ class Worlds(private val map: String, private val saved: Saved, private val know
         val mains = mains ?: return emptyMap()
         val first = mains[Config.OVERWORLD]
         return ids.filter { (dimension, id) ->
-            id != first && (mains[dimension].let { it != null && it != id } || others[Config.OVERWORLD] == id || Config.OVERWORLD to id in begun)
+            id != first && (others[dimension] == id || others[Config.OVERWORLD] == id || Config.OVERWORLD to id in begun)
         }.mapValues { nameOf(it.value) }
     }
 
@@ -114,11 +114,12 @@ class Worlds(private val map: String, private val saved: Saved, private val know
      * one, those of a dimension you were never in there are the main world's, but not for you to change from here.
      */
     fun isNotesOf(dimension: String, id: String): Boolean {
-        val main = mains?.get(dimension) ?: return true
+        val mains = mains ?: return true
+        val other = others[dimension]
+        // If its notes could not be begun, those in use are the main world's.
+        if (other != null) return other == id && dimension to other !in notBegun
         if (dimension !in ids && here in others) return false
-        // Its notes could not be begun: those in use are the main world's.
-        if (others[dimension]?.let { dimension to it in notBegun } == true) return false
-        return (others[dimension] ?: main) == id
+        return mains[dimension].let { it == null || it == id }
     }
 
     /** You are in another level now, whose world may not be known yet. */
@@ -379,6 +380,8 @@ class Worlds(private val map: String, private val saved: Saved, private val know
                 SafeFiles.readProperties(file)
             } catch (e: Exception) {
                 Log.warn("Could not read {}, so this server's worlds are not told apart: {}", file, e.toString())
+                // Else all of them go by the main world's notes and BlueMap without a word.
+                if (known != null) Ui.notice(Ui.text("skysmapexposer.common.worlds_unreadable", file.toString()))
                 null
             }
             return Worlds(map, object : Saved {

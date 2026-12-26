@@ -309,9 +309,9 @@ object JourneyMapAdapter : MapAdapter {
         return Worlds.Reading(if (id == null) emptyMap() else dimensions.associateWith { id }, settled = id != null, patience = 100, mayBeOld = true)
     }
 
-    /** It has one folder open at a time, that of the world you are in. */
+    /** It has one folder open at a time, that of the world you are in. Not while it has none. */
     override fun isOfThisWorld(dimension: String, folder: java.nio.file.Path): Boolean =
-        JourneyMapFiles.dimensionFolder(dimension)?.parent?.plain()?.let { folder.plain().startsWith(it) } != false
+        JourneyMapFiles.dimensionFolder(dimension)?.parent?.plain()?.let { folder.plain().startsWith(it) } == true
 
     /** Under a ceiling only in the Nether, which JourneyMap has a renderer of its own for. */
     override fun takesServerLand(level: ClientLevel): Boolean =

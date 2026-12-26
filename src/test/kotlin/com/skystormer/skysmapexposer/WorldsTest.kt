@@ -155,6 +155,15 @@ class WorldsTest {
     }
 
     @Test
+    fun `a world known from the settings alone has its own BlueMap, and its own notes`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "a")), settings("xaero b"))
+        worlds.take(settled(nether to "b"), nether)
+        assertEquals(mapOf(nether to "xaero b"), worlds.forBlueMap)
+        assertTrue(worlds.isNotesOf(nether, "b"))
+        assertFalse(worlds.isNotesOf(nether, "a"), "though the main one's is not known")
+    }
+
+    @Test
     fun `undo knows whose a dimension is that you were not in since you joined`() {
         fun joined(id: String) = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0", nether to "mw0,1,0"), setOf(overworld to "mw7,1,0", nether to "mw7,1,0", overworld to "mw8,1,0")))
             .also { it.take(settled(overworld to id), overworld) }
@@ -459,6 +468,8 @@ class WorldsTest {
         worlds.take(settled(overworld to "mw7,1,0"), overworld)
         assertFalse(ofMap("mw0,1,0") || ofMap("mw0,1,0", "caves", "3"))
         assertTrue(ofMap("mw7,1,0") && ofMap("mw7,1,0", "caves", "3"))
+        assertFalse(worlds.isNotesOf(nether, "mw9,1,9"), "nobody knows whose that is, and it is not this world's")
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
         assertTrue(worlds.isNotesOf(nether, "mw9,1,9"), "you were never in that dimension: as before worlds were told apart")
     }
 

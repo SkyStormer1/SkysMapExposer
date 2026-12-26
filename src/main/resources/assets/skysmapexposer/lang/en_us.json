@@ -138,6 +138,7 @@
   "skysmapexposer.dimension.nether": "Nether",
   "skysmapexposer.dimension.end": "End",
   "skysmapexposer.common.no_bluemap": "This server has no BlueMap in the settings",
+  "skysmapexposer.common.worlds_unreadable": "This server's worlds can't be told apart this time, as %s could not be read. All of them use the main world's notes and BlueMap until you join again.",
   "skysmapexposer.common.which_world": "The map mod has not said yet which of this server's worlds you are in; try again in a moment, or pick the world on the map",
   "skysmapexposer.common.not_in_world": "Not in a world",
   "skysmapexposer.common.no_copies_folder": "This server has no folder for copies",

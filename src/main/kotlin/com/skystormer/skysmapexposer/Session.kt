@@ -196,7 +196,8 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         cacheWork.execute {
             val (said, cleared) = try {
                 TileCache.clear(blueMapFolder.resolve("tiles"))
-                cacheBytes = 0L
+                // What is left is of the server's other worlds.
+                cacheBytes = TileCache.foldersOf(folder).sumOf { TileCache.measure(it).bytes }
                 tiles.added.set(0L)
                 seaFloor.clearDisk()
                 Ui.text("skysmapexposer.cache.cleared") to true
@@ -389,7 +390,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         /** How long after asking BlueMap about a map's layout or view, unanswered, it is asked again. */
         private const val ASK_AGAIN_MS = 60_000L
 
-        /** How long the notes of the main world are waited for, where they are used again right after they were closed. */
+        /** How long the notes closed just before are waited for. */
         private const val FALLBACK_WAIT_S = 10L
 
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
@@ -443,13 +444,14 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
         /** The notes in [folder] for [worlds], begun where this is the first time in one. */
         private fun recordsOf(folder: Path, worlds: Map<String, String>): ServerRecords {
+            // Those closed a moment ago may be the same ones, back from another world: read before they are saved, they
+            // would be written over with what they were.
+            if (!ServerRecords.allSaved(folder, FALLBACK_WAIT_S)) Log.warn("The notes of {} are still being saved after {} s; going on", folder.fileName, FALLBACK_WAIT_S)
             val records = ServerRecords(folder, worlds)
             val begun = Worlds.current?.begin(records) { dimension -> Worlds.isNew(MapMods.adapter?.mappedFolder(dimension)) } ?: true
             if (begun) return records
-            // Another try would only fail again: that dimension goes on with the main world's. Those must be read whole,
-            // or what is still being saved of them would be written over.
+            // Another try would only fail again: that dimension goes on with the main world's.
             records.close()
-            ServerRecords.allSaved(folder, FALLBACK_WAIT_S)
             return ServerRecords(folder, Worlds.current?.forRecords.orEmpty())
         }
 

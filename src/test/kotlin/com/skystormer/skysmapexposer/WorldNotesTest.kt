@@ -175,7 +175,12 @@ class WorldNotesTest {
         records().run { visits.note(world, 1, 2, 70); closed() }
         assertTrue(records(other).startFromMain(world))
         assertEquals(50, records(other).visits.lastSeen(world, 1, 2), "its own, as far as can be told")
+        // Left of the first try: the main world has it no more.
+        val journal = RecordJournal.beside(SafeFiles.recordFile(folder, "visits", ServerRecords.keyOf(world, other[world])))
+        Files.writeString(journal, "from the first try")
+        assertTrue(Files.notExists(RecordJournal.beside(SafeFiles.recordFile(folder, "visits", world))))
         assertTrue(records(other).startFromMain(world, cutShort = true))
+        assertTrue(Files.notExists(journal))
         assertEquals(70, records(other).visits.lastSeen(world, 1, 2))
     }
 

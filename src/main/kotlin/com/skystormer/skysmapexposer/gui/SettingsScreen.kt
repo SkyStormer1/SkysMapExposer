@@ -361,8 +361,10 @@ object SettingsScreen {
                         if (minecraft.gui.screen() !== screen || url.box()?.value != asked) return@execute
                         if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
-                            // The main world's maps are not this one's, on the same BlueMap.
-                            val free = if (main?.cleanUrl?.url == found) list.filter { (id, _) -> main.maps.values.none { it.first.value.trim() == id } } else list
+                            // The maps of the main world and of the others are not this one's, on the same BlueMap.
+                            val taken = main?.let { listOf(it) + it.worlds }.orEmpty().filter { it !== this@ServerRows && it.cleanUrl.url == found }
+                                .flatMapTo(HashSet()) { row -> row.maps.values.map { it.first.value.trim() } }
+                            val free = list.filter { (id, _) -> id !in taken }
                             for ((dimension, entry) in maps) {
                                 if (entry.first.value.isBlank()) ServerFields.guessMap(dimension, free)?.let { entry.first.box()?.setValue(it) }
                             }
