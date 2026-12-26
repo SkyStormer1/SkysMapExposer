@@ -151,4 +151,32 @@ class WorldNotesTest {
         assertEquals(before, files().keys)
         assertNotEquals(world, there.key(world))
     }
+
+    @Test
+    fun `copies whose world could not be written down go again, but not what was there`() {
+        records().run { fill(50); closed() }
+        val before = files().keys
+        val there = records(other)
+        assertTrue(there.startFromMain(world))
+        there.dropStart()
+        assertEquals(before, files().keys)
+        assertTrue(there.startFromMain(world))
+        val made = files().keys
+        assertTrue(records(other).run { startFromMain(world).also { dropStart() } })
+        assertEquals(made, files().keys)
+    }
+
+    @Test
+    fun `nothing is copied while the main world's notes are still being saved`() {
+        val main = records()
+        main.fill(50)
+        val held = java.util.concurrent.CountDownLatch(1)
+        main.io.execute { held.await() }
+        main.save()
+        main.close()
+        assertFalse(records(other).startFromMain(world))
+        held.countDown()
+        assertTrue(records(other).startFromMain(world))
+        assertEquals(50, records(other).visits.lastSeen(world, 1, 2))
+    }
 }

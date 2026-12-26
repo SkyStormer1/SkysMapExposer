@@ -41,6 +41,9 @@ class UndoHistory(private val steps: MutableList<Step> = ArrayList()) {
     /** The change `undo` would take back on [map]: its newest not undone. */
     fun toUndo(map: String, here: (Step) -> Boolean = { true }): Step? = steps.lastOrNull { it.map == map && !it.undone && here(it) }
 
+    /** All the changes to [map] that could be undone, the newest first. */
+    fun undoable(map: String): List<Step> = steps.filter { it.map == map && !it.undone }.reversed()
+
     /** [step] was undone, the copy from before that being [redo]. */
     fun undone(step: Step, redo: String) {
         step.undone = true

@@ -18,6 +18,10 @@ class WorldsTest {
 
     private class Kept(override val mains: Map<String, String>?, override val begun: Set<Pair<String, String>>, val works: Boolean) : Worlds.Saved {
         val main = HashMap<String, String>()
+        val stored = HashMap<String, String>()
+        override fun store(name: String, world: String) {
+            stored[name] = world
+        }
         val began = ArrayList<Pair<String, String>>()
         override fun main(dimension: String, id: String) {
             main[dimension] = id
@@ -183,6 +187,37 @@ class WorldsTest {
         assertTrue(after(null).isShared("bobby", overworld, "a"))
         assertTrue(after(settings(same = setOf("xaero mw7,1,0"))).mayFill("bobby", overworld, "a"))
         assertFalse(after(settings(same = setOf("xaero mw7,1,0"))).isShared("bobby", overworld, "a"))
+    }
+
+    @Test
+    fun `a world you said is the main one keeps a store of its own, should you change your mind`() {
+        val kept = kept(mapOf(overworld to "mw0,1,0"))
+        fun there(known: Worlds.Known?) = Worlds("xaero", kept, known).also { it.take(settled(overworld to "mw7,1,0"), overworld) }
+        val same = there(settings(same = setOf("xaero mw7,1,0")))
+        same.claim("bobby", overworld, "its own")
+        assertTrue(same.mayFill("bobby", overworld, "its own"))
+        assertEquals("mw7,1,0", kept.stored["bobby $overworld its own"])
+    }
+
+    @Test
+    fun `what could not be written down is tried again`(@TempDir folder: Path) {
+        val file = folder.resolve("worlds.properties")
+        Files.createDirectories(file)
+        val worlds = Worlds.open(file, "xaero")
+        // It can't be read either, so no world is told apart at all.
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(none, worlds.others)
+        Files.delete(file)
+        val later = Worlds.open(file, "xaero")
+        Files.createDirectories(file)
+        Files.writeString(file.resolve("in the way"), "")
+        later.take(settled(overworld to "mw0,1,0"), overworld)
+        Files.delete(file.resolve("in the way"))
+        Files.delete(file)
+        later.claim("bobby", overworld, "a")
+        val read = Worlds.open(file, "xaero")
+        read.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(mapOf(overworld to "mw7,1,0"), read.others, "the first one stays the main one")
     }
 
     @Test

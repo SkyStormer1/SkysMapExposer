@@ -169,7 +169,7 @@ object JourneyMapBackups {
                         }
                         val wrong = settle(preview.target, preview.batch, before, entries, SETTLE_ROUNDS, here)
                         // Else it is looked after for longer, with its note ([lookAfter]).
-                        if (over(noted)) PutBackWatch.forget(noted.root)
+                        if (over(noted)) PutBackWatch.forget(noted)
                         if (wrong > 0) {
                             Log.warn("{} regions of JourneyMap's map did not stay as they were put back", wrong)
                             Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
@@ -199,11 +199,12 @@ object JourneyMapBackups {
             if (left || System.currentTimeMillis() > until) return false
             Thread.sleep(250)
         }
+        // In another world its notes are not to be had: the next time you are in that one. All asked at once, as you may change world in between.
         val (place, biomes, records) = onClient {
-            Triple(JourneyMapCacheFiles.placeOf(target.dimensionId, target.folder.parent), JourneyMapImportedBiomes.folder(target.dimensionId), ServerRecords.current)
+            if (Worlds.waiting || !Worlds.isHere(target.dimensionId, target.folder)) Triple(null, null, null)
+            else Triple(JourneyMapCacheFiles.placeOf(target.dimensionId, target.folder.parent), JourneyMapImportedBiomes.folder(target.dimensionId), ServerRecords.current)
         }
-        // In another world its notes are not to be had: the next time you are in that one.
-        if (left || place == null || biomes == null || records == null || !onClient { !Worlds.waiting && Worlds.isHere(target.dimensionId, target.folder) }) return false
+        if (left || place == null || biomes == null || records == null) return false
         val regions = noted.regions()
         val then = regions.mapNotNull { (x, z) -> RecordsThen.read(before, JourneyMapFiles.regionFile(target.folder, x, z).fileName.toString())?.let { (x to z) to it } }.toMap()
         val guesses = DownloadedGround.guessesSince(records, target.dimensionId, then)

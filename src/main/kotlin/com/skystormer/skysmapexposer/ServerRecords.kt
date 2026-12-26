@@ -162,6 +162,10 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         made.clear()
         if (dimension !in worlds) return true
         return try {
+            // Those of the main world must all be in their files, or some would be older than others.
+            val before = closed?.takeIf { it.folder == folder }
+            if (before != null && !before.io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) throw java.io.IOException("the main world's are still being saved")
+            closed = null
             val pairs = byWorld.flatMap { it.filesOf(dimension) } + JourneyMapImportedBiomes.filesFor(folder, dimension, key(dimension))
             for ((from, to) in pairs) {
                 if (Files.notExists(from) || Files.exists(to)) continue
@@ -341,6 +345,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
 
     /** Takes no more saves, and waits a moment for those under way: they run on a daemon thread, which the game quitting would stop part way. */
     fun close() {
+        closed = this
         io.shutdown() // not Now: let the last saves finish
         try {
             if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) tooSlow()
@@ -355,6 +360,9 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         /** Those of the server you are on, whether or not it has a BlueMap; null in single player without one and outside a world. */
         @Volatile var current: ServerRecords? = null
             internal set
+
+        /** The ones closed last, until they are known to be saved whole. Client thread. */
+        private var closed: ServerRecords? = null
 
         private const val MAPS = "maps-since.properties"
 

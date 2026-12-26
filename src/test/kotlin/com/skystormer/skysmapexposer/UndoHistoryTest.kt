@@ -193,5 +193,6 @@ class UndoHistoryTest {
         assertEquals("B-aside", h.toRedo(".zip", inB)?.redo)
         h.changed(".zip", "download 5", "B2", here = inB)
         assertNull(h.toRedo(".zip", inB))
+        assertEquals(listOf("B2", "A3", "A2", "A1"), h.undoable(".zip").map { it.batch })
     }
 }

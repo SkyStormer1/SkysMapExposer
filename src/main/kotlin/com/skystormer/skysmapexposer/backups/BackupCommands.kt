@@ -344,7 +344,9 @@ object BackupCommands {
     fun changed(extension: String, what: String, batch: String, keepRedo: Boolean = false, root: Path? = backupRoot()) {
         root ?: return
         val history = history(root)
-        val here = isHere(root)
+        // By the world it was made in, not the one you may be in by now.
+        val world = worldOf(root, extension, batch)
+        val here = { step: UndoHistory.Step -> Worlds.current?.several != true || world == null || step.next?.let { worldOf(root, extension, it) }.let { it == null || it == world } }
         // With its time, so two of the same kind can be told apart.
         history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo, here)
         save(root, history)
@@ -368,9 +370,17 @@ object BackupCommands {
         Worlds.current?.several != true || step.next?.let { Backups.Origin.read(root.resolve(it)) }?.let { Worlds.isHere(it.dimensionId, it.folder) } != false
     }
 
-    /** The copies `undo` would use now, for either map. */
+    /** Which of the server's worlds the copy [batch] is of, for the map with region files ending [extension]. Null if it does not say. */
+    private fun worldOf(root: Path, extension: String, batch: String): String? = Backups.Origin.read(root.resolve(batch))?.let {
+        // JourneyMap has a folder for the world, with those of its dimensions in it, and the layers in those.
+        if (extension == ".zip") Worlds.xaeroIdOf(it.folder) else it.folder.parent?.parent?.fileName?.toString()
+    }
+
+    /** The copies `undo` would use now, for either map, in each of the server's worlds. */
     @Synchronized
-    fun newestBatches(root: Path): Set<String> = history(root).let { h -> listOf(".zip", ".png").mapNotNullTo(HashSet()) { h.toUndo(it)?.batch } }
+    fun newestBatches(root: Path): Set<String> = history(root).let { h ->
+        listOf(".zip", ".png").flatMapTo(HashSet()) { map -> h.undoable(map).distinctBy { worldOf(root, map, it.batch) }.map { it.batch } }
+    }
 
     /** Leaves out the changes whose copies are gone, so they are not offered any more ([BackupLimit]). */
     @Synchronized

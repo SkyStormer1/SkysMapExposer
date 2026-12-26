@@ -34,6 +34,9 @@ class Worlds(private val map: String, private val saved: Saved, private val know
 
         fun store(name: String, world: String) {}
 
+        /** Tries again what could not be written down before, if anything. */
+        fun again() {}
+
         /** Whether it could be written down. */
         fun begin(dimension: String, id: String): Boolean
     }
@@ -110,6 +113,8 @@ class Worlds(private val map: String, private val saved: Saved, private val know
     fun isNotesOf(dimension: String, id: String): Boolean {
         val main = mains?.get(dimension) ?: return true
         if (dimension !in ids && here in others) return false
+        // Its notes could not be begun: those in use are the main world's.
+        if (others[dimension]?.let { dimension to it in notBegun } == true) return false
         return (others[dimension] ?: main) == id
     }
 
@@ -184,10 +189,10 @@ class Worlds(private val map: String, private val saved: Saved, private val know
      */
     fun claim(mod: String, dimension: String, store: String) {
         if (!told || mains == null) return
-        val world = ownerIn(dimension)
+        val world = others[dimension] ?: MAIN
         val name = storeName(mod, dimension, store)
         val whose = stores[name]
-        if (whose == world) return
+        if (whose == world || (whose == MAIN && isMains(world, dimension))) return
         val others = world != MAIN && !mayFill(mod, dimension, store)
         val sharer = if (others) world else whose
         if (sharer != null && stores.put("$name$SHARED$sharer", "yes") == null) saved.store("$name$SHARED$sharer", "yes")
@@ -196,9 +201,7 @@ class Worlds(private val map: String, private val saved: Saved, private val know
         saved.store(name, world)
     }
 
-    /** Whose land it is that is written in the world of [dimension] you are in: its id, or [MAIN], also for one you said is the same as that. */
-    private fun ownerIn(dimension: String): String = others[dimension]?.takeUnless { isMains(it, dimension) } ?: MAIN
-
+    /** Whether you said that world [id] is the main one, under another name. */
     private fun isMains(id: String, dimension: String): Boolean = known?.isMains(nameOf(id), dimension) == true
 
     /** Whether you were in more than one world with its land in [store] of [mod]. */
@@ -212,8 +215,8 @@ class Worlds(private val map: String, private val saved: Saved, private val know
      * world's land is. [apart]: the mods can tell most worlds apart in this game, so one nobody has yet is not the main world's.
      */
     fun mayFill(mod: String, dimension: String, store: String?, apart: Boolean = FarWorlds.APART): Boolean {
-        val world = ownerIn(dimension)
-        if (world == MAIN) return true
+        val world = others[dimension] ?: return true
+        if (isMains(world, dimension)) return store == null || stores[storeName(mod, dimension, store)].let { it == null || it == MAIN || it == world }
         store ?: return false
         val whose = stores[storeName(mod, dimension, store)] ?: return apart || stores.any { (name, one) -> one == MAIN && name.startsWith("$mod $dimension ") }
         return whose == world
@@ -265,6 +268,9 @@ class Worlds(private val map: String, private val saved: Saved, private val know
         /** How long a map mod that has nothing to say yet is waited for. */
         private const val NO_MAP_TICKS = 200
 
+        /** How often what could not be written down is tried again. */
+        private const val AGAIN_TICKS = 600
+
         /** More than you come by in hours. */
         private const val MOST_UNSURE = 1 shl 18
 
@@ -285,6 +291,7 @@ class Worlds(private val map: String, private val saved: Saved, private val know
             private set
 
         private var level: ClientLevel? = null
+        private var ticks = 0
 
         /** The name of the world you are in, if the server's BlueMap is not set for it ([forBlueMap]). Client thread. */
         fun here(): String? = current?.forBlueMap?.get(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf))
@@ -295,7 +302,10 @@ class Worlds(private val map: String, private val saved: Saved, private val know
             goOn(if (folder == null || map == null || Minecraft.getInstance().hasSingleplayerServer()) null else open(folder.resolve(FILE), map, Settings, current?.idHere))
         }
 
-        fun left() = goOn(null)
+        fun left() {
+            current?.saved?.again()
+            goOn(null)
+        }
 
         /** Where the notes of the server you are on are, by which it is told whether they moved. */
         private var folder: Path? = null
@@ -334,6 +344,7 @@ class Worlds(private val map: String, private val saved: Saved, private val know
                 level = now
                 worlds.moved()
             }
+            if (++ticks % AGAIN_TICKS == 0) worlds.saved.again()
             val here = MapExposerClient.dimensionOf(now)
             val before = worlds.settled to worlds.others[here]
             worlds.take(adapter?.worlds(now), here)
@@ -374,12 +385,20 @@ class Worlds(private val map: String, private val saved: Saved, private val know
 
                 override val stores = all?.stringPropertyNames().orEmpty().filter { it.startsWith(store) }.associate { it.removePrefix(store) to all!!.getProperty(it) }
 
-                override fun store(name: String, world: String) {
-                    put { it.setProperty(store + name, world) }
+                /** Not written down yet, as the file could not be written. */
+                private val left = LinkedHashMap<String, String>()
+
+                override fun store(name: String, world: String) = keep(store + name, world)
+
+                override fun main(dimension: String, id: String) = keep(main + dimension, id)
+
+                private fun keep(name: String, value: String) {
+                    left[name] = value
+                    again()
                 }
 
-                override fun main(dimension: String, id: String) {
-                    put { it.setProperty(main + dimension, id) }
+                override fun again() {
+                    if (left.isNotEmpty() && put { left.forEach { (name, value) -> it.setProperty(name, value) } }) left.clear()
                 }
 
                 override fun begin(dimension: String, id: String): Boolean = put { it.setProperty("$other$dimension $id", "begun") }

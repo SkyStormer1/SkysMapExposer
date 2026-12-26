@@ -247,6 +247,8 @@ object MapExposerClient : ClientModInitializer {
         Worlds.goOn(worlds, client.level)
         enterWorld(client)
         val records = ServerRecords.current ?: return
+        // Before anything is noted of them, as what was known of each until now is asked when it goes.
+        chunks.forEach { MapSkip.arrived(it, records) }
         // Those that are gone again first, so what is there now counts as seen last.
         worlds.takeUnsure { dimension, x, z, minute -> records.sawReal(dimension, x, z, minute, arrived = true) }
         chunks.forEach { arrived(it, records) }
@@ -363,7 +365,7 @@ object MapExposerClient : ClientModInitializer {
             val changed = Worlds.tick(client.level, MapMods.adapter, ServerRecords.current?.worlds)
             // A restore needs these notes until its files are back. What comes after is seen to as when you leave the server.
             if (changed && inWorld && !left && !Backups.usesNotes) changeWorld(client)
-            else if (!changed) Worlds.current?.let { if (it.settled) noteWaiting(client, it) }
+            else if (!changed) Worlds.current?.let { if (!it.isWaiting && it.settled) noteWaiting(client, it) }
             if (inWorld && !left && !Worlds.waiting && !Backups.usesNotes) rightBlueMap(client)
             FarStores.tick(client.level)
             if (askUndo && inWorld && !Worlds.waiting) {
