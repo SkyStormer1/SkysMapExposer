@@ -880,6 +880,7 @@
   "skysmapexposer.fill.its_dynamic_multi_world": "its \"dynamic multi-world\" setting is on, which this cannot write into",
   "skysmapexposer.fill.switched_off_in_its": "switched off in its settings",
   "skysmapexposer.fill.has_no_world_open": "has no world open",
+  "skysmapexposer.fill.shared_by_worlds": "keeps the land of several of this server's worlds in one place, so nothing of this world is written there",
   "skysmapexposer.fill.has_no_world_loaded": "has no world loaded",
   "skysmapexposer.fill.has_not_loaded_this": "has not loaded this dimension yet",
   "skysmapexposer.fill.stopped_when_you_left": "%s: stopped when you left the %s",

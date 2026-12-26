@@ -199,13 +199,70 @@ class WorldsTest {
     }
 
     @Test
-    fun `only a world with an empty map, and no far terrain mod, can't have been played in`(@TempDir folder: Path) {
-        assertFalse(Worlds.isNew(null, farMods = false))
-        assertTrue(Worlds.isNew(folder.resolve("none"), farMods = false))
-        assertTrue(Worlds.isNew(folder, farMods = false))
-        assertFalse(Worlds.isNew(folder, farMods = true))
+    fun `only a world with an empty map starts without the main world's notes`(@TempDir folder: Path) {
+        assertFalse(Worlds.isNew(null))
+        assertTrue(Worlds.isNew(folder.resolve("none")))
+        assertTrue(Worlds.isNew(folder))
         Files.writeString(Files.createDirectories(folder.resolve("caves").resolve("3")).resolve("0_0.zip"), "")
-        assertFalse(Worlds.isNew(folder, farMods = false), "a cave layer has land")
+        assertFalse(Worlds.isNew(folder), "a cave layer has land")
+    }
+
+    @Test
+    fun `where a far terrain mod mixes worlds, only the main one's land goes in`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        worlds.claim("bobby", overworld, "all")
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        worlds.claim("bobby", overworld, "all")
+        assertFalse(worlds.mayFill("bobby", overworld, "all"))
+        assertFalse(worlds.mayFill("bobby", overworld, null), "it can't be told where it goes")
+        assertTrue(worlds.mayFill("bobby", overworld, "its own", apart = false), "the main world's is known, and is another one")
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        assertTrue(worlds.mayFill("bobby", overworld, "all"))
+        assertTrue(worlds.mayFill("bobby", overworld, null))
+    }
+
+    @Test
+    fun `where nobody's land is known to be, it depends on whether the mods can tell worlds apart`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertTrue(worlds.mayFill("bobby", overworld, "a", apart = true))
+        assertFalse(worlds.mayFill("bobby", overworld, "a", apart = false), "it may well be the main world's")
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        worlds.claim("voxy", overworld, "main")
+        worlds.claim("bobby", nether, "main")
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertFalse(worlds.mayFill("bobby", overworld, "a", apart = false), "that was another mod, and another dimension")
+    }
+
+    @Test
+    fun `two other worlds with one seed don't mix, and the main world gets its own back`(@TempDir folder: Path) {
+        val file = folder.resolve("worlds.properties")
+        val worlds = Worlds.open(file, "xaero")
+        fun into(id: String) = worlds.take(settled(overworld to id), overworld)
+        into("mw0,1,0")
+        worlds.claim("voxy", overworld, "1")
+        into("mw7,1,0")
+        worlds.claim("voxy", overworld, "2")
+        into("mw8,1,0")
+        worlds.claim("voxy", overworld, "2")
+        assertFalse(worlds.mayFill("voxy", overworld, "2"))
+        val later = Worlds.open(file, "xaero")
+        later.take(settled(overworld to "mw7,1,0"), overworld)
+        assertTrue(later.mayFill("voxy", overworld, "2"))
+        assertFalse(later.mayFill("voxy", overworld, "1"))
+        later.take(settled(overworld to "mw0,1,0"), overworld)
+        later.claim("voxy", overworld, "2")
+        later.take(settled(overworld to "mw7,1,0"), overworld)
+        assertFalse(later.mayFill("voxy", overworld, "2"))
+    }
+
+    @Test
+    fun `nothing is put down as a world's before the map mod has said which it is`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
+        worlds.claim("bobby", overworld, "a")
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertTrue(worlds.mayFill("bobby", overworld, "a", apart = true), "it was not taken for the main world's")
     }
 
     @Test

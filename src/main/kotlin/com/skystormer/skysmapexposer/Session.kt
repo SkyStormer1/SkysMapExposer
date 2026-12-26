@@ -1,6 +1,5 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.biomes.OverlayBiomes
 import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapLiveTiles
@@ -439,7 +438,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         /** The notes in [folder] for [worlds], begun where this is the first time in one. */
         private fun recordsOf(folder: Path, worlds: Map<String, String>): ServerRecords {
             val records = ServerRecords(folder, worlds)
-            val begun = Worlds.current?.begin(records) { dimension -> Worlds.isNew(MapMods.adapter?.mappedFolder(dimension), FillTarget.installed().isNotEmpty()) } ?: true
+            val begun = Worlds.current?.begin(records) { dimension -> Worlds.isNew(MapMods.adapter?.mappedFolder(dimension)) } ?: true
             if (begun) return records
             // Another try would only fail again: that dimension goes on with the main world's.
             records.close()

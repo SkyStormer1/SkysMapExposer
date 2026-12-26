@@ -44,6 +44,13 @@ class FarWorlds(private val log: VisitLog) {
         /** The first world seen is noted at a chunk no world reaches. */
         private const val NOWHERE = Int.MAX_VALUE
 
+        /** Whether the far terrain mods can tell worlds with different seeds apart in this Minecraft version. */
+        //? if >=26.4 {
+        /*const val APART = false
+        *///?} else {
+        const val APART = true
+        //?}
+
         /** The server sends a number for each of its worlds, made from the world's seed. Voxy tells them apart by it too. */
         //? if >=26.4 {
         /*// 26.4 is not sent it any more, so all its worlds count as one.

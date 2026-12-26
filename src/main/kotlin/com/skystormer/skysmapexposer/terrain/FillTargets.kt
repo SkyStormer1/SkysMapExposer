@@ -311,6 +311,7 @@ class BobbyTarget private constructor(
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
             val storage = manager.storage
                 ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
+            FarStores.whyNot(FarStores.BOBBY, level)?.let { return Result.failure(IllegalStateException(it)) }
             return Result.success(BobbyTarget(level, manager, storage, factory))
         }
 
@@ -495,6 +496,7 @@ class VoxyTarget private constructor(
                 return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.switched_off_in_its")))
             }
             val world = WorldIdentifier.of(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_open")))
+            FarStores.whyNot(FarStores.VOXY, level)?.let { return Result.failure(IllegalStateException(it)) }
             return Result.success(VoxyTarget(world, level.minY, level.height, level.dimensionType().hasSkyLight(), FarWorlds.idOf(level)))
         }
     }
@@ -759,11 +761,17 @@ class DhTarget private constructor(
         fun live(level: ClientLevel): Result<DhTarget> =
             whyNotKept()?.let { Result.failure(IllegalStateException(it)) } ?: create(level)
 
+        private fun wrapperOf(level: ClientLevel): IDhApiLevelWrapper? = DhApi.Delayed.worldProxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level }
+
+        /** Where DH keeps the land of [level]; null while it has not loaded it. Only with DH installed. */
+        internal fun folderNow(level: ClientLevel): Path? =
+            if (DhApi.Delayed.worldProxy?.worldLoaded() == true) wrapperOf(level)?.dhSaveFolder?.toPath() else null
+
         fun create(level: ClientLevel): Result<DhTarget> {
             val proxy = DhApi.Delayed.worldProxy
             if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))
-            val wrapper = proxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level }
-                ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_not_loaded_this")))
+            val wrapper = wrapperOf(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_not_loaded_this")))
+            FarStores.whyNot(FarStores.DH, level)?.let { return Result.failure(IllegalStateException(it)) }
             return Result.success(DhTarget(level, wrapper))
         }
     }

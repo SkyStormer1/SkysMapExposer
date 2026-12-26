@@ -25,6 +25,7 @@ import com.skystormer.skysmapexposer.sharing.ChatShare
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.sharing.SyncedLand
 import com.skystormer.skysmapexposer.sharing.TerrainSave
+import com.skystormer.skysmapexposer.terrain.FarStores
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
@@ -347,6 +348,7 @@ object MapExposerClient : ClientModInitializer {
             if (changed && inWorld && !left && !Backups.usesNotes) changeWorld(client)
             else if (!changed) Worlds.current?.let { if (it.settled) noteWaiting(client, it) }
             if (inWorld && !left && !Worlds.waiting && !Backups.usesNotes) rightBlueMap(client)
+            FarStores.tick(client.level)
         }
         part("the map") { MapMods.adapter?.tick(client, Session.current) }
         part("biome highlights") { BiomePicks.tick() }

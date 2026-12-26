@@ -138,6 +138,8 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 **Servers**: every server you have set up, each in a group that folds away, and an **Add a server** group.
 A server with several worlds behind one address has a group for each other world, once you are in it. No BlueMap
 is used there until you set its maps: a line in chat says so when you come to it.
+Where Bobby, Voxy or Distant Horizons keeps the land of several worlds in one place, as on Minecraft 26.4, nothing is
+filled into it outside the main world.
 
 | Setting | What it does |
 |:--|:--|

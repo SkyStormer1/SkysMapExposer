@@ -1,11 +1,13 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.terrain.FarWorlds
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Which of a server's worlds you are in, dimension by dimension, as the map mod tells them apart ([MapAdapter.worlds]). One
@@ -25,7 +27,12 @@ class Worlds(private val map: String, private val saved: Saved) {
         /** The other worlds whose notes were begun, as (dimension, id). */
         val begun: Set<Pair<String, String>>
 
+        /** Whose each store of the far terrain mods is ([Worlds.claim]). */
+        val stores: Map<String, String> get() = emptyMap()
+
         fun main(dimension: String, id: String)
+
+        fun store(name: String, world: String) {}
 
         /** Whether it could be written down. */
         fun begin(dimension: String, id: String): Boolean
@@ -122,6 +129,35 @@ class Worlds(private val map: String, private val saved: Saved) {
         return all
     }
 
+    /** The world whose land each store of a far terrain mod has, by [storeName]: its id, or [MAIN]. */
+    private val stores = ConcurrentHashMap(saved.stores)
+
+    private fun storeName(mod: String, dimension: String, store: String) = "$mod $dimension $store"
+
+    /**
+     * [mod] keeps the land of the world you are in, of [dimension], in [store]. It is that world's from now on, unless it is
+     * another's already: a mod that can't tell a server's worlds apart has one for all. The main world gets its own in any case.
+     */
+    fun claim(mod: String, dimension: String, store: String) {
+        if (!told || mains == null) return
+        val world = others[dimension] ?: MAIN
+        val name = storeName(mod, dimension, store)
+        if (stores[name] == world || (world != MAIN && !mayFill(mod, dimension, store))) return
+        stores[name] = world
+        saved.store(name, world)
+    }
+
+    /**
+     * Whether this mod may put land of the world you are in into [store] of [mod], null if that can't be told: not where another
+     * world's land is. [apart]: the mods can tell most worlds apart in this game, so one nobody has yet is not the main world's.
+     */
+    fun mayFill(mod: String, dimension: String, store: String?, apart: Boolean = FarWorlds.APART): Boolean {
+        val world = others[dimension] ?: return true
+        store ?: return false
+        val whose = stores[storeName(mod, dimension, store)] ?: return apart || stores.any { (name, one) -> one == MAIN && name.startsWith("$mod $dimension ") }
+        return whose == world
+    }
+
     /** Chunks the game got from the server while the map mod had not said whose world they are in ([told]), by dimension, with the minute. */
     private val unsure = HashMap<String, Long2IntOpenHashMap>()
 
@@ -172,6 +208,9 @@ class Worlds(private val map: String, private val saved: Saved) {
         private const val MOST_UNSURE = 1 shl 18
 
         private const val FILE = "worlds.properties"
+
+        /** The main world among the owners of [stores]. No map mod has an empty id. */
+        private const val MAIN = ""
 
         /** Those of the server you are on; null outside one, in single player, and without a map mod that can tell. Client thread. */
         var current: Worlds? = null
@@ -238,10 +277,17 @@ class Worlds(private val map: String, private val saved: Saved) {
             return Worlds(map, object : Saved {
                 private val main = "main $map "
                 private val other = "other $map "
+                private val store = "store $map "
 
                 override val mains = all?.stringPropertyNames()?.filter { it.startsWith(main) }?.associate { it.removePrefix(main) to all.getProperty(it) }
                 override val begun = all?.stringPropertyNames().orEmpty().filter { it.startsWith(other) }.mapTo(HashSet()) {
                     it.removePrefix(other).let { name -> name.substringBefore(' ') to name.substringAfter(' ') }
+                }
+
+                override val stores = all?.stringPropertyNames().orEmpty().filter { it.startsWith(store) }.associate { it.removePrefix(store) to all!!.getProperty(it) }
+
+                override fun store(name: String, world: String) {
+                    put { it.setProperty(store + name, world) }
                 }
 
                 override fun main(dimension: String, id: String) {
@@ -263,10 +309,10 @@ class Worlds(private val map: String, private val saved: Saved) {
         }
 
         /**
-         * Whether the world of a dimension can't have been played in before worlds were told apart: its map ([folder]) is still
-         * empty, and no far terrain mod is there that could have land of it.
+         * Whether the world of a dimension needs no copy of the main world's notes, as its map ([folder]) is still empty. A far
+         * terrain mod may have land of it from before. What there are no notes of counts as yours there, so it is safe without.
          */
-        internal fun isNew(folder: Path?, farMods: Boolean): Boolean = folder != null && !farMods && !hasRegions(folder)
+        internal fun isNew(folder: Path?): Boolean = folder != null && !hasRegions(folder)
 
         /** Whether there is a region file in [folder] or the folders of its layers. */
         private fun hasRegions(folder: Path): Boolean = try {
