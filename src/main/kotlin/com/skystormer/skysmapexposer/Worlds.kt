@@ -206,6 +206,9 @@ class Worlds(private val map: String, private val saved: Saved, private val know
         saved.store(name, world)
     }
 
+    /** Whether [store] of [mod] has the land of the main world of [dimension]. */
+    fun isMainsStore(mod: String, dimension: String, store: String): Boolean = stores[storeName(mod, dimension, store)] == MAIN
+
     /** Whether you said that world [id] is the main one, under another name. */
     private fun isMains(id: String, dimension: String): Boolean = known?.isMains(nameOf(id), dimension) == true
 

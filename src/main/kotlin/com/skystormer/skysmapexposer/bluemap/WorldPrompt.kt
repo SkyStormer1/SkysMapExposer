@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.Worlds
+import com.skystormer.skysmapexposer.terrain.FarStores
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import java.util.UUID
@@ -57,7 +58,8 @@ object WorldPrompt {
             ChatButton.of(Ui.text("skysmapexposer.chat.set_up"), "/mapexposer setup", Ui.text("skysmapexposer.chat.world_set_up_tip")),
             ChatButton.of(Ui.text("skysmapexposer.chat.not_this_world"), "/mapexposer setup notworld ${new.token}", Ui.text("skysmapexposer.chat.not_this_world_tip")),
         )
-        Ui.notice(Component.translatable("skysmapexposer.chat.world_prompt", address).append(ChatButton.row(*buttons.toTypedArray())))
+        val moved = world != null && Minecraft.getInstance().level?.let(FarStores::hasMainsSeed) == true
+        Ui.notice(Component.translatable(if (moved) "skysmapexposer.chat.world_prompt_moved" else "skysmapexposer.chat.world_prompt", address).append(ChatButton.row(*buttons.toTypedArray())))
     }
 
     /** Whether [world] of [server] has nothing set. The main one (null) only where the BlueMap was found from another world. */

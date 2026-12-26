@@ -16,6 +16,9 @@ internal object FarStores {
     const val VOXY = "voxy"
     const val DH = "distanthorizons"
 
+    /** No mod: the seed number of each world, noted the same way, to tell one whose spawn was moved ([hasMainsSeed]). */
+    private const val SEED = "seed"
+
     /** Whose the land is that Bobby shows where you are. */
     enum class Shown {
         /** This world's, as far as is known. */
@@ -56,6 +59,7 @@ internal object FarStores {
         if (here != last) ticks = 0
         last = here
         if (ticks++ % EVERY_TICKS != 0) return
+        if (FarWorlds.APART) seedOf(level)?.let { worlds.claim(SEED, dimension, it) }
         for (mod in listOf(BOBBY, VOXY, DH)) if (FillTarget.isInstalled(mod)) {
             val store = of(mod, level)
             if (store != null) worlds.claim(mod, dimension, store)
@@ -67,6 +71,14 @@ internal object FarStores {
             }
         }
     }
+
+    /** Whether [level], in another world by its spawn, has the main world's seed: then it is most likely that one, with its spawn moved. */
+    fun hasMainsSeed(level: ClientLevel): Boolean {
+        val worlds = Worlds.current ?: return false
+        return FarWorlds.APART && seedOf(level)?.let { worlds.isMainsStore(SEED, MapExposerClient.dimensionOf(level), it) } == true
+    }
+
+    private fun seedOf(level: ClientLevel): String? = FarWorlds.idOf(level).takeIf { it != FarWorlds.UNKNOWN }?.toString()
 
     /** Why nothing of [level] may go into [mod] now, or null if it may. */
     fun whyNot(mod: String, level: ClientLevel): String? {
@@ -85,7 +97,7 @@ internal object FarStores {
             when (mod) {
                 BOBBY -> BobbyTarget.folderNow(level)?.let(ServerRecords::mapKey)
                 DH -> DhTarget.folderNow(level)?.let(ServerRecords::mapKey)
-                else -> FarWorlds.idOf(level).takeIf { it != FarWorlds.UNKNOWN }?.toString()
+                else -> seedOf(level)
             },
         )
     }.getOrNull()
