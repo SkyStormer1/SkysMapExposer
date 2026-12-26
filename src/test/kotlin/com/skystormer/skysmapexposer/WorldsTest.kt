@@ -94,6 +94,18 @@ class WorldsTest {
     }
 
     @Test
+    fun `where you pick the world, nothing is written until you have, on the first visit too`() {
+        val worlds = Worlds("xaero", kept())
+        worlds.take(waiting(overworld to "mw\$default", byHand = true), overworld)
+        assertTrue(worlds.isWaiting)
+        assertFalse(worlds.saw(overworld, 1, 2, 60))
+        worlds.take(Reading(mapOf(overworld to "cm\$1"), settled = true, patience = 100, byHand = true), overworld)
+        assertFalse(worlds.isWaiting)
+        assertEquals(setOf(listOf(overworld, 1, 2, 60)), worlds.unnoted())
+        assertEquals(none, worlds.others, "the one you picked is the main one, not the one shown before")
+    }
+
+    @Test
     fun `with main worlds that can't be read nothing is told apart, and none is chosen`() {
         val kept = kept(mains = null)
         val worlds = Worlds("xaero", kept)

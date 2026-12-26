@@ -64,6 +64,9 @@ class Worlds(private val map: String, private val saved: Saved) {
     var told = false
         private set
 
+    /** Whether you pick the world on the map yourself. Until you have, the map shows one that may not be the one you pick. */
+    private var byHand = false
+
     /** Whether you were in more than one world here. Else nothing waits for the map mod to settle: it is the main one, as on nearly every server. */
     val several: Boolean get() = begun.isNotEmpty() || others.isNotEmpty()
 
@@ -107,6 +110,7 @@ class Worlds(private val map: String, private val saved: Saved) {
             others = ids.filter { (dimension, one) -> mains[dimension].let { it != null && it != one } }
         }
         told = reading?.settled == true
+        if (reading != null) byHand = reading.byHand
         if (!settled) settled = told || (reading?.byHand != true && ++waited >= (reading?.patience ?: NO_MAP_TICKS))
     }
 
@@ -197,8 +201,8 @@ class Worlds(private val map: String, private val saved: Saved) {
         return unnoted.isNotEmpty()
     }
 
-    /** Whether nothing is to be noted or written yet: this server has several worlds, and it is not known which one you are in, or the notes in use are another's. */
-    val isWaiting: Boolean get() = (several && !settled) || wrongNotes
+    /** Whether nothing is to be noted or written yet: this server has several worlds, or you pick them, and it is not known which one you are in, or the notes in use are another's. */
+    val isWaiting: Boolean get() = ((several || byHand) && !settled) || wrongNotes
 
     companion object {
         /** How long a map mod that has nothing to say yet is waited for. */
