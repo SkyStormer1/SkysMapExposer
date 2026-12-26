@@ -200,6 +200,25 @@ class WorldsTest {
     }
 
     @Test
+    fun `one world that can't be begun leaves the copies of the one before it alone`(@TempDir folder: Path) {
+        ServerRecords(folder).run {
+            visits.note(overworld, 1, 2, 50)
+            save()
+            close()
+        }
+        val saved = object : Worlds.Saved {
+            override val mains = mapOf(overworld to "a", nether to "a")
+            override val begun = emptySet<Pair<String, String>>()
+            override fun main(dimension: String, id: String) {}
+            override fun begin(dimension: String, id: String) = dimension == overworld
+        }
+        val worlds = Worlds("journeymap", saved)
+        worlds.take(settled(overworld to "b", nether to "b"), overworld)
+        assertFalse(worlds.begin(ServerRecords(folder, worlds.forRecords)) { it == nether })
+        assertEquals(50, ServerRecords(folder, mapOf(overworld to "journeymap b")).visits.lastSeen(overworld, 1, 2))
+    }
+
+    @Test
     fun `what could not be written down is tried again`(@TempDir folder: Path) {
         val file = folder.resolve("worlds.properties")
         Files.createDirectories(file)

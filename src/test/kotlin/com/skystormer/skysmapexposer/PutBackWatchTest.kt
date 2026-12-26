@@ -87,8 +87,11 @@ class PutBackWatchTest {
         PutBackWatch.forget(read("b")!!)
         assertNull(read("b"))
         assertEquals("copy of a", read("a")!!.batch.fileName.toString())
-        // From before each had its own.
+        // From before each had its own: another's being done leaves it alone.
         Files.move(Files.newDirectoryStream(root, "unfinished-undo-*").use { it.single() }, root.resolve("unfinished-undo.json"))
+        of("b").write()
+        PutBackWatch.forget(read("b")!!)
+        assertEquals("copy of a", read("a")!!.batch.fileName.toString())
         PutBackWatch.forget(read("a")!!)
         assertTrue(PutBackWatch.batchesIn(root).isEmpty())
     }

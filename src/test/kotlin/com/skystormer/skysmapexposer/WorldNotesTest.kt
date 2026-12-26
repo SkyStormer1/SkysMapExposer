@@ -167,6 +167,19 @@ class WorldNotesTest {
     }
 
     @Test
+    fun `a start the game closed on is made again, whole`() {
+        records().run { fill(50); closed() }
+        val there = records(other)
+        assertTrue(there.startFromMain(world))
+        // Meanwhile the main world's went on.
+        records().run { visits.note(world, 1, 2, 70); closed() }
+        assertTrue(records(other).startFromMain(world))
+        assertEquals(50, records(other).visits.lastSeen(world, 1, 2), "its own, as far as can be told")
+        assertTrue(records(other).startFromMain(world, cutShort = true))
+        assertEquals(70, records(other).visits.lastSeen(world, 1, 2))
+    }
+
+    @Test
     fun `nothing is copied while the main world's notes are still being saved`() {
         val main = records()
         main.fill(50)

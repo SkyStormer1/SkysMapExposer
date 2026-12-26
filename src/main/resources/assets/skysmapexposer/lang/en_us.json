@@ -497,6 +497,7 @@
   "skysmapexposer.chat.opens_settings_on_new": "Opens the settings on a new entry for %s: type its BlueMap address and the maps are found.",
   "skysmapexposer.chat.not_this_server": "[Not this server]",
   "skysmapexposer.chat.stops_this_line_for": "Stops this line for %s. The settings can still add it.",
+  "skysmapexposer.chat.found_in_other_world": "That BlueMap was found while you were in another of this server's worlds. Go back there to link it, or press [Find it] again here.",
   "skysmapexposer.chat.world_prompt": "This is another world of %s, with no BlueMap set up, so none is used here.  ",
   "skysmapexposer.chat.world_same": "[Same BlueMap]",
   "skysmapexposer.chat.world_same_tip": "Uses the BlueMap you set up for this server here too, and counts this as the same world, such as after its spawn was moved. Only if it shows this very world: anything else puts the wrong land on your map.",

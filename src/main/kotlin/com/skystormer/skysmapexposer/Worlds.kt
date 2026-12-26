@@ -39,6 +39,9 @@ class Worlds(private val map: String, private val saved: Saved, private val know
 
         /** Whether it could be written down. */
         fun begin(dimension: String, id: String): Boolean
+
+        /** Its notes are about to be copied from the main world's. Whether that was so before, and the game closed on it. */
+        fun starting(dimension: String, id: String): Boolean = false
     }
 
     /**
@@ -166,9 +169,11 @@ class Worlds(private val map: String, private val saved: Saved, private val know
         for ((dimension, id) in others) {
             val world = dimension to id
             if (dimension !in records.worlds || world in begun) continue
-            val ready = isNew(dimension) || records.startFromMain(dimension)
-            if (ready && saved.begin(dimension, id)) begun += world
-            else {
+            val ready = isNew(dimension) || records.startFromMain(dimension, cutShort = saved.starting(dimension, id))
+            if (ready && saved.begin(dimension, id)) {
+                begun += world
+                records.keepStart()
+            } else {
                 // Else they would be taken for its own the next time, without what you see until then.
                 if (ready) records.dropStart()
                 notBegun += world
@@ -377,6 +382,7 @@ class Worlds(private val map: String, private val saved: Saved, private val know
                 private val main = "main $map "
                 private val other = "other $map "
                 private val store = "store $map "
+                private val starting = "starting $map "
 
                 override val mains = all?.stringPropertyNames()?.filter { it.startsWith(main) }?.associate { it.removePrefix(main) to all.getProperty(it) }
                 override val begun = all?.stringPropertyNames().orEmpty().filter { it.startsWith(other) }.mapTo(HashSet()) {
@@ -401,7 +407,16 @@ class Worlds(private val map: String, private val saved: Saved, private val know
                     if (left.isNotEmpty() && put { left.forEach { (name, value) -> it.setProperty(name, value) } }) left.clear()
                 }
 
-                override fun begin(dimension: String, id: String): Boolean = put { it.setProperty("$other$dimension $id", "begun") }
+                override fun begin(dimension: String, id: String): Boolean = put {
+                    it.setProperty("$other$dimension $id", "begun")
+                    it.remove("$starting$dimension $id")
+                }
+
+                override fun starting(dimension: String, id: String): Boolean {
+                    var before = false
+                    put { before = it.setProperty("$starting$dimension $id", "yes") != null }
+                    return before
+                }
 
                 private fun put(change: (Properties) -> Unit): Boolean = try {
                     val now = SafeFiles.readProperties(file)

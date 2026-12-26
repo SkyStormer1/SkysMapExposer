@@ -60,7 +60,7 @@ object MapSkip {
     fun skips(chunk: Any?): Boolean {
         if (chunk !is LevelChunk || !MapExposerClient.isBobbyChunk(chunk)) return false
         // It is asked again later, when it is known which world this is.
-        if (Worlds.waiting || isAnothers(chunk)) return true
+        if (isAnothers(chunk)) return true
         val note = notes[chunk]
         if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
         val records = ServerRecords.current ?: return false
@@ -85,7 +85,8 @@ object MapSkip {
      * Whether Bobby shows [chunk] from another of the server's worlds, or may do, as it can't tell them apart ([FarStores]).
      * One you saw in this world is left out too: your map drew it when you were there.
      */
-    private fun isAnothers(chunk: LevelChunk): Boolean = MapExposerClient.isBobbyChunk(chunk) && isAnothers(FarStores.bobbyShows, notes[chunk] != null)
+    private fun isAnothers(chunk: LevelChunk): Boolean =
+        MapExposerClient.isBobbyChunk(chunk) && (Worlds.waiting || isAnothers(FarStores.bobbyShows, notes[chunk] != null))
 
     internal fun isAnothers(shows: FarStores.Shown, ours: Boolean): Boolean = when (shows) {
         FarStores.Shown.THIS_ONES -> false

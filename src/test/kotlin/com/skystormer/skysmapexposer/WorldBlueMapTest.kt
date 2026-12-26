@@ -87,6 +87,13 @@ class WorldBlueMapTest {
             Files.write(tiles.resolve("0_0.smet"), ByteArray(1000))
         }
         assertEquals(2, TileCache.measureAll(root).tiles)
+        // Trimmed together, and nothing but tiles.
+        val server = root.resolve("play.example.net")
+        val notes = Files.write(server.resolve("visits.bin"), ByteArray(5000))
+        Files.walk(server).use { all -> all.filter(Files::isRegularFile).forEach { Files.setLastModifiedTime(it, java.nio.file.attribute.FileTime.fromMillis(1000)) } }
+        assertEquals(2, TileCache.cap(TileCache.foldersOf(server), 500))
+        assertTrue(Files.exists(notes))
+        assertEquals(0, TileCache.measureAll(root).tiles)
     }
 
     @Test

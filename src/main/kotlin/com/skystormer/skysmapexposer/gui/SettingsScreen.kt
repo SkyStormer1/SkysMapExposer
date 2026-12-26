@@ -260,6 +260,8 @@ object SettingsScreen {
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
                 if (removed || empty) return Optional.empty()
+                // Else it would be saved for the main world, whichever this turns out to be.
+                if (field == SettingsCheck.Field.URL && server == null && main == null && connected && Worlds.waiting) return Optional.of(Component.translatable("skysmapexposer.common.which_world"))
                 // An address an entry above has too: the first entry is the one used, so this one never would be.
                 if (field == SettingsCheck.Field.ADDRESS) {
                     val mine = typedAddresses.map(Config::normalise).toSet()

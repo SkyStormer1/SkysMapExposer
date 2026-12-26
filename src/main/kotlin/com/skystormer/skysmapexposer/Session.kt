@@ -169,12 +169,14 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     private val tidy: Future<*> = cacheWork.submit(Runnable {
         com.skystormer.skysmapexposer.terrain.TerrainFill.clearOldCache(this)
         try {
-            val size = TileCache.tidy(blueMapFolder.resolve("tiles"))
+            // The limit is for the server, whichever of its worlds you are in.
+            val folders = TileCache.foldersOf(folder)
+            val size = folders.map(TileCache::tidy).reduce { a, b -> TileCache.Size(a.bytes + b.bytes, a.tiles + b.tiles) }
             Log.info("Tile cache for {}: {}", server.addresses.first(), size)
             cacheBytes = size.bytes
             val capBytes = Config.tileCacheMb * 1024L * 1024L
             if (capBytes > 0 && size.bytes > capBytes) {
-                val dropped = TileCache.cap(blueMapFolder.resolve("tiles"), capBytes)
+                val dropped = TileCache.cap(folders, capBytes)
                 cacheBytes = capBytes / 10 * 9
                 Log.info("Tile cache for {} was over its {} MB: the {} tiles asked about longest ago let go", server.addresses.first(), Config.tileCacheMb, dropped)
             }
@@ -387,6 +389,9 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         /** How long after asking BlueMap about a map's layout or view, unanswered, it is asked again. */
         private const val ASK_AGAIN_MS = 60_000L
 
+        /** How long the notes of the main world are waited for, where they are used again right after they were closed. */
+        private const val FALLBACK_WAIT_S = 10L
+
         /** Rings of lowres tiles around where a map opens looked at for [view]. */
         private const val VIEW_RINGS = 2
 
@@ -441,8 +446,10 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             val records = ServerRecords(folder, worlds)
             val begun = Worlds.current?.begin(records) { dimension -> Worlds.isNew(MapMods.adapter?.mappedFolder(dimension)) } ?: true
             if (begun) return records
-            // Another try would only fail again: that dimension goes on with the main world's.
+            // Another try would only fail again: that dimension goes on with the main world's. Those must be read whole,
+            // or what is still being saved of them would be written over.
             records.close()
+            ServerRecords.allSaved(folder, FALLBACK_WAIT_S)
             return ServerRecords(folder, Worlds.current?.forRecords.orEmpty())
         }
 

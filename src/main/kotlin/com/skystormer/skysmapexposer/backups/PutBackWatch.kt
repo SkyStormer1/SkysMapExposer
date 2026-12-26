@@ -31,6 +31,8 @@ internal class PutBackWatch(
     val before: Path? = null,
     /** What goes with the files, for a map that keeps more than those (JourneyMap), is right too. Until then its note stays, for the next time you join. */
     @Volatile var restDone: Boolean = true,
+    /** The note it was read from: another than [note], if that is from before each map had its own, or the game folder was moved. */
+    private val from: Path? = null,
 ) {
     private val entries = ArrayList(entries)
 
@@ -60,7 +62,7 @@ internal class PutBackWatch(
     }
 
     /** The same, not begun yet, with the map's last save from [now] on. */
-    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before, restDone)
+    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before, restDone, from)
 
     /** Stops it after the region it is at; [over] is set then. */
     fun stop() {
@@ -164,7 +166,7 @@ internal class PutBackWatch(
         /** Takes the note of [watch] away: all is as it was put back. */
         fun forget(watch: PutBackWatch) = Log.guarded("Could not take away the note of an undo") {
             Files.deleteIfExists(watch.note)
-            Files.deleteIfExists(watch.root.resolve(NOTE + END))
+            watch.from?.let(Files::deleteIfExists)
         }
 
         /** The batches the undos that were not finished still need, by name. None for a note that can't be read. */
@@ -196,7 +198,7 @@ internal class PutBackWatch(
                 if (listOfNotNull(batch, before).any { it.normalize().parent != root.normalize() }) null
                 else if (regions.any { !it.removeSuffix(Backups.ABSENT).endsWith(extension) }) null
                 else if (folder == null) null.also { Log.warn("The undo that was not finished is of {}, which is not the map you are playing with, so it is left alone", NotedFolder.written(json)) }
-                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before, json.get("restDone")?.asBoolean ?: true)
+                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before, json.get("restDone")?.asBoolean ?: true, file)
             }
         } catch (e: Exception) {
             Log.warn("Could not read the note of an undo that was not finished: {}", e.toString())

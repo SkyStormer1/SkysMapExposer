@@ -156,19 +156,17 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
     /**
      * Another world of [dimension] that you were in before worlds were told apart: what was noted there is among the main
      * world's. So its own start as a copy of those, or land you explored in it would count as nobody's. Before any of these is
-     * read, with the main world's all saved. What is there already stays. Whether all of it could be copied; if not, these are not to be used.
+     * read, with the main world's all saved. What is there already stays, unless the last time was [cutShort]. Whether all of it could be copied; if not, these are not to be used.
      */
-    fun startFromMain(dimension: String): Boolean {
+    fun startFromMain(dimension: String, cutShort: Boolean = false): Boolean {
         made.clear()
         if (dimension !in worlds) return true
         return try {
             // Those of the main world must all be in their files, or some would be older than others.
-            val before = closed?.takeIf { it.folder == folder }
-            if (before != null && !before.io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) throw java.io.IOException("the main world's are still being saved")
-            closed = null
+            if (!allSaved(folder)) throw java.io.IOException("the main world's are still being saved")
             val pairs = byWorld.flatMap { it.filesOf(dimension) } + JourneyMapImportedBiomes.filesFor(folder, dimension, key(dimension))
             for ((from, to) in pairs) {
-                if (Files.notExists(from) || Files.exists(to)) continue
+                if (Files.notExists(from) || (Files.exists(to) && !cutShort)) continue
                 SafeFiles.copyWhole(from, to) { java.io.IOException("${from.fileName} was cut short") }
                 made.add(to)
             }
@@ -182,6 +180,9 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
 
     /** What the last [startFromMain] copied. */
     private val made = ArrayList<Path>()
+
+    /** The copies [startFromMain] just made are its own from now on. */
+    fun keepStart() = made.clear()
 
     /** Takes the copies [startFromMain] just made away again, before anything of them is read. */
     fun dropStart() {
@@ -345,7 +346,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
 
     /** Takes no more saves, and waits a moment for those under way: they run on a daemon thread, which the game quitting would stop part way. */
     fun close() {
-        closed = this
+        saving += folder to io
         io.shutdown() // not Now: let the last saves finish
         try {
             if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) tooSlow()
@@ -361,8 +362,14 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         @Volatile var current: ServerRecords? = null
             internal set
 
-        /** The ones closed last, until they are known to be saved whole. Client thread. */
-        private var closed: ServerRecords? = null
+        /** The saves still under way of those that were closed, with the folder they go to. Client thread. */
+        private val saving = ArrayList<Pair<Path, ExecutorService>>()
+
+        /** Whether all that was closed is in its files in [folder], waited for up to [seconds]. */
+        internal fun allSaved(folder: Path, seconds: Long = SAVE_WAIT_S): Boolean {
+            saving.removeAll { (_, io) -> io.isTerminated }
+            return saving.filter { it.first == folder }.all { (_, io) -> io.awaitTermination(seconds, TimeUnit.SECONDS) }
+        }
 
         private const val MAPS = "maps-since.properties"
 

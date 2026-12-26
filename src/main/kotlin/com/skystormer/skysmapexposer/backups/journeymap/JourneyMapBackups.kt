@@ -149,7 +149,7 @@ object JourneyMapBackups {
                 Backups.withdrawing = true
                 val noted = noteFor(root ?: before.parent, preview, restored.before, entries, since)
                 // You left, or a network moved you to another server, while its files were still going back.
-                val gone = left || root != Backups.backupRoot()
+                val gone = left || root != Backups.backupRoot() || !Worlds.isHere(dimension, folder)
                 // Not the biomes of the server you are on now: the rest is done when you are back ([lookAfter]).
                 val biomes = if (isDay && !gone) JourneyMapImportedBiomes.folder(dimension) else null
                 if (gone) lookAfter(noted)

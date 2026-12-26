@@ -367,13 +367,17 @@ object BackupCommands {
 
     /** Whether a change is one to the map of the world you are in ([Worlds.isHere]), by the copy it has in [root]. One whose copy does not say is. */
     private fun isHere(root: Path): (UndoHistory.Step) -> Boolean = { step ->
-        Worlds.current?.several != true || step.next?.let { Backups.Origin.read(root.resolve(it)) }?.let { Worlds.isHere(it.dimensionId, it.folder) } != false
+        Worlds.current?.several != true || step.next?.let { Backups.Origin.read(root.resolve(it)) }?.let { Worlds.isHere(it.dimensionId, folderNow(it)) } != false
     }
+
+    /** The folder [origin] is of, in the game folder you are playing in, which may have been moved or copied since. */
+    private fun folderNow(origin: Backups.Origin): Path = MapMods.adapter?.home()?.find(origin.dimensionId, origin.folder, origin.written)?.folder ?: origin.folder
 
     /** Which of the server's worlds the copy [batch] is of, for the map with region files ending [extension]. Null if it does not say. */
     private fun worldOf(root: Path, extension: String, batch: String): String? = Backups.Origin.read(root.resolve(batch))?.let {
         // JourneyMap has a folder for the world, with those of its dimensions in it, and the layers in those.
-        if (extension == ".zip") Worlds.xaeroIdOf(it.folder) else it.folder.parent?.parent?.fileName?.toString()
+        val folder = folderNow(it)
+        if (extension == ".zip") Worlds.xaeroIdOf(folder) else folder.parent?.parent?.fileName?.toString()
     }
 
     /** The copies `undo` would use now, for either map, in each of the server's worlds. */
