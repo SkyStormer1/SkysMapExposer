@@ -143,7 +143,7 @@ object MapExposerClient : ClientModInitializer {
                 Worlds.joined(Session.recordsFolder(addressOf(client)), MapMods.mapWord)
                 enterWorld(client)
                 SetupPrompt.joined(addressOf(client))
-                BackupCommands.joined()
+                askUndo = true
                 CaveNotice.forget()
                 // A proxy can send you on to another server without a leave. A change of dimension never comes here.
                 MarkerFilter.forget()
@@ -210,6 +210,9 @@ object MapExposerClient : ClientModInitializer {
         records.sawReal(dimensionOf(chunk.level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
     }
 
+    /** Whether an undo you left before it was done is still to be told of: only once it is known which world you are in. */
+    private var askUndo = false
+
     /** The address of the server you are on, or were last. */
     private var address: String? = null
 
@@ -239,6 +242,7 @@ object MapExposerClient : ClientModInitializer {
         val started = System.currentTimeMillis()
         val chunks = ArrayList<LevelChunk>()
         client.level?.let { level -> forEachServersChunk(client, level) { chunks += it } }
+        FarStores.changing()
         leaveWorld(forGood = false)
         Worlds.goOn(worlds, client.level)
         enterWorld(client)
@@ -274,9 +278,9 @@ object MapExposerClient : ClientModInitializer {
         val worlds = Worlds.current?.takeIf { it.several && it.settled } ?: return
         val now = worlds.forBlueMap to dimensionOf(client.level ?: return)
         if (now == blueMapFor) return
-        blueMapFor = now
         val address = addressOf(client)
         if (Config.serverFor(address) == null) return
+        blueMapFor = now
         Session.settingsChanged(address)
         WorldPrompt.look(address)
     }
@@ -289,8 +293,10 @@ object MapExposerClient : ClientModInitializer {
         blueMapFor = null
         RegionJob.running?.takeUnless { it.undoes }?.let { cutOff = it.title }
         WorldPrompt.left()
-        if (forGood) leaving("the land last seen") { noteLast() }
-        SetupPrompt.left()
+        if (forGood) {
+            leaving("the land last seen") { noteLast() }
+            SetupPrompt.left()
+        }
         leaving("the server's land") { ServerData.left() }
         leaving("the edge of the map") { EdgeFill.forget() }
         leaving("the layer shown") { ShownLayer.forget() }
@@ -360,6 +366,10 @@ object MapExposerClient : ClientModInitializer {
             else if (!changed) Worlds.current?.let { if (it.settled) noteWaiting(client, it) }
             if (inWorld && !left && !Worlds.waiting && !Backups.usesNotes) rightBlueMap(client)
             FarStores.tick(client.level)
+            if (askUndo && inWorld && !Worlds.waiting) {
+                askUndo = false
+                BackupCommands.joined()
+            }
         }
         part("the map") { MapMods.adapter?.tick(client, Session.current) }
         part("biome highlights") { BiomePicks.tick() }

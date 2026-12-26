@@ -194,8 +194,8 @@ object JourneyMapBackups {
         val target = noted.target
         val before = noted.before ?: return true
         val until = System.currentTimeMillis() + WORLD_WAIT_MS
-        // The world may not be there yet as you join.
-        while (onClient { Minecraft.getInstance().level == null }) {
+        // The world may not be there yet as you join, or not known which of the server's it is.
+        while (onClient { Minecraft.getInstance().level == null || Worlds.waiting }) {
             if (left || System.currentTimeMillis() > until) return false
             Thread.sleep(250)
         }

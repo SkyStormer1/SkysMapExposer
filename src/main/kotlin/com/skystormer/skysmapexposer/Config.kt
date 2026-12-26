@@ -450,6 +450,9 @@ object Config {
         fun with(name: String?, set: Server): Server =
             if (name == null) Server(addresses, set.url, set.maps, set.off, set.coverBefore, worlds) else Server(addresses, url, maps, off, coverBefore, worlds + (name to set))
 
+        /** The same, set for its world [name] only: the BlueMap was found from there, and its main world has none yet. */
+        fun onlyFor(name: String): Server = Server(addresses, url, emptyMap(), off, worlds = mapOf(name to Server(emptyList(), url, maps, off, coverBefore)))
+
         /**
          * What goes for you in dimension [here], with [others] the dimensions whose world is not the main one, and its name. One with
          * nothing set has no map: the main world's would show land that is not there. As only one BlueMap is asked at a time,

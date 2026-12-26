@@ -36,6 +36,12 @@ internal object FarStores {
     private var ticks = 0
     private var last: Any? = null
 
+    /** You are about to go on in another world: until it is known what Bobby shows there, none of it goes on the map. */
+    fun changing() {
+        bobbyShows = Shown.ANOTHERS
+        last = null
+    }
+
     /** Notes whose the stores in use are, as soon as that is known: some mods open theirs a while after you join. Client thread. */
     fun tick(level: ClientLevel?) {
         val worlds = Worlds.current
@@ -66,6 +72,8 @@ internal object FarStores {
     fun whyNot(mod: String, level: ClientLevel): String? {
         val worlds = Worlds.current ?: return null
         val dimension = MapExposerClient.dimensionOf(level)
+        // Where the mods can't tell worlds apart this one's land could go in with the main world's, before it is known to be another.
+        if (Worlds.waiting || (!FarWorlds.APART && !worlds.settled)) return Ui.text("skysmapexposer.common.which_world")
         if (dimension !in worlds.others) return null
         val store = of(mod, level) ?: return Ui.text("skysmapexposer.fill.has_no_world_loaded")
         return if (worlds.mayFill(mod, dimension, store)) null else Ui.text("skysmapexposer.fill.shared_by_worlds")

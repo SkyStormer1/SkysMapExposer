@@ -26,6 +26,16 @@ class WorldBlueMapTest {
     private val main = server("http://a/", mapOf(over to "world", nether to "nether"), setOf(nether), mapOf(over to 5L))
 
     @Test
+    fun `a BlueMap set up from another world is not the main one's`() {
+        val typed = Config.Server(listOf("play.example.com"), "http://example.com/", mapOf(Config.OVERWORLD to "survival"), coverBefore = mapOf(Config.OVERWORLD to 5L))
+        val saved = typed.onlyFor("xaero mw7,1,0")
+        assertEquals(null, saved.mapFor(Config.OVERWORLD))
+        assertEquals("survival", saved.inWorlds(mapOf(Config.OVERWORLD to "xaero mw7,1,0"), Config.OVERWORLD).mapFor(Config.OVERWORLD))
+        assertEquals(5L, saved.worlds.getValue("xaero mw7,1,0").coverBefore[Config.OVERWORLD])
+        assertEquals(typed.addresses, saved.addresses)
+    }
+
+    @Test
     fun `with one world nothing changes`() = assertSame(main, main.inWorlds(emptyMap(), over))
 
     @Test

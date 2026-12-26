@@ -159,8 +159,8 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
      * read, with the main world's all saved. What is there already stays. Whether all of it could be copied; if not, these are not to be used.
      */
     fun startFromMain(dimension: String): Boolean {
+        made.clear()
         if (dimension !in worlds) return true
-        val made = ArrayList<Path>()
         return try {
             val pairs = byWorld.flatMap { it.filesOf(dimension) } + JourneyMapImportedBiomes.filesFor(folder, dimension, key(dimension))
             for ((from, to) in pairs) {
@@ -171,9 +171,18 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
             true
         } catch (e: Exception) {
             Log.warn("Could not start the notes of another world of {}: {}", dimension, e.toString())
-            made.forEach { runCatching { Files.deleteIfExists(it) } }
+            dropStart()
             false
         }
+    }
+
+    /** What the last [startFromMain] copied. */
+    private val made = ArrayList<Path>()
+
+    /** Takes the copies [startFromMain] just made away again, before anything of them is read. */
+    fun dropStart() {
+        made.forEach { runCatching { Files.deleteIfExists(it) } }
+        made.clear()
     }
 
     /** The game has the server's own chunk there, just [arrived] or about to go: you are there, and it is nobody else's ground now. */

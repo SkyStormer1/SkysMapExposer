@@ -306,7 +306,7 @@ object JourneyMapAdapter : MapAdapter {
     override fun worlds(level: ClientLevel): Worlds.Reading {
         val id = journeymap.client.JourneymapClient.getInstance().currentWorldId?.takeIf { it.isNotEmpty() }?.let { java.util.UUID.nameUUIDFromBytes(it.toByteArray()).toString().take(13) }
         val dimensions = (Minecraft.getInstance().connection?.levels().orEmpty() + level.dimension()).map { it.identifier().toString() }
-        return Worlds.Reading(if (id == null) emptyMap() else dimensions.associateWith { id }, settled = id != null, patience = 100)
+        return Worlds.Reading(if (id == null) emptyMap() else dimensions.associateWith { id }, settled = id != null, patience = 100, mayBeOld = true)
     }
 
     /** It has one folder open at a time, that of the world you are in. */

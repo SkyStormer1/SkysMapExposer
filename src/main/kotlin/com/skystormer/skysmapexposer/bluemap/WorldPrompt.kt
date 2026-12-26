@@ -40,19 +40,22 @@ object WorldPrompt {
 
     /** You came to another world of the server at [address], or to it. Client thread. */
     fun look(address: String?) {
+        val said = line
         line = null
         val server = Config.serverFor(address)
         if (!Config.setupPrompt || address == null || server == null) return
         val world = Worlds.here()
         if (!isUnset(server, world)) return
+        // Still the one it was said of, as you came through a portal: its buttons go on working.
+        if (said != null && said.address == address && said.world == world) return Unit.also { line = said }
         val key = keyOf(address, world)
         if (key in Config.setupDeclined || !told.add(key)) return
-        val said = Line(address, world)
-        line = said
+        val new = Line(address, world)
+        line = new
         val buttons = listOfNotNull(
-            world?.let { ChatButton.of(Ui.text("skysmapexposer.chat.world_same"), "/mapexposer setup same ${said.token}", Ui.text("skysmapexposer.chat.world_same_tip")) },
+            world?.let { ChatButton.of(Ui.text("skysmapexposer.chat.world_same"), "/mapexposer setup same ${new.token}", Ui.text("skysmapexposer.chat.world_same_tip")) },
             ChatButton.of(Ui.text("skysmapexposer.chat.set_up"), "/mapexposer setup", Ui.text("skysmapexposer.chat.world_set_up_tip")),
-            ChatButton.of(Ui.text("skysmapexposer.chat.not_this_world"), "/mapexposer setup notworld ${said.token}", Ui.text("skysmapexposer.chat.not_this_world_tip")),
+            ChatButton.of(Ui.text("skysmapexposer.chat.not_this_world"), "/mapexposer setup notworld ${new.token}", Ui.text("skysmapexposer.chat.not_this_world_tip")),
         )
         Ui.notice(Component.translatable("skysmapexposer.chat.world_prompt", address).append(ChatButton.row(*buttons.toTypedArray())))
     }

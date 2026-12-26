@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
  * The main world of a dimension is the first one you were in since this was kept, whatever the map mod calls it: all that was
  * noted before counts as its. [saved] has those ids, and the worlds whose notes were begun. Client thread, but for [waiting].
  */
-class Worlds(private val map: String, private val saved: Saved) {
+class Worlds(private val map: String, private val saved: Saved, private val known: Known? = null, private var before: String? = null) {
 
     /** What is kept of a server's worlds, by the ids of one map mod, which are not another's. */
     interface Saved {
@@ -41,8 +41,18 @@ class Worlds(private val map: String, private val saved: Saved) {
     /**
      * What the map mod says: its id for the world of each dimension it is sure of one for, and whether that is [settled] for the
      * dimension you are in. If not, it is waited for, but no longer than [patience] ticks; without end if it is picked [byHand].
+     * [mayBeOld]: just after a proxy moved you on, it may still be what was said of the server before.
      */
-    class Reading(val ids: Map<String, String>, val settled: Boolean, val patience: Int, val byHand: Boolean = false)
+    class Reading(val ids: Map<String, String>, val settled: Boolean, val patience: Int, val byHand: Boolean = false, val mayBeOld: Boolean = false)
+
+    /** What the settings have of the server's other worlds, by their names there ([forBlueMap]). */
+    interface Known {
+        /** Whether anything is set for [world]: then it is not the main one, even if it is the first one seen. */
+        fun isSet(world: String): Boolean
+
+        /** Whether you said that [world] is on the main world's BlueMap map of [dimension]: then it is the same one, whose spawn was moved, say. */
+        fun isMains(world: String, dimension: String): Boolean
+    }
 
     private val mains = saved.mains?.let { HashMap(it) }
     private val begun = HashSet(saved.begun)
@@ -51,6 +61,13 @@ class Worlds(private val map: String, private val saved: Saved) {
     private val notBegun = HashSet<Pair<String, String>>()
     private var ids = emptyMap<String, String>()
     private var waited = 0
+    private var here: String? = null
+
+    /** What the map mod says of the dimension you are in, if it is sure. */
+    val idHere: String? get() = ids[here]
+
+    /** Whether you look at another world's map, picked but not confirmed: you are not in that one, and may not be to come. */
+    private var viewing = false
 
     /** The dimensions whose world is not the main one, with its id. Replaced whole, never changed. */
     var others: Map<String, String> = emptyMap()
@@ -68,10 +85,10 @@ class Worlds(private val map: String, private val saved: Saved) {
     private var byHand = false
 
     /** Whether you were in more than one world here. Else nothing waits for the map mod to settle: it is the main one, as on nearly every server. */
-    val several: Boolean get() = begun.isNotEmpty() || others.isNotEmpty()
+    val several: Boolean get() = begun.isNotEmpty() || others.isNotEmpty() || notBegun.isNotEmpty()
 
     /** For [ServerRecords.worlds]: [others], with the map mod they are from. */
-    val forRecords: Map<String, String> get() = others.filter { (dimension, id) -> dimension to id !in notBegun }.mapValues { "$map ${it.value}" }
+    val forRecords: Map<String, String> get() = others.filter { (dimension, id) -> dimension to id !in notBegun }.mapValues { nameOf(it.value) }
 
     /**
      * The dimensions whose world is not the one the server's BlueMap is set for, with the name of each in its settings
@@ -83,11 +100,18 @@ class Worlds(private val map: String, private val saved: Saved) {
         val first = mains[Config.OVERWORLD]
         return ids.filter { (dimension, id) ->
             id != first && (mains[dimension].let { it != null && it != id } || others[Config.OVERWORLD] == id || Config.OVERWORLD to id in begun)
-        }.mapValues { "$map ${it.value}" }
+        }.mapValues { nameOf(it.value) }
     }
 
-    /** Whether the notes in use are those of world [id] of [dimension]. Yes where that can't be told. */
-    fun isNotesOf(dimension: String, id: String): Boolean = (others[dimension] ?: mains?.get(dimension) ?: return true) == id
+    /**
+     * Whether the notes in use are those of world [id] of [dimension]. Yes where that can't be told. In another world than the main
+     * one, those of a dimension you were never in there are the main world's, but not for you to change from here.
+     */
+    fun isNotesOf(dimension: String, id: String): Boolean {
+        val main = mains?.get(dimension) ?: return true
+        if (dimension !in ids && here in others) return false
+        return (others[dimension] ?: main) == id
+    }
 
     /** You are in another level now, whose world may not be known yet. */
     fun moved() {
@@ -98,21 +122,34 @@ class Worlds(private val map: String, private val saved: Saved) {
 
     /** Each tick, with you in dimension [here]. */
     fun take(reading: Reading?, here: String) {
+        this.here = here
         val mains = mains ?: return Unit.also { settled = true }
+        val id = reading?.ids?.get(here)
+        val sure = reading != null && reading.settled && !(reading.mayBeOld && id != null && id == before)
+        viewing = !sure && settled && id != null && ids[here].let { it != null && it != id }
         // Before it has settled it may still say the last world's.
-        if (reading != null && (reading.settled || settled)) {
+        if (reading != null && (sure || (settled && here !in ids))) {
+            // Of the world before, whose other dimensions these were too.
+            if (ids[here].let { it != null && it != id }) ids = emptyMap()
             ids = ids + reading.ids
-            val id = ids[here]
-            if (reading.settled && id != null && here !in mains) {
-                mains[here] = id
-                saved.main(here, id)
+            if (sure && id != null) {
+                if (here !in mains && known?.isSet(nameOf(id)) != true) {
+                    mains[here] = id
+                    saved.main(here, id)
+                }
+                // Its other dimensions that you were in before, where the map mod has one id for all of a world's.
+                for (dimension in mains.keys + begun.map { it.first }) if (dimension !in ids && (mains[dimension] == id || dimension to id in begun)) ids = ids + (dimension to id)
             }
-            others = ids.filter { (dimension, one) -> mains[dimension].let { it != null && it != one } }
+            others = ids.filter { (dimension, one) -> mains[dimension].let { if (it == null) known?.isSet(nameOf(one)) == true else it != one } }
         }
-        told = reading?.settled == true
+        told = sure
         if (reading != null) byHand = reading.byHand
         if (!settled) settled = told || (reading?.byHand != true && ++waited >= (reading?.patience ?: NO_MAP_TICKS))
+        if (settled) before = null
     }
+
+    /** What world [id] is called in the settings and the notes. */
+    private fun nameOf(id: String) = "$map $id"
 
     /**
      * Has the notes [records] of each other world begun that has none yet ([ServerRecords.startFromMain]), before any is used. One
@@ -124,8 +161,11 @@ class Worlds(private val map: String, private val saved: Saved) {
         for ((dimension, id) in others) {
             val world = dimension to id
             if (dimension !in records.worlds || world in begun) continue
-            if ((isNew(dimension) || records.startFromMain(dimension)) && saved.begin(dimension, id)) begun += world
+            val ready = isNew(dimension) || records.startFromMain(dimension)
+            if (ready && saved.begin(dimension, id)) begun += world
             else {
+                // Else they would be taken for its own the next time, without what you see until then.
+                if (ready) records.dropStart()
                 notBegun += world
                 all = false
             }
@@ -144,26 +184,36 @@ class Worlds(private val map: String, private val saved: Saved) {
      */
     fun claim(mod: String, dimension: String, store: String) {
         if (!told || mains == null) return
-        val world = others[dimension] ?: MAIN
+        val world = ownerIn(dimension)
         val name = storeName(mod, dimension, store)
         val whose = stores[name]
         if (whose == world) return
         val others = world != MAIN && !mayFill(mod, dimension, store)
-        if ((others || whose != null) && stores.put(name + SHARED, "yes") == null) saved.store(name + SHARED, "yes")
+        val sharer = if (others) world else whose
+        if (sharer != null && stores.put("$name$SHARED$sharer", "yes") == null) saved.store("$name$SHARED$sharer", "yes")
         if (others) return
         stores[name] = world
         saved.store(name, world)
     }
 
+    /** Whose land it is that is written in the world of [dimension] you are in: its id, or [MAIN], also for one you said is the same as that. */
+    private fun ownerIn(dimension: String): String = others[dimension]?.takeUnless { isMains(it, dimension) } ?: MAIN
+
+    private fun isMains(id: String, dimension: String): Boolean = known?.isMains(nameOf(id), dimension) == true
+
     /** Whether you were in more than one world with its land in [store] of [mod]. */
-    fun isShared(mod: String, dimension: String, store: String): Boolean = stores.containsKey(storeName(mod, dimension, store) + SHARED)
+    fun isShared(mod: String, dimension: String, store: String): Boolean {
+        val start = storeName(mod, dimension, store) + SHARED
+        return stores.keys.any { it.startsWith(start) && !isMains(it.removePrefix(start), dimension) }
+    }
 
     /**
      * Whether this mod may put land of the world you are in into [store] of [mod], null if that can't be told: not where another
      * world's land is. [apart]: the mods can tell most worlds apart in this game, so one nobody has yet is not the main world's.
      */
     fun mayFill(mod: String, dimension: String, store: String?, apart: Boolean = FarWorlds.APART): Boolean {
-        val world = others[dimension] ?: return true
+        val world = ownerIn(dimension)
+        if (world == MAIN) return true
         store ?: return false
         val whose = stores[storeName(mod, dimension, store)] ?: return apart || stores.any { (name, one) -> one == MAIN && name.startsWith("$mod $dimension ") }
         return whose == world
@@ -208,8 +258,8 @@ class Worlds(private val map: String, private val saved: Saved) {
         return unnoted.isNotEmpty()
     }
 
-    /** Whether nothing is to be noted or written yet: this server has several worlds, or you pick them, and it is not known which one you are in, or the notes in use are another's. */
-    val isWaiting: Boolean get() = ((several || byHand) && !settled) || wrongNotes
+    /** Whether nothing is to be noted or written yet: this server has several worlds, or you pick them, and it is not known which one you are in, or you look at another one's map, or the notes in use are another's. */
+    val isWaiting: Boolean get() = ((several || byHand) && !settled) || viewing || wrongNotes
 
     companion object {
         /** How long a map mod that has nothing to say yet is waited for. */
@@ -221,7 +271,7 @@ class Worlds(private val map: String, private val saved: Saved) {
         private const val FILE = "worlds.properties"
 
         /** After the name of one of the [stores]: more than one world has land in it. */
-        private const val SHARED = " shared"
+        private const val SHARED = " shared "
 
         /** The main world among the owners of [stores]. No map mod has an empty id. */
         private const val MAIN = ""
@@ -240,9 +290,33 @@ class Worlds(private val map: String, private val saved: Saved) {
         fun here(): String? = current?.forBlueMap?.get(Minecraft.getInstance().level?.let(MapExposerClient::dimensionOf))
 
         /** You joined a server whose notes are in [folder], or were moved on to another. */
-        fun joined(folder: Path?, map: String?) = goOn(if (folder == null || map == null || Minecraft.getInstance().hasSingleplayerServer()) null else open(folder.resolve(FILE), map))
+        fun joined(folder: Path?, map: String?) {
+            this.folder = folder
+            goOn(if (folder == null || map == null || Minecraft.getInstance().hasSingleplayerServer()) null else open(folder.resolve(FILE), map, Settings, current?.idHere))
+        }
 
         fun left() = goOn(null)
+
+        /** Where the notes of the server you are on are, by which it is told whether they moved. */
+        private var folder: Path? = null
+
+        /** The notes of the server you are on are in [now] from here on, as its addresses in the settings changed. */
+        fun moveTo(now: Path?, map: String?) {
+            if (current != null && now != null && now != folder) joined(now, map)
+        }
+
+        /** [Known] by the settings of the server you are on. */
+        private object Settings : Known {
+            private fun server() = Config.serverFor(MapExposerClient.addressOf(Minecraft.getInstance()))
+
+            override fun isSet(world: String): Boolean = server()?.worlds?.containsKey(world) == true
+
+            override fun isMains(world: String, dimension: String): Boolean {
+                val server = server() ?: return false
+                val set = server.worlds[world] ?: return false
+                return set.url == server.url && server.maps[dimension].let { !it.isNullOrBlank() && it == set.maps[dimension] }
+            }
+        }
 
         /** [worlds] are those of the server you are on, still, in the same [level], or from now on. */
         fun goOn(worlds: Worlds?, level: ClientLevel? = null) {
@@ -281,7 +355,7 @@ class Worlds(private val map: String, private val saved: Saved) {
         internal fun xaeroIdOf(folder: Path): String = (if (folder.parent?.fileName?.toString() == "caves") folder.parent.parent else folder).fileName.toString()
 
         /** What is kept in [file] of the worlds by the ids of map mod [map]. */
-        internal fun open(file: Path, map: String): Worlds {
+        internal fun open(file: Path, map: String, known: Known? = null, before: String? = null): Worlds {
             val all = try {
                 SafeFiles.readProperties(file)
             } catch (e: Exception) {
@@ -319,7 +393,7 @@ class Worlds(private val map: String, private val saved: Saved) {
                     Log.warn("Could not write down the worlds of this server: {}", e.toString())
                     false
                 }
-            })
+            }, known, before)
         }
 
         /**

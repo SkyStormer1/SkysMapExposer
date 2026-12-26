@@ -423,6 +423,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
         fun start(address: String?) {
             val server = serverHere(address)
             val folder = recordsFolder(address, server, ::folderFor)
+            Worlds.moveTo(folder, MapMods.mapWord)
             val worlds = Worlds.current?.forRecords.orEmpty()
             val kept = ServerRecords.current?.takeIf { it.folder == folder && it.worlds == worlds }
             end(restarting = true, handOver = kept != null, fillGoesOn = kept != null && server != null)

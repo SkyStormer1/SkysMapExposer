@@ -93,6 +93,98 @@ class WorldsTest {
         assertTrue(silent.settled)
     }
 
+    /** Settings with [set] for the server's other worlds, of which [same] are on the main world's map. */
+    private fun settings(vararg set: String, same: Set<String> = emptySet()) = object : Worlds.Known {
+        override fun isSet(world: String) = world in set || world in same
+        override fun isMains(world: String, dimension: String) = world in same
+    }
+
+    @Test
+    fun `looking at another map does not put you in its world`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "cm\$1"), setOf(overworld to "cm\$2")))
+        worlds.take(settled(overworld to "cm\$1"), overworld)
+        worlds.take(waiting(overworld to "cm\$2"), overworld)
+        assertEquals(none, worlds.others)
+        assertTrue(worlds.isWaiting, "nothing goes into the map on screen, nor into its notes")
+        assertFalse(worlds.saw(overworld, 1, 2, 60))
+        worlds.take(settled(overworld to "cm\$1"), overworld)
+        assertFalse(worlds.isWaiting)
+        assertEquals(setOf(listOf(overworld, 1, 2, 60)), worlds.unnoted(), "seen in the world you are in")
+        worlds.take(waiting(overworld to "cm\$2"), overworld)
+        worlds.take(settled(overworld to "cm\$2"), overworld)
+        assertEquals(mapOf(overworld to "cm\$2"), worlds.others, "picked for good")
+    }
+
+    @Test
+    fun `an unsure map mod that still says the same world changes nothing`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0")))
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        worlds.take(waiting(overworld to "mw0,1,0"), overworld)
+        assertFalse(worlds.isWaiting)
+    }
+
+    @Test
+    fun `what was said of the server before a proxy moved you is not believed at once`() {
+        fun old(id: String) = Reading(mapOf(overworld to id), settled = true, patience = 5, mayBeOld = true)
+        val kept = kept()
+        val worlds = Worlds("journeymap", kept, before = "a")
+        worlds.take(old("a"), overworld)
+        assertFalse(worlds.told)
+        assertEquals(none, kept.main)
+        worlds.take(old("b"), overworld)
+        assertEquals(mapOf(overworld to "b"), kept.main)
+        val same = Worlds("journeymap", kept(), before = "a")
+        repeat(6) { same.take(old("a"), overworld) }
+        assertTrue(same.told, "it is the same one after all")
+    }
+
+    @Test
+    fun `a world with settings of its own is not the main one, though it is seen first`() {
+        val kept = kept()
+        val worlds = Worlds("xaero", kept, settings("xaero mw7,1,0"))
+        worlds.take(settled(overworld to "mw7,1,0"), overworld)
+        assertEquals(none, kept.main)
+        assertEquals(mapOf(overworld to "mw7,1,0"), worlds.others)
+        worlds.take(settled(overworld to "mw0,1,0"), overworld)
+        assertEquals(mapOf(overworld to "mw0,1,0"), kept.main)
+        assertEquals(none, worlds.others)
+    }
+
+    @Test
+    fun `undo knows whose a dimension is that you were not in since you joined`() {
+        fun joined(id: String) = Worlds("xaero", kept(mapOf(overworld to "mw0,1,0", nether to "mw0,1,0"), setOf(overworld to "mw7,1,0", nether to "mw7,1,0", overworld to "mw8,1,0")))
+            .also { it.take(settled(overworld to id), overworld) }
+        assertTrue(joined("mw0,1,0").isNotesOf(nether, "mw0,1,0"))
+        assertFalse(joined("mw0,1,0").isNotesOf(nether, "mw7,1,0"))
+        assertTrue(joined("mw7,1,0").isNotesOf(nether, "mw7,1,0"))
+        assertFalse(joined("mw7,1,0").isNotesOf(nether, "mw0,1,0"))
+        assertFalse(joined("mw8,1,0").isNotesOf(nether, "mw0,1,0"), "its own Nether was never seen")
+    }
+
+    @Test
+    fun `a portal does not make the other dimensions unknown`() {
+        val worlds = Worlds("xaero", kept(mapOf(overworld to "cm\$1", nether to "cm\$5"), setOf(overworld to "cm\$2")))
+        worlds.take(settled(overworld to "cm\$2"), overworld)
+        worlds.moved()
+        worlds.take(settled(nether to "cm\$5"), nether)
+        assertEquals(mapOf(overworld to "cm\$2"), worlds.others)
+    }
+
+    @Test
+    fun `the main world under a new name keeps its place in the far terrain mods, once you say so`() {
+        val kept = kept(mapOf(overworld to "mw0,1,0"))
+        fun after(known: Worlds.Known?) = Worlds("xaero", kept, known).also {
+            it.take(settled(overworld to "mw0,1,0"), overworld)
+            it.claim("bobby", overworld, "a")
+            it.take(settled(overworld to "mw7,1,0"), overworld)
+            it.claim("bobby", overworld, "a")
+        }
+        assertFalse(after(null).mayFill("bobby", overworld, "a"))
+        assertTrue(after(null).isShared("bobby", overworld, "a"))
+        assertTrue(after(settings(same = setOf("xaero mw7,1,0"))).mayFill("bobby", overworld, "a"))
+        assertFalse(after(settings(same = setOf("xaero mw7,1,0"))).isShared("bobby", overworld, "a"))
+    }
+
     @Test
     fun `where you pick the world, nothing is written until you have, on the first visit too`() {
         val worlds = Worlds("xaero", kept())

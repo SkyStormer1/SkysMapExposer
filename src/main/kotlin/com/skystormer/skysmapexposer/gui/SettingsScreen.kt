@@ -255,7 +255,7 @@ object SettingsScreen {
              * settings can be saved on a server with no BlueMap.
              */
             val empty: Boolean get() =
-                if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() })
+                if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() } && cleanUrl.url == main.cleanUrl.url)
                 else url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
@@ -320,9 +320,16 @@ object SettingsScreen {
                 val off = server?.off.orEmpty() - Config.DIMENSIONS.toSet() + maps.filter { (_, entry) -> !entry.second.value }.keys
                 val others = worlds.mapNotNull { row -> row.toServer()?.let { row.world!! to it } }.toMap()
                 // On the server's own BlueMap, it goes along when that gets another address.
-                val follows = main != null && server != null && server.url == main.server?.url && cleanUrl.url == server.url
-                return Config.Server(if (main == null) typedAddresses else emptyList(), if (follows) main.cleanUrl.url else cleanUrl.url, mapIds, off, coverBefore, others)
+                val follows = main != null && server != null && server.url == main.server?.url && cleanUrl.url == server.url && main.hasSameMaps
+                val saved = Config.Server(if (main == null) typedAddresses else emptyList(), if (follows) main.cleanUrl.url else cleanUrl.url, mapIds, off, coverBefore, others)
+                // Typed in as you are in another of its worlds than the main one: it is that one's.
+                val here = if (server == null && main == null && connected) Worlds.here() else null
+                return if (here == null) saved else saved.onlyFor(here)
             }
+
+            /** Whether its maps are still those it had, so another address typed for it is of the same BlueMap, moved. */
+            private val hasSameMaps: Boolean get() = server != null && server.maps.isNotEmpty() &&
+                maps.all { (dimension, entry) -> entry.first.value.trim() == server.maps[dimension].orEmpty() }
 
             /** Asks the BlueMap at the typed address which maps it has, and fills in each dimension left blank. */
             private fun findMaps() {
