@@ -48,6 +48,13 @@ class GroundUnderTest {
     }
 
     @Test
+    fun `the nearest column is by distance across the chunk, not by its place in the list`() {
+        // Column 17 is x 1, z 1: beside 1 (x 0, z 1), but far from 15 (x 0, z 15).
+        assertEquals(1, JourneyMapGroundUnder.nearest(listOf(15, 1, 200), 17))
+        assertEquals(null, JourneyMapGroundUnder.nearest(emptyList(), 17))
+    }
+
+    @Test
     fun `columns with nothing known stay so`() =
         assertEquals(setOf(JourneyMapGroundUnder.NONE), JourneyMapGroundUnder.heights(Array(256) { Top.NONE }, ShortArray(256)).toSet())
 }
