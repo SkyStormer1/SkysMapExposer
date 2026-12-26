@@ -382,12 +382,17 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     private fun say(message: String, pos: ChunkPos, e: Throwable) {
-        if (!closed && failed.incrementAndGet() <= MAX_SAID) Log.warn(message, pos.x(), pos.z(), e.toString())
+        if (closed) return
+        val count = failed.incrementAndGet()
+        if (count <= MAX_SAID) Log.warn(message, pos.x(), pos.z(), e.toString())
+        // Where it went wrong, once: they are mostly all the same.
+        if (count == 1) Log.error("The first chunk that could not be saved", e)
     }
 
     /** Lets go of the level. What is still waiting is not saved, and the server is asked for it again next time. */
     fun close() {
         closed = true
+        if (failed.get() > MAX_SAID) Log.warn("{} chunks from the server could not be saved in all", failed.get())
         targets.forEach { runCatching { it.close() } }
         targets = emptyList()
         real.clear()
