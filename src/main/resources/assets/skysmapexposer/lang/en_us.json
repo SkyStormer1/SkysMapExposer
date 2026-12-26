@@ -7,6 +7,7 @@
   "skysmapexposer.settings.downloads_tab": "Downloads",
   "skysmapexposer.settings.far_terrain_tab": "Far Terrain",
   "skysmapexposer.settings.experimental_name": "%s (experimental)",
+  "skysmapexposer.settings.world_not_set_up_yet": "%s is not set up yet. Enter its BlueMap address, then press Find maps. It has several worlds: this is saved for the one you are in.",
   "skysmapexposer.settings.not_set_up_yet": "%s is not set up yet. Enter its BlueMap address, then press Find maps.",
   "skysmapexposer.settings.these_may_get_you": "These may get you warned, muted or kicked on some servers. Use them where you know the rules.",
   "skysmapexposer.settings.high_res": "3D sea floor",

@@ -145,7 +145,7 @@ object SettingsScreen {
                 rows += ServerRows(server, "", connected, connected || (here == null && Config.servers.size == 1))
             }
             // A new entry: for the server you are on when it is not set up, else an empty one to fill in.
-            if (notSetUp) serversNote = Ui.text("skysmapexposer.settings.not_set_up_yet", connectedAddress)
+            if (notSetUp) serversNote = Ui.text(if (Worlds.here() == null) "skysmapexposer.settings.not_set_up_yet" else "skysmapexposer.settings.world_not_set_up_yet", connectedAddress)
             rows += ServerRows(null, if (notSetUp) connectedAddress.orEmpty() else "", notSetUp, notSetUp || rows.isEmpty())
             tab("skysmapexposer.settings.servers") {
                 +hint("skysmapexposer.settings.servers_intro")

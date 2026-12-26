@@ -126,6 +126,7 @@
   "skysmapexposer.settings.storage_backups_group": "Karten-Backups (Rückgängig)",
   "skysmapexposer.settings.storage_vram_group": "Grafikspeicher (VRAM)",
   "skysmapexposer.settings.storage_prepare_group": "Im Hintergrund vorabladen",
+  "skysmapexposer.settings.world_not_set_up_yet": "%s ist noch nicht eingerichtet. Gib die BlueMap-Adresse ein und klicke auf „Karten suchen“. Der Server hat mehrere Welten: Gespeichert wird sie für die, in der du bist.",
   "skysmapexposer.settings.not_set_up_yet": "%s ist noch nicht eingerichtet. Gib die BlueMap-Adresse ein und klicke auf „Karten suchen“.",
   "skysmapexposer.settings.server_not_set_up": "%s (noch nicht eingerichtet)",
   "skysmapexposer.settings.new_server": "(neuer Server)",
