@@ -2,6 +2,15 @@
 
 One section per version, newest first, written from the commits when the version is released.
 
+## 1.13.1
+
+- **A server's worlds are kept apart**, for servers with several behind one address, such as a lobby and a survival world. Where you were, whose land is where, undo and BlueMap are each world's own, as your map mod tells the worlds apart: Xaero's by its Map Selection, JourneyMap by its world id, if it has one. The first world you are in after updating keeps everything you have now, so on a server with one world nothing changes.
+- **Each world can have a BlueMap of its own.** In a world you have not set one for, none is used, and a line in chat asks once: the same BlueMap, set one up, or not in this world. The **Servers** tab has a group for each world.
+- Undo and redo only take back changes to the world you are in, and restoring a copy of another world is refused.
+- Where Bobby, Voxy or Distant Horizons keeps several worlds in one place, as on Minecraft 26.4 or where two worlds have the same seed, only the main world's land is filled in there, and what Bobby shows of another world stays off your map.
+- With Xaero's Map Selection on Manual, nothing is written into the map until you have picked one.
+- When you leave a world during a download, chat says that it stopped.
+
 ## 1.13.0
 
 - A terrain fill no longer waits a minute for each flat tile BlueMap refuses, such as with a 403: it goes on and tries again later, as it already did for 3D tiles.
