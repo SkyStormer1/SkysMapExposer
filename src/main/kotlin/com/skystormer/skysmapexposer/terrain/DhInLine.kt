@@ -32,7 +32,8 @@ class DhInLine {
         for ((pos, chunk) in given) {
             if (inLine(pos)) continue
             val taken = hashNow(pos) == chunk.hash
-            if (!taken && now - chunk.at < DhGround.TAKING_IN_MS) continue
+            // Below 0 the clock was set back: not waited for until it has caught up.
+            if (!taken && now - chunk.at in 0 until DhGround.TAKING_IN_MS) continue
             // Not if it was given another one meanwhile.
             val gone = synchronized(this) { waiting[dimension]?.remove(pos, chunk) ?: false }
             if (gone && !taken) lost[pos] = chunk

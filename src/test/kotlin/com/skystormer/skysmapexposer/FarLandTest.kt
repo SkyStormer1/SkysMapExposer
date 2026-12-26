@@ -73,6 +73,8 @@ class FarLandTest {
         assertFalse(line.isWaiting("minecraft:the_nether", b))
         assertEquals(mapOf(b to 11), look(dropped, inLine = c), "still in line is not lost")
         assertFalse(line.isWaiting(world, b))
+        line.gave(world, a, hash = 7, record = 12, at = dropped)
+        assertEquals(mapOf(a to 12), look(dropped - 5_000L, inLine = c), "the clock was set back: not waited for until it has caught up")
         assertEquals(mapOf(world to listOf(c)), line.leave().mapValues { it.value.keys.toList() })
         assertFalse(line.isWaiting(world, c))
     }
@@ -89,7 +91,12 @@ class FarLandTest {
         assertTrue(now > 0 && now != record)
         records.doubtDhInLine()
         assertEquals(now, records.dhSyncIndex.get(world, 4, 5), "once")
-        records.close()
+        // On a server without a BlueMap any more the records are closed by themselves.
+        records.dhInLine.gave(world, pos, hash = 9, record = now)
+        records.end(restarting = true, handOver = true)
+        assertEquals(now, records.dhSyncIndex.get(world, 4, 5), "they go on being used")
+        records.end(restarting = true, handOver = false)
+        assertTrue(records.dhSyncIndex.get(world, 4, 5) != now)
     }
 
     @Test

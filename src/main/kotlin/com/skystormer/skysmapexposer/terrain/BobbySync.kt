@@ -23,7 +23,13 @@ internal class BobbySync(
     /** What was just given, to be shown once the game no longer waits for it. */
     private var given: CompoundTag? = null
 
-    override fun has(positions: List<ChunkPos>): List<Has> = bobby.saved(positions).mapIndexed { i, saved ->
+    /** [SyncIndex.rewrites] from before it was last looked at what Bobby has: what is written goes by that look. */
+    private var lookedAt = 0
+
+    /** Whether a chunk of yours was put back since ([com.skystormer.skysmapexposer.serverdata.BobbyPutBack]): then nothing is written before it was looked at again. */
+    private val isOutdated: Boolean get() = records.index.rewrites != lookedAt
+
+    override fun has(positions: List<ChunkPos>): List<Has> = looked(positions).mapIndexed { i, saved ->
         val pos = positions[i]
         note(pos, saved)
         val held = saved.held
@@ -34,6 +40,11 @@ internal class BobbySync(
             held.origin == Origin.BLUEMAP -> if (saved.mayFill) Has.NOTHING else Has.BLUEMAPS
             else -> Has.OTHERS
         }
+    }
+
+    private fun looked(positions: List<ChunkPos>): List<BobbyTarget.Copy> {
+        lookedAt = records.index.rewrites
+        return bobby.saved(positions)
     }
 
     private fun note(pos: ChunkPos, saved: BobbyTarget.Copy): Long {
@@ -51,11 +62,12 @@ internal class BobbySync(
         return maxOf(seen, if (sent == 0L) 0L else sent + SyncPolicy.UNDATED_GRACE_MS)
     }
 
-    override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean = bobby.saved(listOf(pos)).single().held.origin.let { it != Origin.NOTHING && it != Origin.BLUEMAP }
+    override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean = looked(listOf(pos)).single().held.origin.let { it != Origin.NOTHING && it != Origin.BLUEMAP }
 
     override fun whole(chunk: BuiltChunk, planned: SyncChunk, emptySection: LevelChunkSection): Write {
         val tag = bobby.tag(chunk)
         return Write.Ready {
+            if (isOutdated) return@Ready false
             bobby.accept(chunk, tag)
             given = tag
             true
@@ -63,7 +75,6 @@ internal class BobbySync(
     }
 
     override fun merged(chunk: BuiltChunk, planned: SyncChunk, canWrite: () -> Boolean): Write? {
-        val before = records.index.rewrites
         val saved = bobby.saved(listOf(chunk.pos)).single()
         val old = saved.tag ?: return Write.Never
         val own = savedChunks.read(old) ?: return Write.Never
@@ -78,8 +89,7 @@ internal class BobbySync(
             if (!keep(chunk.pos, old)) return Write.Never
         }
         return Write.Ready {
-            // Yours was put back meanwhile ([BobbyPutBack]): this one has what was there before that.
-            if (records.index.rewrites != before) return@Ready false
+            if (isOutdated) return@Ready false
             bobby.storage.save(chunk.pos, tag)
             given = tag
             true

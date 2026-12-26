@@ -366,6 +366,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
     /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */
     internal fun end(restarting: Boolean, handOver: Boolean) {
         if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { doubtInLine() }
+        if (!handOver) Log.guarded("Could not note what Distant Horizons had not taken in yet") { doubtDhInLine() }
         Log.guarded("Could not save this server's records") { save() }
         if (handOver) handOver() else close()
     }
