@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.bluemap
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapExposerClient
@@ -34,6 +35,9 @@ object SetupPrompt {
         val token: String = UUID.randomUUID().toString()
         var worker: Thread? = null
         var found: BlueMapDiscovery.Found? = null
+
+        /** The world you were in when [found] was offered, by its name in the settings: it is not another's to link. */
+        var offeredIn: String? = null
         /** Whether [found]'s live player list has you: false says it could not be confirmed as this server's. */
         var listsYou: Boolean? = null
     }
@@ -59,6 +63,7 @@ object SetupPrompt {
     /** Servers turned down are asked about again: on the next join, this game too, not only after a restart. */
     fun askAgain() {
         told.clear()
+        WorldPrompt.askAgain()
     }
 
     fun left() {
@@ -115,6 +120,7 @@ object SetupPrompt {
     }
 
     private fun offer(visit: Visit, found: BlueMapDiscovery.Found) {
+        visit.offeredIn = Worlds.here()
         Ui.notice(
             Component.translatable(
                 if (visit.listsYou == false) "skysmapexposer.chat.bluemap_found_unconfirmed" else "skysmapexposer.chat.bluemap_found",
@@ -143,8 +149,13 @@ object SetupPrompt {
     fun link(token: String): String {
         val offer = visitFor(token)
         val found = offer?.found ?: return Ui.text("skysmapexposer.chat.setup_expired")
+        if (Worlds.waiting) return Ui.text("skysmapexposer.common.which_world")
         val previous = Config.servers
-        Config.servers = previous + Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
+        val server = Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
+        // Found from another world than the main one, it is that one's.
+        val world = Worlds.here()
+        if (world != offer.offeredIn) return Ui.text("skysmapexposer.chat.found_in_other_world")
+        Config.servers = previous + if (world == null) server else server.onlyFor(world)
         if (!Config.trySave()) {
             Config.servers = previous
             return Ui.text("skysmapexposer.chat.setup_save_failed")

@@ -435,6 +435,8 @@ object Config {
      * @property off dimensions whose BlueMap map is known but not used.
      * @property coverBefore per dimension, a time (epoch milliseconds): anything you mapped before it
      *   is covered by BlueMap regardless of age — for a map left over from a previous season.
+     * @property worlds what is set for the other worlds behind these addresses, by the name [Worlds.forBlueMap] has
+     *   for each: another BlueMap, or other maps of the same one. The rest is about the main world.
      */
     class Server(
         val addresses: List<String>,
@@ -442,7 +444,36 @@ object Config {
         val maps: Map<String, String>,
         val off: Set<String> = emptySet(),
         val coverBefore: Map<String, Long> = emptyMap(),
+        val worlds: Map<String, Server> = emptyMap(),
     ) {
+        /** The same, with [set] for world [name]; for the main one if that is null. */
+        fun with(name: String?, set: Server): Server =
+            if (name == null) Server(addresses, set.url, set.maps, set.off, set.coverBefore, worlds) else Server(addresses, url, maps, off, coverBefore, worlds + (name to set))
+
+        /** The same, set for its world [name] only: the BlueMap was found from there, and its main world has none yet. */
+        fun onlyFor(name: String): Server = Server(addresses, url, emptyMap(), off, worlds = mapOf(name to Server(emptyList(), url, maps, off, coverBefore)))
+
+        /**
+         * What goes for you in dimension [here], with [others] the dimensions whose world is not the main one, and its name. One with
+         * nothing set has no map: the main world's would show land that is not there. As only one BlueMap is asked at a time,
+         * that is the one for [here], and a dimension with another has no map meanwhile.
+         */
+        fun inWorlds(others: Map<String, String>, here: String?): Server {
+            if (others.isEmpty()) return this
+            val url = (others[here]?.let(worlds::get) ?: this).url
+            val all = listOf(this) + others.values.mapNotNull(worlds::get)
+            fun <T> each(dimensions: (Server) -> Iterable<String>, of: (Server, String) -> T?): Map<String, T> = LinkedHashMap<String, T>().also { found ->
+                for (dimension in all.flatMapTo(LinkedHashSet(), dimensions)) {
+                    val set = if (dimension in others) worlds[others[dimension]] else this
+                    if (set != null && set.url == url) of(set, dimension)?.let { found[dimension] = it }
+                }
+            }
+            return Server(
+                addresses, url, each({ it.maps.keys }) { set, dimension -> set.maps[dimension] },
+                each({ it.off }) { set, dimension -> dimension.takeIf { it in set.off } }.keys, each({ it.coverBefore.keys }) { set, dimension -> set.coverBefore[dimension] },
+            )
+        }
+
         /** Whether [address] is one of this server's ([normalise]d, so the port and case may differ). */
         fun answers(address: String?): Boolean {
             val wanted = address?.let(::normalise) ?: return false
@@ -566,7 +597,7 @@ object Config {
         else if (skipped.isNotEmpty()) keepAside(path, Ui.text("skysmapexposer.config.part_its_settings", skipped.joinToString()))
     }
 
-    private fun server(entry: JsonObject) = Server(
+    private fun server(entry: JsonObject): Server = Server(
         addresses = entry.get("addresses")?.let(::names)
             ?: listOfNotNull(entry.get("address")?.asString),
         url = entry.get("url").asString,
@@ -576,6 +607,9 @@ object Config {
         off = entry.get("off")?.let(::names)?.toSet() ?: emptySet(),
         coverBefore = entry.getAsJsonObject("coverBefore")?.entrySet()
             ?.associate { (dimension, time) -> dimension to time.asLong }
+            ?: emptyMap(),
+        worlds = entry.getAsJsonObject("worlds")?.entrySet()
+            ?.associate { (name, world) -> name to server(world.asJsonObject) }
             ?: emptyMap(),
     )
 
@@ -662,21 +696,25 @@ object Config {
         json.add("serverMapsOff", namesJson(serverMapsOff.sorted()))
         json.add("setupDeclined", namesJson(setupDeclined.sorted()))
         val array = JsonArray()
-        for (server in servers) {
-            val entry = JsonObject()
-            entry.add("addresses", namesJson(server.addresses))
-            entry.addProperty("url", server.url)
-            val maps = JsonObject()
-            server.maps.forEach { (dimension, map) -> maps.addProperty(dimension, map) }
-            entry.add("maps", maps)
-            entry.add("off", namesJson(server.off))
-            val cover = JsonObject()
-            server.coverBefore.forEach { (dimension, time) -> cover.addProperty(dimension, time) }
-            entry.add("coverBefore", cover)
-            array.add(entry)
-        }
+        servers.forEach { array.add(serverJson(it)) }
         json.add("servers", array)
         return json
+    }
+
+    private fun serverJson(server: Server): JsonObject {
+        val entry = JsonObject()
+        if (server.addresses.isNotEmpty()) entry.add("addresses", namesJson(server.addresses))
+        entry.addProperty("url", server.url)
+        val maps = JsonObject()
+        server.maps.forEach { (dimension, map) -> maps.addProperty(dimension, map) }
+        entry.add("maps", maps)
+        entry.add("off", namesJson(server.off))
+        val cover = JsonObject()
+        server.coverBefore.forEach { (dimension, time) -> cover.addProperty(dimension, time) }
+        entry.add("coverBefore", cover)
+        // Left out while there are none, as on nearly every server.
+        if (server.worlds.isNotEmpty()) entry.add("worlds", JsonObject().also { worlds -> server.worlds.forEach { (name, world) -> worlds.add(name, serverJson(world)) } })
+        return entry
     }
 
     /** What each mod's own live sync switch was called before [farLiveSync]. */

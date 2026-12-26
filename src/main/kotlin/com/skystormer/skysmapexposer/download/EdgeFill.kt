@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.serverdata.ShownLayer
 import com.skystormer.skysmapexposer.Log
@@ -52,7 +53,7 @@ internal object EdgeFill {
     fun tick(client: Minecraft) {
         val level = client.level
         val records = ServerRecords.current
-        if (level == null || records == null || !mayFill(level)) return forget()
+        if (level == null || records == null || Worlds.waiting || !mayFill(level)) return forget()
         val dimension = MapExposerClient.dimensionOf(level)
         val drawn = if (level.dimensionType().hasCeiling()) ShownLayer.now(level) ?: return else null
         val ring = current?.takeIf { it.dimension == dimension && it.records === records && it.drawn?.folder == drawn?.folder } ?: Ring(dimension, records, drawn).also {

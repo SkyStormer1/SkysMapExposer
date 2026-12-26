@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.tiles
 
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.SafeFiles
 import com.skystormer.skysmapexposer.Ui
 import java.io.IOException
@@ -56,11 +57,14 @@ object TileCache {
      * minute stays, as a worker may be part way through it. How many tiles went. A tile that went
      * is simply downloaded again if it is wanted.
      */
-    fun cap(folder: Path, capBytes: Long): Int {
+    fun cap(folder: Path, capBytes: Long): Int = cap(listOf(folder), capBytes)
+
+    /** The same for all of [folders] together, such as those of one server ([foldersOf]). */
+    fun cap(folders: List<Path>, capBytes: Long): Int {
         class Group(var bytes: Long = 0, var at: Long = 0, val files: MutableList<Path> = ArrayList(2))
         val groups = HashMap<Path, Group>()
         var total = 0L
-        walk(folder) { file, attrs ->
+        for (folder in folders) walk(folder) { file, attrs ->
             val name = file.fileName.toString()
             val group = groups.getOrPut(file.resolveSibling(name.substringBeforeLast('.'))) { Group() }
             group.bytes += attrs.size()
@@ -80,14 +84,24 @@ object TileCache {
         return dropped
     }
 
+    /** In a server's folder: a folder for each BlueMap of its other worlds, with a `tiles` of its own ([Session.blueMapFolder]). */
+    const val BLUEMAPS = "bluemaps"
+
+    /** Where the tiles of the server with its files in [server] are: of its own BlueMap, and of those of its other worlds. Nothing else is in there. */
+    fun foldersOf(server: Path): List<Path> {
+        val others = server.resolve(BLUEMAPS)
+        val all = listOf(server) + if (Files.isDirectory(others)) Files.newDirectoryStream(others).use { it.toList() } else emptyList()
+        return all.map { it.resolve("tiles") }
+    }
+
     /** Every server's tile cache under [root] (`skysmapexposer/`) together. */
     fun measureAll(root: Path): Size {
         if (!Files.isDirectory(root)) return Size(0, 0)
         var bytes = 0L
         var tiles = 0
         Files.newDirectoryStream(root).use { servers ->
-            for (server in servers) {
-                val size = measure(server.resolve("tiles"))
+            for (server in servers) for (folder in foldersOf(server)) {
+                val size = measure(folder)
                 bytes += size.bytes
                 tiles += size.tiles
             }

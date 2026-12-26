@@ -30,6 +30,9 @@ object MapMods {
     /** Whether any map this mod draws on is installed; without one it only says which to get. */
     val any: Boolean get() = xaeroWorldMap || journeyMap
 
+    /** What the map of [adapter] is called in this mod's files. */
+    val mapWord: String? get() = if (xaeroWorldMap) "xaero" else if (journeyMap) "journeymap" else null
+
     /** What the map of [adapter] is called. */
     val mapName: String? get() = if (xaeroWorldMap) "Xaero's World Map" else if (journeyMap) "JourneyMap" else null
 

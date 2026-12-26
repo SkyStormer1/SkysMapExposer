@@ -75,6 +75,28 @@ class PutBackWatchTest {
     }
 
     @Test
+    fun `each world's unfinished undo keeps a note of its own`(@TempDir root: Path) {
+        fun of(world: String) = PutBackWatch(root, Backups.Target("minecraft:overworld", 0, root.resolve(world)), root.resolve("copy of $world"), listOf("0_0.zip"), began, left + 60_000)
+        fun read(world: String) = PutBackWatch.read(root, ".zip", MapHome(root, "xaero/world-map") { null }) { it.folder.fileName.toString() == world }
+        for (world in listOf("a", "b")) Files.createDirectories(root.resolve(world))
+        of("a").write()
+        of("b").write()
+        assertEquals(setOf("copy of a", "copy of b"), PutBackWatch.batchesIn(root).toSet())
+        assertEquals("copy of a", read("a")!!.batch.fileName.toString())
+        assertNull(read("c"))
+        PutBackWatch.forget(read("b")!!)
+        assertNull(read("b"))
+        assertEquals("copy of a", read("a")!!.batch.fileName.toString())
+        // From before each had its own: another's being done leaves it alone.
+        Files.move(Files.newDirectoryStream(root, "unfinished-undo-*").use { it.single() }, root.resolve("unfinished-undo.json"))
+        of("b").write()
+        PutBackWatch.forget(read("b")!!)
+        assertEquals("copy of a", read("a")!!.batch.fileName.toString())
+        PutBackWatch.forget(read("a")!!)
+        assertTrue(PutBackWatch.batchesIn(root).isEmpty())
+    }
+
+    @Test
     fun `only regions with land that came into view since count as explored`() {
         val before = View(16, 16, 10)
         assertTrue(before.regionsBeyond(before).isEmpty())

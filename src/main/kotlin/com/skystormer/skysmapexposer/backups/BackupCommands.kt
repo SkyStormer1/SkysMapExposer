@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapAdapter
@@ -155,6 +156,11 @@ object BackupCommands {
             return 0
         }
         val target = preview.target
+        val elsewhere = if (Worlds.waiting) "skysmapexposer.common.which_world" else "skysmapexposer.backup.copy_other_world".takeUnless { Worlds.isHere(target.dimensionId, target.folder) }
+        if (elsewhere != null) {
+            context.source.sendError(Component.literal(Ui.text(elsewhere)))
+            return 0
+        }
         val where = Ui.text("skysmapexposer.backup.the", if (target.layer == MapLayers.SURFACE) "" else Ui.text("skysmapexposer.backup.cave_layer_of", target.layer), Ui.nameOf(target.dimensionId))
         if (!confirmed) {
             val notes = buildString {
@@ -338,8 +344,11 @@ object BackupCommands {
     fun changed(extension: String, what: String, batch: String, keepRedo: Boolean = false, root: Path? = backupRoot()) {
         root ?: return
         val history = history(root)
+        // By the world it was made in, not the one you may be in by now.
+        val world = worldOf(root, extension, batch)
+        val here = { step: UndoHistory.Step -> Worlds.current?.several != true || world == null || step.next?.let { worldOf(root, extension, it) }.let { it == null || it == world } }
         // With its time, so two of the same kind can be told apart.
-        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo)
+        history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo, here)
         save(root, history)
     }
 
@@ -356,9 +365,26 @@ object BackupCommands {
         }
     }
 
-    /** The copies `undo` would use now, for either map. */
+    /** Whether a change is one to the map of the world you are in ([Worlds.isHere]), by the copy it has in [root]. One whose copy does not say is. */
+    private fun isHere(root: Path): (UndoHistory.Step) -> Boolean = { step ->
+        Worlds.current?.several != true || step.next?.let { Backups.Origin.read(root.resolve(it)) }?.let { Worlds.isHere(it.dimensionId, folderNow(it)) } != false
+    }
+
+    /** The folder [origin] is of, in the game folder you are playing in, which may have been moved or copied since. */
+    private fun folderNow(origin: Backups.Origin): Path = MapMods.adapter?.home()?.find(origin.dimensionId, origin.folder, origin.written)?.folder ?: origin.folder
+
+    /** Which of the server's worlds the copy [batch] is of, for the map with region files ending [extension]. Null if it does not say. */
+    private fun worldOf(root: Path, extension: String, batch: String): String? = Backups.Origin.read(root.resolve(batch))?.let {
+        // JourneyMap has a folder for the world, with those of its dimensions in it, and the layers in those.
+        val folder = folderNow(it)
+        if (extension == ".zip") Worlds.xaeroIdOf(folder) else folder.parent?.parent?.fileName?.toString()
+    }
+
+    /** The copies `undo` would use now, for either map, in each of the server's worlds. */
     @Synchronized
-    fun newestBatches(root: Path): Set<String> = history(root).let { h -> listOf(".zip", ".png").mapNotNullTo(HashSet()) { h.toUndo(it)?.batch } }
+    fun newestBatches(root: Path): Set<String> = history(root).let { h ->
+        listOf(".zip", ".png").flatMapTo(HashSet()) { map -> h.undoable(map).distinctBy { worldOf(root, map, it.batch) }.map { it.batch } }
+    }
 
     /** Leaves out the changes whose copies are gone, so they are not offered any more ([BackupLimit]). */
     @Synchronized
@@ -386,8 +412,10 @@ object BackupCommands {
         val root = backupRoot() ?: return cannot(Ui.text("skysmapexposer.common.no_copies_folder"), error = false)
         // Its copy deleted, by hand or to stay under the limit: left out, so the changes before it can still be undone.
         forgetGone(root)
+        if (Worlds.waiting) return cannot(Ui.text("skysmapexposer.common.which_world"), error = false)
         val asOf = history(root)
-        val step = if (redo) asOf.toRedo(adapter.regionExtension) else asOf.toUndo(adapter.regionExtension)
+        val here = isHere(root)
+        val step = if (redo) asOf.toRedo(adapter.regionExtension, here) else asOf.toUndo(adapter.regionExtension, here)
         val name = if (redo) step?.redo else step?.batch
         if (step == null || name == null) return cannot(Ui.text(if (redo) "skysmapexposer.backup.nothing_redo" else "skysmapexposer.backup.nothing_undo_mapexposer_backups"), error = false)
         val (preview, why) = preview(root, name, false, server(), adapter.backupTarget(), adapter.home()) { Ui.nameOf(it) }
@@ -398,7 +426,7 @@ object BackupCommands {
         plan(preview, redo, failed = { cannot("") }) { plan ->
             // Read again: a download may have ended while this was worked out.
             val history = history(root)
-            val still = history.still(step, redo) ?: return@plan cannot(Ui.text("skysmapexposer.backup.changed_meanwhile"))
+            val still = history.still(step, redo, here).takeUnless { Worlds.waiting } ?: return@plan cannot(Ui.text("skysmapexposer.backup.changed_meanwhile"))
             if (plan.any) return@plan then(Next.Can(history, still, preview, plan))
             // Nothing of it was yours, so nothing was kept.
             val said = if (redo) Ui.text("skysmapexposer.backup.cannot_redo", step.what) else Ui.text("skysmapexposer.backup.cannot_undo", step.what, plan.describe(redo = false).trim())
@@ -424,11 +452,17 @@ object BackupCommands {
         return 1
     }
 
-    private fun undo(context: CommandContext<FabricClientCommandSource>, next: Next.Can, redo: Boolean, confirmed: Boolean) {
+    /** The copy that the question asked last was about. */
+    private var asked: String? = null
+
+    private fun undo(context: CommandContext<FabricClientCommandSource>, next: Next.Can, redo: Boolean, sure: Boolean) {
         val adapter = MapMods.adapter ?: return
         val (history, step, preview, plan) = next
         val root = preview.batch.parent
         val where = Ui.nameOf(preview.target.dimensionId)
+        // A yes to a question about another change, as you went to another of the server's worlds since, is none to this one.
+        val confirmed = sure && asked.let { it == null || it == preview.name }
+        asked = if (confirmed) null else preview.name
         if (!confirmed) {
             val title = Ui.text(if (redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")
             context.source.sendFeedback(

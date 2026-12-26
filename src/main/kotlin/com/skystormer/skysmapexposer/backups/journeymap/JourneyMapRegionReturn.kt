@@ -36,7 +36,7 @@ internal object JourneyMapRegionReturn {
         if (settling === noted) Log.guarded("Could not note an undo") { noted.write() }
         val since = watch?.takeIf { it.root == noted.root && it.batch == noted.batch && !it.restDone } ?: return
         since.restDone = true
-        if (since.over) PutBackWatch.forget(since.root) else Log.guarded("Could not note an undo you left during") { since.write() }
+        if (since.over) PutBackWatch.forget(since) else Log.guarded("Could not note an undo you left during") { since.write() }
     }
 
     /** What was put back last, until JourneyMap has it all. */
@@ -98,7 +98,7 @@ internal object JourneyMapRegionReturn {
                 // JourneyMap may have opened these before they were right.
                 val wrong = settle(watch.target, watch.batch, checkNotNull(watch.before), watch.toReread(), SETTLE_ROUNDS) { this.watch === watch && !left }
                 // Its land is back, but you left before what goes with it was.
-                if (!watch.restDone && !left && JourneyMapBackups.matchRest(watch) && watch.over) PutBackWatch.forget(watch.root)
+                if (!watch.restDone && !left && JourneyMapBackups.matchRest(watch) && watch.over) PutBackWatch.forget(watch)
                 if (watch.gaveUp || wrong > 0) Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
             } finally {
                 finishing = false

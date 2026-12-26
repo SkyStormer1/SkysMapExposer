@@ -128,7 +128,7 @@ object OverlayBiomes {
     fun guesses(dimensionId: String): Boolean = Config.guessBiomes && BiomeGuide.has(dimensionId)
 
     /** Where [mapId]'s guesses are kept for [session]'s server. */
-    fun folder(session: Session, mapId: String): Path = session.folder.resolve("biome-guesses").resolve(SafeFiles.name(mapId))
+    fun folder(session: Session, mapId: String): Path = session.blueMapFolder.resolve("biome-guesses").resolve(SafeFiles.name(mapId))
 
     private fun file(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.biomes")
 

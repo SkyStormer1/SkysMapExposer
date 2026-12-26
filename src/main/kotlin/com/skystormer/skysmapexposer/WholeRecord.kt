@@ -7,9 +7,12 @@ import java.util.concurrent.RejectedExecutionException
 
 /**
  * A record for one server that is always saved as a whole, a file for each dimension: `<prefix>-<dimension>.bin` in [folder],
- * begun with [magic]. A [ChunkRecord] saves what is new in between as well. Every use is under this object's own lock.
+ * begun with [magic]. [named] is as in a [ChunkRecord], which saves what is new in between as well. Every use is under this object's own lock.
  */
-abstract class WholeRecord(private val folder: Path, private val io: Executor, private val prefix: String, private val magic: Int) {
+abstract class WholeRecord(
+    private val folder: Path, private val io: Executor, private val prefix: String, private val magic: Int,
+    private val named: (dimension: String) -> String = { it },
+) : WorldRecord {
 
     /** Dimensions that are not in their file as they are now. */
     protected val changed = HashSet<String>()
@@ -33,5 +36,7 @@ abstract class WholeRecord(private val folder: Path, private val io: Executor, p
         }
     }
 
-    protected fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, dimension)
+    protected fun fileFor(dimension: String): Path = SafeFiles.recordFile(folder, prefix, named(dimension))
+
+    override fun filesOf(dimension: String): List<Pair<Path, Path>> = listOf(SafeFiles.recordFile(folder, prefix, dimension) to fileFor(dimension))
 }

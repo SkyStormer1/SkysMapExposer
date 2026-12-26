@@ -24,8 +24,8 @@ import java.util.concurrent.Executor
  * A dimension with no file of its own yet starts as a copy of what [startFrom] has of it, once.
  */
 class VisitLog(
-    folder: Path, io: Executor, prefix: String = "visits", private val startFrom: VisitLog? = null,
-) : ChunkRecord(folder, io, prefix, MAGIC, "visit") {
+    folder: Path, io: Executor, prefix: String = "visits", private val startFrom: VisitLog? = null, named: (String) -> String = { it },
+) : ChunkRecord(folder, io, prefix, MAGIC, "visit", named) {
 
     private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
 

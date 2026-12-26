@@ -37,6 +37,7 @@ import com.skystormer.skysmapexposer.download.BlockArea
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.Ui
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.gui.MapPanels
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource
@@ -348,6 +349,25 @@ object XaeroAdapter : MapAdapter {
     override val canLiveSync: Boolean get() = !Minecraft.getInstance().hasSingleplayerServer()
 
     override fun takesServerLand(level: ClientLevel): Boolean = canLiveSync
+
+    /** Its map for each dimension, by its own Map Selection: one, by the world's spawn, by hand, or as the server says. */
+    override fun worlds(level: ClientLevel): Worlds.Reading? {
+        val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return null
+        val world = processor.mapWorld ?: return null
+        val ids = HashMap<String, String>()
+        val here = world.getDimension(level.dimension())
+        // Only what it draws or shows: of the others it may still say the map of last time.
+        for (dimension in listOfNotNull(world.currentDimension?.takeIf { it.currentMultiworldWritable }, here)) ids[dimension.dimId?.identifier()?.toString() ?: continue] = dimension.currentMultiworld ?: continue
+        // It draws the level you are in, into a map it has chosen and may write to.
+        val settled = processor.world === level && processor.isMapWorldUsable && !processor.isWaitingForWorldUpdate &&
+            here?.currentMultiworld != null && here.currentMultiworldWritable
+        return Worlds.Reading(ids, settled, patience = 600, byHand = world.currentMultiworldType == PICKED_BY_HAND)
+    }
+
+    override fun isOfThisWorld(dimension: String, folder: java.nio.file.Path): Boolean = Worlds.current?.isNotesOf(dimension, Worlds.xaeroIdOf(folder)) != false
+
+    /** Xaero's Map Selection where you pick the map yourself. */
+    private const val PICKED_BY_HAND = 1
 
     override fun drawnLayer(level: ClientLevel): MapLayers.Drawn? = XaeroWriter.drawn(MapExposerClient.dimensionOf(level))
 

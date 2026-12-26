@@ -28,7 +28,7 @@ import java.util.concurrent.Executor
  *
  * Bobby and Distant Horizons have a record each under another [prefix], for the ground filled in there ([CopySync]).
  */
-class FlatRecord(folder: Path, io: Executor, prefix: String = "voxy-flat") : WholeRecord(folder, io, prefix, MAGIC) {
+class FlatRecord(folder: Path, io: Executor, prefix: String = "voxy-flat", named: (String) -> String = { it }) : WholeRecord(folder, io, prefix, MAGIC, named) {
 
     private val byDimension = HashMap<String, Long2ObjectOpenHashMap<IntArray>>()
     private val times = HashMap<String, Long2ObjectOpenHashMap<LongArray>>()

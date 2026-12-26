@@ -38,7 +38,17 @@ internal object JourneyMapImportedBiomes {
     private val cache = ConcurrentHashMap<Path, Grid>()
 
     /** This server's folder of [dimension]'s biomes; null outside a world. Client thread. */
-    fun folder(dimension: String): Path? = Session.folderHere()?.resolve("journeymap-biomes")?.resolve(SafeFiles.name(dimension))
+    fun folder(dimension: String): Path? = Session.folderHere()?.let { folderIn(it, Session.keyHere(dimension)) }
+
+    private fun folderIn(server: Path, key: String): Path = server.resolve("journeymap-biomes").resolve(SafeFiles.name(key))
+
+    /** The files of the main world of [dimension] in [server]'s folder, each with where it goes for the world called [key]. */
+    fun filesFor(server: Path, dimension: String, key: String): List<Pair<Path, Path>> {
+        val main = folderIn(server, dimension)
+        if (!Files.isDirectory(main)) return emptyList()
+        val own = folderIn(server, key)
+        return Files.list(main).use { files -> files.filter(Files::isRegularFile).map { it to own.resolve(it.fileName.toString()) }.toList() }
+    }
 
     private fun file(folder: Path, regionX: Int, regionZ: Int): Path = folder.resolve("$regionX,$regionZ.biomes")
 
