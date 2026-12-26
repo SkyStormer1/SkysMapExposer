@@ -64,6 +64,7 @@ internal class DhTarget private constructor(
      */
     private val cache = DhApi.Delayed.terrainRepo.createSoftCache()
     private var saidNotRead = false
+    private var settledAt = 0L
 
     /**
      * Only where DH has nothing but air for the chunk, and never a chunk the server sent you: DH takes
@@ -169,6 +170,25 @@ internal class DhTarget private constructor(
     /** [hashNow], or null when this DH does not say. */
     internal fun hashOrNull(pos: ChunkPos): Int? = orNull { hashNow(pos) }
 
+    override fun noted(pos: ChunkPos, prepared: Any?, record: Int): Boolean {
+        val records = session?.records ?: return false
+        records.dhInLine.gave(dimension, pos, (prepared as Prepared).hash ?: return false, record)
+        return true
+    }
+
+    /** Looks which of the chunks it was given DH has taken in, and has those it threw away looked at again ([DhInLine]). */
+    internal fun settle() {
+        val records = session?.records ?: return
+        records.dhInLine.look(dimension, ::isInLine, ::hashOrNull).forEach { (pos, chunk) -> records.doubtDh(dimension, pos, chunk) }
+    }
+
+    override fun afterBatch(last: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!last && now - settledAt < SETTLE_EVERY_MS) return
+        settledAt = now
+        settle()
+    }
+
     override fun finished() {
         cache.close()
     }
@@ -248,6 +268,7 @@ internal class DhTarget private constructor(
 
     companion object {
         private const val SECTION_BLOCKS = 16 * 16 * 16
+        private const val SETTLE_EVERY_MS = 1_000L
 
         /** Not waited for with fewer than this in line, half the least it holds. */
         private const val ENOUGH_IN_LINE = 500

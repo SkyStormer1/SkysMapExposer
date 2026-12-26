@@ -100,6 +100,17 @@ class SyncIndex(
         return true
     }
 
+    /** How often [rewrite] was called. */
+    @Volatile var rewrites = 0
+        private set
+
+    /** Has [write] change what the mod has other than by live sync, as putting a copy back does: what live sync made ready from before is then not written. */
+    @Synchronized
+    fun rewrite(write: () -> Unit) {
+        rewrites++
+        write()
+    }
+
     /** Coordinate the final ingest with real chunk visits and sync ownership changes. */
     internal fun ingestIfCurrent(
         visits: VisitLog,

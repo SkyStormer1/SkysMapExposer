@@ -46,13 +46,9 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires> = tiles::fetchHiresTile, beforeFetch: () -> Unit = {}, changedAfter: (ChunkPos) -> Long = { 0L },
     ): Looked {
         if (detailed == null || emptySection == null) return Looked(true)
-        // What was just downloaded for one mod will do for the next.
-        val fresh = HashMap<Pair<Int, Int>, FetchResult<DecodedHires>>()
-        val fetchOnce = { x: Int, z: Int, force: Boolean, since: String? ->
-            fresh[x to z].takeIf { force } ?: fetchTile(x, z, force, since).also { if (force && it is FetchResult.Hit && mods.size > 1) fresh[x to z] = it }
-        }
+        val once = FetchOnce(fetchTile)
         return mods.fold(Looked(true)) { all, mod ->
-            if (job.stopped) all + Looked(false) else all + syncHiresTile(job, mod, detailed, hx, hz, forceNetwork, checkContentHash, emptySection, fetchOnce, beforeFetch, changedAfter)
+            if (job.stopped) all + Looked(false) else all + syncHiresTile(job, mod, detailed, hx, hz, forceNetwork, checkContentHash, emptySection, once.forNextMod(), beforeFetch, changedAfter)
         }
     }
 
@@ -173,5 +169,23 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         if (detailed == null) return emptyList()
         val radius = HybridCore.within(job.source, syncRadius)
         return buildSurfaceSpiral(tiles.rendered, tileSize, playerChunkX, playerChunkZ, radius)
+    }
+}
+
+/**
+ * Tiles for one mod after the other: what was just downloaded for one will do for the next. So will that it failed, or the next
+ * one having it would take it off the wait for another try, which the first still needs.
+ */
+internal class FetchOnce<T>(private val fetchTile: (Int, Int, Boolean, String?) -> FetchResult<T>) {
+    private val had = HashMap<Pair<Int, Int>, FetchResult<T>>()
+
+    fun forNextMod(): (Int, Int, Boolean, String?) -> FetchResult<T> {
+        val asked = HashSet<Pair<Int, Int>>()
+        return { x, z, force, since ->
+            val at = x to z
+            // Asked for a second time by the same mod, the first was too old for it.
+            val known = if (asked.add(at)) had[at]?.takeIf { force || it is FetchResult.Failed } else null
+            known ?: fetchTile(x, z, force, since).also { if (it is FetchResult.Failed || (force && it is FetchResult.Hit)) had[at] = it }
+        }
     }
 }

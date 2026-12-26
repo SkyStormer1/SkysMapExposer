@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.download.BlockGuesser
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
+import com.skystormer.skysmapexposer.terrain.FetchOnce
 import com.skystormer.skysmapexposer.terrain.LiveSync
 import com.skystormer.skysmapexposer.terrain.LiveSyncHires.syncHiresTile
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedHires
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -570,6 +572,42 @@ class LiveSyncTilesTest {
         assertTrue(flat.sync().settled)
         assertEquals(30, bobby.top(5, 5))
         assertNull(job.far.first { it.name == "Bobby" }.guard.error)
+    }
+
+    @Test
+    fun `one download does for every mod, but not where one needs a newer tile, or could not have it`() {
+        var downloads = 0
+        val once = FetchOnce { _, _, _, _ -> FetchResult.Hit(++downloads) }
+        fun had(fetch: (Int, Int, Boolean, String?) -> FetchResult<Int>, force: Boolean = true) = (fetch(0, 0, force, null) as FetchResult.Hit).value
+        assertEquals(1, had(once.forNextMod()))
+        val voxy = once.forNextMod()
+        assertEquals(1, had(voxy))
+        assertEquals(2, had(voxy), "asked again, as the first was too old")
+        assertEquals(2, had(once.forNextMod()), "the newest is what the next one gets")
+        val late = once.forNextMod()
+        assertEquals(3, had(late, force = false))
+        assertEquals(4, had(late), "one kept from before was too old, so a new one")
+        // It failed for the first: the second does without it too, so both are tried again.
+        var tries = 0
+        val broken = FetchOnce<Int> { _, _, _, _ -> if (tries++ == 0) FetchResult.Failed else FetchResult.Hit(1) }
+        repeat(2) { assertEquals(FetchResult.Failed, broken.forNextMod()(0, 0, false, null)) }
+        assertEquals(1, tries)
+    }
+
+    @Test
+    fun `where blocks change the light beside them changes too, and light alone changes nothing`() {
+        val bobby = Other()
+        bobby.explore()
+        val own = bobby.land.getValue(ChunkPos(0, 0))
+        val cell = 21 - MIN_Y
+        fun built(y: Int) = ChunkRebuilder(TestGround.blocks, BiomePicker.build(TestGround.registries, OVERWORLD), factory, MIN_Y, HEIGHT)
+            .build(listOf(ChunkPos(0, 0)), listOf(ChunkRebuilder.Tile(TestGround.tile((0 until 1024).map { top(it % 32, if (it % 32 == 8 && it / 32 == 8) y else 20, it / 32, "stone") }), 0, 0)), ChunkRebuilder.Textures(TestGround.NAMES)).single()
+        fun BuiltChunk.lit() = also { it.blockLight[cell shr 4].set(9, cell and 15, 8, 11) }
+        assertSame(own, mergeSeen(own, built(20).lit(), hasSky = true))
+        val merged = mergeSeen(own, built(21).lit(), hasSky = true)!!
+        assertEquals(Blocks.STONE, merged[cell shr 4].blocks.getBlockState(8, cell and 15, 8).block)
+        assertEquals(11, merged[cell shr 4].blockLight!!.get(9, cell and 15, 8))
+        assertNull(own[cell shr 4].blockLight, "yours is never changed")
     }
 
     @Test

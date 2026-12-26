@@ -40,6 +40,12 @@ internal interface FillTarget {
      */
     fun accept(chunk: BuiltChunk, prepared: Any?)
 
+    /**
+     * It was handed [prepared] for [pos], which live sync's records will have as [record]. False where there is no telling later
+     * whether the mod took it in: then it is not put on record. Quick, as [accept].
+     */
+    fun noted(pos: ChunkPos, prepared: Any?, record: Int): Boolean = true
+
     /** Whether the mod is still working through what it was given, so the fill should wait. */
     fun busy(): Boolean = false
 

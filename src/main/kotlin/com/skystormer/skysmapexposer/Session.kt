@@ -361,6 +361,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
             if (!fillGoesOn) Log.guarded("Could not stop the terrain fill") { TerrainFill.forget() }
             Log.guarded("Could not stop live sync") { LiveSync.forget(this) }
             if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { records.doubtInLine() }
+            if (!handOver) Log.guarded("Could not note what Distant Horizons had not taken in yet") { records.doubtDhInLine() }
             Log.guarded("Could not stop following BlueMap's live tiles") { liveTiles.close() }
             Log.guarded("Could not stop following player live tiles") { playerLiveTiles.close() }
             Log.guarded("Could not stop preparing the map") { MapPrep.forget(resume = restarting) }

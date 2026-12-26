@@ -7,9 +7,12 @@ import com.skystormer.skysmapexposer.serverdata.Rules
 import com.skystormer.skysmapexposer.serverdata.SavedChunk
 import com.skystormer.skysmapexposer.terrain.BobbyTarget
 import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.DhInLine
 import com.skystormer.skysmapexposer.terrain.FillTarget
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import net.minecraft.SharedConstants
 import net.minecraft.nbt.CompoundTag
+import net.minecraft.world.level.ChunkPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -56,6 +59,47 @@ class FarLandTest {
         assertFalse(ground.isTakingIn(world, 0, 0, 0, dropped), "given up on, so it can be given again")
         // The clock was set back: not still being taken in for years.
         assertFalse(ground.isTakingIn(world, 0, 0, 0, given - 5_000L))
+    }
+
+    @Test
+    fun `what Distant Horizons was given is waited for until it has it, and what it threw away is in doubt`() {
+        val line = DhInLine()
+        val (a, b, c) = (1..3).map { ChunkPos(it, 0) }
+        for ((i, pos) in listOf(a, b, c).withIndex()) line.gave(world, pos, hash = i + 1, record = i + 10, at = given)
+        fun look(at: Long, inLine: ChunkPos? = null) = line.look(world, { it == inLine }, { if (it == a) 1 else 0 }, at).mapValues { it.value.record }
+        assertEquals(emptyMap<ChunkPos, Int>(), look(given))
+        assertFalse(line.isWaiting(world, a), "taken in")
+        assertTrue(line.isWaiting(world, b) && line.isWaiting(world, c))
+        assertFalse(line.isWaiting("minecraft:the_nether", b))
+        assertEquals(mapOf(b to 11), look(dropped, inLine = c), "still in line is not lost")
+        assertFalse(line.isWaiting(world, b))
+        assertEquals(mapOf(world to listOf(c)), line.leave().mapValues { it.value.keys.toList() })
+        assertFalse(line.isWaiting(world, c))
+    }
+
+    @Test
+    fun `a chunk Distant Horizons threw away as you left is given again`(@TempDir folder: Path) {
+        val records = ServerRecords(folder)
+        val pos = ChunkPos(4, 5)
+        records.dhSyncIndex.put(world, 4, 5, 77, 3, hires3d = true)
+        val record = records.dhSyncIndex.get(world, 4, 5)
+        records.dhInLine.gave(world, pos, hash = 9, record = record)
+        records.doubtDhInLine()
+        val now = records.dhSyncIndex.get(world, 4, 5)
+        assertTrue(now > 0 && now != record)
+        records.doubtDhInLine()
+        assertEquals(now, records.dhSyncIndex.get(world, 4, 5), "once")
+        records.close()
+    }
+
+    @Test
+    fun `putting a chunk back into Bobby stops what live sync made ready from before`(@TempDir folder: Path) {
+        val index = SyncIndex(folder, direct)
+        val before = index.rewrites
+        var saved = ""
+        index.rewrite { saved = "yours" }
+        assertEquals("yours", saved)
+        assertTrue(index.rewrites != before)
     }
 
     @Test
@@ -130,6 +174,9 @@ class FarLandTest {
         val held = SavedChunk.held(over(seen))
         assertEquals(Origin.BLUEMAP_OVER_SEEN, held.origin)
         assertFalse(BobbyTarget.isOurs(over(seen)))
+        // As old as your visit: what the server has under the ground can be newer than that, though not than BlueMap's picture.
+        val visited = seen.copy().apply { putLong("age", 9_000_000L) }
+        assertEquals(SavedChunk.held(visited).time, SavedChunk.held(over(over(visited))).time)
         assertEquals(Origin.BLUEMAP_OVER_SEEN, SavedChunk.held(over(over(seen))).origin, "however often")
         // A newer copy from the server goes in as it does over your own land, an older one does not.
         assertEquals(Rules.Action.MERGE, Rules.action(held, held.time + 60L))

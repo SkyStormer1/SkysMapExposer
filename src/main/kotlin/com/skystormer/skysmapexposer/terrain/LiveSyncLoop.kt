@@ -259,6 +259,8 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 if (serverHasSome(job, live.first, live.second, tileSize)) checks.leftToServer += live
                 if (!looked.failed && !looked.refused && !serverHasAll(job, job.mods, live.first, live.second, tileSize)) checks.surfaceChecked.checked(live, chunkX, chunkZ, radius)
                 if (looked.failed && now - saidAt < LIVE_RETRY_FOR_MS) job.liveQueue.again(live.first, live.second, saidAt, now + LIVE_RETRY_WAIT_MS)
+                // A mod was still busy with a place under it: not on record before that is written.
+                else if (looked.againAt > 0L) job.liveQueue.again(live.first, live.second, saidAt, looked.againAt)
                 // Which of its squares changed: those may be ground you explored. And what it looks like
                 // now goes on record, so a change made while you are away stands out.
                 else if (job.far.isNotEmpty() && live !in checks.flatToCheck) checks.flatToCheck += live

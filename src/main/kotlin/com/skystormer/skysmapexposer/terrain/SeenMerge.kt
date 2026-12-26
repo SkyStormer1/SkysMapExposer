@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.serverdata.Section
+import it.unimi.dsi.fastutil.ints.IntArrayList
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.DataLayer
@@ -54,24 +55,39 @@ internal inline fun mergeSeen(chunk: BuiltChunk, height: Int, hasSky: Boolean, w
  */
 internal fun mergeSeen(own: Array<Section>, chunk: BuiltChunk, hasSky: Boolean): Array<Section>? {
     val merged = arrayOfNulls<Section>(own.size)
-    var changed = false
     val topSection = own.indexOfLast { !it.blocks.hasOnlyAir() }
-    val went = mergeSeen(chunk, own.size * 16, hasSky, was = { own[it shr 12].blocks.getBlockState(it and 15, (it shr 8) and 15, (it shr 4) and 15) }) { cell, change ->
-        val state = change.state ?: return@mergeSeen
-        val s = cell shr 12
-        val (x, y, z) = Triple(cell and 15, (cell shr 8) and 15, (cell shr 4) and 15)
-        val now = own[s]
-        if (now.blocks.getBlockState(x, y, z) === state) return@mergeSeen
-        val into = merged[s] ?: Section(
+    fun into(s: Int): Section = merged[s] ?: own[s].let { now ->
+        Section(
             now.y, now.blocks.copy(), now.blockLight?.copy() ?: DataLayer(),
             // Bobby leaves the light out over the top of the land: that is open sky.
             now.skyLight?.copy() ?: if (hasSky && s > topSection) DataLayer(ByteArray(2048) { -1 }) else DataLayer(),
-        ).also { merged[s] = it }
-        into.blocks.setBlockState(x, y, z, state, false)
-        into.blockLight?.set(x, y, z, change.block)
-        into.skyLight?.set(x, y, z, change.sky)
+        )
+    }.also { merged[s] = it }
+
+    fun light(cell: Int, block: Int, sky: Int) {
+        val into = into(cell shr 12)
+        into.blockLight?.set(cell and 15, (cell shr 8) and 15, (cell shr 4) and 15, block)
+        into.skyLight?.set(cell and 15, (cell shr 8) and 15, (cell shr 4) and 15, sky)
+    }
+
+    // Where only the light is different: that alone is no reason to write the chunk again.
+    val lit = IntArrayList()
+    var changed = false
+    val went = mergeSeen(chunk, own.size * 16, hasSky, was = { own[it shr 12].blocks.getBlockState(it and 15, (it shr 8) and 15, (it shr 4) and 15) }) { cell, change ->
+        if (!change.lit) return@mergeSeen
+        val (x, y, z) = Triple(cell and 15, (cell shr 8) and 15, (cell shr 4) and 15)
+        val state = change.state
+        if (state == null || own[cell shr 12].blocks.getBlockState(x, y, z) === state) {
+            lit.add(cell)
+            lit.add((change.block shl 4) or change.sky)
+            return@mergeSeen
+        }
+        into(cell shr 12).blocks.setBlockState(x, y, z, state, false)
+        light(cell, change.block, change.sky)
         changed = true
     }
     if (!went) return null
-    return if (changed) Array(own.size) { merged[it] ?: own[it] } else own
+    if (!changed) return own
+    for (i in 0 until lit.size step 2) light(lit.getInt(i), lit.getInt(i + 1) shr 4, lit.getInt(i + 1) and 15)
+    return Array(own.size) { merged[it] ?: own[it] }
 }

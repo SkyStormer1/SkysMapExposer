@@ -165,7 +165,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     private fun create(mod: String): Result<LandTarget> = when (mod) {
-        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS, { pos, saved -> BobbyCopies.keepLive(dimension, server, it.folder, pos.x(), pos.z(), saved) }) }
+        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, records, it, factory, WORKERS, { pos, saved -> BobbyCopies.keepLive(dimension, server, it.folder, pos.x(), pos.z(), saved) }) }
         MapLand.NAME -> mapLand()
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.

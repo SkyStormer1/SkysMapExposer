@@ -67,12 +67,16 @@ internal object FillDelivery {
                         FillTarget.giveUnlessSeen(
                             visits, { target.askFirst(chunk, form) },
                             { visits.seenSince(job.dimension, x, z, plan.at) || loadedForFill(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
-                        ) { target.accept(chunk, form) }
+                        ) {
+                            target.accept(chunk, form)
+                            // For live sync, which goes on from here. Now, or it could be noted after the real chunk came.
+                            val hash = hashes[chunk.pos]
+                            if (hash != null && target.noted(chunk.pos, form, SyncIndex.pack(hash, chunk.maxOccupiedSection, is3d))) {
+                                job.session.records.syncOf(target.name).index.put(job.dimension, x, z, hash, chunk.maxOccupiedSection, is3d)
+                            }
+                        }
                     } == true
-                    if (!ok) continue
-                    // For live sync, which goes on from here.
-                    hashes[chunk.pos]?.let { job.session.records.syncOf(target.name).index.put(job.dimension, chunk.pos.x(), chunk.pos.z(), it, chunk.maxOccupiedSection, is3d) }
-                    went(job, target, chunk.pos, is3d)
+                    if (ok) went(job, target, chunk.pos, is3d)
                 }
             }
         }
@@ -185,10 +189,11 @@ internal object FillDelivery {
             val hashes = HashMap<ChunkPos, Int>()
             for (pos in chunks) {
                 val targets = wanted[pos] ?: continue
+                var hash = voxy[pos]?.takeIf { targets.any { it is VoxyTarget } }?.let(hashOf)
+                if (hash == null) targets.removeAll { it is VoxyTarget }
                 // The others only get a chunk where they have nothing.
-                val planned = voxy[pos]?.takeIf { targets.any { it is VoxyTarget } } ?: SyncChunk(pos, SyncPolicy.ChunkAction.FILL_EMPTY, 0, 0L)
-                val hash = hashOf(planned)
-                if (hash == null) targets.removeAll { it is VoxyTarget } else hashes[pos] = hash
+                if (hash == null && targets.isNotEmpty()) hash = hashOf(SyncChunk(pos, SyncPolicy.ChunkAction.FILL_EMPTY, 0, 0L))
+                if (hash != null) hashes[pos] = hash
             }
             return hashes
         }

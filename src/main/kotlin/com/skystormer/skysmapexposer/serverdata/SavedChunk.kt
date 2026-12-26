@@ -92,7 +92,7 @@ class SavedChunk(private val factory: PalettedContainerFactory, private val minS
 
         /** The second the server's copy is from. Only chunks sent by the server have it. */
         private const val TIME = "bobbyserverside_time"
-        /** The second something of BlueMap's was last put into a chunk you saw. */
+        /** In a chunk you saw with something of BlueMap's put in: the second you saw it, as [held] had it before. */
         private const val BLUEMAP_OVER_SEEN = "skysmapexposer_over_seen"
         private const val OVER_SEEN = "bobbyserverside_over_seen"
 
@@ -108,11 +108,11 @@ class SavedChunk(private val factory: PalettedContainerFactory, private val minS
 
         /**
          * Notes in [root], made of the chunk in [saved] with what BlueMap showed differently put in, that it is still yours or
-         * the server's: only its look from above is newer.
+         * the server's, and as old as it was: only its look from above is newer.
          */
         fun noteOver(root: CompoundTag, saved: CompoundTag) {
             if (isServers(saved)) return noteServer(root, saved.getLongOr(TIME, 0L), saved.getBooleanOr(OVER_SEEN, false))
-            root.putLong(BLUEMAP_OVER_SEEN, System.currentTimeMillis() / 1000L)
+            root.putLong(BLUEMAP_OVER_SEEN, held(saved).time)
         }
 
         /** Whether the chunk in [saved] is one you saw with something of BlueMap's in it. */

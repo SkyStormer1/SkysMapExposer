@@ -63,6 +63,7 @@ internal class BobbySync(
     }
 
     override fun merged(chunk: BuiltChunk, planned: SyncChunk, canWrite: () -> Boolean): Write? {
+        val before = records.index.rewrites
         val saved = bobby.saved(listOf(chunk.pos)).single()
         val old = saved.tag ?: return Write.Never
         val own = savedChunks.read(old) ?: return Write.Never
@@ -77,6 +78,8 @@ internal class BobbySync(
             if (!keep(chunk.pos, old)) return Write.Never
         }
         return Write.Ready {
+            // Yours was put back meanwhile ([BobbyPutBack]): this one has what was there before that.
+            if (records.index.rewrites != before) return@Ready false
             bobby.storage.save(chunk.pos, tag)
             given = tag
             true

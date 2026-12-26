@@ -25,6 +25,7 @@ import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.SyncIndex
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import com.skystormer.skysmapexposer.terrain.FillDelivery
 import com.sun.net.httpserver.HttpServer
 import net.minecraft.core.registries.Registries
@@ -292,6 +293,12 @@ class BlueMapTilesTest {
         // One piece at a time, so the first tiles have come before the next are asked for.
         val plan = FillDelivery.collectPieceChunks(1 to 0, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = System.currentTimeMillis())
         assertEquals(16, plan.chunks.size)
+        // One Voxy won't have still goes on record for the others that want it.
+        val pos = plan.chunks.first { plan.voxy.getValue(it).action != SyncPolicy.ChunkAction.FILL_EMPTY }
+        val others = Mod()
+        val both = FillDelivery.PiecePlan(chunks = arrayListOf(pos), wanted = hashMapOf(pos to mutableListOf(game.target, others)), voxy = hashMapOf(pos to plan.voxy.getValue(pos)))
+        assertEquals(mapOf(pos to 5), both.hashes { if (it.action == SyncPolicy.ChunkAction.FILL_EMPTY) 5 else null })
+        assertEquals(listOf<FillTarget>(others), both.wanted[pos])
         plan.leaveUndated()
         assertEquals((4..7).flatMap { x -> (2..3).map { ChunkPos(x, it) } }.toSet(), plan.chunks.toSet(), "only what Voxy has nothing for")
     }

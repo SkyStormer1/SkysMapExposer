@@ -5,12 +5,14 @@ import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.NotedFolder
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.DhInLine
 import com.skystormer.skysmapexposer.terrain.FarWorlds
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.SyncIndex
 import com.skystormer.skysmapexposer.terrain.SyncRecords
 import com.skystormer.skysmapexposer.terrain.seenByYou
+import net.minecraft.world.level.ChunkPos
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -161,6 +163,9 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
     /** The chunks this mod gave Distant Horizons. */
     val dhGround = DhGround(folder, io, ::key)
 
+    /** Those it may not have taken in yet. */
+    val dhInLine = DhInLine()
+
     /** Those with files for each world. The others go by the map they are about, which each world has its own of. */
     private val byWorld: List<WorldRecord>
         get() = whose.filter { it !== layerLand && it !== layerLandAt && it !in written.values }.filterIsInstance<WorldRecord>() + listOf(flatRecord, bobbyFlat, dhFlat, mapFlat, dhGround)
@@ -282,6 +287,19 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
             flatRecord.lookAgain(chunk.dimension, x..x + 15, z..z + 15, System.currentTimeMillis())
         }
         if (lost.isNotEmpty()) Log.info("{} chunks given to Voxy may not have been taken in: looked at again next time", lost.size)
+    }
+
+    /** The same for Distant Horizons ([DhInLine]), as these notes are closed. */
+    fun doubtDhInLine() {
+        val lost = dhInLine.leave().entries.sumOf { (dimension, chunks) -> chunks.count { (pos, chunk) -> doubtDh(dimension, pos, chunk) } }
+        if (lost > 0) Log.info("{} chunks given to Distant Horizons may not have been taken in: looked at again next time", lost)
+    }
+
+    /** Distant Horizons may never have taken in what it was [given] at [pos]: looked at again. */
+    internal fun doubtDh(dimension: String, pos: ChunkPos, given: DhInLine.Given): Boolean {
+        if (!dhSyncIndex.doubt(dimension, pos.x(), pos.z(), given.record)) return false
+        dhFlat.lookAgain(dimension, pos.minBlockX..pos.maxBlockX, pos.minBlockZ..pos.maxBlockZ, given.at)
+        return true
     }
 
     /**

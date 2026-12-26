@@ -264,7 +264,7 @@ object Config {
 
     var terrainFillSource by choice(TerrainFillSource.HYBRID)
 
-    /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`LiveSync`, `CopySync`). */
+    /** Whether the far terrain in the mods ticked in [farTerrain] is kept up to date from BlueMap (`LiveSync`). */
     var farLiveSync by bool(false)
 
     /** Client-only Worldmap live sync (Xaero & JourneyMap) powered by BlueMap (`LiveSync`). */

@@ -13,12 +13,6 @@ internal class DhSync(private val session: Session, private val dimension: Strin
     override val name = dh.name
     override val records = session.records.syncOf(name)
 
-    /** A chunk DH was given: the hash it will have for it, the sync record noted, and when. */
-    private class Given(val hash: Int, val record: Int, val at: Long)
-
-    /** Not known yet to be taken in. */
-    private val given = HashMap<ChunkPos, Given>()
-
     /** The hash of the chunk being handed over; null for one that changes nothing. */
     private var hash: Int? = null
 
@@ -52,10 +46,14 @@ internal class DhSync(private val session: Session, private val dimension: Strin
         return maxOf(session.visits.lastSeenMillis(dimension, pos.x(), pos.z()), if (sent == 0L) 0L else sent + SyncPolicy.UNDATED_GRACE_MS)
     }
 
-    override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean = !isOurs(pos, dh.hashNow(pos))
+    override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean {
+        val hash = dh.hashNow(pos)
+        // It has none for a place it never took a chunk in for, such as one it threw away: that is empty, if DH says so.
+        return !isOurs(pos, hash) && (hash != 0 || !dh.wantsNow(pos))
+    }
 
     /** DH drops a chunk while it has another for the same place in line, whoever gave it. */
-    private fun isWaiting(pos: ChunkPos) = pos in given || dh.isInLine(pos) || session.dhGround.isTakingIn(dimension, pos.x(), pos.z(), dh.hashNow(pos))
+    private fun isWaiting(pos: ChunkPos) = session.records.dhInLine.isWaiting(dimension, pos) || dh.isInLine(pos) || session.dhGround.isTakingIn(dimension, pos.x(), pos.z(), dh.hashNow(pos))
 
     override fun whole(chunk: BuiltChunk, planned: SyncChunk, emptySection: LevelChunkSection): Write {
         if (isWaiting(chunk.pos)) return Write.Later
@@ -75,7 +73,8 @@ internal class DhSync(private val session: Session, private val dimension: Strin
         hash = null
         if (merged === own) return Write.Ready { true }
         val prepared = dh.prepare(BuiltChunk(chunk.pos, chunk.minSectionY, Array(merged.size) { merged[it].blocks }, chunk.skyLight, chunk.blockLight))
-        hash = dh.hashOfPrepared(prepared)
+        // Without it there is no telling whether DH took it in.
+        hash = dh.hashOfPrepared(prepared) ?: return Write.Never
         return Write.Ready {
             dh.giveSent(prepared)
             // It is not all BlueMap's, so the next change is merged in too.
@@ -85,32 +84,10 @@ internal class DhSync(private val session: Session, private val dimension: Strin
     }
 
     override fun taken(pos: ChunkPos, planned: SyncChunk, record: Int, whole: Boolean) {
-        given[pos] = Given(hash ?: return, record, System.currentTimeMillis())
+        session.records.dhInLine.gave(dimension, pos, hash ?: return, record)
     }
 
-    override fun settle() {
-        if (given.isEmpty()) return
-        val now = System.currentTimeMillis()
-        given.entries.removeIf { (pos, chunk) ->
-            when {
-                dh.isInLine(pos) -> false
-                dh.hashOrNull(pos) == chunk.hash -> true
-                now - chunk.at < DhGround.TAKING_IN_MS -> false
-                else -> true.also { doubt(pos, chunk) }
-            }
-        }
-    }
+    override fun settle() = dh.settle()
 
-    /** DH may never have taken it in: looked at again. */
-    private fun doubt(pos: ChunkPos, chunk: Given) {
-        if (!records.index.doubt(dimension, pos.x(), pos.z(), chunk.record)) return
-        records.flat.lookAgain(dimension, pos.minBlockX..pos.maxBlockX, pos.minBlockZ..pos.maxBlockZ, chunk.at)
-    }
-
-    override fun close() {
-        // DH throws away what is still in line as you leave.
-        given.forEach(::doubt)
-        given.clear()
-        dh.close()
-    }
+    override fun close() = dh.close()
 }
