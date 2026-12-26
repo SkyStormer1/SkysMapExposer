@@ -133,6 +133,8 @@ internal object JourneyMapRegionReturn {
         if (entries.isEmpty()) return 0
         var wrong = 0
         var quiet = 0
+        // Those JourneyMap has held as put back, once at least.
+        val taken = HashSet<String>()
         for (round in 1..rounds) {
             if (!goesOn()) return 0
             wrong = 0
@@ -144,7 +146,8 @@ internal object JourneyMapRegionReturn {
                 val region = entry.removeSuffix(Backups.ABSENT)
                 val (rx, rz) = Backups.regionOf(region) ?: continue
                 try {
-                    val again = if (packXZ(rx, rz) in held) rightInMemory(target, batch, before, entry, rx, rz, leaveLoaded = round > OWN_ROUNDS) else null
+                    val again = if (packXZ(rx, rz) in held) rightInMemory(target, batch, before, entry, rx, rz, leaveLoaded = round > OWN_ROUNDS && entry in taken) else null
+                    if (again != null) taken += entry
                     if (again == false) toSave = true
                     // Not held after all, or not its day picture: the file is all there is.
                     if (again ?: rightOnDisk(batch, before, target.folder, entry)) continue
@@ -170,7 +173,7 @@ internal object JourneyMapRegionReturn {
 
     /**
      * Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no picture of it
-     * on that layer. With [leaveLoaded] the chunks around you are as they should be: JourneyMap goes on drawing those itself.
+     * on that layer. With [leaveLoaded] the chunks around you are as they should be: JourneyMap took them once, and goes on drawing those itself.
      */
     private fun rightInMemory(target: Backups.Target, batch: Path, before: Path, entry: String, rx: Int, rz: Int, leaveLoaded: Boolean): Boolean? {
         val folder = target.folder
