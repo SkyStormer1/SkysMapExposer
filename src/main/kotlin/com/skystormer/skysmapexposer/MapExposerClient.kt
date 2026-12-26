@@ -210,9 +210,19 @@ object MapExposerClient : ClientModInitializer {
         records.sawReal(dimensionOf(chunk.level), chunk.pos.x(), chunk.pos.z(), Clock.nowMinutes(), arrived = true)
     }
 
+    /** The address of the server you are on, or were last. */
+    private var address: String? = null
+
+    /** The job that stopped as you left the world at [address], to be told of once you are in one there again. */
+    private var cutOff: String? = null
+
     /** Starts all that is made for the world you are in now, on the server [Worlds] knows of. Client thread. */
     private fun enterWorld(client: Minecraft) {
         inWorld = true
+        val here = addressOf(client)
+        cutOff?.takeIf { here == address }?.let { Ui.notice(Ui.text("skysmapexposer.download.stopped_world_left", it)) }
+        cutOff = null
+        address = here
         Session.start(addressOf(client))
         ServerData.joined()
         MapMods.adapter?.join()
@@ -277,6 +287,7 @@ object MapExposerClient : ClientModInitializer {
         inWorld = false
         lastLevel = null
         blueMapFor = null
+        RegionJob.running?.takeUnless { it.undoes }?.let { cutOff = it.title }
         WorldPrompt.left()
         if (forGood) leaving("the land last seen") { noteLast() }
         SetupPrompt.left()

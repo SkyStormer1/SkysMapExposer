@@ -609,6 +609,7 @@
   "skysmapexposer.download.paused_switch_world_map": "%s paused: switch the world map back to the %s to carry on",
   "skysmapexposer.download.paused_xaero_showing_another": "%s paused: Xaero is showing another map folder of the %s; switch back to the one it started in to carry on",
   "skysmapexposer.download.in": "%s in %s s",
+  "skysmapexposer.download.stopped_world_left": "%s stopped, as you left that world. What it had written is kept, and can be undone there.",
   "skysmapexposer.download.stopped_after": "%s: stopped after %s. %s",
   "skysmapexposer.download.done_in": "%s: done in %s. %s",
   "skysmapexposer.download.had_nothing_new_there": "%s had nothing new there: your map already matches it",

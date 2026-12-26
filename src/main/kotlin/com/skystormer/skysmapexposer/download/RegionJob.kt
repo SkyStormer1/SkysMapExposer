@@ -116,6 +116,9 @@ open class RegionJob<T>(
     /** "Download from BlueMap", "Adding X's map", "Clearing …". */
     val title: String get() = kind.title
 
+    /** Whether it takes another job back, which says itself how that ended. */
+    val undoes: Boolean get() = kind.undo != null
+
     /** Where you were when it started, which the regions are ordered around. */
     val centreX: Int
     val centreZ: Int
