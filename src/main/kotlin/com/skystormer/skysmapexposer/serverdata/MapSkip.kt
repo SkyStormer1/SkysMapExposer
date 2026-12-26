@@ -5,6 +5,7 @@ import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.terrain.FarStores
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.chunk.LevelChunk
@@ -58,12 +59,12 @@ object MapSkip {
     @JvmStatic
     fun skips(chunk: Any?): Boolean {
         if (chunk !is LevelChunk || !MapExposerClient.isBobbyChunk(chunk)) return false
+        // It is asked again later, when it is known which world this is.
+        if (Worlds.waiting || isAnothers(chunk)) return true
         val note = notes[chunk]
         if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
         val records = ServerRecords.current ?: return false
         if (note == null) return false
-        // It is asked again later, when it is known which world this is.
-        if (Worlds.waiting) return true
         val dimension = MapExposerClient.dimensionOf(chunk.level)
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.
@@ -78,6 +79,18 @@ object MapSkip {
             }
         }
         return false
+    }
+
+    /**
+     * Whether Bobby shows [chunk] from another of the server's worlds, or may do, as it can't tell them apart ([FarStores]).
+     * One you saw in this world is left out too: your map drew it when you were there.
+     */
+    private fun isAnothers(chunk: LevelChunk): Boolean = MapExposerClient.isBobbyChunk(chunk) && isAnothers(FarStores.bobbyShows, notes[chunk] != null)
+
+    internal fun isAnothers(shows: FarStores.Shown, ours: Boolean): Boolean = when (shows) {
+        FarStores.Shown.THIS_ONES -> false
+        FarStores.Shown.MIXED -> !ours
+        FarStores.Shown.ANOTHERS -> true
     }
 
     /** Whether your map may have drawn BlueMap's land there by itself, because Bobby showed it. */
@@ -125,7 +138,7 @@ object MapSkip {
         val real = synchronized(reals) { reals.getOrPut(chunk) { Real(null, null) } }
         if (real.drawn) return
         val (x, z) = chunk.pos.x() to chunk.pos.z()
-        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false) == null } }) return
+        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false).let { it == null || it is LevelChunk && isAnothers(it) } } }) return
         real.drawn = true
         if (real.gone) real.records?.drawnLate(dimensionOf(chunk), x, z)
     }

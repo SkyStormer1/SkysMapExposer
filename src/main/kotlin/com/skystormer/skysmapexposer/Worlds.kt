@@ -146,10 +146,17 @@ class Worlds(private val map: String, private val saved: Saved) {
         if (!told || mains == null) return
         val world = others[dimension] ?: MAIN
         val name = storeName(mod, dimension, store)
-        if (stores[name] == world || (world != MAIN && !mayFill(mod, dimension, store))) return
+        val whose = stores[name]
+        if (whose == world) return
+        val others = world != MAIN && !mayFill(mod, dimension, store)
+        if ((others || whose != null) && stores.put(name + SHARED, "yes") == null) saved.store(name + SHARED, "yes")
+        if (others) return
         stores[name] = world
         saved.store(name, world)
     }
+
+    /** Whether you were in more than one world with its land in [store] of [mod]. */
+    fun isShared(mod: String, dimension: String, store: String): Boolean = stores.containsKey(storeName(mod, dimension, store) + SHARED)
 
     /**
      * Whether this mod may put land of the world you are in into [store] of [mod], null if that can't be told: not where another
@@ -212,6 +219,9 @@ class Worlds(private val map: String, private val saved: Saved) {
         private const val MOST_UNSURE = 1 shl 18
 
         private const val FILE = "worlds.properties"
+
+        /** After the name of one of the [stores]: more than one world has land in it. */
+        private const val SHARED = " shared"
 
         /** The main world among the owners of [stores]. No map mod has an empty id. */
         private const val MAIN = ""

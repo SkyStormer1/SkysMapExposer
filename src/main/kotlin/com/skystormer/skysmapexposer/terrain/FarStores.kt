@@ -16,17 +16,50 @@ internal object FarStores {
     const val VOXY = "voxy"
     const val DH = "distanthorizons"
 
+    /** Whose the land is that Bobby shows where you are. */
+    enum class Shown {
+        /** This world's, as far as is known. */
+        THIS_ONES,
+
+        /** Also that of other worlds you were in. What this mod put there is this world's. */
+        MIXED,
+
+        /** Another world's, or it can't be told apart from that. */
+        ANOTHERS,
+    }
+
+    /** For any thread. */
+    @Volatile var bobbyShows = Shown.THIS_ONES
+        private set
+
     private const val EVERY_TICKS = 20
     private var ticks = 0
+    private var last: Any? = null
 
     /** Notes whose the stores in use are, as soon as that is known: some mods open theirs a while after you join. Client thread. */
     fun tick(level: ClientLevel?) {
-        val worlds = Worlds.current ?: return
-        level ?: return
-        if (!worlds.told) ticks = 0
-        if (!worlds.told || ticks++ % EVERY_TICKS != 0) return
-        val dimension = MapExposerClient.dimensionOf(level)
-        for (mod in listOf(BOBBY, VOXY, DH)) if (FillTarget.isInstalled(mod)) of(mod, level)?.let { worlds.claim(mod, dimension, it) }
+        val worlds = Worlds.current
+        val dimension = level?.let(MapExposerClient::dimensionOf)
+        if (worlds == null || dimension == null || !worlds.told) {
+            bobbyShows = Shown.THIS_ONES
+            last = null
+            return
+        }
+        // At once in another world, before the map draws there what is not of it.
+        val here = Triple(level, dimension, worlds.others[dimension])
+        if (here != last) ticks = 0
+        last = here
+        if (ticks++ % EVERY_TICKS != 0) return
+        for (mod in listOf(BOBBY, VOXY, DH)) if (FillTarget.isInstalled(mod)) {
+            val store = of(mod, level)
+            if (store != null) worlds.claim(mod, dimension, store)
+            if (mod == BOBBY) bobbyShows = when {
+                store == null -> Shown.THIS_ONES
+                !worlds.mayFill(mod, dimension, store) -> Shown.ANOTHERS
+                worlds.isShared(mod, dimension, store) -> Shown.MIXED
+                else -> Shown.THIS_ONES
+            }
+        }
     }
 
     /** Why nothing of [level] may go into [mod] now, or null if it may. */
