@@ -23,7 +23,8 @@ internal object FarStores {
     fun tick(level: ClientLevel?) {
         val worlds = Worlds.current ?: return
         level ?: return
-        if (!worlds.told || ++ticks % EVERY_TICKS != 0) return
+        if (!worlds.told) ticks = 0
+        if (!worlds.told || ticks++ % EVERY_TICKS != 0) return
         val dimension = MapExposerClient.dimensionOf(level)
         for (mod in listOf(BOBBY, VOXY, DH)) if (FillTarget.isInstalled(mod)) of(mod, level)?.let { worlds.claim(mod, dimension, it) }
     }
