@@ -56,6 +56,6 @@ internal object HybridCore {
     fun isTilePast(tx: Int, tz: Int, size: Int, centreX: Int, centreZ: Int): Boolean = isPast(tx * size + size / 2, tz * size + size / 2, centreX, centreZ)
 
     /** Whether [index] has as much of it in [dimension] as there may be. Never for another [source]. */
-    fun isFull(source: Config.TerrainFillSource, index: VoxySyncIndex, dimension: String): Boolean =
+    fun isFull(source: Config.TerrainFillSource, index: SyncIndex, dimension: String): Boolean =
         source == Config.TerrainFillSource.HYBRID && index.countHires3d(dimension) >= MOST_CHUNKS
 }

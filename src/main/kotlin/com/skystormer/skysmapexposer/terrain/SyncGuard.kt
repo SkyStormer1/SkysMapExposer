@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.said
  * ([CopySync]). After [LIMIT] errors in a row Voxy is left alone for a while, longer each time, and is to be opened anew
  * ([reopen]), as it may have closed the world it had. Live sync's thread, but where noted.
  */
-internal class VoxyGuard(
+internal class SyncGuard(
     clock: () -> Long = System::nanoTime,
     private val warn: (String) -> Unit,
     /** Voxy works again after it was left alone: what it missed is to be looked for. */

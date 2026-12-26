@@ -120,8 +120,8 @@ internal object FillDelivery {
                     val mask = columns[column] ?: progress.use(target, nowIn()) { target.wantsSectionColumn(column.first, column.second) } ?: continue
                     columns[column] = mask
                     val synced = job.session.voxySyncIndex.get(job.dimension, x, z)
-                    val planned = VoxyChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
-                    if (planned.action != VoxySyncPolicy.ChunkAction.SKIP) {
+                    val planned = SyncChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
+                    if (planned.action != SyncPolicy.ChunkAction.SKIP) {
                         wanting += target
                         plan.voxy[pos] = planned
                     }
@@ -147,9 +147,9 @@ internal object FillDelivery {
 
     internal fun ifModifiedSinceForTile(overlapping: List<ChunkPos>, plan: PiecePlan, clockOffsetMs: Long?): String? {
         if (overlapping.isEmpty()) return null
-        if (overlapping.any { plan.voxy[it]?.action != VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }) return null
+        if (overlapping.any { plan.voxy[it]?.action != SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }) return null
         val minSeen = overlapping.minOf { plan.voxy[it]?.seenMs ?: 0L }
-        return VoxySyncPolicy.ifModifiedSinceHeader(minSeen, clockOffsetMs)
+        return SyncPolicy.ifModifiedSinceHeader(minSeen, clockOffsetMs)
     }
 
     internal class PiecePlan(
@@ -158,7 +158,7 @@ internal object FillDelivery {
         val chunks: ArrayList<ChunkPos> = ArrayList(BATCH * BATCH),
         val wanted: HashMap<ChunkPos, MutableList<FillTarget>> = HashMap(),
         /** Those of [chunks] that are for Voxy, and what may be done there. */
-        val voxy: HashMap<ChunkPos, VoxyChunk> = HashMap(),
+        val voxy: HashMap<ChunkPos, SyncChunk> = HashMap(),
     ) {
         /**
          * Leaves out the chunks under the [failed] tiles, as [tilesOver] says which those are. They wait for the next try or, after
@@ -170,15 +170,15 @@ internal object FillDelivery {
 
         /**
          * Leaves out the chunks that only a tile with a date can be proven newer for, on a BlueMap that gives none: ground you
-         * explored. Their tiles would be downloaded to be thrown away ([VoxySyncPolicy.shouldApplyTile]).
+         * explored. Their tiles would be downloaded to be thrown away ([SyncPolicy.shouldApplyTile]).
          */
         fun leaveUndated() {
-            for (pos in chunks) if (voxy[pos]?.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER) wanted[pos]?.removeAll { it is VoxyTarget }
+            for (pos in chunks) if (voxy[pos]?.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER) wanted[pos]?.removeAll { it is VoxyTarget }
             chunks.removeAll { wanted[it].isNullOrEmpty() }
         }
 
         /** What BlueMap has for each chunk that is for Voxy, by [hashOf]. One that gives null is not for Voxy after all. */
-        fun hashes(hashOf: (VoxyChunk) -> Int?): Map<ChunkPos, Int> {
+        fun hashes(hashOf: (SyncChunk) -> Int?): Map<ChunkPos, Int> {
             val hashes = HashMap<ChunkPos, Int>()
             for (pos in chunks) {
                 val targets = wanted[pos] ?: continue

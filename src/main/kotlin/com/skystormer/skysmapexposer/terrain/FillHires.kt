@@ -186,7 +186,7 @@ internal object FillHires {
                 runCatching { Files.deleteIfExists(file) }
             }
             if (bytes == null || faces == null) return null
-            return HiresTileEntry(ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz)), VoxySyncIndex.bytesHash24(bytes), modifiedAt)
+            return HiresTileEntry(ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz)), SyncIndex.bytesHash24(bytes), modifiedAt)
         }
 
         /** A piece starting no longer waits for its [tiles]; returns those no later piece reads, for [lastUsed]. */

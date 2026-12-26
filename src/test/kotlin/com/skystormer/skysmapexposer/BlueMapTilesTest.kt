@@ -10,7 +10,7 @@ import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillTarget
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.LiveCopy
-import com.skystormer.skysmapexposer.terrain.VoxyGuard
+import com.skystormer.skysmapexposer.terrain.SyncGuard
 import com.skystormer.skysmapexposer.terrain.LiveSyncLoop
 import com.skystormer.skysmapexposer.terrain.LiveSyncChecks
 import com.skystormer.skysmapexposer.terrain.LiveSync
@@ -20,7 +20,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncTiles
 import com.skystormer.skysmapexposer.terrain.LiveSyncTools
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
 import com.skystormer.skysmapexposer.terrain.FillDelivery
@@ -164,9 +164,9 @@ class BlueMapTilesTest {
         for (x in -2..2) {
             assertEquals(24 + Math.floorDiv(x, 2), game.top(x * 16 + 5, 5))
             val packed = game.session.voxySyncIndex.get(OVERWORLD, x, 0)
-            assertTrue(VoxySyncIndex.isHires3d(packed))
+            assertTrue(SyncIndex.isHires3d(packed))
             val tile = bytes.getValue(Math.floorDiv(x, 2) to 0)
-            assertEquals(VoxySyncIndex.combineHashes24(intArrayOf(VoxySyncIndex.bytesHash24(tile))), VoxySyncIndex.hashOf(packed))
+            assertEquals(SyncIndex.combineHashes24(intArrayOf(SyncIndex.bytesHash24(tile))), SyncIndex.hashOf(packed))
         }
     }
 
@@ -224,7 +224,7 @@ class BlueMapTilesTest {
         TerrainFill.work(job)
         assertWent(job, mod)
         game.settle()
-        fun is3d(x: Int, z: Int) = VoxySyncIndex.isHires3d(game.session.voxySyncIndex.get(OVERWORLD, x, z))
+        fun is3d(x: Int, z: Int) = SyncIndex.isHires3d(game.session.voxySyncIndex.get(OVERWORLD, x, z))
         for (z in 0..3) {
             for (x in 312..313) {
                 assertTrue(is3d(x, z), "$x $z")
@@ -261,7 +261,7 @@ class BlueMapTilesTest {
         game.settle()
         assertEquals((0..20).flatMap { x -> (0..20).map { z -> ChunkPos(x, z) } }.toSet(), mod.given.keys.toSet())
         assertEquals(30, game.top(5, 5))
-        assertFalse(VoxySyncIndex.isHires3d(index.get(OVERWORLD, 0, 0)))
+        assertFalse(SyncIndex.isHires3d(index.get(OVERWORLD, 0, 0)))
     }
 
     @Test
@@ -370,7 +370,7 @@ class BlueMapTilesTest {
             assertEquals(0, game.session.voxySyncIndex.count(OVERWORLD))
             job.target = works
             // Its pause is over.
-            val guard = VoxyGuard::class.java.getDeclaredField("pause").apply { isAccessible = true }.get(job.voxy)
+            val guard = SyncGuard::class.java.getDeclaredField("pause").apply { isAccessible = true }.get(job.voxy)
             FailurePause::class.java.getDeclaredField("until").apply { isAccessible = true }.setLong(guard, System.nanoTime() - 1)
             assertTrue(until { game.session.voxySyncIndex.count(OVERWORLD) > 0 && job.voxy.error == null })
         } finally {
@@ -510,7 +510,7 @@ class BlueMapTilesTest {
         hires(0, 0, 20)
         val first = (tiles.fetchHiresTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value
         assertEquals(true, job.hiresUndated)
-        assertEquals(VoxySyncIndex.bytesHash24(answers[hiresPath(0, 0)] as ByteArray), first.hash24)
+        assertEquals(SyncIndex.bytesHash24(answers[hiresPath(0, 0)] as ByteArray), first.hash24)
         assertSame(first, (tiles.fetchHiresTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value)
         assertEquals(1, times(hiresPath(0, 0)))
         answers[hiresPath(0, 0)] = 304

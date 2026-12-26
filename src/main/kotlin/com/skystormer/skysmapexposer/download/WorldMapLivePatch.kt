@@ -12,8 +12,8 @@ import com.skystormer.skysmapexposer.serverdata.MapLand
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.serverdata.SurfaceColumns
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.SyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import net.minecraft.client.multiplayer.ClientLevel
 import java.nio.file.Path
 import java.util.BitSet
@@ -65,7 +65,7 @@ object WorldMapSyncPolicy {
             else ChunkAction.SKIP
         syncedPacked > 0 -> if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
         visitSeenMs in 1 until coverBeforeMs -> ChunkAction.REPLACE
-        visitSeenMs > 0L && nowMs - visitSeenMs <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS -> ChunkAction.SKIP
+        visitSeenMs > 0L && nowMs - visitSeenMs <= SyncPolicy.SELF_VOXEL_GRACE_MS -> ChunkAction.SKIP
         isBlueMaps || preferBlueMap -> ChunkAction.REPLACE
         // Known to be mapped already: looked at again only when BlueMap says it changed.
         isExternal && !isLiveSse -> ChunkAction.SKIP
@@ -78,7 +78,7 @@ object WorldMapSyncPolicy {
         ChunkAction.FILL_EMPTY -> WriteMode.FILL_EMPTY
         ChunkAction.REPLACE_IF_NEWER -> WriteMode.REPLACE
         ChunkAction.REPLACE ->
-            if (syncedPacked > 0 && VoxySyncIndex.hashOf(syncedPacked) == tileHash24) null else WriteMode.REPLACE
+            if (syncedPacked > 0 && SyncIndex.hashOf(syncedPacked) == tileHash24) null else WriteMode.REPLACE
     }
 }
 
@@ -266,7 +266,7 @@ class WorldMapLivePatch(
         val served = records?.mapServed?.lastSeen(dimension, chunkX, chunkZ) ?: 0
         if (served != 0 && overServer[InRegion.index(chunkX, chunkZ)] != served) return true
         val seen = session?.visits?.lastSeenMillis(dimension, chunkX, chunkZ) ?: 0L
-        return seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
+        return seen > 0L && System.currentTimeMillis() - seen <= SyncPolicy.SELF_VOXEL_GRACE_MS
     }
 
     /** A guessed biome written here is noted, as a download's is, so the map says "(guessed)". */

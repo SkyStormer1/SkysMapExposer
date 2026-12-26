@@ -10,10 +10,10 @@ import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.LevelChunkSection
 
 /** What live sync does the same with a 3D tile and a flat one: planning what may be done with the chunks under it ([plan]), and writing them into Voxy ([write]). */
-internal object LiveSyncVoxy {
+internal object LiveSyncFar {
 
-    /** The chunks something may be done with, and when to look again at those you were in too recently ([VoxySyncPolicy.lookAgainAt]), or 0. */
-    internal class Planned(val chunks: List<VoxyChunk>, val againAt: Long)
+    /** The chunks something may be done with, and when to look again at those you were in too recently ([SyncPolicy.lookAgainAt]), or 0. */
+    internal class Planned(val chunks: List<SyncChunk>, val againAt: Long)
 
     /**
      * Plans [candidates], none of them loaded. Voxy is only asked about those with no record, and what it has without one is
@@ -34,7 +34,7 @@ internal object LiveSyncVoxy {
     ): Planned {
         val index = job.session.voxySyncIndex
         var againAt = 0L
-        val planned = ArrayList<VoxyChunk>(candidates.size)
+        val planned = ArrayList<SyncChunk>(candidates.size)
         for ((section, group) in candidates.groupBy { (it.x() shr 1) to (it.z() shr 1) }) {
             var mask = -1
             for (pos in group) {
@@ -55,15 +55,15 @@ internal object LiveSyncVoxy {
                         isAir
                     }
                 }
-                val chunk = VoxyChunk.plan(job.session, job.dimension, pos, synced, emptyInVoxy, hires3d, downgrade(pos), nowMs, live, checkContent)
-                if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, VoxySyncPolicy.lookAgainAt(chunk.seenMs, changedAfter(pos), nowMs))
-                if (chunk.action != VoxySyncPolicy.ChunkAction.SKIP) planned += chunk
+                val chunk = SyncChunk.plan(job.session, job.dimension, pos, synced, emptyInVoxy, hires3d, downgrade(pos), nowMs, live, checkContent)
+                if (synced <= 0 && !emptyInVoxy) againAt = maxOf(againAt, SyncPolicy.lookAgainAt(chunk.seenMs, changedAfter(pos), nowMs))
+                if (chunk.action != SyncPolicy.ChunkAction.SKIP) planned += chunk
             }
         }
         return Planned(planned, againAt)
     }
 
-    /** Whether Voxy still has to take in what it was given. Not where it can't say: writing to it then tells why ([VoxyGuard]). */
+    /** Whether Voxy still has to take in what it was given. Not where it can't say: writing to it then tells why ([SyncGuard]). */
     internal fun isBehind(): Boolean = try {
         VoxyTarget.ingestQueueSize() > MAX_INGEST_QUEUE
     } catch (_: Exception) {
@@ -82,10 +82,10 @@ internal object LiveSyncVoxy {
     internal fun write(
         job: LiveSyncJob,
         target: VoxyTarget,
-        planned: List<VoxyChunk>,
+        planned: List<SyncChunk>,
         hires3d: Boolean,
         emptySection: LevelChunkSection,
-        hashOf: (VoxyChunk) -> Int?,
+        hashOf: (SyncChunk) -> Int?,
         build: (List<ChunkPos>) -> List<BuiltChunk>,
     ): Written? {
         var settled = true

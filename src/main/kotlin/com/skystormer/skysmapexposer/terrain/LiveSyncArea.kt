@@ -43,7 +43,7 @@ internal object LiveSyncArea {
     /** Whether Voxy has a chunk from BlueMap's 3D tiles in square [cell] of flat tile ([tx], [tz]). */
     internal fun has3dGround(job: LiveSyncJob, tx: Int, tz: Int, tileSize: Int, cell: Int): Boolean {
         val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
-        return CopySync.chunksOver(x, z).any { VoxySyncIndex.isHires3d(job.session.voxySyncIndex.get(job.dimension, it.x(), it.z())) }
+        return CopySync.chunksOver(x, z).any { SyncIndex.isHires3d(job.session.voxySyncIndex.get(job.dimension, it.x(), it.z())) }
     }
 
     /** Whether you were in a chunk under a flat tile's square, not loaded now, by [until] at the latest and not since. */

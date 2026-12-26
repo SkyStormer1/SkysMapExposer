@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 
 /** Where the land a mod has at a chunk came from, the least worth keeping first. */
 enum class Origin {
@@ -83,7 +83,7 @@ object Rules {
      * if one of the two is not known: 0, or 1 for a copy that may not have been taken in.
      */
     fun blueMapIsNewer(serverSecond: Long, oldUntil: Long): Boolean =
-        serverSecond > 1L && oldUntil >= serverSecond * 1000L + VoxySyncPolicy.UNDATED_GRACE_MS
+        serverSecond > 1L && oldUntil >= serverSecond * 1000L + SyncPolicy.UNDATED_GRACE_MS
 
     /**
      * What Voxy or Distant Horizons has at a chunk. Neither writes down where its land came from, so this mod's own

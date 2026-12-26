@@ -23,7 +23,7 @@ import java.util.concurrent.Executor
  *
  * Each square also has the time it was last known to look like that. BlueMap's own web server gives its
  * tiles no date, so this is what tells a change made since you were there from one you have seen
- * ([VoxySyncPolicy.isNewer]). While BlueMap says itself what changes, silence keeps a square known
+ * ([SyncPolicy.isNewer]). While BlueMap says itself what changes, silence keeps a square known
  * ([heard]); so what you explored just before you left the server is still told apart when you come back.
  *
  * Bobby and Distant Horizons have a record each under another [prefix], for the ground filled in there ([CopySync]).

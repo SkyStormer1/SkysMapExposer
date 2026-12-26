@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.terrain.VoxyGuard
+import com.skystormer.skysmapexposer.terrain.SyncGuard
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -9,12 +9,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** Live sync goes on without Voxy while that has trouble, and finds it again. */
-class VoxyGuardTest {
+class SyncGuardTest {
 
     private var now = 0L
     private var back = 0
     private val said = ArrayList<String>()
-    private val guard = VoxyGuard({ now }, { said += it }) { back++ }
+    private val guard = SyncGuard({ now }, { said += it }) { back++ }
 
     private fun fail(e: Throwable = IllegalStateException("gone")) = assertNull(guard.ask<Int> { throw e })
 

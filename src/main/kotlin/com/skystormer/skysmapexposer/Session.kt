@@ -16,7 +16,7 @@ import com.skystormer.skysmapexposer.pins.MapPins
 import com.skystormer.skysmapexposer.pins.Markers
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.LiveSync
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import com.skystormer.skysmapexposer.tiles.MapPrep
 import com.skystormer.skysmapexposer.tiles.TileCache
 import com.skystormer.skysmapexposer.tiles.TilePixels
@@ -80,7 +80,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {
         val sent = servedGround.lastSeenMillis(dimension, chunkX, chunkZ)
         // BlueMap can be that far behind, so only what it draws later is surely newer than the server's copy.
-        return maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), if (sent == 0L) 0L else sent + VoxySyncPolicy.UNDATED_GRACE_MS)
+        return maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), if (sent == 0L) 0L else sent + SyncPolicy.UNDATED_GRACE_MS)
     }
 
     /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */

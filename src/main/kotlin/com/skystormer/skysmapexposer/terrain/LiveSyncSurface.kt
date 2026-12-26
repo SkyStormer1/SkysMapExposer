@@ -97,9 +97,9 @@ internal object LiveSyncSurface {
                     HybridCore.isTilePast(tx, tz, tileSize, centreBx, centreBz))
             )
         var failed = false
-        val none = LiveSyncVoxy.Planned(emptyList(), 0L)
+        val none = LiveSyncFar.Planned(emptyList(), 0L)
         val plan = if (!voxyWantsTile) none else job.voxy.ask({ it.chunks.isEmpty() }) {
-            LiveSyncVoxy.plan(
+            LiveSyncFar.plan(
                 job, voxyTarget, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
                 leaveOut = { pos, _ -> ServerData.covers("Voxy", job.dimension, pos.x(), pos.z()).also { if (it && changedAfter(pos) > 0L) skipped = true } },
                 downgrade = { pos ->
@@ -125,20 +125,20 @@ internal object LiveSyncSurface {
 
         if (planned.isEmpty() && wmPlanned.isEmpty()) return Looked(!skipped, failed, againAt)
 
-        val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
+        val allTileNewer = planned.all { it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
             wmPlanned.isEmpty()
         if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] }
             if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return Looked(true)
         }
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
-            VoxySyncPolicy.ifModifiedSinceHeader(planned.minOfOrNull { it.seenMs } ?: 0L, job.blueMap.serverClockOffsetMs)
+            SyncPolicy.ifModifiedSinceHeader(planned.minOfOrNull { it.seenMs } ?: 0L, job.blueMap.serverClockOffsetMs)
         } else null
 
         // For ground you explored, no tile kept from before you had been gone long enough.
         val downloadedFrom = planned.maxOfOrNull {
-            if (it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
-                it.seenMs + VoxySyncPolicy.UNDATED_GRACE_MS
+            if (it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && SyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
+                it.seenMs + SyncPolicy.UNDATED_GRACE_MS
             } else 0L
         } ?: 0L
         fun fetchRecent(x: Int, z: Int, since: String?): FetchResult<DecodedSurface> {
@@ -184,7 +184,7 @@ internal object LiveSyncSurface {
 
         if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
             val written = job.voxy.ask {
-                LiveSyncVoxy.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
+                LiveSyncFar.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
                     val over = surfaceTiles(item.pos)
                     val changed = if (over.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L
                     item.hashFromFlat(over.map { it.tile }, over.minOfOrNull { it.modifiedAtMs } ?: 0L, stage2Now, forceNetwork, changed)
@@ -261,7 +261,7 @@ internal object LiveSyncSurface {
             val tiles = BlueMapPicture.tilesOver(item.pos.minBlockX, item.pos.minBlockZ, item.pos.maxBlockX, item.pos.maxBlockZ, tileSize)
             val complete = tiles.mapNotNull { (x, z) -> snapshot(x, z) }
             if (complete.size != tiles.size) continue
-            val hash24 = VoxySyncIndex.chunkHash24(complete.map { it.tile }, item.pos.x(), item.pos.z())
+            val hash24 = SyncIndex.chunkHash24(complete.map { it.tile }, item.pos.x(), item.pos.z())
             val mode = WorldMapSyncPolicy.resolveWrite(
                 action = item.action,
                 syncedPacked = item.syncedPacked,

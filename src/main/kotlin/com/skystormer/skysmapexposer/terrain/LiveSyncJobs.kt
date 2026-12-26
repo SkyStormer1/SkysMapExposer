@@ -39,7 +39,7 @@ internal object LiveSyncJobs {
     /**
      * What came of a tile: whether every chunk under it that is Voxy's to have was looked at and, where it changed,
      * written; whether it [failed] to download; and when to look again, as you were there too
-     * recently to believe a tile without a date ([VoxySyncPolicy.lookAgainAt]), or 0. [refused]: Voxy did not take a chunk
+     * recently to believe a tile without a date ([SyncPolicy.lookAgainAt]), or 0. [refused]: Voxy did not take a chunk
      * that changed, so the tile is to be looked at again.
      */
     internal class Looked(val settled: Boolean, val failed: Boolean = false, val againAt: Long = 0L, val refused: Boolean = false) {
@@ -75,11 +75,11 @@ internal object LiveSyncJobs {
     ) {
         /** Null when only your map is kept in sync. */
         val makers = if (factory != null && standingBiome != null) ChunkMakers(dimension, factory, registries, standingBiome, minY, height) else null
-        /** Voxy as it is open now; another one once it was opened anew ([VoxyGuard.reopen]). */
+        /** Voxy as it is open now; another one once it was opened anew ([SyncGuard.reopen]). */
         @Volatile var target = target
 
         /** Everything asked of [target] on live sync's thread goes through this. */
-        val voxy = VoxyGuard(warn = { if (isHere()) Log.warn("{}", it) }) { voxyIsBack = true }
+        val voxy = SyncGuard(warn = { if (isHere()) Log.warn("{}", it) }) { voxyIsBack = true }
         val voxyEnabled = target != null
         /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
         val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
@@ -96,8 +96,8 @@ internal object LiveSyncJobs {
         fun isHere(): Boolean = !stopped && Minecraft.getInstance().level === level
         @Volatile var no3dTiles = false
         val blueMap = BlueMap(session.server.url)
-        val liveQueue = VoxySyncIndex.DebounceQueue()
-        val liveHiresQueue = VoxySyncIndex.DebounceQueue()
+        val liveQueue = SyncIndex.DebounceQueue()
+        val liveHiresQueue = SyncIndex.DebounceQueue()
         val shared = ScreenTiles<DecodedSurface>(MAX_SHARED_DECODED, MAX_SHARED_UPDATES)
 
         /** The live 3D tile being dealt with, and when BlueMap told of it. */

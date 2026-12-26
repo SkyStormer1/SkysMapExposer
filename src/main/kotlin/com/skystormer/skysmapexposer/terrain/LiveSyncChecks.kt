@@ -170,7 +170,7 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         val fromFlat = HashMap<Int, Long>()
         for ((cell, known) in record.compare(job.dimension, tx, tz, hashes, flat.fetchedAt)) {
             // A date says more than the record does.
-            val changedAfter = if (known > 0L && flat.modifiedAtMs == 0L) known + VoxySyncPolicy.KNOWN_SLACK_MS else 0L
+            val changedAfter = if (known > 0L && flat.modifiedAtMs == 0L) known + SyncPolicy.KNOWN_SLACK_MS else 0L
             val blueMaps = has3dGround(job, tx, tz, tileSize, cell)
             val explored = changedAfter > 0L && hasOlderVisit(job, tx, tz, tileSize, cell, changedAfter)
             if (explored && !explored3d) fromFlat[cell] = changedAfter

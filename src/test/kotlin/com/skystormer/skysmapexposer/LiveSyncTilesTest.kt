@@ -20,7 +20,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncSurface.syncSurfaceTile
 import com.skystormer.skysmapexposer.terrain.LiveSyncTools
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.terrain.SurfaceChunkBuilder
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import net.minecraft.core.registries.Registries
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biomes
@@ -92,7 +92,7 @@ class LiveSyncTilesTest {
         assertTrue(hires.sync().done)
         for (x in 0..1) for (z in 0..1) {
             assertEquals(20, game.top(x * 16 + 5, z * 16 + 9), "$x $z")
-            assertTrue(VoxySyncIndex.isHires3d(packed(x, z)), "$x $z")
+            assertTrue(SyncIndex.isHires3d(packed(x, z)), "$x $z")
         }
         assertEquals(Blocks.STONE, game.block(3, 20, 3))
         assertEquals(4, hires.job.syncedNow.get())
@@ -258,7 +258,7 @@ class LiveSyncTilesTest {
         assertTrue(flat.sync().done)
         for (x in 0..2) for (z in 0..2) {
             assertEquals(30, game.top(x * 16 + 3, z * 16 + 3), "$x $z")
-            assertTrue(packed(x, z) > 0 && !VoxySyncIndex.isHires3d(packed(x, z)), "$x $z")
+            assertTrue(packed(x, z) > 0 && !SyncIndex.isHires3d(packed(x, z)), "$x $z")
         }
         assertEquals(9, flat.job.syncedNow.get())
         flat.asked.clear()
@@ -290,7 +290,7 @@ class LiveSyncTilesTest {
         everywhere.tiles += flat.tiles
         everywhere.sync()
         assertEquals(30, game.top(5, 5))
-        assertFalse(VoxySyncIndex.isHires3d(packed(0, 0)))
+        assertFalse(SyncIndex.isHires3d(packed(0, 0)))
     }
 
     @Test
@@ -333,7 +333,7 @@ class LiveSyncTilesTest {
         assertEquals(30, game.top(35, 35))
         val patch = game.patches.single()
         assertEquals(9, patch.fillEmpty.cardinality())
-        assertEquals(VoxySyncIndex.hashOf(packed(2, 2)), patch.hashes[2 * 32 + 2])
+        assertEquals(SyncIndex.hashOf(packed(2, 2)), patch.hashes[2 * 32 + 2])
         assertEquals(flat.asked.size, flat.asked.toSet().size, "each tile asked for once")
     }
 

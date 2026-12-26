@@ -169,7 +169,7 @@ object LiveSync {
         return true
     }
 
-    /** Opens Voxy again for [current] after errors in a row, as it may have closed the world it had ([VoxyGuard.reopen]). */
+    /** Opens Voxy again for [current] after errors in a row, as it may have closed the world it had ([SyncGuard.reopen]). */
     private fun openVoxyAnew(current: LiveSyncJob, level: ClientLevel) {
         if (!current.voxy.reopen || System.nanoTime() - current.voxyTriedAt < VOXY_RETRY_NS) return
         current.voxyTriedAt = System.nanoTime()
@@ -243,7 +243,7 @@ object LiveSync {
         val z = layout.blockZ(hz)
         val records = listOfNotNull(job.session.flatRecord.takeIf { voxy }) + if (copies) job.copies.map { it.flat } else emptyList()
         return records.flatMapTo(HashSet()) {
-            it.lookAgain(job.dimension, x until x + layout.tileSize, z until z + layout.tileSize, job.flatTileSize, saidAt - VoxySyncPolicy.KNOWN_SLACK_MS)
+            it.lookAgain(job.dimension, x until x + layout.tileSize, z until z + layout.tileSize, job.flatTileSize, saidAt - SyncPolicy.KNOWN_SLACK_MS)
         }
     }
 

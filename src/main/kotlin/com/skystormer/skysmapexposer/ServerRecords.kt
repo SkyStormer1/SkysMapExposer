@@ -8,7 +8,7 @@ import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FarWorlds
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import com.skystormer.skysmapexposer.terrain.seenByYou
 import java.nio.file.Files
 import java.nio.file.Path
@@ -53,7 +53,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
      * ([leftUndrawn]). You were there, but nothing of what you saw is on the map.
      */
     val neverDrawn = VisitLog(folder, io, "never-drawn", named = ::key)
-    val voxySyncIndex = VoxySyncIndex(folder, io, named = ::key)
+    val voxySyncIndex = SyncIndex(folder, io, named = ::key)
 
     /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
     val keptGround = VisitLog(folder, io, "voxy-kept", named = ::key)
@@ -95,7 +95,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
      * [LAND_BEFORE] where your map had land of its own before Bobby showed it the server's.
      */
     val givenLand = VisitLog(folder, io, "given-land", named = ::key)
-    val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync", named = ::key)
+    val worldMapSyncIndex = SyncIndex(folder, io, prefix = "worldmap-sync", named = ::key)
 
     /**
      * For each map: the minute land that is not yours was last written into each of its chunks. The other records are for

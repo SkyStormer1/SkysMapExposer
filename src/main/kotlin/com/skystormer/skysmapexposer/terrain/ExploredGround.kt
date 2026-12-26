@@ -160,7 +160,7 @@ internal fun VoxyTarget.deliver(
     session: Session,
     dimension: String,
     chunk: BuiltChunk,
-    planned: VoxyChunk,
+    planned: SyncChunk,
     hash24: Int,
     hires3d: Boolean,
     emptySection: LevelChunkSection,
@@ -173,7 +173,7 @@ internal fun VoxyTarget.deliver(
     val seenAtPlanning = planned.seenMs
     // Nor over what the server sent for Voxy since the plan was made.
     val canIngest = { canStillIngest() && session.seenInVoxyMillis(dimension, cx, cz) <= seenAtPlanning }
-    val fillsEmpty = planned.action == VoxySyncPolicy.ChunkAction.FILL_EMPTY
+    val fillsEmpty = planned.action == SyncPolicy.ChunkAction.FILL_EMPTY
     val worlds = session.records.voxyWorlds
     val known = worlds.isAbout(dimension, cx, cz, worldId)
     if (fillsEmpty || (known && !session.mayHoldExplored(dimension, cx, cz, synced))) {
@@ -188,7 +188,7 @@ internal fun VoxyTarget.deliver(
                 session.records.voxyServed.forget(dimension, cx, cz)
             }
             worlds.note(dimension, cx, cz, worldId)
-            VoxyInLine.game.gave(dimension, cx, cz, VoxySyncIndex.pack(hash24, chunk.maxOccupiedSection, hires3d))
+            VoxyInLine.game.gave(dimension, cx, cz, SyncIndex.pack(hash24, chunk.maxOccupiedSection, hires3d))
         }
         return given
     }

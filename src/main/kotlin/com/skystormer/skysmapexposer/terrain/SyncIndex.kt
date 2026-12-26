@@ -21,7 +21,7 @@ import java.util.concurrent.Executor
  *  - `-1` ([EXTERNAL]): Voxy already holds real/external terrain here (kept in memory only, never saved);
  *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
  */
-class VoxySyncIndex(
+class SyncIndex(
     folder: Path,
     io: Executor,
     prefix: String = "voxy-sync",
@@ -124,7 +124,7 @@ class VoxySyncIndex(
     /** Whether the chunk is still as it was planned: not visited since (nor just now), and its record unchanged. */
     internal fun isCurrent(visits: VisitLog, dimension: String, pos: ChunkPos, expected: Int, seenAtPlanning: Long): Boolean {
         val seen = visits.lastSeenMillis(dimension, pos.x(), pos.z())
-        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return false
+        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= SyncPolicy.SELF_VOXEL_GRACE_MS)) return false
         return get(dimension, pos.x(), pos.z()) == expected
     }
 
@@ -293,7 +293,7 @@ class VoxySyncIndex(
  * Pure decision rules for Voxy chunk priority (self-generated vs BlueMap voxels) and immediate
  * quality upgrades/downgrades. Kept free of Minecraft classes so it can be unit-tested directly.
  */
-object VoxySyncPolicy {
+object SyncPolicy {
 
     /**
      * Grace window after a player visits a chunk so delayed BlueMap tile renders flushed after
@@ -346,7 +346,7 @@ object VoxySyncPolicy {
         if (isLoadedNow) return ChunkAction.SKIP
         if (emptyInVoxy) return ChunkAction.FILL_EMPTY
         if (syncedPacked > 0) {
-            val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+            val existing3d = SyncIndex.isHires3d(syncedPacked)
             if (!existing3d && targetHires3d) return ChunkAction.REPLACE
             if (existing3d && !targetHires3d) return if (allowQualityDowngrade) ChunkAction.REPLACE else ChunkAction.SKIP
             return if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
@@ -379,9 +379,9 @@ object VoxySyncPolicy {
         ChunkAction.FILL_EMPTY -> true
         ChunkAction.REPLACE -> {
             if (syncedPacked > 0) {
-                val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+                val existing3d = SyncIndex.isHires3d(syncedPacked)
                 if (existing3d != targetHires3d) true
-                else VoxySyncIndex.hashOf(syncedPacked) != tileHash24
+                else SyncIndex.hashOf(syncedPacked) != tileHash24
             } else {
                 true
             }

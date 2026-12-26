@@ -4,7 +4,7 @@ import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.overlay.XaeroGapStore
 import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FlatRecord
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -124,12 +124,12 @@ class SavedFilesTest {
 
     @Test
     fun chunksGivenToVoxyReadAreCountedAndAreSavedAsTheyWere() {
-        val flat = VoxySyncIndex.pack(0x123456, 7)
-        val detailed = VoxySyncIndex.pack(0xABCDEF, 9, hires3d = true)
+        val flat = SyncIndex.pack(0x123456, 7)
+        val detailed = SyncIndex.pack(0xABCDEF, 9, hires3d = true)
         assertEquals(0x47123456, flat)
         assertEquals(0x69ABCDEF, detailed)
         put("voxy-sync-minecraft_overworld.bin", synced(first to flat, second to detailed))
-        val index = VoxySyncIndex(folder, Runnable::run)
+        val index = SyncIndex(folder, Runnable::run)
         assertEquals(2, index.count(world))
         assertEquals(1, index.countHires3d(world))
         assertEquals(flat, index.get(world, -1, 2))
@@ -140,15 +140,15 @@ class SavedFilesTest {
         assertTrue(index.isExternal(world, -1, 2))
         assertEquals(1, index.count(world))
         assertArrayEquals(synced(second to detailed), saved("voxy-sync-minecraft_overworld.bin"))
-        assertEquals(1, VoxySyncIndex(folder, Runnable::run).count(world))
+        assertEquals(1, SyncIndex(folder, Runnable::run).count(world))
     }
 
     @Test
     fun chunksGivenToVoxyAreCountedWithWhatTheSmallFileSays() {
-        val detailed = VoxySyncIndex.pack(1, 2, hires3d = true)
-        put("worldmap-sync-minecraft_overworld.bin", synced(first to VoxySyncIndex.pack(3, 4)))
+        val detailed = SyncIndex.pack(1, 2, hires3d = true)
+        put("worldmap-sync-minecraft_overworld.bin", synced(first to SyncIndex.pack(3, 4)))
         Files.write(folder.resolve("worldmap-sync-minecraft_overworld.bin.new"), journal(first to 0, second to detailed))
-        val index = VoxySyncIndex(folder, Runnable::run, prefix = "worldmap-sync")
+        val index = SyncIndex(folder, Runnable::run, prefix = "worldmap-sync")
         assertEquals(1, index.count(world))
         assertEquals(1, index.countHires3d(world))
         index.save()

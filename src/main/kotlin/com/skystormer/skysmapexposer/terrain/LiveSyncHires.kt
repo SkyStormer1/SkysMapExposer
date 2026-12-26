@@ -18,7 +18,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSync.syncRadius
 /** Writing one of BlueMap's 3D tiles into Voxy ([syncHiresTile]). */
 internal object LiveSyncHires {
 
-    /** [changedAfter] says for a chunk when the tile is known to have changed after, or 0 ([VoxySyncPolicy.isNewer]). */
+    /** [changedAfter] says for a chunk when the tile is known to have changed after, or 0 ([SyncPolicy.isNewer]). */
     internal fun syncHiresTile(
         job: LiveSyncJob,
         detailed: LiveSyncTools.Detailed,
@@ -54,7 +54,7 @@ internal object LiveSyncHires {
         val candidates = ArrayList<ChunkPos>(4)
         for (cz in minCz..maxCz) for (cx in minCx..maxCx) {
             if ((syncRadius > 0 && (abs(cx - cxCentre) > radiusChunks || abs(cz - czCentre) > radiusChunks)) || ServerData.covers("Voxy", job.dimension, cx, cz)) {
-                if (VoxySyncIndex.isHires3d(index.get(job.dimension, cx, cz)) || changedAfter(ChunkPos(cx, cz)) > 0L) skipped = true
+                if (SyncIndex.isHires3d(index.get(job.dimension, cx, cz)) || changedAfter(ChunkPos(cx, cz)) > 0L) skipped = true
                 continue
             }
             // Loaded, the game keeps Voxy's own up to date.
@@ -68,9 +68,9 @@ internal object LiveSyncHires {
 
         val target = job.target ?: return Looked(false)
         val plan = job.voxy.ask({ it.chunks.isEmpty() }) {
-            LiveSyncVoxy.plan(
+            LiveSyncFar.plan(
                 job, target, candidates, hires3d = true, forceNetwork, checkContentHash, nowMs, changedAfter,
-                leaveOut = { _, synced -> over3dCap && !VoxySyncIndex.isHires3d(synced) }, downgrade = { false },
+                leaveOut = { _, synced -> over3dCap && !SyncIndex.isHires3d(synced) }, downgrade = { false },
             )
         }
         if (job.stopped) return Looked(false)
@@ -79,17 +79,17 @@ internal object LiveSyncHires {
         fun looked(settled: Boolean, failed: Boolean = false) = Looked(settled, failed, if (job.hiresUndated == false) 0L else plan.againAt)
         if (planned.isEmpty()) return looked(!skipped)
 
-        val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }
-        // Without a date the tile would be thrown away once downloaded ([VoxySyncPolicy.shouldApplyTile]).
+        val allTileNewer = planned.all { it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }
+        // Without a date the tile would be thrown away once downloaded ([SyncPolicy.shouldApplyTile]).
         if (job.hiresUndated == true && allTileNewer &&
-            planned.all { it.seenMs > 0L && !VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs) }
+            planned.all { it.seenMs > 0L && !SyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs) }
         ) return looked(!skipped)
         if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerHires) { job.checkedNotNewerHires[coord] }
             if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return Looked(true)
         }
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
-            VoxySyncPolicy.ifModifiedSinceHeader(planned.minOf { it.seenMs }, job.blueMap.serverClockOffsetMs)
+            SyncPolicy.ifModifiedSinceHeader(planned.minOf { it.seenMs }, job.blueMap.serverClockOffsetMs)
         } else null
 
         beforeFetch()
@@ -97,8 +97,8 @@ internal object LiveSyncHires {
         var failed = false
         // For ground you explored, no tile kept from before you had been gone long enough.
         val downloadedFrom = planned.maxOf {
-            if (it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
-                it.seenMs + VoxySyncPolicy.UNDATED_GRACE_MS
+            if (it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && SyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
+                it.seenMs + SyncPolicy.UNDATED_GRACE_MS
             } else 0L
         }
         fun fetchRecent(tx: Int, tz: Int, force: Boolean, since: String?): FetchResult<DecodedHires> {
@@ -131,7 +131,7 @@ internal object LiveSyncHires {
 
         val stage2Now = System.currentTimeMillis()
         val written = job.voxy.ask {
-            LiveSyncVoxy.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
+            LiveSyncFar.write(job, target, planned, hires3d = true, emptySection, hashOf = { item ->
                 item.hashFrom3d(layout, stage2Now, forceNetwork, if (primary.modifiedAtMs == 0L) changedAfter(item.pos) else 0L) { loaded[it] }
             }) { detailed.build(it, allTiles) }
         } ?: return looked(false, failed = !job.stopped)

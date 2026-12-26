@@ -11,8 +11,8 @@ import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.TransferTracker
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.SyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
 import com.sun.net.httpserver.HttpServer
 import net.minecraft.world.level.ChunkPos
@@ -83,15 +83,15 @@ class VoxySyncTest {
 
     @Test
     fun `a record in doubt stays BlueMap ground with another hash, and only if nothing was noted since`() {
-        val index = VoxySyncIndex(java.nio.file.Files.createTempDirectory("doubt"), { it.run() })
+        val index = SyncIndex(java.nio.file.Files.createTempDirectory("doubt"), { it.run() })
         index.put("d", 1, 2, 0xABCDEF, 7, hires3d = true)
         val record = index.get("d", 1, 2)
-        assertEquals(VoxySyncIndex.pack(0xABCDEF, 7, true), record)
+        assertEquals(SyncIndex.pack(0xABCDEF, 7, true), record)
         assertTrue(index.doubt("d", 1, 2, record))
         val now = index.get("d", 1, 2)
-        assertTrue(VoxySyncIndex.isHires3d(now))
-        assertEquals(7, VoxySyncIndex.maxSectionOffsetOf(now))
-        assertFalse(VoxySyncIndex.hashOf(now) == 0xABCDEF)
+        assertTrue(SyncIndex.isHires3d(now))
+        assertEquals(7, SyncIndex.maxSectionOffsetOf(now))
+        assertFalse(SyncIndex.hashOf(now) == 0xABCDEF)
         assertFalse(index.doubt("d", 1, 2, record))
         assertFalse(index.doubt("d", 9, 9, 0))
         assertEquals(1, index.count("d"))
@@ -108,8 +108,8 @@ class VoxySyncTest {
     }
 
     @Test
-    fun `VoxySyncIndex persists synced chunk hashes, tracks 3D quality incrementally in O(1), and keeps external flags in memory only`(@TempDir folder: Path) {
-        val index = VoxySyncIndex(folder, Direct())
+    fun `SyncIndex persists synced chunk hashes, tracks 3D quality incrementally in O(1), and keeps external flags in memory only`(@TempDir folder: Path) {
+        val index = SyncIndex(folder, Direct())
         index.put(Config.OVERWORLD, 3, -5, hash24 = 0x123456, maxSectionOffset = 9, hires3d = false)
         index.put(Config.OVERWORLD, 3, -4, hash24 = 0x654321, maxSectionOffset = 12, hires3d = true)
         index.markExternal(Config.OVERWORLD, 4, -5)
@@ -131,15 +131,15 @@ class VoxySyncTest {
         index.put(Config.OVERWORLD, 3, -4, hash24 = 0x654321, maxSectionOffset = 12, hires3d = true)
         val surfacePacked = index.get(Config.OVERWORLD, 3, -5)
         val hiresPacked = index.get(Config.OVERWORLD, 3, -4)
-        assertEquals(0x123456, VoxySyncIndex.hashOf(surfacePacked))
-        assertEquals(9, VoxySyncIndex.maxSectionOffsetOf(surfacePacked))
-        assertFalse(VoxySyncIndex.isHires3d(surfacePacked))
-        assertEquals(0x654321, VoxySyncIndex.hashOf(hiresPacked))
-        assertEquals(12, VoxySyncIndex.maxSectionOffsetOf(hiresPacked))
-        assertTrue(VoxySyncIndex.isHires3d(hiresPacked))
+        assertEquals(0x123456, SyncIndex.hashOf(surfacePacked))
+        assertEquals(9, SyncIndex.maxSectionOffsetOf(surfacePacked))
+        assertFalse(SyncIndex.isHires3d(surfacePacked))
+        assertEquals(0x654321, SyncIndex.hashOf(hiresPacked))
+        assertEquals(12, SyncIndex.maxSectionOffsetOf(hiresPacked))
+        assertTrue(SyncIndex.isHires3d(hiresPacked))
         index.save()
 
-        val reloaded = VoxySyncIndex(folder, Direct())
+        val reloaded = SyncIndex(folder, Direct())
         assertEquals(2, reloaded.count(Config.OVERWORLD))
         assertEquals(1, reloaded.countHires3d(Config.OVERWORLD))
         assertEquals(surfacePacked, reloaded.get(Config.OVERWORLD, 3, -5))
@@ -150,13 +150,13 @@ class VoxySyncTest {
     @Test
     fun `combineHashes24 is deterministic and order-independent`() {
         // The hash of multiple contributing tiles must not depend on traversal order.
-        val h1 = VoxySyncIndex.combineHashes24(intArrayOf(0x112233, 0x445566, 0x778899))
-        val h2 = VoxySyncIndex.combineHashes24(intArrayOf(0x778899, 0x112233, 0x445566))
-        val h3 = VoxySyncIndex.combineHashes24(intArrayOf(0x445566, 0x778899, 0x112233))
+        val h1 = SyncIndex.combineHashes24(intArrayOf(0x112233, 0x445566, 0x778899))
+        val h2 = SyncIndex.combineHashes24(intArrayOf(0x778899, 0x112233, 0x445566))
+        val h3 = SyncIndex.combineHashes24(intArrayOf(0x445566, 0x778899, 0x112233))
         assertEquals(h1, h2)
         assertEquals(h2, h3)
         assertTrue(h1 != 0)
-        assertTrue(h1 != VoxySyncIndex.combineHashes24(intArrayOf(0x112233, 0x445566, 0x778898)))
+        assertTrue(h1 != SyncIndex.combineHashes24(intArrayOf(0x112233, 0x445566, 0x778898)))
     }
 
     @Test
@@ -188,10 +188,10 @@ class VoxySyncTest {
             return BlueMapPicture.decode(0, 0, size, png)
         }
 
-        val a = VoxySyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 64), 0, 0)
-        val same = VoxySyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 64), 0, 0)
-        val changedColor = VoxySyncIndex.chunkHash24(tileWith(0xFFAA4422.toInt(), 64), 0, 0)
-        val changedHeight = VoxySyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 65), 0, 0)
+        val a = SyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 64), 0, 0)
+        val same = SyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 64), 0, 0)
+        val changedColor = SyncIndex.chunkHash24(tileWith(0xFFAA4422.toInt(), 64), 0, 0)
+        val changedHeight = SyncIndex.chunkHash24(tileWith(0xFF558844.toInt(), 65), 0, 0)
 
         assertEquals(a, same)
         assertTrue(a != changedColor)
@@ -205,30 +205,30 @@ class VoxySyncTest {
         val west = tile(0)
         val east = tile(1)
         val chunkX = 31
-        assertTrue(VoxySyncIndex.hasCompleteSurface(listOf(west, east), chunkX, 0))
-        assertFalse(VoxySyncIndex.hasCompleteSurface(listOf(west), chunkX, 0))
-        val hash = VoxySyncIndex.chunkHash24(listOf(west, east), chunkX, 0)
-        assertEquals(hash, VoxySyncIndex.chunkHash24(listOf(east, west), chunkX, 0))
+        assertTrue(SyncIndex.hasCompleteSurface(listOf(west, east), chunkX, 0))
+        assertFalse(SyncIndex.hasCompleteSurface(listOf(west), chunkX, 0))
+        val hash = SyncIndex.chunkHash24(listOf(west, east), chunkX, 0)
+        assertEquals(hash, SyncIndex.chunkHash24(listOf(east, west), chunkX, 0))
         east.colour[0] = 0
-        assertFalse(VoxySyncIndex.hasCompleteSurface(listOf(west, east), chunkX, 0))
-        assertTrue(hash != VoxySyncIndex.chunkHash24(listOf(west, east), chunkX, 0))
+        assertFalse(SyncIndex.hasCompleteSurface(listOf(west, east), chunkX, 0))
+        assertTrue(hash != SyncIndex.chunkHash24(listOf(west, east), chunkX, 0))
     }
 
     @Test
     fun `external ownership removes the previous synced entry from disk`(@TempDir folder: Path) {
-        val index = VoxySyncIndex(folder, Direct())
+        val index = SyncIndex(folder, Direct())
         index.put(Config.OVERWORLD, 2, 3, 0x112233, 8, true)
         index.save()
         index.markExternal(Config.OVERWORLD, 2, 3)
         index.save()
-        val reloaded = VoxySyncIndex(folder, Direct())
+        val reloaded = SyncIndex(folder, Direct())
         assertEquals(0, reloaded.get(Config.OVERWORLD, 2, 3))
         assertEquals(0, reloaded.countHires3d(Config.OVERWORLD))
     }
 
     @Test
     fun `ingest only records accepted chunks and abandons plans invalidated by a real visit`(@TempDir folder: Path) {
-        val index = VoxySyncIndex(folder, Direct())
+        val index = SyncIndex(folder, Direct())
         val visits = VisitLog(folder, Direct())
         val dimension = Config.OVERWORLD
         val chunk = BuiltChunk(ChunkPos(4, 5), -4, emptyArray(), emptyArray(), emptyArray(), 0, 7)
@@ -236,7 +236,7 @@ class VoxySyncTest {
         assertEquals(0, index.get(dimension, 4, 5))
         assertTrue(index.ingestIfCurrent(visits, dimension, chunk, 0, 0, 123, false, { true }, { true }))
         val planned = index.get(dimension, 4, 5)
-        assertEquals(123, VoxySyncIndex.hashOf(planned))
+        assertEquals(123, SyncIndex.hashOf(planned))
         assertFalse(index.ingestIfCurrent(visits, dimension, chunk, 0, 0, 456, true, { true }, { error("stale plan was ingested") }))
         visits.record(dimension, 4, 5, Clock.nowMinutes())
         index.remove(dimension, 4, 5)
@@ -246,7 +246,7 @@ class VoxySyncTest {
 
     @Test
     fun `DebounceQueue coalesces bursts and honors max wait`() {
-        val queue = VoxySyncIndex.DebounceQueue()
+        val queue = SyncIndex.DebounceQueue()
         queue.mark(1, 2, 1_000L)
         queue.mark(1, 2, 10_000L)
         assertNull(queue.pollReady(20_000L, debounceMs = 15_000L, maxWaitMs = 30_000L))
@@ -346,58 +346,58 @@ class VoxySyncTest {
         ground.record(Config.OVERWORLD, 1, 2, 77)
         ground.save(Direct())
         assertEquals(77, VisitLog(folder, shut, "downloaded-ground").lastSeen(Config.OVERWORLD, 1, 2))
-        VoxySyncIndex(folder, Direct()).also { it.put(Config.OVERWORLD, 3, 4, hash24 = 5, maxSectionOffset = 1) }.save()
-        val index = VoxySyncIndex(folder, shut)
+        SyncIndex(folder, Direct()).also { it.put(Config.OVERWORLD, 3, 4, hash24 = 5, maxSectionOffset = 1) }.save()
+        val index = SyncIndex(folder, shut)
         index.remove(Config.OVERWORLD, 3, 4)
         index.save(Direct())
-        assertEquals(0, VoxySyncIndex(folder, shut).count(Config.OVERWORLD))
+        assertEquals(0, SyncIndex(folder, shut).count(Config.OVERWORLD))
     }
 
     @Test
-    fun `VoxySyncPolicy prioritizes recent self voxels, refuses missing Last-Modified over visited chunks, and handles upgrades and downgrades`() {
+    fun `SyncPolicy prioritizes recent self voxels, refuses missing Last-Modified over visited chunks, and handles upgrades and downgrades`() {
         val now = 10_000_000L
         val recentVisit = now - 30_000L
         val oldVisit = now - 600_000L
-        val surfacePacked = VoxySyncIndex.pack(hash24 = 0x112233, maxSectionOffset = 8, hires3d = false)
-        val hiresPacked = VoxySyncIndex.pack(hash24 = 0x445566, maxSectionOffset = 10, hires3d = true)
+        val surfacePacked = SyncIndex.pack(hash24 = 0x112233, maxSectionOffset = 8, hires3d = false)
+        val hiresPacked = SyncIndex.pack(hash24 = 0x445566, maxSectionOffset = 10, hires3d = true)
 
         assertEquals(
-            VoxySyncPolicy.ChunkAction.SKIP,
-            VoxySyncPolicy.planChunk(true, emptyInVoxy = true, syncedPacked = 0, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = true, nowMs = now),
+            SyncPolicy.ChunkAction.SKIP,
+            SyncPolicy.planChunk(true, emptyInVoxy = true, syncedPacked = 0, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = true, nowMs = now),
         )
         assertEquals(
-            VoxySyncPolicy.ChunkAction.SKIP,
-            VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = recentVisit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
+            SyncPolicy.ChunkAction.SKIP,
+            SyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = recentVisit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
         )
 
-        val planOld = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = oldVisit, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
-        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, planOld)
+        val planOld = SyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = oldVisit, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER, planOld)
         assertFalse(
-            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 30_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+            SyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + 30_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
         )
         // A missing Last-Modified must NOT fabricate nowMs to overwrite player-visited chunks, even for live SSE.
         assertFalse(
-            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = 0L, tileHash24 = 0x1, isLiveSse = true, nowMs = now),
+            SyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = 0L, tileHash24 = 0x1, isLiveSse = true, nowMs = now),
         )
         assertTrue(
-            VoxySyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + VoxySyncPolicy.SELF_VOXEL_GRACE_MS + 1_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
+            SyncPolicy.shouldApplyTile(planOld, 0, targetHires3d = false, visitSeenMs = oldVisit, tileModifiedMs = oldVisit + SyncPolicy.SELF_VOXEL_GRACE_MS + 1_000L, tileHash24 = 0x1, isLiveSse = false, nowMs = now),
         )
 
-        val upgrade = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = surfacePacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = false, checkContentHash = false, nowMs = now)
-        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE, upgrade)
-        assertTrue(VoxySyncPolicy.shouldApplyTile(upgrade, surfacePacked, targetHires3d = true, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x112233, isLiveSse = false, nowMs = now))
+        val upgrade = SyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = surfacePacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(SyncPolicy.ChunkAction.REPLACE, upgrade)
+        assertTrue(SyncPolicy.shouldApplyTile(upgrade, surfacePacked, targetHires3d = true, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x112233, isLiveSse = false, nowMs = now))
 
-        val downgrade = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
-        assertEquals(VoxySyncPolicy.ChunkAction.REPLACE, downgrade)
-        assertTrue(VoxySyncPolicy.shouldApplyTile(downgrade, hiresPacked, targetHires3d = false, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x445566, isLiveSse = false, nowMs = now))
+        val downgrade = SyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = true, isLiveSse = false, checkContentHash = false, nowMs = now)
+        assertEquals(SyncPolicy.ChunkAction.REPLACE, downgrade)
+        assertTrue(SyncPolicy.shouldApplyTile(downgrade, hiresPacked, targetHires3d = false, visitSeenMs = 0L, tileModifiedMs = 0L, tileHash24 = 0x445566, isLiveSse = false, nowMs = now))
 
         assertEquals(
-            VoxySyncPolicy.ChunkAction.SKIP,
-            VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
+            SyncPolicy.ChunkAction.SKIP,
+            SyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = hiresPacked, visitSeenMs = 0L, coverBeforeMs = 0L, targetHires3d = false, allowQualityDowngrade = false, isLiveSse = true, checkContentHash = false, nowMs = now),
         )
 
-        assertNull(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, null))
-        assertTrue(VoxySyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
+        assertNull(SyncPolicy.ifModifiedSinceHeader(oldVisit, null))
+        assertTrue(SyncPolicy.ifModifiedSinceHeader(oldVisit, 0L) != null)
     }
 
     private val minute = 60_000L
@@ -405,8 +405,8 @@ class VoxySyncTest {
     /** Whether live sync writes a tile over ground you explored, having been there at minute 100. */
     private fun writes(modified: Long = 0L, changedAfter: Long = 0L, now: Long = 200L, live: Boolean = false): Boolean {
         val visit = 100 * minute
-        val action = VoxySyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = visit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = live, checkContentHash = true, nowMs = now * minute)
-        return VoxySyncPolicy.shouldApplyTile(action, 0, targetHires3d = true, visitSeenMs = visit, tileModifiedMs = modified * minute, tileHash24 = 1, isLiveSse = live, changedAfterMs = changedAfter * minute, nowMs = now * minute)
+        val action = SyncPolicy.planChunk(false, emptyInVoxy = false, syncedPacked = 0, visitSeenMs = visit, coverBeforeMs = 0L, targetHires3d = true, allowQualityDowngrade = false, isLiveSse = live, checkContentHash = true, nowMs = now * minute)
+        return SyncPolicy.shouldApplyTile(action, 0, targetHires3d = true, visitSeenMs = visit, tileModifiedMs = modified * minute, tileHash24 = 1, isLiveSse = live, changedAfterMs = changedAfter * minute, nowMs = now * minute)
     }
 
     @Test
@@ -435,15 +435,15 @@ class VoxySyncTest {
         assertFalse(writes(changedAfter = 101, now = 101, live = true))
         assertFalse(writes(changedAfter = 101, now = 109, live = true))
         assertTrue(writes(changedAfter = 101, now = 110, live = true))
-        assertEquals(110 * minute, VoxySyncPolicy.lookAgainAt(visit, 101 * minute, 101 * minute))
-        assertEquals(0L, VoxySyncPolicy.lookAgainAt(visit, 101 * minute, 110 * minute))
-        assertEquals(0L, VoxySyncPolicy.lookAgainAt(visit, 99 * minute, 101 * minute))
-        assertEquals(0L, VoxySyncPolicy.lookAgainAt(0L, 99 * minute, 101 * minute))
+        assertEquals(110 * minute, SyncPolicy.lookAgainAt(visit, 101 * minute, 101 * minute))
+        assertEquals(0L, SyncPolicy.lookAgainAt(visit, 101 * minute, 110 * minute))
+        assertEquals(0L, SyncPolicy.lookAgainAt(visit, 99 * minute, 101 * minute))
+        assertEquals(0L, SyncPolicy.lookAgainAt(0L, 99 * minute, 101 * minute))
     }
 
     @Test
     fun `trying a tile again keeps when BlueMap told of it, and only news makes it newer`() {
-        val queue = VoxySyncIndex.DebounceQueue()
+        val queue = SyncIndex.DebounceQueue()
         queue.mark(1, 2, 1_000L)
         queue.mark(1, 2, 3_000L)
         assertEquals(1 to 2, queue.pollReady(20_000L, 10_000L, 25_000L))
@@ -557,9 +557,9 @@ class VoxySyncTest {
     }
 
     @Test
-    fun `VoxySyncIndex save ignores RejectedExecutionException when session IO executor is shut down`(@TempDir folder: Path) {
+    fun `SyncIndex save ignores RejectedExecutionException when session IO executor is shut down`(@TempDir folder: Path) {
         val executor = Executors.newSingleThreadExecutor()
-        val index = VoxySyncIndex(folder, executor)
+        val index = SyncIndex(folder, executor)
         index.put(Config.OVERWORLD, 1, 2, 0x123456, 10, hires3d = true)
         executor.shutdownNow()
         index.save()
@@ -581,7 +581,7 @@ class VoxySyncTest {
 
     @Test
     fun `live 3D changes still waiting are known when the job ends, with when BlueMap told of them`() {
-        val queue = VoxySyncIndex.DebounceQueue()
+        val queue = SyncIndex.DebounceQueue()
         queue.mark(1, 1, 1_000L)
         queue.mark(2, 2, 2_000L)
         assertEquals(1 to 1, queue.pollReady(11_000L, 10_000L, 25_000L))
@@ -597,7 +597,7 @@ class VoxySyncTest {
         val now = 10_000_000L
         val recentVisit = now - 30_000L
         val oldVisit = now - 600_000L
-        val syncedPacked = VoxySyncIndex.pack(hash24 = 0xABCDEF, maxSectionOffset = 0, hires3d = false)
+        val syncedPacked = SyncIndex.pack(hash24 = 0xABCDEF, maxSectionOffset = 0, hires3d = false)
 
         assertEquals(
             WorldMapSyncPolicy.ChunkAction.SKIP,
@@ -697,25 +697,25 @@ class VoxySyncTest {
     }
 
     @Test
-    fun `VoxySyncIndex with worldmap-sync prefix persists separately from voxy-sync`(@TempDir folder: Path) {
-        val voxyIndex = VoxySyncIndex(folder, Direct(), prefix = "voxy-sync")
-        val wmIndex = VoxySyncIndex(folder, Direct(), prefix = "worldmap-sync")
+    fun `SyncIndex with worldmap-sync prefix persists separately from voxy-sync`(@TempDir folder: Path) {
+        val voxyIndex = SyncIndex(folder, Direct(), prefix = "voxy-sync")
+        val wmIndex = SyncIndex(folder, Direct(), prefix = "worldmap-sync")
         voxyIndex.put(Config.OVERWORLD, 2, 3, hash24 = 0x111111, maxSectionOffset = 8, hires3d = true)
         wmIndex.put(Config.OVERWORLD, 2, 3, hash24 = 0x222222, maxSectionOffset = 0, hires3d = false)
         voxyIndex.save()
         wmIndex.save()
 
-        val reloadedVoxy = VoxySyncIndex(folder, Direct(), prefix = "voxy-sync")
-        val reloadedWm = VoxySyncIndex(folder, Direct(), prefix = "worldmap-sync")
-        assertEquals(0x111111, VoxySyncIndex.hashOf(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
-        assertTrue(VoxySyncIndex.isHires3d(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
-        assertEquals(0x222222, VoxySyncIndex.hashOf(reloadedWm.get(Config.OVERWORLD, 2, 3)))
-        assertFalse(VoxySyncIndex.isHires3d(reloadedWm.get(Config.OVERWORLD, 2, 3)))
+        val reloadedVoxy = SyncIndex(folder, Direct(), prefix = "voxy-sync")
+        val reloadedWm = SyncIndex(folder, Direct(), prefix = "worldmap-sync")
+        assertEquals(0x111111, SyncIndex.hashOf(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
+        assertTrue(SyncIndex.isHires3d(reloadedVoxy.get(Config.OVERWORLD, 2, 3)))
+        assertEquals(0x222222, SyncIndex.hashOf(reloadedWm.get(Config.OVERWORLD, 2, 3)))
+        assertFalse(SyncIndex.isHires3d(reloadedWm.get(Config.OVERWORLD, 2, 3)))
     }
 
     @Test
-    fun `VoxySyncIndex count stays exact across transitions, reload, and repeated queries in O(1)`(@TempDir folder: Path) {
-        val index = VoxySyncIndex(folder, Direct())
+    fun `SyncIndex count stays exact across transitions, reload, and repeated queries in O(1)`(@TempDir folder: Path) {
+        val index = SyncIndex(folder, Direct())
         assertEquals(0, index.count(Config.OVERWORLD))
         assertEquals(0, index.countHires3d(Config.OVERWORLD))
 
@@ -759,12 +759,12 @@ class VoxySyncTest {
         // Reload initializes both counts from disk.
         index.put(Config.OVERWORLD, 4, 0, hash24 = 7, maxSectionOffset = 10, hires3d = true)
         index.save()
-        val reloaded = VoxySyncIndex(folder, Direct())
+        val reloaded = SyncIndex(folder, Direct())
         assertEquals(2, reloaded.count(Config.OVERWORLD))
         assertEquals(1, reloaded.countHires3d(Config.OVERWORLD))
 
         // Bulk O(1) check: 50,000 entries queried 5,000 times must stay exact and fast.
-        val large = VoxySyncIndex(folder.resolve("large"), Direct())
+        val large = SyncIndex(folder.resolve("large"), Direct())
         for (i in 0 until 50_000) {
             large.put(Config.OVERWORLD, i, 0, hash24 = i and 0xFFFFFF, maxSectionOffset = 1, hires3d = false)
         }
@@ -778,7 +778,7 @@ class VoxySyncTest {
 
     @Test
     fun `DebounceQueue size tracks marks, coalescing, polling, and clear`() {
-        val queue = VoxySyncIndex.DebounceQueue()
+        val queue = SyncIndex.DebounceQueue()
         assertEquals(0, queue.size())
         queue.mark(1, 2, 1_000L)
         assertEquals(1, queue.size())

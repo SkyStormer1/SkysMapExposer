@@ -136,7 +136,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 !TerrainFill.syncMayWork() ||
                 job.session.tiles.busy.get() > 0 ||
                 System.currentTimeMillis() < tiles.nextRetryAt ||
-                (job.voxyEnabled && LiveSyncVoxy.isBehind()) ||
+                (job.voxyEnabled && LiveSyncFar.isBehind()) ||
                 ServerData.diskFull ||
                 (!job.voxyEnabled && job.copies.isEmpty() && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
             )
