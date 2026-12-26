@@ -23,7 +23,7 @@ internal object JourneyMapGroundUnder {
         for (i in tops.indices) when (tops[i]) {
             Top.PLANT -> under[i] = height[i] - below(i)
             Top.TREE -> {
-                val nearest = open.minByOrNull { val dx = (it shr 4) - (i shr 4); val dz = (it and 15) - (i and 15); dx * dx + dz * dz }
+                val nearest = nearest(open, i)
                 val ground = if (nearest == null) lowest - TRUNK else if (tops[nearest] == Top.PLANT) height[nearest] - below(nearest) else height[nearest].toInt()
                 under[i] = ground.coerceAtMost(height[i] - 1)
             }
@@ -31,6 +31,10 @@ internal object JourneyMapGroundUnder {
         }
         return under
     }
+
+    /** The one of [columns] nearest to column [i]; null if there are none. */
+    fun nearest(columns: List<Int>, i: Int): Int? =
+        columns.minByOrNull { val dx = (it shr 4) - (i shr 4); val dz = (it and 15) - (i and 15); dx * dx + dz * dz }
 
     const val NONE = Int.MIN_VALUE
 
