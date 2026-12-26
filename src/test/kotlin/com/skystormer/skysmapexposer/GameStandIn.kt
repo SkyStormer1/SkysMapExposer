@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.serverdata.ServerRange
 import com.skystormer.skysmapexposer.terrain.DrawnGround
 import com.skystormer.skysmapexposer.terrain.LiveSync
+import com.skystormer.skysmapexposer.terrain.SyncTarget
 import com.skystormer.skysmapexposer.terrain.TerrainFill
 import com.skystormer.skysmapexposer.terrain.VoxyTarget
 import com.skystormer.skysmapexposer.terrain.readGround
@@ -66,6 +67,7 @@ internal class GameStandIn(folder: Path, url: String = "http://127.0.0.1:1/") : 
     val session: Session = Session::class.java.getDeclaredConstructor(Config.Server::class.java, ServerRecords::class.java)
         .apply { isAccessible = true }.newInstance(Config.Server(listOf("test"), url, mapOf(OVERWORLD to "world")), records)
     val target: VoxyTarget = targetOf(identifier)
+    val sync: SyncTarget get() = target.sync(session, OVERWORLD)
     val engine: WorldEngine = voxy.getOrCreate(identifier)!!
 
     init {
@@ -102,6 +104,9 @@ internal class GameStandIn(folder: Path, url: String = "http://127.0.0.1:1/") : 
 
     /** Voxy for the world with this [seed], which it does not have open. */
     fun targetOf(seed: Long): VoxyTarget = targetOf(WorldIdentifier(Level.OVERWORLD, seed, BuiltinDimensionTypes.OVERWORLD))
+
+    /** The same for live sync. */
+    fun syncOf(seed: Long): SyncTarget = targetOf(seed).sync(session, OVERWORLD)
 
     /** The drive has this many bytes free, as last asked. */
     fun driveHas(free: Long) = (ServerData::class.java.getDeclaredField("disk").apply { isAccessible = true }.get(null) as DiskSpace).note(free)
@@ -175,6 +180,8 @@ internal class GameStandIn(folder: Path, url: String = "http://127.0.0.1:1/") : 
         // Its own way of stopping waits for threads it does not have.
         VoxyInstance::class.java.getDeclaredField("isRunning").apply { isAccessible = true }.setBoolean(voxy, false)
         records.io.shutdown()
+        // Or the folder is deleted from under the last saves.
+        records.io.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     /** Puts [value] in a static field until this is closed. */

@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.terrain
 
 import com.skystormer.skysmapexposer.Config
+import com.skystormer.skysmapexposer.Session
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
@@ -11,7 +12,7 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory
  * is installed (its classes are compiled against, never shipped), and each only gets chunks it
  * has nothing better for.
  */
-interface FillTarget {
+internal interface FillTarget {
     val name: String
 
     /**
@@ -44,6 +45,9 @@ interface FillTarget {
 
     /** After each small area; [last] once more when the fill is over, so what it wrote last shows too. */
     fun afterBatch(last: Boolean = false) {}
+
+    /** The same mod for live sync in [dimension], for what it has on record there. */
+    fun sync(session: Session, dimension: String): SyncTarget? = null
 
     /** Once the fill is over, however it ended, dropped or not: let go of what it held for the fill. */
     fun finished() {}

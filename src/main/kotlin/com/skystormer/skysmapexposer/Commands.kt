@@ -209,7 +209,6 @@ object Commands {
             MapPrep.status()?.let { source.sendFeedback(Component.literal(it)) }
             LiveSync.status()?.let { source.sendFeedback(Component.literal(it)) }
             LiveSync.worldMapStatus()?.let { source.sendFeedback(Component.literal(it)) }
-            LiveSync.copiesStatus()?.let { source.sendFeedback(Component.literal(it)) }
         }
         val locked = LockedPlayers.count()
         if (locked > 0) say(Ui.plural("skysmapexposer.cmd.locked_on_players", locked))

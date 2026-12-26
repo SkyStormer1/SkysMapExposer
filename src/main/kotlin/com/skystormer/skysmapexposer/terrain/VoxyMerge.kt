@@ -20,53 +20,40 @@ private const val SECTION_BLOCKS = 16 * 16 * 16
  * its ingest does after that step. False if [canWrite] or Voxy closing stopped it part way.
  */
 internal fun mergeSeen(engine: WorldEngine, chunk: BuiltChunk, minY: Int, height: Int, hasSky: Boolean, canWrite: () -> Boolean): Boolean {
-    val seen = chunk.seen ?: return false
-    // Without sky light (the Nether) a flat tile shows the ground under the roof, not the top.
-    if (seen is FlatGround && !hasSky) return true
     val air = Blocks.AIR.defaultBlockState()
     val mapper = engine.mapper
     val ground = readGround(engine, chunk.pos, minY, height)
     val changed = BooleanArray(height / 16)
-    val old = Array(height) { air }
-    val built = Array(height) { air }
-    val change = ColumnChange(height)
-    for (z in 0 until 16) for (x in 0 until 16) {
-        for (y in 0 until height) {
-            val id = ground[DrawnGround.cell(x, y, z)]
-            old[y] = if (Mapper.isAir(id)) air else mapper.getBlockStateFromBlockId(Mapper.getBlockId(id))
-            built[y] = chunk.sections[y shr 4].getBlockState(x, y and 15, z)
-        }
-        change.clear()
-        seen.column(x, z, old, built, change)
-        // A new block takes the biome of the ground you saw under it; air has none in Voxy.
-        var biome = -1
-        for (y in 0 until height) {
-            val cell = DrawnGround.cell(x, y, z)
-            val was = ground[cell]
-            if (!Mapper.isAir(was)) biome = Mapper.getBiomeId(was)
-            val state = change.states[y]
-            if (state == null && !change.light[y]) continue
-            val s = y shr 4
-            val sky = if (hasSky && y >= change.skyFrom) 15 else chunk.skyLight[s].get(x, y and 15, z)
-            val light = (chunk.blockLight[s].get(x, y and 15, z) shl 4) or sky
-            val now = when {
-                state == null -> Mapper.withLight(was, light)
-                state.isAir -> Mapper.airWithLight(light)
-                else -> {
-                    //? if >=26.4 {
-                    /*val guessed = chunk.sections[s].getBiome(x, y and 15, z)
-                    *///?} else {
-                    val guessed = chunk.sections[s].getNoiseBiome(x shr 2, (y and 15) shr 2, z shr 2)
-                    //?}
-                    val own = if (biome >= 0) biome else mapper.inOrder(guessed)
-                    Mapper.composeMappingId(light.toByte(), mapper.getIdForBlockState(state), own)
-                }
+    // A new block takes the biome of the ground you saw under it; air has none in Voxy.
+    var biome = -1
+    val went = mergeSeen(chunk, height, hasSky, was = { cell -> ground[cell].let { if (Mapper.isAir(it)) air else mapper.getBlockStateFromBlockId(Mapper.getBlockId(it)) } }) { cell, change ->
+        val y = cell shr 8
+        val was = ground[cell]
+        if (y == 0) biome = -1
+        if (!Mapper.isAir(was)) biome = Mapper.getBiomeId(was)
+        if (!change.lit) return@mergeSeen
+        val state = change.state
+        val light = (change.block shl 4) or change.sky
+        val s = y shr 4
+        val now = when {
+            state == null -> Mapper.withLight(was, light)
+            state.isAir -> Mapper.airWithLight(light)
+            else -> {
+                val (x, z) = (cell and 15) to ((cell shr 4) and 15)
+                //? if >=26.4 {
+                /*val guessed = chunk.sections[s].getBiome(x, y and 15, z)
+                *///?} else {
+                val guessed = chunk.sections[s].getNoiseBiome(x shr 2, (y and 15) shr 2, z shr 2)
+                //?}
+                val own = if (biome >= 0) biome else mapper.inOrder(guessed)
+                Mapper.composeMappingId(light.toByte(), mapper.getIdForBlockState(state), own)
             }
-            if (now == was) continue
-            ground[cell] = now
-            changed[s] = true
         }
+        if (now == was) return@mergeSeen
+        ground[cell] = now
+        changed[s] = true
     }
+    if (!went) return false
     for (s in changed.indices) {
         if (!changed[s]) continue
         if (!engine.isLive || !canWrite()) return false

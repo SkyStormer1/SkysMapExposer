@@ -9,7 +9,7 @@ import com.skystormer.skysmapexposer.Ui
  *
  * @param startedIn the name of the dimension the fill started in, for the notes.
  */
-class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
+internal class FillProgress(targets: List<FillTarget>, private val startedIn: String) {
 
     /** Every mod the fill started with, dropped or not: each is told when the fill ends ([FillTarget.finished]). */
     val all: List<FillTarget> = targets.toList()

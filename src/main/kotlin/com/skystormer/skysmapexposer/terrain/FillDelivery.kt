@@ -52,10 +52,10 @@ internal object FillDelivery {
                     val hash = hashes[chunk.pos] ?: continue
                     // Record index ownership only when Voxy accepted every section.
                     val accepted = progress.use(target, nowIn()) {
-                        target.deliver(job.session, job.dimension, chunk, planned, hash, is3d, job.makers.emptySection,
+                        target.sync(job.session, job.dimension).deliver(job.session.visits, job.dimension, chunk, planned, hash, is3d, job.makers.emptySection,
                             canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
-                    } == true
+                    } == Delivered.TAKEN
                     if (accepted) went(job, target, chunk.pos, is3d)
                 } else {
                     val form = made[target]
@@ -69,7 +69,10 @@ internal object FillDelivery {
                             { visits.seenSince(job.dimension, x, z, plan.at) || loadedForFill(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
                         ) { target.accept(chunk, form) }
                     } == true
-                    if (ok) went(job, target, chunk.pos, is3d)
+                    if (!ok) continue
+                    // For live sync, which goes on from here.
+                    hashes[chunk.pos]?.let { job.session.records.syncOf(target.name).index.put(job.dimension, chunk.pos.x(), chunk.pos.z(), it, chunk.maxOccupiedSection, is3d) }
+                    went(job, target, chunk.pos, is3d)
                 }
             }
         }
@@ -120,7 +123,7 @@ internal object FillDelivery {
                     val mask = columns[column] ?: progress.use(target, nowIn()) { target.wantsSectionColumn(column.first, column.second) } ?: continue
                     columns[column] = mask
                     val synced = job.session.voxySyncIndex.get(job.dimension, x, z)
-                    val planned = SyncChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
+                    val planned = SyncChunk.plan(job.session, job.dimension, pos, synced, job.session.seenInVoxyMillis(job.dimension, x, z), VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
                     if (planned.action != SyncPolicy.ChunkAction.SKIP) {
                         wanting += target
                         plan.voxy[pos] = planned
@@ -177,13 +180,14 @@ internal object FillDelivery {
             chunks.removeAll { wanted[it].isNullOrEmpty() }
         }
 
-        /** What BlueMap has for each chunk that is for Voxy, by [hashOf]. One that gives null is not for Voxy after all. */
+        /** What BlueMap has for each chunk, by [hashOf]. One that gives null is not for Voxy after all. */
         fun hashes(hashOf: (SyncChunk) -> Int?): Map<ChunkPos, Int> {
             val hashes = HashMap<ChunkPos, Int>()
             for (pos in chunks) {
                 val targets = wanted[pos] ?: continue
-                if (targets.none { it is VoxyTarget }) continue
-                val hash = hashOf(voxy[pos] ?: continue)
+                // The others only get a chunk where they have nothing.
+                val planned = voxy[pos]?.takeIf { targets.any { it is VoxyTarget } } ?: SyncChunk(pos, SyncPolicy.ChunkAction.FILL_EMPTY, 0, 0L)
+                val hash = hashOf(planned)
                 if (hash == null) targets.removeAll { it is VoxyTarget } else hashes[pos] = hash
             }
             return hashes

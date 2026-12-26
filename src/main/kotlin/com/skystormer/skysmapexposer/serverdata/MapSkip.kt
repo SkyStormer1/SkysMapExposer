@@ -24,8 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object MapSkip {
 
-    /** A chunk Bobby shows that is not yours: the server's, or else BlueMap's. */
-    private class Note(val servers: Boolean) {
+    /** A chunk Bobby shows that is not as you saw it: the server's, or else BlueMap's; [yours] is one you did see, with something of BlueMap's in it. */
+    private class Note(val servers: Boolean, val yours: Boolean) {
         /** The map was offered it, and that is written down. */
         @Volatile var offered = false
     }
@@ -52,7 +52,8 @@ object MapSkip {
     fun made(chunk: LevelChunk?, tag: CompoundTag?) {
         if (chunk == null || tag == null) return
         val servers = SavedChunk.isServers(tag)
-        if (servers || tag.getBooleanOr(SavedChunk.BLUEMAP, false)) notes[chunk] = Note(servers)
+        val yours = SavedChunk.isOverSeen(tag)
+        if (servers || yours || tag.getBooleanOr(SavedChunk.BLUEMAP, false)) notes[chunk] = Note(servers, yours)
     }
 
     /** Whether a map must not draw [chunk]. Asked for each chunk a map looks at, on its own threads. */
@@ -65,6 +66,8 @@ object MapSkip {
         if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
         val records = ServerRecords.current ?: return false
         if (note == null) return false
+        // Far terrain takes up what BlueMap shows there, your map only if you let it (live sync's own setting for it).
+        if (note.yours) return true
         val dimension = MapExposerClient.dimensionOf(chunk.level)
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.

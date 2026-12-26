@@ -549,7 +549,6 @@ object SettingsScreen {
                 +choice("skysmapexposer.settings.live_sync_radius", "skysmapexposer.settings.live_sync_radius_tip", "voxySyncRadius", Config.VOXY_SYNC_RADII, ::blocksLabel)
                 +StatusEntry({ LiveSync.status() ?: "" })
                 +StatusEntry({ LiveSync.worldMapStatus() ?: "" })
-                +StatusEntry({ LiveSync.copiesStatus() ?: "" })
             }
             // Filling the ticked mods from BlueMap's 3D map ([TerrainFill]): how far, and a start/stop button, with how
             // it is going underneath.

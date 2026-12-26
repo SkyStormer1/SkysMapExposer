@@ -18,12 +18,20 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.Looked
 import com.skystormer.skysmapexposer.terrain.LiveSyncSurface.syncSurfaceTile
 import com.skystormer.skysmapexposer.terrain.LiveSyncTools
+import com.skystormer.skysmapexposer.terrain.BuiltChunk
+import com.skystormer.skysmapexposer.terrain.Has
+import com.skystormer.skysmapexposer.terrain.SyncChunk
+import com.skystormer.skysmapexposer.terrain.SyncTarget
+import com.skystormer.skysmapexposer.terrain.Write
+import com.skystormer.skysmapexposer.terrain.mergeSeen
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.biomes.LowresSource
 import com.skystormer.skysmapexposer.terrain.SurfaceChunkBuilder
 import com.skystormer.skysmapexposer.terrain.SyncIndex
 import net.minecraft.core.registries.Registries
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.biome.Biomes
+import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainerFactory
@@ -57,9 +65,9 @@ class LiveSyncTilesTest {
     private val plains by lazy { TestGround.registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS) }
     private val air by lazy { LevelChunkSection(factory) }
 
-    private fun job(source: Config.TerrainFillSource = Config.TerrainFillSource.HYBRID, voxy: Boolean = true, map: Boolean = false) = LiveSyncJob(
-        game.session, OVERWORLD, "world", source, game.target.takeIf { voxy }, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
-        MIN_Y, HEIGHT, map, game.level, emptyList(), emptyList(), emptyList(), voxy,
+    private fun job(source: Config.TerrainFillSource = Config.TerrainFillSource.HYBRID, voxy: Boolean = true, map: Boolean = false, vararg mods: SyncTarget) = LiveSyncJob(
+        game.session, OVERWORLD, "world", source, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
+        MIN_Y, HEIGHT, map, game.level, emptyList(), listOfNotNull(game.sync.takeIf { voxy }) + mods, emptyList(),
     )
 
     // ---- 3D ----
@@ -78,8 +86,9 @@ class LiveSyncTilesTest {
         fun sync(x: Int = 0, z: Int = 0, live: Boolean = false, check: Boolean = false, changedAfter: (ChunkPos) -> Long = { 0L }): Looked {
             val rebuilder = ChunkRebuilder(TestGround.blocks, BiomePicker.build(TestGround.registries, OVERWORLD), factory, MIN_Y, HEIGHT)
             val detailed = LiveSyncTools.Detailed(BlueMap.HiresLayout(32, offset, offset), ChunkRebuilder.Textures(TestGround.NAMES), rebuilder)
-            return syncHiresTile(job, detailed, x, z, live, check, air,
-                { tx, tz, _, _ -> asked += tx to tz; tiles[tx to tz] ?: FetchResult.Empty }, {}, changedAfter).also { game.settle() }
+            return job.far.fold(Looked(true)) { all, mod ->
+                all + syncHiresTile(job, mod, detailed, x, z, live, check, air, { tx, tz, _, _ -> asked += tx to tz; tiles[tx to tz] ?: FetchResult.Empty }, {}, changedAfter)
+            }.also { game.settle() }
         }
     }
 
@@ -246,7 +255,7 @@ class LiveSyncTilesTest {
         fun sync(x: Int = 0, z: Int = 0, live: Boolean = false, check: Boolean = false): Looked {
             val source = LowresSource(40, hasSea = true) { tx, tz -> (tiles[tx to tz] as? FetchResult.Hit)?.value?.tile }
             val builder = SurfaceChunkBuilder(BlockGuesser(TestGround.registries, OVERWORLD) { 0x7F7F7F }, null, factory, TestGround.registries, 40, MIN_Y, HEIGHT, plains)
-            return syncSurfaceTile(job, x, z, 40, live, check, builder.takeIf { job.voxyEnabled }, source, air, null, HashMap(),
+            return syncSurfaceTile(job, x, z, 40, live, check, builder.takeIf { job.far.isNotEmpty() }, source, air, null, HashMap(),
                 { tx, tz, _, _ -> asked += tx to tz; tiles[tx to tz] ?: FetchResult.Empty }).also { game.settle() }
         }
     }
@@ -355,9 +364,10 @@ class LiveSyncTilesTest {
     @Test
     fun `with trouble in Voxy your map still gets the tile, and Voxy gets it later`() {
         val job = job(Config.TerrainFillSource.SURFACE, map = true)
-        val works = job.target
+        val voxy = job.far.single()
+        val works = voxy.sync
         // Of a world Voxy does not have open.
-        job.target = game.targetOf(5L)
+        voxy.sync = game.syncOf(5L)
         val flat = Flat(job)
         for (x in 0..1) for (z in 0..1) flat.field(x, z, 30)
         val looked = flat.sync()
@@ -365,17 +375,17 @@ class LiveSyncTilesTest {
         assertEquals(9, game.patches.single().fillEmpty.cardinality())
         assertNull(game.top(5, 5))
         assertFalse(game.session.voxySyncIndex.isExternal(OVERWORLD, 0, 0), "not put down as not ours")
-        assertTrue(job.voxy.error != null && !job.stopped && !job.failed)
+        assertTrue(voxy.guard.error != null && !job.stopped && !job.failed)
 
-        val hires = Hires(job = job(Config.TerrainFillSource.DETAILED_3D).also { it.target = game.targetOf(5L) })
+        val hires = Hires(job = job(Config.TerrainFillSource.DETAILED_3D).also { it.far.single().sync = game.syncOf(5L) })
         hires.field(0, 0, 20)
         assertTrue(hires.sync().let { it.failed && !it.settled })
         assertEquals(emptyList<Pair<Int, Int>>(), hires.asked, "nothing is downloaded for it")
 
-        job.target = works
+        voxy.sync = works
         assertTrue(flat.sync().settled)
         assertEquals(30, game.top(5, 5))
-        assertNull(job.voxy.error)
+        assertNull(voxy.guard.error)
     }
 
     @Test
@@ -399,5 +409,178 @@ class LiveSyncTilesTest {
         hires.job.stopped = true
         assertFalse(hires.sync().settled)
         assertNull(game.top(5, 5))
+    }
+
+    // ---- the same for every mod ----
+
+    /** A far terrain mod that keeps its land as the game's sections, and says what the others say. */
+    private inner class Other(override val name: String = "Bobby") : SyncTarget {
+        override val records = game.records.syncOf(name)
+        val land = HashMap<ChunkPos, Array<Section>>()
+
+        /** Where [land] is only BlueMap's. */
+        val blueMaps = HashSet<ChunkPos>()
+        var asked = 0
+        var trouble: Throwable? = null
+        var answer: Write? = Write.Ready { true }
+
+        override fun has(positions: List<ChunkPos>): List<Has> {
+            trouble?.let { throw it }
+            asked += positions.size
+            return positions.map { if (it !in land) Has.NOTHING else if (it in blueMaps) Has.BLUEMAPS else Has.OTHERS }
+        }
+
+        override fun seenMillis(pos: ChunkPos, synced: Int) = game.records.visits.lastSeenMillis(OVERWORLD, pos.x(), pos.z())
+        override fun mayHoldReal(pos: ChunkPos, synced: Int) = pos in land && pos !in blueMaps
+
+        override fun whole(chunk: BuiltChunk, planned: SyncChunk, emptySection: LevelChunkSection): Write? {
+            if (answer !is Write.Ready) return answer
+            return Write.Ready {
+                land[chunk.pos] = Array(chunk.sections.size) { Section(chunk.minSectionY + it, chunk.sections[it], chunk.blockLight[it], chunk.skyLight[it]) }
+                blueMaps += chunk.pos
+                true
+            }
+        }
+
+        override fun merged(chunk: BuiltChunk, planned: SyncChunk, canWrite: () -> Boolean): Write? {
+            if (answer !is Write.Ready) return answer
+            val merged = mergeSeen(land.getValue(chunk.pos), chunk, hasSky = true) ?: return null
+            return Write.Ready { true.also { land[chunk.pos] = merged } }
+        }
+
+        fun block(x: Int, y: Int, z: Int): Block = land[ChunkPos(x shr 4, z shr 4)]?.get((y - MIN_Y) shr 4)?.blocks?.getBlockState(x and 15, y and 15, z and 15)?.block ?: Blocks.AIR
+        fun top(x: Int, z: Int): Int? = (MIN_Y + HEIGHT - 1 downTo MIN_Y).firstOrNull { block(x, it, z) != Blocks.AIR }
+
+        /** You were at the chunks under the tile a day ago: a stone field at 20 with a spawner in a cave. Returns when. */
+        fun explore(): Long {
+            val seen = System.currentTimeMillis() - 24 * 60 * 60_000L
+            for (x in 0..1) for (z in 0..1) {
+                game.records.sawReal(OVERWORLD, x, z, (seen / 60_000).toInt(), arrived = true)
+                val at = ChunkPos(x, z)
+                blueMaps -= at
+                land[at] = Array(HEIGHT / 16) { s -> Section(MIN_Y / 16 + s, LevelChunkSection(factory), null, null) }
+                for (y in MIN_Y..20) for (bx in 0..15) for (bz in 0..15) {
+                    val block = if (bx == 5 && bz == 5 && y == 3) Blocks.SPAWNER else if (y in 3..6) Blocks.AIR else Blocks.STONE
+                    land.getValue(at)[(y - MIN_Y) shr 4].blocks.setBlockState(bx, y and 15, bz, block.defaultBlockState(), false)
+                }
+                game.records.visits.record(OVERWORLD, x, z, (seen / 60_000).toInt(), seen)
+            }
+            return seen
+        }
+    }
+
+    private fun packed(mod: Other, x: Int, z: Int) = mod.records.index.get(OVERWORLD, x, z)
+
+    @Test
+    fun `new land is added to every mod ticked, and each has its own record of it`() {
+        val bobby = Other()
+        val dh = Other("Distant Horizons")
+        val hires = Hires(job = job(mods = arrayOf(bobby, dh)))
+        hires.field(0, 0, 20)
+        assertTrue(hires.sync().done)
+        for (mod in listOf(bobby, dh)) {
+            assertEquals(20, mod.top(20, 20), mod.name)
+            assertEquals(packed(0, 0), packed(mod, 0, 0), "the same as Voxy's")
+        }
+        assertEquals(20, game.top(20, 20))
+        val asked = bobby.asked
+        hires.asked.clear()
+        assertTrue(hires.sync().done)
+        assertEquals(emptyList<Pair<Int, Int>>(), hires.asked)
+        assertEquals(asked, bobby.asked, "what is on record is not asked for")
+    }
+
+    @Test
+    fun `of land you explored only what BlueMap shows newer is changed, time after time`() {
+        val bobby = Other()
+        val hires = Hires(job = job(voxy = false, mods = arrayOf(bobby)))
+        val seen = bobby.explore()
+        hires.field(0, 0, 21, "oak_planks")
+        hires.sync(live = true)
+        assertEquals(20, bobby.top(8, 8), "not known to be newer than your visit")
+        assertTrue(hires.sync(live = true) { seen + 60_000L }.done)
+        fun underground() {
+            assertEquals(Blocks.SPAWNER, bobby.block(5, 3, 5))
+            assertEquals(Blocks.AIR, bobby.block(8, 4, 8), "the cave")
+            assertEquals(Blocks.STONE, bobby.block(8, 20, 8))
+        }
+        assertEquals(Blocks.OAK_PLANKS, bobby.block(8, 21, 8))
+        underground()
+        assertTrue(bobby.blueMaps.isEmpty(), "still yours")
+        // The next change knows it is yours too, though the record says it was synced.
+        assertTrue(packed(bobby, 0, 0) > 0)
+        hires.field(0, 0, 22, "oak_planks")
+        assertTrue(hires.sync(live = true).done)
+        assertEquals(22, bobby.top(8, 8))
+        underground()
+        // You go there: the record is gone, and an older picture stays off it.
+        bobby.explore()
+        assertEquals(0, packed(bobby, 0, 0))
+        hires.sync(live = true)
+        assertEquals(20, bobby.top(8, 8))
+    }
+
+    @Test
+    fun `land filled in before there were records counts as BlueMap's, and is not downloaded again`() {
+        val bobby = Other()
+        val hires = Hires(job = job(voxy = false, mods = arrayOf(bobby)))
+        hires.field(0, 0, 20)
+        hires.sync()
+        for (x in 0..1) for (z in 0..1) bobby.records.index.remove(OVERWORLD, x, z)
+        hires.asked.clear()
+        assertTrue(hires.sync().done)
+        assertEquals(emptyList<Pair<Int, Int>>(), hires.asked)
+        assertTrue(SyncIndex.isHires3d(packed(bobby, 0, 0)))
+        hires.field(0, 0, 5, "dirt")
+        assertTrue(hires.sync(live = true).done)
+        assertEquals(5, bobby.top(8, 8), "a change is put in, all of it")
+    }
+
+    @Test
+    fun `a mod still busy with a place is tried again soon, and one that can't is left alone`() {
+        val dh = Other("Distant Horizons")
+        val hires = Hires(job = job(voxy = false, mods = arrayOf(dh)))
+        hires.field(0, 0, 20)
+        dh.answer = Write.Later
+        val looked = hires.sync(live = true)
+        assertTrue(!looked.settled && !looked.failed && looked.againAt - System.currentTimeMillis() in 1L..60_000L)
+        assertEquals(0, packed(dh, 0, 0))
+        dh.answer = Write.Never
+        assertTrue(hires.sync(live = true).done)
+        assertTrue(dh.records.index.isExternal(OVERWORLD, 0, 0))
+        dh.answer = null
+        dh.records.index.remove(OVERWORLD, 0, 0)
+        assertFalse(hires.sync(live = true).settled, "refused is not dealt with")
+    }
+
+    @Test
+    fun `one mod in trouble does not keep the others from their land`() {
+        val bobby = Other().apply { trouble = IllegalStateException("not now") }
+        val dh = Other("Distant Horizons")
+        val job = job(Config.TerrainFillSource.SURFACE, mods = arrayOf(bobby, dh))
+        val flat = Flat(job)
+        for (x in -1..1) for (z in -1..1) flat.field(x, z, 30)
+        assertTrue(flat.sync().let { it.failed && !it.settled })
+        assertEquals(30, game.top(5, 5))
+        assertEquals(30, dh.top(5, 5))
+        assertNull(bobby.top(5, 5))
+        bobby.trouble = NoSuchMethodError("gone")
+        assertTrue(flat.sync().failed)
+        bobby.trouble = null
+        assertTrue(flat.sync().settled)
+        assertEquals(30, bobby.top(5, 5))
+        assertNull(job.far.first { it.name == "Bobby" }.guard.error)
+    }
+
+    @Test
+    fun `what the server sends one mod is only left out for that one`() {
+        game.serverSends(1, "Bobby")
+        val bobby = Other()
+        val dh = Other("Distant Horizons")
+        val hires = Hires(job = job(voxy = false, mods = arrayOf(bobby, dh)))
+        hires.field(0, 0, 20)
+        hires.sync()
+        assertNull(bobby.top(5, 5))
+        assertEquals(20, dh.top(5, 5))
     }
 }

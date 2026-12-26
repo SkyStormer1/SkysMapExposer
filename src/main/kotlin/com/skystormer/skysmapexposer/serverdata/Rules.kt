@@ -15,6 +15,9 @@ enum class Origin {
     /** Sent by the server over a chunk you saw yourself. The blocks the server hides were kept. */
     SERVER_OVER_SEEN,
 
+    /** You were there, and what BlueMap showed differently since was put in. */
+    BLUEMAP_OVER_SEEN,
+
     /** You were there. */
     SEEN,
 
@@ -55,7 +58,7 @@ object Rules {
         // Some of it is yours, kept from before. Replacing it completely would lose that on the second update.
         Origin.SERVER_OVER_SEEN -> if (isOlder(sentTime, held.time)) Action.KEEP else Action.MERGE
         // Yours. An older copy from the server would undo changes you saw, and one from the same second is no better.
-        Origin.SEEN -> if (sentTime <= held.time) Action.KEEP else Action.MERGE
+        Origin.SEEN, Origin.BLUEMAP_OVER_SEEN -> if (sentTime <= held.time) Action.KEEP else Action.MERGE
         Origin.UNKNOWN -> Action.KEEP
     }
 

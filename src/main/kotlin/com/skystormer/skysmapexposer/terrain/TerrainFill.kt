@@ -256,7 +256,7 @@ object TerrainFill {
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
             runCatching { job.session.saveVoxySync() }
-            runCatching { job.session.saveCopies() }
+            runCatching { job.session.saveOthers() }
             job.noted.countDown()
             // Live sync looks at it soon, as it can only find changes in ground it has on record.
             if (Config.farLiveSync) job.session.flatRecord.checkedAt.remove(job.dimension)

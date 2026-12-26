@@ -72,8 +72,6 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     val servedGround get() = records.servedGround
     val worldMapSyncIndex get() = records.worldMapSyncIndex
     val flatRecord get() = records.flatRecord
-    val bobbyFlat get() = records.bobbyFlat
-    val dhFlat get() = records.dhFlat
     val dhGround get() = records.dhGround
 
     /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
@@ -89,8 +87,8 @@ class Session private constructor(server: Config.Server, val records: ServerReco
     /** See [ServerRecords.saveVoxySync]. */
     fun saveVoxySync() = records.saveVoxySync()
 
-    /** See [ServerRecords.saveCopies]. */
-    fun saveCopies() = records.saveCopies()
+    /** See [ServerRecords.saveOthers]. */
+    fun saveOthers() = records.saveOthers()
 
     val regionAges = RegionAges(cacheWork)
     val tiles = TileStore(blueMap, blueMapFolder.resolve("tiles"), workers)

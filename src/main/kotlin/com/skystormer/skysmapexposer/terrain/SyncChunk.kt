@@ -5,7 +5,7 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import net.minecraft.world.level.ChunkPos
 
-/** What may be done with BlueMap's version of a chunk in Voxy, and what was known of it when that was planned: its sync record ([SyncIndex]) and when you last saw it, or 0. */
+/** What may be done with BlueMap's version of a chunk in a far terrain mod, and what was known of it when that was planned: its sync record ([SyncIndex]) and when you last saw it, or 0. */
 internal class SyncChunk(val pos: ChunkPos, val action: SyncPolicy.ChunkAction, val synced: Int, val seenMs: Long) {
 
     /** The highest section written there before, to be cleared if the new version is lower; null if nothing was. */
@@ -45,17 +45,16 @@ internal class SyncChunk(val pos: ChunkPos, val action: SyncPolicy.ChunkAction, 
 
     companion object {
         /**
-         * What may be done with chunk [pos], given its sync record [synced] and whether Voxy has nothing there ([SyncPolicy.planChunk]).
+         * What may be done with chunk [pos], given its sync record [synced], when you last saw it ([SyncTarget.seenMillis]) and whether the mod has nothing there ([SyncPolicy.planChunk]).
          * Not asked for chunks you have loaded: those are nobody's but the game's.
          */
         fun plan(
-            session: Session, dimension: String, pos: ChunkPos, synced: Int, emptyInVoxy: Boolean, hires3d: Boolean, downgrade: Boolean, nowMs: Long,
+            session: Session, dimension: String, pos: ChunkPos, synced: Int, seenMs: Long, isEmpty: Boolean, hires3d: Boolean, downgrade: Boolean, nowMs: Long,
             live: Boolean = false, checkContent: Boolean = false,
         ): SyncChunk {
-            val seenMs = session.seenInVoxyMillis(dimension, pos.x(), pos.z())
             val action = SyncPolicy.planChunk(
                 isLoadedNow = false,
-                emptyInVoxy = emptyInVoxy,
+                emptyInVoxy = isEmpty,
                 syncedPacked = synced,
                 visitSeenMs = seenMs,
                 coverBeforeMs = session.server.coverBefore[dimension] ?: 0L,

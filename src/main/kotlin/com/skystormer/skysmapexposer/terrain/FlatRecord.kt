@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.packXZ
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
 import java.io.DataOutputStream
+import net.minecraft.world.level.ChunkPos
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -26,7 +27,7 @@ import java.util.concurrent.Executor
  * ([SyncPolicy.isNewer]). While BlueMap says itself what changes, silence keeps a square known
  * ([heard]); so what you explored just before you left the server is still told apart when you come back.
  *
- * Bobby and Distant Horizons have a record each under another [prefix], for the ground filled in there ([CopySync]).
+ * Bobby and Distant Horizons have a record each under another [prefix], for what they have.
  */
 class FlatRecord(folder: Path, io: Executor, prefix: String = "voxy-flat", named: (String) -> String = { it }) : WholeRecord(folder, io, prefix, MAGIC, named) {
 
@@ -238,6 +239,14 @@ class FlatRecord(folder: Path, io: Executor, prefix: String = "voxy-flat", named
         private const val MAX_CELLS = 1 shl 16
 
         private fun side(size: Int): Int = (size + CELL - 1) / CELL
+
+        /** The chunks with some of square [cell] of a flat tile in them. */
+        fun chunksIn(tileX: Int, tileZ: Int, size: Int, cell: Int): List<ChunkPos> = blocks(tileX, tileZ, size, cell).let { (x, z) -> chunksOver(x, z) }
+
+        /** The chunks with some of blocks [x], [z] in them. */
+        fun chunksOver(x: IntRange, z: IntRange): List<ChunkPos> = buildList {
+            for (cz in (z.first shr 4)..(z.last shr 4)) for (cx in (x.first shr 4)..(x.last shr 4)) add(ChunkPos(cx, cz))
+        }
 
         /** How many squares a flat tile of [size] blocks has; those at its far edges may be cut short. */
         fun cells(size: Int): Int = side(size) * side(size)

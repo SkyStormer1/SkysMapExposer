@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncArea.buildSurfaceSpiral
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.changedAfterOver
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.has3dGround
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.hasOlderVisit
+import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.serverHasAll
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea.serverHasSome
 import com.skystormer.skysmapexposer.terrain.LiveSyncSurface.syncSurfaceTile
@@ -19,8 +20,6 @@ import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkZ
 import com.skystormer.skysmapexposer.terrain.LiveSync.syncRadius
-import com.skystormer.skysmapexposer.terrain.LiveSync.LIVE_RETRY_FOR_MS
-import com.skystormer.skysmapexposer.terrain.LiveSync.LIVE_RETRY_WAIT_MS
 
 /**
  * Finding what changed without being told: flat tiles are compared with how they looked when the 3D ground under them
@@ -30,7 +29,6 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
 
     private val tileSize = tools.tileSize
     private val detailed = tools.detailed
-    private val detailedForVoxy = tools.detailedForVoxy
     private val guide = tools.guide
     private val worldMapGuesses = tools.worldMapGuesses
     private val surfaceBuilder = tools.surfaceBuilder
@@ -42,13 +40,20 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         surfaceBuilder, tiles.lowresSource, emptySection, guide, worldMapGuesses, tiles::fetchSurfaceTile, changedAfter,
     )
 
-    /** [syncHiresTile] for 3D tile ([hx], [hz]); nothing to do where there is no 3D ground to make. */
+    /** [syncHiresTile] for 3D tile ([hx], [hz]) and each of [mods]; nothing to do where there is no 3D ground to make. */
     fun syncHires(
-        hx: Int, hz: Int, forceNetwork: Boolean, checkContentHash: Boolean,
+        hx: Int, hz: Int, forceNetwork: Boolean, checkContentHash: Boolean, mods: List<SyncedMod> = job.far,
         fetchTile: (Int, Int, Boolean, String?) -> FetchResult<DecodedHires> = tiles::fetchHiresTile, beforeFetch: () -> Unit = {}, changedAfter: (ChunkPos) -> Long = { 0L },
     ): Looked {
         if (detailed == null || emptySection == null) return Looked(true)
-        return syncHiresTile(job, detailed, hx, hz, forceNetwork, checkContentHash, emptySection, fetchTile, beforeFetch, changedAfter)
+        // What was just downloaded for one mod will do for the next.
+        val fresh = HashMap<Pair<Int, Int>, FetchResult<DecodedHires>>()
+        val fetchOnce = { x: Int, z: Int, force: Boolean, since: String? ->
+            fresh[x to z].takeIf { force } ?: fetchTile(x, z, force, since).also { if (force && it is FetchResult.Hit && mods.size > 1) fresh[x to z] = it }
+        }
+        return mods.fold(Looked(true)) { all, mod ->
+            if (job.stopped) all + Looked(false) else all + syncHiresTile(job, mod, detailed, hx, hz, forceNetwork, checkContentHash, emptySection, fetchOnce, beforeFetch, changedAfter)
+        }
     }
 
     // Tried once each between checks, so a flat tile that cannot be read never holds up the 3D ones.
@@ -61,9 +66,10 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         val z = hl.blockZ(hz)
         for (at in BlueMapPicture.tilesOver(x, z, x + hl.tileSize - 1, z + hl.tileSize - 1, tileSize)) {
             val (tx, tz) = at
-            if (at !in tiles.rendered || job.session.flatRecord.has(job.dimension, tx, tz, tileSize) || !flatTried.add(at)) continue
+            val without = job.far.filterNot { it.flat.has(job.dimension, tx, tz, tileSize) }
+            if (at !in tiles.rendered || without.isEmpty() || !flatTried.add(at)) continue
             val flat = tiles.fetchFlat(tx, tz) ?: continue
-            job.session.flatRecord.start(job.dimension, tx, tz, FlatRecord.hashes(flat.tile), flat.fetchedAt) { has3dGround(job, tx, tz, tileSize, it) }
+            for (mod in without) mod.flat.start(job.dimension, tx, tz, FlatRecord.hashes(flat.tile), flat.fetchedAt) { has3dGround(job, mod, tx, tz, tileSize, it) }
         }
     }
 
@@ -86,27 +92,13 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
 
     /** Whether what live sync may write there is 3D ground, not made from the flat tiles. */
     fun in3dRange(tx: Int, tz: Int): Boolean {
-        if (detailedForVoxy == null) return false
+        if (detailed == null || !job.far3d) return false
         val radius = HybridCore.within(job.source, syncRadius)
         return tileInRadius(tx, tz, tileSize, playerChunkX, playerChunkZ, radius)
     }
 
     /** Whether the 3D tiles may write over ground you explored there: past the most 3D ground, the flat ones do. */
-    fun exploredIn3d(tx: Int, tz: Int): Boolean = in3dRange(tx, tz) && !(
-        HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
-        )
-
-    // How often in a row the ground of a copy under a flat tile could not be brought up to date.
-    val copyTries = HashMap<Pair<Int, Int>, Int>()
-
-    // Those held for a copy now: more of the same tile's squares failing is one failure, not a longer wait for each.
-    val copyHeld = HashSet<Pair<Int, Int>>()
-
-    fun holdFlat(at: Pair<Int, Int>, again: Boolean) {
-        if (!again || !copyHeld.add(at)) return
-        val tries = copyTries.merge(at, 1, Int::plus) ?: 1
-        flatHeld[at] = System.currentTimeMillis() + minOf(LIVE_RETRY_WAIT_MS shl minOf(tries - 1, 10), LIVE_RETRY_FOR_MS)
-    }
+    private fun exploredIn3d(mod: SyncedMod, tx: Int, tz: Int): Boolean = in3dRange(tx, tz) && !HybridCore.isFull(job.source, mod.index, job.dimension)
 
     /**
      * Whether 3D [tile], as [kept], has all that a flat tile downloaded at [seenAt] shows: it was downloaded since, or since
@@ -114,29 +106,6 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
      */
     fun hasChange(tile: Pair<Int, Int>, kept: DecodedHires, seenAt: Long): Boolean = !job.liveHiresQueue.contains(tile) &&
         (kept.fetchedAt >= seenAt || (job.hears3d && job.heardSince in 1L until kept.fetchedAt))
-
-    /**
-     * Brings what [among] have of 3D tile ([hx], [hz]) up to date, from tiles that have what a flat one shows at [seenAt].
-     * [oldUntil] is about the chunks [inSquare] ([CopySync.update]).
-     */
-    fun syncCopies(among: List<LiveCopy>, hx: Int, hz: Int, seenAt: Long, oldUntil: Long, inSquare: (ChunkPos) -> Boolean = { true }): CopySync.Looked {
-        if (detailed == null) return CopySync.Looked(true)
-        return job.copySync.update(
-            among, detailed.layout, hx, hz,
-            tileAt = { tx, tz ->
-                val recent = synchronized(tiles.hiresCache) { tiles.hiresCache[tx to tz] }?.takeIf { hasChange(tx to tz, it, seenAt) }
-                when (val reply = if (recent != null) FetchResult.Hit(recent) else tiles.fetchHiresTile(tx, tz, forceNetwork = true, ifModifiedSince = null)) {
-                    is FetchResult.Hit -> CopySync.Got(reply.value.tile)
-                    is FetchResult.Failed -> CopySync.Got(null, failed = true)
-                    is FetchResult.NotModified, is FetchResult.Empty -> CopySync.Got(null)
-                }
-            },
-            build = detailed::build,
-            stopped = { job.stopped },
-            oldUntil = oldUntil,
-            inSquare = inSquare,
-        )
-    }
 
     // Tiles with land in them that the server sends now. BlueMap's changes there are looked at once it no longer does.
     val leftToServer = HashSet<Pair<Int, Int>>()
@@ -157,25 +126,34 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         if (flat == null) return
         flatChecked.checked(tx to tz, chunkX, chunkZ, radius)
         flatLeft -= tx to tz
-        if (job.copies.isNotEmpty() && detailed != null) {
-            val told = job.copySync.compare(tx, tz, tileSize, FlatRecord.hashes(flat.tile), flat.fetchedAt)
-            if (told && job.copySync.cells.none { it.tx == tx && it.tz == tz }) copyTries.remove(tx to tz)
-            holdFlat(tx to tz, again = !told)
-        }
-        if (!job.voxyEnabled) return
+        for (mod in job.far) if (!job.stopped) compareFlat(mod, tx, tz, flat)
+    }
+
+    private fun compareFlat(mod: SyncedMod, tx: Int, tz: Int, flat: LiveSyncJobs.DecodedSurface) {
         val hashes = FlatRecord.hashes(flat.tile)
-        val record = job.session.flatRecord
+        val record = mod.flat
+        // Filled by a version that kept no records: looking at all of it would download the 3D tiles of the whole fill again.
+        if (mod.name != "Voxy" && !record.has(job.dimension, tx, tz, tileSize)) record.start(job.dimension, tx, tz, hashes, flat.fetchedAt) { false }
+        val differing = record.compare(job.dimension, tx, tz, hashes, flat.fetchedAt)
+        if (differing.isEmpty()) return
+        val under = differing.keys.flatMap { FlatRecord.chunksIn(tx, tz, tileSize, it) }.distinct().filterNot { loadedForSync(job.dimension, it.x(), it.z()) }
+        // Not known whose it is, or not yet: the record stays as it is.
+        if (mod.guard.ask({ false }) { LiveSyncFar.learn(job, mod, under) } == null) {
+            flatLeft += tx to tz
+            return
+        }
         val in3d = in3dRange(tx, tz)
-        val explored3d = exploredIn3d(tx, tz)
+        val explored3d = exploredIn3d(mod, tx, tz)
         val fromFlat = HashMap<Int, Long>()
-        for ((cell, known) in record.compare(job.dimension, tx, tz, hashes, flat.fetchedAt)) {
+        for ((cell, known) in differing) {
             // A date says more than the record does.
             val changedAfter = if (known > 0L && flat.modifiedAtMs == 0L) known + SyncPolicy.KNOWN_SLACK_MS else 0L
-            val blueMaps = has3dGround(job, tx, tz, tileSize, cell)
-            val explored = changedAfter > 0L && hasOlderVisit(job, tx, tz, tileSize, cell, changedAfter)
+            val blueMaps = has3dGround(job, mod, tx, tz, tileSize, cell)
+            val explored = changedAfter > 0L && hasOlderVisit(job, mod, tx, tz, tileSize, cell, changedAfter)
             if (explored && !explored3d) fromFlat[cell] = changedAfter
             if (in3d && (blueMaps || (explored && explored3d))) {
-                changedCells += ChangedCell(tx, tz, cell, hashes.size, hashes[cell], flat.fetchedAt, changedAfter)
+                changedCells.removeIf { it.mod === mod && it.tx == tx && it.tz == tz && it.cell == cell }
+                changedCells += ChangedCell(mod, tx, tz, cell, hashes.size, hashes[cell], flat.fetchedAt, changedAfter)
             } else if (!blueMaps && cell !in fromFlat) {
                 record.set(job.dimension, tx, tz, hashes.size, cell, hashes[cell], flat.fetchedAt)
             } else if (blueMaps) flatLeft += tx to tz
@@ -186,14 +164,14 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         if (looked.failed) flatChecked.changed(tx to tz)
         if (!looked.done || job.stopped) return
         for (cell in fromFlat.keys) {
-            if (!has3dGround(job, tx, tz, tileSize, cell)) record.set(job.dimension, tx, tz, hashes.size, cell, hashes[cell], flat.fetchedAt)
+            if (!has3dGround(job, mod, tx, tz, tileSize, cell)) record.set(job.dimension, tx, tz, hashes.size, cell, hashes[cell], flat.fetchedAt)
         }
     }
 
     /** The flat tiles over 3D ground, the nearest first. */
     fun flatOver3d(): List<Pair<Int, Int>> {
         if (detailed == null) return emptyList()
-        val radius = if (job.copies.isNotEmpty()) syncRadius else HybridCore.within(job.source, syncRadius)
+        val radius = HybridCore.within(job.source, syncRadius)
         return buildSurfaceSpiral(tiles.rendered, tileSize, playerChunkX, playerChunkZ, radius)
     }
 }

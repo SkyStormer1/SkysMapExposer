@@ -92,6 +92,8 @@ class SavedChunk(private val factory: PalettedContainerFactory, private val minS
 
         /** The second the server's copy is from. Only chunks sent by the server have it. */
         private const val TIME = "bobbyserverside_time"
+        /** The second something of BlueMap's was last put into a chunk you saw. */
+        private const val BLUEMAP_OVER_SEEN = "skysmapexposer_over_seen"
         private const val OVER_SEEN = "bobbyserverside_over_seen"
 
         private fun isOthers(saved: CompoundTag) = saved.getIntOr("DataVersion", 0) != dataVersion()
@@ -105,6 +107,18 @@ class SavedChunk(private val factory: PalettedContainerFactory, private val minS
         }
 
         /**
+         * Notes in [root], made of the chunk in [saved] with what BlueMap showed differently put in, that it is still yours or
+         * the server's: only its look from above is newer.
+         */
+        fun noteOver(root: CompoundTag, saved: CompoundTag) {
+            if (isServers(saved)) return noteServer(root, saved.getLongOr(TIME, 0L), saved.getBooleanOr(OVER_SEEN, false))
+            root.putLong(BLUEMAP_OVER_SEEN, System.currentTimeMillis() / 1000L)
+        }
+
+        /** Whether the chunk in [saved] is one you saw with something of BlueMap's in it. */
+        fun isOverSeen(saved: CompoundTag): Boolean = BLUEMAP_OVER_SEEN in saved
+
+        /**
          * What Bobby has at a chunk, going by its notes alone. A chunk only counts as replaceable if a note says so. One without
          * any note is yours, so land is never lost because a note is missing.
          */
@@ -116,6 +130,7 @@ class SavedChunk(private val factory: PalettedContainerFactory, private val minS
             saved.getBooleanOr(OVER_SEEN, false) -> Held(Origin.SERVER_OVER_SEEN, saved.getLongOr(TIME, 0L))
             saved.getLongOr(TIME, 0L) != 0L -> Held(Origin.SERVER, saved.getLongOr(TIME, 0L))
             saved.getBooleanOr(BLUEMAP, false) -> Held(Origin.BLUEMAP, 0L)
+            isOverSeen(saved) -> Held(Origin.BLUEMAP_OVER_SEEN, saved.getLongOr(BLUEMAP_OVER_SEEN, 0L))
             // Bobby notes the millisecond it saved a chunk. A minute early, because clocks differ.
             else -> Held(Origin.SEEN, (saved.getLongOr("age", 0L) / 1000L - 60L).coerceAtLeast(0L))
         }

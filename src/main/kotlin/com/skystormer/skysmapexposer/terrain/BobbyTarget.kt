@@ -3,9 +3,10 @@ package com.skystormer.skysmapexposer.terrain
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
+import com.skystormer.skysmapexposer.backups.Backups
+import com.skystormer.skysmapexposer.backups.BobbyCopies
 import com.skystormer.skysmapexposer.biomes.DownloadedGuesses
-import com.skystormer.skysmapexposer.serverdata.Origin
-import com.skystormer.skysmapexposer.serverdata.Rules
+import com.skystormer.skysmapexposer.serverdata.Held
 import com.skystormer.skysmapexposer.serverdata.SavedChunk
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.Ui
@@ -32,12 +33,12 @@ import java.util.function.Supplier
  * files are never written behind its back. Only chunks Bobby has nothing saved for are written; a
  * chunk you later load for real replaces ours as usual. Chunks carry a [MARKER] tag.
  */
-class BobbyTarget private constructor(
+internal class BobbyTarget private constructor(
     private val level: ClientLevel,
     internal val manager: FakeChunkManager,
     internal val storage: FakeChunkStorage,
     private val factory: PalettedContainerFactory,
-) : FillTarget, LiveCopy {
+) : FillTarget {
     override val name = "Bobby"
     private var lastReload = 0L
 
@@ -47,8 +48,6 @@ class BobbyTarget private constructor(
     /** The session the fill is for: a chunk finished after you left notes nothing in the next one. */
     private val session = Session.current
     private val dimension = MapExposerClient.dimensionOf(level)
-
-    override val flat: FlatRecord get() = checkNotNull(session).bobbyFlat
 
     /** A chunk live sync wrote, ready to be shown instead of the old one, if Bobby does so before [until]. */
     private class Fresh(val chunk: Supplier<LevelChunk>, val until: Long)
@@ -62,13 +61,17 @@ class BobbyTarget private constructor(
      * then would be written over.
      */
     override fun wanted(positions: List<ChunkPos>): Set<ChunkPos> {
-        val version = SharedConstants.getCurrentVersion().dataVersion().version()
-        val asked = positions.map { it to storage.read(it) }
-        return asked.filter { (_, saved) -> saved.savedCopy().let { it.read && mayFill(it.tag, version) } }.mapTo(HashSet()) { it.first }
+        return positions.zip(saved(positions)).filter { (_, saved) -> saved.mayFill }.mapTo(HashSet()) { it.first }
     }
 
     /** What Bobby has of a chunk: [tag], null for nothing; or not [read], as its file is damaged there. That is not nothing, so the chunk is left alone. */
-    private class Copy(val tag: CompoundTag?, val read: Boolean = true)
+    internal class Copy(val tag: CompoundTag?, val read: Boolean = true) {
+        /** Where it came from. */
+        val held: Held get() = if (read) SavedChunk.held(tag) else Held.UNKNOWN
+
+        /** Whether it counts as nothing: there is none, or one of ours that Bobby can't show. */
+        val mayFill: Boolean get() = read && mayFill(tag, SharedConstants.getCurrentVersion().dataVersion().version())
+    }
 
     /** Waited for. A damaged chunk costs only itself; Bobby not answering at all is thrown. */
     private fun CompletableFuture<Optional<CompoundTag>>.savedCopy(): Copy = try {
@@ -102,55 +105,32 @@ class BobbyTarget private constructor(
         Minecraft.getInstance().execute { if (Minecraft.getInstance().level === level) manager.loadMissingChunksFromCache() }
     }
 
-    /**
-     * Bobby saves the real chunk over ours when you leave it, without our [MARKER]. That takes a moment,
-     * so what you only just left is not ours, whatever is saved there.
-     */
-    override fun ours(positions: List<ChunkPos>): Set<ChunkPos> {
-        val visits = checkNotNull(session).visits
-        val asked = positions.filterNot { visits.seenJustNow(dimension, it.x(), it.z()) }.map { it to storage.read(it) }
-        return asked.filter { (_, tag) -> tag.savedCopy().tag?.let(::isOurs) == true }.mapTo(HashSet()) { it.first }
+    override fun sync(session: Session, dimension: String): BobbySync {
+        val server = Backups.server()
+        return BobbySync(session, dimension, this, SavedChunk(factory, level.minSectionY, level.sectionsCount), level.dimensionType().hasSkyLight()) { pos, saved ->
+            BobbyCopies.keepLive(dimension, server, folder, pos.x(), pos.z(), saved)
+        }
     }
 
-    override fun servers(positions: List<ChunkPos>): Map<ChunkPos, Long> {
-        val visits = checkNotNull(session).visits
-        val asked = positions.filterNot { visits.seenJustNow(dimension, it.x(), it.z()) }.map { it to storage.read(it) }
-        return asked.mapNotNull { (pos, tag) -> serversFrom(tag.savedCopy().tag)?.let { pos to it } }.toMap()
-    }
+    /** What Bobby has saved of each of [positions]. */
+    internal fun saved(positions: List<ChunkPos>): List<Copy> = positions.map { storage.read(it) }.map { it.savedCopy() }
 
-    /** The second the server's copy in [saved] is from, or null if there is something else. */
-    private fun serversFrom(saved: CompoundTag?): Long? = SavedChunk.held(saved).takeIf { it.origin == Origin.SERVER }?.time
-
-    override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
-        val visits = checkNotNull(session).visits
-        val seen = visits.lastSeenMillis(dimension, chunk.pos.x(), chunk.pos.z())
-        val saved = storage.read(chunk.pos).savedCopy().tag
-        if (saved == null || (!isOurs(saved) && !Rules.blueMapIsNewer(serversFrom(saved) ?: 0L, oldUntil))) return LiveCopy.Written.NOT_OURS
-        val tag = tag(chunk)
-        if (saved == tag) return LiveCopy.Written.SAME
-        // A real chunk is noted in the visits, under this lock, when it comes and when it goes; Bobby saves it after that.
-        synchronized(visits) {
-            if (visits.lastSeenMillis(dimension, chunk.pos.x(), chunk.pos.z()) != seen ||
-                visits.seenJustNow(dimension, chunk.pos.x(), chunk.pos.z()) || !canWrite()
-            ) return LiveCopy.Written.NOT_OURS
-            accept(chunk, tag)
+    /** Shows [tag], just saved for the chunk at [pos], in place of what Bobby shows there. */
+    internal fun showNow(pos: ChunkPos, tag: CompoundTag) {
+        if (!manager.shouldBeLoaded(pos.x(), pos.z())) return
+        // As Bobby makes one it loads; what is left of it is for the client thread.
+        val fresh = Fresh(ChunkSerializer.deserialize(pos, tag, level).right, System.currentTimeMillis() + SHOW_FOR_MS)
+        synchronized(toShow) {
+            toShow.remove(pos)
+            toShow[pos] = fresh
         }
-        if (manager.shouldBeLoaded(chunk.pos.x(), chunk.pos.z())) {
-            // As Bobby makes one it loads; what is left of it is for the client thread.
-            val fresh = Fresh(ChunkSerializer.deserialize(chunk.pos, tag, level).right, System.currentTimeMillis() + SHOW_FOR_MS)
-            synchronized(toShow) {
-                toShow.remove(chunk.pos)
-                toShow[chunk.pos] = fresh
-            }
-        }
-        return LiveCopy.Written.WRITTEN
     }
 
     /**
      * Puts a chunk just written in place of the old one Bobby shows, one a tick. Only that one: having Bobby look for
      * what it is missing goes through all of its view and starts the loads under way again.
      */
-    override fun tick() {
+    internal fun tick() {
         if (Minecraft.getInstance().level !== level) return
         val (pos, fresh) = synchronized(toShow) {
             val first = toShow.entries.firstOrNull() ?: return
@@ -169,7 +149,7 @@ class BobbyTarget private constructor(
         manager.load(x, z, fresh.chunk.get())
     }
 
-    private fun tag(chunk: BuiltChunk): CompoundTag {
+    internal fun tag(chunk: BuiltChunk): CompoundTag {
         val sections = Array(chunk.sections.size) { Section(chunk.minSectionY + it, chunk.sections[it], chunk.blockLight[it], chunk.skyLight[it]) }
         return SavedChunk(factory, chunk.minSectionY, sections.size).write(chunk.pos, sections) { it.putBoolean(MARKER, true) }
     }

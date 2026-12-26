@@ -21,7 +21,7 @@ internal class LiveSyncTools(job: LiveSyncJob) {
 
     val guide = ChunkMakers.guideFor(job.dimension)
     val worldMapGuesses = lruMap<Long, BiomeGuide.Guess?>(8)
-    val surfaceBuilder = if (job.voxyEnabled && job.vanillaColors != null) job.makers?.surfaceBuilder(job.vanillaColors, guide, tileSize) else null
+    val surfaceBuilder = if (job.far.isNotEmpty() && job.vanillaColors != null) job.makers?.surfaceBuilder(job.vanillaColors, guide, tileSize) else null
 
     /** What 3D ground is made with. */
     class Detailed(val layout: BlueMap.HiresLayout, private val textures: ChunkRebuilder.Textures, private val rebuilder: ChunkRebuilder) {
@@ -32,8 +32,5 @@ internal class LiveSyncTools(job: LiveSyncJob) {
         Detailed(hiresLayout, ChunkRebuilder.Textures(job.blueMap.textures(job.map)), job.makers.rebuilder(job.textureBlocks))
     } else null
 
-    /** The same, if Voxy is to get 3D ground: Bobby and Distant Horizons may want it alone. */
-    val detailedForVoxy = detailed.takeIf { job.voxy3d }
-
-    val emptySection = if (job.voxyEnabled) job.makers?.emptySection else null
+    val emptySection = if (job.far.isNotEmpty()) job.makers?.emptySection else null
 }

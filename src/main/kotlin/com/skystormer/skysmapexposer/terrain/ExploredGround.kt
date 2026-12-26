@@ -6,7 +6,6 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.block.RenderShape
 import net.minecraft.world.level.block.state.BlockState
-import net.minecraft.world.level.chunk.LevelChunkSection
 
 /**
  * What BlueMap really shows of a chunk, as opposed to what the rebuilder guessed to fill it up. Over
@@ -149,54 +148,3 @@ internal fun seenByYou(synced: Int, visited: Int, kept: Int, served: Int): Boole
 /** Whether Voxy may hold real ground at the chunk, seen by you or sent by the server: more than BlueMap knows. */
 internal fun Session.mayHoldExplored(dimension: String, chunkX: Int, chunkZ: Int, synced: Int): Boolean =
     synced <= 0 || mayHoldSeen(dimension, chunkX, chunkZ, synced) || servedGround.lastSeen(dimension, chunkX, chunkZ) != 0
-
-/**
- * Gives [chunk] to Voxy and records it as synced: whole where Voxy has nothing or only BlueMap's ground,
- * and only what BlueMap shows ([SeenGround]) where it may hold ground you explored, as it may where the records are about
- * another of the server's worlds ([FarWorlds]). False if it was not
- * (fully) taken, or if you have been there since it was planned.
- */
-internal fun VoxyTarget.deliver(
-    session: Session,
-    dimension: String,
-    chunk: BuiltChunk,
-    planned: SyncChunk,
-    hash24: Int,
-    hires3d: Boolean,
-    emptySection: LevelChunkSection,
-    canStillIngest: () -> Boolean,
-): Boolean {
-    val index = session.voxySyncIndex
-    val cx = chunk.pos.x()
-    val cz = chunk.pos.z()
-    val synced = planned.synced
-    val seenAtPlanning = planned.seenMs
-    // Nor over what the server sent for Voxy since the plan was made.
-    val canIngest = { canStillIngest() && session.seenInVoxyMillis(dimension, cx, cz) <= seenAtPlanning }
-    val fillsEmpty = planned.action == SyncPolicy.ChunkAction.FILL_EMPTY
-    val worlds = session.records.voxyWorlds
-    val known = worlds.isAbout(dimension, cx, cz, worldId)
-    if (fillsEmpty || (known && !session.mayHoldExplored(dimension, cx, cz, synced))) {
-        val given = index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) {
-            accept(chunk, planned.oldMaxSectionY(chunk.minSectionY), emptySection, replaceExisting = !fillsEmpty)
-        }
-        if (given) {
-            // Only now: until then they tell whether the server sent something since this was planned.
-            if (fillsEmpty) {
-                session.keptGround.forget(dimension, cx, cz)
-                session.servedGround.forget(dimension, cx, cz)
-                session.records.voxyServed.forget(dimension, cx, cz)
-            }
-            worlds.note(dimension, cx, cz, worldId)
-            VoxyInLine.game.gave(dimension, cx, cz, SyncIndex.pack(hash24, chunk.maxOccupiedSection, hires3d))
-        }
-        return given
-    }
-    // Reading and writing Voxy's ground can wait on the disk, so not under the visit log's lock, which
-    // the client thread needs. Written first and recorded after: a visit in between leaves it unrecorded.
-    if (!index.isCurrent(session.visits, dimension, chunk.pos, synced, seenAtPlanning) || !canIngest()) return false
-    // From here on the record says "from BlueMap", so what is under it has to be remembered apart.
-    if (!known || session.mayHoldSeen(dimension, cx, cz, synced)) session.keptGround.record(dimension, cx, cz, (System.currentTimeMillis() / 60_000L).toInt())
-    if (!merge(chunk, canIngest)) return false
-    return index.ingestIfCurrent(session.visits, dimension, chunk, synced, seenAtPlanning, hash24, hires3d, canIngest) { true }.also { if (it) worlds.note(dimension, cx, cz, worldId) }
-}

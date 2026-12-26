@@ -73,6 +73,12 @@ class BobbyCopies(
     }
 
     companion object {
+        /** [keep]s chunk ([x], [z]) of the store in folder [store], counted with the other copies made while you play. A working thread. */
+        fun keepLive(dimension: String, server: String, store: Path?, x: Int, z: Int, saved: CompoundTag): Boolean {
+            val live = LiveCopies.of(LiveCopies.owner() ?: return false) ?: return false
+            return BobbyCopies(dimension, server, store, live::take) { live.batchForBobby(dimension, store) }.keep(x, z, saved)
+        }
+
         const val FILE = "bobby-chunks.bin"
 
         /** What it is called in the list of copies. */

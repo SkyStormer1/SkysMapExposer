@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.serverdata.Section
 import com.skystormer.skysmapexposer.Ui
 import me.cortex.voxy.common.world.WorldSection
@@ -17,7 +18,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection
  * only filled when Voxy has nothing but air for it: Voxy keeps the world in 32-block cubes, and the
  * chunk's quarter of each is looked at.
  */
-class VoxyTarget private constructor(
+internal class VoxyTarget private constructor(
     private val world: WorldIdentifier,
     private val minY: Int,
     private val height: Int,
@@ -26,6 +27,7 @@ class VoxyTarget private constructor(
     internal val worldId: Int,
 ) : FillTarget {
     override val name = "Voxy"
+    override fun sync(session: Session, dimension: String) = VoxySync(session, dimension, this)
     @Volatile private var closed = false
 
     fun close() {

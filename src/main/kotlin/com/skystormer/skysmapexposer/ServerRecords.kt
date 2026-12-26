@@ -9,6 +9,7 @@ import com.skystormer.skysmapexposer.terrain.FarWorlds
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
 import com.skystormer.skysmapexposer.terrain.SyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncRecords
 import com.skystormer.skysmapexposer.terrain.seenByYou
 import java.nio.file.Files
 import java.nio.file.Path
@@ -143,6 +144,17 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
     val bobbyFlat = FlatRecord(folder, io, "bobby-flat", ::key)
     val dhFlat = FlatRecord(folder, io, "dh-flat", ::key)
 
+    /** As [voxySyncIndex], for Bobby and Distant Horizons. */
+    val bobbySyncIndex = SyncIndex(folder, io, "bobby-sync", ::key)
+    val dhSyncIndex = SyncIndex(folder, io, "dh-sync", ::key)
+
+    /** What live sync keeps for far terrain mod [name], as it is called in the settings. */
+    fun syncOf(name: String): SyncRecords = when (name) {
+        "Voxy" -> SyncRecords(voxySyncIndex, flatRecord)
+        "Bobby" -> SyncRecords(bobbySyncIndex, bobbyFlat)
+        else -> SyncRecords(dhSyncIndex, dhFlat)
+    }
+
     /** The same for your map, but only where it has land from the server. */
     val mapFlat = FlatRecord(folder, io, "map-flat", ::key)
 
@@ -201,6 +213,8 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
         if (arrived) guessedBiomes.forget(dimension, chunkX, chunkZ)
         voxySyncIndex.remove(dimension, chunkX, chunkZ)
+        bobbySyncIndex.remove(dimension, chunkX, chunkZ)
+        dhSyncIndex.remove(dimension, chunkX, chunkZ)
         worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
         downloadedGround.forget(dimension, chunkX, chunkZ)
         neverDrawn.forget(dimension, chunkX, chunkZ)
@@ -275,7 +289,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, bobbySyncIndex, dhSyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
 
     /**
      * Saves what is new in them, every 20 seconds and on changing dimension. Else a crash could leave land you just visited on your map, and a
@@ -292,8 +306,9 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
     fun saveVoxySync() = saveTogether(listOf(keptGround, servedGround, voxyServed, voxySyncIndex, voxyWorldLog))
 
-    /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
-    fun saveCopies() {
+    /** What live sync knows of Bobby and Distant Horizons. */
+    fun saveOthers() {
+        saveTogether(listOf(bobbySyncIndex, dhSyncIndex))
         dhGround.save()
         saveTogether(listOf(dhServed, dhWorldLog))
         bobbyFlat.save()
@@ -318,7 +333,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         saveTogether(whose)
         mapFlat.save()
         flatRecord.save()
-        saveCopies()
+        saveOthers()
     }
 
     /**

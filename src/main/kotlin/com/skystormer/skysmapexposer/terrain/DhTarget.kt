@@ -4,7 +4,7 @@ import com.seibel.distanthorizons.api.DhApi
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Session
-import com.skystormer.skysmapexposer.serverdata.Rules
+import com.skystormer.skysmapexposer.serverdata.Section
 import com.seibel.distanthorizons.api.interfaces.data.IDhApiTerrainDataCache
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper
 import com.seibel.distanthorizons.core.api.internal.SharedApi
@@ -16,9 +16,14 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper
 import com.skystormer.skysmapexposer.Ui
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.core.Holder
+import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.level.chunk.LevelChunkSection
+import net.minecraft.world.level.chunk.PalettedContainer
+import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.chunk.UpgradeData
 import net.minecraft.world.ticks.LevelChunkTicks
 import java.nio.file.Path
@@ -33,20 +38,19 @@ import com.seibel.distanthorizons.core.config.Config as DhConfig
  * Neither is one whose hashes say nothing: on a server that sends DH its terrain, or with DH's check for unchanged
  * chunks switched off ([whyNotKept]).
  */
-class DhTarget private constructor(
+internal class DhTarget private constructor(
     private val level: ClientLevel,
     private val wrapper: IDhApiLevelWrapper,
-) : FillTarget, LiveCopy {
+) : FillTarget {
     override val name = "Distant Horizons"
     private val session = Session.current
+    private val factory = PalettedContainerFactory.create(level.registryAccess())
     private val dimension = MapExposerClient.dimensionOf(level)
 
     /** Which of the server's worlds this is ([FarWorlds]). */
     internal val worldId = FarWorlds.idOf(level)
 
-    override val flat: FlatRecord get() = checkNotNull(session).dhFlat
-
-    override fun unfit(): String? = whyNotKept()
+    override fun sync(session: Session, dimension: String) = DhSync(session, dimension, this, level.dimensionType().hasSkyLight())
 
     /** A chunk in DH's form, with the hash DH will have for it, or null when it does not say. */
     private class Prepared(val chunk: LevelChunk, val hash: Int?) {
@@ -109,7 +113,7 @@ class DhTarget private constructor(
      * can't give every block, as for land it only keeps roughly. Always as it is now: an older copy could be the server's,
      * without the ores you saw since.
      */
-    internal fun blocks(pos: ChunkPos, sectionCount: Int): Array<BlockState>? {
+    internal fun blocks(pos: ChunkPos, sectionCount: Int, biomeAt: (x: Int, y: Int, z: Int, biome: Holder<Biome>) -> Unit = { _, _, _, _ -> }): Array<BlockState>? {
         val result = freshly { DhApi.Delayed.terrainRepo.getAllTerrainDataAtChunkPos(wrapper, pos.x(), pos.z(), it) }
         val columns = result.payload?.takeIf { result.success && it.size == 16 } ?: return null
         val height = sectionCount * 16
@@ -120,12 +124,37 @@ class DhTarget private constructor(
                 if (point == null || point.detailLevel != 0.toByte()) return null
                 if (point.blockStateWrapper.isAir) continue
                 val state = point.blockStateWrapper.wrappedMcObject as? BlockState ?: return null
+                @Suppress("UNCHECKED_CAST")
+                val biome = point.biomeWrapper?.wrappedMcObject as? Holder<Biome>
                 for (y in point.bottomYBlockPos until point.topYBlockPos) {
-                    if (y - level.minY in 0 until height) blocks[DrawnGround.cell(x, y - level.minY, z)] = state
+                    val at = y - level.minY
+                    if (at !in 0 until height) continue
+                    blocks[DrawnGround.cell(x, at, z)] = state
+                    if (biome != null) biomeAt(x, at, z, biome)
                 }
             }
         }
         return blocks
+    }
+
+    /**
+     * The same as sections, to be changed where BlueMap shows something else in [chunk]. The biomes are DH's own, and those of
+     * [chunk] where it has no land. Null when DH can't give every block.
+     */
+    internal fun sections(chunk: BuiltChunk): Array<Section>? {
+        val sections = Array(chunk.sections.size) { Section(chunk.minSectionY + it, LevelChunkSection(factory.createForBlockStates(), chunk.sections[it].copy().biomes as PalettedContainer<Holder<Biome>>), null, null) }
+        val blocks = blocks(chunk.pos, sections.size) { x, y, z, biome ->
+            val biomes = sections[y shr 4].blocks.biomes as PalettedContainer<Holder<Biome>>
+            //? if >=26.4 {
+            /*biomes.getAndSetUnchecked(x, y and 15, z, biome)
+            *///?} else {
+            biomes.getAndSetUnchecked(x shr 2, (y and 15) shr 2, z shr 2, biome)
+            //?}
+        } ?: return null
+        return Array(sections.size) { s ->
+            val states = blocksOf(factory) { cell -> blocks[s * SECTION_BLOCKS + cell].takeUnless { it.isAir } }
+            Section(sections[s].y, LevelChunkSection(states, sections[s].blocks.biomes as PalettedContainer<Holder<Biome>>).also { it.recalcBlockCounts() }, null, null)
+        }
     }
 
     /** DH's hash of a chunk made by [prepare], or null when it does not say. */
@@ -144,7 +173,7 @@ class DhTarget private constructor(
         cache.close()
     }
 
-    override fun close() = finished()
+    internal fun close() = finished()
 
     /** DH keeps the chunk it is given, so it gets its own copy of the sections, made on a rebuilding thread. */
     override fun prepare(chunk: BuiltChunk): Any {
@@ -199,8 +228,8 @@ class DhTarget private constructor(
     }
 
     /** DH's hash of the last chunk it took in there, 0 for none. DH writes it down only when it saves that ground, some seconds later. */
-    private fun hashNow(pos: ChunkPos): Int =
-        ((wrapper as ILevelWrapper).dhLevel ?: throw LiveCopy.Closed(Ui.text("skysmapexposer.fill.has_no_world_loaded"))).getChunkHash(DhChunkPos(pos.x(), pos.z()))
+    internal fun hashNow(pos: ChunkPos): Int =
+        ((wrapper as ILevelWrapper).dhLevel ?: throw SyncTarget.Closed(Ui.text("skysmapexposer.fill.has_no_world_loaded"))).getChunkHash(DhChunkPos(pos.x(), pos.z()))
 
     /** What is not in DH's API may go with any version of it; the fill does without. */
     private fun orNull(ask: () -> Int): Int? = try {
@@ -217,47 +246,9 @@ class DhTarget private constructor(
         return null
     }
 
-    override fun ours(positions: List<ChunkPos>): Set<ChunkPos> {
-        val session = checkNotNull(session)
-        whyNotKept()?.let { throw IllegalStateException(it) }
-        return positions.filterTo(HashSet()) {
-            session.dhGround.knows(dimension, it.x(), it.z()) && !session.visits.seenJustNow(dimension, it.x(), it.z()) && session.dhGround.isOurs(dimension, it.x(), it.z(), hashNow(it))
-        }
-    }
-
-    /** Read from this mod's own records, as DH does not write down where its land is from. */
-    override fun servers(positions: List<ChunkPos>): Map<ChunkPos, Long> {
-        whyNotKept()?.let { throw IllegalStateException(it) }
-        return positions.mapNotNull { pos -> serversFrom(pos)?.let { pos to it } }.toMap()
-    }
-
-    /** The second the server's copy is from, or null if there is something else, you were ever there, or it was sent in another world. */
-    private fun serversFrom(pos: ChunkPos): Long? {
-        val records = checkNotNull(session).records
-        if (records.visits.lastSeen(dimension, pos.x(), pos.z()) != 0 || !records.dhWorlds.isAbout(dimension, pos.x(), pos.z(), worldId)) return null
-        return records.dhServed.lastSeen(dimension, pos.x(), pos.z()).takeIf { it != 0 }?.let { kotlin.math.abs(it.toLong()) }
-    }
-
-    override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean): LiveCopy.Written {
-        val session = checkNotNull(session)
-        val (x, z) = chunk.pos.x() to chunk.pos.z()
-        if (whyNotKept() != null) return LiveCopy.Written.LATER
-        val hash = hashNow(chunk.pos)
-        if (!session.dhGround.isOurs(dimension, x, z, hash) && !Rules.blueMapIsNewer(serversFrom(chunk.pos) ?: 0L, oldUntil)) return LiveCopy.Written.NOT_OURS
-        // DH drops a chunk while it has another for the same place in line, whoever gave it: the fill, live sync or the game.
-        if (session.dhGround.isTakingIn(dimension, x, z, hash) || isInLine(chunk.pos)) return LiveCopy.Written.LATER
-        val prepared = prepare(chunk) as Prepared
-        if (prepared.hash == null) return LiveCopy.Written.NOT_OURS
-        if (hash == prepared.hash) return LiveCopy.Written.SAME
-        val given = FillTarget.giveUnlessSeen(
-            session.visits, { askFirst(chunk, prepared) }, { session.visits.seenJustNow(dimension, x, z) || !canWrite() },
-        ) { accept(chunk, prepared) }
-        if (!given) return LiveCopy.Written.NOT_OURS
-        // On record only once DH has its hash: the next look finds it the SAME then.
-        return LiveCopy.Written.GIVEN
-    }
-
     companion object {
+        private const val SECTION_BLOCKS = 16 * 16 * 16
+
         /** Not waited for with fewer than this in line, half the least it holds. */
         private const val ENOUGH_IN_LINE = 500
 
