@@ -128,7 +128,7 @@ For a map it can't find, use the manual setup.
    not use BlueMap there.
 5. Press **Save & Quit**. Open the world map (M). Unexplored areas now show BlueMap's terrain.
 
-![The settings screen's Map and Servers tabs, with play.example.com set up and its BlueMap at http://play.example.com:8100/](docs/settings.png)
+![The settings screen's Servers and Live Map tabs, with play.example.com set up and its BlueMap at http://play.example.com:8100/](docs/settings.png)
 
 ### The settings
 

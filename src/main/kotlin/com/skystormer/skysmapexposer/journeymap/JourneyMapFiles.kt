@@ -298,6 +298,11 @@ internal object JourneyMapFiles {
     internal fun mergeSince(now: IntArray, before: IntArray, after: IntArray): IntArray =
         IntArray(now.size) { i -> if (after[i] != before[i] && now[i] == before[i]) after[i] else now[i] }
 
+    /** The chunks in which [one] and [other] are not the same, numbered `z * 32 + x`. */
+    internal fun differIn(one: IntArray, other: IntArray): java.util.BitSet = java.util.BitSet(1024).apply {
+        for (i in one.indices) if (one[i] != other[i]) set((i / REGION shr 4) * 32 + (i % REGION shr 4))
+    }
+
     /** The chunks picture [pixels] has any land in, numbered `z * 32 + x`. */
     fun landIn(pixels: IntArray): java.util.BitSet = java.util.BitSet(1024).apply {
         for (i in pixels.indices) if (pixels[i] ushr 24 != 0) set((i / REGION shr 4) * 32 + (i % REGION shr 4))

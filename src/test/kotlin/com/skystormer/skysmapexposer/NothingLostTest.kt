@@ -211,6 +211,16 @@ class NothingLostTest {
     }
 
     @Test
+    fun `where two pictures of a region differ is told by the chunk`() {
+        val one = IntArray(512 * 512)
+        val other = one.copyOf()
+        assertEquals(0, JourneyMapFiles.differIn(one, other).cardinality())
+        other[18 * 16 * 512 + 12 * 16 + 3] = 1
+        other[511 * 512 + 511] = 1
+        assertEquals(setOf(18 * 32 + 12, 1023), JourneyMapFiles.differIn(one, other).stream().toArray().toSet())
+    }
+
+    @Test
     fun `a copy goes back into the world it came from only`(@TempDir folder: Path) {
         val dimension = folder.resolve("null")
         assertTrue(isSameFolder(dimension.resolve("mw1"), dimension.resolve("x").resolve("..").resolve("mw1")))
