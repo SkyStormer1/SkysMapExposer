@@ -1,6 +1,8 @@
 package com.skystormer.skysmapexposer.gui
 
 import me.shedaniel.clothconfig2.api.AbstractConfigEntry
+import me.shedaniel.clothconfig2.api.AbstractConfigListEntry
+import me.shedaniel.clothconfig2.gui.entries.SubCategoryListEntry
 import me.shedaniel.clothconfig2.gui.entries.TooltipListEntry
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
@@ -324,5 +326,17 @@ class StatusEntry(private val text: () -> String, private val colour: Int = STAT
         private const val DISABLED = 0xFF707070.toInt()
         private const val LINE = 12
         private const val PAD = 3
+    }
+}
+
+/**
+ * A group that folds away. Cloth Config's own takes the typing away from a text box in it that is clicked a second
+ * time, or after its Reset: on each click it lets go of the row it holds and takes hold of it again, and the row does
+ * not hand that on to its box.
+ */
+internal class GroupEntry(title: Component, rows: List<AbstractConfigListEntry<*>>, expanded: Boolean) : SubCategoryListEntry(title, rows, expanded) {
+
+    override fun setFocused(listener: GuiEventListener?) {
+        if (listener == null || listener !== focused || !listener.isFocused) super.setFocused(listener)
     }
 }

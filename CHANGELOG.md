@@ -11,6 +11,7 @@ One section per version, newest first, written from the commits when the version
 - Where Bobby, Voxy or Distant Horizons keeps several worlds in one place, as on Minecraft 26.4 or where two worlds have the same seed, only the main world's land is filled in there, and what Bobby shows of another world stays off your map.
 - With Xaero's Map Selection on Manual, nothing is written into the map until you have picked one.
 - When you leave a world during a download, chat says that it stopped.
+- In the settings, a text box in a folding group keeps taking what you type after you click it a second time.
 
 ## 1.13.0
 
