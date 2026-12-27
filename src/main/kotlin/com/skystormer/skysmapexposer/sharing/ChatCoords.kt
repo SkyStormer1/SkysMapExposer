@@ -61,7 +61,8 @@ object ChatCoords {
         // game's 256 characters a message: a longer one gets you disconnected. Diorama takes no more of a name either.
         var name = waypoint.name
         while (name.isNotEmpty() && (line(name).length > MAX_LINE || safe(name).length > MAX_NAME)) name = name.dropLast(1)
-        return line(name)
+        // Too long even without one, for a dimension with a very long name: the shorter form, which says where it is.
+        return line(name).takeIf { it.length <= MAX_LINE } ?: format(null, waypoint.x, waypoint.y.takeIf { waypoint.yIncluded }, waypoint.z, dimension)
     }
 
     /** Positions in chat lately, by the number their click asks for. Client thread. */
