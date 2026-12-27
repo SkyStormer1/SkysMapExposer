@@ -12,6 +12,7 @@ One section per version, newest first, written from the commits when the version
 - With Xaero's Map Selection on Manual, nothing is written into the map until you have picked one.
 - When you leave a world during a download, chat says that it stopped.
 - In the settings, a text box in a folding group keeps taking what you type after you click it a second time.
+- A panel on the map keeps the number of lines you gave it when you drag its lower edge, or dock it, while its list is short.
 
 ## 1.13.0
 
