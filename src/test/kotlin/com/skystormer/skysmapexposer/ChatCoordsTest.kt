@@ -2,8 +2,10 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.sharing.ChatCoords
 import com.skystormer.skysmapexposer.sharing.ShareFormat
+import com.skystormer.skysmapexposer.waypoints.WaypointRules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** Positions read from chat keep their coordinates exactly as written, whichever map wrote them. */
@@ -28,6 +30,37 @@ class ChatCoordsTest {
         assertEquals(64, position.y)
         assertEquals(-1800, position.z)
         assertEquals(Config.NETHER, position.dimension)
+    }
+
+    /** Diorama's own check of a line, `WaypointShare.SHARED` in it: one that differs gets no link there. */
+    private val dioramaReads = Regex("xaero-waypoint:([^:]{1,160}):([^:]{0,20}):(-?\\d{1,9}):(~|-?\\d{1,5}):(-?\\d{1,9}):(\\d{1,2}):(?:true|false):-?\\d{1,5}:Internal-(\\S{1,200})-waypoints")
+
+    @Test
+    fun xaeroLineIsAsXaeroWritesItSoDioramaReadsItToo() {
+        fun line(name: String, dimension: String, colour: Int = 3) = ChatCoords.xaeroLine(dimension, ShareFormat.SharedWaypoint(name, "IF", 1, 64, 2, true, colour))
+        assertEquals("xaero-waypoint:Iron\u2010Farm:IF:1:64:2:3:false:0:Internal-overworld-waypoints", line("Iron-Farm", Config.OVERWORLD))
+        assertEquals("the-nether", dioramaReads.matchEntire(line("A", Config.NETHER))!!.groupValues[7])
+        assertEquals("the-end", dioramaReads.matchEntire(line("A", Config.END))!!.groupValues[7])
+        assertEquals("dim%my_mod\$deep/dark".replace('/', '%'), dioramaReads.matchEntire(line("A", "my_mod:deep/dark"))!!.groupValues[7])
+        // Diorama knows only the first 16 colours: the later ones go as the nearest of those.
+        for (colour in WaypointRules.RGB.indices) assertTrue(dioramaReads.matchEntire(line("A", Config.OVERWORLD, colour))!!.groupValues[6].toInt() < 16)
+    }
+
+    @Test
+    fun namesAndDimensionsComeBackFromXaerosLineAsTheyWere() {
+        for (dimension in listOf(Config.OVERWORLD, Config.NETHER, Config.END, "my_mod:deep/dark", "my-mod:sky")) for (name in listOf("Iron-Farm", "my_base", "a:b-c_d", "Höhle")) {
+            val back = ChatCoords.read(ChatCoords.xaeroLine(dimension, ShareFormat.SharedWaypoint(name, "X", -5, 70, 9, true, 1)))!!
+            assertEquals(name, back.name)
+            assertEquals(dimension, back.dimension)
+        }
+    }
+
+    @Test
+    fun dioramasBracketedLineIsReadWithItsNameAndColour() {
+        val position = ChatCoords.read("[name:Shop\uFE50 \u27E6big\u27E7\uFE55 1, x:120, y:64, z:-340, dim:minecraft:the_nether, color:#ff0000]")!!
+        assertEquals("Shop, [big]: 1", position.name)
+        assertEquals(Config.NETHER, position.dimension)
+        assertEquals(12, position.colour)
     }
 
     @Test
