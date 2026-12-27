@@ -39,6 +39,14 @@ internal inline fun blocksOf(factory: PalettedContainerFactory, at: (Int) -> Blo
     return states
 }
 
+/**
+ * Changes a block of a section that was copied, to be followed by [LevelChunkSection.recalcBlockCounts] once all are. Not with
+ * its `setBlockState`: Lithium keeps data beside a section that a copy does not have, and throws there.
+ */
+internal fun LevelChunkSection.setInCopy(x: Int, y: Int, z: Int, state: BlockState) {
+    states.getAndSetUnchecked(x, y, z, state)
+}
+
 /** Puts the biome of each 4 × 4 cell of columns ([cells], z * 4 + x; [fallback] where unknown) into a section, at every height. */
 private fun fillBiomes(into: PalettedContainer<Holder<Biome>>, cells: Array<Holder<Biome>?>, fallback: Holder<Biome>) {
     for (cell in 0 until 16) {
