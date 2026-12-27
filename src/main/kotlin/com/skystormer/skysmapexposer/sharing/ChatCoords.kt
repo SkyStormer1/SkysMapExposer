@@ -58,9 +58,9 @@ object ChatCoords {
         val y = if (waypoint.yIncluded) waypoint.y.toString() else "~"
         fun line(name: String) = "xaero-waypoint:${safe(name)}:${safe(initials)}:${waypoint.x}:$y:${waypoint.z}:$colour:false:0:Internal-$where-waypoints"
         // The name cut short where needed, so the line and a "msg <player> " before it stay within the
-        // game's 256 characters a message: a longer one gets you disconnected.
+        // game's 256 characters a message: a longer one gets you disconnected. Diorama takes no more of a name either.
         var name = waypoint.name
-        while (name.isNotEmpty() && line(name).length > MAX_LINE) name = name.dropLast(1)
+        while (name.isNotEmpty() && (line(name).length > MAX_LINE || safe(name).length > MAX_NAME)) name = name.dropLast(1)
         return line(name)
     }
 
@@ -227,12 +227,13 @@ object ChatCoords {
         if (parts.size < 10) return null
         val x = parts[3].toIntOrNull() ?: return null
         val z = parts[5].toIntOrNull() ?: return null
-        val where = plain(parts.drop(9).joinToString(":").substringAfter('-').removeSuffix("-waypoints"))
+        val where = parts.drop(9).joinToString(":").substringAfter('-').removeSuffix("-waypoints")
         val dimension = when (where) {
             "overworld" -> Config.OVERWORLD
-            "the_nether" -> Config.NETHER
-            "the_end" -> Config.END
-            else -> where.removePrefix("dim%").replace('$', ':').replace('%', '/').takeIf { ':' in it }
+            "the_nether", "the-nether" -> Config.NETHER
+            "the_end", "the-end" -> Config.END
+            // This mod's older versions left the dim% out, and wrote the rest as it is.
+            else -> (if (where.startsWith("dim%")) plain(where.removePrefix("dim%")).replace('%', '/') else where).replace('$', ':').takeIf { ':' in it }
         } ?: MapExposerClient.here() ?: return null
         return Position(plain(parts[1]).ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
     }
@@ -256,7 +257,8 @@ object ChatCoords {
         val y = values["y"]?.toIntOrNull()
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
             ?: MapExposerClient.here() ?: return null
-        val name = values["name"]?.trim('"', '\'')?.map { LOOK_ALIKES[it] ?: it }?.joinToString("")?.takeIf { it.isNotBlank() }
+        val written = values["name"].orEmpty()
+        val name = written.trim('"', '\'').let { if (written.startsWith('"')) it else it.map { sign -> LOOK_ALIKES[sign] ?: sign }.joinToString("") }.takeIf { it.isNotBlank() }
         val colour = values["color"]?.removePrefix("#")?.toIntOrNull(16)?.let { WaypointRules.nearest(it) } ?: 0
         return Position(name, x, y, z, if (':' in dimension) dimension else "minecraft:$dimension", colour)
     }
@@ -271,6 +273,9 @@ object ChatCoords {
     private val PATTERN = Regex("""\[((?:[^\[\]"]|"[^"]*")*?\bx\s*:\s*-?\d+(?:[^\[\]"]|"[^"]*")*?)]""")
 
     private const val KEEP = 200
+
+    /** How long a name may be in Xaero's line, its signs written out, for Diorama to read it. */
+    private const val MAX_NAME = 160
 
     /** Looks like a `-`, and means nothing in Xaero's line. */
     private const val HYPHEN = '\u2010'
