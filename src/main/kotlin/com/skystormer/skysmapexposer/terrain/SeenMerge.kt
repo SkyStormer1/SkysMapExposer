@@ -82,12 +82,13 @@ internal fun mergeSeen(own: Array<Section>, chunk: BuiltChunk, hasSky: Boolean):
             lit.add((change.block shl 4) or change.sky)
             return@mergeSeen
         }
-        into(cell shr 12).blocks.setBlockState(x, y, z, state, false)
+        into(cell shr 12).blocks.setInCopy(x, y, z, state)
         light(cell, change.block, change.sky)
         changed = true
     }
     if (!went) return null
     if (!changed) return own
     for (i in 0 until lit.size step 2) light(lit.getInt(i), lit.getInt(i + 1) shr 4, lit.getInt(i + 1) and 15)
+    merged.forEach { it?.blocks?.recalcBlockCounts() }
     return Array(own.size) { merged[it] ?: own[it] }
 }
