@@ -136,6 +136,7 @@ One section per version, newest first, written from the commits when the version
 - A map file from a friend with Xaero's no longer leaves small holes on JourneyMap where grass, flowers or crops grow.
 - Land that friends share through Sky's Map Sync counts as theirs, not as land you explored.
 - Live sync for Bobby and Distant Horizons, and the land from the server on your map, are built on the live sync [SkyExit](https://github.com/SkyExit) made in [pull request #8](https://github.com/SkyStormer1/SkysMapExposer/pull/8). Much of his code has moved to files of its own in this version; it is his all the same.
+- In the settings, a text box in a folding group keeps taking what you type after you click it a second time.
 
 ## 1.12.4
 

@@ -52,7 +52,7 @@ internal abstract class SettingsEntries(parent: Screen?) {
     protected fun group(key: String, expanded: Boolean, rows: Rows.() -> Unit): AbstractConfigListEntry<*> = group(name(key), expanded, rows)
 
     protected fun group(title: Component, expanded: Boolean, rows: Rows.() -> Unit): AbstractConfigListEntry<*> =
-        entries.startSubCategory(title, Rows().apply(rows).all).setExpanded(expanded).build()
+        GroupEntry(title, Rows().apply(rows).all, expanded)
 
     // ---- Entries ----
 
