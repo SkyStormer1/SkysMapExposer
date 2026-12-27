@@ -56,6 +56,23 @@ class ChatCoordsTest {
     }
 
     @Test
+    fun aNameFullOfColonsIsCutToWhatDioramaReads() {
+        val line = ChatCoords.xaeroLine(Config.OVERWORLD, ShareFormat.SharedWaypoint(":".repeat(33), "A", 1, 64, 2, true, 1))
+        assertEquals(160, dioramaReads.matchEntire(line)!!.groupValues[1].length)
+    }
+
+    @Test
+    fun aDimensionFromAnOlderVersionsLineKeepsItsHyphen() {
+        assertEquals("my-mod:sky", ChatCoords.read("xaero-waypoint:Farm:F:1:64:2:3:false:0:Internal-my-mod\$sky")!!.dimension)
+        assertEquals(Config.NETHER, ChatCoords.read("xaero-waypoint:Farm:F:1:64:2:3:false:0:Internal-the_nether")!!.dimension)
+    }
+
+    @Test
+    fun aNameInQuotesIsReadAsItIs() {
+        assertEquals("\u27E6Base\u27E7", ChatCoords.read("[name:\"\u27E6Base\u27E7\", x:1, y:64, z:2, dim:minecraft:overworld]")!!.name)
+    }
+
+    @Test
     fun dioramasBracketedLineIsReadWithItsNameAndColour() {
         val position = ChatCoords.read("[name:Shop\uFE50 \u27E6big\u27E7\uFE55 1, x:120, y:64, z:-340, dim:minecraft:the_nether, color:#ff0000]")!!
         assertEquals("Shop, [big]: 1", position.name)
