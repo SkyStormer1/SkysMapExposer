@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer.serverdata
 
 import com.skystormer.skysmapexposer.terrain.DrawnGround
+import com.skystormer.skysmapexposer.terrain.setInCopy
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
@@ -55,9 +56,9 @@ object KeepSeen {
                 if (s * 16 + y >= tops[z * 16 + x] || now.blocks.getBlockState(x, y, z) !== filler) continue
                 val mine = own(DrawnGround.cell(x, s * 16 + y, z))
                 if (mine.isAir || mine.block == filler.block || mine.block in ORDINARY) continue
-                (changed ?: now.blocks.copy().also { changed = it }).setBlockState(x, y, z, mine, false)
+                (changed ?: now.blocks.copy().also { changed = it }).setInCopy(x, y, z, mine)
             }
-            changed?.let { Section(now.y, it, now.blockLight, now.skyLight) } ?: now
+            changed?.let { it.recalcBlockCounts(); Section(now.y, it, now.blockLight, now.skyLight) } ?: now
         }
     }
 
