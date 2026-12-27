@@ -68,6 +68,14 @@ class ChatCoordsTest {
     }
 
     @Test
+    fun aLineTooLongForChatIsWrittenShorter() {
+        val dimension = "m:" + "-".repeat(40)
+        val line = ChatCoords.xaeroLine(dimension, ShareFormat.SharedWaypoint("A", "A", 1, 64, 2, true, 3))
+        assertTrue(line.length <= 235)
+        assertEquals(dimension, ChatCoords.read(line)!!.dimension)
+    }
+
+    @Test
     fun aNameInQuotesIsReadAsItIs() {
         assertEquals("\u27E6Base\u27E7", ChatCoords.read("[name:\"\u27E6Base\u27E7\", x:1, y:64, z:2, dim:minecraft:overworld]")!!.name)
     }
