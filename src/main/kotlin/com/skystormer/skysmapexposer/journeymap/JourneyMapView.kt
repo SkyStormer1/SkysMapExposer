@@ -9,12 +9,12 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 
 /**
  * Where blocks are on JourneyMap's full-screen map, in the screen's own units, for what this mod draws over it: by the map's
- * live centre and zoom, as the terrain is. JourneyMap's own account of both ([UIState]) lags behind.
+ * live centre and zoom, as the terrain is, and moved along while it is dragged. JourneyMap's own account of both ([UIState]) lags behind.
  */
 internal class JourneyMapView private constructor(private val map: IFullscreen, private val perBlock: Double) {
 
-    private val centreX = map.getCenterBlockX(false)
-    private val centreZ = map.getCenterBlockZ(false)
+    private val centreX = map.getCenterBlockX(true)
+    private val centreZ = map.getCenterBlockZ(true)
 
     fun x(block: Double): Int = (map.screen.width / 2.0 + (block - centreX) * perBlock).toInt()
     fun y(block: Double): Int = (map.screen.height / 2.0 + (block - centreZ) * perBlock).toInt()

@@ -128,7 +128,7 @@ For a map it can't find, use the manual setup.
    not use BlueMap there.
 5. Press **Save & Quit**. Open the world map (M). Unexplored areas now show BlueMap's terrain.
 
-![The settings screen's Map and Servers tabs, with play.example.com set up and its BlueMap at http://play.example.com:8100/](docs/settings.png)
+![The settings screen's Servers and Live Map tabs, with play.example.com set up and its BlueMap at http://play.example.com:8100/](docs/settings.png)
 
 ### The settings
 
@@ -529,7 +529,7 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
 Right-click the world map for these. A player who also has the mod gets waypoints packed small by
 private message, hidden from both chats: they are asked first, with one readable line. A player
 who doesn't answer gets the waypoints as Xaero's own waypoint lines instead (up to 25), which
-Xaero's Minimap and JourneyMap both read and offer to add.
+Xaero's Minimap, JourneyMap and Diorama all read and offer to add.
 
 - **Share waypoints…**: tick some waypoints of the dimension you are in, then pick a player. An
   **[Add waypoints]** button adds them to their selected waypoint set (JourneyMap: its "Map Exposer"

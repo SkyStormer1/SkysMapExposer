@@ -26,8 +26,8 @@ import java.util.Optional
  */
 object ChatCoords {
 
-    /** A position from chat; [y] null where it gave none (JourneyMap's form without one, Xaero's `~`). */
-    class Position(val name: String?, val x: Int, val y: Int?, val z: Int, val dimension: String)
+    /** A position from chat; [y] null where it gave none (JourneyMap's form without one, Xaero's `~`). [colour] is a waypoint's, by number. */
+    class Position(val name: String?, val x: Int, val y: Int?, val z: Int, val dimension: String, val colour: Int = 0)
 
     /** [x], [y], [z] of [dimension] in JourneyMap's chat form, with [name] if given; a height the map does not know is written as [WaypointRules.UNKNOWN_Y]. */
     fun format(name: String?, x: Int, y: Int?, z: Int, dimension: String): String = buildString {
@@ -37,25 +37,32 @@ object ChatCoords {
     }
 
     /**
-     * [waypoint] of [dimension] as Xaero's Minimap shares one in chat, a line Xaero's Minimap and
-     * JourneyMap both read and offer to add, so players without this mod get it too.
+     * [waypoint] of [dimension] as Xaero's Minimap shares one in chat, a line Xaero's Minimap, JourneyMap
+     * and Diorama all read and offer to add, so players without this mod get it too.
+     *
+     * In it a `-` stands for a `_`. Xaero writes one of a name's own as `^min^`, which JourneyMap shows as it is, so a
+     * [HYPHEN] goes in its place: it looks the same on every map. A `_` as it is reads the same everywhere. Diorama turns
+     * away a line that differs in how it ends, in the dimension's name or with a colour Xaero added later, so those are as
+     * in Xaero's first lines.
      */
     fun xaeroLine(dimension: String, waypoint: ShareFormat.SharedWaypoint): String {
-        fun safe(text: String) = ShareFormat.clean(text).replace(":", "^col^")
+        fun safe(text: String) = ShareFormat.clean(text).replace(":", "^col^").replace('-', HYPHEN)
         val where = when (dimension) {
             Config.OVERWORLD -> "overworld"
-            Config.NETHER -> "the_nether"
-            Config.END -> "the_end"
-            else -> dimension.replace(':', '$')
+            Config.NETHER -> "the-nether"
+            Config.END -> "the-end"
+            else -> "dim%" + dimension.replace("-", "^min^").replace(':', '$').replace('/', '%')
         }
+        val colour = if (waypoint.color < WaypointRules.CHAT_COLOURS) waypoint.color else WaypointRules.nearest(WaypointRules.RGB[waypoint.color.coerceAtMost(WaypointRules.RGB.lastIndex)], WaypointRules.CHAT_COLOURS)
         val initials = WaypointRules.initialsOr(ShareFormat.clean(waypoint.initials), ShareFormat.clean(waypoint.name)).take(MAX_INITIALS)
         val y = if (waypoint.yIncluded) waypoint.y.toString() else "~"
-        fun line(name: String) = "xaero-waypoint:${safe(name)}:${safe(initials)}:${waypoint.x}:$y:${waypoint.z}:${waypoint.color}:false:0:Internal-$where"
+        fun line(name: String) = "xaero-waypoint:${safe(name)}:${safe(initials)}:${waypoint.x}:$y:${waypoint.z}:$colour:false:0:Internal-$where-waypoints"
         // The name cut short where needed, so the line and a "msg <player> " before it stay within the
-        // game's 256 characters a message: a longer one gets you disconnected.
+        // game's 256 characters a message: a longer one gets you disconnected. Diorama takes no more of a name either.
         var name = waypoint.name
-        while (name.isNotEmpty() && line(name).length > MAX_LINE) name = name.dropLast(1)
-        return line(name)
+        while (name.isNotEmpty() && (line(name).length > MAX_LINE || safe(name).length > MAX_NAME)) name = name.dropLast(1)
+        // Too long even without one, for a dimension with a very long name: the shorter form, which says where it is.
+        return line(name).takeIf { it.length <= MAX_LINE } ?: format(null, waypoint.x, waypoint.y.takeIf { waypoint.yIncluded }, waypoint.z, dimension)
     }
 
     /** Positions in chat lately, by the number their click asks for. Client thread. */
@@ -181,7 +188,7 @@ object ChatCoords {
             return null
         }
         val name = position.name ?: "${position.x}, ${position.z}"
-        val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y ?: WaypointRules.UNKNOWN_Y, position.z, position.y != null, 0)
+        val waypoint = ShareFormat.SharedWaypoint(name, WaypointRules.initials(name), position.x, position.y ?: WaypointRules.UNKNOWN_Y, position.z, position.y != null, position.colour)
         val result = adapter.addWaypoints(position.dimension, "chat", listOf(waypoint))
         val where = Ui.nameOf(position.dimension)
         val added = result.added ?: return result.said
@@ -216,7 +223,7 @@ object ChatCoords {
         PATTERN.find(text)?.let { return parse(it.groupValues[1]) }
         val at = text.indexOf("xaero-waypoint:")
         if (at < 0) return null
-        // xaero-waypoint:name:initials:x:y:z:colour:…:…:Internal-<dimension>, with ":" in names written as ^col^.
+        // xaero-waypoint:name:initials:x:y:z:colour:…:…:Internal-<dimension>-waypoints, written as [xaeroLine] says.
         val parts = text.substring(at).trim().split(':')
         if (parts.size < 10) return null
         val x = parts[3].toIntOrNull() ?: return null
@@ -226,10 +233,14 @@ object ChatCoords {
             "overworld" -> Config.OVERWORLD
             "the_nether", "the-nether" -> Config.NETHER
             "the_end", "the-end" -> Config.END
-            else -> where.replace('$', ':').takeIf { ':' in it }
+            // This mod's older versions left the dim% out, and wrote the rest as it is.
+            else -> (if (where.startsWith("dim%")) plain(where.removePrefix("dim%")).replace('%', '/') else where).replace('$', ':').takeIf { ':' in it }
         } ?: MapExposerClient.here() ?: return null
-        return Position(parts[1].replace("^col^", ":").ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
+        return Position(plain(parts[1]).ifBlank { null }, x, parts[4].toIntOrNull(), z, dimension)
     }
+
+    /** [text] of Xaero's line as it was before Xaero wrote it: a `-` in it is a `_`. */
+    private fun plain(text: String) = text.replace("^ast^", "*").replace("^col^", ":").replace("-", "_").replace("^min^", "-").replace(HYPHEN, '-')
 
     /**
      * The inside of one bracketed position: `key:value` pairs split at commas outside quotes; x and z
@@ -247,9 +258,14 @@ object ChatCoords {
         val y = values["y"]?.toIntOrNull()
         val dimension = values["dim"]?.takeIf { it.isNotBlank() }
             ?: MapExposerClient.here() ?: return null
-        val name = values["name"]?.trim('"', '\'')?.takeIf { it.isNotBlank() }
-        return Position(name, x, y, z, if (':' in dimension) dimension else "minecraft:$dimension")
+        val written = values["name"].orEmpty()
+        val name = written.trim('"', '\'').let { if (written.startsWith('"')) it else it.map { sign -> LOOK_ALIKES[sign] ?: sign }.joinToString("") }.takeIf { it.isNotBlank() }
+        val colour = values["color"]?.removePrefix("#")?.toIntOrNull(16)?.let { WaypointRules.nearest(it) } ?: 0
+        return Position(name, x, y, z, if (':' in dimension) dimension else "minecraft:$dimension", colour)
     }
+
+    /** What VoxelMap and Diorama write in a name without quotes for the signs that would end it. */
+    private val LOOK_ALIKES = mapOf('\uFE50' to ',', '\uFE55' to ':', '\u27E6' to '[', '\u27E7' to ']')
 
     /** A comma not inside double quotes. */
     private val COMMA_OUTSIDE_QUOTES = Regex(""",(?=(?:[^"]*"[^"]*")*[^"]*$)""")
@@ -258,6 +274,12 @@ object ChatCoords {
     private val PATTERN = Regex("""\[((?:[^\[\]"]|"[^"]*")*?\bx\s*:\s*-?\d+(?:[^\[\]"]|"[^"]*")*?)]""")
 
     private const val KEEP = 200
+
+    /** How long a name may be in Xaero's line, its signs written out, for Diorama to read it. */
+    private const val MAX_NAME = 160
+
+    /** Looks like a `-`, and means nothing in Xaero's line. */
+    private const val HYPHEN = '\u2010'
 
     /** Longest shared line: the game's 256 characters, less "msg ", a 16-letter player name and a space. */
     private const val MAX_LINE = 256 - 21

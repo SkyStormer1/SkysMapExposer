@@ -6,7 +6,9 @@ import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.download.MapLayers
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.PutBackWatch
+import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Log
+import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.packXZ
 import net.minecraft.client.Minecraft
@@ -131,6 +133,8 @@ internal object JourneyMapRegionReturn {
         if (entries.isEmpty()) return 0
         var wrong = 0
         var quiet = 0
+        // Those JourneyMap has held as put back, once at least.
+        val taken = HashSet<String>()
         for (round in 1..rounds) {
             if (!goesOn()) return 0
             wrong = 0
@@ -142,7 +146,8 @@ internal object JourneyMapRegionReturn {
                 val region = entry.removeSuffix(Backups.ABSENT)
                 val (rx, rz) = Backups.regionOf(region) ?: continue
                 try {
-                    val again = if (packXZ(rx, rz) in held) rightInMemory(target, batch, before, entry, rx, rz) else null
+                    val again = if (packXZ(rx, rz) in held) rightInMemory(target, batch, before, entry, rx, rz, leaveLoaded = round > OWN_ROUNDS && entry in taken) else null
+                    if (again != null) taken += entry
                     if (again == false) toSave = true
                     // Not held after all, or not its day picture: the file is all there is.
                     if (again ?: rightOnDisk(batch, before, target.folder, entry)) continue
@@ -166,8 +171,11 @@ internal object JourneyMapRegionReturn {
         return wrong
     }
 
-    /** Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no picture of it on that layer. */
-    private fun rightInMemory(target: Backups.Target, batch: Path, before: Path, entry: String, rx: Int, rz: Int): Boolean? {
+    /**
+     * Whether what JourneyMap holds of the region of [entry] is as put back, made so if not; null if it holds no picture of it
+     * on that layer. With [leaveLoaded] the chunks around you are as they should be: JourneyMap took them once, and goes on drawing those itself.
+     */
+    private fun rightInMemory(target: Backups.Target, batch: Path, before: Path, entry: String, rx: Int, rz: Int, leaveLoaded: Boolean): Boolean? {
         val folder = target.folder
         val was = pictureOf(before, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy of before can't be read")
         val copy = pictureOf(batch, entry.removeSuffix(Backups.ABSENT)) ?: throw IOException("its copy can't be read")
@@ -176,9 +184,17 @@ internal object JourneyMapRegionReturn {
             val now = JourneyMapFiles.pixelsOf(holder) ?: return@onClient null
             val right = JourneyMapFiles.mergeSince(now, was, copy)
             if (right.contentEquals(now)) return@onClient true
+            if (leaveLoaded && isLoaded(target, rx, rz, JourneyMapFiles.differIn(now, right))) return@onClient true
             if (!JourneyMapFiles.replaceHeld(holder, right)) throw IOException("JourneyMap would not take it")
             false
         }
+    }
+
+    /** Whether the game has all of [chunks] of region ([rx], [rz]) from the server now, and JourneyMap draws them into the map of [target]. Client thread. */
+    private fun isLoaded(target: Backups.Target, rx: Int, rz: Int, chunks: java.util.BitSet): Boolean {
+        val level = Minecraft.getInstance().level ?: return false
+        if (MapExposerClient.dimensionOf(level) != target.dimensionId || !JourneyMapFiles.isShown(target.dimensionId, target.layer, target.folder)) return false
+        return chunks.stream().allMatch { MapExposerClient.hasServersChunk(level, InRegion.x(rx, it), InRegion.z(rz, it)) }
     }
 
     /**
@@ -214,6 +230,9 @@ internal object JourneyMapRegionReturn {
         Minecraft.getInstance().execute { answer.complete(runCatching(get)) }
         return answer.get(10, TimeUnit.SECONDS).getOrThrow()
     }
+
+    /** For so many looks at first the chunks around you are put right too: JourneyMap may draw over them only once. */
+    private const val OWN_ROUNDS = 3
 
     private const val QUIET_ROUNDS = 3
     private const val LOOK_EVERY_MS = 700L

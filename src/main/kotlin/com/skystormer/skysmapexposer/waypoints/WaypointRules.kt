@@ -75,8 +75,11 @@ object WaypointRules {
     fun iconName(point: Markers.Point): String? =
         point.icon?.substringAfterLast('/')?.substringBeforeLast('.')?.lowercase()?.replace("_", "")
 
-    /** The colour number nearest [rgb], for waypoints from a map that has any colour. */
-    fun nearest(rgb: Int): Int = RGB.indices.minBy { i ->
+    /** How many of [RGB] are chat colours, which came first: the others are not read everywhere. */
+    const val CHAT_COLOURS = 16
+
+    /** The colour number nearest [rgb] among the first [count], for waypoints from a map that has any colour. */
+    fun nearest(rgb: Int, count: Int = RGB.size): Int = (0 until count).minBy { i ->
         val c = RGB[i]
         val dr = ((c shr 16) and 0xFF) - ((rgb shr 16) and 0xFF)
         val dg = ((c shr 8) and 0xFF) - ((rgb shr 8) and 0xFF)

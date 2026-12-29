@@ -38,7 +38,7 @@ import java.util.concurrent.ThreadLocalRandom
  * Nobody without this mod is sent any of that. A player not yet known to have it first gets one
  * readable line saying what this is; their client, if it has the mod, hides it and answers, and
  * only then does the rest follow. With no answer, waypoints go instead as Xaero's own waypoint
- * lines ([ChatCoords.xaeroLine]), which Xaero's Minimap and JourneyMap read; nothing else is sent.
+ * lines ([ChatCoords.xaeroLine]), which Xaero's Minimap, JourneyMap and Diorama read; nothing else is sent.
  * Waypoints can also go to everyone, as those lines in chat ([shareWaypointsWithEveryone]).
  *
  * Pings ([PlayerPings]) go the same way at the same pace, one message each, and only to players you
